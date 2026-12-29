@@ -14,6 +14,24 @@ description: プラグインから Agent、チャット、ボット、モデル�
 
 JSON RPC の作成には `filename`、`content_base64`、任意の `mime_type`、`ttl_seconds` を指定します。デコード後の入力は 256 KiB 以下です。プラグインの生バイト読み取りも 256 KiB が上限で、`metadata` と `content_base64` を返します。有界テキスト/構造化メディアには `read_content` を優先してください。この転送上限は既存の認証付き HTTP アップロード/ダウンロード契約を変更しません。保持/解放はそのインストールの pin のみに作用し、有効な業務参照がある間は削除を拒否します。
 
+## 保存済みの Agent に直接依頼する
+
+インストールのプロキシを使い、`schedule.triggered` に対応した Runner を選びます。送信前に試行 ID と引数を保存します。受理されると `run_id` と `status` が返り、スケジュールは作成されません。
+
+```python
+api = self.plugin.workspace
+submitted = await api.call(
+    "agent.delegation.submit",
+    request_id=attempt_id,
+    action_spec={"type": "agent", "agent_uuid": agent_id, "prompt_template": instruction},
+)
+receipt = await api.call("agent.delegation.receipt", request_id=attempt_id)
+```
+
+応答が失われた場合は同じ ID で照会します。実行記録が残っている間は、同じ ID と引数で再送しても同じ実行が返ります。新しい試行には別の ID を使います。`completed`、`failed`、`cancelled`、`timeout` のいずれかになるまで照会します。省略可能な `timeout_seconds` には待ち時間も含まれます。範囲は 1～86,400 秒、既定値は 300 秒です。`result_summary` は最終回答を最大 20,000 文字まで返し、それを超える場合は `truncated` が有効になります。`agent.delegation.cancel` には同じ `request_id` を渡し、最終状態を確認します。
+
+`requested_tools` で申請したツールは Agent の設定と現在の権限に基づいて確認されます。信頼できるディレクトリを再利用するには `schedule.sandbox` の許可と `sandbox_scope` が必要です。ファイルの受け渡しではスコープを省略し、`action_spec` で `private_files=True` または `artifact_ids` を指定します。`artifact.get`、`artifact.read`、`artifact.retain`、`artifact.release` を許可してください。実行ごとに専用のディレクトリが用意されます。`output_artifact_ids` に含まれるのは Runner が `ctx.commit_run_files()` で依頼元に公開したファイルだけです。利用後は保存したファイルを解放します。読み取り権限を取り消すと回答とファイル ID は非表示になります。
+
 ## 操作を呼び出す
 
 どのコンポーネントからも `self.plugin.workspace` を使います。各操作には ID に対応した型付きメソッドがあります。

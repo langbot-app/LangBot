@@ -15,6 +15,10 @@ description: 声明插件需要的权限，并了解工作区成员如何授予�
 
 插件可显式申请 `artifact.create`、`artifact.get`、`artifact.read`、`artifact.read_content`、`artifact.retain`、`artifact.release` 和 `artifact.delete`。请逐项列出所需操作 ID：`artifact.*` 还包含仅供账户使用的发布和 Skill 来源操作，因此会被拒绝。类型化调用使用 `self.plugin.workspace.artifact.<method>(...)`，或 run 绑定的 `ctx.api.workspace` 代理。
 
+## 直接委派给已保存的 Agent
+
+请逐项声明 `agent.list`、`agent.delegation.submit`（高风险）和 `agent.delegation.receipt`（读取）。需要取消本安装实例的委派时，再申请 `agent.delegation.cancel`（写入）。通配符和快捷安装都不会新增委派权限，请在插件权限中逐项确认。只有获授权的发起安装实例可以查询回执，Runner 绑定当前运行的代理不能发起委派。
+
 ## 声明权限
 
 渲染卡片需在 `spec.permissions.workspace_operations` 声明 `render.html` 或 `render.text`。授予这些操作需要 `runtime.operate`，返回的工作区图片键可直接用于回复：

@@ -92,15 +92,16 @@ def package(path, name, version, operations, *, runner=False, gate=False):
             'class PermissionProbe(EventListener):\n'
             '    async def initialize(self):\n'
             '        self.plugin.permission_probe = self\n'
-            '    async def probe(self, operation):\n'
-            '        return await self.plugin.workspace.call(operation)\n'
+            '    async def probe(self, operation, arguments):\n'
+            '        return await self.plugin.workspace.call(operation, **arguments)\n'
         ),
         'components/pages/probe.py': (
             'from langbot_plugin.api.definition.components.page import Page, PageResponse\n'
             'class ProbePage(Page):\n'
             '    async def handle_api(self, request):\n'
             '        operation = (request.body or {}).get("operation", "stats.basic")\n'
-            '        result = await self.plugin.permission_probe.probe(operation)\n'
+            '        arguments = (request.body or {}).get("arguments", {})\n'
+            '        result = await self.plugin.permission_probe.probe(operation, arguments)\n'
             '        return PageResponse.ok(result)\n'
         ),
         'assets/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
@@ -222,14 +223,19 @@ class Instance:
             json={'workspace_operations': operations, 'capabilities': capabilities or [], 'confirm': confirm},
         )
 
-    def call(self, name, operation='stats.basic', *, wait_ready=False):
+    def call(self, name, operation='stats.basic', *, wait_ready=False, **arguments):
         deadline = time.monotonic() + (45 if wait_ready else 0)
         while True:
             response = self.request(
                 f'SDK call {name} {operation}',
                 'POST',
                 f'/api/v1/plugins/permissionse2e/{name}/page-api',
-                json={'page_id': 'probe', 'endpoint': '/probe', 'method': 'POST', 'body': {'operation': operation}},
+                json={
+                    'page_id': 'probe',
+                    'endpoint': '/probe',
+                    'method': 'POST',
+                    'body': {'operation': operation, 'arguments': arguments},
+                },
             )
             if response.status_code != 400 or response.json().get('msg') != 'Plugin not found':
                 return response
@@ -655,6 +661,65 @@ def test_real_operations_transport(instance):
     )
     assert failed.status_code == 200 and 'event: error\n' in failed.text, failed.text
     assert 'event: done' not in failed.text
+
+
+@pytest.mark.contract('permission_transport')
+def test_installed_plugin_delegation_is_private_and_does_not_create_schedules(instance):
+    """A Page delegates to another installation's Runner with no scheduler or Box grants."""
+    sender, peer = 'delegator', 'delegation-runner'
+    grants = ['agent.list', 'agent.delegation.submit', 'agent.delegation.receipt']
+    for name in (sender, peer):
+        instance.install(name, '0.1.0', grants, runner=name == peer)
+        assert instance.change(name, grants, confirm=True).status_code == 200
+        assert instance.call(name, 'agent.list', wait_ready=True).json()['data']['ok']
+
+    deadline = time.monotonic() + 45
+    while True:
+        metadata = instance.request(
+            'runner metadata', 'POST', '/api/v1/operations/agent.metadata', json={}, record=False
+        )
+        runners = metadata.json()['data']['event_processors']
+        runner = next((row['id'] for row in runners if peer in row['id']), None)
+        if runner:
+            break
+        assert time.monotonic() < deadline, metadata.text
+        time.sleep(0.2)
+    config = {'runner': {'id': runner}, 'runner_config': {runner: {}}}
+    created = instance.request(
+        'create delegation target',
+        'POST',
+        '/api/v1/operations/agent.create',
+        json={'agent_data': {'name': 'Delegation target', 'config': config}},
+    )
+    agent = created.json()['data']['uuid']
+    action = {'type': 'agent', 'agent_uuid': agent, 'prompt_template': 'Confirm receipt'}
+
+    def call(plugin, operation, **arguments):
+        response = instance.call(plugin, 'agent.delegation.' + operation, request_id='attempt-1', **arguments)
+        assert response.status_code == 200, response.text
+        return response.json()['data']
+
+    accepted = call(sender, 'submit', action_spec=action)
+    assert accepted['ok'], accepted
+    run = accepted['result']['run_id']
+    assert call(sender, 'submit', action_spec=action)['result']['run_id'] == run
+    deadline = time.monotonic() + 45
+    while True:
+        receipt = call(sender, 'receipt')['result']
+        assert receipt['run_id'] == run
+        if receipt['status'] not in ('queued', 'claimed', 'running'):
+            break
+        assert time.monotonic() < deadline, receipt
+        time.sleep(0.2)
+    assert receipt['status'] == 'completed' and receipt['result_summary'] == 'OPERATIONS_OK', receipt
+    assert call(peer, 'receipt')['error']['code'] == 'resource_not_found'
+    assert instance.change(sender, ['agent.list']).status_code == 200
+    assert call(sender, 'receipt')['error']['code'] == 'permission_denied'
+    assert call(sender, 'submit', action_spec=action)['error']['code'] == 'permission_denied'
+    history = instance.request('public runs', 'GET', f'/api/v1/agents/{agent}/runs')
+    assert history.json()['data']['items'] == []
+    schedules = instance.request('all schedules', 'GET', '/api/v1/schedules', params={'include_archived': 'true'})
+    assert schedules.json()['data']['schedules'] == []
 
 
 @pytest.mark.contract('permission_inflight')

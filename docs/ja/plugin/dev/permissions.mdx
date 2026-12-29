@@ -15,6 +15,10 @@ description: プラグインに必要な権限を宣言し、ワークスペー�
 
 プラグインは `artifact.create`、`artifact.get`、`artifact.read`、`artifact.read_content`、`artifact.retain`、`artifact.release`、`artifact.delete` を明示的に要求できます。必要な操作 ID を個別に列挙してください。`artifact.*` にはアカウント専用の公開・Skill ソース操作も含まれるため拒否されます。型付き呼び出しは `self.plugin.workspace.artifact.<method>(...)`、または run に結び付いた `ctx.api.workspace` プロキシを使用します。
 
+## 保存済みの Agent に直接依頼する
+
+`agent.list`、`agent.delegation.submit`（高リスク）、`agent.delegation.receipt`（読み取り）を個別に宣言します。自身の依頼を取り消す場合のみ `agent.delegation.cancel`（書き込み）を追加します。ワイルドカードやクイックインストールでは新しい委任権限は付与されません。プラグインの権限画面で個別に許可します。結果を照会できるのは許可された依頼元のインストールだけです。実行に紐づいた Runner のプロキシからは依頼できません。
+
 ## 権限を宣言する
 
 `spec.permissions.workspace_operations` に `render.html` または `render.text` を宣言します。付与には `runtime.operate` が必要です。ワークスペースの画像キーを返信に使えます。

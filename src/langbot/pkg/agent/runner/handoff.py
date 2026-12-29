@@ -12,10 +12,13 @@ from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
 from langbot_plugin.api.entities.builtin.runner.event import ActorContext
 from langbot_plugin.api.entities.builtin.runner.input import AgentInput
 
-from ...api.authz import Permission, require_permission
+from ...api.application.plugin_permissions import effective_grants, installation_request, load_installation
+from ...api.authz import Permission, PermissionDeniedError, require_permission
 from ...api.context import ExecutionContext, PrincipalType, RequestContext
 from ...entity.persistence.agent_run import HANDOFF_ID_PREFIX
 from ...storage.artifact_references import InputHold
+from ...storage.artifacts import DelegationPublication
+from ..delegation import resolve_delegation
 from .config_resolver import RunnerConfigResolver
 from .host_models import AgentBinding, AgentEventEnvelope, BindingScope, DeliveryPolicy, ResourcePolicy, StatePolicy
 from .run_inputs import InputGrant
@@ -27,17 +30,24 @@ def _digest(value):
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def _identity(context: RequestContext, request_id: str):
+def _identity(context: RequestContext, request_id: str, *, plugin=False):
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
         raise ValueError('Expected a stable request ID of 1 to 128 characters')
     if not isinstance(context, RequestContext):
         raise PermissionError('An authenticated caller is required')
     actor = context.principal
     if actor.run_id or actor.actor_account_uuid or actor.support_session_id or actor.processor_uuid:
+        if plugin:
+            raise PermissionDeniedError('agent.delegation')
         raise PermissionError('An independent dispatch principal is required')
-    identity = {PrincipalType.ACCOUNT: actor.account_uuid, PrincipalType.API_KEY: actor.api_key_uuid}.get(
-        actor.principal_type
-    )
+    if plugin:
+        if actor.principal_type != PrincipalType.PLUGIN or not actor.installation_uuid:
+            raise PermissionDeniedError('agent.delegation')
+        identity = actor.installation_uuid
+    else:
+        identity = {PrincipalType.ACCOUNT: actor.account_uuid, PrincipalType.API_KEY: actor.api_key_uuid}.get(
+            actor.principal_type
+        )
     if not identity:
         raise PermissionError('An account or named API key is required')
     owner = [actor.principal_type.value, identity]
@@ -124,17 +134,37 @@ class EventHandoff:
             or not agent_id
         ):
             raise ValueError('Invalid event source or target')
-        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 86400:
-            raise ValueError('Invalid dispatch lifetime')
         ids = [] if artifact_ids is None else artifact_ids
         if not isinstance(ids, list):
             raise ValueError('Expected a file selection')
         ids = ids.copy()
         request = dict(source=source, text=text, artifact_ids=ids)
-        fingerprint = _digest([request_id, agent_id, request, ttl_seconds])
-        files = self.ap.artifact_service
         sender = await self._authorized_caller(caller)
         binding = await self._binding(sender, agent_id)
+        return await self._accept(sender, run_id, owner, request_id, request, binding, run_id, ttl_seconds)
+
+    async def delegate(self, caller, request_id, action_spec, *, timeout_seconds=300):
+        """Admit an installation-owned assignment without exposing the Host submission API."""
+        run_id, owner = _identity(caller, request_id, plugin=True)
+        if not {'agent.list', 'agent.delegation.submit', 'agent.delegation.receipt'}.issubset(
+            caller.allowed_operation_ids or ()
+        ):
+            raise PermissionDeniedError('agent.delegation.submit')
+        binding, event, adapter = await resolve_delegation(
+            self.ap, ExecutionContext.from_request(caller), owner[1], action_spec, run_id
+        )
+        request = {'action_spec': adapter['_isolated_schedule'].action_spec}
+        if request['action_spec']['private_files']:
+            await self.ap.artifact_service.authorize_delegation_files(caller)
+        return await self._accept(caller, run_id, owner, request_id, request, binding, event.event_id, timeout_seconds)
+
+    async def _accept(self, sender, run_id, owner, request_id, request, binding, event_id, ttl_seconds):
+        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 86400:
+            raise ValueError('Invalid dispatch lifetime')
+        agent_id = binding.agent_id
+        fingerprint = _digest([request_id, agent_id, request, ttl_seconds])
+        files = self.ap.artifact_service
+        ids = request.get('action_spec', request)['artifact_ids']
 
         async def hold(session):
             await files.replace_input_holds(session, sender, InputHold.queued(run_id), ids)
@@ -144,10 +174,14 @@ class EventHandoff:
             workspace_id=sender.workspace_uuid,
             runner_id=binding.runner_id,
             agent_id=agent_id,
-            event_id=run_id,
+            event_id=event_id,
             binding_id=binding.binding_id,
             payload=dict(
-                owner=owner, fingerprint=fingerprint, request=request, target=_digest(binding.model_dump(mode='json'))
+                owner=owner,
+                fingerprint=fingerprint,
+                request=request,
+                target=_digest(binding.model_dump(mode='json')),
+                with_files=bool(request.get('action_spec', {}).get('private_files')),
             ),
             deadline_at=time.time() + ttl_seconds,
             hold=hold,
@@ -184,22 +218,76 @@ class EventHandoff:
 
     async def cancel(self, caller, request_id):
         receipt = await self.receipt(caller, request_id)
-        run_id = receipt['run_id']
+        await self._cancel(caller, receipt['run_id'])
+        return await self.receipt(caller, request_id)
+
+    async def _cancel(self, caller, run_id):
         if not await self._finish(caller, run_id, 'cancelled', 'caller_cancelled'):
             await self.store.request_cancel(run_id=run_id, status_reason='caller_cancelled')
-        return await self.receipt(caller, request_id)
+
+    async def delegation_receipt(self, caller, request_id, *, cancel=False):
+        run_id, owner = _identity(caller, request_id, plugin=True)
+        setting = await load_installation(self.ap, caller.workspace_uuid, owner[1])
+        granted = set(effective_grants(self.ap, setting)['workspace_operations']) & (
+            caller.allowed_operation_ids or set()
+        )
+        required = {'agent.delegation.receipt'}
+        if cancel:
+            required.add('agent.delegation.cancel')
+        if not setting.enabled or setting.tombstoned_at or not required <= granted:
+            raise PermissionDeniedError('agent.delegation.receipt')
+        can_read = {'artifact.read', 'artifact.get'} <= granted
+        receipt = await self.store.delegation_receipt(caller.workspace_uuid, run_id, owner, can_read_files=can_read)
+        if cancel:
+            await self._cancel(caller, run_id)
+            return await self.delegation_receipt(caller, request_id)
+        outputs = {}
+        if receipt.pop('with_files') and can_read:
+            outputs = await self.ap.artifact_service.published_outputs(caller, [run_id])
+        return {**receipt, 'output_artifact_ids': outputs.get(run_id, [])}
 
     async def _execute(self, execution, claim, deadline):
         run_id = claim['run_id']
         payload = claim['handoff']
         request = payload['request']
         files = self.ap.artifact_service
-        sender = await files.resolve_owner(execution, *payload['owner'])
-        _require_dispatch(sender)
-        binding = await self._binding(sender, claim['agent_id'])
+        delegated = payload['owner'][0] == 'plugin'
+        if delegated:
+            installation = payload['owner'][1]
+            request = request['action_spec']
+            binding, event, adapter = await resolve_delegation(self.ap, execution, installation, request, run_id)
+            grants = {'workspace_operations': adapter['_schedule_plugin'].workspace_operations, 'capabilities': ()}
+            sender = installation_request(self.ap, execution, installation, grants)
+            adapter['_delegation_publication'] = (
+                DelegationPublication(run_id, sender) if request['private_files'] else None
+            )
+        else:
+            sender = await files.resolve_owner(execution, *payload['owner'])
+            _require_dispatch(sender)
+            binding = await self._binding(sender, claim['agent_id'])
+            event = self._host_event(claim, request, sender)
+            adapter = {}
         if _digest(binding.model_dump(mode='json')) != payload['target']:
             raise PermissionError('Agent definition changed while queued')
-        event = AgentEventEnvelope(
+        if not delegated or request['private_files']:
+            adapter['_input_grant'] = await InputGrant.for_task(
+                files,
+                execution,
+                sender,
+                request['artifact_ids'],
+                event.input,
+                hold=InputHold.queued(run_id),
+                required_permission=Permission.RUNTIME_OPERATE,
+            )
+        adapter['_execution_context'] = ExecutionContext.from_request(sender, query_uuid=run_id)
+        adapter['_handoff'] = (run_id, claim['claim_token'], deadline)
+        async for _ in self.orchestrator.run(event, binding, adapter_context=adapter):
+            pass
+
+    @staticmethod
+    def _host_event(claim, request, sender):
+        run_id = claim['run_id']
+        return AgentEventEnvelope(
             event_id=claim['event_id'],
             event_type='message.received',
             event_time=int(claim['created_at']),
@@ -210,22 +298,6 @@ class EventHandoff:
             input=AgentInput(text=request['text'], contents=[{'type': 'text', 'text': request['text']}]),
             delivery=DeliveryContext(surface='api', automatic_reply=False, supports_streaming=False),
         )
-        grant = await InputGrant.for_task(
-            files,
-            execution,
-            sender,
-            request['artifact_ids'],
-            event.input,
-            hold=InputHold.queued(run_id),
-            required_permission=Permission.RUNTIME_OPERATE,
-        )
-        adapter = {
-            '_execution_context': ExecutionContext.from_request(sender, query_uuid=run_id),
-            '_input_grant': grant,
-            '_handoff': (run_id, claim['claim_token'], deadline),
-        }
-        async for _ in self.orchestrator.run(event, binding, adapter_context=adapter):
-            pass
 
     async def process_next(self, execution: ExecutionContext) -> bool:
         claim = await self.store.claim_handoff(workspace_id=execution.workspace_uuid)

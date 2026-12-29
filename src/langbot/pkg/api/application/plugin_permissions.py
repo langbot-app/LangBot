@@ -105,7 +105,12 @@ def expand_declaration(ap, declaration: dict | None) -> dict:
     expanded = set()
     for pattern in parsed.workspace_operations:
         if pattern.endswith('.*') and '*' not in pattern[:-2]:
-            matching = [name for name in operations if name.startswith(pattern[:-1])]
+            # An existing domain wildcard must never acquire delegation authority.
+            matching = [
+                name
+                for name in operations
+                if name.startswith(pattern[:-1]) and not name.startswith('agent.delegation.')
+            ]
             if not matching:
                 fail('invalid_input', 'Unknown workspace operation domain', invalid_operations=[pattern])
             expanded.update(matching)
@@ -450,6 +455,13 @@ async def auto_confirm_declared(ap, context, setting) -> dict:
     if _catalog_only(setting.permission_declaration):
         # Quick installs and upgrades retain the user's choices, including an empty selection.
         declaration['workspace_operations'] = previous['workspace_operations']
+    else:
+        # Silent upgrades cannot opt an installation into background Agent execution.
+        declaration['workspace_operations'] = [
+            name
+            for name in declaration['workspace_operations']
+            if not name.startswith('agent.delegation.') or name in previous['workspace_operations']
+        ]
     validate_grant_change(
         ap,
         context,

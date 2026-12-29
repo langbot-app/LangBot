@@ -325,6 +325,40 @@ def test_public_catalog_excludes_private_operations_and_requires_concrete_grants
             expand_declaration(app, {'workspace_operations': invalid})
 
 
+def test_delegation_is_available_only_to_explicit_installation_grants():
+    from langbot.pkg.api.application.api import ApplicationAPI
+    from langbot.pkg.api.application.granted_operations import granted_operation
+
+    app = SimpleNamespace(application_api=ApplicationAPI(None))
+    ids = ['agent.delegation.cancel', 'agent.delegation.receipt', 'agent.delegation.submit']
+    assert set(ids).isdisjoint(expand_declaration(app, {'workspace_operations': ['*']})['workspace_operations'])
+    # The Agent domain also includes a streaming operation, so its wildcard is invalid.
+    for pattern in ('agent.*', 'agent.delegation.*'):
+        with pytest.raises(ApplicationAPIException):
+            expand_declaration(app, {'workspace_operations': [pattern]})
+    assert expand_declaration(app, {'workspace_operations': ids})['workspace_operations'] == ids
+    for principal in (PrincipalType.PLUGIN, PrincipalType.ACCOUNT, PrincipalType.API_KEY, PrincipalType.PROCESSOR):
+        caller = replace(context(principal=principal), allowed_operation_ids=frozenset(ids))
+        for name in ids:
+            allowed = granted_operation(app, caller, name, consumer='processor')
+            assert (allowed is not None) == (principal == PrincipalType.PLUGIN)
+            assert not granted_operation(app, caller, name, consumer='assistant')
+
+
+@pytest.mark.asyncio
+async def test_quick_install_requires_explicit_delegation_consent(app):
+    from langbot.pkg.api.application.api import ApplicationAPI
+
+    app.application_api = ApplicationAPI(None)
+    selected = ['agent.delegation.receipt', 'agent.delegation.submit', 'agent.list']
+    setting = installation({'workspace_operations': selected}, {}, enabled=False)
+    result = await auto_confirm_declared(app, context(), setting)
+    assert result['grants']['workspace_operations'] == ['agent.list']
+    await change_permissions(app, context(), setting, workspace_operations=selected, capabilities=[], confirm=True)
+    result = await auto_confirm_declared(app, context(), setting)
+    assert result['grants']['workspace_operations'] == selected
+
+
 @pytest.mark.asyncio
 async def test_quick_install_never_opts_in_to_team_memory(app):
     selected = ['agent.context.query', 'schedule.plugin_tools', 'schedule.sandbox']

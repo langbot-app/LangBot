@@ -278,6 +278,8 @@ def classify(paths):
                 'src/langbot/pkg/agent/runner/run_ledger_store.py',
                 'src/langbot/pkg/agent/runner/orchestrator.py',
                 'src/langbot/pkg/agent/runner/handoff.py',
+                'src/langbot/pkg/agent/assignment.py',
+                'src/langbot/pkg/agent/delegation.py',
                 'src/langbot/pkg/agent/runner/run_inputs.py',
                 'src/langbot/pkg/utils/execution_lease.py',
                 'src/langbot/pkg/workspace/service.py',
