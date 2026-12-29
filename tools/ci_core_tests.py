@@ -670,7 +670,32 @@ def suggest(paths):
     # Daily exercises paths outside the three installed PR groups. Make those
     # groups directly replayable when their UI, fixture or plugin changes.
     groups = 'src/langbot/pkg/api/http/controller/groups/'
+    legacy_knowledge = (
+        'web/src/app/home/knowledge/components/kb-migration-dialog/',
+        'web/src/app/home/knowledge/page.tsx',
+        groups + 'knowledge/migration.py',
+        'tests/daily/browser_migration.py',
+        'web/tests/daily/knowledge-migration.ts',
+    )
     daily_browser = {
+        'migration': legacy_knowledge,
+        'dismissal': legacy_knowledge,
+        'sharing': (
+            'web/src/app/home/components/space-share/PromptLibrary',
+            'web/src/app/home/components/space-share/SharePromptDialog.tsx',
+            'web/src/app/home/components/space-share/ShareToSpaceDialog.tsx',
+            'web/src/app/home/workflows/market/ShareWorkflowDialog.tsx',
+            'src/langbot/pkg/api/http/service/space_share.py',
+            groups + 'space_share.py',
+        ),
+        'restore': (
+            'web/src/app/home/plugins/components/plugin-tombstone/',
+            'web/src/app/home/plugins/components/plugin-installed/PluginSpaceUploadDialog.tsx',
+            'src/langbot/pkg/plugin/tombstone.py',
+            'tests/daily/browser_pluginpages.py',
+            groups + 'plugins.py',
+            'plugins/misc/FAQManager/',
+        ),
         'sequences': ('web/src/app/home/pipelines/',),
         'survey': (
             'web/src/app/home/components/survey/',

@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 
 import httpx
 import pytest
+import yaml
 
 from tests.daily import (
     browser_assistant,
@@ -19,9 +20,12 @@ from tests.daily import (
     browser_dispatch,
     browser_extensions,
     browser_knowledge,
+    browser_migration,
     browser_models,
     browser_pluginpages,
+    browser_restore,
     browser_sequences,
+    browser_sharing,
     browser_survey,
 )
 from tests.daily.browser_support import prepare_console
@@ -49,11 +53,17 @@ PREPARE = {
     'console': prepare_console,
     'dispatch': browser_dispatch.prepare,
     'knowledge': browser_knowledge.prepare,
+    'migration': browser_migration.prepare,
+    'dismissal': browser_migration.prepare_dismissal,
     'models': browser_models.prepare,
     'extensions': browser_extensions.prepare,
     'pluginpages': browser_pluginpages.prepare,
+    'sharing': browser_sharing.prepare,
+    'restore': browser_restore.prepare,
 }
 CATALOGUES = {
+    'sharing': browser_sharing.space,
+    'restore': browser_pluginpages.space,
     'survey': browser_survey.space,
     'dispatch': browser_dispatch.space,
     'pluginpages': browser_pluginpages.space,
@@ -231,7 +241,12 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm, monkeypatch):
     port = free_port()
     while port in ports:
         port = free_port()
-    write_runner_config(work, port, ports)
+    config_path = write_runner_config(work, port, ports)
+    if suite == 'restore':
+        # Show the idle policy without running an actual eviction sweep.
+        config = yaml.safe_load(config_path.read_text())
+        config['plugin']['tombstone'] = {'enabled': True, 'dry_run': True, 'idle_days': 3}
+        config_path.write_text(yaml.safe_dump(config, allow_unicode=True))
     space = CATALOGUES[suite]() if suite in CATALOGUES else nullcontext({})
     evidence = {'passed': False, 'restarts': [], 'cases': []}
     try:
