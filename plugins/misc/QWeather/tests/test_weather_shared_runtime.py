@@ -162,6 +162,31 @@ class WeatherSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
             results = await task
         return results, ticks
 
+    async def test_sun_request_uses_the_city_calendar_date(self) -> None:
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                instant = cls(2026, 1, 1, 20, 0, tzinfo=timezone.utc)
+                return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+        dates = []
+
+        async def get_data(url, params, api_key):
+            payload = _payload_for(url)
+            if "city/" in url:
+                payload["location"][0]["tz"] = "Asia/Shanghai"
+            if "astronomy/sun" in url:
+                dates.append(params["date"])
+            return SimpleNamespace(status_code=200, json=lambda: payload)
+
+        with patch.object(weather_data, "datetime", Clock), patch.object(weather_data, "_get_data", get_data):
+            weather = weather_data.Weather("Testville", "test")
+            await weather.load_data()
+        self.assertEqual(dates, ["20260102"])
+
     async def test_handler_yields_the_loop_and_uses_the_invocation_config(self) -> None:
         from components.commands.weather import Weather as WeatherCommand
 

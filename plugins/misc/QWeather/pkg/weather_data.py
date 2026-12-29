@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Union, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import asyncio
 import logging as logger
@@ -73,6 +74,7 @@ class Weather:
 
     def __init__(self, city_name: str, api_key: str, api_type: Union[int, str] = 0):
         self.city_name = city_name
+        self.city_timezone = None
         self.apikey = api_key
         self.api_type = int(api_type)
         self.qweather_info = '1,5,9,16'
@@ -128,8 +130,13 @@ class Weather:
         elif res["code"] != "200":
             raise APIError("错误! 错误代码: {}".format(res["code"]) + self.__reference)
         else:
-            self.city_name = res["location"][0]["name"]
-            return res["location"][0]["id"]
+            city = res["location"][0]
+            self.city_name = city["name"]
+            try:
+                self.city_timezone = ZoneInfo(city["tz"]) if city.get("tz") else None
+            except (ZoneInfoNotFoundError, ValueError):
+                self.city_timezone = None
+            return city["id"]
 
     def _data_validate(self):
         if self.now.code == "200" and self.daily.code == "200":
@@ -199,7 +206,7 @@ class Weather:
         return WeatherInfo(**res.json())
 
     async def _sun(self) -> SunApi:
-        now = datetime.now()
+        now = datetime.now(self.city_timezone)
         formatted_time = now.strftime('%Y%m%d')
         res = await _get_data(
             url=self.url_sun,
