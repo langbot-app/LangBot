@@ -35,7 +35,10 @@ class DurableWorkspace(ABC):
     volume_backend: str | None = None
     sdk_flag: str | None = None
     supports_checkpoints = False
+    version_actions: tuple[str, ...] = ()
+    owns_reset = False
     retain_start_handle = False
+    store_suffix: str | None = None
     generation: int = 0
 
     @classmethod
@@ -69,6 +72,18 @@ class DurableWorkspace(ABC):
         """A managed provider can avoid provisioning a never-used owner on reset."""
         return True
 
+    def reset(self) -> None:
+        """Delete a provider-owned private store after confirmed session teardown."""
+        raise BoxValidationError("Workspace provider does not own its reset")
+
+    def discard(self) -> None:
+        """Release a stopped writer during explicit reset of its entire store."""
+        self.close()
+
+    def operate(self, request: dict, *, quota_mb: int, max_entries: int) -> dict:
+        """Run a supported native operation without creating a sandbox."""
+        raise BoxValidationError("Native workspace operations are unavailable")
+
     def prepare_bind(self, spec: BoxSpec, identity: tuple[int, int]) -> None:
         """Only directory-backed providers can bind a host path."""
         raise BoxValidationError(f"{self.label} cannot bind a workspace directory")
@@ -97,7 +112,7 @@ class MountedWorkspace(DurableWorkspace):
             raise ValueError(
                 f"{cls.label} workspaces require self-hosted Docker or nsjail"
             )
-        if config.get("assistant_workspace_checkpoints"):
+        if config.get("assistant_workspace_checkpoints") and not cls.version_actions:
             raise ValueError(
                 f"{cls.label} workspaces cannot also use assistant workspace checkpoints"
             )
@@ -124,9 +139,9 @@ class MountedWorkspace(DurableWorkspace):
         return cls.from_mount(local_path.name, generation)
 
     @classmethod
-    @abstractmethod
     def from_mount(cls, owner: str, generation: int) -> MountedWorkspace:
         """Resolve the pre-provisioned mount using deployment-owned settings."""
+        raise BoxValidationError(f"{cls.label} requires its own workspace handle")
 
     @abstractmethod
     def usage(self, quota_mb: int, max_entries: int) -> tuple[int, int]:
@@ -242,9 +257,23 @@ class LocalWorkspace(DurableWorkspace):
 
 def _providers() -> tuple[type[DurableWorkspace], ...]:
     from .juicefs_workspace import JuiceFSWorkspace
+    from .layerfs_workspace import LayerFSWorkspace
     from .opensandbox_workspace import OpenSandboxWorkspace
 
-    return LocalWorkspace, JuiceFSWorkspace, OpenSandboxWorkspace
+    return LocalWorkspace, JuiceFSWorkspace, OpenSandboxWorkspace, LayerFSWorkspace
+
+
+def require_unambiguous_owner(path: Path, selected: type[DurableWorkspace]) -> None:
+    """A storage setting change must never shadow a private Store with an empty tree."""
+    for provider in _providers():
+        if (
+            provider is not selected
+            and provider.store_suffix
+            and os.path.lexists(path.with_suffix(provider.store_suffix))
+        ):
+            raise BoxSessionConflictError(
+                f"Migrate or reset the existing {provider.label} workspace first"
+            )
 
 
 def workspace_provider(config: dict) -> type[DurableWorkspace]:
@@ -275,6 +304,7 @@ def workspace_profiles() -> dict[str, dict]:
             "agent_mount": cls.agent_mount,
             "volume_backend": cls.volume_backend,
             "sdk_flag": cls.sdk_flag,
+            "native_actions": tuple(cls.version_actions),
             "portable_snapshots": cls.supports_checkpoints,
         }
         for cls in _providers()

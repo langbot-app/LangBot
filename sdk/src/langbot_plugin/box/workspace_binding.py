@@ -190,6 +190,11 @@ class SessionWorkspace:
         runtime: BoxRuntime, session: _RuntimeSession, backend: BaseSandboxBackend
     ) -> None:
         """Called after confirmed backend stop, under the session and volume locks."""
+        if session.info._durable_purge and session.volume and session.volume.owns_reset:
+            # The provider owns this mount. Never apply guest-directory removal to it.
+            await runtime._artifact_work(session.volume.discard)
+            session.owned_workspace = None
+            return
         if session.owned_workspace is not None and (
             session.info.durable_workspace is None or session.info._durable_purge
         ):

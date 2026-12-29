@@ -1757,6 +1757,13 @@ class BoxRuntime:
     def _durable_owner_lock(self, key: tuple) -> asyncio.Lock:
         return _durable(self)._durable_owner_lock(key)
 
+    @property
+    def workspace_operation_actions(self) -> tuple[str, ...]:
+        return self._storage.version_actions
+
+    async def workspace_operation(self, spec, context, operation):
+        return await _durable(self).workspace_operation(spec, context, operation)
+
     async def workspace_checkpoint(
         self,
         spec,

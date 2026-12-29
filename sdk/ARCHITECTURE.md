@@ -1020,3 +1020,31 @@ The SDK `AGENTS.md` keeps the short command checklist; this file keeps the struc
 - Keep Box limited to generic sandbox/session/mount semantics; Skill policy and
   package orchestration belong to LangBot Core.
 - Prefer tests around protocol shape and black-box CLI behavior when changing runtime boundaries.
+
+### Native workspace operations
+
+A registered `DurableWorkspace` can declare `version_actions` and implement
+`operate` for a sleeping owner. Core reads static profiles from the same SDK
+registry. Native operations require an authenticated owner and a negotiated
+Runtime. Box keeps execution, session identity and deletion authority. A lost
+mutation receipt requires a fresh read. The managed file pool remains a
+deployment policy and cannot be selected by a user-supplied provider name.
+
+LayerFS 2.0.1 is optional on Linux. Each durable owner has a local Store under
+the locked Runtime data root. The direct view binds its FUSE mount. The staged
+view privately materializes the verified project and checks differences after
+confirmed stop. It streams local files in chunks, limits the tree to
+16,384 entries and requires single-link regular files, directories or valid
+in-tree symlinks. Keep free space for the staging copy and history.
+An unresolved writer marker fences the owner. Stop all writers and back up
+the private Store before operator recovery. A reset waits up to 85 seconds
+for the idle host daemon before removing its home. Expiry has the same effect.
+The binary must be trusted, outside the guest tree and executable by Box.
+Read and write payloads use the CLI's standard streams. Deployment credentials
+are not inherited by the child. Use a supported local disk and independent
+backups. Branch history is not replicated between hosts.
+
+For Linux acceptance set `LANGBOT_BOX_LAYERFS_TEST=1` and both
+`LANGBOT_BOX_LAYERFS_BIN` and `LANGBOT_BOX_LAYERFS_TEST_CLI` to the absolute
+binary path. Exercise the Docker path with `LANGBOT_BOX_LAYERFS_DOCKER=1`
+and `LANGBOT_BOX_LAYERFS_VIEW=staged` in the Core project contract suite.
