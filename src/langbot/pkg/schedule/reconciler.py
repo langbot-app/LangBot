@@ -163,11 +163,19 @@ class WorkflowScheduleReconciler:
             'enabled': True,
             'status': 'active',
             'archive_reason': None,
+            'archived_at': None,
         }
         if existing is not None and bool(_value(existing, 'manual_paused', False)):
             values['manual_paused'] = True
-            values['status'] = _value(existing, 'status', 'paused')
-            values['enabled'] = bool(_value(existing, 'enabled', True))
+            # Restoring a removed start makes the task visible without resuming it.
+            if _value(existing, 'archive_reason') == 'workflow_start_deleted':
+                values['status'] = 'paused'
+            else:
+                values['status'] = _value(existing, 'status', 'paused')
+                values['enabled'] = bool(_value(existing, 'enabled', True))
+                values['archive_reason'] = _value(existing, 'archive_reason')
+                values['archived_at'] = _value(existing, 'archived_at')
+            values['next_run_at'] = None
         return values
 
     async def reconcile_workflow(
