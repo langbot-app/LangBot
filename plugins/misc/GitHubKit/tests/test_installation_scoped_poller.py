@@ -187,6 +187,40 @@ def test_each_installation_sees_only_its_own_subscriptions_and_credentials():
     asyncio.run(scenario())
 
 
+def test_push_limit_counts_only_events_matching_each_subscription():
+    async def scenario():
+        host = FakeHost()
+        plugin = _plugin(host)
+        _stub_get(plugin, [])
+        repo = "owner/repo"
+        config = {**CONFIG_A, "max_events_per_push": 1}
+        with bind_invocation(host, config=config, binding=_binding("installation-a")):
+            await plugin.subscribe(repo, "stars", "bot", "group", "stars", ["star"])
+            await _subscribe(plugin, repo, "all")
+            poller = plugin._ensure_poller()
+
+        async def get_events(path, params=None, *, token=None):
+            return 200, [
+                {"id": "103", "type": "ForkEvent", "actor": {"login": "forker"}},
+                {"id": "102", "type": "WatchEvent", "actor": {"login": "new-star"}},
+                {"id": "101", "type": "WatchEvent", "actor": {"login": "old-star"}},
+                {"id": "100"},
+            ], {}
+
+        plugin._get = get_events
+        try:
+            await plugin._poll_repo(poller, repo)
+            await plugin._poll_repo(poller, repo)
+            assert len(host.sent) == 2
+            messages = {item["target_id"]: str(item["message_chain"]) for item in host.sent}
+            assert "new-star" in messages["stars"] and "old-star" not in messages["stars"]
+            assert "forker" in messages["all"] and "new-star" not in messages["all"]
+        finally:
+            await plugin.destroy()
+
+    asyncio.run(scenario())
+
+
 def test_one_poll_cycle_pushes_only_to_the_owning_installation(monkeypatch):
     """The real poller loop polls and pushes for exactly one installation."""
 
