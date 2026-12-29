@@ -223,9 +223,13 @@ LANGBOT_BOX_JUICEFS_BIN=/usr/local/bin/juicefs
 
 登录后，拥有 `workspace.update` 权限的账号可以向 `POST /api/v1/assistant/sandbox/versions` 发送 `{"action":"list"}`。按返回的 `actions` 选择操作。每次修改都携带刚读到的 `expected_revision`。回执不明时先刷新并核对内容。现有沙箱内的工具继续操作运行中的目录。
 
-- `diff` 用 `version` 与当前分支头比较，按 `next_offset` 翻页。`search` 接受 `version`、相对 `path` 和 `text`，返回 UTF-8 文件中最先命中的 100 个行号。
+- `diff` 用 `version` 与当前分支头比较。翻页时用 `next_offset` 作为 `offset`，用第一页的 `revision` 作为 `expected_revision`。若版本已变，请从第一页重新查询。`search` 接受 `version`、相对 `path` 和 `text`，返回 UTF-8 文件中最先命中的 100 个行号。
 - `write` 接受相对 `path` 和 `content_base64`。`edit` 接受 `path`、唯一匹配的 `text` 和 `replacement`。父目录必须存在。不能改写运行时的输入输出目录。操作不会启动计算实例。
 - 本地快照允许修改已休眠、完整加载、支持原子切换的工作区，单文件最多 1 MiB，仍受 RPC 页和工作区配额限制。若 `checkout` 显示待确认写入，先核对路径和摘要，只能用相同内容完成原写入。托管文件池不支持原地修改。
+
+路径中每段名称最多 255 个 UTF-8 字节。版本管理需配套的 Core、SDK 和 Runtime。旧 SDK 仍可启动 Core，使用版本管理前须升级。
+
+在 Linux 上启用本地助手检查点后，非 root Runtime 会让 Docker 助手使用与它相同的 UID 和 GID，便于在休眠后替换目录。启用用户命名空间映射的 Docker 保留原身份。若旧项目中有其他用户持有的非空目录，请先保存并核对快照，再恢复到空白 Runtime 后编辑。
 
 ## 工作区沙箱配置
 

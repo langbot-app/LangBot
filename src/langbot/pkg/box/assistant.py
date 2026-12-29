@@ -22,7 +22,7 @@ from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .backend_policy import workspace_storage
-from .checkpoints import WorkspaceCheckpoints
+from .checkpoints import LAST_USED_KEY, WorkspaceCheckpoints
 from .binding import BoxRunContext, BoxScope, SessionHandle
 from .config import get_assistant_retention_days, get_box_config
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
@@ -30,8 +30,6 @@ from .managed_turn import TurnRenewals
 from .workspace_service import AssistantWorkspace
 
 SETTINGS_KEY = 'assistant_sandbox'
-#: When the sandbox was last used (ISO time, UTC); what idle cleanup measures.
-LAST_USED_KEY = 'assistant_sandbox_last_used'
 #: Recording a use more often than this would only add writes.
 LAST_USED_EVERY = datetime.timedelta(hours=1)
 IDLE_SEC = 600
@@ -303,9 +301,6 @@ class AssistantSandbox:
             ):
                 raise BoxValidationError('Checkpoint storage is unavailable on this Runtime')
             project = await self._project(context)
-            if request.expected_revision is not None:
-                # Direct changes do not open a Box. Fence idle cleanup before dispatch.
-                await self._set_last_used(context.workspace_uuid, datetime.datetime.now(datetime.UTC))
             return await project.operate(request)
 
     async def _project(self, context, *, selected=None):

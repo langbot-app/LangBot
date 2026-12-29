@@ -8,7 +8,6 @@ import hashlib
 import json
 import uuid
 
-from langbot_plugin.box.client import WORKSPACE_FILE_LIMIT
 from langbot_plugin.box.errors import BoxValidationError
 
 from ..persistence.workspace_metadata import (
@@ -16,6 +15,7 @@ from ..persistence.workspace_metadata import (
     get_workspace_metadata,
     upsert_workspace_metadata,
 )
+from .backend_policy import WORKSPACE_FILE_LIMIT
 
 _PREFIX = 'assistant_sandbox_revision_'
 _MAX_BRANCHES = 8
@@ -171,7 +171,7 @@ class CheckpointHistory:
             for path in paths[offset : offset + 100]
         ]
         end = offset + len(page)
-        return {'entries': page, 'next_offset': end if end < len(paths) else None}
+        return {'revision': head['revision'], 'entries': page, 'next_offset': end if end < len(paths) else None}
 
     @staticmethod
     def _write_target(head, request):
@@ -201,17 +201,23 @@ class CheckpointHistory:
             raise BoxValidationError('Save a checkpoint before managing versions')
         index = _index(head)
         if request.action == 'list':
-            if spec.managed_assistant or head.get('pending_files'):
-                atomic_checkout = False
-            else:
-                _, info = await transfer(spec, identity=True)
-                atomic_checkout = self.checkpoints.supports_checkout(info)
-            actions = ['list', 'files', 'read', 'diff', 'fork', 'drop', 'retain']
-            if atomic_checkout:
-                actions.extend(('switch', 'rollback', 'load'))
-                if not head.get('roots'):
+            pending = head.get('checkout')
+            actions = ['list', 'files', 'read', 'diff']
+            if not pending:
+                actions.extend(('fork', 'drop', 'retain'))
+            info, local = {}, False
+            if not spec.managed_assistant and not head.get('pending_files'):
+                writer, info = await transfer(spec, identity=True)
+                local = info['exists'] and writer == head['writer']
+            atomic_checkout = self.checkpoints.supports_checkout(info)
+            if atomic_checkout and not info['awake']:
+                if not pending or 'write' not in pending:
+                    actions.append('load')
+                    if local:
+                        actions.extend(('switch', 'rollback'))
+                if local and 'max_entries' in info and not head.get('roots') and (not pending or 'write' in pending):
                     actions.append('write')
-            if head.get('checkout'):
+            if pending:
                 actions.append('cancel')
             return {
                 'actions': actions,
@@ -223,6 +229,8 @@ class CheckpointHistory:
                 'unsaved_changes': bool(head.get('pending_files')),
             }
         if request.action == 'diff':
+            if request.expected_revision is not None and head['revision'] != request.expected_revision:
+                raise BoxValidationError('Checkpoint changed. Refresh the diff from the first page')
             return await self._diff(context, head, request.version, request.offset or 0)
         if request.action in ('files', 'read'):
             return await self.inspect(
@@ -260,7 +268,7 @@ class CheckpointHistory:
         changed = {**head, 'history': _trim(index), 'revision': uuid.uuid4().hex}
         changed.pop('checkout', None)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            await self.checkpoints._replace(context, raw, changed)
+            await self.checkpoints._replace(context, raw, changed, touch=True)
             if action == 'cancel':
                 await self.checkpoints.verify(spec, transfer, head)
             await self.collect(uow, context, head, changed)
@@ -281,6 +289,8 @@ class CheckpointHistory:
             # Explicit handoff. The regular install path refuses a different existing tree.
             require_settled(head)
         if request.action == 'write':
+            if 'max_entries' not in info:
+                raise BoxValidationError('Upgrade the Box Runtime to edit workspace files')
             target, manifest, delta = self._write_target(head, request)
             index = self.advance(head, uuid.uuid4().hex)
         else:

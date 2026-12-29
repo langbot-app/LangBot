@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 FILE_LIMIT = 1024 * 1024
 REVISION = r"^[0-9a-f]{32}$"
@@ -49,6 +49,18 @@ class WorkspaceOperation(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=4096)
     replacement: str | None = Field(default=None, max_length=FILE_LIMIT)
 
+    @field_validator("path")
+    @classmethod
+    def validate_path(cls, path: str | None) -> str | None:
+        if path is None:
+            return None
+        parts = path.split("/")
+        if "\\" in path or "\x00" in path or any(p in ("", ".", "..") for p in parts):
+            raise ValueError("Expected a relative project file path")
+        if any(len(part.encode("utf-8")) > 255 for part in parts):
+            raise ValueError("Workspace file names cannot exceed 255 UTF-8 bytes")
+        return path
+
     @model_validator(mode="after")
     def check_arguments(self):
         required = {
@@ -58,7 +70,9 @@ class WorkspaceOperation(BaseModel):
             "search": {"version", "path", "text"},
             "write": {"expected_revision", "path", "content_base64"},
             "edit": {"expected_revision", "path", "text", "replacement"},
-            "diff": {"version"},
+            "diff": {"version", "expected_revision"}
+            if self.offset or self.expected_revision is not None
+            else {"version"},
             "retain": {"expected_revision", "keep"},
             "fork": {"expected_revision", "branch", "version"},
             "switch": {"expected_revision", "branch"},
@@ -72,12 +86,6 @@ class WorkspaceOperation(BaseModel):
             supplied.discard("offset")
         if supplied != required:
             raise ValueError(f"Invalid arguments for {self.action}")
-        if self.path is not None and (
-            "\\" in self.path
-            or "\x00" in self.path
-            or any(p in ("", ".", "..") for p in self.path.split("/"))
-        ):
-            raise ValueError("Expected a relative project file path")
         if self.content_base64 is not None:
             try:
                 data = base64.b64decode(self.content_base64, validate=True)

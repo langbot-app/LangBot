@@ -14,6 +14,19 @@ def test_operation_validation():
             WorkspaceOperation(
                 action="write", expected_revision=revision, path=path, content_base64=""
             )
+    WorkspaceOperation(
+        action="write", expected_revision=revision, path="文" * 85, content_base64=""
+    )
+    with pytest.raises(ValueError, match="255"):
+        WorkspaceOperation(
+            action="edit",
+            expected_revision=revision,
+            path="文" * 86,
+            text="a",
+            replacement="",
+        )
+    with pytest.raises(ValueError):
+        WorkspaceOperation(action="diff", version=revision, offset=100)
     for bad in ["%", base64.b64encode(b"a" * (1024 * 1024 + 1)).decode()]:
         with pytest.raises(ValueError):
             WorkspaceOperation(

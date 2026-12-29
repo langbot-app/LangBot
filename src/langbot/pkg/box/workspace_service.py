@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import base64
 
-from langbot_plugin.box.client import WORKSPACE_FILE_LIMIT, WorkspaceOperation
+from langbot_plugin.box import client as box_client
 from langbot_plugin.box.errors import BoxValidationError
 
+from .backend_policy import WORKSPACE_FILE_LIMIT
 from .checkpoints import WorkspaceCheckpoints
 
 
@@ -28,10 +29,10 @@ class AssistantWorkspace:
     async def _transfer(self, spec, **params):
         return await self._checkpoint(spec, self.action, **params)
 
-    async def _run(self, request: WorkspaceOperation) -> dict:
+    async def _run(self, request: box_client.WorkspaceOperation) -> dict:
         return await self.store.history.run(self.execution, self.spec, self._transfer, request)
 
-    async def operate(self, request: WorkspaceOperation) -> dict:
+    async def operate(self, request: box_client.WorkspaceOperation) -> dict:
         if request.action == 'list':
             state = await self._run(request)
             actions = set(state['actions'])
@@ -44,13 +45,13 @@ class AssistantWorkspace:
             return await self._run(request)
         version = request.version
         if request.action == 'edit':
-            state = await self._run(WorkspaceOperation(action='list'))
+            state = await self._run(box_client.WorkspaceOperation(action='list'))
             if request.expected_revision != state['revision']:
                 raise BoxValidationError('Checkpoint changed. Refresh the version list')
             if not {'read', 'write'} <= set(state['actions']):
                 raise BoxValidationError('Editing is unavailable for this workspace')
             version = state['branches'][state['active']]
-        item = await self._run(WorkspaceOperation(action='read', version=version, path=request.path))
+        item = await self._run(box_client.WorkspaceOperation(action='read', version=version, path=request.path))
         data = base64.b64decode(item['content_base64'], validate=True)
         try:
             contents = data.decode('utf-8')
@@ -60,13 +61,14 @@ class AssistantWorkspace:
             # Bound the response even for a single very long matching line.
             matches = [i for i, line in enumerate(contents.splitlines(), 1) if request.text in line]
             return {'lines': matches[:100], 'truncated': len(matches) > 100}
-        if contents.count(request.text) != 1:
+        start = contents.find(request.text)
+        if start < 0 or start != contents.rfind(request.text):
             raise BoxValidationError('Edit requires exactly one match')
         updated = contents.replace(request.text, request.replacement, 1).encode('utf-8')
         if len(updated) > WORKSPACE_FILE_LIMIT:
             raise BoxValidationError('Workspace writes cannot exceed 1 MiB')
         return await self._run(
-            WorkspaceOperation(
+            box_client.WorkspaceOperation(
                 action='write',
                 expected_revision=request.expected_revision,
                 path=request.path,

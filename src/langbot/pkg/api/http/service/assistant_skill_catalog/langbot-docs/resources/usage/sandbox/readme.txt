@@ -158,9 +158,11 @@ If saving a managed workspace fails, `checkpoint_status` becomes `unsaved`. Losi
 
 ### Access project files without starting compute
 A signed-in account with `workspace.update` can send `{"action":"list"}` to `POST /api/v1/assistant/sandbox/versions`. Use the returned `actions`. Include the current `expected_revision` on each mutation. After an uncertain response, refresh and check the content before proceeding. In-session tools continue to work on the running directory.
-- `diff` compares `version` with the active tip and accepts `offset` for paging. `search` takes `version`, a relative `path` and literal `text` and returns up to 100 matching UTF-8 line numbers.
+- `diff` compares `version` with the active tip and returns `revision`. To continue, pass `next_offset` as `offset` and the first page's `revision` as `expected_revision`. Restart from page one after a conflict. `search` takes `version`, a relative `path` and literal `text` and returns up to 100 matching UTF-8 line numbers.
 - `write` takes `path` and `content_base64`. `edit` takes `path`, unique `text` and `replacement`. Select an existing parent directory outside reserved input and output paths.
 - A local snapshot requires a sleeping, fully loaded project and atomic checkout for writes. Each file must fit 1 MiB and the RPC page and workspace budgets. When `checkout` reports a pending write, verify its path and digest and complete it only with the same bytes. Managed pools cannot edit in place.
+Each path component is limited to 255 UTF-8 bytes. For version management, use matching Core, SDK and Runtime versions. An older SDK can start Core, but version management requires an upgrade.
+On Linux with local assistant checkpoints, a non-root Runtime uses its UID and GID for the Docker assistant so it can replace the sleeping tree. Docker installations with user namespace mapping retain their existing identity. If an older tree has non-empty directories owned by another user, save it and restore the verified checkpoint on a fresh Runtime before editing.
 
 ## Workspace sandbox settings
 Select Docker, E2B, OpenSandbox or nsjail in **Settings → Models & services → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.

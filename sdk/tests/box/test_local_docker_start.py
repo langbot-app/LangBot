@@ -2,6 +2,8 @@
 
 from contextlib import asynccontextmanager
 import logging
+import os
+import sys
 from unittest.mock import AsyncMock
 
 import pytest
@@ -165,3 +167,34 @@ async def test_reconciled_start_retires_only_the_durable_marker(tmp_path, monkey
         assert not rt._failed_start_workspaces
         assert not path.with_suffix(".docker-start").exists()
         assert (path / "keep").read_text() == "durable"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux bind ownership")
+@pytest.mark.parametrize("security", ["ordinary", "rootless", "timeout"])
+async def test_checkpoint_assistant_docker_user(tmp_path, monkeypatch, security):
+    launches = []
+
+    async def run(args, **kwargs):
+        if args[1] == "info":
+            return _CommandResult(
+                0, f'["name={security}"]', "", timed_out=security == "timeout"
+            )
+        if args[1] == "run":
+            launches.append(args)
+        return _CommandResult(0, "", "")
+
+    ctx = context()
+    async with docker_runtime(tmp_path, monkeypatch, run) as rt:
+        rt._box_config["assistant_workspace_checkpoints"] = True
+        monkeypatch.setattr(os, "geteuid", lambda: 1008)
+        if security == "timeout":
+            with pytest.raises(BoxError, match="identity probe timed out"):
+                await rt.create_session(spec(ctx), ctx)
+            assert not launches
+            return
+        await rt.create_session(spec(ctx), ctx)
+        (args,) = launches
+        if security == "ordinary":
+            assert args[args.index("--user") + 1] == f"1008:{os.getegid()}"
+        else:
+            assert "--user" not in args

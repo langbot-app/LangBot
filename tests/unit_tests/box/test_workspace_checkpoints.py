@@ -475,10 +475,14 @@ async def test_reduced_checkout_limits_leave_current_project_available(tmp_path,
         await store.history.run(context, spec, transfer, switch)
     assert await store.current(context) == before
     assert document.read_bytes() == b'small'
+    # Older Runtimes cannot preflight direct writes or report a confirmed conflict.
+    assert 'write' not in (await store.history.run(context, spec, transfer, SandboxVersions(action='list')))['actions']
+    request = SandboxVersions(action='write', expected_revision=current, path='second', content_base64='YQ==')
+    with pytest.raises(BoxValidationError, match='Upgrade the Box Runtime'):
+        await store.history.run(context, spec, transfer, request)
     info['max_entries'] = 1
     with pytest.raises(BoxValidationError, match='entry limit'):
-        add = SandboxVersions(action='write', expected_revision=current, path='second', content_base64='YQ==')
-        await store.history.run(context, spec, transfer, add)
+        await store.history.run(context, spec, transfer, request)
     assert await store.current(context) == before
     assert not (project / 'second').exists()
     assert (await store.save(context, spec, transfer))['revision'] != current
@@ -735,6 +739,8 @@ async def test_administrator_file_checkout_and_lost_receipt(tmp_path, artifact_s
             rollback = await versions('rollback', version=original, expected_revision=restored['revision'])
         assert rollback['branches'] == {'main': original, 'experiment': branch}
         service.client = peer
+        available = (await versions('list'))['actions']
+        assert 'load' in available and not {'write', 'edit', 'switch', 'rollback'} & set(available)
         # A fresh placement can start from one root without fetching the large shared object.
         loaded = await versions('load', expected_revision=rollback['revision'], roots=['note'])
         assert loaded['transfer_bytes'] < 3 * 1024 * 1024

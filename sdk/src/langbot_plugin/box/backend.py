@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 import uuid
 import tempfile
 from typing import TYPE_CHECKING, Generic, TypeVar
@@ -578,6 +579,38 @@ class CLISandboxBackend(BaseSandboxBackend):
 
         args.extend(self._build_resource_limit_args(spec))
 
+        local = spec._local_workspace
+        if (
+            self.name == "docker"
+            and sys.platform.startswith("linux")
+            and spec.durable_workspace == "assistant"
+            and local is not None
+            and local.checkpoints
+            and os.geteuid() != 0
+        ):
+            # A stopped project must be writable and removable by the Runtime.
+            # Rootless Docker already maps container root to the daemon owner.
+            security = await self._run_command(
+                [self.command, "info", "--format", "{{json .SecurityOptions}}"],
+                timeout_sec=5,
+                check=True,
+            )
+            if security.timed_out:
+                raise BoxError("Docker workspace identity probe timed out")
+            try:
+                options = json.loads(security.stdout)
+            except ValueError as exc:
+                raise BoxError("Invalid Docker security options") from exc
+            if not isinstance(options, list) or not all(
+                isinstance(x, str) for x in options
+            ):
+                raise BoxError("Invalid Docker security options")
+            if not any(
+                option.startswith(("name=rootless", "name=userns"))
+                for option in options
+            ):
+                args.extend(["--user", f"{os.geteuid()}:{os.getegid()}"])
+
         if spec.read_only_rootfs:
             args.append("--read-only")
             args.extend(["--tmpfs", "/tmp:size=64m"])
@@ -629,7 +662,6 @@ class CLISandboxBackend(BaseSandboxBackend):
 
         start_task = None
         rejected = False
-        local = spec._local_workspace
         try:
             await self._prepare_artifacts(container_name, spec)
             if local is not None:

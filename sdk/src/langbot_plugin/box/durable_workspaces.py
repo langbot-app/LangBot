@@ -217,6 +217,10 @@ class DurableWorkspaceManager:
             )
         async with self._checkpoint_owner(spec, context) as (spec, active):
             if active and not (identity or abort):
+                if replace_digest is not None:
+                    raise BoxSessionConflictError(
+                        "The workspace was reopened before checkout"
+                    )
                 raise BoxValidationError(
                     "Wait for the durable workspace to sleep before checkpoint or restore"
                 )
@@ -289,7 +293,12 @@ class DurableWorkspaceManager:
                             "Workspace verification only accepts a manifest"
                         )
                     snapshots.verify_tree(
-                        path, entries, limit, quota, self._runtime.max_workspace_entries
+                        path,
+                        entries,
+                        limit,
+                        quota,
+                        self._runtime.max_workspace_entries,
+                        replacing=not managed and not attempt,
                     )
                     return writer, None
                 snapshots.hydrate(

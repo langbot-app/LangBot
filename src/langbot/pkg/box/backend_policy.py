@@ -8,11 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from langbot_plugin.box import client as box_client
 from langbot_plugin.box.errors import BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
-from langbot_plugin.box.client import workspace_profiles
 
 BIND_MOUNT_BACKENDS = ('docker', 'nsjail')
+WORKSPACE_FILE_LIMIT = getattr(box_client, 'WORKSPACE_FILE_LIMIT', 1024 * 1024)
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,17 @@ class WorkspaceStorage:
                 raise BoxValidationError(f'{self.label} requires network access')
 
 
-_STORAGE = {name: WorkspaceStorage(**profile) for name, profile in workspace_profiles().items()}
+if hasattr(box_client, 'workspace_profiles'):
+    _STORAGE = {name: WorkspaceStorage(**profile) for name, profile in box_client.workspace_profiles().items()}
+else:
+    # SDK 0.7.38 predates provider discovery. Preserve its existing mount and mismatch checks.
+    _STORAGE = {
+        'local': WorkspaceStorage('local', portable_snapshots=True),
+        'juicefs': WorkspaceStorage(
+            'JuiceFS', 'juicefs_workspace', 'supports_juicefs_workspace', 'juicefs_auto_mount', mounted=True
+        ),
+        'opensandbox': WorkspaceStorage('OpenSandbox', 'opensandbox_workspace', volume_backend='opensandbox'),
+    }
 _VOLUME_BACKENDS = {store.volume_backend: store for store in _STORAGE.values() if store.volume_backend}
 # Never selectable by the self-hosted provider setting or a request.
 _MANAGED_FILES = WorkspaceStorage('Managed file pool', managed_pool=True)

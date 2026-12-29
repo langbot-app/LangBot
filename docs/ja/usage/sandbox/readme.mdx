@@ -223,9 +223,13 @@ LANGBOT_BOX_JUICEFS_BIN=/usr/local/bin/juicefs
 
 `workspace.update` を持つログイン済みアカウントで `POST /api/v1/assistant/sandbox/versions` に `{"action":"list"}` を送信し、`actions` の操作を使います。変更時は最新の `expected_revision` が必要です。応答が不明なら先に内容を再確認します。実行中のツールは従来の作業ディレクトリを使用します。
 
-- `diff` は `version` と現在の先頭を比較し、`offset` でページを指定できます。`search` は `version`、相対 `path`、`text` を受け取り、UTF-8 の一致行番号を最大 100 件返します。
+- `diff` は `version` と現在の先頭を比較します。次のページでは `next_offset` を `offset` に、最初のページの `revision` を `expected_revision` に指定します。競合時は先頭から取得し直してください。`search` は `version`、相対 `path`、`text` を受け取り、UTF-8 の一致行番号を最大 100 件返します。
 - `write` は `path` と `content_base64`、`edit` は `path`、一意に一致する `text` と `replacement` を受け取ります。既存の親ディレクトリを指定し、予約された入出力パスは避けてください。
 - ローカルの書き込みには休眠中の完全な作業ツリーと原子的な切り替えが必要です。1 ファイル 1 MiB までで、RPC ページと容量の制限も適用されます。`checkout` が保留状態ならパスとダイジェストを確認し、同じ内容で完了してください。マネージドプールは直接書き込みに対応しません。
+
+パスの各要素は UTF-8 で 255 バイトまでです。バージョン管理には対応する Core、SDK、Runtime を使用してください。旧 SDK でも Core は起動しますが、バージョン管理には更新が必要です。
+
+Linux でローカルのチェックポイントを使う場合、非 root の Runtime は休眠中のディレクトリを交換できるよう、Docker アシスタントを同じ UID と GID で起動します。ユーザー名前空間のマッピングが有効な場合は従来の実行ユーザーを維持します。別のユーザーが所有する空ではないディレクトリがある場合は、チェックポイントを保存して確認し、新しい Runtime に復元してから編集してください。
 
 ## ワークスペースのサンドボックス設定
 

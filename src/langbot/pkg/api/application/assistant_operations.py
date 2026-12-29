@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langbot_plugin.box.errors import BoxError
-from langbot_plugin.box.client import WorkspaceOperation
+from langbot_plugin.box import client as box_client
+from langbot_plugin.box.errors import BoxError, BoxValidationError
+from pydantic import model_validator
 
 from ..authz import Permission
 from ..context import PrincipalType
@@ -22,8 +23,18 @@ class SandboxSettings(Input):
     network: bool | None = None
 
 
-class SandboxVersions(WorkspaceOperation, Input):
-    pass
+if TYPE_CHECKING or hasattr(box_client, 'WorkspaceOperation'):
+
+    class SandboxVersions(box_client.WorkspaceOperation, Input):
+        pass
+
+else:
+
+    class SandboxVersions(Input):
+        @model_validator(mode='before')
+        @classmethod
+        def require_sdk(cls, value):
+            raise BoxValidationError('Upgrade the Box SDK to manage workspace versions')
 
 
 class RecordSettings(Input):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -16,6 +17,7 @@ import tempfile
 import uuid
 import zipfile
 
+from .errors import BoxSessionConflictError
 from .file_io import read_workspace_file
 
 MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024
@@ -172,7 +174,7 @@ def _identity(info):
     ]
 
 
-def _scan(root: Path, known, limit, max_entries, quota):
+def _scan(root: Path, known, limit, max_entries, quota, *, replacing=False):
     if not root.is_dir() or root.is_symlink():
         raise ValueError("Durable workspace is absent")
     entries, blobs = [], {}
@@ -194,6 +196,14 @@ def _scan(root: Path, known, limit, max_entries, quota):
             identities.append(_identity(info))
             entry = {"path": relative, "mode": info.st_mode & 0o777}
             if stat.S_ISDIR(info.st_mode):
+                if (
+                    replacing
+                    and os.geteuid() not in (0, info.st_uid)
+                    and any(path.iterdir())
+                ):
+                    raise BoxSessionConflictError(
+                        "Cannot replace a non-empty directory owned by another user. Save a checkpoint and restore it on a fresh Runtime"
+                    )
                 entry["kind"] = "directory"
             elif stat.S_ISLNK(info.st_mode):
                 entry.update(kind="link", target=os.readlink(path))
@@ -278,10 +288,10 @@ def capture(root: Path, known, limit, quota, max_entries):
     return archive
 
 
-def verify_tree(root, entries, limit, quota, max_entries):
+def verify_tree(root, entries, limit, quota, max_entries, *, replacing=False):
     if not root.is_dir() or root.is_symlink():
         raise ValueError("Target workspace is absent or invalid")
-    actual, _, _ = _scan(root, None, limit, max_entries, quota)
+    actual, _, _ = _scan(root, None, limit, max_entries, quota, replacing=replacing)
     validate(actual, quota=quota, max_entries=max_entries)
     if actual != entries:
         raise ValueError("Target workspace already exists and differs from checkpoint")
@@ -305,7 +315,9 @@ def remove_private_tree(tree: Path):
     for parent, directories, _ in os.walk(tree, followlinks=False):
         for name in directories:
             child = Path(parent, name)
-            if stat.S_ISDIR(child.lstat().st_mode):
+            info = child.lstat()
+            # Removing an empty directory only needs write access to its parent.
+            if stat.S_ISDIR(info.st_mode) and os.geteuid() in (0, info.st_uid):
                 child.chmod(0o700)
     shutil.rmtree(tree)
 
@@ -413,6 +425,14 @@ def hydrate(
     if replace_digest is not None:
         if not atomic_checkout_available():
             raise ValueError("Atomic workspace checkout is unavailable")
+        if first:
+            # The private staging prefix also counts toward the host's byte limit.
+            path_max = os.pathconf(root.parent, "PC_PATH_MAX")
+            if path_max > 0 and any(
+                len(os.fsencode(stage / "workspace" / e["path"])) >= path_max
+                for e in entries
+            ):
+                raise BoxSessionConflictError("The target workspace path is too long")
         manifest_hash += ":" + replace_digest
     if first:
         if stage.exists():
@@ -432,14 +452,14 @@ def hydrate(
     reusable = {}
     if replace_digest is not None:
         # The Runtime owner lock excludes acquisition through the final swap.
-        current, _, _ = _scan(root, None, limit, max_entries, quota)
+        current, _, _ = _scan(root, None, limit, max_entries, quota, replacing=True)
         current_digest = manifest_digest(current)
         if current_digest == manifest_digest(entries):
             # The last response or the database commit may have been lost.
             discard_stage(root, attempt)
             return
         if current_digest != replace_digest:
-            raise ValueError(
+            raise BoxSessionConflictError(
                 "Workspace has unsaved changes. Save a checkpoint before switching versions"
             )
         # Copy unchanged bytes directly into the private tree, without a second
@@ -504,4 +524,10 @@ def hydrate(
         # Check the assembled bytes, including those received on earlier pages.
         verify_tree(staging, entries, limit, quota, max_entries)
         _exchange(staging, root)
-    discard_stage(root, attempt)
+    # Publication is complete. Keep the journal for the next cleanup attempt.
+    try:
+        discard_stage(root, attempt)
+    except OSError:
+        logging.getLogger(__name__).warning(
+            "Published checkpoint but could not remove staging", exc_info=True
+        )
