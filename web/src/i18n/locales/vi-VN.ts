@@ -1435,6 +1435,8 @@ const viVN = {
     },
   },
   common: {
+    settingsChanged:
+      'Cài đặt đã thay đổi ở nơi khác. Thay đổi của bạn chưa được lưu. Hãy xem lại cài đặt mới nhất trước khi thử lại.',
     advancedSettings: 'Cài đặt nâng cao',
     refresh: 'Làm mới',
     clickToCopy: 'Nhấp để sao chép',

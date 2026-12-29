@@ -182,10 +182,12 @@ export default function PipelineExtension({
     return `${author}/${name}`;
   };
 
+  const revision = useRef<string | undefined>(undefined);
   const loadExtensions = async () => {
     try {
       setLoading(true);
       const data = await backendClient.getPipelineExtensions(pipelineId);
+      revision.current = data.revision;
 
       setEnableAllPlugins(data.enable_all_plugins ?? true);
       setEnableAllMCPServers(data.enable_all_mcp_servers ?? true);
@@ -240,6 +242,16 @@ export default function PipelineExtension({
     }
   };
 
+  const refreshAfterConflict = async () => {
+    if (isOperationsDirty) {
+      // An unrelated switch must not discard a pending tool selection.
+      toast.error(t('plugins.configConflict'));
+      return;
+    }
+    toast.error(t('common.settingsChanged'));
+    await loadExtensions();
+  };
+
   const saveToBackend = async (
     plugins: Plugin[],
     mcpServers: MCPServer[],
@@ -260,7 +272,7 @@ export default function PipelineExtension({
       const boundMCPServerIds = mcpServers.map((server) => server.uuid || '');
       const boundSkillIds = skills.map((skill) => skill.name);
 
-      await backendClient.updatePipelineExtensions(
+      const saved = await backendClient.updatePipelineExtensions(
         pipelineId,
         boundPluginsArray,
         boundMCPServerIds,
@@ -272,9 +284,16 @@ export default function PipelineExtension({
         undefined,
         savedWorkspaceOperationsRef.current,
         savedPlatformToolsRef.current,
+        undefined,
+        revision.current,
       );
+      revision.current = saved?.revision ?? revision.current;
       toast.success(t('pipelines.extensions.saveSuccess'));
     } catch (error) {
+      if ((error as { code?: string })?.code === 'config_conflict') {
+        await refreshAfterConflict();
+        return;
+      }
       console.error('Failed to save extensions:', error);
       toast.error(t('pipelines.extensions.saveError'));
       // Reload on error to restore correct state
@@ -285,7 +304,7 @@ export default function PipelineExtension({
   const saveAllowReminders = async (value: boolean) => {
     setAllowReminders(value);
     try {
-      await backendClient.updatePipelineExtensions(
+      const saved = await backendClient.updatePipelineExtensions(
         pipelineId,
         selectedPlugins.map((plugin) => ({
           author: plugin.manifest.manifest.metadata.author || '',
@@ -301,9 +320,15 @@ export default function PipelineExtension({
         savedWorkspaceOperationsRef.current,
         savedPlatformToolsRef.current,
         value,
+        revision.current,
       );
+      revision.current = saved?.revision ?? revision.current;
       toast.success(t('pipelines.extensions.saveSuccess'));
-    } catch {
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'config_conflict') {
+        await refreshAfterConflict();
+        return;
+      }
       setAllowReminders(!value);
       toast.error(t('pipelines.extensions.saveError'));
     }
@@ -324,7 +349,7 @@ export default function PipelineExtension({
       );
       const boundSkillIds = selectedSkills.map((skill) => skill.name);
 
-      await backendClient.updatePipelineExtensions(
+      const saved = await backendClient.updatePipelineExtensions(
         pipelineId,
         boundPluginsArray,
         boundMCPServerIds,
@@ -336,12 +361,19 @@ export default function PipelineExtension({
         undefined,
         opsToSave,
         allowedPlatformTools,
+        undefined,
+        revision.current,
       );
+      revision.current = saved?.revision ?? revision.current;
       savedWorkspaceOperationsRef.current = opsToSave;
       savedPlatformToolsRef.current = allowedPlatformTools;
       setWorkspaceOperations(opsToSave);
       toast.success(t('workspaceOperations.saveSuccess'));
     } catch (error) {
+      if ((error as { code?: string })?.code === 'config_conflict') {
+        toast.error(t('plugins.configConflict'));
+        return;
+      }
       console.error('Failed to save workspace operations:', error);
       const message =
         typeof error === 'object' && error && 'msg' in error

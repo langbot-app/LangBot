@@ -148,9 +148,23 @@ export default function BotDetailContent({ id }: { id: string }) {
       setIsTogglingEnable(true);
       setBotEnabled(checked);
       try {
-        await httpClient.updateBot(id, { enable: checked });
+        const result = await httpClient.updateBot(
+          id,
+          { enable: checked },
+          bot?.config_revision,
+        );
+        botFormRef.current?.advanceRevision(
+          bot?.config_revision,
+          result?.revision,
+        );
         setBot((current) =>
-          current ? { ...current, enable: checked } : current,
+          current
+            ? {
+                ...current,
+                enable: checked,
+                config_revision: result?.revision ?? current.config_revision,
+              }
+            : current,
         );
         toast.success(
           t(checked ? 'bots.enableConfirmed' : 'bots.disableConfirmed'),
@@ -158,12 +172,14 @@ export default function BotDetailContent({ id }: { id: string }) {
         refreshBots();
       } catch (error) {
         setBotEnabled(prev);
-        showBotError(error, t('bots.setBotEnableError'), t);
+        if ((error as { code?: string })?.code === 'config_conflict')
+          toast.error(t('common.settingsChanged'));
+        else showBotError(error, t('bots.setBotEnableError'), t);
       } finally {
         setIsTogglingEnable(false);
       }
     },
-    [id, botEnabled, isTogglingEnable, refreshBots, t],
+    [id, bot?.config_revision, botEnabled, isTogglingEnable, refreshBots, t],
   );
 
   function handleFormSubmit() {
@@ -187,16 +203,33 @@ export default function BotDetailContent({ id }: { id: string }) {
 
   async function saveBasicInfo(values: EntityBasicInfoValues) {
     try {
-      await httpClient.updateBot(id, {
-        name: values.name,
-        description: values.description,
-      });
-      setBot((current) => (current ? { ...current, ...values } : current));
+      const result = await httpClient.updateBot(
+        id,
+        {
+          name: values.name,
+          description: values.description,
+        },
+        bot?.config_revision,
+      );
+      botFormRef.current?.advanceRevision(
+        bot?.config_revision,
+        result?.revision,
+      );
+      setBot((current) =>
+        current
+          ? {
+              ...current,
+              ...values,
+              config_revision: result?.revision ?? current.config_revision,
+            }
+          : current,
+      );
       botFormRef.current?.syncBasicInfo(values);
       await refreshBots();
       toast.success(t('bots.saveSuccess'));
     } catch (error) {
-      showBotError(error, t('bots.saveError'), t);
+      if ((error as { code?: string })?.code !== 'config_conflict')
+        showBotError(error, t('bots.saveError'), t);
       throw error;
     }
   }

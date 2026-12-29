@@ -1,5 +1,10 @@
 {
   "editors": [
+    "a stale skill toggle cannot restore a plugin preference changed by another editor",
+    "a stale runner form cannot undo a rename or change live replies",
+    "a stale bot routing form cannot redirect live messages after a rename",
+    "bot description edits cannot undo a concurrent rename",
+    "pipeline description edits cannot undo a concurrent rename",
     "a stale developer draft cannot overwrite the owner and survives the conflict",
     "concurrent plugin saves have one winner and preserve its value after restart"
   ],

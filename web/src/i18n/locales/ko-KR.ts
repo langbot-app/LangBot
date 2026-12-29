@@ -1440,6 +1440,8 @@ const koKR = {
     },
   },
   common: {
+    settingsChanged:
+      '다른 곳에서 설정이 변경되어 저장하지 못했습니다. 최신 설정을 확인한 후 다시 시도하세요.',
     advancedSettings: '고급 설정',
     refresh: '새로 고침',
     clickToCopy: '클릭하여 복사',

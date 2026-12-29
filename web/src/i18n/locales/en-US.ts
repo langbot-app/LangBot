@@ -1435,6 +1435,8 @@ const enUS = {
     },
   },
   common: {
+    settingsChanged:
+      'Settings changed elsewhere. Your change was not saved. Review the latest settings before retrying.',
     advancedSettings: 'Advanced Settings',
     refresh: 'Refresh',
     clickToCopy: 'Click to copy',

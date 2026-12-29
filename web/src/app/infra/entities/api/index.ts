@@ -424,6 +424,7 @@ export interface AgentPlatformTool {
 }
 
 export interface Pipeline {
+  config_revision?: string;
   uuid?: string;
   name: string;
   description: string;
@@ -480,6 +481,7 @@ export interface ApiRespPlatformBot {
 }
 
 export interface Bot {
+  config_revision?: string;
   uuid?: string;
   name: string;
   description: string;
@@ -1036,6 +1038,7 @@ interface GetPipelineConfig {
 }
 
 interface GetPipeline {
+  config_revision?: string;
   config: GetPipelineConfig;
   created_at: string;
   description: string;

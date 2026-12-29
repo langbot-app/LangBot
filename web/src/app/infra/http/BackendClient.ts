@@ -885,8 +885,11 @@ export class BackendClient extends BaseHttpClient {
   public updatePipeline(
     uuid: string,
     pipeline: Partial<Pipeline>,
-  ): Promise<object> {
-    return this.put(`/api/v1/pipelines/${uuid}`, pipeline);
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/pipelines/${uuid}`, pipeline, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public deletePipeline(uuid: string): Promise<object> {
@@ -898,6 +901,7 @@ export class BackendClient extends BaseHttpClient {
   }
 
   public getPipelineExtensions(uuid: string): Promise<{
+    revision?: string;
     available_platform_tools?: AgentPlatformTool[];
     allowed_platform_tools?: string[];
     allow_reminders?: boolean;
@@ -948,7 +952,8 @@ export class BackendClient extends BaseHttpClient {
     workspace_operations?: string[],
     allowed_platform_tools?: string[],
     allow_reminders?: boolean,
-  ): Promise<object> {
+    revision?: string,
+  ): Promise<{ revision?: string }> {
     const payload: Record<string, unknown> = {
       bound_plugins,
       bound_mcp_servers,
@@ -972,7 +977,9 @@ export class BackendClient extends BaseHttpClient {
     if (allow_reminders !== undefined) {
       payload.allow_reminders = allow_reminders;
     }
-    return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload);
+    return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   // ============ WebSocket Chat API ============
@@ -1101,8 +1108,14 @@ export class BackendClient extends BaseHttpClient {
     return this.post('/api/v1/platform/bots', bot);
   }
 
-  public updateBot(uuid: string, bot: Partial<Bot>): Promise<object> {
-    return this.put(`/api/v1/platform/bots/${uuid}`, bot);
+  public updateBot(
+    uuid: string,
+    bot: Partial<Bot>,
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/platform/bots/${uuid}`, bot, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public callBotPlatformApi<T = Record<string, unknown>>(

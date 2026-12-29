@@ -5,6 +5,7 @@ from .....application import ApplicationAPIException
 from ....authz import Permission, has_permission
 from ....context import RequestContext
 from ....service.bot_errors import BotApplyError, bot_error_message
+from ....service.config_revision import ConfigConflict
 from ... import group
 
 
@@ -184,7 +185,15 @@ class BotsRouterGroup(group.RouterGroup):
                 if not isinstance(json_data, dict):
                     return self.http_status(400, 'invalid_bot_config', 'Bot configuration must be an object')
                 try:
-                    await self.ap.bot_service.update_bot(request_context, bot_uuid, json_data)
+                    revision = quart.request.headers.get('X-LangBot-Config-Revision')
+                    options = {'expected_revision': revision} if revision is not None else {}
+                    saved_revision = await self.ap.bot_service.update_bot(
+                        request_context, bot_uuid, json_data, **options
+                    )
+                    if revision is not None:
+                        return self.success(data={'revision': saved_revision})
+                except ConfigConflict:
+                    return self.http_status(409, 'config_conflict', 'Settings changed. Reload before saving again.')
                 except BotApplyError as exc:
                     return self._apply_error_response(exc)
                 except ValueError as exc:
