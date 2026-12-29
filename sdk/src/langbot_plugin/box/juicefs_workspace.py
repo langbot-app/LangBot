@@ -120,6 +120,8 @@ def _check_generation(root: Path, generation: int, *, claim: bool) -> None:
 
 class JuiceFSWorkspace(MountedWorkspace):
     provider = "juicefs"
+    agent_mount = "juicefs_auto_mount"
+    sdk_flag = "supports_juicefs_workspace"
     label = "JuiceFS"
     feature = "juicefs_workspace"
 

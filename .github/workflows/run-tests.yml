@@ -804,6 +804,7 @@ jobs:
           LANGBOT_FILE_TRANSFER_BACKEND: docker
         run: |
           uv run --no-sync pytest tests/unit_tests/box/test_workspace_checkpoints.py \
+            tests/unit_tests/box/test_workspace_providers.py \
             tests/unit_tests/box/test_managed_workspace_checkpoint.py \
             -q --tb=short --junitxml=box-checkpoint-results.xml
           uv run --no-sync pytest sdk/tests/e2e/test_box_file_transfer_live.py::test_durable_turn_sleeps_and_reopens_files \

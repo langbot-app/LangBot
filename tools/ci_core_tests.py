@@ -569,6 +569,7 @@ def suggest(paths):
         )
     if touches(
         'src/langbot/pkg/box/assistant.py',
+        'src/langbot/pkg/box/workspace_service.py',
         'src/langbot/pkg/box/checkpoint',
         'src/langbot/pkg/api/application/assistant_operations.py',
         'src/langbot/pkg/api/http/controller/groups/assistant.py',
@@ -576,9 +577,11 @@ def suggest(paths):
         'sdk/src/langbot_plugin/box/workspace_',
         'sdk/src/langbot_plugin/box/managed_files.py',
         'tests/unit_tests/box/test_workspace_checkpoints.py',
+        'tests/unit_tests/box/test_workspace_providers.py',
         'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         'sdk/tests/box/test_managed_workspace_checkpoint.py',
         'sdk/tests/box/test_workspace_checkout.py',
+        'sdk/tests/box/test_workspace_operations.py',
     ):
         notes.append(
             'For checkpoint tests on Linux, prepare Core with uv sync --dev --frozen --extra opensandbox '
@@ -588,12 +591,13 @@ def suggest(paths):
         pytest(
             'Verify administrator file checkout, branch retention, sparse handoff and managed pool recovery.',
             'tests/unit_tests/box/test_workspace_checkpoints.py',
+            'tests/unit_tests/box/test_workspace_providers.py',
             'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         )
         commands.append(
             {
                 'command': 'cd sdk && uv run --no-sync pytest -q -rs tests/box/test_managed_workspace_checkpoint.py '
-                'tests/box/test_workspace_checkout.py',
+                'tests/box/test_workspace_checkout.py tests/box/test_workspace_operations.py',
                 'reason': 'Exercise managed pools and guarded local checkout with SDK development dependencies.',
             }
         )

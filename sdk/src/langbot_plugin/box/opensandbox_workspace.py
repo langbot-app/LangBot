@@ -31,6 +31,7 @@ class OpenSandboxWorkspace(DurableWorkspace):
     """A Runtime-owned PVC. Only an opaque claim name crosses the service boundary."""
 
     provider = "opensandbox"
+    volume_backend = "opensandbox"
     label = "OpenSandbox"
     feature = "opensandbox_workspace"
 
