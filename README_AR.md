@@ -1,9 +1,6 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="res/brand/readme-dark-en.png">
-    <source media="(prefers-color-scheme: light)" srcset="res/brand/readme-light-en.png">
-    <img src="res/brand/readme-light-en.png" width="100%" alt="LangBot — AI agents that work in your chats.">
-  </picture>
+  <a href="https://langbot.app/#gh-light-mode-only"><img src="res/brand/readme-light-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+  <a href="https://langbot.app/#gh-dark-mode-only"><img src="res/brand/readme-dark-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
 </h1>
 
 <div align="center">
