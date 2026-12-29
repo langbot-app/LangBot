@@ -56,7 +56,7 @@ class KeywordMonitor(EventListener):
                 if match_keyword in match_text:
                     if plugin.check_cooldown(group_id, keyword):
                         await plugin.send_alert(group_id, sender_id, keyword, text)
-                    break  # One alert per message
+                        break  # One alert per message
 
         except Exception as e:
             logger.error(f"Error in keyword monitor: {e}\n{traceback.format_exc()}")
