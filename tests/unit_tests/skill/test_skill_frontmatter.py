@@ -3,6 +3,11 @@ import pytest
 from langbot.pkg.skill.utils import parse_frontmatter
 
 
+def test_frontmatter_with_utf8_bom():
+    content = '\ufeff---\r\nname: demo\r\n---\r\nBody'
+    assert parse_frontmatter(content) == ({'name': 'demo'}, 'Body')
+
+
 @pytest.mark.parametrize('newline', ['\n', '\r\n'])
 def test_parse_frontmatter_preserves_delimiters_inside_yaml_values(newline):
     content = newline.join(
