@@ -20,6 +20,7 @@ from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from .reply_stream import ReplyStreamRequest, ReplyStreamSession
 from .context_extensions import prepare_run_context, snapshot_turn_context
+from ..delegation import reusable_delegation_scope
 from ...utils import perf
 from ...core import app
 from ...entity.persistence.agent_run import PRIVATE_ID_PREFIX
@@ -300,6 +301,8 @@ class AgentRunOrchestrator:
             if publication_service is not None
             else None
         )
+        # An installation-owned assignment cannot send its files to the Agent's regular manager.
+        publication = adapter_context.get('_delegation_publication', publication)
         object.__setattr__(execution_query, '_output_publication', publication)
         from ...box.agent_workspace import AgentWorkspaceTurn
         from ...box.managed_turn import ManagedBoxTurn
@@ -556,7 +559,10 @@ class AgentRunOrchestrator:
                 )
 
         # A losing claimant must never enter finalization or remove another invocation's resources.
-        box_run.activate(run_id, private_workspace=private)
+        shared_assignment = handoff and reusable_delegation_scope(
+            adapter_context, execution_context, run_id, event, grant
+        )
+        box_run.activate(run_id, private_workspace=private and not shared_assignment)
         if handoff:
             await create_ledger()
         try:

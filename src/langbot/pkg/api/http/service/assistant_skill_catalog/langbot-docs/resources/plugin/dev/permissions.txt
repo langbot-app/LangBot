@@ -10,6 +10,9 @@ The flow has three steps:
 Declaring a permission does not grant it. Only a member's confirmation does.
 Plugins may explicitly request `artifact.create`, `artifact.get`, `artifact.read`, `artifact.read_content`, `artifact.retain`, `artifact.release` and `artifact.delete`. List the seven needed operation IDs individually: `artifact.*` is rejected because it also includes account-only publication and Skill-source operations. Typed calls use `self.plugin.workspace.artifact.<method>(...)`, or the run-bound `ctx.api.workspace` proxy.
 
+## Delegate to a saved Agent
+Declare `agent.list`, `agent.delegation.submit` (high risk) and `agent.delegation.receipt` (read) by name. Add `agent.delegation.cancel` (write) only if the installation needs to cancel its own work. Wildcards and quick installation do not grant new delegation permissions. Confirm these operations in Plugin permissions. Only the authorized installation can retrieve a receipt. A Runner's run-bound proxy cannot delegate.
+
 ## Declare permissions
 To render a card, declare `render.html` (or `render.text`) in `spec.permissions.workspace_operations`. Granting either requires `runtime.operate`. Use the returned workspace key directly in the reply:
 ```python

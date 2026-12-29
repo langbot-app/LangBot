@@ -557,6 +557,36 @@ _BINDINGS = (
         False,
     ),
     ('agent.list', 'agent_service', 'agent', 'AgentService', 'get_agents', 'RESOURCE_VIEW', False),
+    (
+        'agent.delegation.submit',
+        'agent_service',
+        'agent',
+        'AgentService',
+        'submit_delegation',
+        'RUNTIME_OPERATE',
+        True,
+        _PLUGIN,
+    ),
+    (
+        'agent.delegation.receipt',
+        'agent_service',
+        'agent',
+        'AgentService',
+        'delegation_receipt',
+        'RESOURCE_VIEW',
+        False,
+        _PLUGIN,
+    ),
+    (
+        'agent.delegation.cancel',
+        'agent_service',
+        'agent',
+        'AgentService',
+        'cancel_delegation',
+        'RUNTIME_OPERATE',
+        True,
+        _PLUGIN,
+    ),
     ('agent.get', 'agent_service', 'agent', 'AgentService', 'get_agent', 'RESOURCE_VIEW', False, _RESOURCE),
     ('agent.create', 'agent_service', 'agent', 'AgentService', 'create_agent', 'RESOURCE_MANAGE', True),
     ('agent.update', 'agent_service', 'agent', 'AgentService', 'update_agent', 'RESOURCE_MANAGE', True),
@@ -1333,7 +1363,9 @@ def _contract(operation_id, method):
                     'adapter_config': {'type': 'object'},
                 },
             }
-        if operation_id.startswith('knowledge.document.') and name in {'version', 'expected_version'}:
+        if operation_id == 'agent.delegation.submit' and name == 'timeout_seconds':
+            constraints = {'ge': 1, 'le': 86400, 'strict': True}
+        elif operation_id.startswith('knowledge.document.') and name in {'version', 'expected_version'}:
             # MCP builds a separate argument model from field metadata, outside Input's strict config.
             constraints = {'ge': 1, 'strict': True}
         elif operation_id == 'knowledge.file.chunks' and name == 'limit':
