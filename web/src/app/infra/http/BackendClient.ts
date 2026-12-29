@@ -3504,7 +3504,7 @@ export class BackendClient extends BaseHttpClient {
     return this.post('/api/v1/survey/dismiss', { survey_id: surveyId });
   }
 
-  public submitFeedback(data: {
+  public async submitFeedback(data: {
     content: string;
     attachments?: Array<{
       name: string;
@@ -3512,7 +3512,15 @@ export class BackendClient extends BaseHttpClient {
       data_url: string;
     }>;
   }): Promise<object> {
-    return this.post('/api/v1/survey/feedback', data);
+    // A rejected submission can still have HTTP 200. Keep the editor open
+    // until Core confirms that the feedback was delivered.
+    const { data: result } = await this.instance.post(
+      '/api/v1/survey/feedback',
+      data,
+    );
+    if (result.code !== 0)
+      throw new Error(result.msg || 'Feedback submission failed');
+    return result.data;
   }
 
   public getWorkflows(): Promise<ApiRespWorkflows> {

@@ -92,7 +92,19 @@ REQUIRED_CONTRACTS = {
     },
     'browser_pr': {'browser_' + name for name in PR_BROWSER_FEATURES},
     'daily_browser': {
-        'browser_' + name for name in ('console', 'workspace', 'extensions', 'bot', 'media', *PR_BROWSER_FEATURES)
+        'browser_' + name
+        for name in (
+            'console',
+            'workspace',
+            'extensions',
+            'bot',
+            'media',
+            'pluginpages',
+            'sequences',
+            'survey',
+            'assistant',
+            *PR_BROWSER_FEATURES,
+        )
     },
     'daily_public': {
         'browser_revoke',

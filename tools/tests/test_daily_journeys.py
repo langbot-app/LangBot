@@ -114,15 +114,33 @@ class DailyJourneyTests(unittest.TestCase):
         self.assertIn('playwright install --with-deps chromium', commands)
         self.assertIn('pnpm build', commands)
         self.assertIn('core/previous-*/*.log', commands)
-        self.assertIn('scripts/gates/check_browser_journeys.py', commands)
+        self.assertIn('scripts.gates.check_browser_journeys', commands)
+        self.assertIn('--coverage .qa/browser/browser-coverage.json', commands)
+        self.assertIn('--expected-anomalies .qa/browser/expected-log-anomalies.jsonl', commands)
         details = next(step for step in steps if '--blocked-logs' in step.get('run', ''))
         self.assertIn("steps.browser_logs.outcome == 'failure'", details['if'])
         self.assertIn('GITHUB_STEP_SUMMARY', details['run'])
-        self.assertEqual(steps[-1]['with']['path'], '.qa/browser/results/*.json')
+        self.assertEqual(
+            steps[-1]['with']['path'].splitlines(), ['.qa/browser/results/*.json', '.qa/browser/browser-coverage.json']
+        )
         self.assertFalse(any(s.get('continue-on-error') for s in steps))
         catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
         self.assertEqual(
-            set(catalog), {'bot', 'console', 'dispatch', 'extensions', 'knowledge', 'workspace', 'media', 'models'}
+            set(catalog),
+            {
+                'assistant',
+                'bot',
+                'console',
+                'dispatch',
+                'extensions',
+                'knowledge',
+                'workspace',
+                'media',
+                'models',
+                'pluginpages',
+                'sequences',
+                'survey',
+            },
         )
         specs = {p.name for p in (ROOT / 'web/tests/daily').glob('*.spec.ts')}
         self.assertEqual(specs, {name + '.spec.ts' for name in catalog} | {'public-journeys.spec.ts'})
@@ -157,7 +175,10 @@ class DailyJourneyTests(unittest.TestCase):
         self.assertIn('core/previous-*/*.log', commands)
         self.assertFalse(any(s.get('continue-on-error') for s in [selected, *checks]))
         (upload,) = [s for s in checks if 'uses' in s]
-        self.assertEqual(upload['with']['path'], '.qa/browser/results/*.json')
+        self.assertIn('--coverage .qa/browser/browser-coverage.json', commands)
+        self.assertEqual(
+            upload['with']['path'].splitlines(), ['.qa/browser/results/*.json', '.qa/browser/browser-coverage.json']
+        )
 
     def test_pr_browser_plan_rejects_empty_duplicate_and_unapproved_groups(self):
         select = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['pr_groups']
@@ -216,6 +237,56 @@ class DailyJourneyTests(unittest.TestCase):
             self.assertIn('03:12:01', summary)
             self.assertNotIn('private user content', summary)
             self.assertNotIn(folder, summary)
+
+    def test_generated_browser_actions_are_deterministic_bounded_and_valid(self):
+        from tests.daily.browser_sequences import plan
+
+        for invalid in (True, -1, 2**63, '1', None):
+            with self.assertRaises(ValueError):
+                plan(invalid)
+        self.assertNotEqual(plan(1), plan(2))
+        for seed in [*range(100), 2**63 - 1]:
+            actions = plan(seed)
+            self.assertEqual(actions, plan(seed))
+            for tab in (0, 1):
+                edits = [op for index, op in actions['edits'] if index == tab]
+                self.assertCountEqual(edits, ['draft', 'rename', 'cancel'] * 2 + ['save', 'reload'])
+                turns = [op for index, op in actions['messages'] if index == tab]
+                self.assertCountEqual(turns, ['send'] * 3 + ['reset', 'reload', 'reload'])
+                self.assertLess(turns.index('send'), turns.index('reset'))
+            size = 1
+            for index, op in actions['copies']:
+                self.assertIn(index, range(size))
+                if op == 'delete':
+                    self.assertNotEqual(index, 0)
+                    size -= 1
+                elif op == 'copy':
+                    size += 1
+            self.assertEqual(size, 2)
+
+    def test_browser_sequence_receipt_must_match_its_seed_and_all_actions(self):
+        from tests.daily.browser_sequences import expected_steps, plan
+
+        check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']
+        steps = expected_steps(plan(101))
+        self.assertEqual(len(steps), 37)
+        receipt = {
+            'passed': True,
+            'seed': 101,
+            'cases': [{'name': 'cycle', 'status': 'passed'}],
+            'restarts': [{'mode': 'restart', 'exit_code': 0, 'termination': 'stopped', 'runner_reply': True}],
+        }
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()):
+            directory = Path(folder)
+
+            def verify(items):
+                (directory / 'sequences.json').write_text(json.dumps(dict(receipt, steps=items)))
+                check(directory, {'sequences': ['cycle']})
+
+            verify(steps)
+            for bad in ([], steps[:-1], steps + steps[:1], steps[::-1], expected_steps(plan(102))):
+                with self.assertRaises(ValueError):
+                    verify(bad)
 
     def test_browser_votes_require_every_case_restart_and_receiver(self):
         check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']

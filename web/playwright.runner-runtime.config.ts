@@ -22,6 +22,13 @@ export default defineConfig({
   outputDir: process.env.LANGBOT_RUNNER_BROWSER_OUTPUT,
   use: {
     actionTimeout: daily ? 15_000 : 0,
+    // The sidebar can fetch public release notes even with Core telemetry off.
+    // Keep Chromium on the local application, Runtime and loopback peers.
+    launchOptions: {
+      args: [
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+      ],
+    },
     baseURL: `http://127.0.0.1:${port}`,
     trace: daily ? 'off' : 'retain-on-failure',
     ...devices['Desktop Chrome'],

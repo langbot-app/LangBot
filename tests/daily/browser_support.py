@@ -42,6 +42,18 @@ def add_provider(client, backend, name):
     )['uuid']
 
 
+def create_chat_pipeline(client, runner, model, name):
+    pipeline = api(client.post('/api/v1/pipelines', json={'name': name, 'description': ''}))['uuid']
+    path = f'/api/v1/pipelines/{pipeline}'
+    config = api(client.get(path))['pipeline']['config']
+    config['ai']['runner'] = {'id': runner, 'expire-time': 0}
+    config['ai']['runner_config'] = {
+        runner: {'model': {'primary': model}, 'box-enabled': False, 'enable-all-tools': False, 'tools': []}
+    }
+    api(client.put(path, json={'config': config}))
+    return pipeline
+
+
 def add_chat_model(client, provider, name, *, extra_args=None):
     return api(
         client.post(

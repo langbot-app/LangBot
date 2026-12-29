@@ -56,6 +56,13 @@ class WebSelectionTests(unittest.TestCase):
                     self.assertNotIn('runner-real-runtime', target)
                 self.assertLessEqual(set(WEB_INSTALLED.get(name, ())), set(approved))
 
+    def test_feedback_editor_requires_the_retry_regression_without_booting_core(self):
+        path = 'web/src/app/home/components/home-sidebar/FeedbackPopover.tsx'
+        plan = select_web([path])
+        self.assertEqual(plan['mode'], 'focused')
+        self.assertIn('survey-widget', plan['specs'])
+        self.assertFalse(core([path])['startup_lanes'])
+
     def test_leaf_button_keeps_consumers_but_does_not_boot_core(self):
         plan = select_web([TITLE])
         self.assertEqual(plan['mode'], 'focused')

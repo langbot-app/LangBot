@@ -869,13 +869,55 @@ the account forms themselves.
 | Feature | Runs on | What the result proves |
 | --- | --- | --- |
 | [Models](../../web/tests/daily/models.spec.ts) | PR, Daily | LocalAgent sends the expected previous turn after reload and Core restart. Two tabs keep distinct histories. Reset keeps the neighboring tab's context. A 503 retry sends the same prompt twice and persists one answer. |
-| [Knowledge](../../web/tests/daily/knowledge.spec.ts) | PR, Daily | Upload real ZIP and Word files through the UI. Check indexed names, retrieval and replacement of old text. Repair a partial upload without duplicating a file. Verify revision-specific evidence at the model, restore, delete and reconcile competing writes. |
-| [Dispatch](../../web/tests/daily/dispatch.spec.ts) | PR, Daily | Import a workflow from a loopback Space catalogue, reload and run its bound model. Append a prompt while preserving the model. Compare schedules with signed deliveries and execute a saved graph from a second HTTP Bot. |
+| [Knowledge](../../web/tests/daily/knowledge.spec.ts) | PR, Daily | Create and edit local providers and models. Check the selected model on the wire, delete it and verify isolation. Upload ZIP and Word files, repair a partial batch, compare a retained original with its revised index, and check retrieval, restore, deletion and competing writes. |
+| [Dispatch](../../web/tests/daily/dispatch.spec.ts) | PR, Daily | Import a workflow from a loopback Space catalogue and run its bound model. Check copy isolation, version restore and deletion. Edit tables and rows, reload and check retained values. Append a prompt while preserving the model. Compare schedules with signed deliveries and execute a graph from a second HTTP Bot. |
 | [Console](../../web/tests/daily/console.spec.ts) | Daily | Redeem a desktop launch code in a clean browser. Start on the recovery page with a saved URL and retry offline and online. Check login, independent copies, draft isolation, interrupted writes and reconnection after restart. |
 | [Workspace](../../web/tests/daily/workspace.spec.ts) | Daily | A revoked invitation stays closed after restart. A viewer registers in a second browser. Role changes affect the editor and an authorized edit is visible to the owner. |
 | [Chat media](../../web/tests/daily/media.spec.ts) | Daily | Compare the chosen bytes to the installed Runner's digest and read history with the dialog ID observed on the WebSocket. Check tab and account isolation, attachment removal and a pending image across restart. |
+| [Generated sequences](../../web/tests/daily/sequences.spec.ts) | Daily | Interleave two editors and two chat sessions. Compare drafts, names, saved configuration, exact history and replies against a separate model. Track copies across cancellation, deletion and Core restart. |
+| [Surveys](../../web/tests/daily/survey.spec.ts) | Daily | A loopback Space peer rejects the first response, verifies the retry and captures feedback. Verify the first and twentieth Bot replies, then dismiss the second survey and restart. |
 | [Bots](../../web/tests/daily/bot.spec.ts) | Daily | Verify delivery after changing a binding and restarting, blocking and unblocking a conversation, event deduplication, admin commands and monitoring records for concurrent chats. |
-| [Extensions](../../web/tests/daily/extensions.spec.ts) | Daily | Check agent debug and settings, skill metadata and persisted instructions, tool discovery on a real local MCP service and selected plugin grants. |
+| [Extensions](../../web/tests/daily/extensions.spec.ts) | Daily | Check agent settings, selective Skill ZIP import and published files. Verify local MCP tools, resource cache, UTF-8 preview limits, binary handling, enablement, deletion and plugin grants. |
+| [Plugin pages](../../web/tests/daily/pluginpages.spec.ts) | Daily | Preview an SDK-built FAQ package, install and approve it in the UI. Edit and delete entries through its iframe, restart Core, and compare search and dashboard data. |
+| [Workspace assistant](../../web/tests/daily/assistant.spec.ts) | Daily | Verify the model input after a restart or model change, switch conversations, save an approval mode, export and retract feedback, and check unsent drafts and disabled sandbox status. |
+
+The model editor also uses a private HTTP provider for embedding, rerank, ASR
+and TTS probes. The fixture checks the model names and request counts, including
+a rejected probe and its correction. The ASR and TTS checks cover request
+handling only. Knowledge checks which revisions reach the embedding endpoint
+during index creation, removal of a vector index, file retention, rename, image
+bytes and deletion. A disposable SQLite fixture recreates legacy passages
+without originals and checks page boundaries and file switching.
+Dispatch compares an interrupted schedule with its workflow
+execution and opens older runs through both pagination and a bookmarked URL.
+
+Console checks registration redirects, password recovery navigation, OAuth
+cancellation and missing parameters, plus wizard draft recovery. Workspace checks
+invitation correction, member removal, time-zone inheritance, retention changes,
+operation log settings and alerts with every delivery channel disabled. A local
+renderer records health checks to distinguish the saved address from a draft.
+The execution environment check refreshes the disabled Box state without
+provisioning a sandbox.
+Bots verifies context reset with the next model request, monitoring history,
+neighboring conversations and push notifications received on loopback.
+Extensions also tests draft and saved MCP connections and agent deletion.
+FAQ data survives a restart. Reinstalling the plugin requires fresh approval and
+creates a new installation with its own entries.
+
+Daily also exercises Chat copy and deletion, independent drafts, Skill selection
+and wizard delivery through an installed HTTP Bot. Console first cancels a
+wizard exit, then skips setup in the browser. It also resumes a saved draft.
+Extensions checks Agent creation,
+execution details, command routing, log refresh and local sharing previews
+without publishing. A packaged Webhook plugin verifies saved settings,
+attachment removal and delivery filters against actual loopback requests.
+
+Use `python tools/ci_core_tests.py suggest --paths <file>` to find focused
+replays. [WebUI PR selection](#webui-pr-selection) controls CI independently.
+When adding
+Daily-only coverage, register the group in the Daily manifest and required
+contracts. Keep the PR group list explicit so adding a group does not silently
+increase the work for unrelated PRs.
 
 The separate [startup check](../../web/tests/e2e/runner-real-runtime.spec.ts)
 saves, copies and executes a pipeline on PR and Daily. The [public browser check](../../web/tests/daily/public-journeys.spec.ts)
@@ -893,16 +935,17 @@ export LANGBOT_LEGACY_PLUGIN_ROOT="$PWD/plugins"
 uv run --no-sync pytest tests/daily/test_browser_journeys.py --required-suite daily_browser \
   --basetemp="$out/work" --junitxml="$out/journeys.xml" --tb=short -q
 python tools/verify_junit.py "$out/journeys.xml"
-python scripts/gates/check_browser_journeys.py "$out/results"
+uv run --no-sync python -m scripts.gates.check_browser_journeys "$out/results" --coverage "$out/browser-coverage.json"
 uv run --no-sync python -m tools.runners.log_scan \
   --input "$out/work/test_browser_*/core/*.log" "$out/work/test_browser_*/core/previous-*/*.log" \
+  --expected-anomalies "$out/expected-log-anomalies.jsonl" \
   --allowlist tools/log_scan_allowlist.yaml --output "$out/log-scan"
 ```
 
 For targeted diagnosis, select a feature directly, for example
 `pytest 'tests/daily/test_browser_journeys.py::test_browser_roundtrip[bot]'`.
 For the PR subset use `--required-suite browser_pr` and verify its results with
-`uv run --no-sync python -m scripts.gates.check_browser_journeys "$out/results" --pr`.
+`uv run --no-sync python -m scripts.gates.check_browser_journeys "$out/results" --pr --coverage "$out/browser-coverage.json"`.
 Keep model traffic on the loopback [mock_llm](../../tests/utils/mock_llm.py)
 fixture. Add the scenario in the feature's Python setup and use
 [browser_support](../../tests/daily/browser_support.py) to register its provider.
@@ -915,7 +958,56 @@ Keep the [case manifest](../../tests/daily/browser_cases.json) aligned with
 intentional test additions. A missing, duplicate, skipped or failing browser
 case fails its group. A successful browser report alone cannot satisfy a
 failed receiver or model assertion. Only the per-feature JSON receipts are
-uploaded. Keep raw browser reports, test data and account state private.
+uploaded with the static route index. Keep raw browser reports, test data and account state private.
+
+The disabled search probe asserts the exact 503 and application error before
+recording an expected access log. The alerts exercise requires a failed QA
+Runner turn and unchanged notification settings. Only these requests declare
+run-local log expectations, one occurrence per fingerprint within the request
+window. Other failures still block the job.
+
+#### Replaying generated browser actions
+
+The Daily browser job uses the GitHub run ID as the default sequence seed.
+The local default is `20261229`. To replay, use the same revision and Python
+3.12 environment as the original run. Read the seed and the ordered operations
+from `results/sequences.json`, including the partial list on failure.
+
+```sh
+out=$(mktemp -d)
+LANGBOT_BROWSER_RESULTS="$out/results" LANGBOT_BROWSER_SEED=52367933405 \
+  uv run --no-sync pytest 'tests/daily/test_browser_journeys.py::test_browser_roundtrip[sequences]' \
+  --basetemp="$out/work" -q --tb=short
+```
+
+The [generator](../../tests/daily/browser_sequences.py) preserves prerequisites
+such as sending before resetting and never deleting the original chat.
+The gate checks 37 ordered actions across three Playwright titles. The seed
+reproduces operation order. Browser timing, generated IDs and scheduling can
+vary. Keep specific failures as deterministic regression cases as well.
+
+#### Finding untested paths
+
+The PR and Daily summaries count main-frame visits and observed HTTP responses.
+Their artifacts include `browser-coverage.json` and the per-feature receipts under
+`results/`. Compare runs with the same suite and source route inventory.
+
+1. Look at `unvisited_pages`, `unobserved_routes` and `non_2xx_only`. Check whether
+   the UI actually calls an endpoint. Some routes are service-only.
+2. Follow `pages` and `http` back to the feature and test title. A redirect, a
+   background read or a 2xx response alone does not verify a business outcome.
+   Check the assertion and choose a missing action, failure or recovery path.
+3. Add that case to the group and manifest. Check its result independently and
+   compare the new receipt with the previous one. The percentage has no threshold.
+   Missing or malformed evidence fails the group.
+
+The observer uses static page paths in `web/src/router.tsx` except the root
+redirect and the shared [HTTP inventory](../capabilities/coverage.py) under
+`/api/v1/`. It records only template names, status codes and unmatched counts.
+Fixture requests, API readbacks, WebSockets and external sites are excluded.
+The standalone Runner and public checks are outside this index. The separate
+[business contract report](#business-behavior-coverage) requires named assertions
+and does not credit browser traffic as a passed contract.
 
 A restart replaces Core, retaining its data directory and the separate
 Runtime. Each replacement must produce a new PID and a fresh Runner reply.

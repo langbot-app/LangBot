@@ -184,6 +184,8 @@ def classify(paths):
             # This standalone probe has an explicit Core test target in tools/ci_core_tests.py.
             lanes |= {'core', 'packaging'}
         elif under(path, 'tools/'):
+            if path in {'tools/capabilities/browser_coverage.py', 'tools/capabilities/coverage.py'}:
+                lanes.add('frontend')
             if path in E2E_TOOL_PATHS:
                 # Imported by tests/e2e/test_*.py; keep full E2E and LocalAgent lanes active.
                 lanes |= {'core', 'box', 'packaging'}
