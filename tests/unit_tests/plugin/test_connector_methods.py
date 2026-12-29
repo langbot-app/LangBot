@@ -9,6 +9,7 @@ Tests cover:
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -838,6 +839,33 @@ class TestSetPluginConfig:
         runtime.register_installation_binding.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_config_write_waits_for_inflight_workspace_snapshot(self):
+        connector = create_mock_connector()
+        configure_handler(connector, AsyncMock())
+        read = asyncio.Event()
+
+        async def snapshot(*_):
+            read.set()
+            return TEST_EXECUTION_CONTEXT, SimpleNamespace(
+                installation_uuid='current', runtime_revision=1, install_info={}, tombstoned_at=True
+            )
+
+        connector._setting_for_plugin = snapshot
+        execute = AsyncMock(return_value=SimpleNamespace(rowcount=1))
+        connector.ap.persistence_mgr.execute_async = execute
+        # Model _synchronize_workspace between reading settings and registering
+        # the old binding. The write must not overtake that registration.
+        async with connector._state_lock:
+            save = asyncio.create_task(
+                connector.set_plugin_config('author', 'plugin', {}, expected_revision='current:1')
+            )
+            await asyncio.wait_for(read.wait(), timeout=2)
+            writes_during_sync = execute.await_count
+        assert await asyncio.wait_for(save, timeout=2) == {'revision': 'current:2'}
+        assert writes_during_sync == 0
+        execute.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_updates_revision_then_applies_desired_state(self):
         """Config changes are fenced by a new runtime revision."""
         get_connector_module()
@@ -870,6 +898,7 @@ class TestSetPluginConfig:
         connector.ap.persistence_mgr.execute_async = AsyncMock(return_value=SimpleNamespace(rowcount=1))
 
         await connector.set_plugin_config('author', 'plugin', {'setting': 'value'})
+        assert not connector._state_lock.locked()
 
         applied_binding = connector.handler.apply_plugin_installation.await_args.args[0]
         assert applied_binding.runtime_revision == 2
