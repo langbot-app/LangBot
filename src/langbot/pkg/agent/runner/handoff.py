@@ -134,8 +134,6 @@ class EventHandoff:
             or not agent_id
         ):
             raise ValueError('Invalid event source or target')
-        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 86400:
-            raise ValueError('Invalid dispatch lifetime')
         ids = [] if artifact_ids is None else artifact_ids
         if not isinstance(ids, list):
             raise ValueError('Expected a file selection')
@@ -145,7 +143,7 @@ class EventHandoff:
         binding = await self._binding(sender, agent_id)
         return await self._accept(sender, run_id, owner, request_id, request, binding, run_id, ttl_seconds)
 
-    async def delegate(self, caller, request_id, action_spec):
+    async def delegate(self, caller, request_id, action_spec, *, timeout_seconds=300):
         """Admit an installation-owned assignment without exposing the Host submission API."""
         run_id, owner = _identity(caller, request_id, plugin=True)
         if not {'agent.list', 'agent.delegation.submit', 'agent.delegation.receipt'}.issubset(
@@ -158,9 +156,11 @@ class EventHandoff:
         request = {'action_spec': adapter['_isolated_schedule'].action_spec}
         if request['action_spec']['private_files']:
             await self.ap.artifact_service.authorize_delegation_files(caller)
-        return await self._accept(caller, run_id, owner, request_id, request, binding, event.event_id, 900)
+        return await self._accept(caller, run_id, owner, request_id, request, binding, event.event_id, timeout_seconds)
 
     async def _accept(self, sender, run_id, owner, request_id, request, binding, event_id, ttl_seconds):
+        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 86400:
+            raise ValueError('Invalid dispatch lifetime')
         agent_id = binding.agent_id
         fingerprint = _digest([request_id, agent_id, request, ttl_seconds])
         files = self.ap.artifact_service

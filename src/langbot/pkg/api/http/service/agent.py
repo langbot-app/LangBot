@@ -23,6 +23,7 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.api.entities.builtin.provider import prompt as provider_prompt
 
 from ....core import app
+from ....agent.assignment import DelegationSpec
 from ....agent.runner.config_resolver import RunnerConfigResolver
 from ....agent.runner.config_schema import extract_prompt_config
 from ....agent.runner.errors import RunnerNotFoundError
@@ -171,9 +172,13 @@ class AgentService:
             caller, request_id, agent_uuid, payload.get('text'), source='api', artifact_ids=payload.get('artifact_ids')
         )
 
-    async def submit_delegation(self, context: RequestContext, request_id: str, action_spec: dict) -> dict:
+    async def submit_delegation(
+        self, context: RequestContext, request_id: str, action_spec: DelegationSpec, timeout_seconds: int = 300
+    ) -> dict:
         try:
-            return await self.ap.agent_run_orchestrator.handoffs.delegate(context, request_id, action_spec)
+            return await self.ap.agent_run_orchestrator.handoffs.delegate(
+                context, request_id, action_spec, timeout_seconds=timeout_seconds
+            )
         except PermissionError as exc:
             raise PermissionDeniedError('agent.delegation.submit') from exc
 

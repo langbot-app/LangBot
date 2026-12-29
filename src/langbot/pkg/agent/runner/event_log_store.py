@@ -221,6 +221,7 @@ class EventLogStore:
         actor_id: str | None = None,
         limit: int = 100,
         binding_id: str | None = None,
+        source_conversation_id: str | None = None,
     ) -> list[dict[str, typing.Any]]:
         """List queued or leased steering source events for recovery.
 
@@ -228,12 +229,16 @@ class EventLogStore:
         reconstruct inputs that were pulled but never acknowledged.
         """
         limit = max(1, min(int(limit), 100))
+        # Some sources write the original session directly. Search both IDs in one ordered page.
+        ledger_ids = [conversation_id]
+        if source_conversation_id and source_conversation_id != conversation_id:
+            ledger_ids.append(source_conversation_id)
         async with self._session_factory() as session:
             query = (
                 sqlalchemy.select(EventLog)
                 .where(
                     EventLog.event_type == 'message.received',
-                    EventLog.conversation_id == conversation_id,
+                    EventLog.conversation_id.in_(ledger_ids),
                     EventLog.runner_id == runner_id,
                 )
                 .where(self._steering_field('status').in_(['queued', 'claimed']))
@@ -243,10 +248,18 @@ class EventLogStore:
                 query = query.where(EventLog.actor_id == actor_id)
             if bot_id is not None:
                 query = query.where(EventLog.bot_id == bot_id)
-            if binding_id is not None:
-                query = query.where(
-                    EventLog.run_id.in_(sqlalchemy.select(AgentRun.run_id).where(AgentRun.binding_id == binding_id))
-                )
+            if binding_id is not None or source_conversation_id is not None:
+                source = sqlalchemy.select(AgentRun.run_id).where(AgentRun.run_id == EventLog.run_id)
+                if binding_id is not None:
+                    source = source.where(AgentRun.binding_id == binding_id)
+                if source_conversation_id is not None:
+                    # The same actor may have used both shared and per-member sessions in this
+                    # group. Check the original Runner identity before paging or reserving inputs.
+                    original = json_text(self.engine, AgentRun.authorization_json, 'conversation_id')
+                    source = source.where(
+                        sqlalchemy.func.coalesce(original, AgentRun.conversation_id) == source_conversation_id
+                    )
+                query = query.where(source.exists())
             if workspace_id is not None:
                 query = query.where(EventLog.workspace_id == workspace_id)
             if thread_id is None:

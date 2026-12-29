@@ -77,6 +77,13 @@ class SuggestTests(unittest.TestCase):
         for target in ('test_file_batches.py', 'test_network_file_plugin_runtime.py'):
             self.assertTrue(any(target in item['command'] for item in checks['commands']))
 
+    def test_plugin_delegation_runs_without_an_official_consumer(self):
+        for source in ('assignment.py', 'delegation.py'):
+            plan = suggest(['src/langbot/pkg/agent/' + source])
+            self.assertTrue({'persistence', 'permissions'}.issubset(plan['lanes']))
+            for target in ('test_delegation.py', 'test_event_handoff.py', 'p0_permissions'):
+                self.assertTrue(any(target in item['command'] for item in plan['commands']))
+
     def test_direct_delegation_selects_the_installed_board(self):
         for source in ('plugins/misc/AgentTeam/main.py', 'src/langbot/pkg/agent/runner/handoff.py'):
             checks = suggest([source])

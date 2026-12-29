@@ -17,7 +17,7 @@ description: プラグインに必要な権限を宣言し、ワークスペー�
 
 ## 保存済みの Agent に直接依頼する
 
-`agent.list`、`agent.delegation.submit`（高リスク）、`agent.delegation.receipt`（読み取り）を個別に宣言します。自身の依頼を取り消す場合のみ `agent.delegation.cancel`（書き込み）を追加します。ワイルドカードでは許可されません。結果を照会できるのは許可された依頼元のインストールだけです。実行に紐づいた Runner のプロキシからは依頼できません。
+`agent.list`、`agent.delegation.submit`（高リスク）、`agent.delegation.receipt`（読み取り）を個別に宣言します。自身の依頼を取り消す場合のみ `agent.delegation.cancel`（書き込み）を追加します。ワイルドカードやクイックインストールでは新しい委任権限は付与されません。プラグインの権限画面で個別に許可します。結果を照会できるのは許可された依頼元のインストールだけです。実行に紐づいた Runner のプロキシからは依頼できません。
 
 ## 権限を宣言する
 

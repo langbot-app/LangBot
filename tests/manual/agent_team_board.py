@@ -26,7 +26,7 @@ from tests.integration.api.test_plugin_permission_lifecycle import ROOT, instanc
 def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     """Use real plugins, Core, storage, Agent orchestration and a deterministic model-free Runner."""
     plugin = ROOT / 'plugins/misc/AgentTeam'
-    prefix = '/api/v1/plugins/huanghuoguoguo/AgentTeam'
+    prefix = '/api/v1/plugins/langbot-team/AgentTeam'
     ledger = f'file:{instance.directory}/instance/data/langbot.db?mode=ro'
 
     def request(url, method='POST', **kwargs):

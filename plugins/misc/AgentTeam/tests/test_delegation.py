@@ -57,6 +57,15 @@ async def test_terminal_receipts_complete_once_without_public_history(status):
     c.host.schedule.get.assert_not_awaited()
 
 
+async def test_board_applies_its_own_output_budget_to_longer_replies():
+    c = Client()
+    key = await c.setup()
+    await c.call('dispatch', id=key, agent='writer')
+    c.host.finish(output='a' * 5000)
+    attempt = (await c.call('sync'))['cards'][0]['attempts'][0]
+    assert attempt['output'] == 'a' * 4000 and attempt['truncated']
+
+
 async def test_withheld_file_reply_does_not_block_or_complete_the_card():
     c = Client()
     key = await c.setup()

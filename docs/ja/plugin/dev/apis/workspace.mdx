@@ -28,7 +28,7 @@ submitted = await api.call(
 receipt = await api.call("agent.delegation.receipt", request_id=attempt_id)
 ```
 
-応答が失われた場合は同じ ID で照会します。実行記録が残っている間は、同じ ID と引数で再送しても同じ実行が返ります。新しい試行には別の ID を使います。`completed`、`failed`、`cancelled`、`timeout` のいずれかになるまで照会します。制限時間の 900 秒には待ち時間も含まれます。`agent.delegation.cancel` には同じ `request_id` を渡し、最終状態を確認します。
+応答が失われた場合は同じ ID で照会します。実行記録が残っている間は、同じ ID と引数で再送しても同じ実行が返ります。新しい試行には別の ID を使います。`completed`、`failed`、`cancelled`、`timeout` のいずれかになるまで照会します。省略可能な `timeout_seconds` には待ち時間も含まれます。範囲は 1～86,400 秒、既定値は 300 秒です。`result_summary` は最終回答を最大 20,000 文字まで返し、それを超える場合は `truncated` が有効になります。`agent.delegation.cancel` には同じ `request_id` を渡し、最終状態を確認します。
 
 `requested_tools` で申請したツールは Agent の設定と現在の権限に基づいて確認されます。信頼できるディレクトリを再利用するには `schedule.sandbox` の許可と `sandbox_scope` が必要です。ファイルの受け渡しではスコープを省略し、`action_spec` で `private_files=True` または `artifact_ids` を指定します。`artifact.get`、`artifact.read`、`artifact.retain`、`artifact.release` を許可してください。実行ごとに専用のディレクトリが用意されます。`output_artifact_ids` に含まれるのは Runner が `ctx.commit_run_files()` で依頼元に公開したファイルだけです。利用後は保存したファイルを解放します。読み取り権限を取り消すと回答とファイル ID は非表示になります。
 

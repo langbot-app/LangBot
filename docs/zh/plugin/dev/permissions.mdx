@@ -17,7 +17,7 @@ description: 声明插件需要的权限，并了解工作区成员如何授予�
 
 ## 直接委派给已保存的 Agent
 
-请逐项声明 `agent.list`、`agent.delegation.submit`（高风险）和 `agent.delegation.receipt`（读取）。需要取消本安装实例的委派时，再申请 `agent.delegation.cancel`（写入）。通配符不包含委派权限。只有获授权的发起安装实例可以查询回执，Runner 绑定当前运行的代理不能发起委派。
+请逐项声明 `agent.list`、`agent.delegation.submit`（高风险）和 `agent.delegation.receipt`（读取）。需要取消本安装实例的委派时，再申请 `agent.delegation.cancel`（写入）。通配符和快捷安装都不会新增委派权限，请在插件权限中逐项确认。只有获授权的发起安装实例可以查询回执，Runner 绑定当前运行的代理不能发起委派。
 
 ## 声明权限
 

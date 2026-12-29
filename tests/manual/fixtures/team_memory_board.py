@@ -12,7 +12,7 @@ import yaml
 
 from tests.integration.api.test_plugin_permission_lifecycle import ROOT, package
 
-TEAM = 'huanghuoguoguo/AgentTeam'
+TEAM = 'langbot-team/AgentTeam'
 LTM = 'langbot-team/LongTermMemory'
 PC = 'langbot-team/PowerContext'
 

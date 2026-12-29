@@ -346,6 +346,20 @@ def test_delegation_is_available_only_to_explicit_installation_grants():
 
 
 @pytest.mark.asyncio
+async def test_quick_install_requires_explicit_delegation_consent(app):
+    from langbot.pkg.api.application.api import ApplicationAPI
+
+    app.application_api = ApplicationAPI(None)
+    selected = ['agent.delegation.receipt', 'agent.delegation.submit', 'agent.list']
+    setting = installation({'workspace_operations': selected}, {}, enabled=False)
+    result = await auto_confirm_declared(app, context(), setting)
+    assert result['grants']['workspace_operations'] == ['agent.list']
+    await change_permissions(app, context(), setting, workspace_operations=selected, capabilities=[], confirm=True)
+    result = await auto_confirm_declared(app, context(), setting)
+    assert result['grants']['workspace_operations'] == selected
+
+
+@pytest.mark.asyncio
 async def test_quick_install_never_opts_in_to_team_memory(app):
     selected = ['agent.context.query', 'schedule.plugin_tools', 'schedule.sandbox']
     setting = installation({'capabilities': selected}, {}, enabled=False)

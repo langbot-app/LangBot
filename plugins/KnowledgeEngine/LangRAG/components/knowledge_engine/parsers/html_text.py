@@ -250,35 +250,21 @@ def _extract_structured_text(container) -> list[str]:
 
 def _extract_table(table_element) -> str:
     """Convert a BeautifulSoup table element into a Markdown table string."""
-    headers = None
     rows = []
     for tr in table_element.find_all('tr'):
-        th_cells = [escape_markdown_table_cell(th.get_text(separator=' ', strip=True)) for th in tr.find_all('th')]
-        td_cells = [escape_markdown_table_cell(td.get_text(separator=' ', strip=True)) for td in tr.find_all('td')]
-        if headers is None and th_cells:
-            headers = th_cells + td_cells
-            continue
-        cells = td_cells or th_cells
+        # A row can mix th and td cells, so read both in document order.
+        cells = [
+            escape_markdown_table_cell(cell.get_text(separator=' ', strip=True)) for cell in tr.find_all(['th', 'td'])
+        ]
         if cells:
             rows.append(cells)
 
-    if not headers and not rows:
+    if not rows:
         return ''
 
-    if not headers:
-        headers = rows[0]
-        rows = rows[1:]
-
-    col_count = max(len(headers), *(len(row) for row in rows)) if rows else len(headers)
-    headers = _pad_table_row(headers, col_count)
-    lines = [
-        '| ' + ' | '.join(headers) + ' |',
-        '| ' + ' | '.join(['---'] * col_count) + ' |',
-    ]
-
-    for row_cells in rows:
-        lines.append('| ' + ' | '.join(_pad_table_row(row_cells, col_count)) + ' |')
-
+    col_count = max(len(row) for row in rows)
+    lines = ['| ' + ' | '.join(_pad_table_row(row, col_count)) + ' |' for row in rows]
+    lines.insert(1, '| ' + ' | '.join(['---'] * col_count) + ' |')
     return '\n'.join(lines)
 
 

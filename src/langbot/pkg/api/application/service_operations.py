@@ -1363,7 +1363,9 @@ def _contract(operation_id, method):
                     'adapter_config': {'type': 'object'},
                 },
             }
-        if operation_id.startswith('knowledge.document.') and name in {'version', 'expected_version'}:
+        if operation_id == 'agent.delegation.submit' and name == 'timeout_seconds':
+            constraints = {'ge': 1, 'le': 86400, 'strict': True}
+        elif operation_id.startswith('knowledge.document.') and name in {'version', 'expected_version'}:
             # MCP builds a separate argument model from field metadata, outside Input's strict config.
             constraints = {'ge': 1, 'strict': True}
         elif operation_id == 'knowledge.file.chunks' and name == 'limit':

@@ -47,8 +47,9 @@ class Host:
             call=AsyncMock(side_effect=self.delegate),
         )
 
-    def delegate(self, operation, *, request_id, action_spec=None):
+    def delegate(self, operation, *, request_id, action_spec=None, timeout_seconds=None):
         if operation == 'agent.delegation.submit':
+            assert timeout_seconds == 900
             if request_id not in self.tasks:
                 self.tasks[request_id] = {'action_spec': deepcopy(action_spec)}
                 self.runs[request_id] = {'run_id': uuid4().hex, 'status': 'queued'}

@@ -40,6 +40,8 @@ from ...entity.persistence.agent_run import (
 
 UTC = datetime.timezone.utc
 HANDOFF_QUEUE = '__host_eba__'
+# Bound the plugin RPC independently of any consumer's display budget.
+MAX_DELEGATION_RESULT_CHARS = 20_000
 RUN_STATUSES = {'created', 'queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'timeout'}
 TERMINAL_STATUSES = {'completed', 'failed', 'cancelled', 'timeout'}
 
@@ -1014,8 +1016,8 @@ class RunLedgerStore:
                 else None,
                 'started_at': _as_utc(run.started_at).isoformat() if run.started_at else None,
                 'finished_at': _as_utc(run.finished_at).isoformat() if run.finished_at else None,
-                'result_summary': text[:4000],
-                'truncated': len(text) > 4000,
+                'result_summary': text[:MAX_DELEGATION_RESULT_CHARS],
+                'truncated': len(text) > MAX_DELEGATION_RESULT_CHARS,
                 'result_withheld': withheld,
                 'with_files': bool(handoff.get('with_files')),
             }

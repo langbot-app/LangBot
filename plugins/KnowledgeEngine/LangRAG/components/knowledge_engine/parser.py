@@ -494,23 +494,21 @@ class FileParser:
         return await self._run_sync(_parse_markdown_sync)
 
     def _extract_table_to_markdown_sync(self, table_element) -> str:
-        headers = [escape_markdown_table_cell(th.get_text().strip()) for th in table_element.find_all('th')]
         rows = []
         for tr in table_element.find_all('tr'):
-            cells = [escape_markdown_table_cell(td.get_text().strip()) for td in tr.find_all('td')]
+            # A row can mix th and td cells, so read both in document order.
+            cells = [escape_markdown_table_cell(cell.get_text().strip()) for cell in tr.find_all(['th', 'td'])]
             if cells:
                 rows.append(cells)
 
-        if not headers and not rows:
+        if not rows:
             return ''
 
-        table_lines = []
-        if headers:
-            table_lines.append(' | '.join(headers))
-            table_lines.append(' | '.join(['---'] * len(headers)))
+        if table_element.find('th') is None:
+            return '\n'.join(' | '.join(row) for row in rows)
 
-        for row_cells in rows:
-            padded_cells = row_cells + [''] * (len(headers) - len(row_cells)) if headers else row_cells
-            table_lines.append(' | '.join(padded_cells))
-
+        # A leading spanning header can be narrower than later rows.
+        col_count = max(len(row) for row in rows)
+        table_lines = [' | '.join(row + [''] * (col_count - len(row))) for row in rows]
+        table_lines.insert(1, ' | '.join(['---'] * col_count))
         return '\n'.join(table_lines)

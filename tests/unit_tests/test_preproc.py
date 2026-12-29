@@ -168,6 +168,54 @@ async def test_preproc_resolves_host_tools_for_plugin_runner():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('selected', 'fallbacks', 'lookups'),
+    [
+        pytest.param([], [], 0, id='no-tools-no-fallback'),
+        pytest.param([], ['model-2'], 0, id='no-tools-with-fallback'),
+        pytest.param(['unavailable'], ['model-2'], 1, id='unavailable-tool-with-fallback'),
+    ],
+)
+async def test_empty_tool_selection_stays_resolved(selected, fallbacks, lookups):
+    from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
+
+    preproc_module, _ = _import_preproc_modules()
+    app = _make_app(skill_service=None)
+    app.tool_mgr.get_resolved_tool_catalog.return_value = [{'name': 'echo', 'source': 'mcp', 'source_id': 'demo'}]
+    query = _make_query()
+    config = query.pipeline_config['ai']['runner_config'][_RUNNER_ID]
+    config.update({'enable-all-tools': False, 'tools': selected})
+    config['model']['fallbacks'] = fallbacks
+
+    await stage_process_capture(preproc_module, app, query)
+
+    assert app.tool_mgr.get_resolved_tool_catalog.await_count == lookups
+    assert query.use_funcs == []
+    policy = QueryEntryAdapter.config_to_agent_config(query, _RUNNER_ID).resource_policy
+    assert policy.allowed_tool_names == []
+    assert policy.allowed_tool_sources == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('abilities', 'available'), [([], False), (['func_call'], True)])
+async def test_fallback_keeps_tools_but_knowledge_hint_tracks_primary(abilities, available):
+    preproc_module, _ = _import_preproc_modules()
+    app = _make_app(skill_service=None)
+    app.model_mgr.get_model_by_uuid.return_value.model_entity.abilities = abilities
+    app.tool_mgr.get_resolved_tool_catalog.return_value = [
+        {'name': 'query_knowledge', 'source': 'plugin', 'source_id': 'langbot-team/AgenticRAG'}
+    ]
+    query = _make_query()
+    query.pipeline_config['ai']['runner_config'][_RUNNER_ID]['model']['fallbacks'] = ['model-2']
+
+    await stage_process_capture(preproc_module, app, query)
+
+    app.tool_mgr.get_resolved_tool_catalog.assert_awaited_once()
+    assert [tool.name for tool in query.use_funcs] == ['query_knowledge']
+    assert query.variables['_host_query_knowledge_available'] is available
+
+
+@pytest.mark.asyncio
 async def test_preproc_keeps_host_skill_tools_visible_when_skill_service_missing():
     preproc_module, entities_module = _import_preproc_modules()
 

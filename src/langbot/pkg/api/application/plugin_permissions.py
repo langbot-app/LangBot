@@ -455,6 +455,13 @@ async def auto_confirm_declared(ap, context, setting) -> dict:
     if _catalog_only(setting.permission_declaration):
         # Quick installs and upgrades retain the user's choices, including an empty selection.
         declaration['workspace_operations'] = previous['workspace_operations']
+    else:
+        # Silent upgrades cannot opt an installation into background Agent execution.
+        declaration['workspace_operations'] = [
+            name
+            for name in declaration['workspace_operations']
+            if not name.startswith('agent.delegation.') or name in previous['workspace_operations']
+        ]
     validate_grant_change(
         ap,
         context,

@@ -501,6 +501,8 @@ def suggest(paths):
     if touches(
         'src/langbot/pkg/storage/artifact_references.py',
         'src/langbot/pkg/agent/runner/handoff.py',
+        'src/langbot/pkg/agent/assignment.py',
+        'src/langbot/pkg/agent/delegation.py',
         'src/langbot/pkg/utils/execution_lease.py',
         'src/langbot/pkg/workspace/service.py',
         'tests/unit_tests/agent/test_handoff_',
@@ -515,11 +517,25 @@ def suggest(paths):
     ):
         pytest(
             'Check durable event admission, lease takeover, file ownership and result recovery.',
+            'tests/unit_tests/agent/test_delegation.py',
             'tests/unit_tests/agent/test_handoff_ledger.py',
             'tests/unit_tests/agent/test_handoff_workers.py',
             'tests/integration/storage/test_event_handoff.py',
             'tests/integration/storage/test_event_sources.py',
             'tests/integration/storage/test_eba_artifacts.py',
+        )
+    if touches(
+        'src/langbot/pkg/agent/assignment.py',
+        'src/langbot/pkg/agent/delegation.py',
+        'src/langbot/pkg/agent/runner/handoff.py',
+        'src/langbot/pkg/api/application/plugin_permissions.py',
+    ):
+        pytest(
+            'Check delegation through installed plugin identities with LANGBOT_PERMISSION_E2E=1.',
+            'tests/integration/api/test_plugin_permission_lifecycle.py',
+            'tests/integration/api/test_application_foundation.py',
+            '--required-suite',
+            'p0_permissions',
         )
     task_files = touches(
         'src/langbot/pkg/agent/runner/run_ledger_store.py',

@@ -17,7 +17,7 @@ Plugins may explicitly request `artifact.create`, `artifact.get`, `artifact.read
 
 ## Delegate to a saved Agent
 
-Declare `agent.list`, `agent.delegation.submit` (high risk) and `agent.delegation.receipt` (read) by name. Add `agent.delegation.cancel` (write) only if the installation needs to cancel its own work. Wildcards do not grant delegation. Only the authorized installation can retrieve a receipt. A Runner's run-bound proxy cannot delegate.
+Declare `agent.list`, `agent.delegation.submit` (high risk) and `agent.delegation.receipt` (read) by name. Add `agent.delegation.cancel` (write) only if the installation needs to cancel its own work. Wildcards and quick installation do not grant new delegation permissions. Confirm these operations in Plugin permissions. Only the authorized installation can retrieve a receipt. A Runner's run-bound proxy cannot delegate.
 
 ## Declare permissions
 

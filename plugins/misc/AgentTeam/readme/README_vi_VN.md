@@ -2,6 +2,8 @@
 
 ## Dự án, nhiệm vụ và cách phối hợp
 
+Mã plugin chính thức là `langbot-team/AgentTeam`. Nếu phiên bản cũ có tác giả khác, hãy đợi các tác vụ đang chờ và đang chạy hoàn tất, lưu kết quả rồi vô hiệu hóa bản cũ nhưng giữ lại lịch sử. Cài riêng bản chính thức và xác nhận quyền. Bảng, thư mục làm việc và quyền không tự động chuyển sang bản mới.
+
 Sau khi nâng cấp, hãy cấp quyền `agent.delegation.submit` và `agent.delegation.receipt` cho bản cài đặt này. Core nhận trực tiếp các nhiệm vụ mới của tác nhân. Nếu tiện ích khởi động lại hoặc mất phản hồi, bảng sẽ tự kiểm tra trạng thái và kết quả của cùng lượt chạy. Quy trình và các tác vụ đã lên lịch vẫn do bộ lập lịch xử lý.
 
 Thành viên có quyền quản lý tài nguyên dùng chung bảng của bản cài đặt. Dự án và nhiệm vụ độc lập với nhóm. Chọn tác nhân, quy trình hoặc nhóm. Sau khi tạo thẻ, hãy giao việc riêng để bắt đầu thực thi.

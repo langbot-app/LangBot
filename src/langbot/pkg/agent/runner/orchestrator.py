@@ -1537,9 +1537,15 @@ class AgentRunOrchestrator:
         from .event_log_store import EventLogStore
 
         store = EventLogStore(self.ap.persistence_mgr.get_db_engine())
+        actor_id = _group_steering_actor(event)
+        ledger_id = event.ledger_conversation_id
+        group = (event.delivery.reply_target or {}).get('target_type') == 'group'
+        if not actor_id and (group or ledger_id != event.conversation_id):
+            return []
         records = await store.list_pending_steering(
-            actor_id=_group_steering_actor(event),
-            conversation_id=event.conversation_id,
+            actor_id=actor_id,
+            conversation_id=ledger_id,
+            source_conversation_id=event.conversation_id if actor_id else None,
             runner_id=descriptor.id,
             bot_id=event.bot_id,
             workspace_id=event.workspace_id,
@@ -1571,7 +1577,7 @@ class AgentRunOrchestrator:
                     'data': event_data,
                 },
                 'conversation': {
-                    'conversation_id': record.get('conversation_id'),
+                    'conversation_id': event.conversation_id,
                     'thread_id': record.get('thread_id'),
                     'bot_id': record.get('bot_id'),
                     'workspace_id': record.get('workspace_id'),

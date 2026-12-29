@@ -22,7 +22,7 @@ ACTION = dict(type='agent', agent_uuid='worker', prompt_template='draft', reques
 
 @pytest.fixture
 def host(monkeypatch):
-    owner = SimpleNamespace(plugin_author='example', plugin_name='Board', enabled=True, tombstoned_at=None)
+    owner = SimpleNamespace(plugin_author='example', plugin_name='Research', enabled=True, tombstoned_at=None)
     grants = {
         'workspace_operations': ['agent.list', 'agent.delegation.submit', 'agent.delegation.receipt'],
         'capabilities': ['schedule.sandbox', 'schedule.plugin_tools'],
@@ -42,7 +42,7 @@ def host(monkeypatch):
     catalog = [
         dict(name='exec', source='builtin'),
         dict(name='read', source='builtin'),
-        dict(name='comment', source='plugin', source_id='example/Board'),
+        dict(name='comment', source='plugin', source_id='example/Research'),
         dict(name='remember', source='plugin', source_id='example/Notes'),
     ]
     return SimpleNamespace(
@@ -57,17 +57,17 @@ def host(monkeypatch):
 async def test_direct_turn_preserves_callback_retrieval_and_directory_identity(host):
     action = dict(
         ACTION,
-        sandbox_scope='card:1',
+        sandbox_scope='experiment:1',
         requested_tools=[*ACTION['requested_tools'], 'remember'],
         requested_tool_sources={'remember': 'example/Notes'},
-        memory_scope='project:' + 'a' * 32,
+        memory_scope='research:papers-2026',
         retrieval_query='goal',
     )
     resolve = delegation.resolve_delegation
     binding, event, adapter = await resolve(host, EXECUTION, 'one', action, 'eba_1')
     assert binding.resource_policy.allowed_tool_sources == {
         'read': {'source': 'builtin', 'source_id': None},
-        'comment': {'source': 'plugin', 'source_id': 'example/Board'},
+        'comment': {'source': 'plugin', 'source_id': 'example/Research'},
         'remember': {'source': 'plugin', 'source_id': 'example/Notes'},
     }
     assert not binding.delivery_policy.enable_reply and not binding.state_policy.enable_state
@@ -104,7 +104,7 @@ async def test_direct_turn_preserves_callback_retrieval_and_directory_identity(h
     _, _, other = await resolve(host, replace(EXECUTION, trigger_principal=None), 'two', action, 'eba_3')
     assert next_turn['_sandbox_scope'] == adapter['_sandbox_scope'] != other['_sandbox_scope']
     host.grants['workspace_operations'].append('schedule.create')
-    previous = await schedule_executor.resolve_schedule_plugin(host, adapter['_isolated_schedule'], 'card:1')
+    previous = await schedule_executor.resolve_schedule_plugin(host, adapter['_isolated_schedule'], 'experiment:1')
     assert previous.sandbox_scope == adapter['_sandbox_scope']
     host.grants['delegated_tools'].clear()
     rebound, _, _ = await resolve(host, EXECUTION, 'one', action, 'eba_1')
@@ -115,7 +115,7 @@ async def test_file_assignment_uses_only_its_own_run_workspace(host):
     action = dict(ACTION, artifact_ids=['art_' + 'b' * 32])
     resolve = delegation.resolve_delegation
     with pytest.raises(ValueError):
-        await resolve(host, EXECUTION, 'one', dict(action, sandbox_scope='card:1'), 'eba_1')
+        await resolve(host, EXECUTION, 'one', dict(action, sandbox_scope='experiment:1'), 'eba_1')
     binding, event, adapter = await resolve(host, EXECUTION, 'one', action, 'eba_1')
     assert adapter['_sandbox_scope'] is None
     assert 'read' in binding.resource_policy.allowed_tool_names
@@ -154,7 +154,7 @@ async def test_delegation_rechecks_target_and_installation_authority(host):
         await submit()
     host.grants['capabilities'].clear()
     with pytest.raises(PermissionError):
-        await submit(sandbox_scope='card:1')
+        await submit(sandbox_scope='experiment:1')
     host.owner.enabled = False
     with pytest.raises(PermissionError):
         await submit()

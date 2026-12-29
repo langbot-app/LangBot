@@ -63,10 +63,23 @@ async def test_plugin_assignment_replays_once_and_delivers_only_published_files(
     sender = await plugin_context(case, operations=_DELEGATE)
     other = await plugin_context(case, 'other', _DELEGATE)
     files = case.a.app.artifact_service
-    source = (await files.create(sender, 'note.txt', b'input'))['id']
-    parent = await _start_run(case)
     published = []
     consumed = []
+
+    class Producer(fixtures.FakePluginConnector):
+        async def run_runner(self, *, context, **kwargs):
+            run = _run_context(case, context['run_id'])
+            session = await fixtures.get_session_registry().get(context['run_id'])
+            output = (await _create(case, run, 'source.csv'))['id']
+            await files.commit_run_outputs(run, [output], publication=session['execution_query']._output_publication)
+            yield {'type': 'run.completed', 'data': {'finish_reason': 'stop'}}
+
+    producer = _bridge(case.a, Producer())
+    await producer.delegate(sender, 'parent', dict(agent_uuid='report', prompt_template='Write', private_files=True))
+    assert await producer.process_next(case.a.context)
+    parent = await producer.delegation_receipt(sender, 'parent')
+    assert parent['status'] == 'completed'
+    (source,) = parent['output_artifact_ids']
 
     class Reporter(fixtures.FakePluginConnector):
         async def run_runner(self, *, context, **kwargs):
@@ -103,10 +116,12 @@ async def test_plugin_assignment_replays_once_and_delivers_only_published_files(
         await first.delegate(sender, 'key', {**action, 'sandbox_scope': 'shared'})
     a, b = await asyncio.gather(first.delegate(sender, 'key', action), second.delegate(sender, 'key', action))
     assert a == b and a['status'] == 'queued'
+    await files.release(sender, source)
     assert [p['holder_id'] for p in await _pins(case, source)] == [a['run_id']]
     with pytest.raises(ValueError):
         await second.delegate(sender, 'key', {**action, 'prompt_template': 'different'})
-    await _end_run(case, parent)
+    with pytest.raises(ValueError):
+        await second.delegate(sender, 'key', action, timeout_seconds=900)
     await _close_replica(case.b)
     case.b = await case.create('restarted-plugin')
     worker = _bridge(case.b, Reporter())
@@ -121,7 +136,7 @@ async def test_plugin_assignment_replays_once_and_delivers_only_published_files(
     assert not hidden['result_summary'] and not hidden['output_artifact_ids']
     assert (await worker.delegate(sender, 'key', action))['run_id'] == a['run_id']
     assert not await worker.process_next(case.b.context)
-    assert consumed == [b'input'] and not await _pins(case, source)
+    assert consumed == [_BODY] and not await _pins(case, source)
     assert await worker.store.get_public_run(a['run_id']) is None
     for key in ('key', a['run_id']):
         with pytest.raises(FileNotFoundError):
@@ -130,6 +145,29 @@ async def test_plugin_assignment_replays_once_and_delivers_only_published_files(
         await files.read(other, published[0])
     await files.release(sender, published[0])
     assert not await _pins(case, published[0])
+
+
+async def test_delegation_custom_lifetime_and_reply_budget(artifact_replicas):
+    case = artifact_replicas
+    sender = await plugin_context(case, operations=_DELEGATE - OPERATIONS)
+    runner = fixtures.FakePluginConnector()
+    bridge = _bridge(case.a, runner)
+    action = dict(agent_uuid='writer', prompt_template='Write')
+    for invalid in (0, True, 86401):
+        with pytest.raises(ValueError):
+            await bridge.delegate(sender, 'key', action, timeout_seconds=invalid)
+    for size in (5000, 20001):
+        message = {'role': 'assistant', 'content': 'a' * size}
+        runner.results = [{'type': 'run.completed', 'data': {'message': message, 'finish_reason': 'stop'}}]
+        key = str(size)
+        receipt = await bridge.delegate(sender, key, action, timeout_seconds=600)
+        row = await bridge.store.get_run(receipt['run_id'])
+        assert 599 <= row['deadline_at'] - row['created_at'] <= 601
+        assert await bridge.process_next(case.a.context)
+        result = await bridge.delegation_receipt(sender, key)
+        assert result['status'] == 'completed' and result['result_summary'] == message['content'][:20_000]
+        assert result['truncated'] is (size > 20_000)
+    assert len(runner.calls) == 2
 
 
 @pytest.mark.parametrize('stop', ['cancel', 'expire', 'revoke'])

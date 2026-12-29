@@ -18,6 +18,7 @@ import team_settings
 import team_tools as tools
 
 KEY = 'workspace-board'
+ASSIGNMENT_TIMEOUT_SECONDS = 900
 TERMINAL = {'completed', 'failed', 'interrupted', 'skipped', 'cancelled', 'misfired', 'timeout'}
 NOT_FOUND = {'not_found', 'resource_not_found'}
 REJECTED = NOT_FOUND | {
@@ -189,9 +190,25 @@ def scope_team(board, card):
     return find(board['teams'], card['team']) if card['team'] else {}
 
 
-def enqueue(card, **payload):
+def enqueue(board, card, **payload):
+    # Each dispatch holds the board lock through save. Older workers forward the payload to submit().
+    card['_queue_revision'] = board['revision'] + 1
     card['_queued'] = dict(payload, since=now().isoformat(), prior=card['state'])
     card['state'] = 'queued'
+
+
+def dequeue(card):
+    card.pop('_queue_revision', None)
+    return card.pop('_queued')
+
+
+def queue_order(card):
+    if '_queued' not in card:
+        return (2,)
+    if '_queue_revision' in card:
+        return 1, card['_queue_revision']
+    # Drain existing entries from older boards first, preserving their timestamp order.
+    return 0, card['_queued']['since']
 
 
 def sandbox_mode(body, label, workflow=None):
@@ -507,6 +524,7 @@ class AgentTeam(BasePlugin):
     ):
         if 'number' in card and in_flight(board) >= board['settings']['max_concurrent']:
             enqueue(
+                board,
                 card,
                 member=member,
                 prompt=prompt,
@@ -581,7 +599,7 @@ class AgentTeam(BasePlugin):
                 'timezone': 'UTC',
                 'run_at': (now() + timedelta(seconds=5)).isoformat(),
                 'misfire_policy': 'fire_once',
-                'timeout_seconds': 900,
+                'timeout_seconds': ASSIGNMENT_TIMEOUT_SECONDS,
                 'action_spec': action,
             }
         )
@@ -594,7 +612,10 @@ class AgentTeam(BasePlugin):
 
     async def admit(self, card, attempt):
         response = await self.workspace.call(
-            'agent.delegation.submit', request_id=attempt['ref'], action_spec=attempt['_dispatch']
+            'agent.delegation.submit',
+            request_id=attempt['ref'],
+            action_spec=attempt['_dispatch'],
+            timeout_seconds=ASSIGNMENT_TIMEOUT_SECONDS,
         )
         if not response['ok'] and response['error'].get('code') in REJECTED:
             attempt.update(status='failed', reason=response['error']['code'], finished=now().isoformat())
@@ -670,7 +691,8 @@ class AgentTeam(BasePlugin):
             response = await self.workspace.call('agent.delegation.receipt', request_id=attempt['ref'])
             if not response['ok'] and response['error'].get('code') in NOT_FOUND:
                 # Only retry a missing, unacknowledged request within its original lifetime.
-                if '_dispatch' in attempt and now() - datetime.fromisoformat(attempt['started']) < timedelta(minutes=15):
+                age = now() - datetime.fromisoformat(attempt['started'])
+                if '_dispatch' in attempt and age < timedelta(seconds=ASSIGNMENT_TIMEOUT_SECONDS):
                     await self.admit(card, attempt)
                 else:
                     attempt.pop('_dispatch', None)
@@ -833,10 +855,10 @@ class AgentTeam(BasePlugin):
             elif 'member' in args:
                 find(await self.agents(), args['member']['id'])
         except ValueError:
-            card.pop('_queued')
+            dequeue(card)
             card.update(state='failed', feedback_reason='queued_target_unavailable')
             return
-        card.pop('_queued')
+        dequeue(card)
         card['state'] = prior
         if args.get('coordinate'):
             await self.begin_plan(board, card, dict(team, collaboration=args['collaboration']))
@@ -859,7 +881,7 @@ class AgentTeam(BasePlugin):
             except Exception as exc:
                 logging.warning('Card sync deferred (%s)', type(exc).__name__)
                 errors.append(card['id'])
-        for card in sorted(board['cards'], key=lambda c: c.get('_queued', {}).get('since', '~')):
+        for card in sorted(board['cards'], key=queue_order):
             try:
                 if card['state'] == 'queued':
                     await self.run_queued(board, card)
@@ -1018,7 +1040,7 @@ class AgentTeam(BasePlugin):
             raise ValueError('Choose a team or workflow.')
         await self.check_roster(team)
         if in_flight(board) >= board['settings']['max_concurrent']:
-            enqueue(card, coordinate=True, collaboration=team['collaboration'])
+            enqueue(board, card, coordinate=True, collaboration=team['collaboration'])
             self.wake.set()
             return
         await self.begin_plan(board, card, team)
@@ -1104,7 +1126,7 @@ class AgentTeam(BasePlugin):
                 ):
                     await self.start_team(board, card)
                 elif endpoint == '/stop' and state == 'queued':
-                    request = card.pop('_queued')
+                    request = dequeue(card)
                     card['state'] = request['prior']
                     if card['state'] in ('todo', 'in_progress') and not card.get('flow') and not call_count(card):
                         card.pop('tool_dispatch', None)

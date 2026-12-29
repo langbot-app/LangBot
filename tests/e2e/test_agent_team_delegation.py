@@ -23,7 +23,7 @@ def test_board_delegates_to_local_agent_without_a_schedule(runner_client, tmp_pa
         content, filename = build_plugin_package('.')
     package = tmp_path / filename
     package.write_bytes(content)
-    team = 'huanghuoguoguo/AgentTeam'
+    team = 'langbot-team/AgentTeam'
     install_plugin(client, token, package, team)
 
     def page(endpoint, **body):

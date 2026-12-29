@@ -4,16 +4,9 @@ from __future__ import annotations
 
 from ..api.application.plugin_permissions import load_schedule_installation
 from ..api.context import ExecutionContext, PrincipalType
-from ..schedule.schemas import AgentActionSpec
 from ..schedule.spi import SchedulePlugin, ScheduledExecutionContext
 from .runner.host_models import AgentBinding, AgentEventEnvelope, DeliveryPolicy, StatePolicy
-from .schedule_executor import AgentScheduledExecutor, assignment_plugin
-
-
-class DelegationSpec(AgentActionSpec):
-    """Allow an output-only producer to opt into file isolation before any input exists."""
-
-    private_files: bool = False
+from .assignment import DelegationSpec, assignment_binding, assignment_event, assignment_plugin, pin_assignment_tools
 
 
 async def resolve_delegation(
@@ -21,16 +14,6 @@ async def resolve_delegation(
 ) -> tuple[AgentBinding, AgentEventEnvelope, dict]:
     """Only an installed plugin may select a saved Agent for an isolated, targetless assignment."""
     spec = DelegationSpec.model_validate(action_spec, strict=True)
-    if spec.artifact_ids:
-        spec.private_files = True
-    if (
-        spec.sandbox_group
-        or (spec.private_files and spec.sandbox_scope)
-        or spec.conversation_mode != 'isolated'
-        or spec.response_delivery.mode != 'none'
-        or not spec.prompt_template.strip()
-    ):
-        raise ValueError('Invalid delegation action')
     workspace = execution.workspace_uuid
     actor = execution.trigger_principal
     if not installation_uuid or (
@@ -46,7 +29,7 @@ async def resolve_delegation(
     agent = await ap.agent_service.get_agent(execution, spec.agent_uuid)
     if not agent or agent['kind'] != 'agent':
         raise ValueError('Agent unavailable')
-    binding = AgentScheduledExecutor._binding(agent, spec.agent_uuid, spec.requested_tools)
+    binding = assignment_binding(agent, spec.agent_uuid, spec.requested_tools)
     binding.binding_id = f'delegation:{spec.agent_uuid}'
     binding.state_policy = StatePolicy(enable_state=False, state_scopes=[])
     binding.delivery_policy = DeliveryPolicy(enable_streaming=False, enable_reply=False, enable_interactions=False)
@@ -55,7 +38,7 @@ async def resolve_delegation(
     policy.allowed_skill_names = policy.allowed_skill_names or []
     if policy.allowed_tool_names:
         catalog = await ap.tool_mgr.get_resolved_tool_catalog(execution)
-        AgentScheduledExecutor.pin_assignment_tools(
+        pin_assignment_tools(
             policy,
             policy.allowed_tool_names,
             creator,
@@ -80,7 +63,7 @@ async def resolve_delegation(
         agent_creator=f'schedule:plugin:{installation_uuid}',
         action_spec=spec.model_dump(mode='json'),
     )
-    event = AgentScheduledExecutor._event(task, spec)
+    event = assignment_event(task, spec)
     return (
         binding,
         event,
