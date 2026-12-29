@@ -116,6 +116,25 @@ def test_auto_summary_interval_survives_a_restart_with_a_full_buffer():
     asyncio.run(scenario())
 
 
+def test_other_group_save_keeps_watermark_aligned_on_restart():
+    async def scenario():
+        chat = Chat(max_messages=25, auto_summary_threshold=20)
+        await chat.say(34)
+        assert chat.summarized_at == [20]
+        # Saving a different, not-yet-full group also saves group 1's buffer.
+        with bind_invocation(chat.host, config=chat.config, binding=BINDING):
+            for index in range(10):
+                await chat.plugin.record_message(
+                    "group", "2", "7", "tester", f"other-{index}", bot_uuid="bot"
+                )
+        assert chat.saved_messages()[-1] == "m-34"
+        chat.restart()
+        await chat.say(6)
+        assert chat.summarized_at == [20, 40]
+
+    asyncio.run(scenario())
+
+
 def test_clear_restarts_the_auto_summary_interval():
     async def scenario():
         chat = Chat(max_messages=500, auto_summary_threshold=20)

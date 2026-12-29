@@ -300,7 +300,6 @@ class GroupChatSummary(BasePlugin):
         })
 
         # Trim buffer if too large
-        trimmed = 0
         if len(st.message_buffer[key]) > max_messages:
             before = len(st.message_buffer[key])
             st.message_buffer[key] = st.message_buffer[key][-max_messages:]
@@ -316,7 +315,9 @@ class GroupChatSummary(BasePlugin):
         if st.unsaved[key] >= 10:
             st.unsaved[key] = 0
             await self._persist_buffers()
-            if trimmed:
+            # Saving buffers covers every group, even if this one did not trim.
+            # Do not create a watermark row when no group has one yet.
+            if st.auto_summary_watermark:
                 await self._persist_watermark()
 
         # Check auto-summary trigger
