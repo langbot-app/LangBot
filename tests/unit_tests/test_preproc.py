@@ -168,8 +168,15 @@ async def test_preproc_resolves_host_tools_for_plugin_runner():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('selected', 'lookups'), [([], 0), (['unavailable'], 1)])
-async def test_empty_tool_selection_stays_resolved_with_fallback(selected, lookups):
+@pytest.mark.parametrize(
+    ('selected', 'fallbacks', 'lookups'),
+    [
+        pytest.param([], [], 0, id='no-tools-no-fallback'),
+        pytest.param([], ['model-2'], 0, id='no-tools-with-fallback'),
+        pytest.param(['unavailable'], ['model-2'], 1, id='unavailable-tool-with-fallback'),
+    ],
+)
+async def test_empty_tool_selection_stays_resolved(selected, fallbacks, lookups):
     from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
 
     preproc_module, _ = _import_preproc_modules()
@@ -178,7 +185,7 @@ async def test_empty_tool_selection_stays_resolved_with_fallback(selected, looku
     query = _make_query()
     config = query.pipeline_config['ai']['runner_config'][_RUNNER_ID]
     config.update({'enable-all-tools': False, 'tools': selected})
-    config['model']['fallbacks'] = ['model-2']
+    config['model']['fallbacks'] = fallbacks
 
     await stage_process_capture(preproc_module, app, query)
 
