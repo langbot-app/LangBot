@@ -140,7 +140,7 @@ async def test_member_handoff_runs_next_member_without_intermediate_leader():
     assert not flow['reviews']
     step = flow['steps'][1]
     assert step['member']['id'] == 'editor' and step['depends'] == [1]
-    assert 'Draft' in c.host.tasks[step['attempts'][0]['schedule']]['action_spec']['prompt_template']
+    assert 'Draft' in c.host.tasks[step['attempts'][0]['ref']]['action_spec']['prompt_template']
     complete_job(c, step, 'Approved')
     flow = (await c.call('sync'))['cards'][0]['flow']
     complete_job(c, flow['reviews'][0], {'decision': 'ready', 'summary': 'Ready'})
@@ -203,7 +203,7 @@ async def test_leader_can_choose_next_assignment_and_rerunning_preserves_rules()
     card = restarted['cards'][0]
     assert card['history'] == [{'flow': previous, 'attempts': []}]
     assert card['call_count'] == b['cards'][0]['call_count'] + 1
-    spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+    spec = c.host.workspace.call.call_args.kwargs['action_spec']
     assert json.loads(spec['prompt_template'].splitlines()[-1])['team_instructions'] == 'Cite sources.'
 
 
@@ -363,11 +363,12 @@ async def test_task_scope_is_stable_across_submissions_and_rejects_changed_recei
     await c.call('dispatch', id=key, agent='editor')
     second = list(c.host.tasks.values())[-1]['action_spec']
     assert first['sandbox_scope'] == second['sandbox_scope']
-    second['sandbox_scope'] = 'task:other'
-    c.host.finish()
-    card = (await c.call('sync'))['cards'][0]
-    assert card['state'] == 'failed'
-    assert card['attempts'][-1]['reason'] == 'schedule_removed_or_changed'
+    ref = c.host.finish()
+    c.host.runs[ref]['run_id'] = 'another-task'
+    board = await c.call('sync')
+    assert board['unavailable'] == [key]
+    assert board['cards'][0]['state'] == 'running'
+    assert 'output' not in board['cards'][0]['attempts'][-1]
 
 
 async def test_project_sandbox_is_explicit_and_does_not_follow_a_project_label_alone():
@@ -444,10 +445,11 @@ async def test_member_workspaces_survive_reload_and_reject_a_different_members_r
     await c.call('status', id=key, state='todo')
     other = await dispatch(key, 'editor')
     assert other['sandbox_scope'] != first['sandbox_scope']
-    other['sandbox_scope'] = first['sandbox_scope']
-    c.host.finish()
-    card = (await c.call('sync'))['cards'][0]
-    assert card['attempts'][-1]['reason'] == 'schedule_removed_or_changed'
+    ref = c.host.finish()
+    c.host.runs[ref]['run_id'] = next(iter(c.host.runs.values()))['run_id']
+    board = await c.call('sync')
+    assert board['unavailable'] == [key]
+    assert 'output' not in board['cards'][0]['attempts'][-1]
     board = await c.call('card', title='Two', brief='Next task', team=team['id'], sandbox_mode='member')
     another = await dispatch(board['cards'][0]['id'], 'writer')
     assert another['sandbox_scope'] != first['sandbox_scope']

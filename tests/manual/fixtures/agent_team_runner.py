@@ -27,6 +27,8 @@ class ProbeRunner(Runner):
                 'agent_team_' + ctx.event.data['board_tool'], ctx.event.data.get('params', {})
             )
             answer = response if isinstance(response, str) else json.dumps(response)
+        elif 'Task: Intro\nWrite a draft' in instruction:
+            assert ('OPERATIONS_OK' in instruction) == instruction.startswith('Role: Editor\n')
         elif instruction == 'NATIVE_TEAM_REQUEST':
             prompt = str(await ctx.api.get_prompt())
             assert 'Editorial' in prompt and 'Coordinator' in prompt, prompt
@@ -53,9 +55,9 @@ class ProbeRunner(Runner):
             assert ctx.context.query_text == data['goal'] + ('\n' + data['task'] if stage == 'WORK' else '')
             rendered = ctx.get_turn_input()
             assert rendered.count(f'AgentTeam/{stage}/v1') == 1
-            assert rendered.count('Context from huanghuoguoguo/AgentTeam') == 1
+            assert rendered.count('Context from langbot-team/AgentTeam') == 1
             prompt = await ctx.api.get_prompt()
-            assert str(prompt).count('Context from huanghuoguoguo/AgentTeam') == 1
+            assert str(prompt).count('Context from langbot-team/AgentTeam') == 1
             if data.get('goal') == 'Weekly feedback':
                 assert data['team_instructions'] == 'Use sources'
                 assert 'agent_team_dispatch_task' not in [t.tool_name for t in ctx.resources.tools]

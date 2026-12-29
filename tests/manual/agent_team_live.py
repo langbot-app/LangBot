@@ -112,7 +112,7 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path):  
             mode=mode,
             start=start,
             finish=time.time(),
-            schedule=attempt.get('schedule'),
+            run=attempt.get('agent_run'),
             state=current['state'],
             card=card['id'],
             agent=agents[role],
@@ -153,7 +153,7 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path):  
             if home.is_dir() and not home.is_symlink():
                 shutil.rmtree(home)
         ids = []
-        ws = db.execute('select distinct workspace_uuid from scheduled_tasks').fetchall()
+        ws = db.execute('select distinct workspace_id from agent_run where workspace_id is not null').fetchall()
         if len(ws) == 1:
             ids = subprocess.check_output(
                 ['docker', 'ps', '-q', '--no-trunc', '--filter', 'label=langbot.box.instance_id=instance_' + ws[0][0]],

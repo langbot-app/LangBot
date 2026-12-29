@@ -69,8 +69,7 @@ async def test_system_owned_states_reject_manual_changes():
 
     other = Client()
     key = await other.setup()
-    other.host.schedule.create.side_effect = TimeoutError
-    await other.call('dispatch', id=key, agent='writer', error=True)
+    await other.legacy(pending=True)
     board = await other.call('board')
     assert board['cards'][0]['state'] == 'submitting'
     await other.call('status', id=key, state='done', error=True)
@@ -128,7 +127,7 @@ async def test_old_review_state_and_pending_leader_feedback_recover_without_repl
 async def test_repeated_plans_keep_history_trace_and_original_budget_across_restart():
     c = Client()
     key = await prepare_team(c)
-    await c.call('dispatch', id=key, agent='editor')
+    await c.legacy('editor')
     schedule = c.host.finish(output='A private page result')
     c.host.runs[schedule][0]['agent_run_id'] = 'old-id'
     first = (await c.call('sync'))['cards'][0]

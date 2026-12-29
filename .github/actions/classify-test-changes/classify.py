@@ -209,6 +209,9 @@ def classify(paths):
             lanes |= {'plugins', 'packaging'}
             if under(path, 'plugins/KnowledgeEngine/LangRAG/'):
                 lanes.add('frontend')
+            if under(path, 'plugins/misc/AgentTeam/'):
+                # The startup suite installs the board and delegates through the real Runtime.
+                lanes |= {'core', 'permissions'}
             if under(path, 'plugins/Runner/', 'plugins/scripts/') or path == 'plugins/catalog.json':
                 lanes |= {'core', 'sdk', 'permissions', 'box', 'plugin_identity'}
         elif under(path, 'web/'):

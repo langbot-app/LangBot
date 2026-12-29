@@ -655,6 +655,27 @@ def suggest(paths):
             '--required-suite',
             'shared_provider_concurrency',
         )
+    if touches(
+        'plugins/misc/AgentTeam/',
+        'src/langbot/pkg/agent/delegation.py',
+        'src/langbot/pkg/agent/runner/handoff.py',
+        'src/langbot/pkg/agent/schedule_executor.py',
+        'src/langbot/pkg/api/http/service/agent.py',
+        'src/langbot/pkg/api/application/plugin_permissions.py',
+        'tests/manual/agent_team_',
+    ):
+        pytest(
+            'Check direct delegation from the installed board, private results and schedule isolation.',
+            'tests/e2e/test_agent_team_delegation.py',
+        )
+        pytest(
+            'Run installed review, feedback, tool revocation and sandbox journeys with LANGBOT_PERMISSION_E2E=1 '
+            'and the python:3.12-alpine Docker image cached.',
+            'tests/manual/agent_team_board.py',
+            'tests/manual/agent_team_memory.py',
+            '--required-suite',
+            'agent_team_journey',
+        )
     if touches(*SCHEDULED_RUNNER_PATHS):
         pytest(
             'Check installed scheduled Runners. Set LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1 and '

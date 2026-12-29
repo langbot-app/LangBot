@@ -2,6 +2,10 @@
 
 ## Proyectos, tareas y colaboración
 
+El identificador oficial es `langbot-team/AgentTeam`. Si la instalación anterior tiene otro autor, espera a que terminen las tareas en cola y en curso, guarda los resultados y desactiva esa instalación sin eliminarla. Instala el paquete oficial por separado y confirma los permisos. El tablero, los directorios y los permisos no se transfieren automáticamente.
+
+Tras actualizar, concede a esta instalación `agent.delegation.submit` y `agent.delegation.receipt`. Core recibe directamente los nuevos encargos para agentes. Si el complemento se reinicia o se pierde la respuesta, el tablero consulta el estado y el resultado de la misma ejecución. Los flujos y las tareas ya programadas siguen en el planificador.
+
 Quienes administran los recursos comparten el tablero de esta instalación. Los proyectos y las tareas son independientes de los equipos. Elige un agente, un flujo de trabajo o un equipo. Tras crear la tarjeta, inicia el trabajo por separado.
 
 El líder puede revisar cada ronda y decidir el siguiente paso. Si se permite el traspaso directo, los miembros se reparten el trabajo dentro del grupo autorizado y consultan al líder ante una excepción. El líder revisa los resultados y puede pedir correcciones hasta el límite configurado. Las tareas se marcan como completadas automáticamente cuando terminan con éxito.

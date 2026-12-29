@@ -1,12 +1,14 @@
-"""Installed Agent Team -> schedule -> Runner -> automatic completion. Run on an isolated Linux dev host.
+"""Installed Agent Team -> Agent Run -> automatic completion. Run on an isolated Linux dev host.
 
 LANGBOT_PERMISSION_E2E=1 uv run pytest -q tests/manual/agent_team_board.py
 """
 
+from contextlib import closing
 import datetime as dt
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import time
 import zipfile
@@ -24,7 +26,8 @@ from tests.integration.api.test_plugin_permission_lifecycle import ROOT, instanc
 def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     """Use real plugins, Core, storage, Agent orchestration and a deterministic model-free Runner."""
     plugin = ROOT / 'plugins/misc/AgentTeam'
-    prefix = '/api/v1/plugins/huanghuoguoguo/AgentTeam'
+    prefix = '/api/v1/plugins/langbot-team/AgentTeam'
+    ledger = f'file:{instance.directory}/instance/data/langbot.db?mode=ro'
 
     def request(url, method='POST', **kwargs):
         response = instance.request('board', method, url, record=False, **kwargs)
@@ -190,7 +193,8 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         if board['cards'][0]['state'] == 'done':
             break
         time.sleep(0.5)
-    assert board['cards'][0]['state'] == 'done'
+    assert board['cards'][0]['state'] == 'done', board['cards'][0]
+    assert not request('/api/v1/schedules?include_archived=true', 'GET')['schedules']
     board = page('team', revision=board['revision'], name='Editorial', leader=leader['id'], members=roster_members)
     assert board['settings']['color_mode'] == 'neutral' and not board['settings']['wide']
     assert board['settings']['max_calls'] == 6
@@ -361,14 +365,16 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         assert card['state'] == 'done', card
         attempt = card['attempts'][-1]
         assert attempt['output'] == 'OPERATIONS_OK'
-        assert attempt['agent_run']
+        assert attempt['agent_run'] and 'schedule' not in attempt
         trace = page('trace', ref=attempt['ref'])
         assert trace['id'] == attempt['agent_run']
-        assert trace['items'][-1]['type'] == 'run.completed'
-        schedule = request('/api/v1/operations/schedule.get', json={'schedule_uuid': attempt['schedule']})
-        assert schedule['status'] == 'archived'
-        assert schedule['action_spec']['agent_uuid'] == member['id']
-        assert ('OPERATIONS_OK' in schedule['action_spec']['prompt_template']) == bool(index)
+        assert trace['status'] == 'completed' and not trace['items']
+        with closing(sqlite3.connect(ledger, uri=True)) as db:
+            row = db.execute(
+                'SELECT agent_id, status, dispatch_attempts FROM agent_run WHERE run_id=?', (attempt['agent_run'],)
+            ).fetchone()
+            assert row == (member['id'], 'completed', 1)
+    assert len({a['agent_run'] for a in card['attempts']}) == 2
     assert page('board')['cards'][0]['state'] == 'done'
 
     # The browser can close immediately after submission. GET only reads storage.
@@ -419,11 +425,14 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     work = flow['steps'][0]['attempts'][0]
     trace = page('trace', ref=work['ref'])
     assert trace['id'] == work['agent_run'] and not trace['active']
-    events = trace['items']
-    assert [e['type'] for e in events].count('tool.call.completed') == 2
-    assert any(e.get('name') == 'agent_team_comment_task' for e in events)
-    assert 'Member finished' not in str(trace)
-    assert page('trace', ref=work['ref'], after=events[-2]['seq'])['items'] == events[-1:]
+    # The private ledger records both calls. Only the receipt reaches the Page.
+    assert trace['items'] == [] and 'Member finished' not in str(trace)
+    with closing(sqlite3.connect(ledger, uri=True)) as db:
+        events = db.execute(
+            'SELECT data_json FROM agent_run_event WHERE run_id=? AND type=?',
+            (work['agent_run'], 'tool.call.completed'),
+        )
+        assert [json.loads(row[0])['tool_name'] for row in events] == ['agent_team_comment_task'] * 2
     assert len(parent.get('comments', [])) == 1 and parent['comments'][0]['source'] == 'member', parent
     assert parent['attempts'][-1]['output'] == 'LEADER_REPLIED', parent
     page('comment', id=parent['id'], revision=board['revision'], text='Board update')
@@ -436,6 +445,8 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         time.sleep(1)
     assert len(parent['attempts']) == 2 and parent['attempts'][-1]['output'] == 'BOARD_REPLIED', parent
     assert parent['state'] == 'done'
+    tasks = request('/api/v1/schedules?include_archived=true', 'GET')['schedules']
+    assert [task['uuid'] for task in tasks] == [native['uuid']]
 
     # The scheduler must use the saved flow in production mode, including the pinned message start.
     workflows = page('workflows')
@@ -462,6 +473,7 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     assert card['state'] == 'done' and len(card['attempts']) == 1, card
     a = card['attempts'][0]
     assert a['output'] == 'APPROVED_FROM_SCHEDULE', a
+    assert request('/api/v1/schedules/' + a['schedule'], 'GET')['status'] == 'archived'
     assert [step['name'] for step in a['nodes']] == ['Start', 'draft', 'edit', 'Result'], a
     record = request(
         '/api/v1/operations/workflow.execution.get',

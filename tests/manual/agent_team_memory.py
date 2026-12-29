@@ -1,7 +1,9 @@
 """Requires isolated Core and offline Docker with python:3.12-alpine cached."""
 
+from contextlib import closing
 import json
 import os
+import sqlite3
 import subprocess
 import time
 
@@ -67,8 +69,7 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
         instance, backend, tmp_path, mock_llm=mock_llm
     )
 
-    def dispatch(title, role='Reader', project='Alpha', memory='project', sandbox='task', on_queued=None, reopen=None):
-        start = time.time()
+    def submit(title, role, project='Alpha', memory='project', sandbox='task', reopen=None, **options):
         if reopen:
             board = page('status', revision=page()['revision'], id=reopen, state='todo')
         else:
@@ -84,11 +85,12 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
             )
         card = board['cards'][0]
         assert not reopen or card['id'] == reopen
-        submitted = page('dispatch', id=card['id'], revision=board['revision'], agent=agents[role])
-        if on_queued:
-            (queued,) = submitted['cards'][0]['attempts']
-            assert queued['status'] == 'queued'
-            on_queued(queued['schedule'])
+        submitted = page('dispatch', id=card['id'], revision=board['revision'], agent=agents[role], **options)
+        attempt = submitted['cards'][0]['attempts'][-1]
+        assert attempt['agent_run'] and 'schedule' not in attempt, attempt
+        return card, attempt
+
+    def wait_for_card(card):
         until = time.monotonic() + 70
         while time.monotonic() < until:
             current = page()['cards'][0]
@@ -96,18 +98,39 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
                 break
             time.sleep(0.6)
         assert current['id'] == card['id'] and len(current['attempts']) == len(card['attempts']) + 1
+        return current
+
+    def dispatch(title, role='Reader', project='Alpha', memory='project', sandbox='task', reopen=None):
+        start = time.time()
+        card, submitted = submit(title, role, project, memory, sandbox, reopen)
+        current = wait_for_card(card)
         attempt = current['attempts'][-1]
-        assert current['state'] == 'done', attempt
+        assert current['state'] == 'done' and attempt['agent_run'] == submitted['agent_run'], attempt
         record = json.loads(attempt['output'])
         record.update(start=start, finish=time.time(), backend=backend, sandbox=sandbox)
         record.update(
-            card=card['id'], actor=agents[role], schedule=attempt['schedule'], project=project, memory=memory, kb=kb
+            card=card['id'], actor=agents[role], attempt=attempt['ref'], project=project, memory=memory, kb=kb
         )
         with evidence.open('a') as f:
             print(json.dumps(record), file=f)
         assert record['mode'] == title and record['run'] == attempt['agent_run']
         assert 'error' not in record and not record['profile'], record
         return record
+
+    # The same card uses two fresh directories. Only the committed file crosses the boundary.
+    producer, _ = submit('handoff', 'Writer', private_files=True)
+    published = wait_for_card(producer)['attempts'][-1]
+    assert published['status'] == 'completed', published
+    first = json.loads(published['output'])
+    assert 'error' not in first, first
+    (asset,) = published['output_artifact_ids']
+    consumer, _ = submit('handoff', 'Reader', reopen=producer['id'], artifact_ids=[asset])
+    received = wait_for_card(consumer)['attempts'][-1]
+    assert received['status'] == 'completed', received
+    second = json.loads(received['output'])
+    assert 'error' not in second and second['box'] != first['box'], second
+    assert second['digest'] == first['digest'] and 'output_artifact_ids' not in received
+    page('remove', id=producer['id'], revision=page()['revision'], confirmed=True)
 
     # Independent projects prevent another pair's write from satisfying a shared read.
     boxes = set()
@@ -154,9 +177,30 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
         assert not isolated['hits'] and not isolated['auto'], isolated
     perms = permissions[TEAM]
 
-    def revoke_queued(schedule):
-        # Require a real queued assignment with a pinned provider. A revoke before
-        # submission or after execution would exercise a different permission boundary.
+    def gate(endpoint):
+        return api(
+            'plugins/permissionse2e/team-memory/page-api',
+            json={'page_id': 'probe', 'endpoint': endpoint, 'method': 'POST'},
+        )['started']
+
+    # Hold both execution slots, so revocation is strictly after durable
+    # admission and before the first claim, independent of machine speed.
+    for count, role in enumerate(('Writer', 'Reader'), start=1):
+        submit('hold', role)
+        until = time.monotonic() + 20
+        while gate('/status') != count:
+            assert time.monotonic() < until, page()['cards'][0]
+            time.sleep(0.2)
+        page('sync')
+    try:
+        card, queued = submit('queued-denied', 'Reader')
+        with closing(sqlite3.connect(f'file:{instance.directory}/instance/data/langbot.db?mode=ro', uri=True)) as db:
+            status, auth = db.execute(
+                'SELECT status, authorization_json FROM agent_run WHERE run_id=?', (queued['agent_run'],)
+            ).fetchone()
+        assert status == 'queued'
+        spec = json.loads(auth)['handoff']['request']['action_spec']
+        assert spec['requested_tool_sources']['powercontext_recall' if pc else 'recall_memory'] == backend
         api(
             f'plugins/{TEAM}/permissions',
             'PUT',
@@ -166,12 +210,11 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
                 'capabilities': [c for c in perms['capabilities'] if c != 'schedule.plugin_tools'],
             },
         )
-        assert api(f'schedules/{schedule}/runs', 'GET')['runs'] == []
-        spec = api(f'schedules/{schedule}', 'GET')['action_spec']
-        assert spec['requested_tool_sources']['powercontext_recall' if pc else 'recall_memory'] == backend
-
-    queued = dispatch('queued-denied', on_queued=revoke_queued)
-    assert queued.get('denial') == 'PermissionDeniedError' and not queued['auto'], queued
+    finally:
+        gate('/release')
+    rejected = wait_for_card(card)['attempts'][-1]
+    assert rejected['agent_run'] == queued['agent_run'] and rejected['status'] == 'failed', rejected
+    assert rejected['reason'] == 'dispatch_rejected' and not rejected.get('output'), rejected
     denied = dispatch('denied')
     assert denied.get('denial') == 'PermissionDeniedError' and not denied['auto'], denied
     # A stopped worker or missing memory cannot satisfy the revocation control.

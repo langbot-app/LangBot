@@ -3416,6 +3416,7 @@
           completed: t('Delivered', '已交付', '提出済み'),
           interrupted: t('Interrupted', '中断', '中断'),
           cancelled: t('Cancelled', '取消', '取消'),
+          timeout: t('Timed out', '超时', 'タイムアウト'),
         })[k] || k;
       const taskStates = ['todo', 'in_progress', 'done'];
       const categories = ['todo', 'in_progress', 'attention', 'done'];
@@ -3977,7 +3978,8 @@
             if (!row) return;
             if (row.a.finished || row.a.reason) {
               $('receipt-finished').textContent = stamp(row.a.finished) || '—';
-              $('receipt-id').textContent = row.a.run || '—';
+              if (a.delegated) $('agent-link').textContent = row.a.agent_run || '—';
+              else $('receipt-id').textContent = row.a.run || '—';
               if (row.a.output || row.a.reason) {
                 $('receipt-text').textContent = pretty(row);
                 $('receipt').hidden = false;
@@ -3985,7 +3987,7 @@
               return;
             }
           } catch {
-            // The board may still be persisting the terminal schedule receipt.
+            // The board may still be persisting the terminal receipt.
           }
           if (visible() && ++receiptPolls < 5) timer = setTimeout(updateReceipt, 2000);
         }
@@ -3995,6 +3997,16 @@
         };
         panel.addEventListener('close', stop, { once: true });
         function draw() {
+          if (a.delegated && !failed) {
+            root.textContent = t(
+              'Private run. Only its receipt is available.',
+              '这是私有运行，仅显示执行回执。',
+              '非公開の実行です。実行結果のみ表示します。',
+            );
+            $('current-run').innerHTML = dot(meta.status || a.status) + esc(status(meta.status || a.status));
+            if (meta.id) $('agent-link').textContent = meta.id;
+            return;
+          }
           for (const details of root.querySelectorAll('[data-step]')) {
             if (details.open) expandedSteps.add(details.dataset.step);
             else expandedSteps.delete(details.dataset.step);
@@ -4213,7 +4225,9 @@
            ${a.workflow ? renderFlow(a) : `<div id="run-trace"><small class="lb-loading" role="status">${t('Loading events…', '正在读取事件…', '読み込み中…')}</small></div>`}
            <div id="receipt" class="trace-output" ${a.output || a.reason ? '' : 'hidden'}><small>${t('Result', '执行结果', '結果')}</small><div class="copy" id="receipt-text">${esc(pretty(r))}</div></div>
            <details><summary>${t('Timing and identifiers', '时间与运行编号', '時間と実行ID')}</summary>
-             <small>${t('Submitted', '提交时间', '提出日時')} · ${stamp(a.started)} · ${t('Finished', '完成时间', '完了日時')} · <span id="receipt-finished">${stamp(a.finished) || '—'}</span><br>Schedule · ${esc(a.schedule || a.ref)}<br>Run · <span id="receipt-id">${esc(a.run || '—')}</span>${a.workflow ? '' : `<br>Agent run · <span id="agent-link">${esc(a.agent_run || '—')}</span>`}</small></details>`,
+             <small>${t('Submitted', '提交时间', '提出日時')} · ${stamp(a.started)} · ${t('Finished', '完成时间', '完了日時')} · <span id="receipt-finished">${stamp(a.finished) || '—'}</span>
+             ${a.delegated ? '' : `<br>Schedule · ${esc(a.schedule || a.ref)}<br>Run · <span id="receipt-id">${esc(a.run || '—')}</span>`}
+             ${a.workflow ? '' : `<br>Agent run · <span id="agent-link">${esc(a.agent_run || '—')}</span>`}</small></details>`,
           submit('locate', t('View task', '查看任务', 'タスクを開く'), true),
           () => {
             go(slug(c, r.round ? null : job));
@@ -5300,16 +5314,27 @@
         const unavailable =
           (chosen && !byId(members, chosen)) || (!draft.agent && c.owner && !byId(members, c.owner));
         const offer = c.flow?.summary || c.attempts.some((a) => a.status === 'completed');
+        const files = c.attempts.flatMap((a) => a.output_artifact_ids || []);
         show(
           t('Assign a run', '指派执行', '実行を依頼'),
           `<strong>${esc(c.title)}</strong><label class="lb-field">${t('Agent', '执行成员', '担当')}<select class="lb-select" name="agent" required>${unavailable ? option('', t('Select a replacement', '请选择替代成员', '新しい担当を選択'), '') : ''}${members.map((m) => option(m.id, m.name + (m.role ? ' · ' + m.role : ''), unavailable ? '' : chosen)).join('')}</select></label>
  <label class="lb-field">${t('Instructions', '补充要求', '依頼内容')}<textarea class="lb-input" name="note" maxlength="1500" rows="4">${esc(draft.text)}</textarea></label>
  ${offer ? '<label class="row"><input style="width:auto" type="checkbox" name="include">' + t('Include the last reviewed output', '我已核对，附上上次成功的结果', '前回の成果を確認して添付する') + '</label>' : ''}
- <small>${t('The Agent receives the task and your instructions. Only authorized tools are available to scheduled runs.', '成员将收到原任务和补充要求，仅可使用本次调度已获授权的工具。', '依頼と追加指示を担当者に渡します。スケジュールで許可されたツールだけが利用できます。')}</small>`,
+ <label class="row"><input style="width:auto" type="checkbox" name="private_files">${t('Collect published files in a private run', '在独立目录运行并接收已发布文件', '非公開の作業環境で公開ファイルを受け取る')}</label>
+ ${files.length ? '<strong>' + t('Files to pass to this Agent', '交给本次执行的文件', 'この実行に渡すファイル') + '</strong>' + files.map((key, i) => `<label class="row"><input style="width:auto" type="checkbox" name="file_${i}"><code>${esc(key)}</code></label>`).join('') : ''}
+ <small>${t('File runs require a compatible Runner. They use a fresh directory without shared memory tools.', '勾选文件或接收成果需运行器支持。本次将使用独立目录，不启用共享记忆工具。', 'ファイルの受け渡しには対応 Runner が必要です。新しいディレクトリを使い、共有メモリツールは使用しません。')}</small>
+ <small>${t('The Agent receives the task and your instructions. Only authorized tools are available.', '成员将收到原任务和补充要求，仅可使用已获授权的工具。', '依頼と追加指示を担当者に渡します。許可されたツールだけが利用できます。')}</small>`,
           submit('dispatch', t('Dispatch', '派发执行', '実行'), true),
           (_, data) => [
             'dispatch',
-            { id: c.id, agent: data.agent, note: data.note, include_previous: !!data.include },
+            {
+              id: c.id,
+              agent: data.agent,
+              note: data.note,
+              include_previous: !!data.include,
+              private_files: !!data.private_files,
+              artifact_ids: files.filter((_, i) => data['file_' + i]),
+            },
           ],
         );
       }
@@ -5528,9 +5553,9 @@
           confirmAction(
             t('Remove task', '移除任务', '削除'),
             t(
-              'Remove the card and discussion. Scheduled run history is retained.',
-              '移除这张卡片及讨论内容，定时任务记录仍会保留。',
-              'カードと議論を削除します。スケジュール履歴は残ります。',
+              'Remove the card and discussion and release its saved files. Scheduled run history is retained.',
+              '移除这张卡片和讨论内容，释放已保存的成果文件。定时任务记录仍会保留。',
+              'カードと議論を削除し、保存済みの成果ファイルを解放します。スケジュール履歴は残ります。',
             ),
             'remove',
             c,

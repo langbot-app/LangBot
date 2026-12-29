@@ -68,6 +68,9 @@ async def read_trace(board, body, runs):
         raise ValueError('Invalid cursor.')
     active = attempt['status'] in ('submitting', 'queued', 'running')
     empty = {'items': [], 'active': active, 'status': attempt['status'], 'has_more': False}
+    if attempt.get('delegated'):
+        # Private dispatches are visible only through their installation's receipt.
+        return {**empty, 'id': attempt.get('agent_run')}
     if not attempt.get('run'):
         return empty
     processor = attempt['member']['id']

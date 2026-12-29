@@ -75,7 +75,7 @@ async def test_delegated_tools_follow_installation_settings_for_each_team_step()
     key = await prepare_team(c)
     flow = (await c.call('coordinate', id=key, confirmed=True))['cards'][0]['flow']
     base = {'exec', 'read', 'write', 'edit', 'glob', 'grep'}
-    planner = c.host.tasks[flow['planner']['attempts'][0]['schedule']]['action_spec']
+    planner = c.host.tasks[flow['planner']['attempts'][0]['ref']]['action_spec']
     assert planner['retrieval_query'] == (await c.call('board'))['cards'][0]['title']
     supported = hasattr(permissions, 'delegated_tool_sources')
     first = {'find_note': 'example/Notes'} if supported else {}
@@ -84,7 +84,7 @@ async def test_delegated_tools_follow_installation_settings_for_each_team_step()
     config['delegated_plugin_tools'].append('other/Reports:export_report')
     complete_job(c, flow['planner'], {'steps': [{'member': 'm1', 'task': 'One'}]})
     step = (await c.call('sync'))['cards'][0]['flow']['steps'][0]
-    worker = c.host.tasks[step['attempts'][0]['schedule']]['action_spec']
+    worker = c.host.tasks[step['attempts'][0]['ref']]['action_spec']
     assert worker['retrieval_query'] == planner['retrieval_query'] + '\nOne'
     assert 'AgentTeam/' not in worker['retrieval_query']
     second = {**first, 'export_report': 'other/Reports'} if supported else {}
@@ -94,7 +94,7 @@ async def test_delegated_tools_follow_installation_settings_for_each_team_step()
     config.clear()
     complete_job(c, step, 'Done')
     review = (await c.call('sync'))['cards'][0]['flow']['reviews'][0]
-    reviewer = c.host.tasks[review['attempts'][0]['schedule']]['action_spec']
+    reviewer = c.host.tasks[review['attempts'][0]['ref']]['action_spec']
     assert set(reviewer['requested_tools']) == base
     assert 'requested_tool_sources' not in reviewer
 
@@ -109,13 +109,13 @@ async def test_only_installation_settings_can_delegate_on_team_assignments():
         requested_tools=['unlisted'],
         requested_tool_sources={'find_note': 'other/Notes'},
     )
-    spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+    spec = c.host.workspace.call.call_args.kwargs['action_spec']
     expected = {'find_note': 'example/Notes'} if hasattr(permissions, 'delegated_tool_sources') else {}
     assert spec.get('requested_tool_sources', {}) == expected
     assert set(spec['requested_tools']) == {'exec', 'read', 'write', 'edit', 'glob', 'grep', *expected}
     standalone = (await c.call('card', title='Private', brief='Independent'))['cards'][0]
     await c.call('dispatch', id=standalone['id'], agent='writer')
-    spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+    spec = c.host.workspace.call.call_args.kwargs['action_spec']
     assert set(spec['requested_tools']) == {'exec', 'read', 'write', 'edit', 'glob', 'grep'}
     assert 'requested_tool_sources' not in spec
 
@@ -137,7 +137,7 @@ async def test_invalid_tool_sources_add_no_tools(items):
     c, _ = configured(delegated_plugin_tools=items)
     key = await c.setup()
     await c.call('dispatch', id=key, agent='writer')
-    spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+    spec = c.host.workspace.call.call_args.kwargs['action_spec']
     assert set(spec['requested_tools']) == {'exec', 'read', 'write', 'edit', 'glob', 'grep'}
     assert 'requested_tool_sources' not in spec
 
@@ -147,7 +147,7 @@ async def test_old_sdk_cannot_delegate_plugin_tools(monkeypatch):
     c, _ = configured(delegated_plugin_tools=['example/Notes:find_note'])
     key = await c.setup()
     await c.call('dispatch', id=key, agent='writer')
-    spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+    spec = c.host.workspace.call.call_args.kwargs['action_spec']
     assert 'find_note' not in spec['requested_tools']
     assert 'requested_tool_sources' not in spec
 
@@ -184,7 +184,7 @@ async def test_dispatch_limits_survive_reopening_and_handoff():
     await c.call('dispatch', id=key, agent='writer', error=True)
     await c.call('status', id=key, state='todo')
     board = await c.call('dispatch', id=key, agent='writer', note='Fix', include_previous=True)
-    spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+    spec = c.host.workspace.call.call_args.kwargs['action_spec']
     assert spec['agent_uuid'] == 'writer' and 'Original' in spec['prompt_template'] and 'Fix' in spec['prompt_template']
     assert board['cards'][-1]['call_count'] == 2
     c.host.finish(output='New')
@@ -227,7 +227,7 @@ async def test_no_automatic_revisions_but_reopened_card_can_be_assigned(decision
         await c.call('status', id=key, state='todo')
         board = await c.call('dispatch', id=key, agent='lead', note='Refine', include_previous=True)
         assert board['cards'][0]['call_count'] == 4
-        spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+        spec = c.host.workspace.call.call_args.kwargs['action_spec']
         assert spec['agent_uuid'] == 'lead' and 'Refine' in spec['prompt_template']
 
 
@@ -257,7 +257,7 @@ async def test_memory_sharing_is_independent_of_the_sandbox_and_persists_across_
         board = await c.call('card', team=team, title='Task', brief='Test', project=project, **selection)
         key = board['cards'][0]['id']
         await c.call('dispatch', id=key, agent='writer', memory_mode='project', memory_scope='forged')
-        spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+        spec = c.host.workspace.call.call_args.kwargs['action_spec']
         c.host.finish()
         visible = await c.call('sync')
         assert '_memory_projects' not in visible and spec['memory_scope'] not in str(visible)

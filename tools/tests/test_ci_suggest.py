@@ -84,6 +84,14 @@ class SuggestTests(unittest.TestCase):
             for target in ('test_delegation.py', 'test_event_handoff.py', 'p0_permissions'):
                 self.assertTrue(any(target in item['command'] for item in plan['commands']))
 
+    def test_direct_delegation_selects_the_installed_board(self):
+        for source in ('plugins/misc/AgentTeam/main.py', 'src/langbot/pkg/agent/runner/handoff.py'):
+            checks = suggest([source])
+            self.assertTrue({'core', 'permissions'}.issubset(checks['lanes']))
+            commands = ' '.join(item['command'] for item in checks['commands'])
+            self.assertIn('tests/e2e/test_agent_team_delegation.py', commands)
+            self.assertIn('agent_team_journey', commands)
+
     def test_checkpoint_paths_select_storage_and_runtime(self):
         for source in (
             'src/langbot/pkg/api/application/assistant_operations.py',
