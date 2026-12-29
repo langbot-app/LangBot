@@ -147,14 +147,16 @@ async function openEditor(
   await expect(input).toHaveValue(name, { timeout: 15000 });
   return {
     input,
-    save: async (path: string) => {
+    save: async (path: string, keyboard = false) => {
+      const submit = dialog.getByRole('button', { name: 'Save', exact: true });
+      await expect(submit).toBeEnabled();
       const [response] = await Promise.all([
         p.waitForResponse(
           (r) =>
             r.request().method() === 'PUT' &&
             new URL(r.url()).pathname === path,
         ),
-        dialog.getByRole('button', { name: 'Save', exact: true }).click(),
+        keyboard ? submit.press('Enter') : submit.click(),
       ]);
       return response.status();
     },
@@ -321,10 +323,15 @@ test('a pending schedule draft cannot undo a pause and cannot recreate a deleted
   await api(page.request, 'POST', path + '/archive', {});
   expect((await api(page.request, 'DELETE', path)).deleted).toBe(true);
   expect(await editor.save(path)).toBe(404);
+  // The response event precedes rendering the error and re-enabling Save.
+  await expect(
+    page.getByText('Schedule not found', { exact: true }),
+  ).toBeVisible();
   await expect(editor.input).toHaveValue('Uncommitted');
   const replacement = await createResource(page, 'schedule', name);
   expect(replacement.id).not.toBe(id);
-  expect(await editor.save(path)).toBe(404);
+  expect(await editor.save(path, true)).toBe(404);
+  await expect(editor.input).toHaveValue('Uncommitted');
   expect((await api(page.request, 'GET', replacement.path)).name).toBe(name);
 });
 
