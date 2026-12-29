@@ -279,7 +279,7 @@ def build_plan():
         'test': unit,
         'unit-shards': full_unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'sqlalchemy-compat': flags['compatibility'] or flags['persistence'],
-        'integration': unit and integration == FULL[1],
+        'integration': unit and bool(integration),
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'postgres-contracts': heartbeat or flags['persistence'] or flags['permissions'] or flags['compatibility'],
         'scheduled-tasks-contracts': scheduled_tasks,
@@ -303,7 +303,7 @@ def build_plan():
         'startup_lanes': startup_lanes,
         'browser_groups': browser_groups if 'browser' in startup_lanes else [],
         'unit_targets': targets,
-        'integration_targets': [] if plan['integration'] else integration,
+        'integration_targets': integration if plan['integration'] else [],
     }
 
 

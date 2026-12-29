@@ -40,8 +40,6 @@ class CoverageWorkflowTests(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / daily['migrations']['uses']).read_text())
         sqlite = workflow['jobs']['test-migrations-sqlite']
         path = 'tests/integration/persistence/test_migrations.py'
-        command = next(s['run'] for s in JOBS['integration']['steps'] if s.get('name') == 'Run fast integration tests')
-        self.assertIn("${{ github.event_name == 'schedule' && '--ignore=" + path + "' || '' }}", command)
         self.assertIn("github.event_name != 'pull_request'", sqlite['if'])
         runs = [s.get('run', '') for s in sqlite['steps']]
         self.assertTrue(any(path in line and '--junitxml=migrations-sqlite.xml' in line for line in runs))
@@ -97,6 +95,8 @@ class CoverageWorkflowTests(unittest.TestCase):
                 plan = build_plan()
                 self.assertEqual(plan['python_versions'], expected)
                 self.assertTrue(plan['full_unit'])
+                self.assertTrue(plan['selection']['integration'])
+                self.assertEqual(plan['integration_targets'], FULL[1])
                 self.assertTrue(plan['runtime_contracts'])
                 self.assertEqual(plan['selection']['unit-shards'], event == 'pull_request')
                 self.assertFalse(plan['secondary_smoke'])
@@ -186,6 +186,73 @@ class CoverageWorkflowTests(unittest.TestCase):
         ):
             self.assertIn('matrix.python-version == needs.plan.outputs.primary_python', steps[name]['if'])
 
+    def test_plan_selects_integration_only_for_nonempty_core_targets(self):
+        classifier = runpy.run_path(str(ROOT / '.github/actions/classify-test-changes/classify.py'))
+        storage = ['src/langbot/pkg/storage/content.py', 'tests/integration/storage/test_knowledge_image_storage.py']
+        targets = [f'tests/integration/{area}' for area in ('api', 'persistence', 'plugin', 'skill', 'storage')]
+        for paths, unit, expected in (
+            (storage, True, targets),
+            (['tests/unit_tests/storage/test_content_store.py'], True, []),
+            (['web/src/app/home/schedules/page.tsx'], False, []),
+        ):
+            lanes = classifier['classify'](paths)
+            flags = {key.upper(): json.dumps(key in lanes) for key in classifier['LANES']}
+            with (
+                self.subTest(paths=paths),
+                patch.dict(os.environ, GITHUB_EVENT_NAME='pull_request', CHANGED_PATHS=json.dumps(paths), **flags),
+            ):
+                plan = build_plan()
+                self.assertEqual(plan['selection']['test'], unit)
+                self.assertEqual(plan['selection']['integration'], bool(expected))
+                self.assertEqual(plan['integration_targets'], expected)
+
+    def test_fast_integration_runs_once_in_parallel_with_unit_tests(self):
+        job = JOBS['integration']
+        self.assertEqual(job['needs'], 'plan')
+        self.assertEqual(job['if'], "fromJSON(needs.plan.outputs.selection)['integration']")
+        self.assertIn('integration', JOBS['coverage']['needs'])
+        self.assertNotIn('integration', JOBS['test']['needs'])
+        self.assertFalse(any('INTEGRATION_TARGETS' in step.get('env', {}) for step in JOBS['test']['steps']))
+        self.assertFalse(job.get('continue-on-error'))
+        steps = {step['name']: step for step in job['steps']}
+        self.assertIn('Verify SDK provenance', steps)
+        run = steps['Run fast integration tests']
+        self.assertFalse(run.get('continue-on-error'))
+        self.assertEqual(run['env']['INTEGRATION_TARGETS'], '${{ needs.plan.outputs.integration_targets }}')
+        upload = steps['Upload integration test results']
+        self.assertEqual(upload['if'], 'always()')
+        self.assertEqual(upload['with']['name'], 'integration-results')
+        self.assertEqual(upload['with']['path'], 'integration-results.xml')
+
+        for event, selected in (
+            ('pull_request', ['tests/integration/api', 'tests/integration/storage']),
+            ('pull_request', FULL[1]),
+            ('schedule', FULL[1]),
+            ('pull_request', []),
+        ):
+            with self.subTest(event=event, selected=selected):
+                result = subprocess.run(
+                    ['bash', '-ec', 'uv() { printf "%s\\n" "$@"; }\n' + run['run']],
+                    env={**os.environ, 'GITHUB_EVENT_NAME': event, 'INTEGRATION_TARGETS': json.dumps(selected)},
+                    capture_output=True,
+                    text=True,
+                )
+                if not selected:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(result.stdout)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = result.stdout.splitlines()
+                self.assertEqual(args[:3], ['run', '--no-sync', 'pytest'])
+                self.assertEqual([arg for arg in args if arg.startswith('tests/')], selected)
+                self.assertEqual(args[args.index('-m') + 1], 'not slow and not sdk_core')
+                self.assertIn('--ignore=tests/integration/box', args)
+                self.assertIn('--ignore=tests/integration/skill/test_runtime_artifact_cache.py', args)
+                self.assertEqual(
+                    '--ignore=tests/integration/persistence/test_migrations.py' in args, event == 'schedule'
+                )
+                self.assertIn('--junitxml=integration-results.xml', args)
+
     def test_independent_suites_keep_evidence_after_unit_failure(self):
         test = JOBS['test']
         steps = {step['name']: step for step in test['steps']}
@@ -200,7 +267,6 @@ class CoverageWorkflowTests(unittest.TestCase):
             'Run required security regressions',
             'Run required Core and SDK protocol contracts',
             'Run Runtime artifact transport',
-            'Run focused fast integration tests',
         ):
             with self.subTest(step=name):
                 step = steps[name]
@@ -535,7 +601,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         cases = [(None, 'success', True)]
         cases.extend(
             (job, status, False)
-            for job in ('plan', 'unit-shards', 'test', 'api-contracts')
+            for job in ('plan', 'unit-shards', 'test', 'integration', 'api-contracts')
             for status in ('failure', 'skipped', 'cancelled')
         )
         cases.extend(('postgres-contracts', status, False) for status in ('success', 'failure', 'cancelled'))

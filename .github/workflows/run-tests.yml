@@ -228,20 +228,6 @@ jobs:
             -o xfail_strict=true -q --tb=short -rs --junitxml=runtime-artifact-results.xml
           python tools/verify_junit.py runtime-artifact-results.xml
 
-      - name: Run focused fast integration tests
-        if: >-
-          ${{ !cancelled() && steps.sdk.outcome == 'success' &&
-              matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.integration_targets != '[]' }}
-        env:
-          INTEGRATION_TARGETS: ${{ needs.plan.outputs.integration_targets }}
-        run: |
-          mapfile -d '' -t targets < <(python -c 'import json,os,sys; sys.stdout.write("".join(p + chr(0) for p in json.loads(os.environ["INTEGRATION_TARGETS"])))')
-          test "${#targets[@]}" -gt 0
-          uv run --no-sync pytest "${targets[@]}" -m 'not slow and not sdk_core' \
-            --ignore=tests/integration/box \
-            --ignore=tests/integration/skill/test_runtime_artifact_cache.py \
-            -q --tb=short -rs --junitxml=focused-integration-results.xml
-
       - name: Verify historical Core regressions
         if: github.event_name == 'schedule' && matrix.python-version == needs.plan.outputs.primary_python
         run: python scripts/gates/check_regression_history.py core core-unit-results.xml
@@ -257,7 +243,6 @@ jobs:
             cwe94-results.xml
             sdk-core-results.xml
             runtime-artifact-results.xml
-            focused-integration-results.xml
           if-no-files-found: warn
 
       - name: Check line coverage threshold
@@ -345,6 +330,7 @@ jobs:
             tests/unit_tests/plugin/test_handler_actions.py -q --tb=short
 
   integration:
+    # Both focused and full integration suites get a separate runner and timeout.
     needs: plan
     if: fromJSON(needs.plan.outputs.selection)['integration']
     name: Fast Integration Tests
@@ -352,32 +338,31 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - *unit-checkout
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --dev --frozen
+      - *unit-uv
+      - *unit-install
+      - *unit-sdk
 
       - name: Run fast integration tests
+        env:
+          INTEGRATION_TARGETS: ${{ needs.plan.outputs.integration_targets }}
         # Daily also runs the stricter SQLite migration job and requires its JUnit evidence.
-        run: >-
-          uv run --no-sync pytest tests/integration/ -m "not slow and not sdk_core"
-          --ignore=tests/integration/box
-          --ignore=tests/integration/skill/test_runtime_artifact_cache.py
-          ${{ github.event_name == 'schedule' && '--ignore=tests/integration/persistence/test_migrations.py' || '' }}
-          -q --tb=short -rs --junitxml=integration-results.xml
+        run: |
+          mapfile -d '' -t targets < <(python -c 'import json,os,sys; sys.stdout.write("".join(p + chr(0) for p in json.loads(os.environ["INTEGRATION_TARGETS"])))')
+          test "${#targets[@]}" -gt 0
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            targets+=(--ignore=tests/integration/persistence/test_migrations.py)
+          fi
+          uv run --no-sync pytest "${targets[@]}" -m 'not slow and not sdk_core' \
+            --ignore=tests/integration/box \
+            --ignore=tests/integration/skill/test_runtime_artifact_cache.py \
+            -q --tb=short -rs --junitxml=integration-results.xml
 
       - name: Upload integration test results
         if: always()
