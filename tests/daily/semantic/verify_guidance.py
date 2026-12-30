@@ -9,6 +9,7 @@ from tests.daily.semantic.guidance import pairs
 
 # History depth and supplemental budget are independent of the 40 ordinary draws.
 REQUIRED = {
+    'index': (8, 24),
     'catalog': (10, 32),
     'schedule': (8, 24),
 }

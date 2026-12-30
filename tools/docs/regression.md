@@ -878,6 +878,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Model dispatch](../../tests/daily/semantic/test_model_dispatch.py) | Provider edits, model moves and rollback through Workflow requests, usage records, embeddings and reranking |
 | [Model import histories](../../tests/daily/semantic/test_catalog_sequences.py) | After each create, edit, delete, rollback, retry, endpoint change or restart, compare an independent catalog with stored rows, visible IDs, workflow requests and usage attribution |
 | [Index equivalence](../../tests/daily/semantic/test_index_equivalence.py) | Compare edited passages with the same final Markdown published directly, including ordered hits, citations and neighboring passages |
+| [Index histories](../../tests/daily/semantic/test_index_history.py) | Track revisions, published passage IDs and Agent-visible search after lost indexing replies, retries, restarts and same-name recreation |
 | [Index recovery](../../tests/daily/semantic/test_index_restart.py) | Reload after interrupted ingestion or a lost deletion reply, stale generations, and stable passage IDs across incremental edits |
 | [Library lifecycle](../../tests/daily/semantic/test_library_lifecycle.py) | Retrieval settings across warm Core instances, vector rebuilds after partial failures and late results after same-name recreation |
 | [Workspace search](../../tests/daily/semantic/test_search_settings.py) | Workspace provider changes between assistant rounds, connection probes with a warm or cold cache and recovery after unsuccessful responses |
@@ -921,6 +922,7 @@ fresh storage and checks the same business invariants at every step.
 
 | State machine | Steps | Extra histories (maximum) | First replay |
 | --- | ---: | ---: | --- |
+| Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
 
