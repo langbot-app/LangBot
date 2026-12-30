@@ -60,9 +60,9 @@ def _utcnow():
 
 
 def _check_once_times(values, stored=None):
-    """Reject new past occurrences before committing a definition or its history."""
+    """Reject new past occurrences and identify starts whose old time is retired."""
     if 'triggers' not in values and 'timezone' not in values:
-        return
+        return set()
 
     def occurrences(definition):
         return {
@@ -74,10 +74,12 @@ def _check_once_times(values, stored=None):
     # An unchanged start may already have fired. A timezone edit alone can
     # move the same wall clock to a different instant.
     previous = stored or {}
+    before, after = occurrences(previous), occurrences({**previous, **values})
     now = datetime.now(timezone.utc)
-    for _, instant in occurrences({**previous, **values}) - occurrences(previous):
+    for _, instant in after - before:
         if instant <= now:
             raise ValueError('once run_at must be in the future')
+    return {key for key, _ in before - after}
 
 
 def _notify_inflight(workspace):
@@ -284,13 +286,23 @@ class WorkflowService:
     async def update_workflow(self, context, workflow_uuid, workflow_data, *, note=None):
         workspace = require_workspace_uuid(context)
         model = persistence_workflow.Workflow
+        notify = None
         async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.version') as uow:
             await uow.execute(
                 sqlalchemy.update(model)
                 .where(model.workspace_uuid == workspace, model.uuid == workflow_uuid)
                 .values(updated_at=model.updated_at)
             )
-            stored, values = await self._update_definition(context, workflow_uuid, workflow_data, note)
+            stored, values, retired = await self._update_definition(context, workflow_uuid, workflow_data, note)
+            if retired:
+                from ....persistence.repositories.schedule import SchedulerRepository
+
+                repository = getattr(getattr(self.ap, 'scheduler_mgr', None), 'repository', None)
+                if repository is None:
+                    repository = SchedulerRepository(self.ap.persistence_mgr)
+                notify = await repository.retire_workflow_occurrences(uow, workspace, workflow_uuid, retired)
+        if notify:
+            await notify()
         changed = {key for key, value in values.items() if stored.get(key) != value}
         if changed - {'triggers'}:
             workflow_usage.workflow_saved(
@@ -321,7 +333,7 @@ class WorkflowService:
         if 'graph' in values:
             self.check_masked(values['graph'])
             self.check_grants(context, stored['graph'], values['graph'])
-        _check_once_times(values, stored)
+        retired = _check_once_times(values, stored)
         if values:
             if {'graph', 'name', 'timezone'} & set(values):
                 # Workflows saved before version history get their current definition kept first.
@@ -338,7 +350,7 @@ class WorkflowService:
             )
             if {'graph', 'name', 'timezone'} & set(values):
                 await self._save_version(context, workflow_uuid, note=note)
-        return stored, values
+        return stored, values, retired
 
     # Version history
 
