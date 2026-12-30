@@ -15,14 +15,14 @@
   },
   {
     "id": "langbot-team/LangRAG",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LangRAG",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG"
   },
   {
     "id": "langbot-team/LongTermMemory",
-    "version": "0.2.15",
+    "version": "0.2.16",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LongTermMemory",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LongTermMemory"
@@ -106,7 +106,7 @@
   },
   {
     "id": "langbot-team/LangflowAgent",
-    "version": "0.2.6",
+    "version": "0.2.7",
     "category": "Runner",
     "path": "Runner/langflow-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/langflow-agent"
@@ -120,7 +120,7 @@
   },
   {
     "id": "langbot-team/N8nAgent",
-    "version": "0.2.7",
+    "version": "0.2.8",
     "category": "Runner",
     "path": "Runner/n8n-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/n8n-agent"
@@ -260,7 +260,7 @@
   },
   {
     "id": "langbot-team/ScheNotify",
-    "version": "0.2.7",
+    "version": "0.2.8",
     "category": "misc",
     "path": "misc/ScheNotify",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/ScheNotify"

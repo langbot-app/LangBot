@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: N8nAgent
-  version: 0.2.7
+  version: 0.2.8
   compatibility:
     langbot:
       min: "4.12.4"
