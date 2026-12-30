@@ -11,6 +11,7 @@ from tests.daily.semantic.guidance import pairs
 REQUIRED = {
     'catalog': (10, 32),
     'schedule': (8, 24),
+    'retry': (8, 24),
 }
 
 

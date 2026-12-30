@@ -204,6 +204,7 @@ REQUIRED_CONTRACTS = {
         'semantic_rerank_order',
         'semantic_resume_checkpoint',
         'semantic_retry_equivalence',
+        'semantic_retry_history',
         'semantic_retry_turns',
         'semantic_rewrite_top_k',
         'semantic_schedule_dst',
