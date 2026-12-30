@@ -206,7 +206,7 @@ export function AgentForm({ step, config, set }: FormProps) {
         error={error('agent')}
       >
         <RunnerSelect
-          options={options}
+          options={options.filter((option) => !option.requires_saved_binding)}
           label={t('workflows.agent.runner')}
           value={runner}
           installScope={`workflow-step:${step.id}`}

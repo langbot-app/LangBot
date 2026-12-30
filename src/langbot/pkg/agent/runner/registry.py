@@ -308,6 +308,7 @@ class RunnerRegistry:
                     'name': descriptor.id,
                     'label': descriptor.label,
                     'description': descriptor.description,
+                    **({'requires_saved_binding': True} if descriptor.requires_saved_binding else {}),
                 }
             )
 

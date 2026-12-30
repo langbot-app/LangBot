@@ -1,7 +1,5 @@
-import {
-  isDeprecatedCodingRunner,
-  isRuntimeRunnerId,
-} from '@/app/home/pipelines/pipeline-config-safety';
+import { CodingPluginNotice, distinguishMachines } from '../runner-options';
+import { isRuntimeRunnerId } from '@/app/home/pipelines/pipeline-config-safety';
 import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -428,21 +426,9 @@ export default function RunnerSelect({
         : options,
     [installedPluginLabels, options, usage],
   );
-  // A machine's editable name is not its identity. Disambiguate equal labels.
-  const runtimeOptions = displayOptions.filter((option) =>
-    isRuntimeRunnerId(option.name),
+  const runtimeChoices = distinguishMachines(
+    displayOptions.filter((option) => isRuntimeRunnerId(option.name)),
   );
-  const labels = new Map<string, number>();
-  for (const option of runtimeOptions) {
-    const label = extractI18nObject(option.label);
-    labels.set(label, (labels.get(label) ?? 0) + 1);
-  }
-  const runtimeChoices = runtimeOptions.map((option) => {
-    const name = extractI18nObject(option.label);
-    if (labels.get(name) === 1) return option;
-    const label = `${name} #${option.name.slice('runtime:'.length).split('/')[0].slice(-8)}`;
-    return { ...option, label: { en_US: label, zh_Hans: label } };
-  });
   const selectedOption = (
     isRuntimeRunnerId(value) ? runtimeChoices : displayOptions
   ).find((option) => option.name === value);
@@ -736,11 +722,7 @@ export default function RunnerSelect({
           )}
         </SelectContent>
       </Select>
-      {usage === 'agent' && isDeprecatedCodingRunner(value) && (
-        <p role="note" className="text-xs text-amber-700 dark:text-amber-400">
-          {t('agents.deprecatedCodingRunner')}
-        </p>
-      )}
+      {usage === 'agent' && <CodingPluginNotice id={value} />}
       {isRuntimeRunnerId(value) && (
         <div className="space-y-1 text-xs text-muted-foreground">
           {selectedOption ? (

@@ -584,6 +584,9 @@ async def test_personal_selection_and_event_binding_boundaries(runtime):
         await require_runtime_access(r.ap, owner, runner)
         (descriptor,) = await connected_runners(r.ap, r.ctx, owner)
         assert descriptor.id == runner and 'Developer laptop' in descriptor.label['en_US']
+        assert descriptor.requires_saved_binding
+        inline = {'authorization': {'processor_type': 'agent', 'processor_id': None}}
+        assert not await authorize_binding(r.ap, r.ctx, inline, runner)
         session = {'authorization': {'processor_type': 'agent', 'processor_id': 'my-agent'}}
         assert not await authorize_binding(r.ap, r.ctx, session, runner)
         config = {'runner': {'id': runner}, 'runner_config': {runner: {}}}
@@ -613,5 +616,7 @@ async def test_personal_selection_and_event_binding_boundaries(runtime):
         assert item['pipelines'] == [{'uuid': 'my-chat', 'name': 'Chat'}]
         assert not item['manageable'] and not item['mine']
         assert (await r.client.patch(path, headers=_auth(r.owner), json={'shared': False})).status_code == 409
-        assert (await connected_runners(r.ap, r.ctx, developer))[0].id == runner
+        (shared,) = await connected_runners(r.ap, r.ctx, developer)
+        assert shared.id == runner and not shared.requires_saved_binding
+        assert await authorize_binding(r.ap, r.ctx, inline, runner)
         assert (await r.client.delete(path, headers=_auth(other))).status_code == 404

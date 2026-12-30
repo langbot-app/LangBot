@@ -320,6 +320,21 @@ class TestRegistryMetadataForPipeline:
         assert stages[0]['config'][0]['id'] == 'plugin:alice/my-agent/custom.param1'
 
     @pytest.mark.asyncio
+    async def test_personal_machine_requires_a_saved_processor_in_selector_metadata(self):
+        from langbot.pkg.agent.runner.runtime_catalog import harness_catalog, runtime_descriptor
+
+        registry = RunnerRegistry(FakeApplication())
+        spec = harness_catalog()['codex']
+        registry.list_runners = AsyncMock(
+            return_value=[
+                runtime_descriptor('personal', spec, requires_saved_binding=True),
+                runtime_descriptor('shared', spec),
+            ]
+        )
+        options, _ = await registry.get_runner_metadata_for_pipeline(TEST_CONTEXT)
+        assert {o['name'] for o in options if o.get('requires_saved_binding')} == {'runtime:personal/codex'}
+
+    @pytest.mark.asyncio
     async def test_metadata_refreshes_partial_startup_cache(self):
         """Pipeline metadata should not preserve an early partial discovery."""
         ap = FakeApplication()

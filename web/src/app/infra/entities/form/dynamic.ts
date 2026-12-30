@@ -112,6 +112,8 @@ export interface IFileConfig {
 }
 
 export interface IDynamicFormItemOption {
+  /** This Runner needs a persisted Agent or Chat identity. */
+  requires_saved_binding?: boolean;
   name: string;
   label: I18nObject;
 }

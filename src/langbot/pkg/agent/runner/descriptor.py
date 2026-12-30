@@ -51,6 +51,9 @@ class RunnerDescriptor(pydantic.BaseModel):
     permissions: RunnerPermissions = pydantic.Field(default_factory=RunnerPermissions)
     """Requested LangBot resource permissions."""
 
+    requires_saved_binding: bool = False
+    """A personal machine can run only for a saved Agent or Chat."""
+
     raw_manifest: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
     """Original manifest for reference"""
 

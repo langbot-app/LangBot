@@ -44,12 +44,15 @@ def _field(name, kind, label, chinese, default):
     return {'name': name, 'type': kind, 'label': {'en_US': label, 'zh_Hans': chinese}, 'default': default}
 
 
-def runtime_descriptor(node: str, spec: HarnessSpec, *, display_name: str | None = None) -> RunnerDescriptor:
+def runtime_descriptor(
+    node: str, spec: HarnessSpec, *, display_name: str | None = None, requires_saved_binding: bool = False
+) -> RunnerDescriptor:
     name = harness_label(spec.id)
     label = f'{name} · {display_name or node} (lbctl)'
     return RunnerDescriptor(
         id=f'runtime:{node}/{spec.id}',
         source='runtime',
+        requires_saved_binding=requires_saved_binding,
         plugin_author='runtime',
         plugin_name=node,
         runner_name=spec.id,
@@ -86,6 +89,7 @@ async def connected_runners(ap, execution, context, *, for_dispatch=False):
     if not peers:
         return []
     names = {node: node for node, peer in peers.items() if not peer.paired}
+    personal = set()
     paired = [node for node, peer in peers.items() if peer.paired]
     if paired:
         async with ap.persistence_mgr.tenant_uow(execution.workspace_uuid) as uow:
@@ -99,9 +103,11 @@ async def connected_runners(ap, execution, context, *, for_dispatch=False):
                 # verifies the persisted processor binding before sending any data.
                 if can_select(context, machine) or (for_dispatch and isinstance(context, ExecutionContext)):
                     names[machine.runtime_id] = machine.name
+                    if not machine.shared:
+                        personal.add(machine.runtime_id)
     catalog = harness_catalog()
     return [
-        runtime_descriptor(node, catalog[name], display_name=names[node])
+        runtime_descriptor(node, catalog[name], display_name=names[node], requires_saved_binding=node in personal)
         for node in sorted(names)
         for name in sorted(peers[node].harnesses)
         if name in catalog and not peers[node].closed
