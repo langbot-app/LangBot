@@ -506,7 +506,20 @@ class MonitoringService(ExecutionDetailsMixin):
             async def delete_batch() -> tuple[int, int]:
                 key_columns = list(model_cls.__table__.primary_key.columns)
                 conditions = [model_cls.workspace_uuid == workspace_uuid, ts_column < cutoff]
-                if model_cls is persistence_monitoring.MonitoringSession:
+                # A workflow may wait more than once. Let workflow recovery
+                # mark abandoned runs failed before expiring their history.
+                run = persistence_workflow.WorkflowExecution
+                if model_cls is run:
+                    conditions.append(run.status != 'running')
+                elif model_cls is persistence_workflow.WorkflowExecutionStep:
+                    conditions.append(
+                        ~sqlalchemy.exists().where(
+                            run.workspace_uuid == workspace_uuid,
+                            run.uuid == model_cls.execution_uuid,
+                            run.status == 'running',
+                        )
+                    )
+                elif model_cls is persistence_monitoring.MonitoringSession:
                     receipt = persistence_monitoring.MonitoringSessionReceipt
                     conditions.append(
                         ~sqlalchemy.exists().where(
