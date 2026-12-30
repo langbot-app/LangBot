@@ -5,6 +5,7 @@ import InFlightMonitor from '@/app/home/components/inflight/InFlightMonitor';
 import GitHubStarPrompt from '@/app/home/components/star-prompt/GitHubStarPrompt';
 import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
 import AppShell from '@/app/home/components/app-shell/AppShell';
+import { AssistantAvailability } from './components/assistant/assistant-availability';
 import WorkspaceAssistant from '@/app/home/components/assistant/WorkspaceAssistant';
 import React, {
   useState,
@@ -198,18 +199,24 @@ export default function HomeLayout({
     if (pending) navigate(pending, { replace: true });
   }, [identityReady, location.pathname, navigate]);
 
+  // Only a normal first visit starts onboarding. Explicit bot creation
+  // and deep links are workspace tasks, even on a fresh installation.
+  const isLanding =
+    ['/home', '/home/', '/home/bots'].includes(location.pathname) &&
+    !new URLSearchParams(location.search).has('id');
   // Auto-redirect only after the Workspace bootstrap above has loaded the
   // selected Workspace's wizard state.
   useEffect(() => {
     if (!identityReady) return;
     if (
+      isLanding &&
       systemInfo?.wizard_status === 'none' &&
       canStartWizard(currentWorkspace) &&
       !isSupportAdminSession()
     ) {
       navigate('/wizard', { replace: true });
     }
-  }, [identityReady, navigate, currentWorkspace]);
+  }, [identityReady, navigate, currentWorkspace, isLanding]);
 
   // Same visual as the route-level Suspense fallback, so the hand-off from
   // chunk loading to Workspace bootstrap is seamless.
@@ -287,137 +294,139 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
   }, [pathname, title, detailEntityName, t]);
 
   return (
-    <AppShell barStart={<InFlightMonitor />} side={<WorkspaceAssistant />}>
-      <Suspense fallback={<div />}>
-        <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
-      </Suspense>
+    <AssistantAvailability key={currentWorkspace?.workspace.uuid}>
+      <AppShell barStart={<InFlightMonitor />} side={<WorkspaceAssistant />}>
+        <Suspense fallback={<div />}>
+          <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
+        </Suspense>
 
-      <SidebarInset className="md:rounded-2xl md:border md:border-(--lb-frame) md:shadow-xs">
-        <header
-          className={cn(
-            'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
-            canvas ? '@container/header h-12 border-b' : 'h-14',
-          )}
-        >
-          <div
+        <SidebarInset className="md:rounded-2xl md:border md:border-(--lb-frame) md:shadow-xs">
+          <header
             className={cn(
-              'flex w-full min-w-0 items-center gap-2 px-4',
-              canvas && 'px-3 @max-3xl/header:gap-1 @max-3xl/header:px-2',
+              'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
+              canvas ? '@container/header h-12 border-b' : 'h-14',
             )}
           >
-            <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
-            <Breadcrumb className="min-w-0 shrink">
-              <BreadcrumbList className="flex-nowrap">
-                <BreadcrumbItem
-                  className={cn('hidden md:block', canvas && 'md:hidden')}
-                >
-                  <BreadcrumbLink asChild>
-                    <Link to={sectionLink}>{sectionLabel}</Link>
-                  </BreadcrumbLink>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator
-                  className={cn('hidden md:block', canvas && 'md:hidden')}
-                />
-                <BreadcrumbItem
-                  className={cn(
-                    canvas && 'shrink-0 @max-3xl/header:hidden',
-                    knowledgeDetail && 'shrink-0',
-                  )}
-                >
-                  {listLink ? (
+            <div
+              className={cn(
+                'flex w-full min-w-0 items-center gap-2 px-4',
+                canvas && 'px-3 @max-3xl/header:gap-1 @max-3xl/header:px-2',
+              )}
+            >
+              <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
+              <Breadcrumb className="min-w-0 shrink">
+                <BreadcrumbList className="flex-nowrap">
+                  <BreadcrumbItem
+                    className={cn('hidden md:block', canvas && 'md:hidden')}
+                  >
                     <BreadcrumbLink asChild>
-                      <Link to={pathname}>{title}</Link>
+                      <Link to={sectionLink}>{sectionLabel}</Link>
                     </BreadcrumbLink>
-                  ) : (
-                    <BreadcrumbPage>{title}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                  <BreadcrumbSeparator
+                    className={cn('hidden md:block', canvas && 'md:hidden')}
+                  />
+                  <BreadcrumbItem
+                    className={cn(
+                      canvas && 'shrink-0 @max-3xl/header:hidden',
+                      knowledgeDetail && 'shrink-0',
+                    )}
+                  >
+                    {listLink ? (
+                      <BreadcrumbLink asChild>
+                        <Link to={pathname}>{title}</Link>
+                      </BreadcrumbLink>
+                    ) : (
+                      <BreadcrumbPage>{title}</BreadcrumbPage>
+                    )}
+                    {pathname.startsWith('/home/schedules') && <BetaBadge />}
+                  </BreadcrumbItem>
+                  {detailEntityName && (
+                    <>
+                      <BreadcrumbSeparator
+                        className={cn(canvas && '@max-3xl/header:hidden')}
+                      />
+                      <BreadcrumbItem className="min-w-0">
+                        <BreadcrumbPage
+                          title={knowledgeDetail ? detailEntityName : undefined}
+                          className={cn(
+                            'block truncate',
+                            canvas
+                              ? 'max-w-56 font-medium'
+                              : 'max-w-[34vw] md:max-w-[42vw]',
+                          )}
+                        >
+                          {detailEntityName}
+                        </BreadcrumbPage>
+                        {pathname === '/home/workflows' && <BetaBadge />}
+                      </BreadcrumbItem>
+                    </>
                   )}
-                  {pathname.startsWith('/home/schedules') && <BetaBadge />}
-                </BreadcrumbItem>
-                {detailEntityName && (
-                  <>
-                    <BreadcrumbSeparator
-                      className={cn(canvas && '@max-3xl/header:hidden')}
-                    />
-                    <BreadcrumbItem className="min-w-0">
-                      <BreadcrumbPage
-                        title={knowledgeDetail ? detailEntityName : undefined}
-                        className={cn(
-                          'block truncate',
-                          canvas
-                            ? 'max-w-56 font-medium'
-                            : 'max-w-[34vw] md:max-w-[42vw]',
-                        )}
-                      >
-                        {detailEntityName}
-                      </BreadcrumbPage>
-                      {pathname === '/home/workflows' && <BetaBadge />}
-                    </BreadcrumbItem>
-                  </>
-                )}
-                {resolvedHelpLink && !canvas && (
-                  <>
-                    <BreadcrumbItem>
-                      <a
-                        href={resolvedHelpLink}
-                        aria-label={t('common.helpDocs')}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-muted-foreground hover:text-foreground transition-colors"
-                      >
-                        <CircleHelp className="size-3.5" />
-                      </a>
-                    </BreadcrumbItem>
-                  </>
-                )}
-              </BreadcrumbList>
-            </Breadcrumb>
-            {(canvas || knowledgeDetail) && (
-              <div
-                ref={setPageHeader}
-                className={cn(
-                  'flex shrink-0 items-center gap-2',
-                  canvas ? 'grow @max-3xl/header:gap-1' : 'ml-auto',
-                )}
-              />
-            )}
-          </div>
-        </header>
+                  {resolvedHelpLink && !canvas && (
+                    <>
+                      <BreadcrumbItem>
+                        <a
+                          href={resolvedHelpLink}
+                          aria-label={t('common.helpDocs')}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          <CircleHelp className="size-3.5" />
+                        </a>
+                      </BreadcrumbItem>
+                    </>
+                  )}
+                </BreadcrumbList>
+              </Breadcrumb>
+              {(canvas || knowledgeDetail) && (
+                <div
+                  ref={setPageHeader}
+                  className={cn(
+                    'flex shrink-0 items-center gap-2',
+                    canvas ? 'grow @max-3xl/header:gap-1' : 'ml-auto',
+                  )}
+                />
+              )}
+            </div>
+          </header>
 
-        <main
-          className={cn(
-            'min-h-0 min-w-0 flex-1 overflow-hidden',
-            !canvas && 'px-4 pb-4 pt-0',
-          )}
-        >
-          <div
+          <main
             className={cn(
-              'mx-auto h-full w-full min-w-0',
-              !canvas && !pluginPage && HOME_CONTENT_MAX_WIDTH,
-              knowledgeDetail && 'has-data-[knowledge-reader]:max-w-none',
+              'min-h-0 min-w-0 flex-1 overflow-hidden',
+              !canvas && 'px-4 pb-4 pt-0',
             )}
           >
-            {/* Keep the shell (sidebar/header) visible while a lazily loaded
+            <div
+              className={cn(
+                'mx-auto h-full w-full min-w-0',
+                !canvas && !pluginPage && HOME_CONTENT_MAX_WIDTH,
+                knowledgeDetail && 'has-data-[knowledge-reader]:max-w-none',
+              )}
+            >
+              {/* Keep the shell (sidebar/header) visible while a lazily loaded
                 page chunk is still downloading. */}
-            <PageHeaderContext.Provider value={pageHeader}>
-              {/* Same tree either way so toggling the banner never remounts
+              <PageHeaderContext.Provider value={pageHeader}>
+                {/* Same tree either way so toggling the banner never remounts
                   the page. */}
-              <div className="flex h-full min-h-0 flex-col">
-                {showTombstoneBanner && (
-                  <PluginTombstoneBanner className="mb-4 shrink-0" />
-                )}
-                <div className="min-h-0 flex-1">
-                  <Suspense fallback={<ContentLoading />}>
-                    {mainContent}
-                  </Suspense>
+                <div className="flex h-full min-h-0 flex-col">
+                  {showTombstoneBanner && (
+                    <PluginTombstoneBanner className="mb-4 shrink-0" />
+                  )}
+                  <div className="min-h-0 flex-1">
+                    <Suspense fallback={<ContentLoading />}>
+                      {mainContent}
+                    </Suspense>
+                  </div>
                 </div>
-              </div>
-            </PageHeaderContext.Provider>
-          </div>
-        </main>
+              </PageHeaderContext.Provider>
+            </div>
+          </main>
 
-        <SurveyWidget key={currentWorkspace?.workspace.uuid} />
-        <GitHubStarPrompt />
-      </SidebarInset>
-    </AppShell>
+          <SurveyWidget key={currentWorkspace?.workspace.uuid} />
+          <GitHubStarPrompt />
+        </SidebarInset>
+      </AppShell>
+    </AssistantAvailability>
   );
 }

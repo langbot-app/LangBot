@@ -367,7 +367,7 @@ export default function PluginPermissions({
             ) : (
               <>
                 {visibleCategories.length > 1 && (
-                  <div className="inline-flex w-full rounded-lg bg-muted p-1">
+                  <div className="inline-flex w-full rounded-(--lb-radius-button) bg-muted p-1">
                     {visibleCategories.map((key) => (
                       <button
                         key={key}
@@ -375,9 +375,9 @@ export default function PluginPermissions({
                         aria-pressed={activeCategory === key}
                         onClick={() => setCategory(key)}
                         className={cn(
-                          'flex-1 rounded-md px-2.5 py-1.5 text-sm transition-colors active:scale-[0.98]',
+                          'flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                           activeCategory === key
-                            ? 'bg-background font-medium shadow-sm'
+                            ? 'bg-background text-(--lb-link)'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >

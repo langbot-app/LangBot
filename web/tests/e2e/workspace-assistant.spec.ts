@@ -1489,7 +1489,7 @@ test('the chosen model stays chosen until it is gone', async ({ page }) => {
   // Wide enough for a model's name: the label is not cut off.
   expect(
     await model.evaluate((el) => {
-      const label = el.querySelector('.truncate')!;
+      const label = el.querySelector('[data-model-name]')!;
       return label.scrollWidth <= label.clientWidth;
     }),
   ).toBe(true);

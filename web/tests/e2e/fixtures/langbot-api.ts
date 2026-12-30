@@ -906,6 +906,12 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
     });
   }
 
+  if (path === '/api/v1/platform/adapters/playwright-adapter') {
+    return fulfillJson(route, {
+      adapter: mockAdapters(state.withAdapterEvents)[0],
+    });
+  }
+
   if (path === '/api/v1/platform/bots') {
     if (method === 'POST') {
       const bot = makeBot(state, parseJsonBody(route));

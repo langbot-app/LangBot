@@ -18,7 +18,7 @@ export default function WorkspacePlanBadge({
       className={cn(
         'text-[11px] uppercase',
         isPaidPlan
-          ? 'border-blue-200 bg-blue-50 font-semibold text-blue-700 dark:border-blue-400/30 dark:bg-blue-500/15 dark:text-blue-300'
+          ? 'border-transparent bg-(--lb-selection) text-(--lb-link)'
           : 'bg-muted text-muted-foreground',
       )}
     >

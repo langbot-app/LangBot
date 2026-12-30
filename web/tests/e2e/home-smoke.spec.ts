@@ -6,7 +6,7 @@ const appRoutes = [
   {
     path: '/home/bots',
     heading: 'Bots',
-    bodyText: 'What should your bot do?',
+    bodyText: 'Create your first bot',
   },
   {
     path: '/home/agents',

@@ -41,13 +41,20 @@ export default function LangBotModelMetadata({
     outputCredits != null ? formatCredits(outputCredits, i18n.language) : '';
 
   return (
-    <span className="ml-auto inline-flex shrink-0 items-center gap-2 pl-3">
+    <span
+      data-model-pricing=""
+      className={
+        compact
+          ? 'ml-auto inline-flex shrink-0 items-center gap-2 @max-md/model:hidden'
+          : 'ml-auto inline-flex min-w-0 max-w-full flex-wrap items-center gap-2'
+      }
+    >
       {hasPricing ? (
         <>
           <Tooltip>
             <TooltipTrigger asChild>
               <span
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+                className="inline-flex min-w-0 items-center gap-1 whitespace-normal wrap-anywhere text-xs tabular-nums text-muted-foreground"
                 onMouseDown={(event) => event.preventDefault()}
               >
                 <Coins className="size-3" />

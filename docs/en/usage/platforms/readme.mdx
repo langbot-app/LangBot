@@ -5,11 +5,23 @@ description: "Connect LangBot to messaging platforms: Discord, Telegram, Slack, 
 
 Bots receive message events from messaging platforms and hand them to a Chat, an Agent, a [workflow](/en/usage/workflows) or a plugin processor according to the bot's event routing.
 
-Choose `New` → `Bots` in the sidebar, then select a scenario to start guided setup. To set up a bot manually, choose a messaging platform, confirm the bot’s name, and click `Create draft`. Complete the platform settings on the bot’s details page, click `Save and enable`, then send a test message from the messaging platform.
+For guided setup by scenario, start with [Quick Start](/en/insight/quick-start-wizard). To create a bot directly in the workbench, follow these steps.
+
+If you see `Build with the assistant`, describe who the bot will help, what it should do and where it will run. The button opens a request you can edit before sending. Enter credentials directly in `Platform connection`.
+
+1. Choose `New` → `Bots` in the sidebar. Pick a messaging platform, then confirm the bot’s name and reply settings.
+2. If you have no Chats yet, LangBot creates the first one for you. If a Chat is available, choose `Use existing replies` or `New reply settings`. **Editing a shared Chat affects every bot that uses it.**
+3. Click `Create draft`. The bot starts disabled. Saved bots open on `Overview` by default. Select `Platform connection`, `AI replies` or `Advanced settings` to edit one section at a time.
+4. If the bot uses a single Chat, open `AI replies` to choose an engine, check the model and edit the instructions. Save any changes. With permission to run the bot, you can test replies before enabling it. Test messages won’t be sent to the messaging platform.
+5. Open `Platform connection`, finish setup and click `Save and enable`. If the settings are already saved, use the enable switch. Send a test message in your chat app and check for a reply in the same conversation.
+
+Switching tabs or selecting `Back to overview` keeps unsaved edits on the same bot. Save your changes to apply them. You can still open `Sessions` and `Logs` from the top of the overview or through existing direct links.
+
+If an enabled bot has run in the last 24 hours, `Overview` shows its execution and failure counts, excluding debug runs. Click a count to see the matching records for this bot. When failures occur and the assistant is available, select `Help me troubleshoot` to ask for an analysis.
 
 ## Event routing, plugins and message policy
 
-The "Event routing" area of a bot has three tabs:
+From `Overview`, open `Advanced settings` to configure event routing, plugins and message policy. If the bot is disabled, saving advanced settings won’t enable it.
 
 - **Routes**: decide which processor handles each kind of event. Incoming messages and other platform events can go to a Chat (formerly Pipeline), an Agent, a workflow or a plugin processor. You can add conditional routes; when none matches, the default route applies.
 - **Plugins & commands**: choose the plugins enabled on this bot ("Enable all plugins" or a manual selection), and configure built-in [system commands](/en/deploy/system-commands) and plugin commands (enable/disable, command prefix defaulting to `/`, and `everyone` / `admins` permissions; enabled system commands take priority over same-named plugin commands). With **Reply to commands in groups without @** on, an enabled command such as `/help` sent in a group is answered without @-mentioning the bot (on for new bots). Enabling a plugin enables both its commands and its chat event hooks (formerly EventListener). New bots enable all plugins. A single route can use its own selection. Each plugin shows whether its hooks apply to the processor of the selected route; for example `PromptPreProcessing` only applies to Chats.
@@ -58,6 +70,10 @@ For a self-hosted renderer run `docker compose --profile all up -d` and configur
 Raw HTML is not split: at scale 1 a size rejection gives the `convert` step the original text and `code: too_large`; `render.html` returns a 413 error.
 
 ## Session Monitoring & Upgrade Checks
+
+Open **Dashboard** in the sidebar and select a name under **Bots** to see that bot’s data. Select it again to clear the filter. **Enabled** shows the bot’s switch setting. To check the connection and delivery, send a message from the platform and look for a reply in the same conversation.
+
+Click the number under **Executions** or **Tokens** to jump to the corresponding records. The **Failed** count filters the list to failed executions. Set **Status** back to **All statuses** when you’re done.
 
 - **Session monitoring**: session lists and execution records can be filtered by handling type and show four status badges: **AI**, **Command** (system commands, plugin commands, and command denied), **Plugin** (event processors / lifecycle hook interceptions), and **Blocked by policy** (with the rule name and whether it came from the bot default or a route override). Execution details include a four-stage **Message policy** timeline (**Admission** → **Lifecycle hooks** → **Processor** → **Output**), and the **Routes** tab shows **Last 24h** counts (AI / Commands / Plugins / Blocked) per route.
 - **Bot admins**: configure bot admins inside the bot's **Sessions** tab (send `/whoami` to inspect a sender ID). When the admin list is empty, no one can run admin-only system or plugin commands.

@@ -552,7 +552,7 @@ export default function DocumentPanel({
         </span>
       )}
       {canShowOriginal && !isMarkdown && (
-        <div className="flex shrink-0 items-center rounded-lg bg-muted p-0.5">
+        <div className="flex shrink-0 items-center rounded-(--lb-radius-button) bg-muted p-0.5">
           {(['original', 'text'] as const).map((option) => {
             const active =
               option === 'original' ? view === 'original' : view !== 'original';
@@ -567,7 +567,7 @@ export default function DocumentPanel({
                     : undefined
                 }
                 onClick={active ? undefined : toggleOriginal}
-                className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+                className="cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-(--lb-link)"
               >
                 {t(
                   option === 'original'

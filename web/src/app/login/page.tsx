@@ -344,7 +344,7 @@ export default function Login() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="flex flex-col items-center gap-4 rounded-lg border border-destructive/20 bg-destructive/5 p-5">
+            <div className="flex flex-col items-center gap-4 rounded-(--lb-radius-card) border border-destructive/20 bg-destructive/5 p-5">
               <div className="flex items-center gap-2 text-destructive">
                 <AlertCircle className="h-5 w-5 shrink-0" />
                 <span className="text-sm font-medium">
@@ -354,7 +354,7 @@ export default function Login() {
               <p className="text-sm text-center text-muted-foreground leading-relaxed">
                 {t('common.loginLoadErrorDesc')}
               </p>
-              <code className="text-xs bg-muted/80 px-3 py-2 rounded-md max-w-full overflow-x-auto block text-center text-muted-foreground/80 break-all">
+              <code className="text-xs bg-muted/80 px-3 py-2 rounded-md max-w-full overflow-x-auto block text-center text-muted-foreground break-all">
                 {loadError}
               </code>
               <Button
@@ -410,9 +410,9 @@ export default function Login() {
 
               <div className="relative">
                 {useRecoveryCode ? (
-                  <KeyRound className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 ) : (
-                  <ShieldCheck className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                  <ShieldCheck className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 )}
                 <Input
                   autoFocus
@@ -511,7 +511,7 @@ export default function Login() {
                     <span className="w-full border-t" />
                   </div>
                   <div className="relative flex justify-center text-xs uppercase">
-                    <span className="bg-white dark:bg-card px-2 text-muted-foreground">
+                    <span className="bg-card px-2 text-muted-foreground">
                       {t('common.or')}
                     </span>
                   </div>
@@ -533,7 +533,7 @@ export default function Login() {
                           <FormLabel>{t('common.email')}</FormLabel>
                           <FormControl>
                             <div className="relative">
-                              <Mail className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                              <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                               <Input
                                 placeholder={t('common.enterEmail')}
                                 className="pl-10"
@@ -563,7 +563,7 @@ export default function Login() {
 
                           <FormControl>
                             <div className="relative">
-                              <Lock className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                              <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                               <Input
                                 type="password"
                                 placeholder={t('common.enterPassword')}

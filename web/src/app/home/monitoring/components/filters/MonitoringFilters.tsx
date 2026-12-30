@@ -293,7 +293,7 @@ export default function MonitoringFilters({
         <SelectTrigger
           id="monitoring-filter-time"
           aria-label={t('monitoring.filters.timeRange')}
-          className="h-9 w-auto max-w-48 min-w-0 gap-2 @max-md/monitoring:max-w-28 @max-md/monitoring:px-2.5 [&>svg]:shrink-0"
+          className="h-9 w-auto max-w-48 min-w-0 gap-2 @max-md/monitoring:max-w-36 @max-md/monitoring:px-2 @max-md/monitoring:gap-1 [&>svg]:shrink-0"
           title={
             timeRange === 'custom' && customDateRange
               ? `${customDateRange.from.toLocaleString(uiLocale())} – ${customDateRange.to.toLocaleString(uiLocale())}`

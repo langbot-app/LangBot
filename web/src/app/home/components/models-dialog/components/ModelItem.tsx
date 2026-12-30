@@ -204,8 +204,10 @@ export default function ModelItem({
               : 'cursor-pointer hover:bg-muted/50'
           }`}
         >
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 max-sm:basis-full">
-            <span className="break-all text-sm font-medium">{model.name}</span>
+          <div className="flex min-w-0 flex-[1_1_16rem] flex-wrap items-center gap-2">
+            <span className="min-w-0 wrap-anywhere text-sm font-medium">
+              {model.name}
+            </span>
             <Badge variant="secondary" className="text-xs">
               {modelType === 'llm'
                 ? t('models.chat')

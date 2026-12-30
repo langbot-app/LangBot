@@ -37,7 +37,11 @@ export default function BotConfigPage() {
       <UpgradeChecksBanner />
       <ResourceIndex
         resource="bots"
-        empty={wizard ? <StartBot resume={resume} /> : undefined}
+        empty={
+          workspace?.permissions.includes('resource.manage') ? (
+            <StartBot resume={resume} />
+          ) : undefined
+        }
       >
         {highlighted && workspace?.permissions.includes('resource.manage') ? (
           <NextBotStep

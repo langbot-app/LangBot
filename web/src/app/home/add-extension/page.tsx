@@ -1,3 +1,4 @@
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { useCheckExtensionQuota } from '@/app/home/components/workspace-quota/useCheckExtensionQuota';
 import MarketPage from '@/app/home/plugins/components/plugin-market/PluginMarketComponent';
 import {
@@ -1012,16 +1013,17 @@ function AddExtensionContent() {
                 </div>
               )}
               {/* File upload area */}
-              <div
-                aria-disabled={extensionsReached}
-                className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
+              <button
+                type="button"
+                disabled={extensionsReached}
+                className={`w-full rounded-(--lb-radius-card) border border-dashed p-6 text-center transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                   extensionsReached
                     ? 'cursor-not-allowed opacity-50'
                     : 'cursor-pointer'
                 } ${
                   isDragOver
-                    ? 'border-primary bg-primary/5'
-                    : 'border-muted-foreground/25 hover:border-primary/50'
+                    ? 'border-ring bg-(--lb-selection)'
+                    : 'border-muted-foreground/40 hover:border-ring'
                 }`}
                 onClick={handleFileSelect}
                 onDragOver={handleDragOver}
@@ -1033,13 +1035,13 @@ function AddExtensionContent() {
                     isDragOver ? 'text-primary' : 'text-muted-foreground/50'
                   }`}
                 />
-                <p className="text-sm font-medium">
+                <span className="block text-sm font-medium">
                   {t('addExtension.uploadExtension')}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1.5">
+                </span>
+                <span className="mt-1.5 block text-xs text-muted-foreground">
                   {t('addExtension.uploadHint')}
-                </p>
-              </div>
+                </span>
+              </button>
 
               <p className="text-center text-xs text-muted-foreground">
                 {t('addExtension.orContinueWith')}
@@ -1049,10 +1051,10 @@ function AddExtensionContent() {
                 <button
                   type="button"
                   disabled={extensionsReached}
-                  className="group flex w-full items-center gap-3 rounded-md bg-muted/30 p-3 text-left transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="group flex w-full cursor-pointer items-center gap-3 rounded-(--lb-radius-button) bg-muted p-3 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={() => setPopoverView('mcp')}
                 >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-muted-foreground transition-colors group-hover:text-foreground">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-(--lb-link)">
                     <Server className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1 space-y-0.5">
@@ -1069,10 +1071,10 @@ function AddExtensionContent() {
                 <button
                   type="button"
                   disabled={extensionsReached}
-                  className="group flex w-full items-center gap-3 rounded-md bg-muted/30 p-3 text-left transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="group flex w-full cursor-pointer items-center gap-3 rounded-(--lb-radius-button) bg-muted p-3 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={() => setPopoverView('github')}
                 >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-muted-foreground transition-colors group-hover:text-foreground">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-(--lb-link)">
                     <Github className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1 space-y-0.5">
@@ -1089,14 +1091,14 @@ function AddExtensionContent() {
                 <button
                   type="button"
                   disabled={extensionsReached}
-                  className="group flex w-full items-center gap-3 rounded-md bg-muted/30 p-3 text-left transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="group flex w-full cursor-pointer items-center gap-3 rounded-(--lb-radius-button) bg-muted p-3 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={async () => {
                     if (!(await checkExtensionsLimit())) return;
                     setPopoverOpen(false);
                     navigate('/home/skills?action=create');
                   }}
                 >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-muted-foreground transition-colors group-hover:text-foreground">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-(--lb-link)">
                     <BookOpen className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1 space-y-0.5">
@@ -1657,7 +1659,7 @@ function AddExtensionContent() {
                 )}
 
                 {githubInstallStatus === GithubInstallStatus.INSTALLING && (
-                  <div className="flex items-center gap-2 text-sm text-blue-600">
+                  <div className="flex items-center gap-2 text-sm text-(--lb-link)">
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>{t('plugins.installing')}</span>
                   </div>
@@ -1665,7 +1667,7 @@ function AddExtensionContent() {
 
                 {githubInstallStatus ===
                   GithubInstallStatus.SKILL_INSTALLING && (
-                  <div className="flex items-center gap-2 text-sm text-blue-600">
+                  <div className="flex items-center gap-2 text-sm text-(--lb-link)">
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>{t('skills.installing')}</span>
                   </div>
@@ -1705,7 +1707,12 @@ function AddExtensionContent() {
         <div className="flex-1 overflow-y-auto">
           <MarketPage
             installPlugin={handleInstallPlugin}
-            headerActions={extensionActions}
+            headerActions={
+              <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                {!extensionQuota.disabled && <AssistantAction task="plan" />}
+                {extensionActions}
+              </div>
+            }
             installDisabled={extensionsReached}
             installDisabledTooltip={extensionQuotaTooltip}
           />
@@ -1779,7 +1786,7 @@ function AddExtensionContent() {
               )}
               {installVersionNotice && (
                 <p
-                  className="rounded-md border border-blue-500/25 bg-blue-500/10 px-3 py-2 text-xs text-blue-800 dark:text-blue-200"
+                  className="rounded-lg bg-(--lb-selection) px-3 py-2 text-xs text-(--lb-link)"
                   data-testid="install-version-switched"
                 >
                   {installVersionNotice}

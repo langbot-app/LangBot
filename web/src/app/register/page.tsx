@@ -172,7 +172,7 @@ export default function Register() {
                   <span className="w-full border-t" />
                 </div>
                 <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-white dark:bg-card px-2 text-muted-foreground">
+                  <span className="bg-card px-2 text-muted-foreground">
                     {t('common.or')}
                   </span>
                 </div>
@@ -192,7 +192,7 @@ export default function Register() {
                         <FormLabel>{t('common.email')}</FormLabel>
                         <FormControl>
                           <div className="relative">
-                            <Mail className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                            <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                             <Input
                               placeholder={t('common.enterEmail')}
                               className="pl-10"
@@ -213,7 +213,7 @@ export default function Register() {
                         <FormLabel>{t('common.password')}</FormLabel>
                         <FormControl>
                           <div className="relative">
-                            <Lock className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                            <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                             <Input
                               type="password"
                               placeholder={t('common.enterPassword')}

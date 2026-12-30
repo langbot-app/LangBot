@@ -466,7 +466,7 @@ export default function KBDetailContent({ id }: { id: string }) {
         )}
 
         {!isDraft && hasDocuments && currentWorkspace && (
-          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-sm">
+          <div className="min-h-0 flex-1 overflow-hidden rounded-(--lb-radius-card) border bg-card">
             <KBDoc
               key={currentWorkspace.workspace.uuid + ':' + id}
               supportsDocuments={

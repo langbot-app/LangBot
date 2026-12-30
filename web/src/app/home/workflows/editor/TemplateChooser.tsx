@@ -84,7 +84,7 @@ export default function TemplateChooser({
   return (
     <>
       <Card
-        className="pointer-events-auto max-h-full w-[34rem] max-w-[calc(100%-1.5rem)] gap-4 overflow-y-auto py-4 shadow-lg @3xl/editor:py-5"
+        className="pointer-events-auto max-h-full w-[34rem] max-w-[calc(100%-1.5rem)] gap-4 overflow-y-auto py-4 shadow-(--lb-shadow-popup) @3xl/editor:py-5"
         data-testid="workflow-template-chooser"
       >
         <CardHeader className="px-5">
@@ -100,10 +100,10 @@ export default function TemplateChooser({
             type="button"
             variant="outline"
             data-testid="workflow-build-with-ai"
-            className="h-auto w-full items-start justify-start gap-3 border-primary/40 px-3 py-2.5 text-left font-normal whitespace-normal"
+            className="h-auto w-full items-start justify-start gap-3 border-(--lb-active-border)/50 px-3 py-2.5 text-left font-normal whitespace-normal"
             onClick={onAskAi}
           >
-            <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background text-[#2288ee]">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-(--lb-selection) text-(--lb-link)">
               <Sparkles className="size-4" />
             </span>
             <span className="min-w-0 space-y-0.5">
@@ -124,7 +124,7 @@ export default function TemplateChooser({
               className="h-auto w-full items-start justify-start gap-3 px-3 py-2.5 text-left font-normal whitespace-normal"
               onClick={() => apply(preset)}
             >
-              <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background text-[#2288ee]">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-(--lb-selection) text-(--lb-link)">
                 <Icon className="size-4" />
               </span>
               <span className="min-w-0 space-y-0.5">

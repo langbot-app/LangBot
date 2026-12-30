@@ -64,9 +64,9 @@ function PlanIcon({ name }: { name?: string }) {
         )[`Ri${key}`]
       : undefined;
   return Icon ? (
-    <Icon className="size-4 shrink-0 text-blue-500" />
+    <Icon className="size-4 shrink-0 text-(--lb-link)" />
   ) : (
-    <Check className="size-4 shrink-0 text-blue-500" />
+    <Check className="size-4 shrink-0 text-(--lb-link)" />
   );
 }
 
@@ -139,7 +139,7 @@ function Benefits({
   const rows: Record<string, ReactNode> = {
     quota_summary: (
       <>
-        <Layers className="size-4 shrink-0 text-blue-500" />
+        <Layers className="size-4 shrink-0 text-(--lb-link)" />
         <span className="min-w-0 break-words">{quotaLabel}</span>
         <Help label={quotaLabel}>
           {text(config?.tooltips?.quota_summary) && (
@@ -492,7 +492,7 @@ export default function CloudPlansDialog({
         </DialogHeader>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
-            className="inline-flex rounded-lg bg-muted p-1"
+            className="inline-flex rounded-(--lb-radius-button) bg-muted p-1"
             role="group"
             aria-label={t('cloudPlans.billing')}
           >
@@ -502,7 +502,7 @@ export default function CloudPlansDialog({
                 size="sm"
                 variant="ghost"
                 aria-pressed={cycle === value}
-                className={cn(cycle === value && 'bg-background shadow-sm')}
+                className="rounded-lg aria-pressed:bg-background aria-pressed:text-(--lb-link)"
                 onClick={() => setCycle(value)}
               >
                 {t(`cloudPlans.${value}`)}
@@ -582,10 +582,10 @@ export default function CloudPlansDialog({
                         key={plan.uuid}
                         data-owned-plan={ownedCard || undefined}
                         className={cn(
-                          'flex min-w-0 flex-col rounded-xl border p-5',
+                          'flex min-w-0 flex-col rounded-(--lb-radius-card) border p-5',
                           current &&
                             !stacked &&
-                            'border-blue-500/50 bg-blue-500/5',
+                            'border-ring bg-(--lb-selection)',
                         )}
                         aria-label={name}
                       >
@@ -754,7 +754,7 @@ export default function CloudPlansDialog({
                 })}
                 <article
                   data-dedicated-plan
-                  className="flex min-w-0 flex-col rounded-xl border border-dashed p-5"
+                  className="flex min-w-0 flex-col rounded-(--lb-radius-card) border border-dashed p-5"
                   aria-label={t('cloudPlans.dedicated.title')}
                 >
                   <h3 className="flex items-center gap-2 font-semibold">
@@ -771,7 +771,7 @@ export default function CloudPlansDialog({
                           key={point}
                           className="flex items-start gap-2 break-words"
                         >
-                          <Check className="size-4 shrink-0 text-blue-500" />
+                          <Check className="size-4 shrink-0 text-(--lb-link)" />
                           <span className="min-w-0">
                             {t(`cloudPlans.dedicated.${point}`)}
                           </span>

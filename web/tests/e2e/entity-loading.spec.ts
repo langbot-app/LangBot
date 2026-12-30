@@ -105,7 +105,7 @@ const cases = [
   },
   {
     name: 'bot adapters',
-    url: '/home/bots?id=bot-loading',
+    url: '/home/bots?id=bot-loading&tab=config',
     endpoint: '/platform/adapters',
     form: '#bot-form',
   },
@@ -127,7 +127,7 @@ const cases = [
     name: 'bot details',
     url: '/home/bots?id=bot-loading',
     endpoint: '/platform/bots/bot-loading',
-    form: '#bot-form',
+    form: '[data-testid="bot-overview"]',
   },
   {
     name: 'agent details',
@@ -343,16 +343,16 @@ test('switching bots resets the form and ignores an old response', async ({
     responded = true;
   });
   await page.goto('/home/bots?id=bot-first');
-  await expect(page.locator('#bot-form')).toBeVisible();
+  await expect(page.getByTestId('bot-overview')).toBeVisible();
   try {
     await page.locator('a[href="/home/bots?id=bot-second"]').click();
     await expect.poll(() => requested).toBe(true);
-    await expect(page.locator('#bot-form')).toHaveCount(0);
+    await expect(page.getByTestId('bot-overview')).toHaveCount(0);
     await expect(
       page.getByRole('status').filter({ hasText: 'Loading...' }),
     ).toBeVisible();
     await page.locator('a[href="/home/bots?id=bot-first"]').click();
-    await expect(page.locator('#bot-form')).toBeVisible();
+    await expect(page.getByTestId('bot-overview')).toBeVisible();
   } finally {
     release();
   }

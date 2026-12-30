@@ -10,8 +10,8 @@ The checked-in assets work offline. [langbot.css](../../web/src/styles/langbot.c
 | --- | --- |
 | Identity | Use [BrandMark](../../web/src/components/brand-mark.tsx) with the horizontal double speech bubbles and outlined wordmark. Use the symbol in the collapsed rail. Retain clear space, proportions and the matching light or dark asset. |
 | Type | Use the bundled DM Sans and Noto Sans SC with language-appropriate fallbacks. Body 14–16px at 400, buttons 500, headings 600. Keep font licenses alongside the files. |
-| Color | Keep brand blue (#0645E5) in identity assets. Use Core azure (#196ED4) on primary actions with white text. Use `--lb-link` for links, `--lb-selection` for choices and `--lb-active-nav` for the current page. Keep hover surfaces neutral. Orange is an illustration accent. Pair status colors with visible text. |
-| Shape | The page frame and large choices use 16px corners, cards and popups 14px, buttons 10px. Use flat surfaces. Reserve elevation for the selected option and floating menus or dialogs. |
+| Color | Use brand blue (#0645E5) on identity assets and primary actions with white text. Use `--lb-link` for links, `--lb-selection` for choices and `--lb-active-nav` for the current page. Keep hover surfaces neutral. Orange distinguishes the second data series and accents illustrations. Pair status colors with visible text. |
+| Shape | Use 16px corners for the page frame, cards and popups. Buttons and fields use 14px corners. Use 40px control height for forms and 32px for compact actions. Use flat surfaces. Reserve elevation for the selected option and floating menus or dialogs. |
 | Icons | Use 20px outline icons for navigation. Switch to the matching overprint icon on selection. Use 36px illustrations in entry lists. Preserve the same text baseline and hit target in both states. Use the actual platform's mark when available. |
 | Layout | Group by alignment and whitespace. Start with 8–12px within a group, 16–24px between groups and 24–32px between sections. Add a line only where spacing leaves the boundary ambiguous. Keep one clear page heading and primary action. |
 
@@ -37,13 +37,29 @@ When collapsed, the rail measures 64px. Center 40px targets, 20px navigation ico
 - Resolve the UI language before showing translated content. Keep UI language separate from the Workspace message language. Localize all copy in the ten supported locales, including assistant drafts and accessible names.
 - The workspace tour is available on demand. Keep setup usable without taking the tour. Distinguish a loading list, a failed list with Retry, a successful empty list and an empty search. Respect permissions and resource quotas at every entry point.
 
+## Fit the task to the user
+
+Use these estimates as design hypotheses for how work gets done. Validate them by observing completion, corrections and abandonment in user tests. They do not describe measured usage, screen space, access controls or permission to execute actions.
+
+| Task | Assistant | Human | What belongs in the interface |
+| --- | ---: | ---: | --- |
+| Create a first bot | 85% | 15% | Offer to build a disabled draft when a tool-capable model is available. Keep a direct platform picker next to it. |
+| Connect a platform | 50% | 50% | Explain the connection and provide relevant documentation. The user signs in, enters secrets locally, checks the settings and enables the connection. |
+| Configure a complex workflow | 70% | 30% | Offer a draft on the canvas. Keep the graph, selected step, proposed changes and test controls inspectable. |
+| Change routine settings | 60% | 40% | Start from the saved state. Identify the target and affected bots, let the assistant propose changes, and open a focused editor on demand. |
+| Troubleshoot | 80% | 20% | Offer diagnosis at the failed execution, model call or debug reply. Include a safe reference, keep details accessible, and separate investigation from applying a fix. |
+| Inspect operational data | 20% | 80% | Lead with filters, actual measurements and records. Offer optional read-only analysis scoped to the displayed query. |
+| Manage permissions and spending | 15% | 85% | Keep access, credentials, limits, purchases and consequential decisions under explicit user control. |
+
+Across the product the target is roughly 60% assisted work and 40% direct use, including review. The [assistant panel](../../web/src/app/home/components/assistant/WorkspaceAssistant.tsx) stays available beside the current page. Keep the initial workspace useful before anyone types. Use [AssistantAction](../../web/src/app/home/components/assistant/AssistantAction.tsx) beside a concrete task. It reuses the panel's availability check and fills an editable draft. Apply the existing server permissions, approval modes and revision checks. A suggested prompt is guidance only. Never rely on it to authorize a write.
+
 ## Creation and the next action
 
-Route sidebar, search, list and embedded entry points through the same flow. Use [CreateFlow](../../web/src/app/home/components/create-flow.tsx) for a sequence of choices. Keep values and validation in the owning form. Focus the new heading on each transition. In a narrow container show the current number, total and full step label. In a wide container show the ordered steps. Save only on the final explicit action. Keep the draft when stepping back or visiting settings. Open existing objects directly in their editors. Honor permissions, quotas and the intended target of deep links.
+Route sidebar, search, list and embedded entry points through the same flow. Use [CreateFlow](../../web/src/app/home/components/create-flow.tsx) for a sequence of choices. Keep values and validation in the owning form. Focus the new heading on each transition. In a narrow container show the current number, total and full step label. In a wide container show the ordered steps. Save only on the final explicit action. Keep the draft when stepping back or visiting settings. Open saved bots on Overview. For other resources, open the requested editor directly. Honor permissions, quotas and the intended target of deep links.
 
 | Entry | First decision | Follow-up |
 | --- | --- | --- |
-| Bot | Pick a scenario or choose a platform manually | Confirm the scenario capabilities or name a disabled draft. Continue to connection settings. |
+| Bot | Use the assistant or pick a platform | Name a disabled draft and optionally reuse reply settings. Open the bot overview after creation. |
 | Processor | Choose chat, event handling, workflow or plugin | Name it and review the available runner or open the workflow template picker. Skip a choice already made by the referring screen. |
 | Knowledge base | Name the material and describe its purpose | Select an engine. Check actual indexing and retention values before creation. |
 | Scheduled task | Choose an action | Set the time and timezone, select the target and content, then review before scheduling. |
@@ -53,15 +69,31 @@ Route sidebar, search, list and embedded entry points through the same flow. Use
 
 | Known state | Present first |
 | --- | --- |
-| New workspace | A short purpose question and scenario choices. Explain the selected defaults. Keep manual setup available. |
+| New workspace | Offer scenario-based onboarding at first entry. Daily New Bot links always lead directly to the platform picker with an optional assistant action. |
 | Saved progress | Resume the existing setup. A scenario deep link must never replace the saved draft. |
 | Manual creation | Searchable platform choices, then an editable suggested name. Explain when a draft can receive messages. Keep help and platform documentation beside the relevant action. |
-| Draft or disabled bot | Continue connecting. Keep logs and advanced routing reachable. |
-| Enabled bot with one known Chat and an empty runner | Link directly to that Chat's configuration. An installed plugin alone does not establish that a runner is assigned. |
+| Draft or disabled bot | Show the saved state and next action. Let the user test replies before connecting. Keep the platform form closed until needed. |
+| Enabled bot with one known Chat and an empty runner | Open AI replies inside that bot. An installed plugin alone does not establish that a runner is assigned. |
 | Ready to try | Offer an editable example in a private test chat. Explain how to check actual platform delivery in session monitoring. Enabling a bot or passing a private test does not verify delivery. |
 | Ambiguous routing or unavailable details | Keep the bot and session history reachable. Avoid guessing which Chat should run or diagnosing a missing runner from a failed request. |
 
 Use [the shared resource index](../../web/src/app/home/components/resource-index.tsx) for lists, [the readiness helpers](../../web/src/app/home/bots/chat-readiness.ts) for routing and [the wizard](../../web/src/app/wizard/page.tsx) for scenario flow. Keep automatic values compact and let users expand the editor to change them. Preserve specialized routing rules, platform-specific inputs and diagnostics.
+
+### Bot detail and shared replies
+
+Open [the overview](../../web/src/app/home/bots/BotOverview.tsx) at `/home/bots?id=…`. Show a single next action alongside the enabled state, platform, bound Chat and advanced settings. Put sessions, logs and platform menus within reach. Retain the processor library for reuse, multi-target routing, workflows and plugin processors. Describe only a unique active Chat as the bot's AI replies. Opening an editor must never perform a write.
+
+For enabled bots with activity in the last 24 hours, show non-debug execution and failure counts. Lead with diagnosis when there are failures and an assistant is available, otherwise lead with sessions. Link to the corresponding execution list without overwriting saved dashboard filters on arrival. Keep the private test chat accessible.
+
+- Mount the platform, replies and advanced editors on demand. Preserve edits across tabs. Save each section independently. Save and enable belongs to the platform editor only. Keep routing deep links including `section` and `routeChat` working.
+- The replies editor submits the AI section with the Chat revision, preserves other settings and warns about shared consumers. Direct complex edits to the full processor. A failed read or legacy configuration is not evidence of a missing engine.
+- Do not pick a shared Chat for someone at quota. Omit onboarding-owned Chats from the reuse picker. If creating a separate Chat succeeded and creating the bot failed, keep that Chat selected for retry. Those two requests are independent.
+
+### Model selectors and dashboard
+
+Use [shared model styles](../../web/src/app/home/components/entity-select/model-select-styles.ts) for the trigger and popup. Give the selected identifier the available width, allow wrapping anywhere and keep the arrow separate. Move reasoning and reorder controls below at narrow container widths. Defer capabilities and pricing to the menu when space runs out. Test primary, fallback and assistant models with long, nearly identical names at 264px and 460px field widths, including a desktop with the assistant open.
+
+The dashboard shows counts, success rate with its denominator, failures and token coverage before the traffic chart. The failure shortcut sets the same status filter as the filter panel. Each bot's enabled label reflects configuration only. Show runtime connection status separately. Use the successful execution query's window and aggregate values for optional analysis. Exclude raw messages and logs.
 
 ## Assistant handoff
 
@@ -73,5 +105,5 @@ Use [assistant-bridge](../../web/src/app/home/components/assistant/assistant-bri
 
 1. Try a clean workspace, a saved draft, a read-only member and an exhausted plan. Exercise missing models, a failed resource request and a bot without a runner.
 2. Check a narrow phone and a desktop in both themes. Check long labels, keyboard navigation, zoom, scroll containment and opening or closing the assistant.
-3. Run the relevant Playwright suites in `web/tests/e2e`, including `guided-creation`, `processor-create`, `plugin-page-navigation`, `bot-workbench`, `bot-form-layout`, `wizard-onboarding`, `workspace-assistant` and `workspace-quota-contract`. Run `pnpm run test:unit` and `pnpm run build` in `web`.
+3. Run the relevant Playwright suites in `web/tests/e2e`, including `guided-creation`, `processor-create`, `plugin-page-navigation`, `bot-workbench`, `bot-form-layout`, `bot-replies`, `model-selector-layout`, `assistant-failure-diagnosis`, `dashboard-mobile`, `wizard-onboarding`, `workspace-assistant` and `workspace-quota-contract`. Run `pnpm run test:unit` and `pnpm run build` in `web`.
 4. Record separately which checks used fixtures, a local Core, an actual model or a connected messaging platform. A mocked response verifies the interface only.

@@ -378,10 +378,11 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
 
     return (
       <div key={entry.path}>
-        <div
-          className={`flex items-center gap-1 py-1 px-2 rounded cursor-pointer hover:bg-muted ${
-            isSelected ? 'bg-muted' : ''
-          }`}
+        <button
+          type="button"
+          aria-expanded={entry.is_dir ? isExpanded : undefined}
+          aria-current={isSelected ? 'true' : undefined}
+          className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=true]:bg-(--lb-selection) aria-[current=true]:text-(--lb-link)"
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
           onClick={() =>
             entry.is_dir ? toggleDir(entry.path) : handleFileClick(entry.path)
@@ -390,9 +391,9 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
           {entry.is_dir ? (
             <>
               {isExpanded ? (
-                <FolderOpen className="h-4 w-4 text-blue-500" />
+                <FolderOpen className="size-4 shrink-0 text-(--lb-link)" />
               ) : (
-                <Folder className="h-4 w-4 text-blue-500" />
+                <Folder className="size-4 shrink-0 text-(--lb-link)" />
               )}
               {isExpanded ? (
                 <ChevronDown className="h-3 w-3" />
@@ -401,7 +402,7 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
               )}
             </>
           ) : (
-            <FileIcon className="h-4 w-4 text-gray-500" />
+            <FileIcon className="size-4 shrink-0 text-muted-foreground" />
           )}
           <span className="text-sm truncate">{entry.name}</span>
           {!entry.is_dir && entry.size !== null && (
@@ -411,7 +412,7 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
                 : `${entry.size}B`}
             </span>
           )}
-        </div>
+        </button>
         {entry.is_dir && isExpanded && (
           <div>
             {(dirContents.get(entry.path) || []).map((child) =>
@@ -507,10 +508,11 @@ function LocalFileTree({
 
     return (
       <div key={entry.path}>
-        <div
-          className={`flex items-center gap-1 rounded px-2 py-1 hover:bg-muted ${
-            isSelected ? 'bg-muted' : ''
-          } cursor-pointer`}
+        <button
+          type="button"
+          aria-expanded={entry.is_dir ? isExpanded : undefined}
+          aria-current={isSelected ? 'true' : undefined}
+          className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=true]:bg-(--lb-selection) aria-[current=true]:text-(--lb-link)"
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
           onClick={() =>
             entry.is_dir ? toggleDir(entry.path) : handleFileClick(entry.path)
@@ -519,9 +521,9 @@ function LocalFileTree({
           {entry.is_dir ? (
             <>
               {isExpanded ? (
-                <FolderOpen className="h-4 w-4 text-blue-500" />
+                <FolderOpen className="size-4 shrink-0 text-(--lb-link)" />
               ) : (
-                <Folder className="h-4 w-4 text-blue-500" />
+                <Folder className="size-4 shrink-0 text-(--lb-link)" />
               )}
               {isExpanded ? (
                 <ChevronDown className="h-3 w-3" />
@@ -530,7 +532,7 @@ function LocalFileTree({
               )}
             </>
           ) : (
-            <FileIcon className="h-4 w-4 text-gray-500" />
+            <FileIcon className="size-4 shrink-0 text-muted-foreground" />
           )}
           <span className="truncate text-sm">{entry.name}</span>
           {!entry.is_dir && entry.size !== null && (
@@ -540,7 +542,7 @@ function LocalFileTree({
                 : `${entry.size}B`}
             </span>
           )}
-        </div>
+        </button>
         {entry.is_dir && isExpanded && (
           <div>
             {entry.children.map((child) => renderEntry(child, depth + 1))}
@@ -1056,7 +1058,7 @@ export default function SkillForm({
           <fieldset disabled={busy} className="min-w-0 space-y-5">
             <div hidden={step !== 0} className="space-y-5">
               <div className="space-y-4">{metadataFields}</div>
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted p-4 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-(--lb-radius-card) bg-muted p-4 text-sm">
                 <span>{t('skills.importLocalDirectory')}</span>
                 {localDirectoryImport}
               </div>

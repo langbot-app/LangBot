@@ -5,7 +5,6 @@ import {
   Box,
   CircleCheck,
   CircleX,
-  Server,
   Info,
   Container,
   Clock,
@@ -15,7 +14,7 @@ import {
   Image,
   FolderOpen,
 } from 'lucide-react';
-import { MetricCard } from './MetricCard';
+import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -38,10 +37,6 @@ import { httpClient } from '@/app/infra/http/HttpClient';
 
 import { uiLocale } from '@/i18n/locale';
 type StatusState = 'ok' | 'disabled' | 'failed' | null;
-
-// Neutral tile: the status dots already carry the health colour, so the card's
-// own tile must not encode a second, conflicting verdict.
-const SYSTEM_STATUS_ACCENT = '#64748b';
 
 function StatusDot({ state }: { state: StatusState }) {
   if (state === null)
@@ -126,49 +121,53 @@ export default function SystemStatusCard({
     setDialogOpen(true);
   };
 
-  if (loading) {
-    return (
-      <MetricCard
-        label={t('monitoring.systemStatus')}
-        icon={<Server className="h-4 w-4" />}
-        accent={SYSTEM_STATUS_ACCENT}
-        loading
-      />
-    );
-  }
-
+  const status = (state: StatusState) =>
+    state === null
+      ? '—'
+      : t(
+          state === 'ok'
+            ? 'monitoring.connected'
+            : state === 'disabled'
+              ? 'monitoring.disabled'
+              : 'monitoring.disconnected',
+        );
   return (
     <>
-      <MetricCard
-        label={t('monitoring.systemStatus')}
-        icon={<Server className="h-4 w-4" />}
-        accent={SYSTEM_STATUS_ACCENT}
-        action={
+      <Card
+        aria-busy={loading}
+        className="min-w-0 gap-2 p-4 @4xl/monitoring:mx-4 @4xl/monitoring:rounded-none @4xl/monitoring:border-0 @4xl/monitoring:border-t @4xl/monitoring:px-0 @4xl/monitoring:pt-3"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-semibold">{t('monitoring.systemStatus')}</h2>
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+            aria-label={t('monitoring.systemStatus')}
+            className="size-7 text-muted-foreground"
             onClick={handleOpenDialog}
           >
-            <Info className="w-4 h-4" />
+            <Info className="size-4" />
           </Button>
-        }
-      >
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <StatusDot state={pluginState} />
-            <Plug className="w-3.5 h-3.5 text-muted-foreground" />
-            <span className="text-sm">{t('monitoring.pluginRuntime')}</span>
-          </div>
-          {!hideBoxRuntime && (
-            <div className="flex items-center gap-2">
-              <StatusDot state={boxState} />
-              <Box className="w-3.5 h-3.5 text-muted-foreground" />
-              <span className="text-sm">{t('monitoring.boxRuntime')}</span>
-            </div>
-          )}
         </div>
-      </MetricCard>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <Plug className="size-4 text-muted-foreground" />
+          <span>{t('monitoring.pluginRuntime')}</span>
+          <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+            <StatusDot state={pluginState} />
+            {status(pluginState)}
+          </span>
+        </div>
+        {!hideBoxRuntime && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+            <Box className="size-4 text-muted-foreground" />
+            <span>{t('monitoring.boxRuntime')}</span>
+            <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+              <StatusDot state={boxState} />
+              {status(boxState)}
+            </span>
+          </div>
+        )}
+      </Card>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">

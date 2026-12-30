@@ -28,6 +28,7 @@ import {
   Activity,
 } from 'lucide-react';
 import { TabState } from './components/TabState';
+import { BotActivity } from './components/overview-cards/BotActivity';
 import SystemStatusCard from './components/overview-cards/SystemStatusCards';
 import TrafficChart from './components/overview-cards/TrafficChart';
 import MonitoringFilters from './components/filters/MonitoringFilters';
@@ -86,6 +87,7 @@ function MonitoringPageContent() {
 
   const {
     result: executionResult,
+    windowUsed,
     loading: executionRefreshing,
     error: executionError,
     refetch: refetchExecutions,
@@ -209,6 +211,16 @@ function MonitoringPageContent() {
   // State for controlled tabs
   const [activeTab, setActiveTab] = useState<string>('executions');
 
+  const records = useRef<HTMLDivElement>(null);
+  function inspect(target: 'executions' | 'failed' | 'tokens') {
+    if (target === 'failed') setExecutionStatus('failed');
+    setActiveTab(target === 'tokens' ? 'tokens' : 'executions');
+    window.requestAnimationFrame(() => {
+      records.current?.focus({ preventScroll: true });
+      records.current?.scrollIntoView({ block: 'start' });
+    });
+  }
+
   // Resolve the owning record server-side, including records outside this page.
   const jumpToMessage = (identifier: string) => {
     setActiveTab('executions');
@@ -224,10 +236,13 @@ function MonitoringPageContent() {
   };
 
   return (
-    <div className="@container/monitoring h-full w-full overflow-x-hidden overflow-y-auto">
+    <div className="@container/monitoring mx-auto h-full w-full max-w-[1520px] overflow-x-hidden overflow-y-auto overscroll-contain">
       {/* One row: what is shown comes first, how to narrow it down stays small. */}
       {!error && (
-        <div className="sticky top-0 z-10 flex flex-wrap items-start gap-2 bg-background pb-3">
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-background pb-4 @3xl/monitoring:px-3 @3xl/monitoring:pt-4">
+          <h1 className="mr-4 text-[28px] font-semibold tracking-tight @max-3xl/monitoring:sr-only">
+            {t('monitoring.title')}
+          </h1>
           <MonitoringFilters
             selectedBots={filterState.selectedBots}
             selectedPipelines={filterState.selectedPipelines}
@@ -247,7 +262,7 @@ function MonitoringPageContent() {
           />
           <div className="ml-auto flex shrink-0 items-center gap-2 [&_button]:h-9">
             {canExport && <ExportDropdown filterState={filterState} />}
-            <div className="relative flex items-center overflow-hidden rounded-lg border bg-background shadow-xs">
+            <div className="relative flex items-center overflow-hidden rounded-(--lb-radius-button) border bg-background">
               <Button
                 variant="ghost"
                 size="sm"
@@ -283,7 +298,7 @@ function MonitoringPageContent() {
                 }}
               >
                 <SelectTrigger
-                  className="w-11 justify-center rounded-l-none border-0 border-l px-2 shadow-none [&>svg:last-child]:hidden"
+                  className="w-11 justify-center rounded-l-none border-0 border-l bg-transparent px-2 shadow-none [&>svg:last-child]:hidden"
                   aria-label={t('monitoring.autoRefreshLabel')}
                   title={
                     refreshInterval
@@ -310,11 +325,11 @@ function MonitoringPageContent() {
               </Select>
               {refreshInterval > 0 && (
                 <div
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-blue-500/10"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary/10"
                   aria-hidden="true"
                 >
                   <div
-                    className="h-full origin-left bg-blue-500/70 transition-transform duration-700 ease-linear motion-reduce:transition-none"
+                    className="h-full origin-left bg-primary/70 transition-transform duration-700 ease-linear motion-reduce:transition-none"
                     style={{
                       transform: `scaleX(${remainingSeconds / refreshInterval})`,
                     }}
@@ -334,38 +349,58 @@ function MonitoringPageContent() {
           busy={refreshing}
         />
       ) : (
-        <div className="relative z-0 flex flex-col gap-6 pb-4">
-          {/* Overview Section: the execution metrics and the runtime status share
-              one grid, so a card always lands in the same row regardless of how
-              many metrics reported. */}
-          <div className="grid grid-cols-1 gap-4 @md/monitoring:grid-cols-2 @4xl/monitoring:grid-cols-4">
-            <ExecutionOverviewCards
-              summary={executionResult?.summary ?? null}
-              loading={executionLoading}
-              activeSessions={data?.overview?.activeSessions ?? null}
-            />
-            <SystemStatusCard refreshKey={feedbackRefreshKey} />
-          </div>
+        <div className="relative z-0 flex flex-col gap-4 pb-4 @3xl/monitoring:px-3">
+          <ExecutionOverviewCards
+            summary={executionResult?.summary ?? null}
+            loading={executionLoading}
+            activeSessions={data?.overview?.activeSessions ?? null}
+            onInspect={inspect}
+            scope={
+              windowUsed &&
+              [
+                windowUsed.startTime + ' – ' + windowUsed.endTime,
+                ...[
+                  ...filterState.selectedBots,
+                  ...filterState.selectedPipelines,
+                ].filter((id) => /^[0-9a-z_-]{1,64}$/i.test(id)),
+                ...[executionMode, executionStatus, executionHandling].filter(
+                  (value) => value !== 'all',
+                ),
+              ].join(' · ')
+            }
+          />
 
-          {/* Traffic Chart */}
-          <TrafficChart traffic={data?.traffic} loading={loading} />
+          <div className="grid min-w-0 items-start gap-4 @4xl/monitoring:grid-cols-[minmax(0,1fr)_minmax(17rem,28%)]">
+            <TrafficChart traffic={data?.traffic} loading={loading} />
+            <aside className="grid min-w-0 gap-3 @lg/monitoring:grid-cols-2 @4xl/monitoring:flex @4xl/monitoring:flex-col @4xl/monitoring:gap-0 @4xl/monitoring:rounded-(--lb-radius-card) @4xl/monitoring:border @4xl/monitoring:bg-card">
+              <div className="min-w-0 rounded-(--lb-radius-card) border bg-card @4xl/monitoring:rounded-none @4xl/monitoring:border-0 @4xl/monitoring:bg-transparent">
+                <BotActivity
+                  selected={filterState.selectedBots}
+                  onChange={setSelectedBots}
+                />
+              </div>
+              <SystemStatusCard refreshKey={feedbackRefreshKey} />
+            </aside>
+          </div>
 
           {/* Tabs Section */}
           {!loading && data && (
             <div
-              className="text-sm text-muted-foreground space-y-1"
+              className="space-y-1 text-sm text-muted-foreground empty:hidden"
               role="status"
             >
-              {data.totalCount.llmCalls + data.totalCount.embeddingCalls >
-                data.modelCalls.length && (
-                <p>
-                  {t('monitoring.partialModelCalls', {
-                    shown: data.modelCalls.length,
-                    total:
-                      data.totalCount.llmCalls + data.totalCount.embeddingCalls,
-                  })}
-                </p>
-              )}
+              {activeTab === 'modelCalls' &&
+                data.totalCount.llmCalls + data.totalCount.embeddingCalls >
+                  data.modelCalls.length && (
+                  <p>
+                    {t('monitoring.partialModelCalls', {
+                      shown: data.modelCalls.length,
+                      total:
+                        data.totalCount.llmCalls +
+                        data.totalCount.embeddingCalls,
+                    })}
+                  </p>
+                )}
               {(data.totalCount.toolCalls ?? 0) > data.toolCalls.length && (
                 <p>
                   {t('monitoring.partialToolCalls', {
@@ -374,41 +409,62 @@ function MonitoringPageContent() {
                   })}
                 </p>
               )}
-              {data.totalCount.errors > data.errors.length && (
-                <p>
-                  {t('monitoring.partialErrors', {
-                    shown: data.errors.length,
-                    total: data.totalCount.errors,
-                  })}
-                </p>
-              )}
+              {activeTab === 'errors' &&
+                data.totalCount.errors > data.errors.length && (
+                  <p>
+                    {t('monitoring.partialErrors', {
+                      shown: data.errors.length,
+                      total: data.totalCount.errors,
+                    })}
+                  </p>
+                )}
             </div>
           )}
           {/* Detail records region: one fixed-height surface for every tab. Tab
               switches and expanded records scroll inside it, so the page never
               resizes and nothing below the fold is pushed out of view. */}
-          <div className="bg-card flex h-[min(72vh,48rem)] min-h-[24rem] flex-col overflow-hidden rounded-xl border">
+          <div
+            ref={records}
+            tabIndex={-1}
+            data-testid="dashboard-records"
+            className="flex h-[min(72vh,48rem)] min-h-[24rem] scroll-mt-24 flex-col overflow-hidden rounded-(--lb-radius-card) border bg-card outline-none"
+          >
             <Tabs
               value={activeTab}
               onValueChange={setActiveTab}
               className="flex h-full min-h-0 w-full flex-col gap-0"
             >
-              <div className="border-b px-3 pt-4 pb-3 sm:px-6">
-                <TabsList className="h-12 w-full justify-start gap-1 overflow-x-auto p-1 sm:w-auto">
-                  <TabsTrigger value="executions" className="px-3 py-2 sm:px-6">
+              <div className="px-3 pt-4 pb-1 @3xl/monitoring:px-5">
+                <TabsList className="w-full max-w-full justify-start gap-1 overflow-x-auto @3xl/monitoring:w-auto [&>[role=tab]]:flex-none">
+                  <TabsTrigger
+                    value="executions"
+                    className="px-3 py-2 @3xl/monitoring:px-4"
+                  >
                     {t('monitoring.execution.tabs.executions')}
                   </TabsTrigger>
 
-                  <TabsTrigger value="modelCalls" className="px-3 py-2 sm:px-6">
+                  <TabsTrigger
+                    value="modelCalls"
+                    className="px-3 py-2 @3xl/monitoring:px-4"
+                  >
                     {t('monitoring.tabs.modelCalls')}
                   </TabsTrigger>
-                  <TabsTrigger value="tokens" className="px-3 py-2 sm:px-6">
+                  <TabsTrigger
+                    value="tokens"
+                    className="px-3 py-2 @3xl/monitoring:px-4"
+                  >
                     {t('monitoring.tabs.tokens')}
                   </TabsTrigger>
-                  <TabsTrigger value="feedback" className="px-3 py-2 sm:px-6">
+                  <TabsTrigger
+                    value="feedback"
+                    className="px-3 py-2 @3xl/monitoring:px-4"
+                  >
                     {t('monitoring.tabs.feedback')}
                   </TabsTrigger>
-                  <TabsTrigger value="errors" className="px-3 py-2 sm:px-6">
+                  <TabsTrigger
+                    value="errors"
+                    className="px-3 py-2 @3xl/monitoring:px-4"
+                  >
                     {t('monitoring.tabs.errors')}
                   </TabsTrigger>
                 </TabsList>
@@ -418,7 +474,7 @@ function MonitoringPageContent() {
                 value="executions"
                 className="m-0 flex min-h-0 flex-1 flex-col"
               >
-                <p className="px-3 pt-4 text-sm text-muted-foreground sm:px-6">
+                <p className="px-3 pt-2 text-sm text-muted-foreground @3xl/monitoring:px-5">
                   {t('monitoring.execution.subtitle')}
                 </p>
 
@@ -432,7 +488,7 @@ function MonitoringPageContent() {
                   </div>
                 ) : (
                   <>
-                    <div className="min-h-0 flex-1 overflow-hidden px-3 pt-4 pb-4 sm:px-6">
+                    <div className="min-h-0 flex-1 overflow-hidden px-3 pt-3 pb-4 @3xl/monitoring:px-5">
                       {executionLoading ? (
                         <TabState loading rows={6} />
                       ) : (executionResult?.items.length ?? 0) === 0 ? (

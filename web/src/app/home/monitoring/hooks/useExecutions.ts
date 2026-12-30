@@ -27,6 +27,8 @@ export function useExecutions(params: {
   offset: number;
   refreshKey?: number;
 }) {
+  const [windowUsed, setWindowUsed] =
+    useState<ReturnType<typeof resolveMonitoringWindow>>();
   const [result, setResult] = useState<ExecutionListResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -91,6 +93,7 @@ export function useExecutions(params: {
       });
       if (!isCurrent()) return;
 
+      setWindowUsed({ startTime, endTime });
       setResult(response);
       setRequestScope(scope);
     } catch (err) {
@@ -149,6 +152,7 @@ export function useExecutions(params: {
   };
 
   return {
+    windowUsed: requestScope === scope && !error ? windowUsed : undefined,
     result: requestScope === scope ? result : null,
     loading: requestScope !== scope || loading,
     error: requestScope === scope ? error : null,

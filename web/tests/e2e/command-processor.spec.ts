@@ -91,8 +91,7 @@ test('loading a bot preserves saved command processor bindings and prefixes', as
       },
     }),
   );
-  await page.goto('/home/bots?id=command-bot');
-  await page.getByRole('tab', { name: 'Plugins' }).click({ timeout: 30_000 });
+  await page.goto('/home/bots?id=command-bot&section=plugins');
   // The saved binding shows as custom command settings on the plugin's row.
   const draw = page.locator('[data-plugin="qa/draw"]');
   await expect(draw).toContainText('!draw', { timeout: 15_000 });

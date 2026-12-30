@@ -372,7 +372,7 @@ export default function KBDoc({
                 key={id}
                 type="button"
                 aria-current={id === creating ? 'true' : undefined}
-                className="flex h-9 min-w-0 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-start text-sm text-foreground/80 hover:bg-foreground/[0.04] aria-current:bg-foreground/[0.065] aria-current:text-foreground pointer-coarse:h-10 dark:aria-current:bg-foreground/10"
+                className="flex h-9 min-w-0 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-start text-sm text-foreground/80 hover:bg-accent aria-current:bg-(--lb-selection) aria-current:text-(--lb-link) pointer-coarse:h-10"
                 onClick={() => selectDocument(id)}
               >
                 <FilePlus2 className="size-4 shrink-0" aria-hidden="true" />

@@ -59,8 +59,8 @@ export default function DesktopLauncherPage() {
   }, [navigate]);
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
-      <Card className="w-[400px] shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardContent className="flex flex-col items-center py-12 space-y-4">
           <BrandMark symbol className="w-16 h-16" />
           <LoadingSpinner size="lg" text="" />

@@ -201,6 +201,8 @@ test('bot guide starts on the detail page after adapter-only creation', async ({
 
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
   await expect(page.getByRole('heading', { name: 'Guided Bot' })).toBeVisible();
+  await expect(page.getByTestId('bot-detail-guide')).toHaveCount(0);
+  await page.getByTestId('open-platform').click();
   const guide = page.getByTestId('bot-detail-guide');
   await expect(
     guide.getByRole('heading', { name: 'Choose a connection method' }),
@@ -218,11 +220,6 @@ test('bot guide starts on the detail page after adapter-only creation', async ({
 
   await expect(
     guide.getByRole('heading', { name: 'Configure the platform' }),
-  ).toBeVisible();
-  await guide.getByRole('button', { name: 'Next' }).click();
-
-  await expect(
-    guide.getByRole('heading', { name: 'Route incoming events' }),
   ).toBeVisible();
   await guide.getByRole('button', { name: 'Next' }).click();
 

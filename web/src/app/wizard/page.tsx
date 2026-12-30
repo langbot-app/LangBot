@@ -1865,7 +1865,7 @@ function StepPlatform({
               />
               <span className="max-w-full truncate">{label}</span>
               {active && (
-                <span className="absolute -top-1 -left-1 grid size-5 place-items-center rounded-full bg-primary text-white">
+                <span className="absolute -top-1 -left-1 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground">
                   <Check className="size-3.5" strokeWidth={3} />
                 </span>
               )}
@@ -1881,7 +1881,7 @@ function StepPlatform({
                 onPointerLeave={(event) => {
                   if (event.pointerType === 'touch') event.preventDefault();
                 }}
-                className="absolute top-1 right-1 grid size-8 shrink-0 cursor-help place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-blue-400 sm:relative sm:inset-auto sm:size-6"
+                className="absolute top-1 right-1 grid size-8 shrink-0 cursor-help place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:relative sm:inset-auto sm:size-6"
               >
                 <Info className="size-3.5" />
               </TooltipTrigger>
@@ -2228,7 +2228,7 @@ function StepBotConfig({
                     'flex h-20 sm:h-24 w-full items-center justify-center rounded-xl',
                     verified
                       ? 'bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
-                      : 'bg-blue-500/5 text-blue-500 dark:text-blue-400',
+                      : 'bg-(--lb-selection) text-(--lb-link)',
                   )}
                 >
                   {selectedAdapterName && (
@@ -2707,7 +2707,7 @@ function StepAIEngine({
                 </span>
                 <span
                   aria-hidden
-                  className="absolute top-3 right-3 hidden size-5 items-center justify-center rounded-full bg-primary text-white group-data-[state=on]:flex"
+                  className="absolute top-3 right-3 hidden size-5 items-center justify-center rounded-full bg-primary text-primary-foreground group-data-[state=on]:flex"
                 >
                   <Check className="size-3.5" strokeWidth={3} />
                 </span>
@@ -2808,7 +2808,7 @@ function StepAIEngine({
                   'flex flex-col gap-3 py-4 shadow-none',
                   !selected && 'min-h-52',
                   isSelected &&
-                    'border-(--lb-active-border)/50 bg-blue-50/60 dark:border-blue-500/50 dark:bg-blue-500/10',
+                    'border-(--lb-active-border) bg-(--lb-selection)',
                 )}
               >
                 <CardHeader className="flex flex-row items-start gap-3 px-4">
@@ -2916,8 +2916,7 @@ function StepAIEngine({
               className={cn(
                 'flex flex-col gap-3 py-4 shadow-none',
                 !selected && 'min-h-52',
-                isSelected &&
-                  'border-(--lb-active-border)/50 bg-blue-50/60 dark:border-blue-500/50 dark:bg-blue-500/10',
+                isSelected && 'border-(--lb-active-border) bg-(--lb-selection)',
               )}
             >
               <CardHeader className="flex flex-row items-start gap-3 px-4">
@@ -3184,7 +3183,7 @@ function StepDone({
               artClassName="h-20"
             />
           ) : (
-            <div className="rounded-lg border bg-card p-4">
+            <div className="rounded-(--lb-radius-card) border bg-card p-4">
               <ScenarioSummaryList
                 scenario={scenario}
                 preview={{ summary: applied.summary }}

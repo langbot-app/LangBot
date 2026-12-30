@@ -119,8 +119,8 @@ export default function DocumentRow({
       className={cn(
         'group flex min-w-0 shrink-0 items-center rounded-md transition-colors',
         selected
-          ? 'bg-foreground/[0.065] text-foreground dark:bg-foreground/10'
-          : 'text-foreground/80 hover:bg-foreground/[0.04] focus-within:bg-foreground/[0.04]',
+          ? 'bg-(--lb-selection) text-(--lb-link)'
+          : 'text-foreground/80 hover:bg-accent focus-within:bg-accent',
       )}
     >
       <button

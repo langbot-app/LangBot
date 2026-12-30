@@ -67,9 +67,12 @@ interface PipelineFormComponentProps {
   isEditMode: boolean;
   disableForm: boolean;
   showButtons?: boolean;
+  /** The bot's reply tab edits only the AI section of this Chat. */
+  replyOnly?: boolean;
+  onRunnerAvailableChange?: (available: boolean) => void;
   onFinish: (previous?: string, next?: string) => void;
-  onNewPipelineCreated: (pipelineId: string) => void;
-  onDeletePipeline: () => void;
+  onNewPipelineCreated?: (pipelineId: string) => void;
+  onDeletePipeline?: () => void;
   onCancel?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
@@ -99,6 +102,9 @@ const PipelineFormComponent = forwardRef<
     onNewPipelineCreated,
     isEditMode,
     pipelineId,
+    disableForm,
+    replyOnly = false,
+    onRunnerAvailableChange,
     showButtons = true,
     guideEnabled = false,
     debugGuideEnabled = false,
@@ -206,10 +212,30 @@ const PipelineFormComponent = forwardRef<
       output: {},
     },
   });
-  useWatch({
+  const runnerId = useWatch({
     control: form.control,
-    compute: (values) => [values.ai?.runner?.id],
+    compute: (values) => String(values.ai?.runner?.id ?? ''),
   });
+  // A registered runner may have no settings stage. Its presence in the
+  // selector, not the existence of a schema, determines trial availability.
+  useEffect(() => {
+    if (!onRunnerAvailableChange) return;
+    const options = aiConfigTabSchema?.stages
+      .find((stage) => stage.name === 'runner')
+      ?.config.find((item) => item.name === 'id')?.options;
+    onRunnerAvailableChange(
+      pipelineLoaded &&
+        metadataLoaded &&
+        !!runnerId &&
+        !!options?.some((option) => option.name === runnerId),
+    );
+  }, [
+    aiConfigTabSchema,
+    metadataLoaded,
+    onRunnerAvailableChange,
+    pipelineLoaded,
+    runnerId,
+  ]);
   const runnerInstallScope = `pipeline:${pipelineId || 'new'}`;
   const applyInstalledRunner = useCallback((installed: InstalledRunner) => {
     setAIConfigTabSchema(installed.configTab);
@@ -217,11 +243,13 @@ const PipelineFormComponent = forwardRef<
   const dynamicFormSystemContext = useMemo(
     () => ({
       pipeline_id: pipelineId,
-      prompt_library_kind: 'messaging',
+      ...(replyOnly
+        ? { edit_instructions: true }
+        : { prompt_library_kind: 'messaging' }),
       // Cloud-only settings (e.g. the daily quota notice) use show_if on this.
       is_cloud: systemInfo.edition === 'cloud',
     }),
-    [pipelineId],
+    [pipelineId, replyOnly],
   );
 
   // Track unsaved changes by comparing current form values against a saved snapshot
@@ -312,6 +340,7 @@ const PipelineFormComponent = forwardRef<
 
   useEffect(() => {
     if (
+      disableForm ||
       !metadataLoaded ||
       !pipelineLoaded ||
       !readPendingRunnerInstall(runnerInstallScope)
@@ -341,6 +370,7 @@ const PipelineFormComponent = forwardRef<
     };
   }, [
     applyInstalledRunner,
+    disableForm,
     metadataLoaded,
     pipelineLoaded,
     runnerInstallScope,
@@ -382,7 +412,7 @@ const PipelineFormComponent = forwardRef<
       .createPipeline(pipeline)
       .then((resp) => {
         onFinish();
-        onNewPipelineCreated(resp.uuid);
+        onNewPipelineCreated?.(resp.uuid);
         toast.success(t('pipelines.createSuccess'));
       })
       .catch((err) => {
@@ -403,7 +433,12 @@ const PipelineFormComponent = forwardRef<
       !pipelineFormElement.current.checkValidity()
     )
       return false;
-    if (isSavingRef.current || legacyConfigRef.current || !pipelineLoaded)
+    if (
+      disableForm ||
+      isSavingRef.current ||
+      legacyConfigRef.current ||
+      !pipelineLoaded
+    )
       return false;
     const submittedSnapshot = JSON.stringify(values);
     const realConfig = {
@@ -431,7 +466,7 @@ const PipelineFormComponent = forwardRef<
       const previous = revision.current;
       const result = await httpClient.updatePipeline(
         pipelineId || '',
-        pipeline,
+        replyOnly ? { config: { ai: values.ai } } : pipeline,
         previous,
       );
       revision.current = result?.revision ?? previous;
@@ -584,7 +619,7 @@ const PipelineFormComponent = forwardRef<
       httpClient
         .deletePipeline(pipelineId)
         .then(() => {
-          onDeletePipeline();
+          onDeletePipeline?.();
           setShowDeleteConfirm(false);
           toast.success(t('pipelines.deleteSuccess'));
         })
@@ -639,7 +674,10 @@ const PipelineFormComponent = forwardRef<
           <form
             id="pipeline-form"
             ref={pipelineFormElement}
-            onSubmit={form.handleSubmit(handleFormSubmit)}
+            onSubmit={(event) => {
+              if (event.target === event.currentTarget)
+                void form.handleSubmit(handleFormSubmit)(event);
+            }}
             className="h-full flex flex-col flex-1 min-h-0 mb-2"
           >
             <div className="flex-1 flex min-h-0 flex-col">
@@ -791,12 +829,13 @@ const PipelineFormComponent = forwardRef<
                 {/* Edit mode: every setting on one page, by importance. */}
                 {isEditMode && aiConfigTabSchema && pipelineId && (
                   <ChatConfigEditor
+                    replyOnly={replyOnly}
                     control={form.control as unknown as Control}
                     getValues={(path) => form.getValues(path as never)}
                     aiTab={aiConfigTabSchema}
                     speechTab={speechConfigTabSchema}
                     outputTab={outputConfigTabSchema}
-                    runnerId={String(form.getValues('ai.runner.id') ?? '')}
+                    runnerId={runnerId}
                     onStage={(formName, stage, values, fromEdit) =>
                       handleDynamicFormEmit(formName, stage, values, fromEdit)
                     }
@@ -804,6 +843,12 @@ const PipelineFormComponent = forwardRef<
                     renderRunnerSelect={({ config, field }) =>
                       config.name === 'id' ? (
                         <RunnerSelect
+                          disabled={disableForm}
+                          emptyLabel={
+                            replyOnly && !disableForm
+                              ? t('processorUx.browseEngines')
+                              : undefined
+                          }
                           options={config.options ?? []}
                           label={extractI18nObject(config.label)}
                           value={String(field.value ?? '')}

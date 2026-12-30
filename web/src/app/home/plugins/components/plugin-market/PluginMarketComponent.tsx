@@ -676,10 +676,15 @@ function MarketPageContent({
   };
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="@container/market mx-auto flex h-full max-w-7xl flex-col">
       {/* Fixed header section with search, sort, and status */}
-      <div className="flex-none px-3 sm:px-4 py-2 sm:py-4 space-y-4 sm:space-y-6 container mx-auto">
-        {/* 搜索、排序和筛选入口 */}
+      <div className="flex-none space-y-3 px-2 py-3 @xl/market:space-y-4 @xl/market:px-3 @xl/market:pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-[26px] font-semibold tracking-tight @xl/market:text-[30px]">
+            {t('plugins.marketplace')}
+          </h1>
+          {headerActions}
+        </div>
         <div className="flex w-full items-center gap-2 sm:gap-3">
           <div className="relative min-w-0 flex-1">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
@@ -702,13 +707,13 @@ function MarketPageContent({
                   handleSearch(searchQuery);
                 }
               }}
-              className="min-w-0 pl-10 pr-4 text-sm sm:text-base"
+              className="min-w-0 pl-10 pr-3 text-sm"
             />
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
             <Select value={sortOption} onValueChange={handleSortChange}>
-              <SelectTrigger className="w-28 shrink-0 text-xs sm:w-40 sm:text-sm">
+              <SelectTrigger className="w-28 shrink-0 text-xs @xl/market:w-40 @xl/market:text-sm">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -719,8 +724,6 @@ function MarketPageContent({
                 ))}
               </SelectContent>
             </Select>
-
-            {headerActions}
           </div>
         </div>
 
@@ -732,40 +735,24 @@ function MarketPageContent({
               label: t('market.typeTiles.all'),
               description: t('market.typeTiles.allDesc'),
               icon: LayoutGrid,
-              tone: 'bg-background text-foreground ring-1 ring-inset ring-border',
-              activeTone:
-                'bg-blue-50 ring-blue-200 hover:bg-blue-50 dark:bg-blue-950/40 dark:ring-blue-900',
-              activeIcon: 'bg-blue-500 text-white',
             },
             {
               value: 'plugin',
               label: t('market.typePlugin'),
               description: t('market.typeTiles.pluginDesc'),
               icon: Puzzle,
-              tone: 'bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-300',
-              activeTone:
-                'bg-violet-50 ring-violet-200 hover:bg-violet-50 dark:bg-violet-950/40 dark:ring-violet-900',
-              activeIcon: 'bg-violet-500 text-white',
             },
             {
               value: 'mcp',
               label: t('market.typeMCP'),
               description: t('market.typeTiles.mcpDesc'),
               icon: Server,
-              tone: 'bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-300',
-              activeTone:
-                'bg-sky-50 ring-sky-200 hover:bg-sky-50 dark:bg-sky-950/40 dark:ring-sky-900',
-              activeIcon: 'bg-sky-500 text-white',
             },
             {
               value: 'skill',
               label: t('market.typeSkill'),
               description: t('market.typeTiles.skillDesc'),
               icon: Sparkles,
-              tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-300',
-              activeTone:
-                'bg-emerald-50 ring-emerald-200 hover:bg-emerald-50 dark:bg-emerald-950/40 dark:ring-emerald-900',
-              activeIcon: 'bg-emerald-500 text-white',
             },
           ]}
           value={componentFilter !== 'all' ? 'plugin' : typeFilter}
@@ -798,48 +785,52 @@ function MarketPageContent({
         )}
 
         {/* 用真实标签做快速筛选 —— 始终单行横向滚动，避免标签变多时换行错位 */}
-        <div className="relative w-full">
-          <div className="scrollbar-hide flex items-center gap-1.5 overflow-x-auto pb-1 pr-6">
-            <Button
-              type="button"
-              variant={selectedTags.length === 0 ? 'secondary' : 'ghost'}
-              size="sm"
-              className="h-7 shrink-0 px-2.5 text-xs"
-              onClick={() => handleTagsChange([])}
-            >
-              {t('market.allExtensions')}
-            </Button>
-            {availableTags.map((tag) => {
-              const selected = selectedTags.includes(tag.tag);
-              return (
-                <Button
-                  key={tag.tag}
-                  type="button"
-                  variant={selected ? 'secondary' : 'ghost'}
-                  size="sm"
-                  className="h-7 shrink-0 px-2.5 text-xs"
-                  onClick={() => {
-                    const newTags = selected
-                      ? selectedTags.filter((t) => t !== tag.tag)
-                      : [...selectedTags, tag.tag];
-                    handleTagsChange(newTags);
-                  }}
-                >
-                  {tagNames[tag.tag] || tag.tag}
-                  {selected && <X className="h-3 w-3" />}
-                </Button>
-              );
-            })}
+        {(availableTags.length > 0 || selectedTags.length > 0) && (
+          <div className="relative w-full">
+            <div className="scrollbar-hide flex items-center gap-1.5 overflow-x-auto pb-1 pr-6">
+              <Button
+                type="button"
+                variant="ghost"
+                aria-pressed={selectedTags.length === 0}
+                size="sm"
+                className="h-7 shrink-0 px-2.5 text-xs aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link)"
+                onClick={() => handleTagsChange([])}
+              >
+                {t('market.allExtensions')}
+              </Button>
+              {availableTags.map((tag) => {
+                const selected = selectedTags.includes(tag.tag);
+                return (
+                  <Button
+                    key={tag.tag}
+                    type="button"
+                    variant="ghost"
+                    aria-pressed={selected}
+                    size="sm"
+                    className="h-7 shrink-0 px-2.5 text-xs aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link)"
+                    onClick={() => {
+                      const newTags = selected
+                        ? selectedTags.filter((t) => t !== tag.tag)
+                        : [...selectedTags, tag.tag];
+                      handleTagsChange(newTags);
+                    }}
+                  >
+                    {tagNames[tag.tag] || tag.tag}
+                    {selected && <X className="h-3 w-3" />}
+                  </Button>
+                );
+              })}
+            </div>
+            {/* 右侧渐隐，提示还有更多标签可横向滚动查看 */}
+            <div className="pointer-events-none absolute right-0 top-0 bottom-1 w-8 bg-gradient-to-l from-background to-transparent" />
           </div>
-          {/* 右侧渐隐，提示还有更多标签可横向滚动查看 */}
-          <div className="pointer-events-none absolute right-0 top-0 bottom-1 w-8 bg-gradient-to-l from-background to-transparent" />
-        </div>
+        )}
       </div>
 
       {/* Scrollable extension list section */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto px-3 sm:px-4 pb-6 container mx-auto"
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-6 @xl/market:px-3"
       >
         {/* 推荐列表（仅在无搜索/筛选时展示，混合插件/MCP/Skill） */}
         {!searchQuery &&
@@ -868,7 +859,7 @@ function MarketPageContent({
               href="https://github.com/langbot-app/LangBot/issues/new?template=plugin-request.yml"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-primary hover:underline"
+              className="text-(--lb-link) hover:underline"
             >
               {t('market.requestPlugin')}
             </a>
@@ -878,7 +869,7 @@ function MarketPageContent({
             <div
               aria-busy={isLoading}
               className={cn(
-                'grid gap-6 mt-6 [grid-template-columns:repeat(auto-fill,minmax(min(100%,24rem),1fr))] transition-opacity duration-150',
+                'grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr))] transition-opacity duration-150',
                 isLoading && 'pointer-events-none opacity-50',
               )}
             >
@@ -910,7 +901,7 @@ function MarketPageContent({
                   href="https://github.com/langbot-app/LangBot/issues/new?template=plugin-request.yml"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-primary hover:underline"
+                  className="text-(--lb-link) hover:underline"
                 >
                   {t('market.requestPlugin')}
                 </a>

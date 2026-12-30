@@ -124,8 +124,11 @@ test('the support shortcut opens About and a pending update opens release notes'
   ).toHaveAttribute('aria-current', 'page');
   await expect(dialog.getByText('v4.11.0')).toBeVisible();
   await dialog.getByRole('button', { name: 'New Version Available' }).click();
-  await expect(page.getByText('Fixture item.')).toBeVisible();
+  const notes = page.getByRole('dialog', { name: /New Version Available/ });
+  await expect(notes.getByText('Fixture item.')).toBeVisible();
+  await expect(notes.and(page.locator(':focus-within'))).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(notes).toBeHidden();
   await expect(
     dialog.getByRole('link', { name: 'GitHub Sponsors' }),
   ).toBeVisible();

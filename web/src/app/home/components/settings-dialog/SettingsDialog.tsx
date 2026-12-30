@@ -349,7 +349,7 @@ export default function SettingsDialog({
                         isActive={category === group}
                         aria-current={category === group ? 'page' : undefined}
                         onClick={() => onSectionChange(group.id)}
-                        className="h-auto min-h-9 tracking-tight"
+                        className="h-auto min-h-10 rounded-(--lb-radius-button) px-3 tracking-tight data-[active=true]:bg-(--lb-selection) data-[active=true]:text-(--lb-link)"
                       >
                         {group.icon}
                         {group.label}
@@ -372,7 +372,7 @@ export default function SettingsDialog({
                 >
                   <SelectTrigger
                     aria-label={t('settingsDialog.title')}
-                    className="w-full border-0 shadow-none"
+                    className="w-full"
                   >
                     <SelectValue />
                   </SelectTrigger>

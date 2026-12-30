@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { Check } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
@@ -46,9 +47,9 @@ export function ActionKinds({
             aria-checked={active}
             onClick={() => set('action_type', type)}
             className={cn(
-              'flex items-start gap-3 rounded-lg border p-3 text-left transition-colors',
+              'flex cursor-pointer items-start gap-3 rounded-(--lb-radius-card) border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
               active
-                ? 'border-(--lb-active-border) bg-(--lb-selection)'
+                ? 'border-ring bg-(--lb-selection) shadow-(--lb-shadow-selected-card)'
                 : 'hover:bg-muted/50',
             )}
           >
@@ -58,9 +59,15 @@ export function ActionKinds({
                 active ? 'text-(--lb-link)' : 'text-muted-foreground',
               )}
             />
-            <span>
-              <span className="block text-sm font-medium">
+            <span className="min-w-0 wrap-anywhere">
+              <span className="flex items-center gap-1.5 text-sm font-medium">
                 {t(`schedules.kinds.${type}.title`)}
+                {active && (
+                  <Check
+                    aria-hidden
+                    className="size-4 shrink-0 text-(--lb-link)"
+                  />
+                )}
               </span>
               <span className="block text-xs text-muted-foreground">
                 {t(`schedules.kinds.${type}.hint`)}

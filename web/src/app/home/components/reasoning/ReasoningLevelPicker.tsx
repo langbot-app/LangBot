@@ -64,16 +64,15 @@ export default function ReasoningLevelPicker({
           variant="outline"
           size="sm"
           disabled={disabled || safeLevels.length <= 1}
+          title={currentLabel}
           aria-label={`${t('models.reasoningLevel')}: ${currentLabel}`}
-          className="h-9 w-9 shrink-0 gap-1.5 px-2.5 text-xs font-normal sm:w-auto sm:max-w-52"
+          className="h-9 min-w-0 max-w-full gap-1.5 px-2.5 text-xs font-normal"
         >
           <BrainCircuit
             className={`size-4 shrink-0 ${isExplicit ? 'text-primary' : 'text-muted-foreground'}`}
           />
-          <span className="hidden min-w-0 truncate sm:block">
-            {currentLabel}
-          </span>
-          <ChevronDown className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
+          <span className="min-w-0 truncate">{currentLabel}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[272px] p-4">

@@ -133,25 +133,26 @@ export default function ResetPassword() {
         setMethod(value);
         form.clearErrors();
       }}
-      className={`flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs transition-colors cursor-pointer ${
+      aria-pressed={method === value}
+      className={`flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-(--lb-radius-button) border px-1 py-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring min-[360px]:flex-col ${
         method === value
-          ? 'border-primary bg-primary/10 text-primary font-medium'
+          ? 'border-(--lb-active-border) bg-(--lb-selection) text-(--lb-link) font-medium'
           : 'border-border text-muted-foreground hover:bg-muted'
       }`}
     >
-      <Icon className="h-3.5 w-3.5" />
-      {label}
+      <Icon className="size-4 shrink-0" />
+      <span className="wrap-anywhere">{label}</span>
     </button>
   );
 
   return (
     <div className="auth-surface">
-      <Card className="w-[375px] shadow-lg dark:shadow-white/10">
+      <Card>
         <CardHeader>
           <div className="flex justify-between items-center mb-6">
             <Link
               to="/login"
-              className="flex items-center text-sm text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100 transition-colors"
+              className="flex items-center text-sm text-(--lb-link) hover:underline"
             >
               <ArrowLeft className="h-4 w-4 mr-1" />
               {t('resetPassword.backToLogin')}
@@ -159,7 +160,7 @@ export default function ResetPassword() {
             <ThemeToggle />
           </div>
           <BrandMark className="mx-auto mb-7 h-9 w-40" />
-          <CardTitle className="text-2xl text-center">
+          <CardTitle className="text-center text-xl text-balance min-[360px]:text-2xl">
             {t('resetPassword.title')}
           </CardTitle>
           <CardDescription className="text-center">
@@ -177,7 +178,7 @@ export default function ResetPassword() {
                     <FormLabel>{t('common.email')}</FormLabel>
                     <FormControl>
                       <div className="relative">
-                        <Mail className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                        <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                         <Input
                           placeholder={t('common.enterEmail')}
                           className="pl-10"
@@ -193,7 +194,7 @@ export default function ResetPassword() {
               {/* Second-factor method selector */}
               <div className="space-y-2">
                 <FormLabel>{t('resetPassword.verifyWith')}</FormLabel>
-                <div className="flex gap-2">
+                <div className="grid gap-2 min-[360px]:grid-cols-3">
                   {methodButton(
                     'recovery_key',
                     t('resetPassword.methodRecoveryKey'),
@@ -225,7 +226,7 @@ export default function ResetPassword() {
                       <FormControl>
                         {/* Recovery keys are case-sensitive base64url strings; send them verbatim */}
                         <div className="relative">
-                          <KeyRound className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                          <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                           <Input
                             placeholder={t('resetPassword.enterRecoveryKey')}
                             className="pl-10 font-mono"
@@ -258,9 +259,9 @@ export default function ResetPassword() {
                       <FormControl>
                         <div className="relative">
                           {method === 'totp' ? (
-                            <ShieldCheck className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                            <ShieldCheck className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                           ) : (
-                            <LifeBuoy className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                            <LifeBuoy className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                           )}
                           <Input
                             inputMode={method === 'totp' ? 'numeric' : 'text'}
@@ -294,7 +295,7 @@ export default function ResetPassword() {
                     <FormLabel>{t('resetPassword.newPassword')}</FormLabel>
                     <FormControl>
                       <div className="relative">
-                        <Lock className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                        <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                         <Input
                           type="password"
                           placeholder={t('resetPassword.enterNewPassword')}

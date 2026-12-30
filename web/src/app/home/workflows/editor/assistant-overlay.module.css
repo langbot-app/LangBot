@@ -1,15 +1,11 @@
 /* Drawn with what the canvas is made of: its dots, its lines and one blue. */
 .veil,
 .band {
-  --blue: #2288ee;
+  --blue: var(--lb-link);
 }
 .veil {
   background: color-mix(in oklab, var(--blue) 4%, transparent);
   animation: arrive 260ms ease-out both;
-}
-:global(.dark) .veil,
-:global(.dark) .band {
-  --blue: #4aa3f5;
 }
 :global(.dark) .veil {
   background: color-mix(in oklab, var(--blue) 5%, transparent);

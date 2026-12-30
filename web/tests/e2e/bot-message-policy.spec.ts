@@ -247,6 +247,7 @@ test('plugins tab shows lifecycle, hook applicability and bot-level enablement',
   const saved = await setup(page);
   await page.setViewportSize({ width: 1440, height: 1400 });
   await page.goto('/home/bots?id=policy-bot');
+  await page.getByTestId('open-advanced').click();
   await page.getByRole('tab', { name: 'Plugins' }).click();
 
   const lifecycle = page.getByTestId('plugin-lifecycle');
@@ -312,7 +313,7 @@ test('plugins tab shows lifecycle, hook applicability and bot-level enablement',
   // Message policy: promote the Chat route's custom policy to the bot default.
   await page.getByRole('tab', { name: 'Message policy' }).click();
   const policy = page.getByTestId('bot-message-policy');
-  await page.getByRole('combobox', { name: 'Applies to' }).click();
+  await policy.getByRole('combobox', { name: 'Applies to' }).click();
   const chatRoute = page.getByRole('option', { name: /Group chat/ });
   await expect(chatRoute).toContainText('Custom');
   await chatRoute.click();
@@ -320,18 +321,20 @@ test('plugins tab shows lifecycle, hook applicability and bot-level enablement',
     path: 'test-results/bot-policy-route.png',
     fullPage: true,
   });
-  await page.getByRole('button', { name: 'Make bot default' }).click();
+  await policy.getByRole('button', { name: 'Make bot default' }).click();
   await expect(page.getByText('1 route(s) now use the default')).toBeVisible();
   await expect(
-    page.getByRole('radio', { name: 'Use default' }),
+    policy.getByRole('radio', { name: 'Use default' }),
   ).toHaveAttribute('aria-checked', 'true');
 
   await page.getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => saved.length).toBe(1);
   const body = saved[0] as {
+    enable: boolean;
     message_policy: Record<string, unknown>;
     event_bindings: { id: string; policy: unknown }[];
   };
+  expect(body.enable).toBe(true);
   expect(body.message_policy.plugins).toEqual({
     enable_all: false,
     plugins: [{ author: 'qa', name: 'draw' }],
@@ -349,8 +352,7 @@ test('custom route plugin selection is saved as a route override', async ({
   page,
 }) => {
   const saved = await setup(page);
-  await page.goto('/home/bots?id=policy-bot');
-  await page.getByRole('tab', { name: 'Plugins' }).click();
+  await page.goto('/home/bots?id=policy-bot&section=plugins');
   await page.getByRole('combobox', { name: 'Applies to' }).click();
   await page.getByRole('option', { name: /Private agent/ }).click();
   await expect(page.getByLabel('Enable All Plugins')).toBeDisabled();
@@ -452,8 +454,7 @@ test('plugin commands are configured from the plugin list', async ({
   );
 
   await page.setViewportSize({ width: 1440, height: 1400 });
-  await page.goto('/home/bots?id=policy-bot');
-  await page.getByRole('tab', { name: 'Plugins' }).click();
+  await page.goto('/home/bots?id=policy-bot&section=plugins');
 
   const settings = page.getByTestId('bot-command-settings');
   await expect(settings).toBeVisible({ timeout: 15_000 });
@@ -544,7 +545,7 @@ test('route notes are optional and routes are told apart by their conditions', a
 }) => {
   const saved = await setup(page);
   await page.setViewportSize({ width: 1440, height: 1400 });
-  await page.goto('/home/bots?id=policy-bot');
+  await page.goto('/home/bots?id=policy-bot&section=routes');
 
   // Saved routes collapse to a summary: the note as title, then when and where.
   const firstRoute = page.locator('[data-testid^="event-route-"]').first();
@@ -610,7 +611,7 @@ test('saved message routes show their last 24 hours of handling', async ({
         },
       }),
   );
-  await page.goto('/home/bots?id=policy-bot');
+  await page.goto('/home/bots?id=policy-bot&section=routes');
   const routes = page.locator('[data-testid^="event-route-"]');
   const chat = routes.first().getByTestId('route-counts-24h');
   await expect(chat).toContainText('Last 24h', { timeout: 15_000 });
@@ -627,8 +628,7 @@ test('message policy settings read as summaries and edit in place', async ({
   page,
 }) => {
   const saved = await setup(page);
-  await page.goto('/home/bots?id=policy-bot');
-  await page.getByRole('tab', { name: 'Message policy' }).click();
+  await page.goto('/home/bots?id=policy-bot&section=policy');
   const policy = page.getByTestId('bot-message-policy');
   const groupRow = policy.locator(
     '[data-policy-setting="group-respond-rules"]',
@@ -667,8 +667,7 @@ test('access list notes are saved separately and removed with their entry', asyn
   page,
 }) => {
   const saved = await setup(page);
-  await page.goto('/home/bots?id=policy-bot');
-  await page.getByRole('tab', { name: 'Message policy' }).click();
+  await page.goto('/home/bots?id=policy-bot&section=policy');
   const row = page.locator('[data-policy-setting="access-control"]');
   await row.getByRole('button').first().click();
   await row.getByRole('radio', { name: 'Only some chats' }).click();
@@ -723,8 +722,7 @@ test('an empty block list can be selected and given a note', async ({
   page,
 }) => {
   const saved = await setup(page);
-  await page.goto('/home/bots?id=policy-bot');
-  await page.getByRole('tab', { name: 'Message policy' }).click();
+  await page.goto('/home/bots?id=policy-bot&section=policy');
   const row = page.locator('[data-policy-setting="access-control"]');
   await row.getByRole('button').first().click();
   await row.getByRole('radio', { name: 'Block some chats' }).click();
@@ -780,8 +778,7 @@ test('system commands are configured from a small entry in the command bar', asy
   await page.route('**/api/v1/platform/bots/policy-bot/admins', (route) =>
     route.fulfill({ json: { code: 0, data: { admins } } }),
   );
-  await page.goto('/home/bots?id=policy-bot');
-  await page.getByRole('tab', { name: 'Plugins & commands' }).click();
+  await page.goto('/home/bots?id=policy-bot&section=plugins');
   const commandsSection = page.getByTestId('bot-command-settings');
   await expect(commandsSection).toContainText('e.g. /help.');
   const entry = page.getByTestId('system-commands-button');

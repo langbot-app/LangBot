@@ -5,7 +5,7 @@ description: "LangBot Chats connect AI orchestration platforms (Dify, Coze, n8n,
 
 A Chat (formerly Pipeline) defines how AI handles and answers messages: which runner, model and prompt to use, and which plugin tools, MCP servers and skills the AI may call. In a bot's event routing, hand "message received" to a Chat; one Chat can be used by several bots.
 
-LangBot automatically creates a default Chat when first started. A new bot routes its messages to the default Chat. When you create the first model, it becomes the default Chat's model.
+When you create a bot and have no Chats yet, LangBot creates your first Chat. If a Chat is already available, you can reuse its settings or start fresh. Changing a shared Chat’s engine, model or instructions affects every bot that uses it.
 
 <Info>
 Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (message conversion, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See [Bots](/en/usage/platforms/readme#event-routing-plugins-and-message-policy). The plugin list in a Chat only controls which plugin tools the AI may call.
@@ -13,7 +13,7 @@ Trigger settings (group response rules, access control, ignore rules, message ag
 
 ![arch](/images/zh/deploy/pipelines/arch.png)
 
-To create a Chat for a bot, choose `New` → `Processors` in the sidebar, select `Chat`, and click `Next`. Confirm the name and AI engine, then click `Create`. Check the model and test the Chat before routing incoming messages to it in the bot’s event routing settings.
+If a bot uses a single Chat, you can configure and test it under `AI replies` before enabling the bot. To manage Chats separately, open `Resources` → `Processors` in the sidebar. Click `Create Processor`, select `Chat`, and click `Next`. Confirm the name and AI engine, then click `Create`. Check the model and test the Chat before routing incoming messages to it in the bot’s event routing settings.
 
 A Chat can be configured with the following features:
 

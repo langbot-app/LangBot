@@ -244,7 +244,7 @@ export default function KnowledgeEngineGallery({
   );
 
   const cardClass =
-    'group flex min-h-28 min-w-0 items-center gap-4 rounded-lg border bg-background p-4 text-left shadow-xs transition-colors';
+    'group flex min-h-28 min-w-0 items-center gap-4 rounded-(--lb-radius-card) border bg-card p-4 text-left transition-colors';
 
   return (
     <div className="space-y-8">
@@ -285,9 +285,10 @@ export default function KnowledgeEngineGallery({
                   onClick={() => handleValueChange(engine.plugin_id)}
                   className={cn(
                     cardClass,
-                    'items-start hover:border-primary/50 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    selected &&
-                      'border-primary bg-primary/5 ring-1 ring-primary',
+                    'cursor-pointer items-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                    selected
+                      ? 'border-ring bg-(--lb-selection) shadow-(--lb-shadow-selected-card)'
+                      : 'hover:border-ring',
                   )}
                 >
                   <span className="flex size-11 shrink-0 items-center justify-center rounded-md border bg-background p-1">
@@ -310,9 +311,9 @@ export default function KnowledgeEngineGallery({
                     />
                   </span>
                   {selected ? (
-                    <Check className="size-4 shrink-0 text-primary" />
+                    <Check className="size-4 shrink-0 text-(--lb-link)" />
                   ) : (
-                    <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-(--lb-link)" />
                   )}
                 </button>
               );
@@ -376,7 +377,7 @@ export default function KnowledgeEngineGallery({
                 <div
                   key={pluginId}
                   data-engine={pluginId}
-                  className={cn(cardClass, 'bg-muted/20')}
+                  className={cardClass}
                 >
                   <img
                     src={getCloudServiceClientSync().resolveMarketplaceIconURL(

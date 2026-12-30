@@ -96,10 +96,11 @@ import {
 } from '@/app/home/components/entity-select/EntityOptions';
 import { sortModelsByCatalog } from '@/app/home/components/model-availability/sort-models';
 import { useLangBotModelAvailability } from '@/app/home/components/model-availability/useLangBotModelAvailability';
-
-const MODEL_SELECT_TRIGGER_CLASS =
-  'w-full min-w-0 bg-background *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1';
-const MODEL_SELECT_ITEM_CLASS = '*:[span]:last:min-w-0 *:[span]:last:flex-1';
+import {
+  MODEL_SELECT_TRIGGER_CLASS,
+  MODEL_SELECT_ITEM_CLASS,
+  MODEL_SELECT_MENU_CLASS,
+} from '@/app/home/components/entity-select/model-select-styles';
 
 function hasUsableUuid<T extends { uuid?: string | null }>(
   item: T,
@@ -693,7 +694,7 @@ export default function DynamicFormItemComponent({
                 aria-label={t('models.selectModel')}
                 className={
                   compactModelSelector
-                    ? 'w-full min-w-0 gap-1 rounded-lg border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent dark:hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground focus-visible:ring-1 focus-visible:ring-muted-foreground/30 data-[size=default]:h-7 [&_[data-slot=select-value]_svg]:hidden'
+                    ? 'w-full min-w-0 gap-1 rounded-lg border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent dark:hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground focus-visible:ring-1 focus-visible:ring-muted-foreground/30 h-auto min-h-7 text-left *:data-[slot=select-value]:line-clamp-none'
                     : MODEL_SELECT_TRIGGER_CLASS
                 }
               >
@@ -702,7 +703,10 @@ export default function DynamicFormItemComponent({
                       omits the model name. Switching to Radix's ItemText portal
                       would give two renderers ownership of the same DOM node. */}
                   {compactModelSelector ? (
-                    <span className="truncate">
+                    <span
+                      data-model-name=""
+                      className="min-w-0 whitespace-normal wrap-anywhere"
+                    >
                       {selectedModelLabel ||
                         selectableModels.find(
                           (model) => model.uuid === field.value,
@@ -713,7 +717,7 @@ export default function DynamicFormItemComponent({
                   ) : undefined}
                 </SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={MODEL_SELECT_MENU_CLASS}>
                 {Object.entries(groupedModels).map(([providerName, models]) => (
                   <SelectGroup key={providerName}>
                     <SelectLabel>{providerName}</SelectLabel>
@@ -839,6 +843,7 @@ export default function DynamicFormItemComponent({
                 type="button"
                 variant="ghost"
                 size="icon"
+                aria-label={t('models.title')}
                 className={compactModelSelector ? 'hidden' : 'h-9 w-9 shrink-0'}
                 onClick={() => {
                   setSettingsSection('models');
@@ -912,7 +917,7 @@ export default function DynamicFormItemComponent({
                   placeholder={t('knowledge.selectEmbeddingModel')}
                 />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={MODEL_SELECT_MENU_CLASS}>
                 {allowNone && (
                   <SelectItem value="__none__">{t('common.none')}</SelectItem>
                 )}
@@ -1038,6 +1043,7 @@ export default function DynamicFormItemComponent({
                 type="button"
                 variant="ghost"
                 size="icon"
+                aria-label={t('models.title')}
                 className="h-9 w-9 shrink-0"
                 onClick={() => {
                   setSettingsSection('models');
@@ -1091,7 +1097,7 @@ export default function DynamicFormItemComponent({
             <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
               <SelectValue placeholder={t('models.rerank')} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={MODEL_SELECT_MENU_CLASS}>
               <SelectItem value="__none__">{t('common.none')}</SelectItem>
               {Object.entries(groupedRerankModels).map(
                 ([providerName, models]) => (
@@ -1144,7 +1150,7 @@ export default function DynamicFormItemComponent({
             <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
               <SelectValue placeholder={t('models.asr')} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={MODEL_SELECT_MENU_CLASS}>
               <SelectItem value="__none__">{t('common.none')}</SelectItem>
               {Object.entries(groupedAsrModels).map(
                 ([providerName, models]) => (
@@ -1197,7 +1203,7 @@ export default function DynamicFormItemComponent({
             <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
               <SelectValue placeholder={t('models.tts')} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={MODEL_SELECT_MENU_CLASS}>
               <SelectItem value="__none__">{t('common.none')}</SelectItem>
               {Object.entries(groupedTtsModels).map(
                 ([providerName, models]) => (
@@ -1323,7 +1329,7 @@ export default function DynamicFormItemComponent({
           <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
             <SelectValue placeholder={placeholder} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className={MODEL_SELECT_MENU_CLASS}>
             {Object.entries(groupedModelsForFallback).map(
               ([providerName, models]) => (
                 <SelectGroup key={providerName}>
@@ -1534,29 +1540,38 @@ export default function DynamicFormItemComponent({
       };
 
       return (
-        <div className="w-full min-w-0 space-y-3">
+        <div
+          data-model-group=""
+          className="@container/choices w-full min-w-0 space-y-3"
+        >
           {/* Primary model selector */}
           <div>
             <p className="text-xs text-muted-foreground mb-1">
               {t('models.fallback.primary')}
             </p>
-            <div className="flex min-w-0 items-center gap-1.5">
-              <div className="min-w-0 flex-1">
-                {renderModelSelect(
-                  modelValue.primary,
-                  (val) =>
-                    replaceModel(modelValue.primary, val, { primary: val }),
-                  t('models.selectModel'),
-                )}
+            <div
+              data-model-row="primary"
+              className="flex min-w-0 items-start gap-1.5"
+            >
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                <div className="min-w-0 flex-[1_1_20rem] @max-xl/choices:basis-full">
+                  {renderModelSelect(
+                    modelValue.primary,
+                    (val) =>
+                      replaceModel(modelValue.primary, val, { primary: val }),
+                    t('models.selectModel'),
+                  )}
+                </div>
+                {renderReasoningPicker(modelValue.primary)}
               </div>
-              {renderReasoningPicker(modelValue.primary)}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-9 w-9 shrink-0"
+                    aria-label={t('models.title')}
+                    className="size-10 shrink-0"
                     onClick={() => setModelsDialogOpen(true)}
                   >
                     <Settings className="h-4 w-4 text-muted-foreground" />
@@ -1582,21 +1597,23 @@ export default function DynamicFormItemComponent({
                 {t('models.fallback.fallbackList')}
               </p>
               {modelValue.fallbacks.map((fbUuid: string, index: number) => (
-                <div key={index} className="flex min-w-0 items-center gap-2">
-                  <span className="w-4 shrink-0 text-xs text-muted-foreground">
+                <div
+                  key={index}
+                  data-model-row="fallback"
+                  className="flex min-w-0 flex-wrap items-start gap-1.5"
+                >
+                  <span className="flex min-h-10 w-4 shrink-0 items-center text-xs text-muted-foreground">
                     {index + 1}.
                   </span>
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <div className="min-w-0 flex-1">
-                      {renderModelSelect(
-                        fbUuid,
-                        (val) => updateFallbackModel(index, val),
-                        t('models.selectModel'),
-                      )}
-                    </div>
-                    {renderReasoningPicker(fbUuid)}
+                  <div className="min-w-0 flex-[1_1_20rem] @max-xl/choices:basis-[calc(100%-1.375rem)]">
+                    {renderModelSelect(
+                      fbUuid,
+                      (val) => updateFallbackModel(index, val),
+                      t('models.selectModel'),
+                    )}
                   </div>
-                  <div className="flex gap-1 shrink-0">
+                  {renderReasoningPicker(fbUuid)}
+                  <div className="ml-auto flex gap-1 shrink-0">
                     <Button
                       type="button"
                       variant="ghost"
@@ -1621,6 +1638,7 @@ export default function DynamicFormItemComponent({
                       type="button"
                       variant="ghost"
                       size="icon"
+                      aria-label={t('common.delete')}
                       className="h-8 w-8 text-muted-foreground hover:text-destructive"
                       onClick={() => removeFallbackModel(index)}
                     >

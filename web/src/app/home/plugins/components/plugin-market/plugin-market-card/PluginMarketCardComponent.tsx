@@ -202,10 +202,10 @@ export default function PluginMarketCardComponent({
           ? t('market.installedCard', { name: cardVO.label })
           : t('market.installCard', { name: cardVO.label })
       }
-      className={`w-[100%] h-[10rem] bg-white rounded-[10px] border border-border shadow-[0px_1px_2px_0_rgba(0,0,0,0.06)] p-3 sm:p-[1rem] transition-shadow duration-200 outline-none dark:bg-[#1f1f22] dark:shadow-[0px_1px_2px_0_rgba(255,255,255,0.04)] relative ${
+      className={`relative h-40 min-w-0 rounded-(--lb-radius-card) border bg-card p-4 text-card-foreground outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
         installDisabled
           ? 'cursor-not-allowed opacity-60'
-          : 'cursor-pointer hover:shadow-[0px_2px_5px_0_rgba(0,0,0,0.08)] focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:hover:shadow-[0px_2px_5px_0_rgba(255,255,255,0.07)]'
+          : 'cursor-pointer hover:border-ring'
       }`}
       onClick={handleInstallClick}
       onKeyDown={(event) => {
@@ -218,17 +218,17 @@ export default function PluginMarketCardComponent({
         }
       }}
     >
-      <div className="w-full h-full flex flex-col justify-between">
-        <div className="flex flex-row items-start justify-start gap-2 sm:gap-[1.2rem] min-h-0 flex-1 overflow-hidden">
+      <div className="flex h-full flex-col justify-between gap-2">
+        <div className="flex items-center gap-2.5">
           {iconFailed ? (
-            <div className="w-12 h-12 sm:w-16 sm:h-16 flex-shrink-0 rounded-[8%] border bg-muted text-muted-foreground flex items-center justify-center">
-              <Package className="w-6 h-6 sm:w-8 sm:h-8" />
+            <div className="size-10 shrink-0 rounded-lg border bg-muted text-muted-foreground flex items-center justify-center">
+              <Package className="size-5" />
             </div>
           ) : (
             <img
               src={cardVO.iconURL}
               alt="plugin icon"
-              className="w-12 h-12 sm:w-16 sm:h-16 flex-shrink-0 rounded-[8%] object-cover"
+              className="size-10 shrink-0 rounded-lg object-cover"
               loading="lazy"
               decoding="async"
               fetchPriority="low"
@@ -236,13 +236,13 @@ export default function PluginMarketCardComponent({
             />
           )}
 
-          <div className="flex-1 flex flex-col items-start justify-start gap-[0.4rem] sm:gap-[0.6rem] min-w-0 pr-1 overflow-hidden">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-col items-start justify-start w-full min-w-0">
-              <div className="text-[0.65rem] sm:text-[0.7rem] text-[#666] dark:text-[#999] truncate w-full">
+              <div className="order-last mt-0.5 w-full truncate text-xs text-muted-foreground">
                 {cardVO.pluginId}
               </div>
               <div className="flex items-center gap-1.5 w-full min-w-0">
-                <div className="text-base sm:text-[1.2rem] text-black dark:text-[#f0f0f0] truncate">
+                <div className="truncate text-sm font-semibold">
                   {cardVO.label}
                 </div>
                 {isDeprecated && (
@@ -275,7 +275,7 @@ export default function PluginMarketCardComponent({
                 {showTypeBadge && (
                   <Badge
                     variant="outline"
-                    className="h-4 max-w-[4.5rem] flex-shrink-0 gap-1 border-border/60 bg-muted/30 px-1.5 py-0 text-[0.58rem] font-normal text-muted-foreground"
+                    className="h-4 max-w-[4.5rem] flex-shrink-0 gap-1 border-border/60 bg-muted/30 px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
                   >
                     <span
                       className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${typeDotClass}`}
@@ -287,10 +287,6 @@ export default function PluginMarketCardComponent({
                   <CertifiedPluginBadge compact />
                 )}
               </div>
-            </div>
-
-            <div className="text-[0.7rem] sm:text-[0.8rem] text-[#666] dark:text-[#999] line-clamp-2 overflow-hidden">
-              {cardVO.description}
             </div>
           </div>
 
@@ -356,9 +352,12 @@ export default function PluginMarketCardComponent({
           </div>
         </div>
 
+        <div className="line-clamp-2 flex-1 text-[13px] leading-5 text-muted-foreground">
+          {cardVO.description}
+        </div>
         <div
           ref={bottomRef}
-          className="w-full flex flex-row items-center justify-between gap-2 px-0 sm:px-[0.4rem] flex-shrink-0 overflow-hidden"
+          className="flex w-full shrink-0 items-center justify-between gap-2 overflow-hidden"
         >
           <div className="flex flex-row items-center justify-start gap-2 min-w-0 overflow-hidden">
             {hasUpdate ? (
@@ -383,7 +382,7 @@ export default function PluginMarketCardComponent({
             ) : (
               <div className="flex flex-row items-center gap-[0.3rem] sm:gap-[0.4rem] flex-shrink-0">
                 <svg
-                  className="w-4 h-4 sm:w-[1.2rem] sm:h-[1.2rem] flex-shrink-0 text-[#2563eb] dark:text-[#5b8def]"
+                  className="w-4 h-4 sm:w-[1.2rem] sm:h-[1.2rem] flex-shrink-0 text-(--lb-link)"
                   xmlns="http://www.w3.org/2000/svg"
                   viewBox="0 0 24 24"
                   fill="none"
@@ -394,7 +393,7 @@ export default function PluginMarketCardComponent({
                   <polyline points="7,10 12,15 17,10" />
                   <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
-                <div className="text-xs sm:text-sm font-medium whitespace-nowrap text-[#2563eb] dark:text-[#5b8def]">
+                <div className="text-xs sm:text-sm font-medium whitespace-nowrap text-(--lb-link)">
                   {cardVO.installCount?.toLocaleString(uiLocale()) ?? '0'}
                 </div>
               </div>

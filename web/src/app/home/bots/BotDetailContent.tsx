@@ -26,20 +26,26 @@ import { httpClient } from '@/app/infra/http/HttpClient';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
 import {
-  Settings,
+  Cable,
+  SlidersHorizontal,
+  ArrowLeft,
+  LayoutDashboard,
   FileText,
   Users,
   RefreshCw,
   Trash2,
   Loader2,
   PanelBottom,
+  MessageCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { showBotError } from './bot-error';
-import { systemInfo, useCurrentWorkspace } from '@/app/infra/http';
-import { canStartWizard } from '@/app/wizard/access';
-import { StartBot } from './bot-start';
+import { useCurrentWorkspace } from '@/app/infra/http';
+import { singleChatId } from './chat-readiness';
+import BotOverview from './BotOverview';
+import { extractI18nObject } from '@/i18n/I18nProvider';
+import BotReplies from './BotReplies';
 import { Bot } from '@/app/infra/entities/api';
 import EntityBasicInfoDialog, {
   EntityBasicInfoValues,
@@ -71,20 +77,44 @@ export default function BotDetailContent({ id }: { id: string }) {
   }, [id, isCreateMode, bots, setDetailEntityName, t]);
 
   const [searchParams, setSearchParams] = useSearchParams();
+  const [bot, setBot] = useState<Bot | null>(null);
+  const chatId = singleChatId(bot?.event_bindings);
+  const [replyDirty, setReplyDirty] = useState(false);
+  const [routeChanged, setRouteChanged] = useState(false);
   const requestedTab = searchParams.get('tab');
   // Adapters that can publish a custom menu (WeChat Official Account) get a menu tab.
   const [supportsMenu, setSupportsMenu] = useState(false);
+  // Old links from execution details, upgrade checks and session history can
+  // carry a route draft or section without naming an editor.
+  const routingLink =
+    searchParams.has('routeChat') ||
+    ['routes', 'plugins', 'policy'].includes(searchParams.get('section') || '');
   const activeTab =
-    !isCreateMode &&
-    ((canViewMonitoring && ['logs', 'sessions'].includes(requestedTab || '')) ||
-      (supportsMenu && requestedTab === 'menu'))
-      ? requestedTab!
-      : 'config';
+    requestedTab === 'replies' &&
+    canManage &&
+    chatId &&
+    (!routeChanged || replyDirty)
+      ? 'replies'
+      : canViewMonitoring &&
+          (requestedTab === 'logs' || requestedTab === 'sessions')
+        ? requestedTab
+        : requestedTab === 'menu' && supportsMenu
+          ? 'menu'
+          : requestedTab === 'advanced' || routingLink
+            ? 'advanced'
+            : requestedTab === 'config'
+              ? 'config'
+              : 'overview';
+  const inForm = activeTab === 'config' || activeTab === 'advanced';
+  const editing = inForm || activeTab === 'replies';
   const setActiveTab = (tab: string) =>
     setSearchParams(
       (previous) => {
         const next = new URLSearchParams(previous);
-        next.set('tab', tab);
+        for (const key of ['section', 'routeChat', 'routeTarget'])
+          next.delete(key);
+        if (tab === 'overview') next.delete('tab');
+        else next.set('tab', tab);
         return next;
       },
       { replace: true },
@@ -94,7 +124,6 @@ export default function BotDetailContent({ id }: { id: string }) {
   const [basicInfoOpen, setBasicInfoOpen] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [bot, setBot] = useState<Bot | null>(null);
   const [isRefreshingSessions, setIsRefreshingSessions] = useState(false);
   const sessionMonitorRef = useRef<BotSessionMonitorHandle>(null);
   const botFormRef = useRef<BotFormHandle>(null);
@@ -107,6 +136,8 @@ export default function BotDetailContent({ id }: { id: string }) {
       .getAdapter(adapterName)
       .then((res) => {
         if (cancelled) return;
+        if (res.adapter.label)
+          setAdapterLabel(extractI18nObject(res.adapter.label));
         setSupportsMenu(
           (res.adapter.spec.platform_specific_apis || []).some(
             (item) => item.action === MENU_PUBLISH_ACTION,
@@ -120,8 +151,11 @@ export default function BotDetailContent({ id }: { id: string }) {
   }, [bot?.adapter]);
 
   // Track whether the form has unsaved changes
-  const [formDirty, setFormDirty] = useState(false);
-  useUnsavedChanges(formDirty);
+  const [edits, setEdits] = useState({ platform: false, advanced: false });
+  const formDirty = edits.platform || edits.advanced;
+  const currentDirty =
+    activeTab === 'advanced' ? edits.advanced : edits.platform;
+  useUnsavedChanges(formDirty || replyDirty);
 
   // Enable state managed here so the header switch works
   const [botEnabled, setBotEnabled] = useState(true);
@@ -200,7 +234,9 @@ export default function BotDetailContent({ id }: { id: string }) {
 
   function handleNewBotCreated(newBotId: string) {
     refreshBots();
-    navigate(`/home/bots?id=${encodeURIComponent(newBotId)}`);
+    navigate(`/home/bots?id=${encodeURIComponent(newBotId)}`, {
+      replace: true,
+    });
   }
 
   async function saveBasicInfo(values: EntityBasicInfoValues) {
@@ -249,31 +285,16 @@ export default function BotDetailContent({ id }: { id: string }) {
       });
   }
 
-  // The scenario chooser needs no adapter or processor configuration.
   if (isCreateMode) {
-    const chooseScenario =
-      canStartWizard(currentWorkspace) && searchParams.get('manual') !== '1';
-    const progress = systemInfo.wizard_progress;
     return (
       <section className="@container h-full min-w-0 overflow-y-auto overscroll-contain">
-        {chooseScenario ? (
-          <div className="mx-auto w-full max-w-5xl px-1 pt-3 pb-10 sm:px-6 sm:pt-7">
-            <StartBot
-              entry
-              resume={
-                !!(progress?.created_bot_uuid || progress?.selected_scenario)
-              }
-            />
-          </div>
-        ) : (
-          <fieldset className="contents" disabled={!canManage}>
-            <BotForm
-              onFormSubmit={handleFormSubmit}
-              onNewBotCreated={handleNewBotCreated}
-              guideEnabled={canManage}
-            />
-          </fieldset>
-        )}
+        <fieldset className="contents" disabled={!canManage}>
+          <BotForm
+            onFormSubmit={handleFormSubmit}
+            onNewBotCreated={handleNewBotCreated}
+            guideEnabled={canManage}
+          />
+        </fieldset>
       </section>
     );
   }
@@ -282,7 +303,11 @@ export default function BotDetailContent({ id }: { id: string }) {
     return (
       <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />
     );
-  if (!enableLoaded) return <EntityLoadState />;
+  if (!enableLoaded || !bot) return <EntityLoadState />;
+  const platform =
+    bots.find((item) => item.id === id)?.platform ||
+    adapterLabel ||
+    bot.adapter;
 
   // ==================== Edit Mode ====================
   return (
@@ -344,37 +369,44 @@ export default function BotDetailContent({ id }: { id: string }) {
           </div>
           {canManage && (
             <div className="flex max-w-full flex-wrap items-center gap-2">
-              {activeTab === 'config' && (
+              {inForm && (
                 <AdapterEventDebugDialog
                   key={id}
                   botId={id}
-                  adapterLabel={adapterLabel}
+                  adapterLabel={adapterLabel || platform}
                 />
               )}
               <Button
                 type="submit"
                 form="bot-form"
-                disabled={!enableLoaded || !formDirty || isTogglingEnable}
-                className={activeTab !== 'config' ? 'invisible' : ''}
+                disabled={
+                  !enableLoaded ||
+                  !currentDirty ||
+                  isTogglingEnable ||
+                  (activeTab === 'advanced' && routeChanged && replyDirty)
+                }
+                className={!inForm ? 'hidden' : ''}
                 data-guide="bot-config-save"
               >
                 {t(
-                  formDirty && !botEnabled
+                  currentDirty && !botEnabled && activeTab === 'config'
                     ? 'bots.saveAndEnable'
                     : 'common.save',
                 )}
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                title={t('common.delete')}
-                className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                onClick={() => setShowDeleteConfirm(true)}
-              >
-                <Trash2 className="size-4" aria-hidden />
-                <span className="sr-only">{t('common.delete')}</span>
-              </Button>
+              {!editing && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  title={t('common.delete')}
+                  className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => setShowDeleteConfirm(true)}
+                >
+                  <Trash2 className="size-4" aria-hidden />
+                  <span className="sr-only">{t('common.delete')}</span>
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -390,29 +422,84 @@ export default function BotDetailContent({ id }: { id: string }) {
           onValueChange={setActiveTab}
           className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
-          <div className="flex shrink-0 items-center gap-1">
-            <TabsList className="min-w-0 max-w-full justify-start overflow-x-auto [&>[role=tab]]:flex-none">
-              <TabsTrigger value="config" className="gap-1.5">
-                <Settings className="size-3.5" />
-                {t('bots.configuration')}
-              </TabsTrigger>
-              {supportsMenu && (
-                <TabsTrigger value="menu" className="gap-1.5">
-                  <PanelBottom className="size-3.5" />
-                  {t('wxoaMenu.tab')}
-                </TabsTrigger>
-              )}
-              {canViewMonitoring && (
-                <TabsTrigger value="logs" className="gap-1.5">
-                  <FileText className="size-3.5" />
-                  {t('bots.logs')}
-                </TabsTrigger>
-              )}
-              {canViewMonitoring && (
-                <TabsTrigger value="sessions" className="gap-1.5">
-                  <Users className="size-3.5" />
-                  {t('bots.sessionMonitor.title')}
-                </TabsTrigger>
+          <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
+            {editing && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setActiveTab('overview')}
+              >
+                <ArrowLeft />
+                {t('botWorkspace.back')}
+              </Button>
+            )}
+            <TabsList
+              aria-label={editing ? t('bots.configuration') : bot.name}
+              className="min-w-0 max-w-full justify-start overflow-x-auto [&>[role=tab]]:flex-none"
+            >
+              {editing ? (
+                <>
+                  <TabsTrigger value="config" className="gap-1.5">
+                    <Cable />
+                    {t('botWorkspace.platform')}
+                    {edits.platform && (
+                      <span
+                        aria-label={t('pipelines.unsavedChanges')}
+                        className="size-1.5 rounded-full bg-primary"
+                      />
+                    )}
+                  </TabsTrigger>
+                  {chatId && canManage && (
+                    <TabsTrigger
+                      value="replies"
+                      disabled={routeChanged && !replyDirty}
+                      className="gap-1.5"
+                    >
+                      <MessageCircle /> {t('botWorkspace.replies')}
+                      {replyDirty && (
+                        <span
+                          aria-label={t('pipelines.unsavedChanges')}
+                          className="size-1.5 rounded-full bg-primary"
+                        />
+                      )}
+                    </TabsTrigger>
+                  )}
+                  <TabsTrigger value="advanced" className="gap-1.5">
+                    <SlidersHorizontal />
+                    {t('botWorkspace.advanced')}
+                    {edits.advanced && (
+                      <span
+                        aria-label={t('pipelines.unsavedChanges')}
+                        className="size-1.5 rounded-full bg-primary"
+                      />
+                    )}
+                  </TabsTrigger>
+                </>
+              ) : (
+                <>
+                  <TabsTrigger value="overview" className="gap-1.5">
+                    <LayoutDashboard />
+                    {t('monitoring.overview')}
+                  </TabsTrigger>
+                  {supportsMenu && (
+                    <TabsTrigger value="menu" className="gap-1.5">
+                      <PanelBottom className="size-3.5" />
+                      {t('wxoaMenu.tab')}
+                    </TabsTrigger>
+                  )}
+                  {canViewMonitoring && (
+                    <TabsTrigger value="logs" className="gap-1.5">
+                      <FileText className="size-3.5" />
+                      {t('bots.logs')}
+                    </TabsTrigger>
+                  )}
+                  {canViewMonitoring && (
+                    <TabsTrigger value="sessions" className="gap-1.5">
+                      <Users className="size-3.5" />
+                      {t('bots.sessionMonitor.title')}
+                    </TabsTrigger>
+                  )}
+                </>
               )}
             </TabsList>
             {activeTab === 'sessions' && (
@@ -442,10 +529,32 @@ export default function BotDetailContent({ id }: { id: string }) {
             )}
           </div>
 
-          {/* Tab: Configuration */}
           <TabsContent
-            value="config"
-            className="mt-4 min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden lg:overflow-hidden"
+            value="overview"
+            className="mt-4 min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+          >
+            <BotOverview
+              bot={bot}
+              platform={platform}
+              open={setActiveTab}
+              dirty={
+                edits.advanced
+                  ? 'advanced'
+                  : edits.platform
+                    ? 'config'
+                    : undefined
+              }
+              replyDirty={replyDirty}
+              routeChanged={routeChanged}
+            />
+          </TabsContent>
+
+          {/* A single form owns the platform and advanced settings. Keep its
+              draft mounted across switches, including trips to the overview. */}
+          <TabsContent
+            value={activeTab === 'advanced' ? 'advanced' : 'config'}
+            forceMount={formDirty ? true : undefined}
+            className="data-[state=inactive]:hidden mt-4 min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden lg:overflow-hidden"
           >
             <div className="min-h-0 min-w-0 pb-4 lg:h-full lg:pb-0">
               <fieldset className="contents" disabled={!canManage}>
@@ -455,14 +564,33 @@ export default function BotDetailContent({ id }: { id: string }) {
                   enabled={botEnabled}
                   onFormSubmit={handleFormSubmit}
                   onNewBotCreated={handleNewBotCreated}
-                  onDirtyChange={setFormDirty}
+                  onDirtyChange={setEdits}
                   onAdapterLabelChange={setAdapterLabel}
+                  active={inForm}
+                  onRouteChange={setRouteChanged}
+                  replyDirty={replyDirty}
+                  advanced={activeTab === 'advanced'}
                   guideEnabled={canManage}
                 />
               </fieldset>
             </div>
           </TabsContent>
 
+          {chatId && canManage && (
+            <TabsContent
+              value="replies"
+              forceMount={replyDirty ? true : undefined}
+              className="mt-4 min-h-0 min-w-0 flex-1 overflow-hidden data-[state=inactive]:hidden"
+            >
+              <BotReplies
+                key={chatId}
+                chatId={chatId}
+                botId={id}
+                active={activeTab === 'replies'}
+                onDirtyChange={setReplyDirty}
+              />
+            </TabsContent>
+          )}
           {/* Tab: Custom menu */}
           {supportsMenu && (
             <TabsContent

@@ -262,7 +262,7 @@ export default function FileUploadZone({
           'relative flex items-center justify-center rounded-lg border border-dashed text-center transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
           items.length ? 'gap-2 p-2.5' : 'min-h-32 flex-col gap-1.5 px-4 py-5',
           isDragOver
-            ? 'border-primary bg-primary/5'
+            ? 'border-ring bg-(--lb-selection)'
             : 'border-muted-foreground/40 bg-muted/20 hover:bg-muted/50',
           busy && 'opacity-60',
         )}

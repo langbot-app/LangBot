@@ -210,7 +210,7 @@ const SIDEBAR_SECTIONS_KEY = 'sidebar_sections';
 const SIDEBAR_LIST_EXPANSION_KEY = 'sidebar_entity_list_expansion';
 const SCROLL_HINT_BOTTOM_THRESHOLD = 40;
 
-type SidebarNavSection = 'home' | 'extensions';
+type SidebarNavSection = 'home' | 'resources' | 'extensions';
 type SidebarListExpansionState = Record<
   SidebarNavSection,
   Partial<Record<EntityCategoryId, boolean>>
@@ -219,6 +219,7 @@ type SidebarListExpansionState = Record<
 function createEmptyListExpansionState(): SidebarListExpansionState {
   return {
     home: {},
+    resources: {},
     extensions: {},
   };
 }
@@ -249,6 +250,7 @@ function loadListExpansionState(): SidebarListExpansionState {
     const parsed = JSON.parse(stored) as Partial<SidebarListExpansionState>;
     return {
       home: parsed.home ?? {},
+      resources: parsed.resources ?? parsed.home ?? {},
       extensions: parsed.extensions ?? {},
     };
   } catch {
@@ -2332,34 +2334,28 @@ export default function HomeSidebar({
         {/* Navigation items grouped by section */}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <SidebarContent ref={navigationContentRef} className="min-h-0 pb-8">
-            <SidebarGroup>
-              <SidebarGroupLabel>{t('sidebar.home')}</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <NavItems
-                    selectedChild={selectedChild}
-                    onChildClick={handleChildClick}
-                    section="home"
-                    sectionOpenState={sectionOpenState}
-                    onSectionToggle={handleSectionToggle}
-                  />
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-            <SidebarGroup>
-              <SidebarGroupLabel>{t('sidebar.extensions')}</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <NavItems
-                    selectedChild={selectedChild}
-                    onChildClick={handleChildClick}
-                    section="extensions"
-                    sectionOpenState={sectionOpenState}
-                    onSectionToggle={handleSectionToggle}
-                  />
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
+            {(['home', 'resources', 'extensions'] as const).map((section) => (
+              <SidebarGroup key={section}>
+                <SidebarGroupLabel>
+                  {t(
+                    section === 'resources'
+                      ? 'botWorkspace.resources'
+                      : 'sidebar.' + section,
+                  )}
+                </SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    <NavItems
+                      selectedChild={selectedChild}
+                      onChildClick={handleChildClick}
+                      section={section}
+                      sectionOpenState={sectionOpenState}
+                      onSectionToggle={handleSectionToggle}
+                    />
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            ))}
             <PluginPagesNav />
           </SidebarContent>
           <button

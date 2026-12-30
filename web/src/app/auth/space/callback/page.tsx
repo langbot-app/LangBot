@@ -370,8 +370,8 @@ function SpaceOAuthCallbackContent() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
-      <Card className="w-[400px] shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardHeader className="text-center">
           <BrandMark symbol className="w-16 h-16 mb-4 mx-auto" />
           <CardTitle className="text-xl">
@@ -389,7 +389,7 @@ function SpaceOAuthCallbackContent() {
                   ? t('account.bindSpaceFailed')
                   : t('common.spaceLoginError'))}
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="wrap-anywhere">
             {status === 'loading' &&
               t('common.spaceLoginProcessingDescription')}
             {status === 'confirm' && t('account.bindSpaceConfirmDescription')}
@@ -403,12 +403,12 @@ function SpaceOAuthCallbackContent() {
           {status === 'confirm' && (
             <>
               <AlertTriangle className="h-12 w-12 text-yellow-500" />
-              <p className="text-sm text-center text-muted-foreground px-4">
+              <p className="max-w-full wrap-anywhere text-sm text-center text-muted-foreground px-4">
                 {t('account.bindSpaceWarning', {
                   localEmail: localEmail || '-',
                 })}
               </p>
-              <div className="flex gap-3 w-full">
+              <div className="flex w-full flex-wrap gap-3">
                 <Button
                   variant="outline"
                   className="flex-1"
@@ -452,8 +452,8 @@ function SpaceOAuthCallbackContent() {
 
 function LoadingFallback() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
-      <Card className="w-[400px] shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardContent className="flex flex-col items-center py-12">
           <LoadingSpinner size="lg" text="" />
         </CardContent>

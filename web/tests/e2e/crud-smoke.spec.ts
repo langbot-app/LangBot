@@ -210,7 +210,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await confirmDelete(page, '/api/v1/platform/bots/bot-1');
 
     await expect(page).toHaveURL(/\/home\/bots$/);
-    await expect(page.getByText('What should your bot do?')).toBeVisible();
+    await expect(page.getByText('Create your first bot')).toBeVisible();
     await page.reload();
     await expect(
       page.getByText('Support Bot Updated', { exact: true }),
@@ -610,6 +610,10 @@ test.describe('bot advanced flows', () => {
 
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
     await expect(
+      page.getByRole('button', { name: /^Delete$/ }),
+    ).toBeInViewport();
+    await page.getByTestId('open-advanced').click();
+    await expect(
       page.getByRole('button', { name: /Supported events/ }),
     ).toBeVisible();
     await expect(page.getByText('Internal server error')).toHaveCount(0);
@@ -623,15 +627,8 @@ test.describe('bot advanced flows', () => {
     const adapterCard = page.locator('[data-slot="card"]').filter({
       has: page.getByText('Adapter Configuration', { exact: true }),
     });
-    const routingBox = await routingCard.boundingBox();
-    const adapterBox = await adapterCard.boundingBox();
-    expect(routingBox).not.toBeNull();
-    expect(adapterBox).not.toBeNull();
-    expect(routingBox!.x).toBeGreaterThan(adapterBox!.x + adapterBox!.width);
-    expect(Math.abs(routingBox!.y - adapterBox!.y)).toBeLessThan(2);
-    await expect(
-      page.getByRole('button', { name: /^Delete$/ }),
-    ).toBeInViewport();
+    await expect(routingCard).toBeInViewport();
+    await expect(adapterCard).toHaveCount(0);
 
     await routingCard.getByRole('button', { name: /Supported events/ }).click();
     const eventsDialog = page.getByRole('dialog');
@@ -716,6 +713,9 @@ test.describe('bot advanced flows', () => {
     expect(dialogBox!.height).toBeLessThan(500);
 
     await routeDialog.getByRole('button', { name: 'Close' }).first().click();
+    await page.getByRole('tab', { name: 'Platform connection' }).click();
+    await expect(adapterCard).toBeInViewport();
+    await expect(routingCard).toHaveCount(0);
     await expect(
       adapterCard.getByText('Test adapter configuration'),
     ).toHaveCount(0);
@@ -841,10 +841,11 @@ test.describe('bot advanced flows', () => {
     await page.goto('/home/bots?id=new&manual=1');
     await createPlaywrightBot(page, 'Tab Test Bot');
 
-    // Verify we're on the Configuration tab
-    await expect(
-      page.getByRole('tab', { name: /Configuration/ }),
-    ).toHaveAttribute('data-state', 'active');
+    // Verify the bot opens on the overview
+    await expect(page.getByRole('tab', { name: /Overview/ })).toHaveAttribute(
+      'data-state',
+      'active',
+    );
     await expect(
       page.getByRole('button', { name: 'Edit basic information' }),
     ).toBeVisible();
@@ -871,8 +872,8 @@ test.describe('bot advanced flows', () => {
       page.getByText('Tab Session User', { exact: true }),
     ).toBeVisible();
 
-    // Switch back to Configuration
-    await page.getByRole('tab', { name: /Configuration/ }).click();
+    // Switch back to Overview
+    await page.getByRole('tab', { name: /Overview/ }).click();
     await expect(
       page.getByRole('button', { name: 'Edit basic information' }),
     ).toBeVisible();
@@ -901,6 +902,7 @@ test.describe('bot advanced flows', () => {
       page.getByRole('heading', { name: 'Clean Form Bot' }),
     ).toBeVisible();
 
+    await page.getByTestId('open-advanced').click();
     // After loading, save button should be disabled (form is clean)
     const saveButton = page.getByRole('button', {
       name: /^Save(?: and enable)?$/,
@@ -912,15 +914,23 @@ test.describe('bot advanced flows', () => {
     await infoDialog.getByLabel('Description').fill('New description');
     await infoDialog.getByRole('button', { name: 'Save' }).click();
     await expect(saveButton).toBeDisabled();
-    await page.getByRole('button', { name: 'Add behavior' }).click();
-    await page.getByRole('menuitem', { name: /^Reply to messages/ }).click();
+    const destinations = page.getByRole('combobox', { name: 'Send to' });
+    await expect(destinations).toHaveCount(2);
+    for (let i = 0; i < 2; i++) {
+      await destinations.nth(i).click();
+      const option = page.getByRole('option', { name: /Dirty state target/ });
+      await option.click();
+      await expect(option).toHaveCount(0);
+    }
     await expect(
       page.getByRole('combobox').filter({ hasText: 'Dirty state target' }),
     ).toHaveCount(2);
     await expect(saveButton).toBeEnabled();
     await save(page);
     await expect(saveButton).toBeDisabled();
+    await expect(page.locator('#bot-enable-switch')).not.toBeChecked();
     await page.reload();
+    await expect(page.locator('#bot-enable-switch')).not.toBeChecked();
     await expect(
       page.getByRole('combobox').filter({ hasText: 'Dirty state target' }),
     ).toHaveCount(2);
@@ -1002,7 +1012,7 @@ test.describe('pipeline advanced flows', () => {
       .poll(async () => (await viewSwitcher.boundingBox())?.x)
       .toBe(switcherPosition?.x);
 
-    // Switch back to Configuration
+    // Switch back to Overview
     await page.getByRole('tab', { name: 'Configure & debug' }).click();
     await expect(
       page.getByRole('region', { name: 'Configuration' }),
@@ -1631,6 +1641,7 @@ test.describe('cross-resource flows', () => {
     await page.goto('/home/bots?id=new&manual=1');
     await createPlaywrightBot(page, 'Routing Bot');
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+    await page.getByTestId('open-advanced').click();
 
     await page.getByRole('button', { name: 'Add behavior' }).click();
     await expect(
@@ -1717,30 +1728,24 @@ test.describe('cross-resource flows', () => {
     await page.locator('button[form="agent-create-form"]').click();
     await expect(page).toHaveURL(/\/home\/agents\?id=pipeline-1$/);
 
-    // Create a bot
-    await page.goto('/home/bots?id=new&manual=1');
-    await createPlaywrightBot(page, 'Bound Bot');
+    await page.goto('/home/bots?id=new');
+    await selectPlaywrightAdapter(page);
+    await page.locator('input[name="name"]').fill('Bound Bot');
+    await page.getByTestId('draft-replies').getByRole('combobox').click();
+    await page.getByRole('option', { name: /Production Pipeline/ }).click();
+    await page.getByRole('button', { name: 'Create draft' }).click();
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
-
-    // Wait for form to fully load
     await expect(
       page.getByRole('heading', { name: 'Bound Bot' }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: 'Add behavior' }).click();
-    await page.getByRole('menuitem', { name: /^Reply to messages/ }).click();
-    await expect(
-      page.getByRole('combobox').filter({ hasText: 'Production Pipeline' }),
-    ).toHaveCount(2);
-
-    // Save the bot
-    await save(page);
-
-    // Reload and verify binding persisted
-    await page.reload();
-    // The pipeline name should appear in the select trigger (not in sidebar or options)
-    await expect(
-      page.getByRole('combobox').filter({ hasText: 'Production Pipeline' }),
-    ).toHaveCount(2);
+    // Both routes already exist on the saved draft.
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      else await page.getByTestId('open-advanced').click();
+      await expect(
+        page.getByRole('combobox').filter({ hasText: 'Production Pipeline' }),
+      ).toHaveCount(2);
+    }
   });
 });

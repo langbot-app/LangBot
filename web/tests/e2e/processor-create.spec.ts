@@ -120,8 +120,12 @@ test('a preset chat can retry metadata without losing its name, and a blank work
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
   let attempts = 0;
+  let offline = true;
   await page.route('**/api/v1/agents/_/metadata', (route) => {
-    if (++attempts === 1)
+    attempts++;
+    // Development StrictMode can repeat the mount request. Keep the outage
+    // in place until the user has seen the failure and can retry.
+    if (offline)
       return route.fulfill({
         status: 500,
         json: { code: 500, msg: 'offline' },
@@ -133,6 +137,9 @@ test('a preset chat can retry metadata without losing its name, and a blank work
     .getByRole('textbox', { name: 'Name', exact: true })
     .fill('Draft name');
   await expect(button(page, 'Create')).toBeDisabled();
+  await expect(button(page, 'Retry')).toBeVisible();
+  const initialAttempts = attempts;
+  offline = false;
   await button(page, 'Retry').click();
   await expect(button(page, 'Create')).toBeEnabled();
   await expect(
@@ -144,7 +151,7 @@ test('a preset chat can retry metadata without losing its name, and a blank work
   ).toHaveValue('Workflow');
   await expect(flow(page).getByRole('combobox')).toHaveCount(0);
   await expect(button(page, 'Create')).toBeEnabled();
-  expect(attempts).toBe(2);
+  expect(attempts).toBe(initialAttempts + 1);
 });
 
 test('the processor assistant drafts advice about the selected purpose and leaves creation to the user', async ({
@@ -201,6 +208,7 @@ test('creating a processor from a bot rule keeps the bot open and selects the ne
   await page.locator('input[name="name"]').fill('Routing bot');
   await page.getByRole('button', { name: 'Create draft', exact: true }).click();
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+  await page.getByTestId('open-advanced').click();
   await page.getByRole('button', { name: 'Add behavior' }).click();
   await page.getByRole('menuitem', { name: /^Reply to messages/ }).click();
   const target = page.getByRole('combobox', { name: 'Send to' }).last();
@@ -215,7 +223,7 @@ test('creating a processor from a bot rule keeps the bot open and selects the ne
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await expect(target).toContainText('Help queue');
-  await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+  await expect(page).toHaveURL('/home/bots?id=bot-1&tab=advanced');
 });
 
 test('a workspace without an AI engine points to the marketplace before Chat creation', async ({

@@ -193,7 +193,10 @@ function PluginListView() {
   }
 
   return (
-    <div className="@container flex h-full min-w-0 flex-col">
+    <div className="@container mx-auto flex h-full min-w-0 w-full max-w-7xl flex-col pt-3 sm:pt-6">
+      <h1 className="mb-4 px-3 text-[26px] font-semibold tracking-tight sm:text-[30px]">
+        {t('plugins.title')}
+      </h1>
       <div className="flex items-center gap-2 px-3 pb-3">
         <div className="relative mr-auto min-w-0 max-w-[22rem] flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -221,7 +224,7 @@ function PluginListView() {
           <PopoverTrigger asChild>
             <Button
               variant="outline"
-              className="size-9 has-[>svg]:px-0 @[52rem]:w-auto @[52rem]:has-[>svg]:px-3"
+              className="size-10 has-[>svg]:px-0 @[52rem]:w-auto @[52rem]:has-[>svg]:px-3"
               aria-label={t('plugins.debugInfo')}
               title={t('plugins.debugInfo')}
               onClick={handleShowDebugInfo}
@@ -323,7 +326,7 @@ function PluginListView() {
         {canAdd && (
           <Button
             asChild
-            className="size-9 px-0 text-white @[32rem]:w-auto @[32rem]:px-3"
+            className="size-10 has-[>svg]:px-0 @[32rem]:w-auto @[32rem]:has-[>svg]:px-3"
           >
             <Link
               to="/home/add-extension"

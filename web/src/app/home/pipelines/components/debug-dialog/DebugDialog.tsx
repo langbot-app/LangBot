@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { httpClient } from '@/app/infra/http/HttpClient';
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { popupStyles } from '@/components/ui/control-styles';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
@@ -953,7 +955,7 @@ export default function DebugDialog({
           className={cn(
             'shadow-none',
             sessionType === 'person' &&
-              'bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary',
+              'bg-(--lb-selection) text-(--lb-link) hover:bg-(--lb-selection) hover:text-(--lb-link)',
           )}
           onClick={() => setSessionType('person')}
         >
@@ -969,7 +971,7 @@ export default function DebugDialog({
           className={cn(
             'shadow-none',
             sessionType === 'group' &&
-              'bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary',
+              'bg-(--lb-selection) text-(--lb-link) hover:bg-(--lb-selection) hover:text-(--lb-link)',
           )}
           onClick={() => setSessionType('group')}
         >
@@ -1020,7 +1022,7 @@ export default function DebugDialog({
                           ? 'max-w-[92%] px-3 py-2 text-sm'
                           : 'max-w-3xl px-5 py-3',
                         message.role === 'user'
-                          ? 'user-message-bubble bg-primary/10 text-foreground rounded-br-none'
+                          ? 'user-message-bubble bg-(--lb-selection) text-foreground rounded-br-none'
                           : 'bg-muted text-foreground rounded-bl-none',
                       )}
                     >
@@ -1033,6 +1035,23 @@ export default function DebugDialog({
                         </p>
                       )}
                       {renderMessageContent(message)}
+                      {/* Trial dialogs have their own handoff. Only offer help
+                          on the last completed reply in the inline workbench. */}
+                      {isEmbedded &&
+                        !trial &&
+                        message === messages.at(-1) &&
+                        message.role === 'assistant' &&
+                        message.is_final !== false &&
+                        (message.error?.error_code || message.tool_failed) && (
+                          <AssistantAction
+                            task="diagnose"
+                            reference={
+                              message.tool_failed
+                                ? 'debug / tool_call'
+                                : 'debug'
+                            }
+                          />
+                        )}
                       <div
                         className={cn(
                           'text-xs mt-2 flex items-center justify-between gap-2',
@@ -1207,7 +1226,7 @@ export default function DebugDialog({
               size="icon"
               onClick={() => fileInputRef.current?.click()}
               disabled={!isConnected || isUploading}
-              className="w-10 h-10 rounded-md hover:bg-accent"
+              className="size-10"
               title={t('pipelines.debugDialog.uploadImage')}
             >
               <ImageIcon className="size-5" />
@@ -1250,14 +1269,17 @@ export default function DebugDialog({
                   disabled={!isConnected || isUploading}
                   rows={trial ? 3 : 1}
                   className={cn(
-                    'min-h-11 max-h-32 resize-y rounded-md px-3 py-2 text-sm transition-none disabled:opacity-50',
+                    'min-h-11 max-h-32 resize-y px-3 py-2 text-sm transition-none disabled:opacity-50',
                     trial ? 'field-sizing-content h-auto' : 'h-11',
                   )}
                 />
                 {showAtPopover && (
                   <div
                     ref={popoverRef}
-                    className="absolute bottom-full left-0 mb-2 w-auto rounded-md border bg-popover text-popover-foreground shadow-lg"
+                    className={cn(
+                      popupStyles,
+                      'absolute bottom-full left-0 mb-2 w-auto overflow-hidden',
+                    )}
                   >
                     <div
                       className={cn(
@@ -1287,7 +1309,7 @@ export default function DebugDialog({
                 isUploading
               }
               className={cn(
-                'h-11 shrink-0 rounded-md px-4 text-sm font-medium transition-none shadow-none disabled:opacity-50',
+                'h-11 shrink-0 px-4 text-sm font-medium transition-none shadow-none disabled:opacity-50',
                 !compact && 'px-6 text-base',
               )}
             >
@@ -1327,7 +1349,7 @@ export default function DebugDialog({
   // Dialog wrapper mode
   return (
     <>
-      <DialogContent className="!max-w-[70vw] max-w-6xl h-[70vh] p-6 flex flex-col rounded-2xl shadow-2xl">
+      <DialogContent className="h-[85dvh] flex flex-col p-3 sm:h-[70vh] sm:max-w-[70vw] sm:p-6">
         {renderContent()}
       </DialogContent>
       <ImagePreviewDialog

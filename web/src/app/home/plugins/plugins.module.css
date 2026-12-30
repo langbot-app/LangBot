@@ -1,27 +1,3 @@
-.formatTab[data-slot='tabs-trigger'] {
-  position: relative;
-  flex: none;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted-foreground);
-  box-shadow: none;
-}
-
-.formatTab[data-slot='tabs-trigger']:is(:hover, [data-state='active']) {
-  color: var(--foreground);
-}
-
-.formatTab[data-state='active']::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: #2288ee;
-}
-
 .pluginListContainer {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));

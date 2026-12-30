@@ -141,8 +141,7 @@ test('platform menu shows constraints, rejection reasons and synchronization sta
       },
     }),
   );
-  await page.goto('/home/bots?id=menu-bot');
-  await page.getByRole('tab', { name: 'Plugins' }).click({ timeout: 30_000 });
+  await page.goto('/home/bots?id=menu-bot&section=plugins');
   const panel = page.getByRole('region', { name: 'Register on platform' });
   await expect(panel).toBeVisible({ timeout: 15_000 });
   await expect(panel).toContainText('manually configured');
@@ -165,7 +164,8 @@ test('unsupported adapters do not expose platform registration', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
-  await page.goto('/home/bots?id=unsupported');
+  await page.goto('/home/bots?id=unsupported&section=plugins');
+  await expect(page.getByTestId('bot-command-settings')).toBeVisible();
   await expect(
     page.getByRole('region', { name: 'Register on platform' }),
   ).toHaveCount(0);

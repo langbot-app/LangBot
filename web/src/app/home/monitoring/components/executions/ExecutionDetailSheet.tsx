@@ -1,4 +1,5 @@
 import LoadErrorState from '@/components/LoadErrorState';
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
@@ -61,6 +62,16 @@ export type ExecutionSelection = Pick<ExecutionRow, 'id'> & {
   /** The workflow of a workflow run, whose own page shows the run. */
   target_id?: string | null;
 };
+
+// Restrict the draft to resource identifiers, even with legacy trace data.
+function executionReference(row: ExecutionRow, call?: ExecutionDetailItem) {
+  const identifier = /^[\w.:-]{1,128}$/;
+  if (!identifier.test(row.source) || !identifier.test(row.id)) return;
+  const trace = `${row.source}:${row.id}`;
+  return call && identifier.test(String(call.id))
+    ? `${trace} / llm_call:${call.id}`
+    : trace;
+}
 
 // Keep transport metadata in the payload disclosure, not in the message body.
 function messageBody(value: unknown): unknown {
@@ -186,6 +197,10 @@ export default function ExecutionDetailSheet({
   }, [workflowRun, navigate, onClose]);
   const identity = `${workspace}:${row?.source}:${row?.id}`;
   const requestedIdentity = useRef('');
+  const resumeDiagnostic = useRef<{
+    identity: string;
+    section: ExecutionSection;
+  } | null>(null);
   const [loadedIdentity, setLoadedIdentity] = useState('');
   const visible = loadedIdentity === identity ? detail : null;
   const id = row?.id;
@@ -198,7 +213,13 @@ export default function ExecutionDetailSheet({
       setDetail(null);
       requestedIdentity.current = identity;
       expandedSections.current.clear();
-      setDiagnostic(null);
+      // Reopening this trace after a diagnosis restores the selected tab
+      // while fetching fresh data. Never reuse a trace across workspaces.
+      const resume = resumeDiagnostic.current;
+      const section = resume?.identity === identity ? resume.section : null;
+      setDiagnostic(section);
+      if (section) expandedSections.current.add(section);
+      if (id) resumeDiagnostic.current = null;
     }
     setError(false);
     setSectionError({});
@@ -406,6 +427,7 @@ export default function ExecutionDetailSheet({
               )}
             </div>
             <Value value={item.error_message} />
+            {item === failedCall && diagnose}
           </>
         )}
         <RawData value={section === 'events' ? item.data : item} />
@@ -639,6 +661,25 @@ export default function ExecutionDetailSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDiagnostic, diagnostic, visible]);
   const record = visible?.row;
+  const failedExecution =
+    record?.status_group === 'failed' || record?.has_error;
+  const failedCall =
+    !failedExecution && activeDiagnostic === 'llm_calls'
+      ? visible?.pages.llm_calls?.items.find(
+          (item) => item.status === 'error' || item.status === 'failed',
+        )
+      : undefined;
+  const diagnose = record && (failedExecution || failedCall) && (
+    <AssistantAction
+      task="diagnose"
+      reference={executionReference(record, failedCall)}
+      beforeOpen={() => {
+        if (activeDiagnostic)
+          resumeDiagnostic.current = { identity, section: activeDiagnostic };
+        onClose();
+      }}
+    />
+  );
   // Webhook deliveries and proactive sends have no model output, and a
   // command answers with its replies (deliveries), never a model.
   const showOutputs = Boolean(
@@ -814,6 +855,7 @@ export default function ExecutionDetailSheet({
                       {t('monitoring.execution.debug')}
                     </Badge>
                   )}
+                  {failedExecution && diagnose}
                   {href && (
                     <Button
                       asChild

@@ -12,20 +12,24 @@
     --lb-muted-foreground: #60636c;
     --lb-border: #e2e4e8;
     --lb-input: #e2e4e8;
-    --lb-ring: #196ed4;
+    --lb-ring: #0645E5;
     --lb-destructive: oklch(0.577 0.245 27.325);
     --lb-success: #047857;
     --lb-warning: #92400e;
     --lb-danger: #b91c1c;
-    --lb-action: #196ed4;
+    --lb-action: #0645E5;
+    --lb-action-hover: #043BC6;
+    --lb-link: var(--lb-action);
+    --lb-accent: #eceef1;
     --lb-radius: 0.625rem;
-    --lb-radius-md: 10px;
+    --lb-radius-md: 14px;
+    --lb-radius-card: 16px;
     --lb-space: 0.25rem;
     --lb-shadow-xs: none;
     --lb-font: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
     --lb-text-sm: 0.875rem;
     --lb-scheme: light;
-    --lb-control: transparent;
+    --lb-control: var(--lb-background);
   }
 
   :root[data-theme="dark"] {
@@ -36,13 +40,14 @@
     --lb-muted-foreground: #a6a6af;
     --lb-border: #323236;
     --lb-input: #323236;
-    --lb-ring: #62aafa;
+    --lb-ring: #578BFF;
     --lb-destructive: oklch(0.704 0.191 22.216);
     --lb-success: #6ee7b7;
     --lb-warning: #fcd34d;
     --lb-danger: #fca5a5;
+    --lb-link: #8DB4FF;
+    --lb-accent: #27272b;
     --lb-scheme: dark;
-    --lb-control: rgb(255 255 255 / 3%);
   }
 
   /* No document reset. Individual controls work without a page wrapper. */
@@ -79,7 +84,7 @@
   .lb-card, .lb-dialog {
     background: var(--lb-card);
     border: 1px solid var(--lb-border);
-    border-radius: 16px;
+    border-radius: var(--lb-radius-card);
     padding: clamp(1rem, 4vw, 1.5rem);
   }
 
@@ -100,7 +105,7 @@
   }
 
   .lb-input, .lb-select, .lb-button, .lb-tab {
-    min-block-size: 2.25rem;
+    min-block-size: 2.5rem;
     border-radius: var(--lb-radius-md);
     border: 1px solid var(--lb-input);
     background-color: var(--lb-control);
@@ -109,6 +114,7 @@
   }
 
   .lb-input, .lb-select {
+    background-color: var(--lb-muted);
     inline-size: 100%;
   }
 
@@ -143,7 +149,7 @@
   }
 
   .lb-button:enabled:hover {
-    background-color: var(--lb-muted);
+    background-color: var(--lb-accent);
   }
 
   .lb-button.lb-primary, .lb-button.lb-danger {
@@ -154,10 +160,11 @@
 
   .lb-button.lb-danger {
     --lb-action: #dc2626;
+    --lb-action-hover: #b91c1c;
   }
 
   .lb-button:is(.lb-primary, .lb-danger):enabled:hover {
-    background-color: color-mix(in srgb, var(--lb-action) 75%, black);
+    background-color: var(--lb-action-hover);
   }
 
   .lb-switch:not([hidden]) {
@@ -169,11 +176,11 @@
     align-items: center;
     flex: none;
     inline-size: 2rem;
-    block-size: 1.15rem;
-    padding: 1px;
+    block-size: 1.25rem;
+    padding: 2px;
     margin: 0;
     vertical-align: middle;
-    background: var(--lb-muted-foreground);
+    background: color-mix(in srgb, var(--lb-muted-foreground) 55%, transparent);
     border: 0;
     border-radius: 999px;
     box-shadow: var(--lb-shadow-xs);
@@ -202,12 +209,13 @@
     flex-wrap: wrap;
     padding: 3px;
     background: var(--lb-muted);
-    border-radius: var(--lb-radius);
+    border-radius: var(--lb-radius-md);
   }
 
   .lb-tab {
     flex: auto;
-    min-block-size: 1.875rem;
+    min-block-size: 2.125rem;
+    border-radius: calc(var(--lb-radius-md) - 3px);
     padding-inline: calc(3 * var(--lb-space));
     background: transparent;
     border-color: transparent;
@@ -215,19 +223,20 @@
     box-shadow: none;
   }
 
-  .lb-tab:enabled:hover, .lb-tab[aria-selected="true"] {
+  .lb-tab:enabled:hover {
     color: var(--lb-foreground);
   }
 
   .lb-tab[aria-selected="true"] {
     background: var(--lb-background);
+    border-color: var(--lb-border);
+    color: var(--lb-link);
     box-shadow: var(--lb-shadow-xs);
   }
 
   :is(.lb-button, .lb-input, .lb-select, .lb-switch, .lb-tab):focus-visible {
-    outline: 2px solid var(--lb-action);
-    outline-offset: 1px;
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--lb-ring) 50%, transparent);
+    outline: 2px solid var(--lb-ring);
+    outline-offset: 2px;
   }
 
   :is(.lb-button, .lb-input, .lb-select, .lb-switch, .lb-tab):disabled {
@@ -259,7 +268,7 @@
     inline-size: min(32rem, 100% - 2rem);
     max-block-size: calc(100% - 2rem);
     overflow: auto;
-    box-shadow: 0 10px 15px -3px rgb(0 0 0 / 10%), 0 4px 6px -4px rgb(0 0 0 / 10%);
+    box-shadow: 0 10px 26px -4px #101E3933, 0 2px 5px #101E3912;
   }
 
   /* Layout helpers on a dialog must not override the native closed state. */

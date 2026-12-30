@@ -14,6 +14,8 @@ export interface SidebarEntityItem {
   enabled?: boolean;
   platform?: string;
   chatId?: string;
+  // Include disabled and conditional routes when reporting shared edits.
+  replyIds?: string[];
   legacyAdapter?: boolean;
   // MCP-specific fields
   runtimeStatus?: 'connecting' | 'connected' | 'error';

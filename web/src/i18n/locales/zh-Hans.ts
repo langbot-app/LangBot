@@ -4780,7 +4780,7 @@ const zhHans = {
         sourcePipeline: '聊天',
         mode: '流量',
         modeAll: '真实 + 调试',
-        modeLive: '仅真实',
+        modeLive: '不含调试',
         modeDebug: '仅调试',
         status: '状态',
         statusAll: '全部状态',

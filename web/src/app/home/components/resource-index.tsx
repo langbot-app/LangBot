@@ -96,7 +96,16 @@ export function ResourceIndex({
   );
 
   function subtitle(item: SidebarEntityItem) {
-    if (resource === 'bots') return item.platform;
+    if (resource === 'bots') {
+      const reply =
+        item.chatId &&
+        data.pipelines.find(
+          (p) => p.kind === 'pipeline' && p.id === item.chatId,
+        );
+      return [item.platform, reply && reply.name !== item.name && reply.name]
+        .filter(Boolean)
+        .join(' · ');
+    }
     if (item.kind)
       return [t(kindLabels[item.kind]), item.description]
         .filter(Boolean)
@@ -118,6 +127,11 @@ export function ResourceIndex({
             {items.length > 0 && add}
           </div>
         )}
+        {resource === 'pipelines' && items.length > 0 && (
+          <p className="-mt-4 mb-5 text-sm leading-6 text-muted-foreground">
+            {t('botWorkspace.roleHint')}
+          </p>
+        )}
         {children}
         {items.length === 0 ? (
           (empty ?? (
@@ -127,9 +141,11 @@ export function ResourceIndex({
                 {t(`workspaceUx.${resource}`)}
               </h2>
               <p className="mb-2 text-sm leading-relaxed text-muted-foreground">
-                {t(
-                  `sidebarGuide.steps.${resource === 'knowledgeBases' ? 'knowledge' : resource}.description`,
-                )}
+                {resource === 'pipelines'
+                  ? t('botWorkspace.roleHint')
+                  : t(
+                      `sidebarGuide.steps.${resource === 'knowledgeBases' ? 'knowledge' : resource}.description`,
+                    )}
               </p>
               {add}
             </div>

@@ -368,15 +368,36 @@ test.describe('processor detail workbench', () => {
     const groupChatButton = sessionToolbar.getByRole('button', {
       name: 'Group Chat',
     });
+    const selected = await sessionToolbar.evaluate((toolbar) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--lb-link)';
+      probe.style.backgroundColor = 'var(--lb-selection)';
+      toolbar.append(probe);
+      const { color, backgroundColor } = getComputedStyle(probe);
+      probe.remove();
+      return { color, backgroundColor };
+    });
     await expect(privateChatButton).toHaveAttribute('aria-pressed', 'true');
-    await expect(privateChatButton).toHaveClass(/bg-primary\/15/);
-    await expect(privateChatButton).toHaveClass(/text-primary/);
-    await expect(groupChatButton).not.toHaveClass(/bg-primary\/15/);
+    await expect(privateChatButton).toHaveCSS(
+      'background-color',
+      selected.backgroundColor,
+    );
+    await expect(privateChatButton).toHaveCSS('color', selected.color);
+    await expect(groupChatButton).not.toHaveCSS(
+      'background-color',
+      selected.backgroundColor,
+    );
     await groupChatButton.click();
     await expect(groupChatButton).toHaveAttribute('aria-pressed', 'true');
-    await expect(groupChatButton).toHaveClass(/bg-primary\/15/);
-    await expect(groupChatButton).toHaveClass(/text-primary/);
-    await expect(privateChatButton).not.toHaveClass(/bg-primary\/15/);
+    await expect(groupChatButton).toHaveCSS(
+      'background-color',
+      selected.backgroundColor,
+    );
+    await expect(groupChatButton).toHaveCSS('color', selected.color);
+    await expect(privateChatButton).not.toHaveCSS(
+      'background-color',
+      selected.backgroundColor,
+    );
     await privateChatButton.click();
 
     const composer = debugPanel.locator('[data-debug-composer="true"]');

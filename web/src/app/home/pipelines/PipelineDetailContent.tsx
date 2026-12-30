@@ -1,3 +1,4 @@
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import EntityLoadState from '@/components/EntityLoadState';
 import { isCurrentPipelineConfig } from './pipeline-config-safety';
 import { useEffect, useRef, useState } from 'react';
@@ -227,6 +228,11 @@ export default function PipelineDetailContent({
         isDirty={formDirty}
         isSaving={formSaving}
         configTitle={t('pipelines.configuration')}
+        configActions={
+          canManage &&
+          !formDirty &&
+          !formSaving && <AssistantAction task="configure" />
+        }
         configContent={
           <fieldset className="contents" disabled={!canManage}>
             <PipelineFormComponent

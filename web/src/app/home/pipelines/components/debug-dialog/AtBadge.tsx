@@ -15,13 +15,13 @@ export default function AtBadge({
   return (
     <Badge
       variant="secondary"
-      className="flex items-center gap-1 px-2 py-1 text-sm bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-900/60"
+      className="flex items-center gap-1 px-2 py-1 text-sm bg-(--lb-selection) text-(--lb-link)"
     >
       @{targetName}
       {!readonly && onRemove && (
         <button
           onClick={onRemove}
-          className="ml-1 hover:text-blue-800 dark:hover:text-blue-200 focus:outline-none"
+          className="ml-1 rounded-sm hover:text-foreground focus-visible:outline-ring"
         >
           <X className="h-3 w-3" />
         </button>

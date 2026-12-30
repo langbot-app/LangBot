@@ -1,3 +1,4 @@
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { spaceLink } from '@/lib/space-link';
 import {
   ChevronRight,
@@ -1243,6 +1244,12 @@ function CreateKnowledge({
         }
         onCancel={saving ? undefined : () => navigate('/home/knowledge')}
         onBack={step && !saving ? () => setStep(step - 1) : undefined}
+        aside={
+          step === 0 &&
+          !disabled && (
+            <AssistantAction task="plan" className="-ml-2 min-h-10" />
+          )
+        }
         actions={
           canManage && (
             <WorkspaceQuotaTooltip

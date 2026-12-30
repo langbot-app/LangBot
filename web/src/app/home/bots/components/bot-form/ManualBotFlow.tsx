@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFormContext } from 'react-hook-form';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { CreateFlow } from '@/app/home/components/create-flow';
 import { WorkspaceQuotaTooltip } from '@/app/home/components/workspace-quota/WorkspaceQuotaTooltip';
@@ -10,8 +10,16 @@ import {
   groupByCategory,
   getCategoryLabel,
 } from '@/app/infra/entities/adapter-categories';
-import { canStartWizard } from '@/app/wizard/access';
-import { systemInfo, useCurrentWorkspace } from '@/app/infra/http';
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
+
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '@/components/ui/select';
+import type { useDraftReplies } from './use-draft-replies';
 import {
   FormControl,
   FormField,
@@ -35,6 +43,7 @@ export default function ManualBotFlow({
   review,
   docs,
   quota,
+  replies,
 }: {
   adapters: IChooseAdapterEntity[];
   adapterDescriptionList: Record<string, string>;
@@ -42,12 +51,13 @@ export default function ManualBotFlow({
   review: boolean;
   docs?: string | null;
   quota: WorkspaceQuotaItem;
+  replies: ReturnType<typeof useDraftReplies>;
 }) {
   const { t } = useTranslation();
   const form = useFormContext<BotFormValues>();
   const navigate = useNavigate();
   const location = useLocation();
-  const workspace = useCurrentWorkspace();
+
   const currentAdapter = form.watch('adapter');
   const adapterLabel =
     adapters.find(({ value }) => value === currentAdapter)?.label ?? '';
@@ -66,9 +76,12 @@ export default function ManualBotFlow({
   );
 
   const expanded = showLegacyAdapters ?? !!adapterQuery;
-  const canUseWizard =
-    canStartWizard(workspace) &&
-    (!quota.disabled || !!systemInfo.wizard_progress?.created_bot_uuid);
+  const replyLimit =
+    !quota.disabled && !replies.selected && replies.quota.reached;
+  const limitHint = t('limitation.createDisabledTooltip', {
+    resource: t('agents.title'),
+    max: replies.quota.max,
+  });
   function choosePlatform(name: string) {
     onSelect(name);
     // Keep the current choice and edited fields in the form. Only the step
@@ -81,7 +94,7 @@ export default function ManualBotFlow({
       steps={[t('wizard.step.platform'), t('botUx.identity')]}
       step={review ? 1 : 0}
       title={t(review ? 'botUx.review' : 'botUx.platform')}
-      description={review ? t('botUx.draft') : undefined}
+      description={review ? t('botWorkspace.setupLater') : undefined}
       className={review ? 'max-w-2xl' : 'max-w-5xl'}
       onBack={review ? () => navigate(-1) : undefined}
       onCancel={() => navigate('/home/bots')}
@@ -90,10 +103,13 @@ export default function ManualBotFlow({
       }
       actions={
         review ? (
-          <WorkspaceQuotaTooltip quota={quota} resource={t('bots.title')}>
+          <WorkspaceQuotaTooltip
+            quota={replyLimit ? replies.quota : quota}
+            resource={t(replyLimit ? 'agents.title' : 'bots.title')}
+          >
             <Button
               type="submit"
-              disabled={quota.disabled}
+              disabled={quota.disabled || replies.blocked}
               data-guide="bot-submit"
             >
               {t('botUx.createDraft')} <ArrowRight aria-hidden />
@@ -147,6 +163,84 @@ export default function ManualBotFlow({
               </FormItem>
             )}
           />
+          <div
+            className="space-y-2 rounded-2xl bg-muted p-4"
+            data-testid="draft-replies"
+          >
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              <img className="size-5" alt="" src="/brand/chat.svg" />
+              {t('botWorkspace.replies')}
+            </h3>
+            {replies.failed ? (
+              <div className="flex items-center gap-2 text-sm" role="alert">
+                {t('pipelines.getPipelineListError').replace(/[:：]\s*$/, '')}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={replies.reload}
+                >
+                  {t('common.retry')}
+                </Button>
+              </div>
+            ) : !replies.choices ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t('common.loading')}
+              </p>
+            ) : (
+              <>
+                {replies.choices.length > 0 && (
+                  <Select
+                    // Rebuild Radix's hidden native select when the newly
+                    // retained Chat is added during a failed submission.
+                    key={replies.choices.length}
+                    value={
+                      replies.selected || (replies.quota.reached ? '' : 'new')
+                    }
+                    onValueChange={(id) => {
+                      if (id) replies.select(id === 'new' ? '' : id);
+                    }}
+                  >
+                    <SelectTrigger
+                      className="w-full bg-card"
+                      aria-label={t('botWorkspace.replies')}
+                    >
+                      <SelectValue placeholder={t('botWorkspace.reuse')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="new" disabled={replies.quota.disabled}>
+                        {t('botWorkspace.newReply')}
+                      </SelectItem>
+                      {replies.choices.map((chat) => (
+                        <SelectItem key={chat.id} value={chat.id}>
+                          {t('botWorkspace.reuse')} · {chat.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {replies.retained && (
+                  <p role="status" className="text-sm text-(--lb-link)">
+                    {t('botWorkspace.savedReply', { name: replies.retained })}
+                  </p>
+                )}
+                {replyLimit ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {limitHint}
+                  </p>
+                ) : (
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {t(
+                      replies.selected
+                        ? 'botWorkspace.reuseHint'
+                        : 'botWorkspace.newHint',
+                    )}{' '}
+                    {t('botWorkspace.rules')}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </div>
       ) : (
         <section
@@ -175,15 +269,7 @@ export default function ManualBotFlow({
                 className="pl-9"
               />
             </div>
-            {canUseWizard && (
-              <Link
-                to="/home/bots?id=new"
-                className="inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-(--lb-link) hover:underline"
-              >
-                {t('botUx.scenario')}{' '}
-                <ArrowRight className="size-4" aria-hidden />
-              </Link>
-            )}
+            {!quota.disabled && <AssistantAction task="build" />}
           </div>
           <div className="space-y-6">
             {galleryGroups.length === 0 &&

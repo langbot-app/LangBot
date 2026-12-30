@@ -100,17 +100,11 @@
 .kb-document
   .markdown-body
   :is(a, button:not(.kb-details button, .kb-image button)) {
-  color: #2167b8;
+  color: var(--lb-link);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
   text-underline-offset: 0.18em;
   cursor: pointer;
-}
-.dark
-  .kb-document
-  .markdown-body
-  :is(a, button:not(.kb-details button, .kb-image button)) {
-  color: #8bbfff;
 }
 .kb-document .markdown-body blockquote {
   padding-inline: 1rem;

@@ -40,7 +40,7 @@ export default function AssistantPlan({
     setSelected((current) => ({ ...current, [key]: value }));
 
   return (
-    <Card className="gap-4 rounded-xl py-4 shadow-none">
+    <Card className="gap-4 py-4">
       <CardHeader className="gap-1 px-4">
         <CardTitle className="text-sm">{t('assistant.planTitle')}</CardTitle>
         <CardDescription className="break-words">
@@ -96,7 +96,7 @@ export default function AssistantPlan({
                   {field.options.map((option) => (
                     <Label
                       key={option.id}
-                      className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors hover:bg-accent/50 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5 dark:has-[[data-state=checked]]:bg-primary/10 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
+                      className="flex cursor-pointer items-start gap-3 rounded-(--lb-radius-card) border p-3 transition-colors hover:bg-accent/50 has-[[data-state=checked]]:border-ring has-[[data-state=checked]]:bg-(--lb-selection) has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
                     >
                       <RadioGroupItem
                         value={option.id}

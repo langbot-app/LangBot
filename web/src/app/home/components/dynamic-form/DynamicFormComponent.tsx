@@ -439,6 +439,7 @@ function normalizeItemType(type: string): DynamicFormItemType {
 export default function DynamicFormComponent({
   itemConfigList,
   onSubmit,
+  emitInitialValues = true,
   initialValues,
   onFileUploaded,
   isEditing,
@@ -451,6 +452,8 @@ export default function DynamicFormComponent({
 }: {
   itemConfigList: IDynamicFormItemSchema[];
   onSubmit?: (val: object) => unknown;
+  /** Editors with a saved baseline can opt out of receiving defaults on mount. */
+  emitInitialValues?: boolean;
   initialValues?: Record<string, any>;
   onFileUploaded?: (fileKey: string) => void;
   isEditing?: boolean;
@@ -607,16 +610,17 @@ export default function DynamicFormComponent({
       editableValueSpecs,
       formValues as Record<string, unknown>,
     );
-    onSubmitRef.current?.(initialFinalValues);
+    if (emitInitialValues) onSubmitRef.current?.(initialFinalValues);
 
     // Update previousInitialValues to the emitted snapshot so that if the
     // parent writes these values back as new initialValues, the deep
     // comparison in the initialValues-sync useEffect won't detect a change
     // and won't trigger an infinite update loop.
-    previousInitialValues.current = initialFinalValues as Record<
-      string,
-      object
-    >;
+    if (emitInitialValues)
+      previousInitialValues.current = initialFinalValues as Record<
+        string,
+        object
+      >;
 
     const subscription = form.watch(() => {
       const formValues = form.getValues();
@@ -628,7 +632,7 @@ export default function DynamicFormComponent({
       onSubmitRef.current?.(finalValues);
     });
     return () => subscription.unsubscribe();
-  }, [form, editableValueSpecs]);
+  }, [form, editableValueSpecs, emitInitialValues]);
 
   return (
     <DynamicFormFields
@@ -649,7 +653,7 @@ type DynamicFormProps = Parameters<typeof DynamicFormComponent>[0];
 
 type DynamicFormFieldsProps = Omit<
   DynamicFormProps,
-  'initialValues' | 'onSubmit' | 'onValidate'
+  'initialValues' | 'onSubmit' | 'onValidate' | 'emitInitialValues'
 > & {
   form: UseFormReturn<Record<string, any>>;
 };

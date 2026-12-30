@@ -4779,7 +4779,7 @@ const zhHant = {
         sourcePipeline: '聊天',
         mode: '流量',
         modeAll: '真實 + 偵錯',
-        modeLive: '僅真實',
+        modeLive: '不含除錯',
         modeDebug: '僅偵錯',
         status: '狀態',
         statusAll: '全部狀態',

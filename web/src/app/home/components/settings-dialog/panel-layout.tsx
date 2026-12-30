@@ -144,7 +144,9 @@ export function SettingsGroup({
           )}
         </div>
       )}
-      <div className="divide-y rounded-lg border bg-card">{children}</div>
+      <div className="divide-y rounded-(--lb-radius-card) border bg-card">
+        {children}
+      </div>
     </section>
   );
 }

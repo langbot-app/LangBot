@@ -406,9 +406,9 @@ export default function ExecutionTable({
     // The page hands this table a fixed-height region: the table's own scroll
     // container takes that height so the header stays sticky while rows scroll
     // under it.
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl">
       <Table containerClassName="min-h-0 flex-1 overflow-y-auto">
-        <TableHeader className="bg-card sticky top-0 z-10">
+        <TableHeader className="bg-muted sticky top-0 z-10">
           <TableRow>
             <TableHead>{t('monitoring.execution.columns.time')}</TableHead>
             <TableHead>{t('monitoring.execution.columns.target')}</TableHead>
@@ -432,7 +432,7 @@ export default function ExecutionTable({
                 tabIndex={0}
                 aria-pressed={selected}
                 data-state={selected ? 'selected' : undefined}
-                className="cursor-pointer data-[state=selected]:bg-muted"
+                className="cursor-pointer data-[state=selected]:bg-(--lb-selection)"
                 onClick={() => onSelect(row)}
                 onKeyDown={(
                   event: React.KeyboardEvent<HTMLTableRowElement>,

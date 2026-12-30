@@ -81,7 +81,7 @@ function StatusDisplay({
 }) {
   if (testing) {
     return (
-      <div className="flex items-center gap-2 text-blue-600">
+      <div className="flex items-center gap-2 text-(--lb-link)">
         <Loader2 className="size-5 animate-spin" />
         <span className="font-medium">{t('mcp.testing')}</span>
       </div>
@@ -96,7 +96,7 @@ function StatusDisplay({
       runtimeInfo.error_phase !== 'box_unavailable')
   ) {
     return (
-      <div className="flex items-center gap-2 text-blue-600">
+      <div className="flex items-center gap-2 text-(--lb-link)">
         <Loader2 className="size-5 animate-spin" />
         <span className="font-medium">{t('mcp.connecting')}</span>
       </div>
@@ -111,11 +111,11 @@ function StatusDisplay({
       runtimeInfo.error_message === 'box_disabled_in_config';
     return (
       <div className="space-y-1">
-        <div className="flex items-center gap-2 text-red-600">
+        <div className="flex items-center gap-2 text-destructive">
           <XCircle className="size-5" />
           <span className="font-medium">{t('mcp.connectionFailedStatus')}</span>
         </div>
-        <div className="pl-7 text-sm text-red-500 space-y-0.5">
+        <div className="pl-7 text-sm text-destructive space-y-0.5">
           <div>
             {isDisabledByConfig
               ? t('mcp.boxDisabledStdioRefused')
@@ -163,7 +163,7 @@ function StatusDisplay({
 
   return (
     <div className="space-y-1">
-      <div className="flex items-center gap-2 text-red-600">
+      <div className="flex items-center gap-2 text-destructive">
         <XCircle className="size-5" />
         <span className="font-medium">{t('mcp.connectionFailedStatus')}</span>
       </div>
@@ -219,10 +219,10 @@ function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
         return (
           <div
             key={`${tool.name}-${index}`}
-            className="rounded-lg border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-muted/20"
+            className="rounded-(--lb-radius-card) border bg-card p-4"
           >
             <div className="flex items-start gap-3">
-              <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--lb-selection) text-(--lb-link)">
                 <Wrench className="size-4" />
               </div>
               <div className="min-w-0 flex-1 space-y-3">
@@ -1234,7 +1234,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="shrink-0 text-red-500 hover:text-red-600"
+                    className="shrink-0 text-destructive hover:text-destructive"
                     onClick={() => removeStdioArg(index)}
                   >
                     <Trash2 className="size-5" />
@@ -1272,7 +1272,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
               type="button"
               variant="ghost"
               size="icon"
-              className="shrink-0 text-red-500 hover:text-red-600"
+              className="shrink-0 text-destructive hover:text-destructive"
               onClick={() => removeExtraArg(index)}
             >
               <Trash2 className="size-5" />
@@ -1488,7 +1488,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
                   <details
                     open={advanced}
                     onToggle={(e) => setAdvanced(e.currentTarget.open)}
-                    className="space-y-4 rounded-xl bg-muted/50 p-4"
+                    className="space-y-4 rounded-(--lb-radius-card) bg-muted p-4"
                   >
                     <summary className="cursor-pointer text-sm font-medium">
                       {t('common.advancedSettings')} ·{' '}

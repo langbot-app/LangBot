@@ -191,6 +191,7 @@ function ToolsBlock({
 const REPLY_RUNNER_FIELDS: ReadonlySet<string> = new Set(['remove-think']);
 
 export default function ChatConfigEditor({
+  replyOnly = false,
   control,
   getValues,
   aiTab,
@@ -207,6 +208,7 @@ export default function ChatConfigEditor({
   onDelete,
   isDefaultPipeline,
 }: {
+  replyOnly?: boolean;
   control: Control<any>;
   getValues: (path: string) => unknown;
   aiTab: PipelineConfigTab;
@@ -250,10 +252,17 @@ export default function ChatConfigEditor({
         .map((item) => ({ ...item, show_if: undefined })),
     [runnerConfigStage],
   );
-  const runnerIdItems = useMemo(
-    () => (runnerStage?.config ?? []).filter((item) => item.name === 'id'),
-    [runnerStage],
-  );
+  const runnerIdItems = useMemo(() => {
+    const items = (runnerStage?.config ?? []).filter(
+      (item) => item.name === 'id',
+    );
+    if (!replyOnly) return items;
+    const engine = t('processorUx.engine');
+    return items.map((item) => ({
+      ...item,
+      label: { en_US: engine, zh_Hans: engine },
+    }));
+  }, [replyOnly, runnerStage, t]);
   const runnerContextItems = useMemo(
     () => (runnerStage?.config ?? []).filter((item) => item.name !== 'id'),
     [runnerStage],
@@ -340,17 +349,43 @@ export default function ChatConfigEditor({
     );
   }
 
+  const runnerPicker = (
+    <SubsetForm
+      items={runnerIdItems}
+      read={readRunner}
+      write={writeRunner}
+      systemContext={systemContext}
+      renderItem={renderRunnerSelect}
+    />
+  );
+
+  // Keep the same controls and value preservation as the full editor. Only
+  // show fields needed to configure the reply here. Plugin runners can also
+  // require their own credentials or an endpoint in the basic group.
+  if (replyOnly) {
+    return (
+      <div className="min-w-0 space-y-6 pb-5" data-testid="chat-config">
+        <div className="space-y-2">
+          {runnerPicker}
+          {!runnerId && !runnerIdItems[0]?.options?.length && (
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {t('processorUx.noEngine')}
+            </p>
+          )}
+        </div>
+        {groups.basic.length > 0 && runnerForm(groups.basic)}
+        {groups.model.length > 0 && runnerForm(groups.model)}
+        {groups.prompt.length > 0 && runnerForm(groups.prompt)}
+        {groups.knowledge.length > 0 && runnerForm(groups.knowledge)}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6" data-testid="chat-config">
       {/* Who answers */}
       <PrimaryBlock icon={Bot} guide="pipeline-section-ai">
-        <SubsetForm
-          items={runnerIdItems}
-          read={readRunner}
-          write={writeRunner}
-          systemContext={systemContext}
-          renderItem={renderRunnerSelect}
-        />
+        {runnerPicker}
         <p className="text-xs text-muted-foreground">
           {t('pipelines.extensions.runnerScopeHint')}
         </p>

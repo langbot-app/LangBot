@@ -37,32 +37,6 @@ export const sidebarConfigList = [
     section: 'home',
   }),
   new SidebarChildVO({
-    id: 'pipelines',
-    name: t('agents.title'),
-    icon: <NavIcon name="chat" />,
-    route: '/home/agents',
-    description: t('agents.description'),
-    helpLink: {
-      en_US: 'https://langbot.app/docs/en/usage/pipelines/readme',
-      zh_Hans: 'https://langbot.app/docs/zh/usage/pipelines/readme',
-      ja_JP: 'https://langbot.app/docs/ja/usage/pipelines/readme',
-    },
-    section: 'home',
-  }),
-  new SidebarChildVO({
-    id: 'knowledge',
-    name: t('knowledge.title'),
-    icon: <NavIcon name="knowledge" />,
-    route: '/home/knowledge',
-    description: t('knowledge.description'),
-    helpLink: {
-      en_US: 'https://langbot.app/docs/en/usage/knowledge/readme',
-      zh_Hans: 'https://langbot.app/docs/zh/usage/knowledge/readme',
-      ja_JP: 'https://langbot.app/docs/ja/usage/knowledge/readme',
-    },
-    section: 'home',
-  }),
-  new SidebarChildVO({
     id: 'monitoring',
     name: t('monitoring.title'),
     icon: <LayoutDashboard />,
@@ -85,6 +59,32 @@ export const sidebarConfigList = [
       zh_Hans: '',
     },
     section: 'home',
+  }),
+  new SidebarChildVO({
+    id: 'knowledge',
+    name: t('knowledge.title'),
+    icon: <NavIcon name="knowledge" />,
+    route: '/home/knowledge',
+    description: t('knowledge.description'),
+    helpLink: {
+      en_US: 'https://langbot.app/docs/en/usage/knowledge/readme',
+      zh_Hans: 'https://langbot.app/docs/zh/usage/knowledge/readme',
+      ja_JP: 'https://langbot.app/docs/ja/usage/knowledge/readme',
+    },
+    section: 'resources',
+  }),
+  new SidebarChildVO({
+    id: 'pipelines',
+    name: t('agents.title'),
+    icon: <NavIcon name="chat" />,
+    route: '/home/agents',
+    description: t('agents.description'),
+    helpLink: {
+      en_US: 'https://langbot.app/docs/en/usage/pipelines/readme',
+      zh_Hans: 'https://langbot.app/docs/zh/usage/pipelines/readme',
+      ja_JP: 'https://langbot.app/docs/ja/usage/pipelines/readme',
+    },
+    section: 'resources',
   }),
   // ── Extensions section ──
   new SidebarChildVO({

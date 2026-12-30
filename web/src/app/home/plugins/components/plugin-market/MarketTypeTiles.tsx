@@ -9,12 +9,6 @@ export interface TypeTileOption {
   label: string;
   description: string;
   icon: LucideIcon;
-  /** Icon tile colours when idle. */
-  tone: string;
-  /** Tile background + inset ring when selected. */
-  activeTone: string;
-  /** Icon tile colours when selected. */
-  activeIcon: string;
 }
 
 export interface ChipOption {
@@ -40,7 +34,7 @@ export function MarketTypeTiles({
   // switch on click so Enter/Space work and touch scrolling is not hijacked.
   const pressedByMouse = useRef(false);
   return (
-    <div className="grid w-full grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3">
+    <div className="grid w-full grid-cols-2 gap-2 @xl/market:grid-cols-4 @3xl/market:gap-3">
       {options.map((o) => {
         const Icon = o.icon;
         const active = value === o.value;
@@ -60,25 +54,20 @@ export function MarketTypeTiles({
               if (e.detail === 0 || !pressedByMouse.current) onChange(o.value);
             }}
             className={cn(
-              'h-auto min-w-0 select-none justify-start gap-3 whitespace-normal rounded-xl p-3 text-left font-normal transition-colors duration-100 active:translate-y-0 active:scale-100',
+              'h-auto min-w-0 select-none justify-start gap-2 whitespace-normal rounded-(--lb-radius-card) border p-2 text-left font-normal @4xl/market:gap-3 @4xl/market:p-3',
               active
-                ? cn('ring-1 ring-inset', o.activeTone)
-                : 'bg-muted/40 hover:bg-muted/80',
+                ? 'border-ring bg-(--lb-selection) text-(--lb-link) hover:bg-(--lb-selection) hover:text-(--lb-link)'
+                : 'border-transparent bg-muted hover:bg-accent',
             )}
           >
-            <span
-              className={cn(
-                'flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors',
-                active ? o.activeIcon : o.tone,
-              )}
-            >
+            <span className="flex size-7 shrink-0 items-center justify-center @4xl/market:size-9">
               <Icon className="size-5" strokeWidth={1.75} />
             </span>
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-1.5">
                 <span className="truncate text-sm font-medium">{o.label}</span>
               </span>
-              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+              <span className="mt-0.5 hidden text-xs text-muted-foreground @4xl/market:line-clamp-2">
                 {o.description}
               </span>
             </span>
@@ -119,7 +108,7 @@ export function MarketChipRow({
             value={o.value}
             aria-label={o.label}
             className={cn(
-              'shrink-0 cursor-pointer rounded-full px-3 data-[state=on]:border-foreground data-[state=on]:bg-foreground data-[state=on]:text-background',
+              'shrink-0 px-3 data-[state=on]:border-ring',
               size === 'sm' ? 'h-6 text-[11px]' : 'h-7 text-xs',
             )}
           >

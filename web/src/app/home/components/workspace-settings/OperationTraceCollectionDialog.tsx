@@ -112,9 +112,9 @@ export default function OperationTraceCollectionDialog({
                     type="button"
                     disabled={!canConfigure || saving}
                     onClick={() => setLevel(option.level)}
-                    className={`rounded-lg border p-3 text-left transition-colors disabled:opacity-60 ${
+                    className={`cursor-pointer rounded-(--lb-radius-card) border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 ${
                       selected
-                        ? 'border-primary bg-primary/5'
+                        ? 'border-ring bg-(--lb-selection)'
                         : 'border-border hover:bg-muted/50'
                     }`}
                   >

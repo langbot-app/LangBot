@@ -27,6 +27,7 @@ import { UUID } from 'uuidjs';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { systemInfo } from '@/app/infra/http';
+import { useDraftReplies } from './use-draft-replies';
 import ManualBotFlow from './ManualBotFlow';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
@@ -53,7 +54,7 @@ import { MENU_CONFIG_KEY } from '@/app/home/bots/components/bot-menu/wxoa-menu-m
 import EventBindingsEditor, { type RouteDraft } from './EventBindingsEditor';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { singleChatId } from '../../chat-readiness';
-import { BotSetupHelp, ChatRunnerNotice } from './BotSetupHelp';
+import { BotSetupHelp } from './BotSetupHelp';
 import EventRoutingHelp from './EventRoutingHelp';
 import CommunityMaintainedBadge from './CommunityMaintainedBadge';
 import PluginProcessorBindings from './PluginProcessorBindings';
@@ -281,9 +282,13 @@ interface BotFormProps {
   enabled?: boolean;
   onFormSubmit: (value: BotFormValues) => void;
   onNewBotCreated: (botId: string) => void;
-  onDirtyChange?: (dirty: boolean) => void;
+  onDirtyChange?: (dirty: { platform: boolean; advanced: boolean }) => void;
   onAdapterLabelChange?: (label: string) => void;
   guideEnabled?: boolean;
+  active?: boolean;
+  onRouteChange?: (changed: boolean) => void;
+  advanced?: boolean;
+  replyDirty?: boolean;
 }
 
 const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
@@ -295,11 +300,16 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     onDirtyChange,
     onAdapterLabelChange,
     guideEnabled = true,
+    active = true,
+    onRouteChange,
+    advanced = false,
+    replyDirty,
   },
   ref,
 ) {
   const { t } = useTranslation();
   const { refreshPipelines } = useSidebarData();
+  const replies = useDraftReplies(!initBotId);
   const { bots: botQuota } = useWorkspaceQuotaStatus();
   const formSchema = getFormSchema(t);
 
@@ -380,6 +390,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
           const next = new URLSearchParams(previous);
           next.delete('routeChat');
           next.delete('routeTarget');
+          next.set('section', 'routes');
           return next;
         },
         { replace: true },
@@ -466,10 +477,17 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   }, [currentAdapter, legacyAdapters]);
 
   // Notify parent when dirty state changes
-  const { isDirty } = form.formState;
+  const { dirtyFields } = form.formState;
+  const platformDirty = !!(dirtyFields.adapter || dirtyFields.adapter_config);
+  const routingDirty = !!(
+    dirtyFields.event_bindings ||
+    dirtyFields.command_settings ||
+    dirtyFields.plugin_processors ||
+    dirtyFields.message_policy
+  );
   useEffect(() => {
-    onDirtyChange?.(isDirty);
-  }, [isDirty, onDirtyChange]);
+    onDirtyChange?.({ platform: platformDirty, advanced: routingDirty });
+  }, [platformDirty, routingDirty, onDirtyChange]);
 
   useImperativeHandle(ref, () => ({
     advanceRevision(previous, next) {
@@ -767,12 +785,6 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     }
 
     steps.push({
-      id: 'routing',
-      target: '[data-guide="bot-routing"]',
-      title: t('guidedTour.bot.routing.title'),
-      description: t('guidedTour.bot.routing.description'),
-    });
-    steps.push({
       id: 'save',
       target: '[data-guide="bot-config-save"]',
       title: t('guidedTour.bot.save.title'),
@@ -788,7 +800,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   ]);
 
   async function createDraft() {
-    if (!manualReview || !guideEnabled || botQuota.disabled) return;
+    if (!manualReview || !guideEnabled || botQuota.disabled || replies.blocked)
+      return;
     setIsLoading(true);
     const newBot: Bot = {
       name: form.getValues('name'),
@@ -803,30 +816,10 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     };
 
     try {
-      // A failed metadata refresh must not prevent creating the bot.
-      const before = await httpClient.getPipelines().catch(() => null);
+      newBot.event_bindings = await replies.bindingsForDraft(newBot.name);
       const res = await httpClient.createBot(newBot);
-      const [created] = await Promise.all([
-        httpClient.getBot(res.uuid).catch(() => null),
-        refreshPipelines(),
-      ]);
-      const automaticallyCreatedPipeline =
-        before !== null &&
-        created?.bot.event_bindings?.some(
-          (binding) =>
-            binding.event_pattern === 'message.received' &&
-            binding.target_type === 'pipeline' &&
-            !before.pipelines.some(
-              (pipeline) => pipeline.uuid === binding.target_uuid,
-            ),
-        );
-      toast.success(
-        t(
-          automaticallyCreatedPipeline
-            ? 'bots.autoCreatedPipeline'
-            : 'bots.createSuccess',
-        ),
-      );
+      void refreshPipelines();
+      toast.success(t('bots.createSuccess'));
       onNewBotCreated(res.uuid);
     } catch (error) {
       const err = error as CustomApiError & {
@@ -844,36 +837,55 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   }
 
   function onDynamicFormSubmit() {
-    if (isLoading) return;
+    if (isLoading || !active || (advanced && routeChanged && replyDirty))
+      return;
     if (!initBotId) {
       void createDraft();
       return;
     }
+    if (advanced ? !routingDirty : !platformDirty) return;
     setIsLoading(true);
-    const updateBot: Bot = {
-      uuid: initBotId,
-      name: form.getValues().name,
-      description: form.getValues().description ?? '',
-      adapter: form.getValues().adapter,
-      adapter_config: form.getValues().adapter_config,
-      enable: true,
-      event_bindings: (form.getValues().event_bindings ?? []).map((binding) =>
-        binding.target_type === 'discard'
-          ? binding
-          : { ...binding, policy: normalizeRouteOverride(binding.policy) },
-      ),
-      plugin_processors: form.getValues().plugin_processors ?? [],
-      command_settings: form.getValues().command_settings,
-      ...(form.getValues().message_policy
-        ? { message_policy: form.getValues().message_policy }
-        : {}),
-    };
+    // Save only the visible editor. A routing change must not publish a
+    // connection draft, and connecting must not commit unfinished routing.
+    const values = form.getValues();
+    const updateBot: Partial<Bot> = advanced
+      ? {
+          enable: !!enabled,
+          event_bindings: (values.event_bindings ?? []).map((binding) =>
+            binding.target_type === 'discard'
+              ? binding
+              : { ...binding, policy: normalizeRouteOverride(binding.policy) },
+          ),
+          plugin_processors: values.plugin_processors ?? [],
+          command_settings: values.command_settings,
+          ...(values.message_policy
+            ? { message_policy: values.message_policy }
+            : {}),
+        }
+      : {
+          adapter: values.adapter,
+          adapter_config: values.adapter_config,
+          enable: true,
+        };
     httpClient
       .updateBot(initBotId, updateBot, revision.current)
       .then((result) => {
         revision.current = result?.revision ?? revision.current;
-        // Reset dirty baseline to current values so isDirty becomes false
-        form.reset({ ...form.getValues(), enable: true });
+        // Rebase the saved section and keep unsaved sibling values dirty.
+        const previous = form.formState.defaultValues as BotFormValues;
+        form.reset({ ...previous, ...updateBot } as BotFormValues);
+        function retain<K extends keyof BotFormValues>(key: K) {
+          form.setValue(key, values[key], { shouldDirty: true });
+        }
+        if (advanced && platformDirty) {
+          retain('adapter');
+          retain('adapter_config');
+        } else if (!advanced && routingDirty) {
+          retain('event_bindings');
+          retain('message_policy');
+          retain('plugin_processors');
+          retain('command_settings');
+        }
         onFormSubmit(form.getValues());
         toast.success(t('bots.saveSuccess'));
       })
@@ -903,6 +915,14 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   const watchedBindings = (form.watch('event_bindings') ??
     []) as EventBinding[];
   const chatId = singleChatId(watchedBindings);
+  const savedChatId = singleChatId(
+    form.formState.defaultValues?.event_bindings as EventBinding[] | undefined,
+  );
+  const routeChanged =
+    !!initBotId && initialDataLoaded && chatId !== savedChatId;
+  useEffect(() => {
+    onRouteChange?.(routeChanged);
+  }, [onRouteChange, routeChanged]);
   const docs = getAdapterDocUrl(
     adapterHelpLinks[currentAdapter],
     i18n.language,
@@ -938,10 +958,10 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         <fieldset
           className={cn(
             'w-full min-w-0 max-w-full',
-            initBotId &&
-              'grid gap-4 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)]',
+            initBotId && 'mx-auto lg:h-full lg:min-h-0',
+            initBotId && (advanced ? 'max-w-5xl' : 'max-w-3xl'),
           )}
-          disabled={isLoading}
+          disabled={isLoading || !active}
         >
           {!initBotId ? (
             <ManualBotFlow
@@ -951,295 +971,303 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
               review={manualReview}
               docs={docs}
               quota={botQuota}
+              replies={replies}
             />
           ) : (
-            <Card
-              className={cn(
-                'min-w-0',
-                initBotId && 'lg:min-h-0 lg:overflow-hidden',
-              )}
-            >
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Cable
-                    className="size-5 shrink-0 text-[var(--lb-link)]"
-                    aria-hidden
-                  />
-                  {t('bots.adapterConfig')}
-                </CardTitle>
-                {guideEnabled && (
-                  <CardDescription className="mt-1 leading-6">
-                    {enabled
-                      ? t('botUx.test', {
-                          sessions: t('bots.sessionMonitor.title'),
-                          platform:
-                            adapterLabel ||
-                            t('bots.adapterEventCurrentPlatform'),
-                        })
-                      : t('botUx.connect')}
-                  </CardDescription>
-                )}
-              </CardHeader>
-              <CardContent
-                className={cn(
-                  'min-w-0 space-y-4',
-                  initBotId && 'lg:min-h-0 lg:flex-1 lg:overflow-y-auto',
-                )}
+            !advanced && (
+              <Card
+                className="min-w-0 lg:max-h-full lg:overflow-hidden"
+                data-testid="bot-platform"
               >
-                <div data-guide="bot-adapter">
-                  <FormField
-                    control={form.control}
-                    name="adapter"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="sr-only">
-                          {t('bots.platformAdapter')}
-                          <span className="text-destructive">*</span>
-                        </FormLabel>
-                        <FormControl>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Select
-                              onValueChange={(value) => {
-                                selectAdapter(value);
-                              }}
-                              value={field.value}
-                            >
-                              <SelectTrigger
-                                aria-label={t('bots.platformAdapter')}
-                                className="w-full min-w-0 overflow-hidden"
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Cable
+                      className="size-5 shrink-0 text-[var(--lb-link)]"
+                      aria-hidden
+                    />
+                    {t('bots.adapterConfig')}
+                  </CardTitle>
+                  {guideEnabled && (
+                    <CardDescription className="mt-1 leading-6">
+                      {enabled
+                        ? t('botUx.test', {
+                            sessions: t('bots.sessionMonitor.title'),
+                            platform:
+                              adapterLabel ||
+                              t('bots.adapterEventCurrentPlatform'),
+                          })
+                        : t('botUx.connect')}
+                    </CardDescription>
+                  )}
+                </CardHeader>
+                <CardContent
+                  className={cn(
+                    'min-w-0 space-y-4',
+                    initBotId && 'lg:min-h-0 lg:flex-1 lg:overflow-y-auto',
+                  )}
+                >
+                  <div data-guide="bot-adapter">
+                    <FormField
+                      control={form.control}
+                      name="adapter"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="sr-only">
+                            {t('bots.platformAdapter')}
+                            <span className="text-destructive">*</span>
+                          </FormLabel>
+                          <FormControl>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Select
+                                onValueChange={(value) => {
+                                  selectAdapter(value);
+                                }}
+                                value={field.value}
                               >
-                                {field.value ? (
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <AdapterIcon
-                                      name={field.value}
-                                      className="h-5 w-5 shrink-0 rounded"
-                                    />
-                                    {(() => {
-                                      const selectedAdapter =
-                                        adapterNameList.find(
-                                          (a) => a.value === field.value,
-                                        );
+                                <SelectTrigger
+                                  aria-label={t('bots.platformAdapter')}
+                                  className="w-full min-w-0 overflow-hidden"
+                                >
+                                  {field.value ? (
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <AdapterIcon
+                                        name={field.value}
+                                        className="h-5 w-5 shrink-0 rounded"
+                                      />
+                                      {(() => {
+                                        const selectedAdapter =
+                                          adapterNameList.find(
+                                            (a) => a.value === field.value,
+                                          );
 
-                                      return (
-                                        <>
-                                          <span className="min-w-0 truncate">
-                                            {selectedAdapter?.label ??
-                                              field.value}
-                                          </span>
-                                          {selectedAdapter?.legacy && (
-                                            <span className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
-                                              {t('bots.legacyAdapterBadge')}
+                                        return (
+                                          <>
+                                            <span className="min-w-0 truncate">
+                                              {selectedAdapter?.label ??
+                                                field.value}
                                             </span>
-                                          )}
-                                          {selectedAdapter?.communityMaintained && (
-                                            <CommunityMaintainedBadge />
-                                          )}
-                                        </>
-                                      );
-                                    })()}
-                                  </div>
-                                ) : (
-                                  <SelectValue
-                                    placeholder={t('bots.selectAdapter')}
-                                  />
-                                )}
-                              </SelectTrigger>
-                              <SelectContent className="z-[70]">
-                                {groupedAdapters.map((group) => (
-                                  <SelectGroup
-                                    key={group.categoryId ?? 'uncategorized'}
-                                  >
-                                    {group.categoryId && (
-                                      <SelectLabel>
-                                        {getCategoryLabel(t, group.categoryId)}
-                                      </SelectLabel>
-                                    )}
-                                    {group.items.map((item) => (
-                                      <SelectItem
-                                        key={`${group.categoryId ?? 'uncategorized'}:${item.value}`}
-                                        value={item.value}
-                                      >
-                                        <div className="flex min-w-0 w-full items-center gap-2">
-                                          <AdapterIcon
-                                            name={item.value}
-                                            className="h-5 w-5 shrink-0 rounded"
-                                          />
-                                          <span className="min-w-0 truncate">
-                                            {item.label}
-                                          </span>
-                                          {item.communityMaintained && (
-                                            <CommunityMaintainedBadge className="ml-auto" />
-                                          )}
-                                        </div>
-                                      </SelectItem>
-                                    ))}
-                                  </SelectGroup>
-                                ))}
-                                {legacyAdapters.length > 0 && (
-                                  <>
-                                    <div
-                                      role="button"
-                                      tabIndex={0}
-                                      onClick={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        setShowLegacyAdapters((v) => !v);
-                                      }}
-                                      onKeyDown={(e) => {
-                                        if (
-                                          e.key === 'Enter' ||
-                                          e.key === ' '
-                                        ) {
-                                          e.preventDefault();
-                                          setShowLegacyAdapters((v) => !v);
-                                        }
-                                      }}
-                                      className="flex cursor-pointer items-center gap-1 px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground border-t mt-1 pt-2"
-                                    >
-                                      {showLegacyAdapters ? (
-                                        <ChevronDown className="h-3.5 w-3.5" />
-                                      ) : (
-                                        <ChevronRight className="h-3.5 w-3.5" />
-                                      )}
-                                      {t('bots.legacyAdapters')}
-                                      <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px]">
-                                        {legacyAdapters.length}
-                                      </span>
+                                            {selectedAdapter?.legacy && (
+                                              <span className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+                                                {t('bots.legacyAdapterBadge')}
+                                              </span>
+                                            )}
+                                            {selectedAdapter?.communityMaintained && (
+                                              <CommunityMaintainedBadge />
+                                            )}
+                                          </>
+                                        );
+                                      })()}
                                     </div>
-                                    {showLegacyAdapters && (
-                                      <>
-                                        <p className="whitespace-pre-line px-2 pb-1 text-[11px] leading-snug text-muted-foreground">
-                                          {t('bots.legacyAdaptersHint')}
-                                        </p>
-                                        <SelectGroup>
-                                          {legacyAdapters.map((item) => (
-                                            <SelectItem
-                                              key={`legacy:${item.value}`}
-                                              value={item.value}
-                                            >
-                                              <div className="flex min-w-0 w-full items-center gap-2 opacity-70">
-                                                <AdapterIcon
-                                                  name={item.value}
-                                                  className="h-5 w-5 shrink-0 rounded grayscale"
-                                                />
-                                                <span className="min-w-0 truncate">
-                                                  {item.label}
-                                                </span>
-                                                <span className="ml-auto shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
-                                                  {t('bots.legacyAdapterBadge')}
-                                                </span>
-                                                {item.communityMaintained && (
-                                                  <CommunityMaintainedBadge />
-                                                )}
-                                              </div>
-                                            </SelectItem>
-                                          ))}
-                                        </SelectGroup>
-                                      </>
-                                    )}
-                                  </>
-                                )}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </FormControl>
-                        <BotSetupHelp
-                          platform={adapterLabel}
-                          enabled={enabled}
-                          docs={docs}
-                        />
-                        <ProactiveNotice adapter={currentAdapter} />
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-
-                {currentAdapter && supportedConnectionModes.length > 1 && (
-                  <div data-guide="bot-connection-mode" className="space-y-3">
-                    <h3 className="text-sm font-medium">
-                      {t('bots.connectionMode')}
-                    </h3>
-                    <ToggleGroup
-                      type="single"
-                      value={connectionMode ?? ''}
-                      onValueChange={(value) => {
-                        if (value) {
-                          handleConnectionModeChange(value as ConnectionMode);
-                        }
-                      }}
-                      variant="outline"
-                      className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2"
-                      spacing={3}
-                    >
-                      <ToggleGroupItem
-                        value="webhook"
-                        disabled={!supportedConnectionModes.includes('webhook')}
-                        className="h-auto min-h-16 justify-start gap-2 whitespace-normal px-3 py-2 text-left data-[state=on]:border-[var(--lb-active-border)] data-[state=on]:bg-[var(--lb-selection)]"
-                      >
-                        <Webhook className="size-5 shrink-0 text-primary" />
-                        <span>
-                          <span className="block font-medium">
-                            {t('bots.connectionWebhook')}
-                          </span>
-                          <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                            {t('bots.connectionWebhookDescription')}
-                          </span>
-                        </span>
-                      </ToggleGroupItem>
-                      <ToggleGroupItem
-                        value="persistent"
-                        disabled={
-                          !supportedConnectionModes.includes('persistent')
-                        }
-                        className="h-auto min-h-16 justify-start gap-2 whitespace-normal px-3 py-2 text-left data-[state=on]:border-[var(--lb-active-border)] data-[state=on]:bg-[var(--lb-selection)]"
-                      >
-                        <Cable className="size-5 shrink-0 text-primary" />
-                        <span>
-                          <span className="block font-medium">
-                            {t('bots.connectionPersistent')}
-                          </span>
-                          <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                            {t('bots.connectionPersistentDescription')}
-                          </span>
-                        </span>
-                      </ToggleGroupItem>
-                    </ToggleGroup>
-                  </div>
-                )}
-
-                {showDynamicForm && dynamicFormConfigList.length > 0 && (
-                  <div data-guide="bot-adapter-parameters">
-                    <DynamicFormComponent
-                      itemConfigList={dynamicFormConfigList}
-                      hiddenItemNames={connectionModeControllerNames}
-                      initialValues={currentAdapterConfig}
-                      onSubmit={(values) => {
-                        form.setValue(
-                          'adapter_config',
-                          preserveEditorManagedConfig(
-                            form.getValues('adapter_config'),
-                            values as Record<string, unknown>,
-                          ),
-                          { shouldDirty: !isInitializing.current },
-                        );
-                      }}
-                      systemContext={dynamicFormSystemContext}
+                                  ) : (
+                                    <SelectValue
+                                      placeholder={t('bots.selectAdapter')}
+                                    />
+                                  )}
+                                </SelectTrigger>
+                                <SelectContent className="z-[70]">
+                                  {groupedAdapters.map((group) => (
+                                    <SelectGroup
+                                      key={group.categoryId ?? 'uncategorized'}
+                                    >
+                                      {group.categoryId && (
+                                        <SelectLabel>
+                                          {getCategoryLabel(
+                                            t,
+                                            group.categoryId,
+                                          )}
+                                        </SelectLabel>
+                                      )}
+                                      {group.items.map((item) => (
+                                        <SelectItem
+                                          key={`${group.categoryId ?? 'uncategorized'}:${item.value}`}
+                                          value={item.value}
+                                        >
+                                          <div className="flex min-w-0 w-full items-center gap-2">
+                                            <AdapterIcon
+                                              name={item.value}
+                                              className="h-5 w-5 shrink-0 rounded"
+                                            />
+                                            <span className="min-w-0 truncate">
+                                              {item.label}
+                                            </span>
+                                            {item.communityMaintained && (
+                                              <CommunityMaintainedBadge className="ml-auto" />
+                                            )}
+                                          </div>
+                                        </SelectItem>
+                                      ))}
+                                    </SelectGroup>
+                                  ))}
+                                  {legacyAdapters.length > 0 && (
+                                    <>
+                                      <div
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={(e) => {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          setShowLegacyAdapters((v) => !v);
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (
+                                            e.key === 'Enter' ||
+                                            e.key === ' '
+                                          ) {
+                                            e.preventDefault();
+                                            setShowLegacyAdapters((v) => !v);
+                                          }
+                                        }}
+                                        className="flex cursor-pointer items-center gap-1 px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground border-t mt-1 pt-2"
+                                      >
+                                        {showLegacyAdapters ? (
+                                          <ChevronDown className="h-3.5 w-3.5" />
+                                        ) : (
+                                          <ChevronRight className="h-3.5 w-3.5" />
+                                        )}
+                                        {t('bots.legacyAdapters')}
+                                        <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                                          {legacyAdapters.length}
+                                        </span>
+                                      </div>
+                                      {showLegacyAdapters && (
+                                        <>
+                                          <p className="whitespace-pre-line px-2 pb-1 text-[11px] leading-snug text-muted-foreground">
+                                            {t('bots.legacyAdaptersHint')}
+                                          </p>
+                                          <SelectGroup>
+                                            {legacyAdapters.map((item) => (
+                                              <SelectItem
+                                                key={`legacy:${item.value}`}
+                                                value={item.value}
+                                              >
+                                                <div className="flex min-w-0 w-full items-center gap-2 opacity-70">
+                                                  <AdapterIcon
+                                                    name={item.value}
+                                                    className="h-5 w-5 shrink-0 rounded grayscale"
+                                                  />
+                                                  <span className="min-w-0 truncate">
+                                                    {item.label}
+                                                  </span>
+                                                  <span className="ml-auto shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+                                                    {t(
+                                                      'bots.legacyAdapterBadge',
+                                                    )}
+                                                  </span>
+                                                  {item.communityMaintained && (
+                                                    <CommunityMaintainedBadge />
+                                                  )}
+                                                </div>
+                                              </SelectItem>
+                                            ))}
+                                          </SelectGroup>
+                                        </>
+                                      )}
+                                    </>
+                                  )}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </FormControl>
+                          <BotSetupHelp
+                            platform={adapterLabel}
+                            enabled={enabled}
+                            docs={docs}
+                          />
+                          <ProactiveNotice adapter={currentAdapter} />
+                          <FormMessage />
+                        </FormItem>
+                      )}
                     />
                   </div>
-                )}
-              </CardContent>
-            </Card>
+
+                  {currentAdapter && supportedConnectionModes.length > 1 && (
+                    <div data-guide="bot-connection-mode" className="space-y-3">
+                      <h3 className="text-sm font-medium">
+                        {t('bots.connectionMode')}
+                      </h3>
+                      <ToggleGroup
+                        type="single"
+                        value={connectionMode ?? ''}
+                        onValueChange={(value) => {
+                          if (value) {
+                            handleConnectionModeChange(value as ConnectionMode);
+                          }
+                        }}
+                        variant="outline"
+                        className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2"
+                        spacing={3}
+                      >
+                        <ToggleGroupItem
+                          value="webhook"
+                          disabled={
+                            !supportedConnectionModes.includes('webhook')
+                          }
+                          className="h-auto min-h-16 justify-start gap-2 whitespace-normal px-3 py-2 text-left data-[state=on]:border-[var(--lb-active-border)] data-[state=on]:bg-[var(--lb-selection)]"
+                        >
+                          <Webhook className="size-5 shrink-0 text-primary" />
+                          <span>
+                            <span className="block font-medium">
+                              {t('bots.connectionWebhook')}
+                            </span>
+                            <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                              {t('bots.connectionWebhookDescription')}
+                            </span>
+                          </span>
+                        </ToggleGroupItem>
+                        <ToggleGroupItem
+                          value="persistent"
+                          disabled={
+                            !supportedConnectionModes.includes('persistent')
+                          }
+                          className="h-auto min-h-16 justify-start gap-2 whitespace-normal px-3 py-2 text-left data-[state=on]:border-[var(--lb-active-border)] data-[state=on]:bg-[var(--lb-selection)]"
+                        >
+                          <Cable className="size-5 shrink-0 text-primary" />
+                          <span>
+                            <span className="block font-medium">
+                              {t('bots.connectionPersistent')}
+                            </span>
+                            <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                              {t('bots.connectionPersistentDescription')}
+                            </span>
+                          </span>
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                    </div>
+                  )}
+
+                  {showDynamicForm && dynamicFormConfigList.length > 0 && (
+                    <div data-guide="bot-adapter-parameters">
+                      <DynamicFormComponent
+                        itemConfigList={dynamicFormConfigList}
+                        hiddenItemNames={connectionModeControllerNames}
+                        emitInitialValues={false}
+                        initialValues={currentAdapterConfig}
+                        onSubmit={(values) => {
+                          form.setValue(
+                            'adapter_config',
+                            preserveEditorManagedConfig(
+                              form.getValues('adapter_config'),
+                              values as Record<string, unknown>,
+                            ),
+                            { shouldDirty: !isInitializing.current },
+                          );
+                        }}
+                        systemContext={dynamicFormSystemContext}
+                      />
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )
           )}
 
-          {/* Card 2: Event Routing */}
-          {initBotId && currentAdapter && (
+          {initBotId && advanced && currentAdapter && (
             <Card
               data-guide="bot-routing"
               className={cn(
                 'min-w-0',
                 !hasProcessing && 'pt-0',
-                initBotId && 'lg:min-h-0 lg:overflow-hidden',
+                'lg:max-h-full lg:overflow-hidden',
               )}
             >
               {!hasProcessing && (
@@ -1263,15 +1291,6 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                   {t('bots.eventRouting')}
                   <EventRoutingHelp />
                 </CardTitle>
-                {chatId && guideEnabled && !isDirty && (
-                  <ChatRunnerNotice
-                    chatId={chatId}
-                    platform={
-                      adapterLabel || t('bots.adapterEventCurrentPlatform')
-                    }
-                    enabled={enabled}
-                  />
-                )}
               </CardHeader>
               <CardContent
                 className={cn(
@@ -1449,7 +1468,13 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         </fieldset>
       </form>
       <GuidedTour
-        enabled={Boolean(initBotId) && guideEnabled && !assistantHandoff}
+        enabled={
+          Boolean(initBotId) &&
+          active &&
+          guideEnabled &&
+          !advanced &&
+          !assistantHandoff
+        }
         storageKey="langbot_bot_detail_guide_v1"
         steps={botGuideSteps}
         testId="bot-detail-guide"

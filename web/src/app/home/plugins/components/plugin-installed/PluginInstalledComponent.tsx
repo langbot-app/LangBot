@@ -420,28 +420,28 @@ const PluginInstalledComponent = forwardRef<
 
   return (
     <>
-      <div className="mx-3 mb-4 flex shrink-0 items-center justify-between gap-2 border-b">
+      <div className="mx-3 mb-4 flex shrink-0 items-center justify-between gap-2">
         <Tabs
           value={filterType}
           onValueChange={(value) => setFilterType(value as FilterType)}
           className="min-w-0"
         >
           <TabsList
-            className="h-10 gap-3 rounded-none bg-transparent p-0 @[30rem]:gap-6"
+            className="max-w-full justify-start overflow-x-auto"
             aria-label={t('market.filters.technicalType')}
           >
             {FilterOptions.map(({ value, labelKey, icon: Icon }) => (
               <TabsTrigger
                 key={value}
                 value={value}
-                className={styles.formatTab}
+                className="flex-none gap-1 px-1.5 text-xs @[22rem]:gap-1.5 @[22rem]:px-2 @[22rem]:text-sm @[36rem]:px-3"
               >
                 {Icon && <Icon className="hidden size-4 @[34rem]:block" />}
                 {t(labelKey)}
                 {!loading && (
                   <span
                     aria-hidden
-                    className="hidden rounded-md bg-muted px-1.5 text-xs font-normal tabular-nums text-muted-foreground @[26rem]:inline"
+                    className="hidden text-xs font-normal tabular-nums text-muted-foreground @[26rem]:inline"
                   >
                     {byType[value].length}
                   </span>
@@ -467,7 +467,7 @@ const PluginInstalledComponent = forwardRef<
         <Button
           variant={showGrouped ? 'secondary' : 'ghost'}
           size="icon"
-          className="size-8 @[46rem]:hidden"
+          className="size-8 aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link) @[46rem]:hidden"
           aria-label={t('plugins.groupByType')}
           title={t('plugins.groupByType')}
           aria-pressed={showGrouped}
@@ -485,7 +485,7 @@ const PluginInstalledComponent = forwardRef<
         {pendingPermissionExtensions.length > 0 && (
           <section
             aria-label={t('pluginPermissions.pending')}
-            className="mb-4 rounded-lg border border-amber-500/50 bg-amber-500/5"
+            className="mb-4 rounded-(--lb-radius-card) border border-amber-500/50 bg-amber-500/5"
           >
             <div className="flex items-center gap-2 px-4 pt-3 pb-2">
               <ShieldAlert className="size-4 text-amber-600" />
@@ -522,7 +522,7 @@ const PluginInstalledComponent = forwardRef<
                   </div>
                   <Button
                     size="sm"
-                    className="group shrink-0 bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-amber-950 dark:hover:bg-amber-400"
+                    className="group shrink-0"
                     onClick={() => handleExtensionClick(extension)}
                     aria-label={t('pluginPermissions.reviewLabel')}
                   >

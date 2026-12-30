@@ -87,28 +87,42 @@ export function ModelOption({
   icon?: boolean;
 }) {
   const { t } = useTranslation();
+  const vision = model.abilities?.includes('vision');
+  const tools = model.abilities?.includes('func_call');
+  const reasoning = hasModelReasoningAbility(model);
   return (
-    <span className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
-      <span className="inline-flex min-w-0 items-center gap-1">
-        {icon && (
-          <span className="mr-1">
-            <ModelProviderIcon requester={model.provider?.requester} />
-          </span>
-        )}
-        <span className="truncate">{model.name}</span>
-        {model.abilities?.includes('vision') && (
-          <Eye className="h-3 w-3 text-muted-foreground" />
-        )}
-        {model.abilities?.includes('func_call') && (
-          <Wrench className="h-3 w-3 text-muted-foreground" />
-        )}
-        {hasModelReasoningAbility(model) && (
-          <BrainCircuit
-            className="h-3 w-3 shrink-0 text-muted-foreground"
-            aria-label={t('models.reasoningAbility')}
-          />
-        )}
+    <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-left leading-5">
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+        {icon && <ModelProviderIcon requester={model.provider?.requester} />}
+        <span
+          data-model-name=""
+          className="min-w-0 whitespace-normal wrap-anywhere"
+        >
+          {model.name}
+        </span>
       </span>
+      {(vision || tools || reasoning) && (
+        <span
+          data-model-abilities=""
+          className="inline-flex shrink-0 items-center gap-1 text-muted-foreground @max-xs/model:hidden"
+        >
+          {vision && (
+            <Eye className="size-3.5" aria-label={t('models.visionAbility')} />
+          )}
+          {tools && (
+            <Wrench
+              className="size-3.5"
+              aria-label={t('models.functionCallAbility')}
+            />
+          )}
+          {reasoning && (
+            <BrainCircuit
+              className="size-3.5"
+              aria-label={t('models.reasoningAbility')}
+            />
+          )}
+        </span>
+      )}
       {model.provider?.requester === LANGBOT_MODELS_PROVIDER_REQUESTER && (
         <LangBotModelMetadata
           metadata={metadata[model.uuid] ?? metadata[model.name]}

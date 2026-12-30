@@ -20,7 +20,7 @@ export interface RecommendationList {
   plugins: PluginV4[];
 }
 
-// Match the main plugin grid: auto-fill columns with a 24rem minimum width
+// Match the main plugin grid: auto-fill columns with a 20rem minimum width
 
 function pluginToVO(
   plugin: PluginV4,
@@ -277,7 +277,7 @@ function RecommendationListRow({
       </div>
       <div
         ref={gridRef}
-        className="grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(min(100%,24rem),1fr))]"
+        className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr))]"
       >
         {visiblePlugins.map((plugin) => (
           <PluginMarketCardComponent

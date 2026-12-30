@@ -247,8 +247,9 @@ export default function OwnModelSetup({
                         <button
                           key={model.id}
                           type="button"
+                          aria-pressed={selected}
                           className={cn(
-                            'flex min-h-20 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:border-primary/60 hover:bg-accent/40',
+                            'flex min-h-20 min-w-0 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:border-primary/60 hover:bg-accent/40',
                             selected &&
                               'border-primary bg-accent ring-1 ring-primary',
                           )}
@@ -264,12 +265,15 @@ export default function OwnModelSetup({
                             {selected && <Check className="size-3" />}
                           </span>
                           <span className="min-w-0">
-                            <span className="block truncate text-sm font-medium">
+                            <span className="block wrap-anywhere text-sm font-medium">
                               {model.display_name || model.name}
                             </span>
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {model.name}
-                            </span>
+                            {model.display_name &&
+                              model.display_name !== model.name && (
+                                <span className="block wrap-anywhere text-xs text-muted-foreground">
+                                  {model.name}
+                                </span>
+                              )}
                           </span>
                         </button>
                       );

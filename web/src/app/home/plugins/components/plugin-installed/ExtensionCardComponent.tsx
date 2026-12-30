@@ -119,7 +119,7 @@ export default function ExtensionCardComponent({
   return (
     <Card
       className={cn(
-        'relative min-w-0 gap-3 p-4 shadow-none transition-colors hover:border-foreground/25',
+        'relative min-w-0 gap-3 p-4 transition-colors hover:border-ring',
         cardVO.debug && 'border-amber-500/50',
         tombstoned && 'border-dashed bg-muted/40',
       )}
@@ -129,12 +129,7 @@ export default function ExtensionCardComponent({
           <div
             className={cn(
               'flex size-10 shrink-0 items-center justify-center rounded-lg',
-              cardVO.type === 'plugin' &&
-                'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-              cardVO.type === 'mcp' &&
-                'bg-teal-500/10 text-teal-600 dark:text-teal-400',
-              cardVO.type === 'skill' &&
-                'bg-violet-500/10 text-violet-600 dark:text-violet-400',
+              'bg-(--lb-selection) text-(--lb-link)',
               tombstoned && 'bg-muted text-muted-foreground',
             )}
           >
@@ -154,7 +149,7 @@ export default function ExtensionCardComponent({
         <div className="min-w-0 flex-1">
           <button
             type="button"
-            className="block w-full cursor-pointer truncate text-left text-sm font-semibold outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+            className="block w-full cursor-pointer truncate text-left text-sm font-semibold outline-none after:absolute after:inset-0 after:rounded-(--lb-radius-card) focus-visible:after:ring-2 focus-visible:after:ring-ring"
             title={cardVO.label}
             onClick={onCardClick}
           >

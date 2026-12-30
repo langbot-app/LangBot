@@ -340,7 +340,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   const sourceBadge = plugin?.debug ? (
     <Badge
       variant="outline"
-      className="shrink-0 border-orange-400 text-[0.7rem] text-orange-400"
+      className="shrink-0 border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-300"
     >
       <Bug className="size-3.5" />
       {t('plugins.debugging')}
@@ -348,14 +348,14 @@ export default function PluginDetailContent({ id }: { id: string }) {
   ) : plugin?.installSource === 'github' ? (
     <Badge
       variant="outline"
-      className="shrink-0 border-blue-400 text-[0.7rem] text-blue-400"
+      className="shrink-0 border-transparent bg-(--lb-selection) text-xs text-(--lb-link)"
     >
       {t('plugins.fromGithub')}
     </Badge>
   ) : plugin?.installSource === 'local' ? (
     <Badge
       variant="outline"
-      className="shrink-0 border-green-400 text-[0.7rem] text-green-400"
+      className="shrink-0 border-emerald-500/25 bg-emerald-500/10 text-xs text-emerald-700 dark:text-emerald-300"
     >
       {t('plugins.fromLocal')}
     </Badge>

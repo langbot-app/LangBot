@@ -490,11 +490,15 @@ async function actualAgentRoute(page: Page) {
 
 async function clickSidebarPipeline(page: Page) {
   const sidebar = page.locator('[data-slot="sidebar"]');
-  const entry = sidebar.getByText('Legacy one', { exact: true });
-  if (!(await entry.isVisible())) {
-    await sidebar.getByText('Processors', { exact: true }).click();
+  const toggle = sidebar.getByRole('button', {
+    name: 'Toggle Processors list',
+    exact: true,
+  });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') {
+    await toggle.click();
   }
-  await entry.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await sidebar.getByText('Legacy one', { exact: true }).click();
   await expect(page).toHaveURL(/\/home\/agents\?id=one$/);
 }
 

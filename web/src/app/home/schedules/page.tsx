@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  AlertTriangle,
-  CalendarClock,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Search,
-} from 'lucide-react';
+import { AlertTriangle, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   AlertDialog,
@@ -291,7 +284,10 @@ export default function SchedulesPage() {
   if (canManage && editorOpen && !editing) return editor;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col gap-4 px-1 pt-3 sm:px-3 sm:pt-6">
+      <h1 className="text-[26px] font-semibold tracking-tight sm:text-[30px]">
+        {t('schedules.title')}
+      </h1>
       <div className="flex flex-wrap items-center gap-2">
         <Tabs
           value={view}
@@ -347,14 +343,14 @@ export default function SchedulesPage() {
           <Button
             variant="outline"
             size="icon"
-            className="shrink-0"
+            className="size-10"
             onClick={() => void load()}
             aria-label={t('common.refresh')}
             title={t('common.refresh')}
           >
             <RefreshCw className="size-4" />
           </Button>
-          {canManage && (
+          {canManage && (tasks.length > 0 || loading || error) && (
             <Button
               className="shrink-0"
               aria-label={t('schedules.create')}
@@ -382,12 +378,10 @@ export default function SchedulesPage() {
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>
       ) : tasks.length === 0 && !error ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed p-10 text-center">
-          <span className="flex size-12 items-center justify-center rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400">
-            <CalendarClock className="size-6" />
-          </span>
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-y-auto px-4 text-center">
+          <img src="/brand/schedule.svg" alt="" width="48" height="48" />
           <div>
-            <p className="font-medium">{t('schedules.emptyTitle')}</p>
+            <p className="text-xl font-semibold">{t('schedules.emptyTitle')}</p>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
               {t('schedules.emptyHint')}
             </p>
@@ -405,16 +399,16 @@ export default function SchedulesPage() {
           )}
         </div>
       ) : visible.length === 0 ? (
-        <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
+        <div className="py-10 text-center text-sm text-muted-foreground">
           {t('schedules.empty')}
         </div>
       ) : (
-        <ul className="min-h-0 flex-1 divide-y overflow-y-auto rounded-xl border bg-card">
+        <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
           {visible.map((task) => (
             <li
               key={task.uuid}
               data-testid="schedule-row"
-              className="group flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-muted/40"
+              className="group flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-2 rounded-(--lb-radius-card) px-3 py-3 transition-colors hover:bg-muted focus-within:bg-muted"
               onClick={() => {
                 setSheetTab('overview');
                 setOpenId(task.uuid);

@@ -5,7 +5,7 @@ import {
 } from './fixtures/langbot-api';
 
 for (const width of [1440, 390]) {
-  test(`bot setup shows one step at a time and keeps detail columns separate at ${width}px`, async ({
+  test(`bot setup shows one step at a time and opens only the selected setting at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -28,14 +28,21 @@ for (const width of [1440, 390]) {
     await page.locator('input[name="name"]').fill('Layout bot');
     await page.getByRole('button', { name: /^Create draft$/ }).click();
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+    const overview = page.getByTestId('bot-overview');
+    await expect(overview).toBeVisible();
+    await expect(layout).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
+    await page.getByTestId('open-platform').click();
+    const platform = page.getByTestId('bot-platform');
     const routing = page.locator('[data-guide="bot-routing"]');
+    await expect(platform).toBeVisible();
+    await expect(routing).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Advanced settings' }).click();
     await expect(routing).toBeVisible();
-    const cards = await layout.locator(':scope > [data-slot="card"]').all();
-    expect(cards).toHaveLength(2);
-    const left = (await cards[0].boundingBox())!;
-    const right = (await cards[1].boundingBox())!;
-    if (width >= 1024) expect(right.x).toBeGreaterThan(left.x + left.width);
-    else expect(right.y).toBeGreaterThan(left.y + left.height);
+    await expect(platform).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back to overview' }).click();
+    await expect(overview).toBeVisible();
+    await expect(routing).toBeHidden();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -135,18 +142,53 @@ test('the dedicated connection selector hides its manifest controller and persis
     .click();
   await page.getByRole('button', { name: /^Create draft$/ }).click();
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+  await page.getByTestId('open-platform').click();
+  await expect(page.getByTestId('bot-platform')).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeDisabled();
   await page.getByRole('radio', { name: /^Webhook/ }).click();
   await expect(page.getByText(/^Raw transport controller/)).toHaveCount(0);
   await expect(
     page.getByText('Webhook address', { exact: true }),
   ).toBeVisible();
   await page.locator('input[name="credential"]').fill('persist-me');
+  await page.getByRole('button', { name: 'Back to overview' }).click();
+  await expect(page.getByTestId('bot-overview')).toBeVisible();
+  await page.getByTestId('open-platform').click();
+  await expect(page.locator('input[name="credential"]')).toHaveValue(
+    'persist-me',
+  );
+  await page.getByRole('tab', { name: 'Advanced settings' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeDisabled();
+  await page
+    .locator('[data-guide="bot-routing"]')
+    .getByRole('button', { name: /Reply to messages/ })
+    .click();
+  const saveRoutes = page.waitForRequest(
+    (r) => r.method() === 'PUT' && r.url().endsWith('/platform/bots/bot-1'),
+  );
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const savedRouting = (await saveRoutes).postDataJSON();
+  expect(savedRouting.enable).toBe(false);
+  expect(savedRouting.event_bindings).toHaveLength(2);
+  expect(savedRouting).not.toHaveProperty('adapter_config');
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeDisabled();
+  await page.getByRole('tab', { name: /Platform connection/ }).click();
+  await expect(page.locator('input[name="credential"]')).toHaveValue(
+    'persist-me',
+  );
   const save = page.waitForRequest(
     (request) =>
       request.method() === 'PUT' &&
       request.url().endsWith('/api/v1/platform/bots/bot-1'),
   );
   await page.getByRole('button', { name: /^Save and enable$/ }).click();
+  expect((await save).postDataJSON()).not.toHaveProperty('event_bindings');
   expect((await save).postDataJSON().adapter_config).toEqual({
     transport: 'webhook',
     credential: 'persist-me',
@@ -166,12 +208,11 @@ test('manual creation reveals the next step and drafts setup and diagnostic requ
     if (request.url().includes('/turn/stream')) sent.push(request.url());
   });
   await page.goto('/home/bots?id=new');
-  await page.getByRole('link', { name: 'Choose a platform manually' }).click();
-  await expect(page).toHaveURL('/home/bots?id=new&manual=1');
+  await expect(page.getByTestId('adapter-gallery')).toBeVisible();
   const form = page.locator('#bot-form');
   await expect(
     form.getByRole('link', { name: 'Start with a scenario' }),
-  ).toHaveAttribute('href', '/home/bots?id=new');
+  ).toHaveCount(0);
   const name = form.locator('input[name="name"]');
   await expect(name).toHaveCount(0);
   await form.getByRole('button', { name: /Playwright Adapter/ }).click();
@@ -185,13 +226,20 @@ test('manual creation reveals the next step and drafts setup and diagnostic requ
   await form.getByRole('button', { name: 'Create draft' }).click();
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
   await expect(
-    form.getByText('Complete the platform settings, then enable the bot.'),
+    page
+      .getByTestId('bot-overview')
+      .getByText('Complete the platform settings, then enable the bot.'),
   ).toBeVisible();
   await page.locator('#bot-enable-switch').click();
   await expect(
-    form.getByText(/Send a test message on Playwright Adapter/),
+    page
+      .getByTestId('bot-overview')
+      .getByText(/Send a test message on Playwright Adapter/),
   ).toBeVisible();
-  await form.getByRole('button', { name: /No reply/ }).click();
+  await page
+    .getByTestId('bot-overview')
+    .getByRole('button', { name: /No reply/ })
+    .click();
   await expect(draft).toHaveValue(
     /why this Playwright Adapter bot does not reply/,
   );
@@ -228,7 +276,7 @@ test('resource managers without workspace or runtime rights keep only manual set
   ).toHaveCount(0);
 });
 
-test('a saved bot with a single unconfigured Chat links to that Chat, not the marketplace', async ({
+test('a saved bot with a single unconfigured Chat opens reply settings inside the bot', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
@@ -264,6 +312,12 @@ test('a saved bot with a single unconfigured Chat links to that Chat, not the ma
     route.fulfill({ json: { code: 0, data: { agents: [agent] } } }),
   );
   await page.goto('/home/bots?id=draft');
+  await expect(page.getByTestId('bot-reply-overview')).toContainText(
+    'Empty Chat',
+  );
+  await expect(page.getByText(/Choose an AI engine for/)).toBeVisible();
+  await expect(page.locator('[data-testid^="event-route-"]')).toHaveCount(0);
+  await page.getByRole('button', { name: /Advanced settings/ }).click();
   const rule = page.locator('[data-testid^="event-route-"]').first();
   await expect(rule.getByRole('combobox')).toContainText('Empty Chat');
   await expect(rule.getByTestId('route-note-input')).toHaveCount(0);
@@ -274,16 +328,13 @@ test('a saved bot with a single unconfigured Chat links to that Chat, not the ma
   );
   await rule.getByTestId('route-summary').click();
   await expect(rule.getByRole('combobox')).toContainText('Empty Chat');
-  const action = page.getByRole('link', { name: 'Choose a runner' });
-  await expect(action).toHaveAttribute(
+  await page.getByRole('button', { name: 'Back to overview' }).click();
+  await page.getByRole('button', { name: 'Configure replies' }).click();
+  await expect(page).toHaveURL('/home/bots?id=draft&tab=replies');
+  await expect(page.getByTestId('bot-replies-full')).toHaveAttribute(
     'href',
     '/home/agents?id=empty-chat&tab=config',
   );
-  await expect(
-    page.getByText(/needs a runner before it can reply/),
-  ).toContainText('Empty Chat');
-  await action.click();
-  await expect(page).toHaveURL(/\/home\/agents\?id=empty-chat&tab=config$/);
 });
 
 test('bot detail opens only the assigned test chat and never saves the bot on send', async ({
@@ -371,6 +422,7 @@ test('bot detail opens only the assigned test chat and never saves the bot on se
     /why this Playwright Adapter bot does not reply/,
   );
   await expect(draft).not.toHaveValue(/not-for-the-assistant|Trial message/);
+  await page.getByRole('button', { name: /Advanced settings/ }).click();
   const rule = page.locator('[data-testid^="event-route-"]').first();
   const destination = rule.getByRole('combobox', { name: 'Send to' });
   await expect(destination).toContainText('Support chat');
@@ -387,6 +439,7 @@ test('a bot with no routes can start from reply rules without submitting changes
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
   await page.goto('/home/bots?id=empty');
+  await page.getByTestId('open-advanced').click();
   const routes = page.locator('[data-guide="bot-routing"]');
   await routes.getByRole('button', { name: /Reply to messages/ }).click();
   await expect(routes.locator('[data-testid^="event-route-"]')).toHaveCount(2);
@@ -403,7 +456,7 @@ test('a group route link opens an editable draft with the full condition on mobi
   await page.goto('/home/bots?id=empty&routeChat=group:725');
   const rule = page.locator('[data-testid^="event-route-"]');
   await expect(rule.getByTestId('route-note-input')).toBeVisible();
-  await expect(page).toHaveURL(/\/home\/bots\?id=empty$/);
+  await expect(page).toHaveURL(/\/home\/bots\?id=empty&section=routes$/);
   const id = rule.locator('input[value="725"]');
   await expect(id).toBeVisible();
   const inputBox = (await id.boundingBox())!;

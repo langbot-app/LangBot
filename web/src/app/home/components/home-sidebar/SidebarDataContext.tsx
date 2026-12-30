@@ -135,6 +135,9 @@ export function SidebarDataProvider({
               ? extractI18nObject(adapter.label)
               : bot.adapter,
             chatId: singleChatId(bot.event_bindings),
+            replyIds: (bot.event_bindings ?? [])
+              .filter((b) => b.target_type === 'pipeline')
+              .map((b) => b.target_uuid),
           };
         }),
       );

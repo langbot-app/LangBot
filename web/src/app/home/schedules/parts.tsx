@@ -65,7 +65,7 @@ export function ActionTile({
   return (
     <span
       className={cn(
-        'flex size-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400',
+        'flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--lb-selection) text-(--lb-link)',
         className,
       )}
     >
@@ -132,7 +132,7 @@ export function RunBadge({ status }: { status: string }) {
 const DOT_CLASS: Record<string, string> = {
   completed: 'bg-emerald-500',
   failed: 'bg-red-500',
-  running: 'bg-blue-500',
+  running: 'bg-(--lb-link)',
   warning: 'bg-amber-500',
   neutral: 'bg-muted-foreground/40',
 };

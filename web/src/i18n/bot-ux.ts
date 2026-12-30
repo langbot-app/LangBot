@@ -2,10 +2,7 @@ export const botUx = {
   'zh-Hans': {
     platform: '机器人要用在哪个平台？',
     search: '搜索平台',
-    scenarioBody: '选一个用途，按提示接入平台、设置回复并试聊。',
-    scenario: '按场景创建',
     createDraft: '创建草稿',
-    moreScenarios: '更多场景',
     identity: '确认信息',
     review: '这个机器人叫什么？',
     draft: '创建草稿后，继续接入平台并启用机器人。',
@@ -16,17 +13,14 @@ export const botUx = {
     setupRequest:
       '请一步步指导我接入 {{platform}}，告诉我需要在哪些页面操作。不要索取密钥，也不要替我更改设置。',
     checkRequest:
-      '请检查这个 {{platform}} 机器人没有回复的原因。先确认是否收到消息，再检查回复规则、运行器和模型。只做诊断，给出下一步建议。',
-    runner: '聊天「{{name}}」还没有运行器，暂时无法回复。',
-    chooseRunner: '选择运行器',
+      '请检查这个 {{platform}} 机器人没有回复的原因。先确认是否收到消息，再检查回复规则、AI 引擎和模型。只做诊断，给出下一步建议。',
+    runner: '为「{{name}}」选择 AI 引擎后，就能试聊了。',
+    chooseRunner: '选择 AI 引擎',
   },
   'zh-Hant': {
     platform: '機器人要用在哪個平台？',
     search: '搜尋平台',
-    scenarioBody: '選擇用途，按照指示連接平台、設定回覆並試聊。',
-    scenario: '依情境建立',
     createDraft: '建立草稿',
-    moreScenarios: '更多情境',
     identity: '確認資訊',
     review: '這個機器人叫什麼？',
     draft: '建立草稿後，繼續連接平台並啟用機器人。',
@@ -38,17 +32,13 @@ export const botUx = {
       '請逐步指導我連接 {{platform}}，告訴我需要在哪些頁面操作。請勿索取密鑰或代為修改設定。',
     checkRequest:
       '請檢查這個 {{platform}} 機器人沒有回覆的原因。先確認是否收到訊息，再檢查回覆規則、執行器和模型。只做診斷並建議下一步。',
-    runner: '聊天「{{name}}」還沒有執行器，暫時無法回覆。',
-    chooseRunner: '選擇執行器',
+    runner: '為「{{name}}」選擇 AI 引擎後，就能試聊了。',
+    chooseRunner: '選擇 AI 引擎',
   },
   'en-US': {
     platform: 'Where will your bot run?',
     search: 'Search platforms',
-    scenarioBody:
-      'Pick a use case for help connecting a platform, setting up replies and testing your bot.',
-    scenario: 'Start with a scenario',
     createDraft: 'Create draft',
-    moreScenarios: 'More scenarios',
     identity: 'Review',
     review: 'What will you call your bot?',
     draft:
@@ -61,17 +51,13 @@ export const botUx = {
       'Walk me through connecting {{platform}}. Tell me which pages to open. Do not ask for secrets or make any changes.',
     checkRequest:
       'Help me diagnose why this {{platform}} bot does not reply. Check whether messages arrive, then check the reply rules, runner and model. Suggest the next step without making changes.',
-    runner: 'The chat “{{name}}” needs a runner before it can reply.',
-    chooseRunner: 'Choose a runner',
+    runner: 'Choose an AI engine for “{{name}}” to try a chat.',
+    chooseRunner: 'Choose an AI engine',
   },
   'ja-JP': {
     platform: 'どのプラットフォームで使いますか？',
     search: 'プラットフォームを検索',
-    scenarioBody:
-      '用途を選び、案内に沿って接続、返信の設定、テストを進められます。',
-    scenario: 'シナリオから作成',
     createDraft: '下書きを作成',
-    moreScenarios: 'ほかのシナリオ',
     identity: '内容を確認',
     review: 'ボットの名前は何にしますか？',
     draft:
@@ -84,17 +70,13 @@ export const botUx = {
       '{{platform}} に接続する手順と開くページを順に教えてください。秘密情報の要求や設定の変更はしないでください。',
     checkRequest:
       'この {{platform}} ボットが返信しない原因を調べてください。メッセージの受信、返信ルール、ランナー、モデルの順に確認し、設定は変えずに次の手順を提案してください。',
-    runner: 'チャット「{{name}}」が返信するにはランナーが必要です。',
-    chooseRunner: 'ランナーを選ぶ',
+    runner: '「{{name}}」の AI エンジンを選ぶとチャットを試せます。',
+    chooseRunner: 'AI エンジンを選ぶ',
   },
   'ko-KR': {
     platform: '어떤 플랫폼에서 봇을 사용하시나요?',
     search: '플랫폼 검색',
-    scenarioBody:
-      '용도를 선택하고 안내에 따라 플랫폼을 연결한 다음 응답을 설정하고 테스트하세요.',
-    scenario: '시나리오로 만들기',
     createDraft: '초안 만들기',
-    moreScenarios: '다른 시나리오',
     identity: '확인',
     review: '봇의 이름을 정해 주세요',
     draft: '초안을 만든 후 플랫폼을 연결하고 봇을 활성화하세요.',
@@ -106,17 +88,13 @@ export const botUx = {
       '{{platform}} 연결 방법을 열어야 할 페이지와 함께 단계별로 알려 주세요. 비밀 정보를 요청하거나 설정을 바꾸지 마세요.',
     checkRequest:
       '이 {{platform}} 봇의 응답이 없는 원인을 찾아주세요. 메시지 수신, 응답 규칙, 러너, 모델을 차례로 확인하고 설정 변경 없이 다음 단계를 제안하세요.',
-    runner: '채팅 “{{name}}”이 응답하려면 러너가 필요합니다.',
-    chooseRunner: '러너 선택',
+    runner: '“{{name}}”의 AI 엔진을 선택하면 채팅을 테스트할 수 있습니다.',
+    chooseRunner: 'AI 엔진 선택',
   },
   'es-ES': {
     platform: '¿En qué plataforma usarás el bot?',
     search: 'Buscar plataformas',
-    scenarioBody:
-      'Elige un caso de uso para conectar la plataforma, configurar las respuestas y hacer una prueba paso a paso.',
-    scenario: 'Empezar con un escenario',
     createDraft: 'Crear borrador',
-    moreScenarios: 'Más escenarios',
     identity: 'Revisar',
     review: '¿Cómo se llamará tu bot?',
     draft:
@@ -129,17 +107,13 @@ export const botUx = {
       'Guíame paso a paso para conectar {{platform}}. Indica qué páginas abrir. No solicites claves ni cambies la configuración.',
     checkRequest:
       'Diagnostica por qué este bot de {{platform}} no responde. Revisa la recepción de mensajes, las reglas de respuesta, el ejecutor y el modelo. Sugiere el siguiente paso sin hacer cambios.',
-    runner: 'El chat «{{name}}» necesita un ejecutor para responder.',
-    chooseRunner: 'Elegir ejecutor',
+    runner: 'Elige un motor de IA para «{{name}}» y prueba el chat.',
+    chooseRunner: 'Elegir motor de IA',
   },
   'pt-BR': {
     platform: 'Em qual plataforma você usará o bot?',
     search: 'Buscar plataformas',
-    scenarioBody:
-      'Escolha um caso de uso para conectar a plataforma, configurar as respostas e testar o bot com orientação.',
-    scenario: 'Começar com um cenário',
     createDraft: 'Criar rascunho',
-    moreScenarios: 'Mais cenários',
     identity: 'Revisar',
     review: 'Qual será o nome do bot?',
     draft: 'Após criar o rascunho, conecte a plataforma e ative o bot.',
@@ -151,17 +125,13 @@ export const botUx = {
       'Explique passo a passo como conectar {{platform}} e quais páginas abrir. Não solicite chaves nem altere as configurações.',
     checkRequest:
       'Verifique por que este bot de {{platform}} não responde. Confira a chegada das mensagens, as regras de resposta, o executor e o modelo. Sugira o próximo passo sem alterar nada.',
-    runner: 'O chat “{{name}}” precisa de um executor para responder.',
-    chooseRunner: 'Escolher executor',
+    runner: 'Escolha um mecanismo de IA para “{{name}}” e teste o chat.',
+    chooseRunner: 'Escolher mecanismo de IA',
   },
   'ru-RU': {
     platform: 'Где будет работать бот?',
     search: 'Поиск платформы',
-    scenarioBody:
-      'Выберите задачу и следуйте подсказкам, чтобы подключить платформу, настроить ответы и протестировать бота.',
-    scenario: 'Начать со сценария',
     createDraft: 'Создать черновик',
-    moreScenarios: 'Другие сценарии',
     identity: 'Проверка',
     review: 'Как назвать бота?',
     draft: 'После создания черновика подключите платформу и включите бота.',
@@ -173,17 +143,13 @@ export const botUx = {
       'Объясни по шагам, как подключить {{platform}} и какие страницы открыть. Не запрашивай ключи и не меняй настройки.',
     checkRequest:
       'Выясни, почему этот бот в {{platform}} не отвечает. Проверь получение сообщений, правила ответа, исполнитель и модель. Предложи следующий шаг, не меняя настройки.',
-    runner: 'Чтобы чат «{{name}}» мог отвечать, нужен исполнитель.',
-    chooseRunner: 'Выбрать исполнитель',
+    runner: 'Выберите движок ИИ для «{{name}}», чтобы попробовать чат.',
+    chooseRunner: 'Выбрать движок ИИ',
   },
   'vi-VN': {
     platform: 'Bạn muốn dùng bot trên nền tảng nào?',
     search: 'Tìm nền tảng',
-    scenarioBody:
-      'Chọn mục đích sử dụng để được hướng dẫn kết nối nền tảng, cấu hình trả lời và thử trò chuyện.',
-    scenario: 'Bắt đầu với một kịch bản',
     createDraft: 'Tạo bản nháp',
-    moreScenarios: 'Kịch bản khác',
     identity: 'Kiểm tra',
     review: 'Bạn muốn đặt tên bot là gì?',
     draft: 'Sau khi tạo bản nháp, hãy kết nối nền tảng và bật bot.',
@@ -195,17 +161,13 @@ export const botUx = {
       'Hướng dẫn tôi từng bước kết nối {{platform}} và chỉ rõ các trang cần mở. Không yêu cầu khóa bí mật hoặc thay đổi cài đặt.',
     checkRequest:
       'Tìm nguyên nhân bot {{platform}} này không trả lời. Kiểm tra tin nhắn đến, quy tắc trả lời, trình chạy và mô hình. Đề xuất bước tiếp theo và không thay đổi cài đặt.',
-    runner: 'Cuộc trò chuyện “{{name}}” cần có trình chạy để trả lời.',
-    chooseRunner: 'Chọn trình chạy',
+    runner: 'Chọn công cụ AI cho “{{name}}” để thử trò chuyện.',
+    chooseRunner: 'Chọn công cụ AI',
   },
   'th-TH': {
     platform: 'จะใช้บอตบนแพลตฟอร์มใด',
     search: 'ค้นหาแพลตฟอร์ม',
-    scenarioBody:
-      'เลือกกรณีใช้งานเพื่อดูวิธีเชื่อมต่อแพลตฟอร์ม ตั้งค่าการตอบ และทดสอบบอตทีละขั้นตอน',
-    scenario: 'เริ่มจากสถานการณ์',
     createDraft: 'สร้างฉบับร่าง',
-    moreScenarios: 'สถานการณ์อื่น',
     identity: 'ตรวจสอบ',
     review: 'จะตั้งชื่อบอตว่าอะไร',
     draft: 'หลังจากสร้างฉบับร่างแล้ว ให้เชื่อมต่อแพลตฟอร์มและเปิดใช้งานบอต',
@@ -217,7 +179,7 @@ export const botUx = {
       'ช่วยแนะนำขั้นตอนเชื่อมต่อ {{platform}} พร้อมหน้าที่ต้องเปิดทีละขั้น อย่าขอข้อมูลลับหรือเปลี่ยนการตั้งค่า',
     checkRequest:
       'ช่วยตรวจสอบสาเหตุที่บอต {{platform}} นี้ไม่ตอบ โดยตรวจสอบการรับข้อความ กฎการตอบ ตัวรัน และโมเดล แล้วแนะนำขั้นตอนต่อไปโดยไม่เปลี่ยนการตั้งค่า',
-    runner: 'แชต “{{name}}” ต้องมีตัวรันจึงจะตอบได้',
-    chooseRunner: 'เลือกตัวรัน',
+    runner: 'เลือกเอนจิน AI สำหรับ “{{name}}” เพื่อลองแชต',
+    chooseRunner: 'เลือกเอนจิน AI',
   },
 };

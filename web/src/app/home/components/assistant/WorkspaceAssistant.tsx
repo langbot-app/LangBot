@@ -88,6 +88,7 @@ import AssistantApprovalMode, {
 import AssistantPlan from './AssistantPlan';
 import AssistantQuotaNotice from './AssistantQuotaNotice';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
+import { useReportAssistantReady } from './assistant-availability';
 import { ShellBarContext } from '../app-shell/shell-bar';
 import ExternalAgentDialog from './ExternalAgentDialog';
 import AssistantSandbox from './AssistantSandbox';
@@ -130,10 +131,15 @@ export default function WorkspaceAssistant() {
 
 function AssistantEntry({ storageKey }: { storageKey: string }) {
   const { t } = useTranslation();
+  const reportReady = useReportAssistantReady();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [models, setModels] = useState<ModelRef[]>([]);
   const [localModel, setLocalModel] = useState<ModelRef | undefined>();
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    reportReady(available === true && !failed);
+    return () => reportReady(false);
+  }, [available, failed, reportReady]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [section, setSection] = useState<SettingsSection>('models');
   const [loginBusy, setLoginBusy] = useState(false);
@@ -408,10 +414,10 @@ function AssistantPanel({
         setQrDialogOpen(true);
       } else {
         toast.info(t('assistant.openBotConfig'));
-        navigate(`/home/bots?id=${botId}`);
+        navigate(`/home/bots?id=${botId}&tab=config`);
       }
     } catch {
-      navigate(`/home/bots?id=${botId}`);
+      navigate(`/home/bots?id=${botId}&tab=config`);
     } finally {
       setQrLoadingBotId(null);
     }
@@ -1416,15 +1422,15 @@ function AssistantPanel({
               {!conversation?.messages.length && !pendingText && (
                 <div className={styles.welcome}>
                   <img src="/brand/chat.svg" width="36" height="36" alt="" />
-                  <h3 className="text-base font-medium tracking-tight">
+                  <h3 className="text-base font-semibold tracking-tight">
                     {t('assistant.subtitle')}
                   </h3>
                   <p className="max-w-lg text-[13px] leading-relaxed text-muted-foreground">
                     {t('assistant.welcome')}
                   </p>
-                  {!text && (
-                    <div className="-mx-2 grid gap-1 pt-2">
-                      {(['discover', 'build', 'buildWorkflow'] as const).map(
+                  <div className="-mx-2 grid gap-1 pt-2">
+                    {!text &&
+                      (['discover', 'build', 'buildWorkflow'] as const).map(
                         (key) => (
                           <Button
                             key={key}
@@ -1458,33 +1464,32 @@ function AssistantPanel({
                           </Button>
                         ),
                       )}
-                      <ExternalAgentDialog
-                        onApiIntegration={
-                          workspace?.permissions.includes('api_key.manage')
-                            ? () => onSettings('apiIntegration')
-                            : undefined
-                        }
+                    <ExternalAgentDialog
+                      onApiIntegration={
+                        workspace?.permissions.includes('api_key.manage')
+                          ? () => onSettings('apiIntegration')
+                          : undefined
+                      }
+                    >
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className={starterClass}
                       >
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className={starterClass}
-                        >
-                          <RiRobot2Line
-                            aria-hidden="true"
-                            className="text-(--lb-link)"
-                          />
-                          <span className="flex-1">
-                            {t('assistant.externalAgent.title')}
-                          </span>
-                          <RiArrowRightLine
-                            className="opacity-60"
-                            aria-hidden="true"
-                          />
-                        </Button>
-                      </ExternalAgentDialog>
-                    </div>
-                  )}
+                        <RiRobot2Line
+                          aria-hidden="true"
+                          className="text-(--lb-link)"
+                        />
+                        <span className="flex-1">
+                          {t('assistant.externalAgent.title')}
+                        </span>
+                        <RiArrowRightLine
+                          className="opacity-60"
+                          aria-hidden="true"
+                        />
+                      </Button>
+                    </ExternalAgentDialog>
+                  </div>
                 </div>
               )}
               {messageGroups.map((group) => (
@@ -1556,7 +1561,7 @@ function AssistantPanel({
                 </div>
               ))}
               {conversation && awaitingApproval && (
-                <Card className="gap-3 rounded-xl py-3 shadow-none">
+                <Card className="gap-3 py-3">
                   <CardHeader className="px-3">
                     <CardTitle className="text-sm leading-snug">
                       {conversation.status !== 'checkpoint'
@@ -1827,7 +1832,7 @@ function AssistantPanel({
             </div>
             {canUseModels ? (
               <form
-                className={`mx-3 mb-1 flex shrink-0 flex-col gap-1 rounded-xl p-1.5 md:mx-4 ${styles.composer}`}
+                className={`mx-3 mb-1 flex shrink-0 flex-col gap-1 rounded-(--lb-radius-card) p-1.5 md:mx-4 ${styles.composer}`}
                 onSubmit={(event) => {
                   event.preventDefault();
                   void submit();
@@ -2032,7 +2037,7 @@ function AssistantPanel({
                     <Button
                       type="submit"
                       size="icon"
-                      className={`size-7 rounded-lg ${styles.send}`}
+                      className="size-8"
                       aria-label={t('assistant.send')}
                       disabled={
                         loading ||
