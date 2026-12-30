@@ -168,6 +168,7 @@ REQUIRED_CONTRACTS = {
         'semantic_document_staged_write',
         'semantic_index_delete_ack',
         'semantic_index_edit_equivalence',
+        'semantic_index_history',
         'semantic_index_interrupted_upload',
         'semantic_index_stale_delete',
         'semantic_knowledge_read',
