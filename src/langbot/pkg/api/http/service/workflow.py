@@ -1030,7 +1030,7 @@ class WorkflowService:
                     issues=issues,
                     start=start,
                     on_wait=mark_wait,
-                    now=datetime.now(ZoneInfo(workflow['timezone'])),
+                    local_zone=ZoneInfo(workflow['timezone']),
                     words=YES_NO[await get_workspace_language(self.ap, workspace)],
                 )
                 for step in steps:
