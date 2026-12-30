@@ -85,6 +85,7 @@ export default function BotDetailContent({ id }: { id: string }) {
   const requestedTab = searchParams.get('tab');
   // Adapters that can publish a custom menu (WeChat Official Account) get a menu tab.
   const [supportsMenu, setSupportsMenu] = useState(false);
+  const [supportedEvents, setSupportedEvents] = useState<string[]>();
   // Old links from execution details, upgrade checks and session history can
   // carry a route draft or section without naming an editor.
   const routingLink =
@@ -108,12 +109,18 @@ export default function BotDetailContent({ id }: { id: string }) {
               : 'overview';
   const inForm = activeTab === 'config' || activeTab === 'advanced';
   const editing = inForm || activeTab === 'replies';
-  const setActiveTab = (tab: string) =>
+  const setActiveTab = (
+    tab: string,
+    section?: 'routes' | 'plugins',
+    ruleId?: string,
+  ) =>
     setSearchParams(
       (previous) => {
         const next = new URLSearchParams(previous);
-        for (const key of ['section', 'routeChat', 'routeTarget'])
+        for (const key of ['section', 'routeChat', 'routeTarget', 'ruleId'])
           next.delete(key);
+        if (section) next.set('section', section);
+        if (ruleId) next.set('ruleId', ruleId);
         if (tab === 'overview') next.delete('tab');
         else next.set('tab', tab);
         return next;
@@ -131,12 +138,14 @@ export default function BotDetailContent({ id }: { id: string }) {
 
   useEffect(() => {
     const adapterName = bot?.adapter;
+    setSupportedEvents(undefined);
     if (!adapterName) return;
     let cancelled = false;
     httpClient
       .getAdapter(adapterName)
       .then((res) => {
         if (cancelled) return;
+        setSupportedEvents(res.adapter.spec.supported_events ?? []);
         if (res.adapter.label)
           setAdapterLabel(extractI18nObject(res.adapter.label));
         setSupportsMenu(
@@ -549,6 +558,7 @@ export default function BotDetailContent({ id }: { id: string }) {
             <BotOverview
               bot={bot}
               platform={platform}
+              supportedEvents={supportedEvents}
               open={setActiveTab}
               dirty={
                 edits.advanced
@@ -565,6 +575,7 @@ export default function BotDetailContent({ id }: { id: string }) {
           {/* A single form owns the platform and advanced settings. Keep its
               draft mounted across switches, including trips to the overview. */}
           <TabsContent
+            data-bot-editor
             value={activeTab === 'advanced' ? 'advanced' : 'config'}
             forceMount={formDirty ? true : undefined}
             className="data-[state=inactive]:hidden mt-4 min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden lg:overflow-hidden"

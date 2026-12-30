@@ -63,6 +63,7 @@ import RoutingLayer from './RoutingLayer';
 import BotPluginsPanel from './BotPluginsPanel';
 import BotMessagePolicyPanel from './BotMessagePolicyPanel';
 import { BOT_SCOPE } from './PolicyScopeSelect';
+import { savedBindings } from './route-order';
 import { normalizeRouteOverride } from './message-policy';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -529,7 +530,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         adapter: bot.adapter,
         adapter_config: bot.adapter_config,
         enable: bot.enable ?? true,
-        event_bindings: bot.event_bindings ?? [],
+        event_bindings: savedBindings(bot.event_bindings ?? []),
         message_policy: bot.message_policy,
         plugin_processors: bot.plugin_processors ?? [],
         command_settings: bot.command_settings ?? {
@@ -1332,6 +1333,11 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                         ])
                       }
                       botId={initBotId}
+                      selectedRuleId={
+                        active && !routeDraft
+                          ? searchParams.get('ruleId')
+                          : null
+                      }
                       routeDraft={initBotId ? routeDraft : null}
                       onRouteDraftApplied={clearRouteDraft}
                       supportedEvents={

@@ -149,11 +149,9 @@ export function ResourceIndex({
       ? data.bots
       : [],
   );
-  const replies = new Map(
+  const processors = new Map(
     resource === 'bots' && data.listStatus.pipelines === 'ready'
-      ? data.pipelines
-          .filter((item) => item.kind === 'pipeline')
-          .map((item) => [item.id, item.name])
+      ? data.pipelines.map((item) => [item.id, item])
       : [],
   );
   const groups = new Set(
@@ -173,7 +171,7 @@ export function ResourceIndex({
       item.platform,
       item.engineName,
       key && t(key),
-      item.chatId && replies.get(item.chatId),
+      ...(item.processorIds?.map((id) => processors.get(id)?.name) ?? []),
       ...(botsFor.get(item.id) ?? []),
     ].some((value) => value?.toLocaleLowerCase(uiLocale()).includes(query));
   });
@@ -300,16 +298,22 @@ export function ResourceIndex({
                   '?id=' +
                   encodeURIComponent(item.id);
                 const label = groupKey(resource, item);
-                const reply = item.chatId && replies.get(item.chatId);
                 const linked = botsFor.get(item.id);
                 const detail =
                   resource === 'bots' ? item.platform : label && t(label);
-                const info =
-                  resource === 'bots'
-                    ? reply && reply !== item.name
-                      ? t('botWorkspace.replies') + ' · ' + reply
-                      : item.description
-                    : item.description;
+                let info = item.description;
+                if (resource === 'bots') {
+                  const count = item.processorIds?.length ?? 0;
+                  const reply = item.chatId && processors.get(item.chatId);
+                  if (count > 1) info = t('botBindings.count', { count });
+                  else if (
+                    reply &&
+                    reply.kind === 'pipeline' &&
+                    reply.name &&
+                    reply.name !== item.name
+                  )
+                    info = t('botWorkspace.replies') + ' · ' + reply.name;
+                }
                 const runs =
                   resource === 'bots'
                     ? '/home/monitoring?view=records&from=bot&botId=' +

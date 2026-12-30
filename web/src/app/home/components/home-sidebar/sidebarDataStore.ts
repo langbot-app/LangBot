@@ -22,6 +22,7 @@ export interface SidebarEntityItem {
   replyIds?: string[];
   // Route targets include disabled and conditional rules, not just direct replies.
   processorIds?: string[];
+  eventPatterns?: string[];
   legacyAdapter?: boolean;
   // MCP-specific fields
   runtimeStatus?: 'connecting' | 'connected' | 'error';

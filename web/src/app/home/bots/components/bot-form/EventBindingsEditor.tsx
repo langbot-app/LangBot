@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { findCatchAllRouteIndex, findRouteConflicts } from './route-order';
 import { appendMessageRoutingTemplate } from './message-routing-template';
 import { policyAdmitsAll, routeConditionSummary } from './message-policy';
 import type { TFunction } from 'i18next';
@@ -120,6 +121,7 @@ import { policyItemLabel } from '@/app/home/monitoring/components/executions/Exe
 import { toast } from 'sonner';
 import {
   eventGroupLabel,
+  eventPatternLabel as eventLabel,
   eventNamespaces,
   eventPatternCovers,
   groupEventPatterns,
@@ -142,6 +144,7 @@ export interface RouteDraft {
 interface EventBindingsEditorProps {
   form: UseFormReturn<any>;
   botId?: string;
+  selectedRuleId?: string | null;
   routeDraft?: RouteDraft | null;
   onRouteDraftApplied?: () => void;
   supportedEvents: string[];
@@ -233,108 +236,10 @@ function isMessageEventPattern(p: string) {
   return p === 'message.received';
 }
 
-interface RouteConflict {
-  winnerIndex: number;
-  shadowedIndex: number;
-}
-
-function bindingFilters(binding: EventBinding) {
-  return binding.filters ?? [];
-}
-
-function filtersEqual(a: EventBinding, b: EventBinding) {
-  return (
-    JSON.stringify(bindingFilters(a)) === JSON.stringify(bindingFilters(b))
-  );
-}
-
-function routePrecedes(
-  a: EventBinding,
-  aIndex: number,
-  b: EventBinding,
-  bIndex: number,
-) {
-  const aPriority = Number.isFinite(a.priority) ? a.priority : 0;
-  const bPriority = Number.isFinite(b.priority) ? b.priority : 0;
-  return aPriority === bPriority ? aIndex < bIndex : aPriority > bPriority;
-}
-
-function findRouteConflicts(bindings: EventBinding[]): RouteConflict[] {
-  const enabled = bindings
-    .map((binding, index) => ({ binding, index }))
-    .filter(({ binding }) => binding.enabled ?? true);
-  const conflicts: RouteConflict[] = [];
-
-  for (let left = 0; left < enabled.length; left += 1) {
-    for (let right = left + 1; right < enabled.length; right += 1) {
-      const a = enabled[left];
-      const b = enabled[right];
-      const [winner, shadowed] = routePrecedes(
-        a.binding,
-        a.index,
-        b.binding,
-        b.index,
-      )
-        ? [a, b]
-        : [b, a];
-
-      if (
-        !eventPatternCovers(
-          winner.binding.event_pattern,
-          shadowed.binding.event_pattern,
-        )
-      ) {
-        continue;
-      }
-
-      if (
-        bindingFilters(winner.binding).length === 0 ||
-        filtersEqual(winner.binding, shadowed.binding)
-      ) {
-        conflicts.push({
-          winnerIndex: winner.index,
-          shadowedIndex: shadowed.index,
-        });
-      }
-    }
-  }
-
-  return conflicts;
-}
-
-function findCatchAllRouteIndex(bindings: EventBinding[]) {
-  const candidates = bindings
-    .map((binding, index) => ({ binding, index }))
-    .filter(
-      ({ binding }) =>
-        (binding.enabled ?? true) &&
-        binding.event_pattern === '*' &&
-        bindingFilters(binding).length === 0,
-    );
-  candidates.sort((a, b) =>
-    routePrecedes(a.binding, a.index, b.binding, b.index) ? -1 : 1,
-  );
-  return candidates[0]?.index ?? -1;
-}
-
 function agentSupportsEventPattern(agent: Agent, pattern: string) {
   const patterns = agent.supported_event_patterns ??
     agent.capability?.supported_event_patterns ?? ['*'];
   return patterns.some((p) => eventPatternCovers(p, pattern));
-}
-
-// Localized label for an event pattern. Concrete events look up
-// `bots.eventNames.<event_with_underscores>`, falling back to the raw
-// string when no translation exists (e.g. custom/unknown events).
-function eventLabel(event: string, t: TFunction) {
-  if (event === '*') return t('bots.eventWildcard');
-  if (event.endsWith('.*'))
-    return t('bots.eventNamespaceWildcard', {
-      namespace: event.replace('.*', ''),
-    });
-  const key = `bots.eventNames.${event.replace(/\./g, '_')}`;
-  const label = t(key);
-  return label === key ? event : label;
 }
 
 function eventDescription(event: string, t: TFunction) {
@@ -1495,6 +1400,7 @@ function BindingCardContent({
           className="h-auto min-w-0 flex-1 flex-col items-stretch gap-0 rounded-md px-1 py-0.5 text-left font-normal hover:bg-muted/50"
           onClick={() => onToggleExpand(id, !isExpanded)}
           aria-expanded={isExpanded}
+          data-binding-id={binding.id}
           data-testid="route-summary"
         >
           <span
@@ -1581,7 +1487,15 @@ function BindingCardContent({
             }}
           >
             <SelectTrigger className="h-auto min-h-9 w-full max-w-md">
-              <SelectValue placeholder={t('bots.eventPatternPlaceholder')} />
+              <SelectValue placeholder={t('bots.eventPatternPlaceholder')}>
+                {binding.event_pattern &&
+                !eventOptions.includes(binding.event_pattern) ? (
+                  <EventSelectOptionContent
+                    event={binding.event_pattern}
+                    label={eventLabel(binding.event_pattern, t)}
+                  />
+                ) : undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
               {groupEventPatterns(eventOptions).map((group) => (
@@ -1686,6 +1600,7 @@ function SortableBindingCard({
 export default function EventBindingsEditor({
   form,
   botId,
+  selectedRuleId,
   routeDraft,
   onRouteDraftApplied,
   supportedEvents,
@@ -1700,6 +1615,34 @@ export default function EventBindingsEditor({
   const [expandedIds, setExpandedIds] = useState<Map<string, boolean>>(
     new Map(),
   );
+  // A saved rule link opens the matching editor without creating a draft.
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!selectedRuleId) return;
+    const button = Array.from(
+      editor.current?.querySelectorAll<HTMLButtonElement>(
+        '[data-binding-id]',
+      ) ?? [],
+    ).find((element) => element.dataset.bindingId === selectedRuleId);
+    if (!button) return;
+    setExpandedIds((previous) => new Map(previous).set(selectedRuleId, true));
+    const frame = requestAnimationFrame(() => {
+      button.focus({ preventScroll: true });
+      // Only scroll the editor. Scrolling all ancestors moves the bot header off screen.
+      const card = button.closest<HTMLElement>('[data-slot="card-content"]');
+      const panel =
+        card && card.scrollHeight > card.clientHeight
+          ? card
+          : button.closest<HTMLElement>('[data-bot-editor]');
+      if (panel) {
+        panel.scrollTop +=
+          button.getBoundingClientRect().top -
+          panel.getBoundingClientRect().top -
+          24;
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedRuleId]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [routeStatuses, setRouteStatuses] = useState<BotEventRouteStatus[]>([]);
@@ -2009,7 +1952,7 @@ export default function EventBindingsEditor({
   ));
 
   return (
-    <div className="space-y-3">
+    <div ref={editor} className="space-y-3">
       {routeConflicts.length > 0 && (
         <Alert className="border-amber-200 bg-amber-50/60 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">
           <AlertCircle className="h-4 w-4" />

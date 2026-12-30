@@ -1,3 +1,6 @@
+import { needsBindingSummary } from './bound-processors';
+import BotBindingSummary from './BotBindingSummary';
+import { cn } from '@/lib/utils';
 import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { useAssistantReady } from '@/app/home/components/assistant/assistant-availability';
 import { type ReactNode } from 'react';
@@ -165,6 +168,7 @@ function SettingRow({
 export default function BotOverview({
   bot,
   platform,
+  supportedEvents,
   open,
   dirty,
   replyDirty,
@@ -172,7 +176,8 @@ export default function BotOverview({
 }: {
   bot: Bot;
   platform: string;
-  open: (tab: string) => void;
+  supportedEvents?: string[];
+  open: (tab: string, section?: 'routes' | 'plugins', ruleId?: string) => void;
   dirty?: 'advanced' | 'config';
   replyDirty: boolean;
   routeChanged: boolean;
@@ -183,6 +188,7 @@ export default function BotOverview({
   const canManage = permissions.includes('resource.manage');
   const { pipelines } = useSidebarData();
   const id = singleChatId(bot.event_bindings);
+  const showBindings = needsBindingSummary(bot, canManage ? id : undefined);
   const chat = useBoundChat(canManage ? id : undefined);
   const name = chat?.name || pipelines.find((p) => p.id === id)?.name;
   const canTest =
@@ -227,7 +233,7 @@ export default function BotOverview({
   function renderActions(active: boolean, diagnose?: ReactNode) {
     const trialFirst = !active && canTest && next === 'sessions';
     return (
-      <div className="flex flex-wrap items-center gap-2 pt-2">
+      <div className="flex flex-wrap items-center gap-2">
         {diagnose}
         {offerSetup && <AssistantAction task="replies" primary />}
         {(next !== 'sessions' || permissions.includes('resource.view')) && (
@@ -262,33 +268,35 @@ export default function BotOverview({
     );
   }
   const message = (
-    <>
-      <h2 className="text-lg font-semibold wrap-anywhere">
-        {dirty || replyDirty
-          ? pending
-          : needsEngine
-            ? t('botUx.chooseRunner')
-            : bot.enable
-              ? t('botWorkspace.checkDelivery')
-              : t('botWorkspace.offline')}
-      </h2>
-      {!dirty && !replyDirty && (
-        <p className="text-sm leading-6 text-muted-foreground wrap-anywhere">
-          {hint}
-        </p>
-      )}
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      <div className="min-w-0 flex-1 basis-64 space-y-1">
+        <h2 className="text-lg font-semibold wrap-anywhere">
+          {dirty || replyDirty
+            ? pending
+            : needsEngine
+              ? t('botUx.chooseRunner')
+              : bot.enable
+                ? t('botWorkspace.checkDelivery')
+                : t('botWorkspace.offline')}
+        </h2>
+        {!dirty && !replyDirty && (
+          <p className="text-sm leading-6 text-muted-foreground wrap-anywhere">
+            {hint}
+          </p>
+        )}
+      </div>
       {renderActions(false)}
-    </>
+    </div>
   );
   return (
     <section
       className="@container mx-auto w-full space-y-6 pb-6 pt-2"
       data-testid="bot-overview"
     >
-      <div className="flex flex-wrap items-center gap-5 rounded-(--lb-radius-card) bg-muted px-5 py-6 @lg:gap-7 @lg:px-8 @lg:py-8">
+      <div className="flex flex-wrap items-center gap-4 rounded-(--lb-radius-card) bg-muted px-4 py-4 @lg:gap-5 @lg:px-6 @lg:py-5">
         <img
           src="/brand/bots.svg"
-          className="size-16 shrink-0 @max-sm:hidden"
+          className="size-12 shrink-0 @max-sm:hidden"
           alt=""
         />
         <div className="min-w-0 flex-1 space-y-2">
@@ -306,6 +314,15 @@ export default function BotOverview({
           )}
         </div>
       </div>
+      {showBindings && (
+        <BotBindingSummary
+          bot={bot}
+          supportedEvents={supportedEvents}
+          canManage={canManage}
+          dirty={!!dirty || replyDirty}
+          open={open}
+        />
+      )}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">{t('bots.configuration')}</h2>
@@ -318,7 +335,13 @@ export default function BotOverview({
               <BotSetupHelp platform={platform} enabled={bot.enable} />
             ))}
         </div>
-        <div className="space-y-1 rounded-(--lb-radius-card) border bg-card p-1">
+        <div
+          className={cn(
+            'grid gap-1 rounded-(--lb-radius-card) border bg-card p-1',
+            showBindings &&
+              (id && canManage ? '@3xl:grid-cols-3' : '@xl:grid-cols-2'),
+          )}
+        >
           <SettingRow
             id="open-platform"
             icon={

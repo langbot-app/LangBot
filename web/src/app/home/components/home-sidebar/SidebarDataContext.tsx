@@ -1,3 +1,4 @@
+import { boundProcessorIds } from '@/app/home/bots/bound-processors';
 import { singleChatId } from '@/app/home/bots/chat-readiness';
 import type { SidebarDataContextValue } from './sidebarDataStore';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
@@ -135,21 +136,7 @@ export function SidebarDataProvider({
               ? extractI18nObject(adapter.label)
               : bot.adapter,
             chatId: singleChatId(bot.event_bindings),
-            processorIds: Array.from(
-              new Set(
-                [
-                  ...(bot.event_bindings ?? [])
-                    .filter((binding) => binding.target_type !== 'discard')
-                    .map((binding) => binding.target_uuid),
-                  ...(bot.plugin_processors ?? []).map(
-                    (binding) => binding.processor_uuid,
-                  ),
-                  ...(bot.command_settings?.processors ?? []).map(
-                    (binding) => binding.processor_uuid,
-                  ),
-                ].filter(Boolean),
-              ),
-            ),
+            processorIds: boundProcessorIds(bot),
             replyIds: (bot.event_bindings ?? [])
               .filter((b) => b.target_type === 'pipeline')
               .map((b) => b.target_uuid),
@@ -186,6 +173,15 @@ export function SidebarDataProvider({
           emoji: p.emoji ?? undefined,
           updatedAt: p.updated_at,
           kind: p.kind,
+          eventPatterns:
+            p.kind === 'workflow' && 'event_patterns' in p
+              ? p.event_patterns
+              : (('supported_event_patterns' in p
+                  ? p.supported_event_patterns
+                  : undefined) ??
+                ('capability' in p
+                  ? p.capability?.supported_event_patterns
+                  : undefined)),
         })),
       );
     } catch (error) {

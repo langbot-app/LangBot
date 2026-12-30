@@ -13,6 +13,8 @@ type Action =
 
 interface Props {
   task: Action;
+  /** For a review, use the bot's routing-specific label and draft. */
+  routing?: boolean;
   /** Safe execution identifier or aggregate counts only. No raw input or errors. */
   reference?: string;
   beforeOpen?: () => void;
@@ -23,6 +25,7 @@ interface Props {
 /** Draft a request in the existing side panel. Sending and approval stay there. */
 export function AssistantAction({
   task,
+  routing,
   reference,
   beforeOpen,
   className,
@@ -52,7 +55,11 @@ export function AssistantAction({
         : task === 'plan' && page === 'add_extension'
           ? 'extension'
           : task;
-    const request = t('assistantTasks.' + key + 'Request');
+    const request = t(
+      routing
+        ? 'botBindings.reviewRequest'
+        : 'assistantTasks.' + key + 'Request',
+    );
     const confirm =
       task === 'review' || task === 'diagnose'
         ? ''
@@ -74,7 +81,7 @@ export function AssistantAction({
       onClick={draft}
     >
       <Sparkles aria-hidden />
-      {t('assistantTasks.' + task)}
+      {t(routing ? 'botBindings.review' : 'assistantTasks.' + task)}
     </Button>
   );
 }

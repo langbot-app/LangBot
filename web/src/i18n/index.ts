@@ -7,6 +7,7 @@ import { knowledgeTasks } from './knowledge-tasks';
 import { processorWorkbench } from './processor-workbench';
 import { assistantTasks } from './assistant-tasks';
 import { botUx } from './bot-ux';
+import { botBindings } from './bot-bindings';
 import { botWorkspace } from './bot-workspace';
 import { extensionUx } from './extension-ux';
 import { processorUx } from './processor-ux';
@@ -51,6 +52,7 @@ const resources = Object.fromEntries(
         knowledgeTasks: knowledgeTasks[locale],
         processorWorkbench: processorWorkbench[locale],
         assistantTasks: assistantTasks[locale],
+        botBindings: botBindings[locale],
         botWorkspace: botWorkspace[locale],
         extensionUx: extensionUx[locale],
         processorUx: processorUx[locale],

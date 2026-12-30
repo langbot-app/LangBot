@@ -3,7 +3,7 @@ title: "Bots"
 description: "Connect LangBot to messaging platforms: Discord, Telegram, Slack, WeChat, QQ, Lark, DingTalk, LINE and more."
 ---
 
-Bots receive message events from messaging platforms and hand them to a Chat, an Agent, a [workflow](/en/usage/workflows) or a plugin processor according to the bot's event routing.
+Bots receive messages and events from messaging platforms and route them to a Chat, an Agent or a [workflow](/en/usage/workflows). Plugin processors and workflows can also listen for events in parallel.
 
 For guided setup by scenario, start with [Quick Start](/en/insight/quick-start-wizard). To create a bot directly in the workbench, follow these steps.
 
@@ -21,11 +21,19 @@ If an enabled bot has run in the last 24 hours, `Overview` shows its execution a
 
 Select `Run history` on a bot card to see its non-debug runs from the past 24 hours. Time and status filters apply to the whole query. `Search this page` checks the current page only. In `Logs`, search the loaded entries by text or session ID. Loading older entries pauses automatic refresh.
 
+## See which processors a bot uses
+
+Search the bot list by processor name to find bots that use it. For bots with multiple processors, the list shows a count that includes disabled bindings. Each processor counts once, even if both private messages and group mentions go to the same Chat.
+
+For a single Chat, open `AI replies` directly. For more complex setups, open `Overview` → `Messages and events`. Rules appear in matching order, with each condition beside its processor. Disabled rules are marked. `Commands` and `Also listening` appear separately. Expand longer lists or search by processor name or condition. For multiple processors, switch from `By rule` to `By processor` to see all conditions for each processor, excluding rules that discard events.
+
+Click a processor name to open its details. Select `Manage routes` to change the conditions or the processor. If available, use `Ask assistant` to check for rules that can never match and cases the rules miss.
+
 ## Event routing, plugins and message policy
 
 From `Overview`, open `Advanced settings` to configure event routing, plugins and message policy. If the bot is disabled, saving advanced settings won’t enable it.
 
-- **Routes**: decide which processor handles each kind of event. Incoming messages and other platform events can go to a Chat (formerly Pipeline), an Agent, a workflow or a plugin processor. You can add conditional routes; when none matches, the default route applies.
+- **Routes** run in priority order, highest first. Ties follow list order. Only the first matching enabled rule applies. To send all remaining messages to a Chat (formerly Pipeline), add a final `message.received` rule with no conditions.
 - **Plugins & commands**: choose the plugins enabled on this bot ("Enable all plugins" or a manual selection), and configure built-in [system commands](/en/deploy/system-commands) and plugin commands (enable/disable, command prefix defaulting to `/`, and `everyone` / `admins` permissions; enabled system commands take priority over same-named plugin commands). With **Reply to commands in groups without @** on, an enabled command such as `/help` sent in a group is answered without @-mentioning the bot (on for new bots). Enabling a plugin enables both its commands and its chat event hooks (formerly EventListener). New bots enable all plugins. A single route can use its own selection. Each plugin shows whether its hooks apply to the processor of the selected route; for example `PromptPreProcessing` only applies to Chats.
 - **Message policy**: the trigger, safety and general output settings that used to live in the pipeline now belong to the bot and apply to Chats, Agents and plugin commands. The bot has a default policy; a single route can override it.
 

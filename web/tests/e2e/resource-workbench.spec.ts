@@ -82,15 +82,16 @@ async function setup(page: Page) {
       response({
         bots: [
           bot,
-          {
+          // Keep the list large enough to offer search.
+          ...['Standby', 'Planning', 'Archive'].map((name) => ({
             ...bot,
-            uuid: 'second',
-            name: 'Standby',
+            uuid: name.toLowerCase(),
+            name,
             enable: false,
             event_bindings: [],
             plugin_processors: [],
             command_settings: {},
-          },
+          })),
         ],
       }),
     ),
@@ -132,6 +133,35 @@ test('processor cards include disabled bindings, commands and listeners without 
       .filter({ hasText: 'Dispatch' })
       .getByRole('link', { name: 'Run history' }),
   ).toHaveAttribute('href', '/home/workflows?id=flow&tab=logs');
+});
+
+test('bot cards count distinct processors and search all bindings except discard routes', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto('/home/bots');
+  const list = page.locator('[data-resource-index=bots]');
+  const cards = list.getByRole('listitem');
+  await expect(cards).toHaveCount(4);
+  const desk = cards.filter({ hasText: bot.name });
+  await expect(
+    desk.getByText('4 linked processors', { exact: true }),
+  ).toBeVisible();
+  await expect(desk).not.toContainText('Answer library');
+
+  const search = list.getByRole('searchbox');
+  for (const name of [
+    'Answer library',
+    'Greeter',
+    'Dispatch',
+    'Help command',
+  ]) {
+    await search.fill(name);
+    await expect(cards).toHaveCount(1);
+    await expect(desk).toBeVisible();
+  }
+  await search.fill('On call');
+  await expect(cards).toHaveCount(0);
 });
 
 test('bot history opens just the selected bot and the narrow list preserves legible timestamps and statuses', async ({

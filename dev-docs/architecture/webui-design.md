@@ -119,6 +119,8 @@ Use the width available inside the page. Opening the assistant can make a deskto
 
 Open [the overview](../../web/src/app/home/bots/BotOverview.tsx) at `/home/bots?id=…`. Show a single next action alongside the enabled state, platform, bound Chat and advanced settings. Put sessions, logs and platform menus within reach. Retain the processor library for reuse, multi-target routing, workflows and plugin processors. Describe only a unique active Chat as the bot's AI replies. Opening an editor must never perform a write.
 
+For a bot with several processors, show the unique processor count on its list card. In the [binding summary](../../web/src/app/home/bots/BotBindingSummary.tsx), pair each condition with its destination in match order. Separate commands and parallel listeners. Keep long lists searchable in both directions and preserve rule positions when filtering or grouping by processor. Link conditions to saved rules by ID and processor names to their details. Keep the default private and group mention pair compact when it uses a single Chat.
+
 For enabled bots with activity in the last 24 hours, show non-debug execution and failure counts. Lead with diagnosis when there are failures and an assistant is available, otherwise lead with sessions. Link to the corresponding execution list without overwriting saved dashboard filters on arrival. Keep the private test chat accessible.
 
 - Mount the platform, replies and advanced editors on demand. Preserve edits across tabs. Save each section independently. Save and enable belongs to the platform editor only. Keep routing deep links including `section` and `routeChat` working.
