@@ -210,6 +210,8 @@ async def execute_builtin(bot, event, adapter, name, text, query, session, is_ad
                 adapter=adapter,
                 pipeline_uuid=target,
                 routed_by_rule=True,
+                # Replay the removed turn even if the previous reply is still closing.
+                variables={'_standalone_turn': True},
                 execution_context=context,
                 route_id=route.get('id'),
             )
