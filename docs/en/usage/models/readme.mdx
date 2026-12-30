@@ -40,6 +40,19 @@ For model capabilities, enable the ones the underlying model actually supports:
 The underlying model has to actually support function calling for this checkbox to take effect — check the model provider's docs if unsure.
 </Note>
 
+#### Google Search and URL context for Gemini
+
+For a supported model on the native **Google Gemini** provider, open **Extra Parameters** and add either or both keys as booleans. Both are off by default.
+
+- `url_context` set to `true` lets Gemini read URLs in the prompt. Try asking it to summarize a public page. Only share URLs that Google may retrieve.
+- `google_search` set to `true` lets Gemini use Google Search to ground its answer.
+
+Use a Chat without function tools for these options. If a request already supplies tools or forces a tool choice, those settings take precedence. A caller can set either flag to `false` for one request.
+
+<Warning>
+Enable Google Search only in a client that displays the accompanying search suggestions and meets [Google's requirements](https://aistudio.google.com/docs/terms#grounding-with-google-search). Plain-text chat adapters do not display those suggestions. Integrations can read the metadata LiteLLM returns in `provider_specific_fields` under `vertex_ai_grounding_metadata` and `vertex_ai_url_context_metadata`. Use non-streaming requests when complete metadata is required.
+</Warning>
+
 ### Embedding Model
 
 Embedding models are used to compute vector representations of messages. If you need to use knowledge bases, please configure this model.

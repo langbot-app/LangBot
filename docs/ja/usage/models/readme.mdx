@@ -40,6 +40,19 @@ LangBot Modelsは、LangBotが公式に提供するモデルサービスです�
 ベースモデル自体が function calling に対応している必要があります。不明な場合はモデル提供元のドキュメントを確認してください。
 </Note>
 
+#### Gemini の Google 検索によるグラウンディングと URL コンテキスト
+
+ネイティブの **Google Gemini** プロバイダで対応モデルを選び、**追加パラメータ** に次のキーをブール型で追加します。どちらも初期設定では無効で、併用できます。
+
+- `url_context` を `true` にすると、Gemini がプロンプト内の URL を読み取れます。公開ページの要約などに使えます。Google によるアクセスを許可できる URL だけを指定してください。
+- `google_search` を `true` にすると、Gemini が Google 検索の結果に基づいて回答できます。
+
+関数ツールを設定していないチャットで使用してください。リクエストにツール一覧やツール選択の制約がある場合は、そちらが優先されます。呼び出し側は個別のリクエストで各キーを `false` にできます。
+
+<Warning>
+Google 検索は、検索候補を回答とともに表示でき、[Google の利用条件](https://aistudio.google.com/docs/terms#grounding-with-google-search) を満たすクライアントでのみ有効にしてください。プレーンテキストのチャットアダプターは候補を表示しません。LiteLLM が返すメタデータは `provider_specific_fields` の `vertex_ai_grounding_metadata` と `vertex_ai_url_context_metadata` から取得できます。完全なメタデータが必要な場合は非ストリーミングでリクエストしてください。
+</Warning>
+
 ### 埋め込みモデル (Embedding Model)
 
 埋め込みモデルはメッセージのベクトル表現を計算するために使用されます。ナレッジベースを使用する場合は、このモデルを設定してください。
