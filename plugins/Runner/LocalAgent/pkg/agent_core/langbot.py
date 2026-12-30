@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -476,8 +477,7 @@ class LangBotContextHooks(AgentLoopHooks):
         fallback_context: typing.Callable[[str], ContextCompactor] | None = None,
         initial_frame: ContextFrame | None = None,
         present_tools: typing.Callable[[ContextCompactor, ContextFrame], typing.Awaitable[ContextFrame]] | None = None,
-        request_view: typing.Callable[[ContextCompactor, list[Message], int], typing.Awaitable[list[Message]]]
-        | None = None,
+        request_view: typing.Callable[..., typing.Awaitable[list[Message]]] | None = None,
         store_checkpoint: typing.Callable[[ContextAssembly], typing.Awaitable[None]] | None = None,
     ):
         self.compactor = compactor
@@ -485,6 +485,8 @@ class LangBotContextHooks(AgentLoopHooks):
         self.present_tools = present_tools
         self.request_view = request_view
         self._usage_matches_transcript = True
+        self._host_injection_offered = False
+        self._suppress_optional_injections = False
         self.store_checkpoint = store_checkpoint
         self._initial: ContextAssembly | None = None
         self.steering_puller = steering_puller
@@ -499,8 +501,22 @@ class LangBotContextHooks(AgentLoopHooks):
         if self.request_view is None:
             return messages
         try:
-            view = await self.request_view(self.compactor, messages, self._protected_tool_batches)
+            if self._suppress_optional_injections:
+                if _accepts_suppress_optional(self.request_view):
+                    view = await self.request_view(
+                        self.compactor, messages, self._protected_tool_batches, suppress_optional=True
+                    )
+                else:
+                    view = messages
+            else:
+                view = await self.request_view(self.compactor, messages, self._protected_tool_batches)
             self._usage_matches_transcript = view is messages or view == messages
+            owner = getattr(self.request_view, "__self__", None)
+            has_host_budget = getattr(owner, "has_host_injection_budget", None)
+            model_id = getattr(self.compactor.token_counter, "model_id", None)
+            self._host_injection_offered = bool(
+                model_id is not None and callable(has_host_budget) and has_host_budget(model_id)
+            )
             return view
         except ContextTokenCounterRequiredError as exc:
             raise ModelSetupError(str(exc)) from exc
@@ -512,6 +528,8 @@ class LangBotContextHooks(AgentLoopHooks):
 
     def on_fallback(self, model_id: str) -> None:
         self._usage_anchor = None
+        self._host_injection_offered = False
+        self._suppress_optional_injections = False
         if self.fallback_context is not None:
             self.compactor = self.fallback_context(model_id)
         self._initial = None
@@ -598,6 +616,12 @@ class LangBotContextHooks(AgentLoopHooks):
         if not is_overflow or not self.compactor.budget.enabled:
             return None
 
+        can_drop_optional = not self._suppress_optional_injections and (
+            not self._usage_matches_transcript or self._host_injection_offered
+        )
+        if can_drop_optional:
+            self._suppress_optional_injections = True
+
         compactor = ContextCompactor(
             self._overflow_retry_budget(),
             summarizer=self.compactor.summarizer,
@@ -609,10 +633,10 @@ class LangBotContextHooks(AgentLoopHooks):
                 messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
             )
         except ContextTokenCounterRequiredError:
-            # No safe retry request could be assembled. Report the original overflow.
-            return None
+            # If history could not be compacted further, dropping optional injections alone can still recover.
+            return messages if can_drop_optional else None
         if not assembly.compacted or assembly.tokens_after >= assembly.tokens_before:
-            return None
+            return messages if can_drop_optional else None
         return assembly.messages
 
     async def recover_content_policy(self, error: Exception) -> bool:
@@ -743,6 +767,20 @@ class LangBotSteeringPuller:
             except Exception:
                 logger.debug("Ignoring invalid steering content element", exc_info=True)
         return contents
+
+
+def _accepts_suppress_optional(request_view: typing.Callable | None) -> bool:
+    if request_view is None:
+        return False
+    try:
+        params = inspect.signature(request_view).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.kind == inspect.Parameter.VAR_KEYWORD
+        or (param.name == "suppress_optional" and param.kind != inspect.Parameter.POSITIONAL_ONLY)
+        for param in params
+    )
 
 
 def _model_or_mapping_get(value: typing.Any, key: str, default: typing.Any = None) -> typing.Any:

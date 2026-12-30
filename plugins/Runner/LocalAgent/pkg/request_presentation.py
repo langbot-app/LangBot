@@ -111,16 +111,16 @@ class CandidateToolPresentation:
         self.inject_sources[mid] = (frame.rag_chunks, manager.domains if progressive else [])
         return shown
 
-    async def render_request(self, compactor, messages, protected_batches):
+    async def render_request(self, compactor, messages, protected_batches, *, suppress_optional: bool = False):
         """Late-bind optional units on *every* turn; never write them to AgentLoop.messages."""
         counter = compactor.token_counter
         mid = counter.model_id
         chunks, domains = self.inject_sources[mid]
         skills = getattr(self.ctx.resources, "skills", []) or []
         negotiated = self.contexts.get(mid, {}).get("request_budget_supported") is True and compactor.budget.enabled
-        if not (chunks or domains or skills):
+        if suppress_optional or not (chunks or domains or skills):
             if negotiated:
-                self._finish(compactor, await counter.count(messages), 0)
+                self._finish(compactor, await counter.count(messages), 0, suppress_optional=suppress_optional)
             return messages
         frame = ContextFrame.from_turn(messages, protected_tool_batches=protected_batches)
         shown, spent = await self._inject(frame, chunks, domains, compactor)
@@ -212,7 +212,13 @@ class CandidateToolPresentation:
 
         return frame, max(0, await count(frame.to_messages()) - base_cost) if ceiling is not None else 0
 
-    def _finish(self, compactor, input_tokens, spent):
+    def has_host_injection_budget(self, model_id: str) -> bool:
+        """Return whether the last negotiated request offered optional headroom to the Host."""
+        opts = self.request_options.get(model_id)
+        directive = (opts or {}).get("extra_args", {}).get("_langbot_request_budget")
+        return isinstance(directive, dict) and (directive.get("max_injection_tokens") or 0) > 0
+
+    def _finish(self, compactor, input_tokens, spent, *, suppress_optional: bool = False):
         """Share unspent optional headroom with the Host that appends visual KB previews."""
         mid = compactor.token_counter.model_id
         args = compactor.budget.invocation_args(self.contexts.get(mid, {}))
@@ -221,10 +227,26 @@ class CandidateToolPresentation:
         directive = args["extra_args"]["_langbot_request_budget"]
         available = directive["window_tokens"] - input_tokens
         if compactor.budget.reserve_tokens and input_tokens > compactor.budget.input_tokens:
-            raise ContextTokenCounterRequiredError("Optional context would displace the reserved output budget")
+            msg = (
+                "Prepared input would displace the reserved output budget"
+                if suppress_optional
+                else "Optional context would displace the reserved output budget"
+            )
+            raise ContextTokenCounterRequiredError(msg)
         if available <= 0:
             raise ContextTokenCounterRequiredError("No output space remains after preparing the complete model input")
-        directive["max_output_tokens"] = min(directive["max_output_tokens"], available)
-        free = max(0, available - directive["max_output_tokens"])
-        directive["max_injection_tokens"] = min(free, max(0, (free + spent) * self.injection_percent // 100 - spent))
+        if suppress_optional:
+            directive["max_output_tokens"] = min(directive["max_output_tokens"], available)
+            directive["max_injection_tokens"] = 0
+        elif compactor.budget.reserve_tokens == 0:
+            # No fixed output reserve: share remaining window with Host optional media
+            # while guaranteeing at least 1 token remains for model output.
+            remaining_injection = max(0, (available + spent) * self.injection_percent // 100 - spent)
+            remaining_injection = min(remaining_injection, max(0, available - 1))
+            directive["max_output_tokens"] = min(directive["max_output_tokens"], available - remaining_injection)
+            directive["max_injection_tokens"] = remaining_injection
+        else:
+            directive["max_output_tokens"] = min(directive["max_output_tokens"], available)
+            free = max(0, available - directive["max_output_tokens"])
+            directive["max_injection_tokens"] = min(free, max(0, (free + spent) * self.injection_percent // 100 - spent))
         self.request_options[mid] = args

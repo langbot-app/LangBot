@@ -392,9 +392,43 @@ async def test_pinned_system_optional_context_preserves_prefix_across_tool_turns
     assert turn2_tokens <= base_turn2 + (1400 - base_turn2) // 2
 
 
-async def test_pinned_system_does_not_lock_empty_selection():
+async def test_zero_reserve_still_shares_optional_injection_headroom_with_host():
+    ctx, api, calls = make_run(
+        hints={"primary": hints(4096, 4096)},
+        config={"context-reserve-tokens": 0, "context-injection-percent": 25},
+    )
+    assert (await run(ctx, api))[-1] == "run.completed"
+    marker = calls[0]["extra_args"]["_langbot_request_budget"]
+    input_tokens = await api._count_tokens(**calls[0])
+    assert marker["max_injection_tokens"] > 0
+    assert marker["max_output_tokens"] > 0
+    assert input_tokens + marker["max_injection_tokens"] + marker["max_output_tokens"] <= 4096
+
+
+async def test_context_overflow_recovery_drops_optional_injections_when_no_history(monkeypatch):
+    chunks = [RagChunk("kb", "optional context " * 120, 0)]
+    monkeypatch.setattr(ContextAssembler, "_retrieve_rag_chunks", AsyncMock(return_value=chunks))
+    ctx, api, _ = make_run(hints={"primary": hints(4096, 256)}, config={"context-injection-percent": 25})
+    captures = []
+
+    async def invoke(**kwargs):
+        captures.append(kwargs)
+        if len(captures) == 1:
+            raise RuntimeError("context_length_exceeded: maximum context length reached")
+        return LLMInvokeResult(message=Message(role="assistant", content="recovered"))
+
+    api.invoke_llm_with_usage = invoke
+    assert (await run(ctx, api))[-1] == "run.completed"
+    assert len(captures) == 2
+    assert any("optional context" in str(m.content) for m in captures[0]["messages"])
+    assert not any("optional context" in str(m.content) for m in captures[1]["messages"])
+    assert captures[1]["extra_args"]["_langbot_request_budget"]["max_injection_tokens"] == 0
+
+
+async def test_pinned_system_does_not_lock_empty_selection_and_finish_distinguishes_suppress_error():
     from types import SimpleNamespace
 
+    from pkg.context_pipeline import ContextTokenCounterRequiredError
     from pkg.request_presentation import CandidateToolPresentation
 
     skills = [{"skill_name": "s0", "description": "desc " * 25}]
@@ -436,6 +470,12 @@ async def test_pinned_system_does_not_lock_empty_selection():
     moderate_messages = [Message(role="user", content="pad " * 450)]
     rendered_moderate = await presentation.render_request(compactor, moderate_messages, protected_batches=0)
     assert "<available_skills>" not in "\n".join(str(m.content) for m in rendered_moderate if m.role == "system")
+
+    # _finish() distinguishes suppress_optional=True error message when reserved output is displaced.
+    with pytest.raises(ContextTokenCounterRequiredError, match="Prepared input would displace"):
+        presentation._finish(compactor, budget.input_tokens + 10, spent=0, suppress_optional=True)
+    with pytest.raises(ContextTokenCounterRequiredError, match="Optional context would displace"):
+        presentation._finish(compactor, budget.input_tokens + 10, spent=0, suppress_optional=False)
 
 
 async def test_pinned_system_honors_injection_percent_above_fifty():
@@ -484,3 +524,21 @@ async def test_pinned_system_honors_injection_percent_above_fifty():
     assert [m.content for m in rendered2 if m.role == "system"] == [m.content for m in rendered1 if m.role == "system"]
     # base_cost + candidate_cost + final _inject spent + render_request _finish = 4 counts (no binary search).
     assert count_calls == 4
+
+
+async def test_context_overflow_recovery_suppresses_host_injection_budget_without_local_injections():
+    # No local RAG/skills/domains, so view == messages, but Host was still offered max_injection_tokens > 0.
+    ctx, api, _ = make_run(hints={"primary": hints(4096, 256)}, config={"context-injection-percent": 25})
+    captures = []
+
+    async def invoke(**kwargs):
+        captures.append(kwargs)
+        if len(captures) == 1:
+            raise RuntimeError("context_length_exceeded: maximum context length reached")
+        return LLMInvokeResult(message=Message(role="assistant", content="recovered"))
+
+    api.invoke_llm_with_usage = invoke
+    assert (await run(ctx, api))[-1] == "run.completed"
+    assert len(captures) == 2
+    assert captures[0]["extra_args"]["_langbot_request_budget"]["max_injection_tokens"] > 0
+    assert captures[1]["extra_args"]["_langbot_request_budget"]["max_injection_tokens"] == 0
