@@ -227,6 +227,9 @@ REQUIRED_CONTRACTS = {
         'semantic_workflow_routing',
         'semantic_workflow_row_import',
         'semantic_workflow_selection',
+        'semantic_workspace_chat_bindings',
+        'semantic_workspace_chat_editors',
+        'semantic_workspace_chat_replacement',
     },
     'daily_journey': {
         'async_recovery',
