@@ -5,6 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from langbot_plugin.api.entities.builtin.provider.message import Message
+from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 
 from langbot.pkg.agent import delegation, schedule_executor
 from langbot.pkg.agent.runner.context_extensions import prepare_run_context
@@ -12,6 +14,7 @@ from langbot.pkg.agent.runner.execution_context import build_execution_query
 from langbot.pkg.api.context import ExecutionContext, PrincipalContext, PrincipalType
 from langbot.pkg.box.binding import BoxRunContext
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
+from tests.unit_tests.agent.test_handoff_ledger import TARGET, accept, ledger  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
 EXECUTION = ExecutionContext(
@@ -162,3 +165,32 @@ async def test_delegation_rechecks_target_and_installation_authority(host):
     host.grants['workspace_operations'].remove('agent.delegation.receipt')
     with pytest.raises(PermissionError):
         await submit()
+
+
+@pytest.mark.parametrize(
+    'trailing, terminal, expected',
+    [(0, None, 'ready'), (1, None, 'ready'), (17, None, 'ready'), (2, 'revised', 'revised'), (1, '', '')],
+)
+async def test_delegation_receipt_selects_the_last_assistant_message(ledger, trailing, terminal, expected):  # noqa: F811
+    owner = ['plugin', 'team']
+    workspace, run_id = TARGET['workspace_id'], TARGET['run_id']
+    await accept(ledger, payload={'owner': owner, 'fingerprint': 'assignment'})
+    claim = await ledger.claim_handoff(workspace_id=workspace)
+    await ledger.create_run(**TARGET, handoff_token=claim['claim_token'])
+
+    # The SDK permits a separate run completion after several completed messages.
+    events = [
+        RunnerResult.message_completed(run_id, Message(role='assistant', content=text)) for text in ('draft', 'ready')
+    ]
+    for index in range(trailing):
+        tool = Message(role='tool', tool_call_id=str(index), content='stored')
+        events.append(RunnerResult.message_completed(run_id, tool))
+    final = Message(role='assistant', content=terminal) if terminal is not None else None
+    events.append(RunnerResult.run_completed(run_id, message=final))
+    for sequence, event in enumerate(events, start=1):
+        await ledger.append_event(run_id=run_id, sequence=sequence, event_type=event.type.value, data=event.data)
+    await ledger.finalize_run(run_id=run_id, status='completed')
+
+    receipt = await ledger.delegation_receipt(workspace, run_id, owner, can_read_files=False)
+    assert receipt['status'] == 'completed'
+    assert receipt['result_summary'] == expected

@@ -982,8 +982,9 @@ class RunLedgerStore:
             text = ''
             withheld = bool(handoff.get('with_files')) and not can_read_files
             if run.status == 'completed' and not withheld:
-                # A terminal run.completed can carry the message itself or follow message.completed.
-                replies = await session.scalars(
+                # A terminal event can omit its message. Stream past trailing tool
+                # results without loading the full transcript into memory.
+                replies = await session.stream_scalars(
                     sqlalchemy.select(AgentRunEvent.data_json)
                     .where(
                         AgentRunEvent.run_id == run_id,
@@ -991,23 +992,26 @@ class RunLedgerStore:
                         AgentRunEvent.type.in_(['run.completed', 'message.completed']),
                     )
                     .order_by(AgentRunEvent.sequence.desc())
-                    .limit(2)
+                    .execution_options(yield_per=8)
                 )
-                for data in replies:
-                    message = _json_loads(data, {}).get('message')
-                    if isinstance(message, dict) and message.get('role') == 'assistant':
-                        content = message.get('content')
-                        if isinstance(content, str):
-                            text = content
-                        elif isinstance(content, list):
-                            text = ''.join(
-                                part['text']
-                                for part in content
-                                if isinstance(part, dict)
-                                and part.get('type') == 'text'
-                                and isinstance(part.get('text'), str)
-                            )
-                        break
+                try:
+                    async for data in replies:
+                        message = _json_loads(data, {}).get('message')
+                        if isinstance(message, dict) and message.get('role') == 'assistant':
+                            content = message.get('content')
+                            if isinstance(content, str):
+                                text = content
+                            elif isinstance(content, list):
+                                text = ''.join(
+                                    part['text']
+                                    for part in content
+                                    if isinstance(part, dict)
+                                    and part.get('type') == 'text'
+                                    and isinstance(part.get('text'), str)
+                                )
+                            break
+                finally:
+                    await replies.close()
             return {
                 'run_id': run_id,
                 'status': run.status,
