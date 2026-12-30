@@ -8,6 +8,9 @@ metadata:
   icon: bailian.png
 spec:
   litellm_provider: openai
+  litellm_chat:
+    provider: dashscope
+    client: openai
   config:
   - name: base_url
     label:

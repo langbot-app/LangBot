@@ -1170,6 +1170,12 @@ class ModelManager:
             from .requesters import litellmchat
 
             config['custom_llm_provider'] = litellm_provider
+            spec = requester_manifest.spec
+            chat = spec.get('litellm_chat') if isinstance(spec, dict) else None
+            if chat:
+                default_url = next((item.get('default') for item in spec['config'] if item['name'] == 'base_url'), None)
+                if default_url and (provider_entity.base_url or '').rstrip('/') == default_url.rstrip('/'):
+                    config['litellm_chat'] = chat
             requester_inst = litellmchat.LiteLLMRequester(ap=self.ap, config=config)
             self.ap.logger.debug(
                 f'Using LiteLLMRequester for {provider_entity.requester} '
