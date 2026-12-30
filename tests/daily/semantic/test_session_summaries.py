@@ -60,7 +60,7 @@ async def _ingress(service, event, conversation, actor=None, name=None, route='i
     )
 
 
-@pytest.mark.contract('semantic_session_receipts')
+@pytest.mark.contract('semantic_monitoring_session_receipts')
 @semantic_examples
 @given(
     group=st.sampled_from(['office', 'a_b', '甲📦', 'case%2']),
@@ -118,7 +118,7 @@ async def test_replayed_inputs_and_late_links_agree_with_group_history_and_picke
         assert (candidate['id'], candidate['message_count']) == (group, total)
 
 
-@pytest.mark.contract('semantic_session_search')
+@pytest.mark.contract('semantic_monitoring_session_search')
 @semantic_examples
 @given(
     punctuation=st.sampled_from(['_', '%', '\\', '/', '-']),
@@ -151,7 +151,7 @@ async def test_literal_sender_search_agrees_in_monitoring_and_the_chat_picker(pu
         assert await service.get_sessions(CHAT, user_query=query, limit=1, offset=1) == ([], 1)
 
 
-@pytest.mark.contract('semantic_session_retention')
+@pytest.mark.contract('semantic_monitoring_session_retention')
 @semantic_examples
 @given(ages=st.lists(st.integers(2, 12), min_size=1, max_size=5), batch=st.integers(1, 4), replies=st.integers(1, 3))
 @example(ages=[5, 2, 4, 2], batch=1, replies=2)
