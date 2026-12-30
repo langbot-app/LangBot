@@ -41,9 +41,6 @@
 - pattern: 'runtime|RUNTIME.IO|receive||Skipping non-JSON output on stdio connection'
   reason: Expected startup/non-JSON output lines from stdio fixture plugins (3 in daily/api, up to 6 in core-smoke).
   max_count: 6
-- pattern: 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
-  reason: Stdio plugin connections may close a few milliseconds ahead of the Runtime shutdown flag (up to 5 fixture workers).
-  max_count: 5
 - pattern: 'runtime|RUNTIME.PLUGIN|_stop_installation_worker||Failed to notify revoked plugin worker: Connection closed'
   reason: Revocation races the closed worker at Runtime shutdown.
   max_count: 1

@@ -36,6 +36,35 @@ def test_runtime_reaps_leader_before_signalling_stdio_workers(monkeypatch, tmp_p
     assert events == ['terminate leader', 'reap leader', *([signal.SIGTERM] if os.name == 'posix' else [])]
 
 
+def test_lifecycle_runtime_stops_each_generation_once(monkeypatch, tmp_path):
+    from tests.e2e.test_artifact_lifecycle_soak import RuntimeProcess
+
+    processes = [Mock(pid=pid, returncode=0) for pid in (4412, 4413)]
+    for proc in processes:
+        proc.poll.return_value = None
+    launch = Mock(side_effect=processes)
+
+    def group_signal(pid, sig):
+        if sig == 0:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(subprocess, 'Popen', launch)
+    monkeypatch.setattr(os, 'killpg', group_signal, raising=False)
+
+    runtime = RuntimeProcess(tmp_path, (5400, 5401))
+    for generation, proc in enumerate(processes, start=1):
+        runtime.start()
+        assert runtime.process is proc
+        runtime.stop()
+        runtime.stop()
+        assert runtime.process is None
+        proc.terminate.assert_called_once_with()
+        proc.wait.assert_called_once()
+        for stream in ('stdout', 'stderr'):
+            log = launch.call_args.kwargs[stream]
+            assert log.closed and log.name == str(tmp_path / f'soak-runtime-{generation}.{stream}.log')
+
+
 @pytest.mark.parametrize(('already_exited', 'code'), [(True, 0), (True, 7), (False, 7)])
 def test_unexpected_runtime_exit_is_not_a_clean_teardown(monkeypatch, tmp_path, already_exited, code):
     proc = Mock(pid=4412, returncode=code)

@@ -138,12 +138,12 @@ def require_clean_runtime_exit(proc: subprocess.Popen):
 
 
 @contextmanager
-def start_plugin_runtime(runner_e2e_tmpdir, runner_runtime_ports):
+def start_plugin_runtime(runner_e2e_tmpdir, runner_runtime_ports, *, log_prefix='plugin-runtime'):
     """Start the real SDK plugin runtime over WebSocket."""
     control_port, debug_port = runner_runtime_ports
     with (
-        (runner_e2e_tmpdir / 'plugin-runtime.stdout.log').open('wb') as stdout,
-        (runner_e2e_tmpdir / 'plugin-runtime.stderr.log').open('wb') as stderr,
+        (runner_e2e_tmpdir / f'{log_prefix}.stdout.log').open('wb') as stdout,
+        (runner_e2e_tmpdir / f'{log_prefix}.stderr.log').open('wb') as stderr,
     ):
         proc = subprocess.Popen(
             [
