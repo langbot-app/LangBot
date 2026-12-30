@@ -205,6 +205,20 @@ class SchedulerRepository:
         data.setdefault('recent_runs_json', [])
         self._normalize_values(data)
         async with self._edit_uow(workspace_uuid) as uow:
+            if (
+                self._workflow_revision is not None
+                and data['owner_type'] == 'workflow'
+                and data.get('owner_ref') == self._workflow_revision[0]
+                and data.get('owner_key')
+            ):
+                # Two projections of the same revision may both have seen an empty list.
+                # Recheck under the source lock without resetting a pause or the next tick.
+                query = self._owner_query(workspace_uuid, 'workflow', data['owner_ref'], data['owner_key'])
+                existing = (await uow.execute(query.with_for_update())).scalar_one_or_none()
+                if existing is not None:
+                    if existing.status == 'archived':
+                        raise ScheduleChanged('Schedule was archived during projection')
+                    return existing
             task = ScheduledTask(**data)
             uow.session.add(task)
             await uow.flush()
@@ -225,20 +239,21 @@ class SchedulerRepository:
                 )
             ).scalar_one_or_none()
 
+    @staticmethod
+    def _owner_query(workspace_uuid: str, owner_type: str, owner_ref: str, owner_key: str):
+        return sa.select(ScheduledTask).where(
+            ScheduledTask.workspace_uuid == workspace_uuid,
+            ScheduledTask.owner_type == owner_type,
+            ScheduledTask.owner_ref == owner_ref,
+            ScheduledTask.owner_key == owner_key,
+        )
+
     async def get_task_by_owner_key(
         self, workspace_uuid: str, owner_type: str, owner_ref: str, owner_key: str
     ) -> ScheduledTask | None:
         async with self._read_uow(workspace_uuid) as uow:
-            return (
-                await uow.execute(
-                    sa.select(ScheduledTask).where(
-                        ScheduledTask.workspace_uuid == workspace_uuid,
-                        ScheduledTask.owner_type == owner_type,
-                        ScheduledTask.owner_ref == owner_ref,
-                        ScheduledTask.owner_key == owner_key,
-                    )
-                )
-            ).scalar_one_or_none()
+            query = self._owner_query(workspace_uuid, owner_type, owner_ref, owner_key)
+            return (await uow.execute(query)).scalar_one_or_none()
 
     async def list_tasks(self, workspace_uuid: str, *, include_archived: bool = False) -> list[ScheduledTask]:
         async with self._read_uow(workspace_uuid) as uow:
