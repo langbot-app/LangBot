@@ -17,6 +17,7 @@ from langbot.pkg.api.http.service.model import (
     TTSModelsService,
 )
 from langbot.pkg.api.http.service.provider import ModelProviderService
+from langbot.pkg.core.task_boundary import create_detached_task
 from langbot.pkg.entity.persistence.model import (
     ASRModel,
     CodexCredential,
@@ -50,8 +51,8 @@ class LocalRequester(ProviderAPIRequester):
 
 
 @pytest.fixture
-async def catalog(tmp_path):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "catalog.db"}')
+async def catalog(tmp_path, request):
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "catalog.db"}', **getattr(request, 'param', {}))
     ap = SimpleNamespace(
         logger=Mock(),
         instance_config=SimpleNamespace(data={}),
@@ -166,3 +167,131 @@ async def test_shutdown_never_republishes_new_providers(catalog, close_early):
     assert not manager._creation_views
     assert set(original) <= set(catalog.closed)
     assert len(set(catalog.closed)) == len(catalog.closed)
+
+
+@pytest.mark.parametrize('action', ['create', 'move', 'delete'])
+@pytest.mark.parametrize('mode', ['oss', 'cloud'])
+async def test_existing_providers_keep_model_edits_private_until_commit(catalog, action, mode):
+    db, manager = catalog.persistence_mgr, catalog.model_mgr
+    first, second = await add_provider(catalog, 'A'), await add_provider(catalog, 'B')
+    if mode == 'cloud':
+        db.mode = PersistenceMode.CLOUD_RUNTIME
+        await manager.ensure_workspace_loaded(CTX)
+
+    async def create(kind, service, provider):
+        options = {'auto_set_to_default_pipeline': False} if kind == 'llm' else {}
+        return await getattr(service, f'create_{kind}_model')(CTX, {'name': kind, 'provider_uuid': provider}, **options)
+
+    services = {kind: service(catalog) for service, kind, _ in FAMILIES}
+    keys = {}
+    if action != 'create':
+        async with db.tenant_scope('studio'):
+            for kind, service in services.items():
+                keys[kind] = await create(kind, service, first)
+
+    async def bindings():
+        result = {}
+        for kind in services:
+            lookup = getattr(manager, 'get_model_by_uuid' if kind == 'llm' else f'get_{kind}_model_by_uuid')
+            try:
+                model = await lookup(CTX, keys[kind])
+            except ValueError as exc:
+                assert 'not found' in str(exc)
+            else:
+                provider_id = model.provider.provider_entity.uuid
+                assert model.provider is await manager.get_provider_by_uuid(CTX, provider_id)
+                assert model.provider.requester not in catalog.closed
+                result[kind] = provider_id
+        return result
+
+    before = {} if action == 'create' else dict.fromkeys(services, first)
+    after = {} if action == 'delete' else dict.fromkeys(services, second)
+
+    async def change(rollback):
+        async with db.tenant_uow('studio'):
+            for kind, service in services.items():
+                if action == 'create':
+                    keys[kind] = await create(kind, service, second)
+                elif action == 'move':
+                    await getattr(service, f'update_{kind}_model')(CTX, keys[kind], {'provider_uuid': second})
+                else:
+                    await getattr(service, f'delete_{kind}_model')(CTX, keys[kind])
+            assert await bindings() == after
+            assert set(await manager.runtime_llm_models_for_workspace(CTX)) == ({keys['llm']} if after else set())
+            if rollback:
+                raise RuntimeError('aborted batch')
+            assert await create_detached_task(bindings()) == before
+
+    with pytest.raises(RuntimeError, match='aborted batch'):
+        await change(True)
+    assert await bindings() == before
+    await change(False)
+    async with db.tenant_uow('studio'):
+        assert await bindings() == after
+    assert await bindings() == after
+    catalog.logger.exception.assert_not_called()
+
+
+async def _chat(catalog, provider, name):
+    return await LLMModelsService(catalog).create_llm_model(
+        CTX, {'provider_uuid': provider, 'name': name}, auto_set_to_default_pipeline=False
+    )
+
+
+@pytest.mark.parametrize('catalog', [{'pool_size': 1, 'max_overflow': 0, 'pool_timeout': 0.5}], indirect=True)
+async def test_next_transaction_can_read_a_committed_model_while_holding_the_only_connection(catalog, monkeypatch):
+    db, manager = catalog.persistence_mgr, catalog.model_mgr
+    key = await _chat(catalog, await add_provider(catalog), 'old')
+    checked_out = asyncio.Event()
+    refresh = manager.refresh_workspace_models
+
+    async def slow_refresh(*args, **kwargs):
+        await checked_out.wait()
+        return await refresh(*args, **kwargs)
+
+    monkeypatch.setattr(manager, 'refresh_workspace_models', slow_refresh)
+    try:
+        async with db.tenant_uow('studio'):
+            await LLMModelsService(catalog).update_llm_model(CTX, key, {'name': 'saved'})
+        async with db.tenant_uow('studio'):
+            await db.execute_async(sa.select(LLMModel.uuid))
+            checked_out.set()
+            assert (await manager.get_model_by_uuid(CTX, key)).model_entity.name == 'saved'
+    finally:
+        checked_out.set()
+    catalog.logger.exception.assert_not_called()
+
+
+@pytest.mark.parametrize('rollback', [False, True])
+async def test_editing_another_model_preserves_held_models_for_future_provider_reloads(catalog, rollback):
+    manager = catalog.model_mgr
+    first, second = await add_provider(catalog, 'A'), await add_provider(catalog, 'B')
+    a = await _chat(catalog, first, 'unchanged')
+    b = await _chat(catalog, second, 'edit')
+    held = await manager.get_model_by_uuid(CTX, a)
+    previous = held.provider
+    try:
+        async with catalog.persistence_mgr.tenant_uow('studio'):
+            await LLMModelsService(catalog).update_llm_model(CTX, b, {'name': 'saved'})
+            if rollback:
+                raise RuntimeError('cancel edit')
+    except RuntimeError as exc:
+        assert rollback and str(exc) == 'cancel edit'
+
+    await catalog.provider_service.update_provider(CTX, first, {'base_url': 'https://updated.invalid'})
+    current = await manager.get_provider_by_uuid(CTX, first)
+    assert held.provider is current
+    assert held is await manager.get_model_by_uuid(CTX, a)
+    assert previous.requester in catalog.closed and current.requester not in catalog.closed
+    assert current.requester.requester_cfg['base_url'] == 'https://updated.invalid'
+
+
+async def test_existing_model_edit_can_be_followed_by_a_new_provider_in_the_same_batch(catalog):
+    manager = catalog.model_mgr
+    key = await _chat(catalog, await add_provider(catalog), 'original')
+    async with catalog.persistence_mgr.tenant_uow('studio'):
+        await LLMModelsService(catalog).update_llm_model(CTX, key, {'name': 'saved'})
+        next_provider = await add_provider(catalog, 'new')
+        await LLMModelsService(catalog).update_llm_model(CTX, key, {'provider_uuid': next_provider})
+    model = await manager.get_model_by_uuid(CTX, key)
+    assert (model.model_entity.name, model.provider.provider_entity.uuid) == ('saved', next_provider)
