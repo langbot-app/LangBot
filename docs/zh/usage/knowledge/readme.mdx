@@ -137,7 +137,7 @@ LocalAgent 0.2.24 新增「自动检索知识库」开关（`knowledge-auto-retr
 
 模型可用 `knowledge` 的 `list`、`search`、`read` 列库、搜索和阅读原文。搜索范围限于已选且获授权的库。指定单库用 `kb_id`，指定多库用非空且不重复的 `kb_ids` 数组。结果为空时先看 `failed_kb_ids`，区分未命中与检索失败。
 
-仍在使用退役插件 AgenticRAG 的工作区，请在管理员核对各入口、等待运行结束并完成备份前保留旧版本组合。Cloud 运维和自部署管理员按[迁移与回滚指南](https://github.com/langbot-app/LangBot/blob/master/dev-docs/architecture/agentic-rag-retirement.md)切换。新装时不要导入旧离线包。
+仍在使用 AgenticRAG 0.1.8 时，先备份数据库和插件包，暂停新请求，等待运行结束，再升级到 LocalAgent 0.2.24。管理员停服后，将 `LANGBOT_MIGRATION_URL` 指向原数据库，执行 `python -m langbot.pkg.persistence.retire_agentic_rag WORKSPACE_UUID preview`。处理所有提示后，将 `preview` 换成 `apply`，再重启并验证原会话。回滚需在停服后执行 `rollback` 并恢复旧版本组合。验证完成前保留旧安装。
 
 主动搜索结果超过 `max-tool-result-chars` 时，LocalAgent 会缩短片段并标记 `truncated`。空间不足时会先省略文档名，再移除排名靠后的命中。模型仍可看到预算内保留的来源标识和检索失败的知识库。可减小 `top_k` 或提高字符上限。如果连一条来源信息都放不下，工具会报告预算不足。上限低于 19 个字符时，模型只能收到错误的截断预览和通用提示。
 

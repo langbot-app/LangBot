@@ -137,7 +137,7 @@ LocalAgent 0.2.24 adds **Automatic knowledge retrieval** (`knowledge-auto-retrie
 
 Use `knowledge` with `list`, `search` or `read`. Search only selected, authorized bases. Pass one `kb_id` or a non-empty array of distinct `kb_ids`. Check `failed_kb_ids` before treating an empty result as a miss.
 
-For an existing installation of the retired AgenticRAG plugin, keep the old stack until your administrator has checked every route, drained active runs and backed up the workspace. Cloud operators and self-hosted administrators should follow the [cutover and rollback guide](https://github.com/langbot-app/LangBot/blob/master/dev-docs/architecture/agentic-rag-retirement.md). Do not import an old package into a new installation.
+For AgenticRAG 0.1.8, back up the database and plugin packages, pause new requests, drain runs and upgrade to LocalAgent 0.2.24. With services stopped, set `LANGBOT_MIGRATION_URL` to the existing database and run `python -m langbot.pkg.persistence.retire_agentic_rag WORKSPACE_UUID preview`. Resolve all reported items, replace `preview` with `apply`, then restart and verify the original conversation. Keep the old installation until verification. To revert, stop services, run `rollback` and restore the previous versions.
 
 If a `knowledge` search exceeds `max-tool-result-chars`, LocalAgent shortens snippets and marks the result as `truncated`. It can omit document names and then lower-ranked hits to make room for source IDs and the list of knowledge bases that failed. Reduce `top_k` or raise the character limit to see more of each hit. If even one source cannot fit, the tool reports a budget error. Below 19 characters, only a generic preview of the error fits the configured preview limit.
 

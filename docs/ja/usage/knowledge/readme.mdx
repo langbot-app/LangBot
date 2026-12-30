@@ -137,7 +137,7 @@ LocalAgent 0.2.24 の自動検索（`knowledge-auto-retrieve`）は既定でオ�
 
 `knowledge` では `list`、`search`、`read` が使えます。選択済みで許可されたベースから、単一の `kb_id` または重複のない空でない `kb_ids` 配列で検索対象を指定します。該当なしと判断する前に `failed_kb_ids` を確認してください。
 
-廃止対象の AgenticRAG が稼働中の場合は、管理者が各経路を確認し、実行中の処理を完了してバックアップを取るまで旧構成を維持してください。Cloud 運用者とセルフホスト管理者は[移行と復元の手順](https://github.com/langbot-app/LangBot/blob/master/dev-docs/architecture/agentic-rag-retirement.md)に従ってください。新規環境には旧パッケージを取り込まないでください。
+AgenticRAG 0.1.8 を使用中の場合は、データベースとプラグインをバックアップし、新規受付を停止して実行中の処理が終わってから LocalAgent 0.2.24 に更新します。サービス停止中に `LANGBOT_MIGRATION_URL` に既存のデータベースを指定し、`python -m langbot.pkg.persistence.retire_agentic_rag WORKSPACE_UUID preview` を実行します。指摘事項を解消してから `preview` を `apply` に置き換えて実行し、再起動後に元の会話を確認します。確認が終わるまで旧環境を保持してください。復元時はサービスを停止し、`rollback` を実行して旧バージョンに戻します。
 
 `knowledge` の検索結果が `max-tool-result-chars` を超えると、LocalAgent は抜粋を短くし、結果に `truncated` を付けます。出典の ID と検索に失敗したナレッジベースの一覧を残すため、必要に応じて文書名、次に下位の検索結果を省きます。各抜粋を長くするには、`top_k` を小さくするか文字数の上限を引き上げてください。出典が 1 件も収まらない場合は、文字数の上限を超えたことを示すエラーを返します。上限が 19 文字未満の場合、モデルにはエラーの冒頭と共通の省略メッセージが届きます。
 
