@@ -890,6 +890,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
 | [Session metamorphic checks](../../tests/daily/semantic/test_session_relations.py) | Compare a conversation with its per-member partition, the live summaries with a resumed backfill, and the history before and after redelivery. A distinct message on a reused event must still add one credit. |
 | [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
+| [Reporting transformations](../../tests/daily/semantic/test_reporting_relations.py) | Compare assistant exports across equivalent time zones and page boundaries, recombine usage windows and check provider totals through Chat and Workflow calls |
 | [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
 | [Interrupted workflows](../../tests/daily/semantic/test_interrupted_workflows.py) | History cleanup during waits, local and elapsed memory expiry after a delay, interleaved messages and cancellation in a shared chat |
