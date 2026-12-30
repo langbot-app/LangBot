@@ -880,6 +880,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
 | [Pipeline upgrades](../../tests/daily/semantic/test_pipeline_cutover.py) | Query routing, plugin bindings and session invalidation after chat upgrades, activation retry after pruning missing resources and recovery of partially migrated batches |
 | [Bot routing](../../tests/daily/semantic/test_bot_routing.py) | Draft and saved route precedence, matching across message parts, quota previews and policy reloads |
+| [Workspace Chats](../../tests/daily/semantic/test_workspace_chats.py) | Same-name Chats in separate workspaces, concurrent binding edits, live Query policies and retirement after the last bot moves |
 | [Workflow data](../../tests/daily/semantic/test_data_flow.py) | Item positions, missing and typed answers, import failures, branch priority and delivered text |
 | [Run recovery](../../tests/daily/semantic/test_run_lifecycle.py) | Completed tool results across event pages and which interrupted questions can be asked again |
 | [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
