@@ -197,7 +197,7 @@ class RunnerConfigResolver:
                 ) from exc
             raise ValueError(
                 f"Pipeline config field 'ai.runner.id' must be a plugin Runner ID "
-                f"('plugin:<author>/<plugin>/<runner>'), got {runner_id!r}"
+                f"('plugin:<author>/<plugin>/<runner>') or a runtime ID ('runtime:<node>/<harness>'), got {runner_id!r}"
             ) from exc
 
     @staticmethod
