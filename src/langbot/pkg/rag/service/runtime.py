@@ -333,6 +333,9 @@ class RAGRuntimeService:
             execution_context.workspace_uuid, operation='knowledge'
         ) as uow:
             await self._lock_chunk_writes(uow, execution_context, kb, mode)
+            # LangRAG echoes the physical generation during delete_document.
+            # A filter-based vector operation is an independent deletion.
+            generation_callback = plugin_id == LANGRAG_PLUGIN_ID and len(file_ids or ()) == 1 and not filters
             if mode == 'hybrid' and not file_ids:
                 file_ids = _file_filter(filters['file_id']) if set(filters) == {'file_id'} else None
                 if file_ids is None:
@@ -347,6 +350,10 @@ class RAGRuntimeService:
                 current = await self._vector_file_ids(execution_context, kb, logical)
                 if current != file_ids:
                     raise WorkspaceNotFoundError('Knowledge document generation has changed')
+                if generation_callback and draft_owner(file_ids[0]):
+                    # Validate the generation, but keep published rows until
+                    # Core receives the reply. A lost reply leaves a live file.
+                    return 0
                 file_ids = logical
             return await self._delete_vectors(execution_context, kb, mode, file_ids, filters)
 
