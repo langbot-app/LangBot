@@ -153,7 +153,9 @@ class CandidateToolPresentation:
         if domains:
 
             def overview(limit):
-                return _guidance(frame, format_domains_overview(domains[:limit]))
+                return _guidance(
+                    frame, format_domains_overview(domains[:limit], max_chars=None if ceiling is not None else 1500)
+                )
 
             frame = (
                 overview(len(domains))

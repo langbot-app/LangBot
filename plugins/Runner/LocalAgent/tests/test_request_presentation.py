@@ -308,3 +308,20 @@ async def test_model_level_floor_selected_without_changing_requested_reasoning(l
         assert calls[0]["extra_args"]["_langbot_request_budget"]["max_output_tokens"] == max(2048, floor)
     else:
         assert "extra_args" not in calls[0]
+
+
+async def test_dynamic_domain_overview_does_not_admit_a_partial_record():
+    from pkg.workspace_tools import format_domains_overview
+
+    domain = {"domain": "example", "label": {"en_US": "Example"}, "count": 1, "summary": "long " * 400 + "END"}
+    assert "END" not in format_domains_overview([domain])  # Compatibility for fixed, unbudgeted callers.
+    complete = format_domains_overview([domain], max_chars=None)
+    assert domain["summary"] in complete
+    ctx, api, calls = make_run(
+        ops=[op("example.heavy", 2200)],
+        hints={"primary": hints(1800, 256)},
+        config={"workspace-direct-threshold": 0, "context-injection-percent": 5},
+    )
+    ctx.resources.workspace_operations[0].domain_summary = domain["summary"]
+    assert (await run(ctx, api))[-1] == "run.completed"
+    assert "Available workspace capability domains:" not in str(calls[0]["messages"])

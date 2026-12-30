@@ -117,8 +117,8 @@ def normalize_operation(op: Any) -> NormalizedOperation:
     )
 
 
-def format_domains_overview(domain_list: list[dict[str, Any]], max_chars: int = 1500) -> str:
-    """Format domain overview with a strict character budget (<= 1500 chars)."""
+def format_domains_overview(domain_list: list[dict[str, Any]], max_chars: int | None = 1500) -> str:
+    """Use the legacy character cap unless the caller budgets complete rows by token cost."""
     if not domain_list:
         return ""
     header = "Available workspace capability domains:\n"
@@ -131,7 +131,7 @@ def format_domains_overview(domain_list: list[dict[str, Any]], max_chars: int = 
         count = d.get("count", 0)
         summary = d.get("summary", "")
         line = f"- {name} ({zh}, {count} ops): {summary}" if summary else f"- {name} ({zh}, {count} ops)"
-        if current_len + len(line) + 1 > max_chars:
+        if max_chars is not None and current_len + len(line) + 1 > max_chars:
             prefix = f"- {name} ({zh}, {count} ops): "
             available = max_chars - current_len - len(prefix) - 4
             if available > 10:
