@@ -875,12 +875,18 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Chat history](../../tests/daily/semantic/test_conversations.py) | Busy and repeated resets, model history and search visibility across tabs and workspaces, text retry on interleaved threads |
 | [Concurrent edits](../../tests/daily/semantic/test_revisions.py) | Stale workflow and schedule changes, rollback and retry, dispatch after commit, [knowledge initialization racing with a newer save](../../tests/daily/semantic/test_knowledge_revisions.py) |
 | [Model providers](../../tests/daily/semantic/test_provider_lifecycle.py) | Default model references, stale edits across model families, rollback and cache eviction after a batch deletion |
+| [Model dispatch](../../tests/daily/semantic/test_model_dispatch.py) | Provider edits, model moves and rollback through Workflow requests, usage records, embeddings and reranking |
 | [Index recovery](../../tests/daily/semantic/test_index_restart.py) | Reload after interrupted ingestion or a lost deletion reply, stale generations, and stable passage IDs across incremental edits |
+| [Library lifecycle](../../tests/daily/semantic/test_library_lifecycle.py) | Retrieval settings across warm Core instances, vector rebuilds after partial failures and late results after same-name recreation |
+| [Workspace search](../../tests/daily/semantic/test_search_settings.py) | Workspace provider changes between assistant rounds, connection probes with a warm or cold cache and recovery after unsuccessful responses |
 | [Document search](../../tests/daily/semantic/test_knowledge_documents.py) | Markdown edits, conflicting publications, timeouts and rollback through LangRAG and SQLite FTS5, including Agent citations after renames |
 | [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
+| [Pipeline upgrades](../../tests/daily/semantic/test_pipeline_cutover.py) | Query routing, plugin bindings and session invalidation after chat upgrades, activation retry after pruning missing resources and recovery of partially migrated batches |
 | [Bot routing](../../tests/daily/semantic/test_bot_routing.py) | Draft and saved route precedence, matching across message parts, quota previews and policy reloads |
+| [Workspace Chats](../../tests/daily/semantic/test_workspace_chats.py) | Same-name Chats in separate workspaces, concurrent binding edits, live Query policies and retirement after the last bot moves |
 | [Workflow data](../../tests/daily/semantic/test_data_flow.py) | Item positions, missing and typed answers, import failures, branch priority and delivered text |
 | [Run recovery](../../tests/daily/semantic/test_run_lifecycle.py) | Completed tool results across event pages and which interrupted questions can be asked again |
+| [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
 | [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
 | [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |

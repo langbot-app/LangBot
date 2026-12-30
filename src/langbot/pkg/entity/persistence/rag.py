@@ -59,6 +59,7 @@ class KnowledgeBase(Base):
 
     ALL_DB_FIELDS = CREATE_FIELDS | {
         'workspace_uuid',
+        'config_revision',
         'deleting',
         'legacy_vector_collection',
         'retrieval_mode',

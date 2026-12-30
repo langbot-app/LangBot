@@ -268,6 +268,37 @@ async def test_session_search_matches_user_id_or_name_within_workspace(service, 
     }
 
 
+@pytest.mark.parametrize('separator', ['_', '%', '\\', '/', '\\%', '/_'])
+async def test_session_search_treats_sender_punctuation_literally(service, separator):
+    context = _context(WORKSPACE_A)
+    match = f'prefix-Ab{separator}Cd-suffix'
+    near = f'Ab{separator[:-1]}XCd'
+    for identity, user_id, user_name in [
+        ('by-id', match, None),
+        ('by-name', 'guest', match),
+        ('different-id', near, 'Alice'),
+        ('different-name', 'other', near),
+        ('missing-character', 'AbCd', 'AbCd'),
+    ]:
+        await service.record_message(
+            context,
+            bot_id='same-bot',
+            bot_name='Same Bot',
+            pipeline_id='same-pipeline',
+            pipeline_name='Same Pipeline',
+            session_id=identity,
+            message_content='hello',
+            user_id=user_id,
+            user_name=user_name,
+        )
+
+    query = f'  aB{separator}cD  '
+    rows, total = await service.get_sessions(context, user_query=query)
+    assert total == 2
+    assert {row['session_id'] for row in rows} == {'by-id', 'by-name'}
+    assert await service.get_sessions(context, user_query=query, offset=2) == ([], 2)
+
+
 async def test_tool_call_inherits_context_from_connection_message_row(service):
     context = _context(WORKSPACE_A)
     message_id = await _record_message(service, context, 'tool context')

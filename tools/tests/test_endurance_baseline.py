@@ -751,6 +751,18 @@ case "$*" in
   *) exit 99 ;;
 esac
 echo "$kind" >> calls
+# Emulate a large response failing after the first page. Retrying
+# the original page size keeps failing at the same point.
+if [[ "$MODE" == recover && ( "$kind" == jobs || "$kind" == artifacts ) ]]; then
+  [[ "$2" == --paginate ]] || exit 90
+  echo "$3" >> pages
+  if [[ "$3" == *per_page=100* ]]; then
+    echo corrupt-page
+    echo "gh: Server Error (HTTP 502)" >&2
+    exit 1
+  fi
+  touch "$kind.once"
+fi
 if [[ "$MODE" != recover || ! -e "$kind.once" ]]; then
   touch "$kind.once"
   if [[ "$kind" == download ]]; then
@@ -806,6 +818,14 @@ esac
                     calls, [kind for kind in ('runs', 'jobs', 'artifacts', 'download') for _ in range(attempts)]
                 )
                 self.assertEqual((baseline / 'pg/complete').read_text().strip(), 'ok')
+                self.assertEqual(
+                    (root / 'pages').read_text().splitlines(),
+                    [
+                        f'repos/org/project/actions/runs/49/{endpoint}?per_page={size}{suffix}'
+                        for endpoint, suffix in [('jobs', '&filter=latest'), ('artifacts', '')]
+                        for size in (100, 30)
+                    ],
+                )
                 self.assertFalse((baseline / 'pg/partial').exists())
                 for name in ('runs.tsv', 'passed-jobs.txt', 'artifacts.txt'):
                     self.assertNotIn('corrupt-page', (baseline / name).read_text())

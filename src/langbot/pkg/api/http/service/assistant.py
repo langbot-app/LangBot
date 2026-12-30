@@ -1132,14 +1132,6 @@ class AssistantService:
                         uncertain_write = False
                     self._close_calls(conversation)
                     sandbox = await self._sandbox_state(context)
-                    try:
-                        async with self._tenant_scope(context):
-                            search_provider = (await search_settings(self.ap, context.workspace_uuid))['provider']
-                    except sa.exc.SQLAlchemyError as exc:
-                        self.ap.logger.warning(
-                            'Search settings unavailable for assistant prompt (%s)', type(exc).__name__
-                        )
-                        search_provider = 'space'
                     round_index = 0
                     repeated_call = None
                     repeated_count = 0
@@ -1157,6 +1149,15 @@ class AssistantService:
                         await self._snapshot(conversation, on_event)
                         if on_event is not None:
                             await on_event({'kind': 'phase', 'data': {'phase': 'thinking', 'round': round_index}})
+                        # Another tab can change the search provider while a tool is running.
+                        try:
+                            async with self._tenant_scope(context):
+                                search_provider = (await search_settings(self.ap, context.workspace_uuid))['provider']
+                        except sa.exc.SQLAlchemyError as exc:
+                            self.ap.logger.warning(
+                                'Search settings unavailable for assistant prompt (%s)', type(exc).__name__
+                            )
+                            search_provider = 'space'
                         system_prompt = f'{build_system_prompt(self.ap, context, search_provider=search_provider)}\n\n{sandbox_note(sandbox)}'
                         funcs = tool_definitions(context, sandbox['state'] == 'ready')
                         recorder.saw(system_prompt, funcs)

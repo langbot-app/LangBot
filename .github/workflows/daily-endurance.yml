@@ -1201,6 +1201,13 @@ jobs:
                 rm -rf -- "$tmp"
                 return "$rc"
               fi
+              # A gateway can reject the same large response on every attempt.
+              # Restart pagination at page one, keeping the filters and jq projection.
+              if [[ "$1" == api && "$2" == --paginate && "$3" == *'?per_page=100'* ]] &&
+                 grep -Eiq 'HTTP (502|504)\b' "$tmp/error"; then
+                set -- api --paginate "${3/per_page=100/per_page=30}" "${@:4}"
+                echo "Retrying $dest with smaller pages for $3" >&2
+              fi
               rm -rf -- "$tmp"
             done
             echo "Endurance INCOMPLETE — GitHub read failed for $dest after 3 attempts." >> "$GITHUB_STEP_SUMMARY"

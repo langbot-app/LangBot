@@ -395,9 +395,6 @@ class PipelineService:
             )
             RunnerConfigResolver.validate_pipeline_config(pipeline_data['config'])
         if 'extensions_preferences' in pipeline_data:
-            current_pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
-            if current_pipeline is None:
-                raise WorkspaceNotFoundError('Pipeline not found')
             old_prefs = current_pipeline.get('extensions_preferences', {}) if isinstance(current_pipeline, dict) else {}
             old_ops = old_prefs.get('workspace_operations', []) if isinstance(old_prefs, dict) else []
             new_prefs = pipeline_data['extensions_preferences']
@@ -421,11 +418,13 @@ class PipelineService:
         revision = uuid.uuid4().hex
         if 'extensions_preferences' in pipeline_data:
             pipeline_data['extensions_revision'] = uuid.uuid4().hex
+        # The runtime includes both settings and bindings. Either editor can
+        # commit while stages initialize, even for a rename without a client revision.
         statement = sqlalchemy.update(persistence_pipeline.LegacyPipeline).where(
-            persistence_pipeline.LegacyPipeline.uuid == pipeline_uuid
+            persistence_pipeline.LegacyPipeline.uuid == pipeline_uuid,
+            persistence_pipeline.LegacyPipeline.config_revision == current_pipeline.get('config_revision'),
+            persistence_pipeline.LegacyPipeline.extensions_revision == current_pipeline.get('extensions_revision'),
         )
-        if expected_revision is not None:
-            statement = statement.where(persistence_pipeline.LegacyPipeline.config_revision == expected_revision)
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
                 statement.values(**pipeline_data, config_revision=revision),
@@ -434,7 +433,7 @@ class PipelineService:
             )
         )
         if getattr(result, 'rowcount', None) == 0:
-            if expected_revision is not None:
+            if expected_revision is not None or await self.get_pipeline(context, pipeline_uuid) is not None:
                 raise ConfigConflict
             raise WorkspaceNotFoundError('Pipeline not found')
 

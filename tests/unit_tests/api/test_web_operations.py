@@ -115,6 +115,23 @@ async def test_search_says_why_it_did_not_work(monkeypatch, response, code):
     assert failed.value.error.code == code
 
 
+@pytest.mark.parametrize('status', [302, 429, 500, 502])
+async def test_failed_search_cannot_cache_a_success_shaped_body(monkeypatch, status):
+    partial = completion([{'url': 'https://example.org/stale'}])
+    partial.status_code = status
+    responses = iter([partial, completion([{'url': 'https://example.org/current'}])])
+    calls = answers(monkeypatch, web_operations, lambda _: next(responses))
+    query = web_operations.SearchInput(query='fresh')
+    application, ctx = app(), context()
+    with pytest.raises(ApplicationAPIException) as failed:
+        await web_operations.search(application, ctx, query)
+    assert failed.value.error.code == 'web_search_failed'
+    result = await web_operations.search(application, ctx, query)
+    assert result['results'][0]['url'] == 'https://example.org/current'
+    assert await web_operations.search(application, ctx, query) == result
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize(
     'ap,code',
     [
@@ -621,6 +638,39 @@ async def test_the_assistant_cannot_make_addresses_up(assistant, name, arguments
     ap.application_api.execute.assert_not_awaited()
     result = service.public_view(await service.get(ctx, cid))['messages'][1]['tool']['result']
     assert 'not given by the user' in result['error']
+
+
+async def test_next_assistant_round_uses_the_search_provider_saved_during_the_turn(assistant, monkeypatch):
+    from langbot.pkg.api.application import search_settings
+
+    service, ap, provider = assistant
+    ctx = context()
+    ap.persistence_mgr.db = SimpleNamespace(name='sqlite')
+    ap.instance_config = SimpleNamespace(data={'system': {'jwt': {'secret': 'fixture-instance'}}})
+    ap.workspace_service = SimpleNamespace(
+        get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid=ctx.instance_uuid))
+    )
+    requests = answers(
+        monkeypatch,
+        web_operations,
+        lambda _: httpx.Response(200, json={'results': [{'url': 'https://news.example/guide', 'title': 'Guide'}]}),
+    )
+
+    async def switch_before_search():
+        settings = search_settings.Settings(services={'search': {'provider': 'deepseek', 'api_key': 'fixture-key'}})
+        await search_settings.update_settings(ap, ctx, settings)
+        return call('web_search', '{"query":"Guide"}')
+
+    seen = script(provider, switch_before_search, Message(role='assistant', content='Done'))
+    cid = await begin(service, ctx, text='Find the guide')
+    await ended(service, cid)
+    assert (await service.get(ctx, cid))['status'] == 'ready'
+    first, following = seen
+    assert 'Web searches use Space' in first[0].content
+    assert [str(request.url) for request in requests] == ['https://api.deepseek.com/v1/tools/search']
+    assert json.loads(following[-1].content)['results'][0]['title'] == 'Guide'
+    assert 'Web searches use the configured DeepSeek' in following[0].content
+    assert 'Web searches use Space' not in following[0].content
 
 
 async def test_the_assistant_reads_what_the_user_sent(assistant):
