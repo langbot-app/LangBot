@@ -894,6 +894,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
 | [Interrupted workflows](../../tests/daily/semantic/test_interrupted_workflows.py) | History cleanup during waits, local and elapsed memory expiry after a delay, interleaved messages and cancellation in a shared chat |
 | [Scheduled workflows](../../tests/daily/semantic/test_scheduled_workflows.py) | Local intervals after midnight, pause and restore, delivery to edited targets, version pins and receipts matched to persisted executions |
+| [Workflow schedule histories](../../tests/daily/semantic/test_workflow_schedule_history.py) | Match workflow edits and version restoration to scheduler identity, manual pause and resume during a save, restart and the exact set of dispatchable starts |
 | [Task receipts](../../tests/daily/semantic/test_task_publication.py) | Keyed redelivery on separate connections, competing run links and published file contents after restart |
 | Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
 | Schedules | Local clock changes and repeated times, missed intervals, remaining runs and delivery records |
