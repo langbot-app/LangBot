@@ -66,7 +66,7 @@ async def test_builtin_command(name, expected, monkeypatch):
         runner_registry=NS(get=AsyncMock(return_value=descriptor)),
         plugin_connector=connector,
         tool_mgr=NS(get_resolved_tool_catalog=AsyncMock(return_value=[{'name': 'draw'}])),
-        query_pool=NS(add_query=AsyncMock()),
+        query_pool=NS(add_query=AsyncMock(), enqueue_registered=AsyncMock()),
     )
     bot = NS(
         ap=app,
@@ -79,6 +79,7 @@ async def test_builtin_command(name, expected, monkeypatch):
     monkeypatch.setattr(builtin, 'reset_conversation', reset)
     history = AsyncMock(return_value=Message(role='user', content='hello'))
     monkeypatch.setattr(builtin.TranscriptStore, 'pop_last_turn', history)
+    monkeypatch.setattr(builtin.TranscriptStore, 'peek_retry', AsyncMock(return_value=('turn', history.return_value)))
     result = await builtin.execute_builtin(bot, event, None, name, name, query, session, False)
     assert expected in result
     if name in ('status', 'usage'):
