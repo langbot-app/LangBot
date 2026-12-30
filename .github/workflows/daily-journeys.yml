@@ -59,6 +59,7 @@ jobs:
         env:
           HYPOTHESIS_PROFILE: nightly
           SEMANTIC_SEED: ${{ github.run_id }}
+          LANGBOT_CATALOG_GUIDANCE: .qa/journeys/catalog-guidance.json
         run: |
           set -euo pipefail
           printf '%s\n' "$SEMANTIC_SEED" > .qa/journeys/semantic-seed.txt
@@ -67,6 +68,17 @@ jobs:
           uv run --no-sync pytest tests/daily/semantic --required-suite daily_semantic \
             --hypothesis-seed="$SEMANTIC_SEED" --hypothesis-show-statistics -q --tb=short -rs \
             --junitxml=.qa/journeys/semantic.xml
+          test -s "$LANGBOT_CATALOG_GUIDANCE"
+          jq -e --arg seed "$SEMANTIC_SEED" --arg sha "$GITHUB_SHA" '
+            .status == "passed" and .seed == $seed and .commit == $sha
+            and .random_histories == 40 and .completed == (.plan | length)
+            and .budget == 32 and .completed > 0 and .completed <= .budget
+            and .random_covered == (.random_hits | length)
+            and .random_covered > 0 and .random_covered <= .covered
+            and .covered + (.remaining | length) == .reachable
+          ' "$LANGBOT_CATALOG_GUIDANCE" >/dev/null
+          jq -r '"Model transitions: \(.random_covered) after random histories, \(.covered)/\(.reachable) after \(.completed) extra histories."' \
+            "$LANGBOT_CATALOG_GUIDANCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Require all reports without skipped cases
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: python tools/verify_junit.py .qa/journeys/journeys.xml .qa/journeys/escapes.xml .qa/journeys/semantic.xml

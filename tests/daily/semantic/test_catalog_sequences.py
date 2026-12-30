@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -13,6 +14,7 @@ import pytest
 
 from langbot.pkg.api.application.capabilities import CapabilityError
 from tests.daily.semantic import semantic_examples
+from tests.daily.semantic.catalog_guidance import guide
 from tests.daily.semantic.test_model_dispatch import CTX, _ask, _workflow
 
 pytestmark = pytest.mark.daily_semantic
@@ -33,8 +35,9 @@ class AbortImport(Exception):
 
 
 class Catalog(RuleBasedStateMachine):
-    def __init__(self):
+    def __init__(self, record=event):
         super().__init__()
+        self.record = record
         self.saved = {}
         self.pending: Change | None = None
         self.urls = {p: f'https://{p}.invalid' for p in PROVIDERS}
@@ -57,7 +60,7 @@ class Catalog(RuleBasedStateMachine):
             self.loop.run(self.catalog.__aexit__(None, None, None))
 
     def _record(self, action):
-        event(f'{self.previous} -> {action}')
+        self.record(f'{self.previous} -> {action}')
         self.previous = action
 
     async def _write(self, change, abort):
@@ -122,6 +125,9 @@ class Catalog(RuleBasedStateMachine):
     @rule(data=st.data())
     def change_endpoint(self, data):
         provider = data.draw(st.sampled_from(sorted({p for p, _ in self.saved.values()})))
+        self._switch(provider)
+
+    def _switch(self, provider):
         host = provider if 'next-' in self.urls[provider] else f'next-{provider}'
         url = f'https://{host}.invalid'
         self.loop.run(self.ap.provider_service.update_provider(CTX, provider, {'base_url': url}))
@@ -161,6 +167,51 @@ class Catalog(RuleBasedStateMachine):
             monitor.assert_awaited_once()
             assert monitor.await_args.kwargs['model_name'] == name
 
+    def follow(self, step, index):
+        """Resolve a planned slot against the live reference model, then use the same actions."""
+        action, slot = step
+        if action == 'restart':
+            assert self.previous not in ('start', 'restart')
+            self.restart()
+            return
+        key = KEYS[slot]
+        if action == 'retry':
+            assert self.pending and self.pending.key == key
+            self.retry()
+        elif action == 'change endpoint':
+            self._switch(self.saved[key][0])
+        else:
+            verb = action.removeprefix('rollback ')
+            assert verb in ('create', 'edit', 'delete')
+            assert (key in self.saved) == (verb != 'create')
+            value = None if verb == 'delete' else (PROVIDERS[index % 2], f'chat-{index}')
+            self._apply(Change(key, value), verb, action != verb)
 
-TestCatalogHistory = pytest.mark.contract('semantic_workflow_model_history')(Catalog.TestCase)
-TestCatalogHistory.settings = settings(semantic_examples, stateful_step_count=10)
+
+def replay(path):
+    observed = []
+    state = Catalog(observed.append)
+    try:
+        state.storage_and_dispatch_agree()
+        for index, step in enumerate(path):
+            state.follow(step, index)
+            state.storage_and_dispatch_agree()
+    finally:
+        state.teardown()
+    return observed
+
+
+@pytest.mark.contract('semantic_workflow_model_history')
+class TestCatalogHistory(Catalog.TestCase):
+    settings = settings(semantic_examples, stateful_step_count=10)
+
+    # Preserve the Hypothesis seed, shrinking and pytest statistics of the original test.
+    @wraps(Catalog.TestCase.runTest)
+    def runTest(self):
+        guide(
+            super().runTest,
+            replay,
+            size=len(KEYS),
+            depth=self.settings.stateful_step_count,
+            examples=self.settings.max_examples,
+        )
