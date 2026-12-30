@@ -704,7 +704,11 @@ export default function KBForm({
       lastDirtyRef.current = dirty;
       onDirtyChange?.(dirty);
       onKbUpdated(initKbId);
-      toast.success(t('knowledge.updateKnowledgeBaseSuccess'), feedback);
+      // Indexing is asynchronous. Its own progress and retry panel stays
+      // visible, so a concurrent success notice would contradict a failure.
+      if (!(canTransition && choice)) {
+        toast.success(t('knowledge.updateKnowledgeBaseSuccess'), feedback);
+      }
     } catch (err) {
       if ((err as CustomApiError).code === 'config_conflict') {
         toast.error(t('plugins.configConflict'), feedback);
@@ -1084,6 +1088,11 @@ export default function KBForm({
                     value={field.value}
                     loading={loading}
                     installScope="knowledge-base-create"
+                    onRefresh={() =>
+                      loadRagEngines(loadVersion.current).catch(() =>
+                        toast.error(t('common.loadFailed')),
+                      )
+                    }
                     onValueChange={handleEngineChange}
                     onInstalled={handleEngineInstalled}
                   />

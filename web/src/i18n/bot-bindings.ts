@@ -1,5 +1,10 @@
 export const botBindings = {
   'zh-Hans': {
+    stopped: '已匹配，未交给处理器',
+    simulate: '试一条消息',
+    simulateHint: '预览规则匹配结果，不发送消息，也不会运行处理器。',
+    byGroup: '按群号分流 · {{count}} 个群',
+    destinations: '{{count}} 个处理器',
     count: '已绑定 {{count}} 个处理器',
     title: '消息与事件',
     byRule: '按规则',
@@ -25,6 +30,11 @@ export const botBindings = {
     blocked: '被前面的规则覆盖',
   },
   'zh-Hant': {
+    stopped: '已匹配，未交給處理器',
+    simulate: '試一則訊息',
+    simulateHint: '預覽規則比對結果，不會傳送訊息或執行處理器。',
+    byGroup: '依群組 ID 分流 · {{count}} 個群組',
+    destinations: '{{count}} 個處理器',
     count: '已綁定 {{count}} 個處理器',
     title: '訊息與事件',
     byRule: '依規則',
@@ -50,6 +60,12 @@ export const botBindings = {
     blocked: '被前面的規則蓋過',
   },
   'en-US': {
+    stopped: 'Matched, but blocked before delivery',
+    simulate: 'Try a message',
+    simulateHint:
+      'Preview routing without sending a message or running a processor.',
+    byGroup: 'Route by group ID · {{count}} groups',
+    destinations: '{{count}} processors',
     count: '{{count}} linked processors',
     count_one: '{{count}} linked processor',
     title: 'Messages and events',
@@ -76,6 +92,12 @@ export const botBindings = {
     blocked: 'Shadowed by an earlier rule',
   },
   'ja-JP': {
+    stopped: '一致しましたが処理に進めません',
+    simulate: 'メッセージで確認',
+    simulateHint:
+      'メッセージの送信や処理の実行をせずに、適用されるルールを確認します。',
+    byGroup: 'グループ ID 別 · {{count}} グループ',
+    destinations: '{{count}} 件の処理',
     count: '連携中の処理 {{count}} 件',
     title: 'メッセージとイベント',
     byRule: 'ルール別',
@@ -101,6 +123,12 @@ export const botBindings = {
     blocked: '先に一致するルールがあるため適用されません',
   },
   'ko-KR': {
+    stopped: '일치했지만 전달되지 않음',
+    simulate: '메시지로 확인',
+    simulateHint:
+      '메시지를 보내거나 프로세서를 실행하지 않고 어느 규칙이 적용되는지 확인합니다.',
+    byGroup: '그룹 ID별 분기 · 그룹 {{count}}개',
+    destinations: '프로세서 {{count}}개',
     count: '연결된 처리기 {{count}}개',
     title: '메시지 및 이벤트',
     byRule: '규칙별',
@@ -126,6 +154,12 @@ export const botBindings = {
     blocked: '앞선 규칙으로 인해 적용되지 않음',
   },
   'es-ES': {
+    stopped: 'Coincidencia sin entrega',
+    simulate: 'Probar un mensaje',
+    simulateHint:
+      'Comprueba la ruta sin enviar mensajes ni ejecutar procesadores.',
+    byGroup: 'Por ID de grupo · {{count}} grupos',
+    destinations: '{{count}} procesadores',
     count: '{{count}} procesadores vinculados',
     count_one: '{{count}} procesador vinculado',
     title: 'Mensajes y eventos',
@@ -152,6 +186,12 @@ export const botBindings = {
     blocked: 'Una regla anterior impide que se aplique',
   },
   'pt-BR': {
+    stopped: 'Correspondência sem entrega',
+    simulate: 'Testar mensagem',
+    simulateHint:
+      'Confira a rota sem enviar mensagens nem executar processadores.',
+    byGroup: 'Por ID do grupo · {{count}} grupos',
+    destinations: '{{count}} processadores',
     count: '{{count}} processadores vinculados',
     count_one: '{{count}} processador vinculado',
     count_zero: '{{count}} processadores vinculados',
@@ -179,6 +219,12 @@ export const botBindings = {
     blocked: 'Uma regra anterior impede a aplicação desta regra',
   },
   'ru-RU': {
+    stopped: 'Правило подошло, но обработка остановлена',
+    simulate: 'Проверить сообщение',
+    simulateHint:
+      'Проверьте выбор правила без отправки сообщения и запуска обработчика.',
+    byGroup: 'По ID группы · групп: {{count}}',
+    destinations: 'Обработчиков: {{count}}',
     count: '{{count}} связанных обработчиков',
     count_one: '{{count}} связанный обработчик',
     count_few: '{{count}} связанных обработчика',
@@ -206,6 +252,11 @@ export const botBindings = {
     blocked: 'Перекрыто предыдущим правилом',
   },
   'vi-VN': {
+    stopped: 'Khớp nhưng không chuyển tiếp',
+    simulate: 'Thử tin nhắn',
+    simulateHint: 'Xem quy tắc khớp mà không gửi tin nhắn hay chạy bộ xử lý.',
+    byGroup: 'Theo ID nhóm · {{count}} nhóm',
+    destinations: '{{count}} bộ xử lý',
     count: 'Đã liên kết {{count}} bộ xử lý',
     title: 'Tin nhắn và sự kiện',
     byRule: 'Theo quy tắc',
@@ -231,6 +282,11 @@ export const botBindings = {
     blocked: 'Bị quy tắc trước đó che khuất',
   },
   'th-TH': {
+    stopped: 'ตรงกับกฎแต่ไม่ได้ส่งต่อ',
+    simulate: 'ทดสอบข้อความ',
+    simulateHint: 'ตรวจสอบกฎที่ตรงกันโดยไม่ส่งข้อความหรือเรียกใช้ตัวประมวลผล',
+    byGroup: 'ตาม ID กลุ่ม · {{count}} กลุ่ม',
+    destinations: 'ตัวประมวลผล {{count}} ตัว',
     count: 'เชื่อมโยงตัวประมวลผล {{count}} ตัว',
     title: 'ข้อความและเหตุการณ์',
     byRule: 'ตามกฎ',

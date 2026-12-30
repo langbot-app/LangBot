@@ -86,7 +86,15 @@ export function triggerLabel(trigger: string, t: (key: string) => string) {
   return t(`workflows.run.trigger.${trigger}`);
 }
 
-function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
+function StepRow({
+  step,
+  index,
+  executionError,
+}: {
+  step: WorkflowStepRun;
+  index: number;
+  executionError?: string | null;
+}) {
   const { t } = useTranslation();
   const editor = useContext(EditorContext);
   const fieldLabel = useFieldLabel();
@@ -117,8 +125,8 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className="rounded-(--lb-radius-button) overflow-hidden">
-        <CollapsibleTrigger className="flex w-full items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-muted data-[state=open]:bg-muted focus-visible:outline-ring">
-          <span className="w-5 shrink-0 text-center text-xs text-muted-foreground tabular-nums">
+        <CollapsibleTrigger className="flex w-full items-center gap-2 px-2 py-3 text-left @md/execution:gap-3 @md/execution:px-3 transition-colors hover:bg-muted data-[state=open]:bg-muted focus-visible:outline-ring">
+          <span className="hidden w-5 shrink-0 text-center @md/execution:block text-xs text-muted-foreground tabular-nums">
             {index + 1}
           </span>
           {Icon && (
@@ -132,7 +140,9 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
             </span>
           )}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">{name}</span>
+            <span className="block break-words text-sm font-medium [overflow-wrap:anywhere]">
+              {name}
+            </span>
             {(branch || name !== typeLabel) && (
               <span className="block truncate text-xs text-muted-foreground">
                 {name !== typeLabel ? typeLabel : ''}
@@ -140,7 +150,7 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
               </span>
             )}
           </span>
-          <span className="text-xs tabular-nums text-muted-foreground">
+          <span className="hidden text-xs tabular-nums text-muted-foreground @md/execution:block">
             {formatDuration(step.duration_ms)}
           </span>
           <ExecutionStatusBadge status={step.status} />
@@ -153,16 +163,32 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="space-y-3 px-3 py-4">
-            {step.error && (
+            <p className="text-xs tabular-nums text-muted-foreground @md/execution:hidden">
+              {t('workflows.run.duration')} · {formatDuration(step.duration_ms)}
+            </p>
+            {step.error && step.error !== executionError && (
               <p className="flex items-start gap-2 rounded-lg border border-red-200/70 bg-red-50/70 p-2.5 text-xs text-red-700 dark:border-red-800/50 dark:bg-red-950/30 dark:text-red-300">
                 <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
                 <span className="break-all">{step.error}</span>
               </p>
             )}
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid min-w-0 gap-3 @xl/execution:grid-cols-2">
               <ValueList
                 title={t('workflows.form.runInputs')}
                 values={step.inputs}
+                show={(key, value) => {
+                  if (typeof value === 'string') {
+                    if (step.node_type === 'table' && key === 'action')
+                      return t(`workflows.table.actions.${value}`, {
+                        defaultValue: value,
+                      });
+                    if (step.node_type === 'transform' && key === 'mode')
+                      return t(`workflows.transform.modes.${value}`, {
+                        defaultValue: value,
+                      });
+                  }
+                  return value;
+                }}
                 label={(key) =>
                   definition ? fieldLabel(definition, key) : key
                 }
@@ -185,7 +211,9 @@ function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="truncate text-sm font-medium tabular-nums">{value}</p>
+      <p className="text-sm font-medium tabular-nums [overflow-wrap:anywhere]">
+        {value}
+      </p>
     </div>
   );
 }
@@ -199,8 +227,11 @@ export function ExecutionDetail({
   const editor = useContext(EditorContext);
   const steps = execution.steps ?? [];
   return (
-    <div className="space-y-4" data-testid="workflow-execution-detail">
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-(--lb-radius-card) bg-muted p-4">
+    <div
+      className="@container/execution space-y-4"
+      data-testid="workflow-execution-detail"
+    >
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-(--lb-radius-card) bg-muted p-3 @md/execution:p-4">
         <ExecutionStatusBadge status={execution.status} />
         {execution.status === 'failed' && (
           <AssistantAction task="diagnose" reference={execution.uuid} />
@@ -248,6 +279,7 @@ export function ExecutionDetail({
             key={`${step.node_id}-${step.seq}`}
             step={step}
             index={index}
+            executionError={execution.error}
           />
         ))}
       </div>

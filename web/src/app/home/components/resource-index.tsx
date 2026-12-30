@@ -113,16 +113,18 @@ export function ResourceIndex({
   children,
   empty,
   createRoute,
+  initialKind,
 }: {
   resource: Resource;
   children?: ReactNode;
   empty?: ReactNode;
   createRoute?: string;
+  initialKind?: SidebarEntityItem['kind'];
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [filter, setFilter] = useState('');
-  const [group, setGroup] = useState('');
+  const [group, setGroup] = useState(initialKind ? kinds[initialKind][0] : '');
   const workspace = useCurrentWorkspace();
   const canManage = workspace?.permissions.includes('resource.manage');
   const data = useSidebarData();
@@ -159,7 +161,10 @@ export function ResourceIndex({
       .map((item) => groupKey(resource, item))
       .filter((key): key is string => !!key),
   );
-  const selected = groups.size > 1 && groups.has(group) ? group : '';
+  if (initialKind) groups.add(kinds[initialKind][0]);
+  const selected = groups.has(group) ? group : '';
+  const workflowSelected =
+    resource === 'pipelines' && selected === kinds.workflow[0];
   const query = filter.trim().toLocaleLowerCase(uiLocale());
   const matches = items.filter((item) => {
     const key = groupKey(resource, item);
@@ -171,6 +176,14 @@ export function ResourceIndex({
       item.platform,
       item.engineName,
       key && t(key),
+      ...(item.incoming?.event_bindings ?? []).flatMap(
+        ({ filters, description }) => [
+          description,
+          ...(filters ?? [])
+            .filter((f) => f.field === 'chat_id' || f.field === 'message_text')
+            .map((f) => String(f.value ?? '')),
+        ],
+      ),
       ...(item.processorIds?.map((id) => processors.get(id)?.name) ?? []),
       ...(botsFor.get(item.id) ?? []),
     ].some((value) => value?.toLocaleLowerCase(uiLocale()).includes(query));
@@ -180,10 +193,15 @@ export function ResourceIndex({
       <Button
         className="h-auto min-h-10 max-w-full whitespace-normal"
         disabled={quota.disabled}
-        onClick={() => navigate(createRoute ?? route + '?id=new')}
+        onClick={() =>
+          navigate(
+            createRoute ??
+              (workflowSelected ? '/home/workflows' : route) + '?id=new',
+          )
+        }
       >
         <Plus />
-        {t(create)}
+        {t(workflowSelected ? 'workflows.market.createFromTemplate' : create)}
       </Button>
     </WorkspaceQuotaTooltip>
   );
@@ -302,11 +320,11 @@ export function ResourceIndex({
                 const detail =
                   resource === 'bots' ? item.platform : label && t(label);
                 let info = item.description;
+                const count = item.processorIds?.length ?? 0;
                 if (resource === 'bots') {
-                  const count = item.processorIds?.length ?? 0;
                   const reply = item.chatId && processors.get(item.chatId);
-                  if (count > 1) info = t('botBindings.count', { count });
-                  else if (
+                  if (
+                    count <= 1 &&
                     reply &&
                     reply.kind === 'pipeline' &&
                     reply.name &&
@@ -336,7 +354,7 @@ export function ResourceIndex({
                         >
                           {item.name}
                         </Link>
-                        {detail && (
+                        {(detail || (resource === 'bots' && count > 1)) && (
                           <p
                             className={cn(
                               'mt-0.5 truncate text-sm text-muted-foreground',
@@ -345,6 +363,12 @@ export function ResourceIndex({
                             )}
                           >
                             {detail}
+                            {resource === 'bots' && count > 1 && (
+                              <>
+                                {detail && ' · '}
+                                <span>{t('botBindings.count', { count })}</span>
+                              </>
+                            )}
                           </p>
                         )}
                       </div>

@@ -7002,6 +7002,7 @@ const zhHant = {
       rowCount: '{{count}} 列',
       addRow: '新增一列',
       editRow: '編輯列',
+      deleteRowTitle: '刪除這列資料？',
       columns: '欄位',
       noRows: '還沒有資料。',
       deleteTitle: '刪除資料表「{{name}}」？',

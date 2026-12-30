@@ -1,3 +1,4 @@
+import { groupReplySummary } from './message-policy';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -267,22 +268,8 @@ export default function PolicySettings({
   const setOutMisc = patch('output', 'misc');
 
   // --- Group reply conditions ---
-  const prefixes = list(group.prefix);
-  const regexps = list(group.regexp);
-  const randomPct = Math.round(num(group.random) * 100);
-  const groupConditions = [
-    group.at ? t(k('group.whenAt')) : '',
-    prefixes.length
-      ? t(k('group.whenPrefix'), { prefixes: prefixes.join(' / ') })
-      : '',
-    regexps.length ? t(k('group.whenRegexp'), { count: regexps.length }) : '',
-    randomPct > 0 ? t(k('group.whenRandom'), { percent: randomPct }) : '',
-  ].filter(Boolean);
-  const groupSummary = !group.enabled
-    ? t(k('group.all'))
-    : groupConditions.length
-      ? t(k('group.some'), { conditions: groupConditions.join(t(k('or'))) })
-      : t(k('group.none'));
+  const { prefixes, regexps, randomPct, groupSummary, groupConditions } =
+    groupReplySummary(group, t);
 
   // --- Access list ---
   const accessMode = String(access.mode ?? 'blacklist');

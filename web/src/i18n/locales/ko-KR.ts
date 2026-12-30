@@ -7362,6 +7362,7 @@ const koKR = {
       rowCount: '{{count}}개 행',
       addRow: '행 추가',
       editRow: '행 편집',
+      deleteRowTitle: '이 행을 삭제할까요?',
       columns: '열',
       noRows: '아직 행이 없습니다.',
       deleteTitle: '"{{name}}" 테이블을 삭제할까요?',

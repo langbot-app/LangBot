@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { knowledgeErrorMessage } from '../../knowledge-error';
 import { spaceLink } from '@/lib/space-link';
 import {
@@ -58,6 +59,7 @@ export default function KnowledgeEngineGallery({
   value,
   loading = false,
   installScope,
+  onRefresh,
   onValueChange,
   onInstalled,
   children,
@@ -66,6 +68,7 @@ export default function KnowledgeEngineGallery({
   value: string;
   loading?: boolean;
   installScope: string;
+  onRefresh: () => void;
   onValueChange: (value: string) => void;
   onInstalled: (engine: KnowledgeEngine) => void;
   /** Options of the selected engine, shown right below the installed ones. */
@@ -166,6 +169,15 @@ export default function KnowledgeEngineGallery({
     [engines, installedPluginIds, marketplaceEngines],
   );
 
+  // Installed plugins do not always register an engine (e.g. disabled).
+  // Let the user open the existing extension without losing the draft.
+  const unavailable = marketplaceEngines.filter((plugin) => {
+    const id = knowledgeEnginePluginId(plugin);
+    return (
+      installedPluginIds.includes(id) &&
+      !engines.some((engine) => engine.plugin_id === id)
+    );
+  });
   const activePluginId = pendingInstall?.pluginId ?? installingPluginId;
   const activeTask = pendingInstall
     ? tasks.find((task) => task.taskId === pendingInstall.taskId)
@@ -244,9 +256,44 @@ export default function KnowledgeEngineGallery({
             {t('knowledge.installedEngines')}
           </h3>
           <span className="text-xs tabular-nums text-muted-foreground">
-            {engines.length}
+            {engines.length + unavailable.length}
           </span>
+          {unavailable.length > 0 && (
+            <button
+              type="button"
+              disabled={loading || !!activePluginId}
+              className="ml-auto cursor-pointer text-sm font-medium text-(--lb-link) hover:underline disabled:opacity-60"
+              onClick={onRefresh}
+            >
+              {t(loading ? 'common.loading' : 'common.refresh')}
+            </button>
+          )}
         </div>
+        {unavailable.map((plugin) => {
+          const id = knowledgeEnginePluginId(plugin);
+          return (
+            <div
+              key={id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-(--lb-radius-card) bg-amber-500/10 p-4 text-sm text-amber-950 dark:text-amber-100"
+            >
+              <span className="font-medium wrap-anywhere">
+                {t('knowledge.engineUnavailable', {
+                  engine: extractI18nObject(plugin.label) || plugin.name,
+                })}
+              </span>
+              <Link
+                target="_blank"
+                rel="noopener noreferrer"
+                to={`/home/extensions?id=${encodeURIComponent(id)}`}
+                className="inline-flex items-center gap-1 underline underline-offset-4"
+              >
+                {t('market.viewDetails')}
+                <ExternalLink className="size-3.5" />
+              </Link>
+              <p className="w-full">{t('knowledge.engineRecovery')}</p>
+            </div>
+          );
+        })}
         {installedLabel && (
           <p
             role="status"
@@ -257,12 +304,16 @@ export default function KnowledgeEngineGallery({
           </p>
         )}
         {engines.length === 0 ? (
-          <p
-            role="status"
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-4 text-center text-sm text-amber-950 dark:text-amber-100"
-          >
-            {loading ? t('common.loading') : t('knowledge.noInstalledEngines')}
-          </p>
+          unavailable.length ? null : (
+            <p
+              role="status"
+              className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-4 text-center text-sm text-amber-950 dark:text-amber-100"
+            >
+              {loading
+                ? t('common.loading')
+                : t('knowledge.noInstalledEngines')}
+            </p>
+          )
         ) : (
           <div
             role="radiogroup"

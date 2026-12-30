@@ -13,7 +13,6 @@ import PluginSpaceUploadDialog from './PluginSpaceUploadDialog';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import styles from '@/app/home/plugins/plugins.module.css';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import LoadErrorState from '@/components/LoadErrorState';
@@ -45,7 +44,6 @@ import {
   Search,
   Server,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -228,7 +226,14 @@ const PluginInstalledComponent = forwardRef<
                 author: '',
                 label: server.name.replace(/__/g, '/'),
                 name: server.name,
-                description: '',
+                description:
+                  server.readme
+                    ?.trim()
+                    .split('\n')
+                    .find(
+                      (line: string) => line.trim() && !line.startsWith('#'),
+                    )
+                    ?.trim() ?? '',
                 version: '',
                 enabled: server.enable,
                 type: 'mcp',
@@ -303,7 +308,12 @@ const PluginInstalledComponent = forwardRef<
       navigate(`/home/skills?id=${encodeURIComponent(extension.id)}`);
     } else {
       const extensionId = `${extension.author}/${extension.name}`;
-      navigate(`/home/extensions?id=${encodeURIComponent(extensionId)}`);
+      const review = extension.permission_status?.pending_confirmation
+        ? '&tab=permissions'
+        : '';
+      navigate(
+        `/home/extensions?id=${encodeURIComponent(extensionId)}${review}`,
+      );
     }
   }
 
@@ -403,7 +413,7 @@ const PluginInstalledComponent = forwardRef<
   const matches = extensionList.filter(
     (ext) =>
       !normalizedQuery ||
-      [ext.label, ext.name, ext.author, ext.description].some((field) =>
+      [ext.id, ext.label, ext.name, ext.author, ext.description].some((field) =>
         field?.toLowerCase().includes(normalizedQuery),
       ),
   );
@@ -440,8 +450,22 @@ const PluginInstalledComponent = forwardRef<
     );
   };
 
-  const pendingPermissionExtensions = extensionList.filter(
+  // Review is a state of an installation. Keep it in the current filter and
+  // render each card once, even when a batch of legacy plugins needs review.
+  const pendingPermissionExtensions = filteredExtensions.filter(
     (extension) => extension.permission_status?.pending_confirmation,
+  );
+  const renderCard = (vo: ExtensionCardVO) => (
+    <ExtensionCardComponent
+      key={vo.type + ':' + vo.id}
+      cardVO={vo}
+      canManage={canManage}
+      onCardClick={() => handleExtensionClick(vo)}
+      onDeleteClick={handleExtensionDelete}
+      onUpgradeClick={vo.type === 'plugin' ? handleExtensionUpdate : undefined}
+      onUploadToSpace={() => setSpaceUploadTarget(vo)}
+      onRestoreClick={() => void restorePlugin(vo.author, vo.name)}
+    />
   );
 
   return (
@@ -511,62 +535,6 @@ const PluginInstalledComponent = forwardRef<
           <PluginTombstoneSummary />
           <PluginIdlePolicyNotice />
         </div>
-        {pendingPermissionExtensions.length > 0 && (
-          <section
-            aria-label={t('pluginPermissions.pending')}
-            className="mb-4 rounded-(--lb-radius-card) border border-amber-500/50 bg-amber-500/5"
-          >
-            <div className="flex items-center gap-2 px-4 pt-3 pb-2">
-              <ShieldAlert className="size-4 text-amber-600" />
-              <h2 className="text-sm font-semibold">
-                {t('pluginPermissions.pending')}
-              </h2>
-              <span className="text-xs text-muted-foreground">
-                {t('pluginPermissions.pendingCount', {
-                  count: pendingPermissionExtensions.length,
-                })}
-              </span>
-            </div>
-            <ul className="space-y-1 pb-2">
-              {pendingPermissionExtensions.map((extension) => (
-                <li
-                  key={extension.id}
-                  className="flex items-center justify-between gap-3 px-4 py-2"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-sm font-medium">
-                      {extension.label}
-                    </span>
-                    <span className="truncate font-mono text-xs text-muted-foreground">
-                      {extension.author}/{extension.name}
-                    </span>
-                    {extension.permission_status?.compatibility_mode && (
-                      <Badge
-                        variant="outline"
-                        className="h-5 shrink-0 border-amber-500/60 px-1.5 text-[11px] text-amber-700 dark:text-amber-400"
-                      >
-                        {t('pluginPermissions.undeclared')}
-                      </Badge>
-                    )}
-                  </div>
-                  <Button
-                    size="sm"
-                    className="group shrink-0"
-                    onClick={() => handleExtensionClick(extension)}
-                    aria-label={t('pluginPermissions.reviewLabel')}
-                  >
-                    <ShieldCheck aria-hidden="true" />
-                    {t('pluginPermissions.review')}
-                    <ArrowRight
-                      className="transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
-                      aria-hidden="true"
-                    />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
         <Dialog
           open={showOperationModal}
           onOpenChange={(open) => {
@@ -748,37 +716,43 @@ const PluginInstalledComponent = forwardRef<
           </div>
         ) : (
           <div className="flex flex-col gap-6">
-            {groups.map(({ value, labelKey, icon: Icon }) => (
-              <div key={showGrouped ? value : 'flat'}>
-                {showGrouped && (
-                  <h2 className="mb-3 flex items-center gap-2 text-xl font-semibold tracking-tight">
-                    {Icon && <Icon className="size-4 text-muted-foreground" />}
-                    {t(labelKey)}
-                    <span className="text-xs text-muted-foreground">
-                      {byType[value].length}
-                    </span>
-                  </h2>
-                )}
+            {pendingPermissionExtensions.length > 0 && (
+              <section aria-label={t('pluginPermissions.pending')}>
+                <h2 className="mb-3 flex items-center gap-2 text-sm font-medium">
+                  <ShieldAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                  {t('pluginPermissions.pendingCount', {
+                    count: pendingPermissionExtensions.length,
+                  })}
+                </h2>
                 <div className={styles.pluginListContainer}>
-                  {byType[value].map((vo) => (
-                    <ExtensionCardComponent
-                      key={vo.type + ':' + vo.id}
-                      cardVO={vo}
-                      canManage={canManage}
-                      onCardClick={() => handleExtensionClick(vo)}
-                      onDeleteClick={handleExtensionDelete}
-                      onUpgradeClick={
-                        vo.type === 'plugin' ? handleExtensionUpdate : undefined
-                      }
-                      onUploadToSpace={() => setSpaceUploadTarget(vo)}
-                      onRestoreClick={() =>
-                        void restorePlugin(vo.author, vo.name)
-                      }
-                    />
-                  ))}
+                  {pendingPermissionExtensions.map(renderCard)}
                 </div>
-              </div>
-            ))}
+              </section>
+            )}
+            {groups.map(({ value, labelKey, icon: Icon }) => {
+              const others = byType[value].filter(
+                (item) => !item.permission_status?.pending_confirmation,
+              );
+              if (!others.length) return null;
+              return (
+                <div key={showGrouped ? value : 'flat'}>
+                  {showGrouped && (
+                    <h2 className="mb-3 flex items-center gap-2 text-base font-semibold tracking-tight">
+                      {Icon && (
+                        <Icon className="size-4 text-muted-foreground" />
+                      )}
+                      {t(labelKey)}
+                      <span className="text-xs text-muted-foreground">
+                        {others.length}
+                      </span>
+                    </h2>
+                  )}
+                  <div className={styles.pluginListContainer}>
+                    {others.map(renderCard)}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

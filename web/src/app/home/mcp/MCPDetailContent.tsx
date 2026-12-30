@@ -68,6 +68,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
   const [serverEnabled, setServerEnabled] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [toggling, setToggling] = useState(false);
   const [enableLoaded, setEnableLoaded] = useState(false);
   const [serverMode, setServerMode] = useState('');
   const [pendingInputs, setPendingInputs] = useState<string[]>([]);
@@ -138,13 +139,16 @@ export default function MCPDetailContent({ id }: { id: string }) {
   const handleEnableToggle = useCallback(
     async (checked: boolean) => {
       const prev = serverEnabled;
-      setServerEnabled(checked);
+      setToggling(true);
       try {
         await httpClient.toggleMCPServer(id, checked);
-        refreshMCPServers();
+        setServerEnabled(checked);
+        void refreshMCPServers();
       } catch {
         setServerEnabled(prev);
         toast.error(t('mcp.modifyFailed'));
+      } finally {
+        setToggling(false);
       }
     },
     [id, serverEnabled, refreshMCPServers, t],
@@ -245,6 +249,11 @@ export default function MCPDetailContent({ id }: { id: string }) {
                     id="mcp-enable-switch"
                     aria-label={t('common.enable')}
                     checked={serverEnabled}
+                    disabled={
+                      toggling ||
+                      mcpTesting ||
+                      (!serverEnabled && pendingInputs.length > 0)
+                    }
                     onCheckedChange={handleEnableToggle}
                   />
                 )}
@@ -278,24 +287,26 @@ export default function MCPDetailContent({ id }: { id: string }) {
                       {t('spaceShare.shareToSpace')}
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      select('tools');
-                      formRef.current?.testMcp();
-                    }}
-                    disabled={mcpTesting}
-                  >
-                    {t('common.test')}
-                  </Button>
+                  {(serverEnabled || formDirty) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        select('tools');
+                        formRef.current?.testMcp();
+                      }}
+                      disabled={mcpTesting}
+                    >
+                      {t('common.test')}
+                    </Button>
+                  )}
                   {formDirty && (
                     <Button
                       type="submit"
                       size="sm"
                       form="mcp-form"
-                      disabled={saveBlockedByBox}
+                      disabled={saveBlockedByBox || toggling || mcpTesting}
                     >
                       {t('common.save')}
                     </Button>
@@ -327,6 +338,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
             <MCPForm
               ref={formRef}
               initServerName={id}
+              serverEnabled={serverEnabled}
               layout="split"
               readOnly={!canManage}
               activeTab={tab}

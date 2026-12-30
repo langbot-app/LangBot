@@ -166,3 +166,84 @@ for (const reload of [false, true]) {
       });
   });
 }
+
+test('an installed engine that is unavailable links to its plugin and can be refreshed in place', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  let ready = false;
+  const metadata = {
+    author: 'qa',
+    name: 'library',
+    label: { en_US: 'QA Library' },
+    version: '1.0.0',
+  };
+  await page.route('**/api/v1/plugins', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          plugins: [
+            { manifest: { manifest: { metadata, spec: {} } }, enabled: false },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/marketplace/**/search', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          total: 1,
+          extensions: [
+            {
+              ...metadata,
+              type: 'plugin',
+              components: { KnowledgeEngine: 1 },
+              latest_version: '1.0.0',
+              install_count: 10,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/knowledge/engines', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          engines: ready
+            ? [
+                {
+                  plugin_id: 'qa/library',
+                  name: metadata.label,
+                  creation_schema: [],
+                  capabilities: [],
+                },
+              ]
+            : [],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=new');
+  await page.locator('input[name="name"]').fill('Sales handbook');
+  await page.locator('#kb-form').getByRole('button', { name: 'Next' }).click();
+  const installed = page.locator('[data-engine-group="installed"]');
+  await expect(installed.getByRole('link')).toHaveAttribute(
+    'href',
+    '/home/extensions?id=qa%2Flibrary',
+  );
+  await expect(installed.getByRole('radio')).toHaveCount(0);
+  ready = true;
+  await installed.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(
+    installed.getByRole('radio', { name: /QA Library/ }),
+  ).toBeChecked();
+  await page.locator('#kb-form').getByRole('button', { name: 'Back' }).click();
+  await expect(page.locator('input[name="name"]')).toHaveValue(
+    'Sales handbook',
+  );
+});

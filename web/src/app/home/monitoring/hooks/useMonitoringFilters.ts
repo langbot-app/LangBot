@@ -81,9 +81,13 @@ export function useMonitoringFilters() {
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedBot =
     searchParams.get('from') === 'bot' && !!searchParams.get('botId');
+  const linkedResource =
+    linkedBot ||
+    (searchParams.get('from') === 'processor' &&
+      !!searchParams.get('pipelineId'));
   const [filterState, setFilters] = useState<FilterState>(() => {
-    // Reproduce the bot overview query without replacing saved dashboard filters.
-    const state = workspace && !linkedBot ? restore(key) : defaults();
+    // Reproduce the referring resource query without replacing saved dashboard filters.
+    const state = workspace && !linkedResource ? restore(key) : defaults();
     if (linkedBot) {
       state.mode = 'real';
       if (searchParams.get('status') === 'failed') state.statusGroup = 'failed';
@@ -98,17 +102,17 @@ export function useMonitoringFilters() {
     return state;
   });
   useEffect(() => {
-    if (!workspace || linkedBot) return;
+    if (!workspace || linkedResource) return;
     try {
       localStorage.setItem(key, JSON.stringify(filterState));
     } catch {
       /* Storage may be disabled. */
     }
-  }, [key, workspace, filterState, linkedBot]);
+  }, [key, workspace, filterState, linkedResource]);
   const update = (value: Partial<FilterState>) => {
     setFilters((current) => ({ ...current, ...value }));
     const next = new URLSearchParams(searchParams);
-    if (linkedBot) {
+    if (linkedResource) {
       next.delete('from');
       next.delete('status');
     }

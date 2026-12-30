@@ -90,7 +90,11 @@ export default function PluginPermissions({
   author,
   name,
   onChange,
+  installationView = false,
+  reviewRequested = false,
 }: {
+  installationView?: boolean;
+  reviewRequested?: boolean;
   author: string;
   name: string;
   onChange: () => void;
@@ -99,7 +103,10 @@ export default function PluginPermissions({
   const inputPrefix = useId();
   const [state, setState] = useState<PluginPermissionState | null>(null);
   const [draft, setDraft] = useState<Set<string>>(new Set());
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(reviewRequested);
+  useEffect(() => {
+    if (reviewRequested) setOpen(true);
+  }, [reviewRequested]);
   const [category, setCategory] = useState<PermissionCategory>('capabilities');
   const [query, setQuery] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -209,9 +216,17 @@ export default function PluginPermissions({
 
   if (failed)
     return (
-      <Button variant="outline" onClick={() => void load()}>
-        {t('pluginPermissions.retry')}
-      </Button>
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-3 rounded-xl bg-muted p-3 text-sm"
+      >
+        <span className="grow">
+          {t('pluginPermissions.title')} · {t('common.loadFailedTitle')}
+        </span>
+        <Button size="sm" variant="outline" onClick={() => void load()}>
+          {t('pluginPermissions.retry')}
+        </Button>
+      </div>
     );
   if (!state) return null;
 
@@ -302,11 +317,23 @@ export default function PluginPermissions({
   return (
     <section className="min-w-0">
       <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="flex items-center gap-2 rounded-(--lb-radius-button) border border-border bg-muted/50 px-4 py-3 transition-colors hover:bg-accent">
+        <div
+          data-testid={
+            pending && installationView
+              ? 'plugin-awaiting-permission'
+              : undefined
+          }
+          className={cn(
+            'flex flex-wrap items-center gap-2 rounded-(--lb-radius-button) px-4 py-3 transition-colors',
+            pending && installationView
+              ? 'bg-amber-500/10'
+              : 'bg-muted hover:bg-accent',
+          )}
+        >
           <CollapsibleTrigger asChild>
             <button
               type="button"
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring"
+              className="flex min-w-0 grow basis-40 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring"
             >
               {pending ? (
                 <ShieldAlert className="size-4 shrink-0 text-amber-600" />
@@ -318,7 +345,7 @@ export default function PluginPermissions({
               </span>
               <span
                 className={cn(
-                  'truncate text-xs tabular-nums',
+                  'text-xs tabular-nums wrap-anywhere',
                   pending
                     ? 'text-amber-700 dark:text-amber-400'
                     : 'text-muted-foreground',
@@ -334,20 +361,30 @@ export default function PluginPermissions({
               />
             </button>
           </CollapsibleTrigger>
-          {pending && canConfirm && (
-            <Button
-              size="sm"
-              className="h-7 shrink-0 px-2.5 text-xs"
-              disabled={busy}
-              onClick={submit}
-            >
-              {t('pluginPermissions.grant')}
+          {pending && installationView && !open ? (
+            <Button size="sm" className="ml-auto" onClick={() => setOpen(true)}>
+              {t('pluginPermissions.reviewLabel')}
             </Button>
+          ) : (
+            pending &&
+            canConfirm &&
+            (!installationView || total === 0) && (
+              <Button
+                size="sm"
+                className="min-h-8 shrink-0 px-3 text-sm"
+                disabled={busy}
+                onClick={submit}
+              >
+                {t('pluginPermissions.grant')}
+              </Button>
+            )
           )}
         </div>
         {pending && (
-          <p className="px-4 pt-2 text-xs text-muted-foreground">
-            {t('pluginPermissions.pendingHint')}
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            {installationView
+              ? t('extensionUx.reviewHint')
+              : t('pluginPermissions.pendingHint')}
           </p>
         )}
         <CollapsibleContent>
@@ -482,14 +519,14 @@ export default function PluginPermissions({
                                   className="min-w-0 flex-1"
                                   title={description || item.id}
                                 >
-                                  <span className="block truncate text-sm leading-5">
+                                  <span className="block wrap-anywhere text-sm leading-5">
                                     {label}
                                   </span>
-                                  <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                                  <span className="block wrap-anywhere font-mono text-[11px] text-muted-foreground">
                                     {item.id}
                                   </span>
                                   {item.same_as?.length ? (
-                                    <span className="block truncate text-[11px] text-muted-foreground">
+                                    <span className="block wrap-anywhere text-[11px] text-muted-foreground">
                                       {t('pluginPermissions.sameAs', {
                                         operations: item.same_as.join(', '),
                                       })}
@@ -506,7 +543,7 @@ export default function PluginPermissions({
                                 </label>
                                 <span
                                   className={cn(
-                                    'shrink-0 pt-0.5 text-xs',
+                                    'max-w-32 pt-0.5 text-right text-xs wrap-anywhere',
                                     change === 'add'
                                       ? 'text-emerald-600 dark:text-emerald-400'
                                       : change === 'remove'
@@ -532,44 +569,46 @@ export default function PluginPermissions({
                     ))}
                   </div>
                 )}
-                {(dirty || (pending && canConfirm)) && state.can_manage && (
-                  <div className="flex items-center justify-end gap-2">
-                    <span className="mr-auto text-xs text-muted-foreground">
-                      {!dirty
-                        ? t('pluginPermissions.selectedCount', {
-                            count: draft.size,
-                          })
-                        : t('pluginPermissions.pendingChanges', {
-                            added: added.length,
-                            removed: removed.length,
-                          })}
-                    </span>
-                    {dirty && (
+                {(dirty || (pending && canConfirm)) &&
+                  !(pending && compatibilityBlocked) &&
+                  state.can_manage && (
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <span className="mr-auto text-xs text-muted-foreground">
+                        {!dirty
+                          ? t('pluginPermissions.selectedCount', {
+                              count: draft.size,
+                            })
+                          : t('pluginPermissions.pendingChanges', {
+                              added: added.length,
+                              removed: removed.length,
+                            })}
+                      </span>
+                      {dirty && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="min-h-8 px-3 text-sm"
+                          disabled={busy}
+                          onClick={() =>
+                            setDraft(initialPermissionSelection(state))
+                          }
+                        >
+                          {t('common.cancel')}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
-                        variant="outline"
-                        className="h-7 px-2.5 text-xs"
-                        disabled={busy}
-                        onClick={() =>
-                          setDraft(initialPermissionSelection(state))
-                        }
+                        className="min-h-8 px-3 text-sm"
+                        disabled={busy || (added.length > 0 && !canConfirm)}
+                        onClick={submit}
                       >
-                        {t('common.cancel')}
+                        {busy && <Loader2 className="size-3.5 animate-spin" />}
+                        {needsConfirmation
+                          ? t('pluginPermissions.grant')
+                          : t('common.save')}
                       </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      className="h-7 px-2.5 text-xs"
-                      disabled={busy || (added.length > 0 && !canConfirm)}
-                      onClick={submit}
-                    >
-                      {busy && <Loader2 className="size-3.5 animate-spin" />}
-                      {needsConfirmation
-                        ? t('pluginPermissions.grant')
-                        : t('common.save')}
-                    </Button>
-                  </div>
-                )}
+                    </div>
+                  )}
               </>
             )}
           </div>

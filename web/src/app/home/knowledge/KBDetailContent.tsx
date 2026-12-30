@@ -150,8 +150,12 @@ export default function KBDetailContent({ id }: { id: string }) {
   const currentWorkspace = useCurrentWorkspace();
   const canManage =
     currentWorkspace?.permissions.includes('resource.manage') ?? false;
-  const { refreshKnowledgeBases, knowledgeBases, setDetailEntityName } =
-    useSidebarData();
+  const {
+    refreshKnowledgeBases,
+    knowledgeBases,
+    plugins,
+    setDetailEntityName,
+  } = useSidebarData();
 
   const [engineUnavailable, setEngineUnavailable] = useState(false);
   const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
@@ -319,13 +323,18 @@ export default function KBDetailContent({ id }: { id: string }) {
     kbInfo.retrieval_mode === 'full_text'
       ? 'full_text'
       : (kbInfo.retrieval_settings?.search_type ?? kbInfo.retrieval_mode);
+  const installedEngine = plugins.find(
+    (item) => item.id === kbInfo.knowledge_engine_plugin_id,
+  );
   const engineWarning = engineUnavailable && (
-    <Alert className="mb-3 shrink-0 border-amber-500/40 bg-amber-500/10 text-amber-950 dark:text-amber-100">
+    <Alert className="mb-3 shrink-0 rounded-(--lb-radius-card) border-transparent bg-amber-500/10 text-amber-950 dark:text-amber-100">
       <AlertTriangle aria-hidden="true" />
-      <AlertTitle className="line-clamp-none font-semibold [overflow-wrap:anywhere]">
+      <AlertTitle className="line-clamp-none font-semibold text-balance wrap-anywhere">
         {t('knowledge.engineUnavailable', {
           engine:
-            kbInfo.knowledge_engine_plugin_id || t('knowledge.unknownEngine'),
+            installedEngine?.name ||
+            kbInfo.knowledge_engine_plugin_id ||
+            t('knowledge.unknownEngine'),
         })}
       </AlertTitle>
       <AlertDescription className="flex flex-wrap items-center gap-x-4 gap-y-1 text-current">
@@ -333,10 +342,16 @@ export default function KBDetailContent({ id }: { id: string }) {
         <span className="flex gap-3 font-medium">
           {canManage && (
             <Link
-              to="/home/add-extension"
+              to={
+                installedEngine
+                  ? `/home/extensions?id=${encodeURIComponent(installedEngine.id)}`
+                  : '/home/add-extension'
+              }
               className="underline underline-offset-4"
             >
-              {t('sidebar.pluginMarket')}
+              {installedEngine
+                ? t('market.viewDetails')
+                : t('sidebar.pluginMarket')}
             </Link>
           )}
           <button

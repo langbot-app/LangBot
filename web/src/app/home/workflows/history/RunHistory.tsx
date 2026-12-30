@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, History, RefreshCw } from 'lucide-react';
@@ -24,26 +24,37 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
   const wanted = searchParams.get('run');
   const [reading, setReading] = useState(!!wanted);
   const [selected, setSelected] = useState<WorkflowExecution>();
+  const [target, setTarget] = useState<string>();
+  const [detailError, setDetailError] = useState(false);
+  const latestDetail = useRef(0);
+  const latestList = useRef(0);
   const [error, setError] = useState('');
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const select = useCallback(
     async (uuid: string) => {
+      const request = ++latestDetail.current;
+      setTarget(uuid);
+      setSelected(undefined);
+      setDetailError(false);
       try {
-        setSelected(
-          (await backendClient.getWorkflowExecution(workflowId, uuid))
-            .execution,
+        const { execution } = await backendClient.getWorkflowExecution(
+          workflowId,
+          uuid,
         );
-      } catch (error) {
-        setError(String(error));
+        if (request === latestDetail.current) setSelected(execution);
+      } catch {
+        if (request === latestDetail.current) setDetailError(true);
       }
     },
     [workflowId],
   );
 
   const load = useCallback(async () => {
+    const request = ++latestList.current;
+    const previousDetail = latestDetail.current;
     setLoading(true);
     try {
       const result = await backendClient.getWorkflowExecutions(
@@ -51,16 +62,18 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
         PAGE_SIZE,
         offset,
       );
+      if (request !== latestList.current) return;
       setExecutions(result.executions);
       setTotal(result.total);
       setError('');
+      if (previousDetail !== latestDetail.current) return;
       if (wanted && offset === 0) void select(wanted);
       else if (result.executions[0]) void select(result.executions[0].uuid);
       else setSelected(undefined);
     } catch (error) {
-      setError(String(error));
+      if (request === latestList.current) setError(String(error));
     } finally {
-      setLoading(false);
+      if (request === latestList.current) setLoading(false);
     }
   }, [workflowId, offset, select, wanted]);
 
@@ -68,7 +81,22 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
     void load();
   }, [load]);
 
-  if (!loading && !error && executions.length === 0) {
+  if (executions.length === 0) {
+    if (loading || error)
+      return (
+        <div
+          role={error ? 'alert' : 'status'}
+          className="flex h-full min-h-44 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+        >
+          {t(error ? 'common.loadFailedTitle' : 'common.loading')}
+          {error && (
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        </div>
+      );
+
     return (
       <div className="flex h-full min-h-80 flex-col items-center justify-center gap-3 rounded-(--lb-radius-card) bg-muted p-8 text-center">
         <History className="size-8 text-muted-foreground" />
@@ -108,9 +136,9 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
             {error}
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5">
           {executions.map((execution) => {
-            const active = selected?.uuid === execution.uuid;
+            const active = target === execution.uuid;
             return (
               <Button
                 key={execution.uuid}
@@ -127,19 +155,27 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
                   void select(execution.uuid);
                 }}
               >
-                <StatusDot status={execution.status} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium tabular-nums">
-                    {formatStartedAt(execution.started_at)}
+                <span className="min-w-0 flex-1 space-y-1">
+                  <span className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                      {execution.input_text ||
+                        triggerLabel(execution.trigger, t)}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      <StatusDot status={execution.status} />
+                      {t(`workflows.run.status.${execution.status}`, {
+                        defaultValue: execution.status,
+                      })}
+                    </span>
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {triggerLabel(execution.trigger, t)} ·{' '}
-                    {execution.input_text ||
-                      t(`workflows.run.status.${execution.status}`)}
+                  <span className="flex items-center justify-between gap-1 text-xs tabular-nums text-muted-foreground">
+                    <span className="truncate">
+                      {formatStartedAt(execution.started_at)}
+                    </span>
+                    <span className="shrink-0">
+                      {formatDuration(execution.duration_ms)}
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                  {formatDuration(execution.duration_ms)}
                 </span>
               </Button>
             );
@@ -190,10 +226,27 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
           {t('workflows.runsTab')}
         </Button>
         {selected ? (
-          <ExecutionDetail execution={selected} />
+          <ExecutionDetail key={selected.uuid} execution={selected} />
+        ) : detailError && target ? (
+          <div
+            role="alert"
+            className="flex min-h-44 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+          >
+            {t('common.loadFailedTitle')}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void select(target)}
+            >
+              {t('common.retry')}
+            </Button>
+          </div>
         ) : (
-          <div className="flex h-full min-h-60 items-center justify-center rounded-(--lb-radius-card) bg-muted text-sm text-muted-foreground">
-            {t('workflows.run.selectExecution')}
+          <div
+            role="status"
+            className="flex h-full min-h-44 items-center justify-center text-sm text-muted-foreground"
+          >
+            {t(target ? 'common.loading' : 'workflows.run.selectExecution')}
           </div>
         )}
       </div>

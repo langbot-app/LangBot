@@ -14,6 +14,7 @@ import {
   FlaskConical,
   Info,
   LayoutGrid,
+  Save,
   Settings,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -222,7 +223,7 @@ export default function ProcessorDetailWorkbench({
         className={cn(
           'gap-1.5',
           canvas
-            ? 'px-2.5'
+            ? 'px-2.5 @max-lg/header:px-2'
             : '@max-lg/processor:px-1.5 @max-lg/processor:text-xs',
         )}
       >
@@ -244,7 +245,7 @@ export default function ProcessorDetailWorkbench({
           className={cn(
             'gap-1.5',
             canvas
-              ? 'px-2.5'
+              ? 'px-2.5 @max-lg/header:px-2'
               : '@max-lg/processor:px-1.5 @max-lg/processor:text-xs',
           )}
           data-guide={`${saveFormId}-monitoring`}
@@ -315,11 +316,19 @@ export default function ProcessorDetailWorkbench({
     <Button
       type="submit"
       size={canvas ? 'sm' : 'default'}
+      className={
+        canvas
+          ? '@max-lg/header:size-8 @max-lg/header:min-w-8 @max-lg/header:px-0'
+          : undefined
+      }
       form={saveFormId}
       data-guide={`${saveFormId}-save`}
       disabled={!isDirty || isSaving || locked}
     >
-      {saveLabel}
+      {canvas && <Save className="hidden size-4 @max-lg/header:block" />}
+      <span className={canvas ? '@max-lg/header:sr-only' : undefined}>
+        {saveLabel}
+      </span>
     </Button>
   );
 

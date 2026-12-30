@@ -7433,6 +7433,7 @@ const ruRU = {
       rowCount: 'Строк: {{count}}',
       addRow: 'Добавить строку',
       editRow: 'Изменить строку',
+      deleteRowTitle: 'Удалить эту строку?',
       columns: 'Столбцы',
       noRows: 'Строк пока нет.',
       deleteTitle: 'Удалить таблицу «{{name}}»?',

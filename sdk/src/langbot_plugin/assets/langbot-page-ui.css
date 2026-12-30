@@ -11,7 +11,7 @@
     --lb-muted: #f4f5f7;
     --lb-muted-foreground: #60636c;
     --lb-border: #e2e4e8;
-    --lb-input: #e2e4e8;
+    --lb-input: #dce0e6;
     --lb-ring: #0645E5;
     --lb-destructive: oklch(0.577 0.245 27.325);
     --lb-success: #047857;
@@ -39,7 +39,7 @@
     --lb-muted: #232326;
     --lb-muted-foreground: #a6a6af;
     --lb-border: #323236;
-    --lb-input: #323236;
+    --lb-input: #3c3c42;
     --lb-ring: #578BFF;
     --lb-destructive: oklch(0.704 0.191 22.216);
     --lb-success: #6ee7b7;

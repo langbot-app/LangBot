@@ -32,23 +32,26 @@ export default function EventDialog({
   );
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[92dvh] flex-col overflow-hidden p-4 sm:max-w-2xl sm:p-6">
+        <DialogHeader className="text-left">
           <DialogTitle>{t('workflows.starts.eventTitle')}</DialogTitle>
           <DialogDescription>
             {t('workflows.starts.eventHint')}
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-1 columns-1 gap-6 overflow-y-auto sm:columns-2">
+        <div className="-mx-1 min-h-0 flex-1 columns-1 gap-5 overflow-y-auto overscroll-contain px-1 pt-1 sm:columns-2">
           {groups.map((group) => (
-            <div key={group.key} className="mb-4 break-inside-avoid space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">
+            <div
+              key={group.key}
+              className="mb-4 break-inside-avoid space-y-0.5"
+            >
+              <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">
                 {group.label}
               </p>
               {group.events.map((event) => (
                 <Label
                   key={event.value}
-                  className="flex items-start gap-2 text-sm leading-normal font-normal"
+                  className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm leading-normal font-normal hover:bg-muted has-[button[data-state=checked]]:bg-(--lb-selection)"
                   title={eventPatternDescription(event.value, t)}
                 >
                   <Checkbox
@@ -74,7 +77,7 @@ export default function EventDialog({
                   >
                     {event.label}
                     {event.note && (
-                      <span className="block truncate text-xs text-muted-foreground">
+                      <span className="block break-words text-xs text-muted-foreground">
                         {event.note}
                       </span>
                     )}
@@ -89,7 +92,7 @@ export default function EventDialog({
             {t('workflows.triggers.event.unsupported')}
           </p>
         )}
-        <DialogFooter>
+        <DialogFooter className="flex-row flex-wrap justify-end">
           <Button type="button" variant="outline" onClick={onClose}>
             {t('common.cancel')}
           </Button>

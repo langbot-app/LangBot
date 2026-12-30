@@ -286,3 +286,121 @@ test('manual GitHub installation preserves the address and branch when going bac
   await page.keyboard.press('Escape');
   await expect(manual).toBeFocused();
 });
+
+test('a disabled MCP server stays inactive across edits and does not expose a stale connection', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const server = {
+    name: 'catalog',
+    enable: false,
+    mode: 'remote',
+    extra_args: { url: 'https://example.test/mcp' },
+    runtime_info: { status: 'connecting', tools: [] },
+  };
+  const writes: unknown[] = [];
+  await page.route('**/api/v1/mcp/servers/catalog', async (route) => {
+    if (route.request().method() === 'PUT')
+      writes.push(route.request().postDataJSON());
+    await route.fulfill({ json: { code: 0, data: { server } } });
+  });
+  await page.goto('/home/mcp?id=catalog');
+  const hint = page.getByText(
+    'Enable the server to see available tools and resources.',
+  );
+  await expect(hint).toBeVisible();
+  await page.getByRole('tab', { name: 'Resources' }).click();
+  await expect(hint).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Configuration', exact: true })
+    .click();
+  await page.locator('input[name=url]').fill('https://example.test/draft');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => writes)
+    .toEqual([
+      expect.objectContaining({
+        enable: false,
+        extra_args: expect.objectContaining({
+          url: 'https://example.test/draft',
+        }),
+      }),
+    ]);
+  await page.getByRole('tab', { name: 'Tools' }).click();
+  await expect(hint).toBeVisible();
+});
+
+test('MCP logs offer a retry after a failure and retain the previous snapshot', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    mcpServers: [{ name: 'docs' }],
+  });
+  let failed = true;
+  await page.route('**/api/v1/mcp/servers/docs/logs?**', (route) =>
+    failed
+      ? route.fulfill({ status: 503, json: { code: -1, msg: 'Offline' } })
+      : route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              logs: [{ ts: 1700000000, level: 'INFO', text: 'Local test log' }],
+            },
+          },
+        }),
+  );
+  await page.goto('/home/mcp?id=docs');
+  await page.getByRole('tab', { name: 'Logs' }).click();
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
+  await expect(page.getByText(/No logs yet/)).toHaveCount(0);
+  failed = false;
+  await retry.click();
+  await expect(page.getByText('Local test log')).toBeVisible();
+  failed = true;
+  await page
+    .getByRole('tabpanel')
+    .getByRole('button', { name: /refresh/i })
+    .click();
+  await expect(retry).toBeVisible();
+  await expect(page.getByText('Local test log')).toBeVisible();
+});
+
+test('MCP connection polling updates the status without replacing an unsaved URL', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  let connected = false;
+  await page.route('**/api/v1/mcp/servers/catalog', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          server: {
+            name: 'catalog',
+            enable: true,
+            mode: 'remote',
+            extra_args: { url: 'https://example.test/original' },
+            runtime_info: {
+              status: connected ? 'connected' : 'connecting',
+              tools: [],
+            },
+          },
+        },
+      },
+    }),
+  );
+  await page.goto('/home/mcp?id=catalog&tab=config');
+  const input = page.locator('input[name=url]');
+  await expect(input).toHaveValue('https://example.test/original');
+  await input.fill('https://example.test/edited');
+  connected = true;
+  await expect(page.getByRole('tab', { name: 'Tools 0' })).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(input).toHaveValue('https://example.test/edited');
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeEnabled();
+});

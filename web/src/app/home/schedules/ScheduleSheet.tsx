@@ -15,6 +15,7 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-react';
+import { useSidebarData } from '../components/home-sidebar/SidebarDataContext';
 import { AssistantAction } from '../components/assistant/AssistantAction';
 import { Button } from '@/components/ui/button';
 import {
@@ -80,6 +81,7 @@ export function ActionSummary({
 }) {
   const { t } = useTranslation();
   const { agents, bots } = resources;
+  const { pipelines } = useSidebarData();
   // An unavailable catalog is different from a deleted reference.
   const named = (items: typeof bots | typeof agents, uuid?: string) => {
     if (!uuid) return '—';
@@ -184,7 +186,8 @@ export function ActionSummary({
             className="text-(--lb-link) hover:underline"
             to={`/home/workflows?id=${action.workflow_uuid}`}
           >
-            {task.name}
+            {pipelines.find((item) => item.id === action.workflow_uuid)?.name ||
+              task.name}
           </Link>
         </Detail>
         {task.can_edit_sandbox_group && action.sandbox_group && (
@@ -195,11 +198,11 @@ export function ActionSummary({
         {action.bot_uuid && (
           <Detail label={t('schedules.bot')}>{botName(action.bot_uuid)}</Detail>
         )}
-        <Detail label={t('schedules.sendTo')}>
-          {targets.length
-            ? targets.map((target) => targetText(target, t)).join(', ')
-            : '—'}
-        </Detail>
+        {targets.length > 0 && (
+          <Detail label={t('schedules.sendTo')}>
+            {targets.map((target) => targetText(target, t)).join(', ')}
+          </Detail>
+        )}
       </div>
     );
   }
@@ -239,13 +242,31 @@ function duration(run: ScheduledTaskRun): string | null {
       : `${Math.round(ms / 60000)} min`;
 }
 
+// Older runs may contain plain text or a truncated JSON summary.
+function workflowReply(summary: string) {
+  try {
+    const result = JSON.parse(summary);
+    if (
+      (result?.execution_uuid || result?.workflow_uuid) &&
+      Array.isArray(result.replies) &&
+      result.replies.every((reply: unknown) => typeof reply === 'string')
+    ) {
+      return result.replies.join('\n\n').trim() as string;
+    }
+  } catch {
+    // Fall back to displaying the stored summary verbatim.
+  }
+}
+
 function RunItem({
+  workflow,
   run,
   canManage,
   onCancel,
   onDiagnose,
   timezone,
 }: {
+  workflow: boolean;
   run: ScheduledTaskRun;
   canManage: boolean;
   onCancel: () => void;
@@ -255,6 +276,8 @@ function RunItem({
   const { t } = useTranslation();
   const targets = targetsForDisplay(run);
   const reason = runReason(run, t);
+  const reply =
+    workflow && run.result_summary ? workflowReply(run.result_summary) : null;
   const took = duration(run);
   const failed =
     ['failed', 'interrupted', 'misfired'].includes(run.status) ||
@@ -290,9 +313,21 @@ function RunItem({
       </div>
       {reason && <p className="text-sm text-muted-foreground">{reason}</p>}
       {run.result_summary && (
-        <p className="max-h-48 overflow-auto whitespace-pre-wrap rounded-(--lb-radius-button) bg-muted/70 p-3 text-sm">
-          {run.result_summary}
-        </p>
+        <div className="rounded-(--lb-radius-button) bg-muted/70 p-3 text-sm">
+          <p className="max-h-48 overflow-auto whitespace-pre-wrap">
+            {reply || run.result_summary}
+          </p>
+          {reply && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-muted-foreground">
+                {t('monitoring.unified.payload')}
+              </summary>
+              <pre className="mt-2 max-h-48 overflow-auto text-xs whitespace-pre-wrap">
+                {run.result_summary}
+              </pre>
+            </details>
+          )}
+        </div>
       )}
       {targets.length > 0 && (
         <ul className="grid min-w-0 gap-2 rounded-(--lb-radius-button) bg-muted/70 p-3 text-sm">
@@ -302,7 +337,10 @@ function RunItem({
               className="flex items-center justify-between gap-2"
             >
               <span className="min-w-0 wrap-anywhere">
-                {target.target_type}:{target.target_id}
+                {[target.target_type, target.target_id]
+                  .filter(Boolean)
+                  .join(':') ||
+                  (workflow ? t('schedules.actions.workflow') : '—')}
               </span>
               <RunBadge status={target.status || 'pending'} />
             </li>
@@ -665,6 +703,7 @@ export default function ScheduleSheet({
                     {runs.map((run) => (
                       <RunItem
                         key={run.uuid}
+                        workflow={task.action_type === 'workflow'}
                         timezone={task.timezone}
                         run={run}
                         canManage={canManage}

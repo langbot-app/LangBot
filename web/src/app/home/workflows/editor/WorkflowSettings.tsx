@@ -126,7 +126,7 @@ export default function WorkflowSettings({
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+        <SheetContent className="w-full gap-1 overflow-hidden sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>{t('workflows.settings.title')}</SheetTitle>
             <SheetDescription>
@@ -135,7 +135,7 @@ export default function WorkflowSettings({
           </SheetHeader>
           <fieldset
             disabled={readOnly}
-            className="min-w-0 px-4 pb-6"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6"
             data-testid="workflow-settings"
           >
             <label className="mb-5 flex items-start justify-between gap-4 rounded-(--lb-radius-button) bg-muted/70 p-3">
@@ -182,7 +182,7 @@ export default function WorkflowSettings({
                 const setting = settings[index];
                 return (
                   <>
-                    <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
+                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)] gap-2">
                       <ClearableInput
                         value={setting.key}
                         placeholder={t('workflows.set.namePlaceholder')}

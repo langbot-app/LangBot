@@ -55,58 +55,62 @@ export function BotActivity({
           role="group"
           aria-label={t('monitoring.filters.selectBot')}
         >
-          {bots.map((bot) => {
-            const active = selected.includes(bot.id);
-            return (
-              <button
-                key={bot.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() =>
-                  onChange(
-                    active ? selected.filter((id) => id !== bot.id) : [bot.id],
-                  )
-                }
-                title={t('monitoring.filters.selectBot') + ' · ' + bot.name}
-                className={cn(
-                  'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-(--lb-radius-button) px-2 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-                  active
-                    ? 'bg-(--lb-selection) text-(--lb-link)'
-                    : 'hover:bg-accent',
-                )}
-              >
-                <img
-                  src={bot.iconURL || '/brand/bots.svg'}
-                  alt=""
-                  className="size-6 shrink-0 rounded-md object-contain"
-                  onError={(event) => {
-                    if (!event.currentTarget.src.endsWith('/brand/bots.svg'))
-                      event.currentTarget.src = '/brand/bots.svg';
-                  }}
-                />
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {bot.name}
-                </span>
-                {active && <Check className="size-4 shrink-0" aria-hidden />}
-                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'size-1.5 rounded-full',
-                      bot.enabled
-                        ? 'bg-emerald-600 dark:bg-emerald-400'
-                        : 'bg-muted-foreground/60',
-                    )}
-                  />
-                  {t(
-                    bot.enabled
-                      ? 'bots.enableConfirmed'
-                      : 'bots.disableConfirmed',
+          {[...bots]
+            .sort((a, b) => Number(!!b.enabled) - Number(!!a.enabled))
+            .map((bot) => {
+              const active = selected.includes(bot.id);
+              return (
+                <button
+                  key={bot.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChange(
+                      active
+                        ? selected.filter((id) => id !== bot.id)
+                        : [bot.id],
+                    )
+                  }
+                  title={t('monitoring.filters.selectBot') + ' · ' + bot.name}
+                  className={cn(
+                    'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-(--lb-radius-button) px-2 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+                    active
+                      ? 'bg-(--lb-selection) text-(--lb-link)'
+                      : 'hover:bg-accent',
                   )}
-                </span>
-              </button>
-            );
-          })}
+                >
+                  <img
+                    src={bot.iconURL || '/brand/bots.svg'}
+                    alt=""
+                    className="size-6 shrink-0 rounded-md object-contain"
+                    onError={(event) => {
+                      if (!event.currentTarget.src.endsWith('/brand/bots.svg'))
+                        event.currentTarget.src = '/brand/bots.svg';
+                    }}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {bot.name}
+                  </span>
+                  {active && <Check className="size-4 shrink-0" aria-hidden />}
+                  <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'size-1.5 rounded-full',
+                        bot.enabled
+                          ? 'bg-emerald-600 dark:bg-emerald-400'
+                          : 'bg-muted-foreground/60',
+                      )}
+                    />
+                    {t(
+                      bot.enabled
+                        ? 'bots.enableConfirmed'
+                        : 'bots.disableConfirmed',
+                    )}
+                  </span>
+                </button>
+              );
+            })}
         </div>
       )}
     </section>

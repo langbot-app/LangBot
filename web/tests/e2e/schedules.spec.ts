@@ -801,3 +801,66 @@ test('read-only users cannot open the schedule creation shortcut', async ({
   await expect(row(page, 'Morning summary')).toBeVisible();
   await expect(page.locator('[data-create-flow]')).toHaveCount(0);
 });
+
+test('a new cadence clears old preview dates before requesting the next preview', async ({
+  page,
+}) => {
+  await openSchedules(page);
+  await page.route('**/api/v1/schedules/preview', (route) =>
+    reply(route, { next_runs: previewDates.daily }),
+  );
+  await page.getByRole('button', { name: 'New schedule' }).click();
+  const flow = page.locator('[data-create-flow]');
+  await flow.getByLabel('Name').fill('Check the preview');
+  await flow.getByRole('button', { name: 'Next', exact: true }).click();
+  const runs = flow.getByTestId('schedule-preview').getByRole('listitem');
+  await expect(runs).toHaveCount(3);
+  await page.route('**/api/v1/schedules/preview', (route) =>
+    reply(route, { next_runs: previewDates.once }),
+  );
+  await flow.getByLabel('At', { exact: true }).fill('15:12');
+  expect(await runs.count()).toBe(0);
+  await expect(runs).toHaveCount(1);
+});
+
+test('a workflow run shows the reply and retains its raw summary on demand', async ({
+  page,
+}) => {
+  const result = JSON.stringify({
+    workflow_uuid: 'report',
+    execution_uuid: 'execution-1',
+    replies: ['42 units available'],
+    steps: [],
+  });
+  await openSchedules(page, false, async () => {
+    await page.route('**/api/v1/schedules/export/runs**', (route) =>
+      reply(route, {
+        runs: [
+          {
+            uuid: 'output',
+            task_uuid: 'export',
+            status: 'completed',
+            result_summary: result,
+            targets: [{ target_index: 0, status: 'completed' }],
+          },
+          {
+            uuid: 'legacy',
+            task_uuid: 'export',
+            status: 'completed',
+            result_summary: 'Legacy output',
+          },
+        ],
+      }),
+    );
+  });
+  await menu(page, row(page, 'Annual export'), 'Runs');
+  const sheet = page.getByRole('dialog', { name: /Annual export/ });
+  await expect(
+    sheet.getByText('42 units available', { exact: true }),
+  ).toBeVisible();
+  await expect(sheet.getByText('Legacy output', { exact: true })).toBeVisible();
+  await expect(sheet.getByText(':', { exact: true })).toHaveCount(0);
+  await expect(sheet.getByText(result, { exact: true })).toBeHidden();
+  await sheet.getByText('Raw data', { exact: true }).click();
+  await expect(sheet.getByText(result, { exact: true })).toBeVisible();
+});

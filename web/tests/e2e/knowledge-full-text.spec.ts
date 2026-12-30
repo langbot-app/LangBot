@@ -566,6 +566,9 @@ test('an initialized LangRAG library builds, retries and removes its index from 
   await page.getByRole('option', { name: 'Tiny', exact: true }).click();
   await saveButton.click();
   await expect(page.getByRole('progressbar')).toHaveAttribute('value', '2');
+  await expect(
+    page.getByText('Knowledge base updated successfully'),
+  ).toHaveCount(0);
   await expect(toggle).toBeDisabled();
   await page.keyboard.press('Escape');
   await settings.click();

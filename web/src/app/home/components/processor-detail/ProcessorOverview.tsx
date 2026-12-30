@@ -17,6 +17,8 @@ import { Button } from '@/components/ui/button';
 import { AssistantAction } from '../assistant/AssistantAction';
 import { useSidebarData } from '../home-sidebar/SidebarDataContext';
 
+import { incomingLabels } from '../../bots/bound-processors';
+
 type ProcessorKind = Exclude<AgentKind, 'workflow'>;
 
 export interface ProcessorSummary {
@@ -233,38 +235,48 @@ export function ProcessorOverview({
             </p>
             {bound.length > 0 && (
               <div className="space-y-1 rounded-(--lb-radius-card) border border-border/70 bg-card p-1">
-                {bound.map((bot) => (
-                  <Link
-                    key={bot.id}
-                    className="group flex min-h-14 items-center gap-3 rounded-(--lb-radius-button) px-3 py-2 text-sm transition-colors hover:bg-muted hover:text-(--lb-link) focus-visible:outline-ring @md/summary:px-5"
-                    to={
-                      '/home/bots?id=' +
-                      encodeURIComponent(bot.id) +
-                      (ai
-                        ? '&tab=advanced&section=routes'
-                        : '&tab=advanced&section=plugins')
-                    }
-                  >
-                    <Bot
-                      className="size-4.5 shrink-0 text-muted-foreground"
-                      aria-hidden
-                    />
-                    <span className="min-w-0 flex-1 wrap-anywhere">
-                      {bot.name}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {t(
-                        bot.enabled
-                          ? 'bots.enableConfirmed'
-                          : 'bots.disableConfirmed',
-                      )}
-                    </span>
-                    <ChevronRight
-                      className="size-4 shrink-0 text-muted-foreground group-hover:text-(--lb-link)"
-                      aria-hidden
-                    />
-                  </Link>
-                ))}
+                {bound.map((bot) => {
+                  const labels = bot.incoming
+                    ? incomingLabels(bot.incoming, id, t)
+                    : [];
+                  return (
+                    <Link
+                      key={bot.id}
+                      className="group flex min-h-14 items-center gap-3 rounded-(--lb-radius-button) px-3 py-2 text-sm transition-colors hover:bg-muted hover:text-(--lb-link) focus-visible:outline-ring @md/summary:px-5"
+                      to={
+                        '/home/bots?id=' +
+                        encodeURIComponent(bot.id) +
+                        (ai
+                          ? '&tab=advanced&section=routes'
+                          : '&tab=advanced&section=plugins')
+                      }
+                    >
+                      <Bot
+                        className="size-4.5 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        <span className="font-medium">{bot.name}</span>
+                        {labels.length > 0 && (
+                          <span className="block mt-0.5 text-xs leading-5 text-muted-foreground">
+                            {labels.join(' / ')}
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {t(
+                          bot.enabled
+                            ? 'bots.enableConfirmed'
+                            : 'bots.disableConfirmed',
+                        )}
+                      </span>
+                      <ChevronRight
+                        className="size-4 shrink-0 text-muted-foreground group-hover:text-(--lb-link)"
+                        aria-hidden
+                      />
+                    </Link>
+                  );
+                })}
               </div>
             )}
           </>

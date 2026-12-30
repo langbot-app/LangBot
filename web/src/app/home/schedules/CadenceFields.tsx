@@ -22,7 +22,8 @@ const FREQUENCIES: Frequency[] = [
   'once',
   'cron',
 ];
-const ON = 'data-[state=on]:border-ring';
+const ON =
+  'rounded-[11px] data-[state=on]:bg-background data-[state=on]:text-(--lb-link) data-[state=on]:shadow-sm';
 
 /**
  * "When" for a schedule, shared by the schedules page and the workflow
@@ -49,9 +50,12 @@ export default function CadenceFields({
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
-  const [runs, setRuns] = useState<string[]>([]);
-  const [warning, setWarning] = useState<string | null>(null);
-  const [invalid, setInvalid] = useState(false);
+  const [preview, setPreview] = useState<{
+    body: string;
+    nextRuns: string[];
+    warning: string | null;
+    invalid: boolean;
+  } | null>(null);
 
   const body = useMemo(() => {
     const payload = toPreview(value);
@@ -59,43 +63,43 @@ export default function CadenceFields({
   }, [toPreview, value]);
 
   useEffect(() => {
-    if (!body) {
-      setRuns([]);
-      setWarning(null);
-      setInvalid(false);
-      return;
-    }
+    if (!body) return;
+    let active = true;
     const timer = window.setTimeout(() => {
       backendClient
         .previewSchedule({ ...JSON.parse(body), count: 3 })
         .then((result) => {
-          const display = previewForDisplay(result);
-          setRuns(display.nextRuns);
-          setWarning(display.warning);
-          setInvalid(false);
+          if (active)
+            setPreview({ body, ...previewForDisplay(result), invalid: false });
         })
         .catch(() => {
-          setRuns([]);
-          setWarning(null);
-          setInvalid(true);
+          if (active)
+            setPreview({ body, nextRuns: [], warning: null, invalid: true });
         });
     }, 350);
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [body]);
 
+  // Do not show dates calculated for another time zone or frequency.
+  const current = preview?.body === body ? preview : null;
+  const runs = current?.nextRuns ?? [];
+  const warning = current?.warning;
   const id = (name: string) => `${idPrefix}-${name}`;
 
   return (
     <div className="@container/cadence grid min-w-0 grid-cols-1 gap-4">
       <ToggleGroup
         type="single"
-        variant="outline"
+        spacing={1}
         value={value.frequency}
         disabled={disabled}
         onValueChange={(next) =>
           next && onChange({ frequency: next as Frequency })
         }
-        className="grid w-full min-w-0 grid-cols-5 items-stretch"
+        className="w-full min-w-0 items-stretch bg-muted p-1 @md/cadence:grid @md/cadence:grid-cols-5"
         aria-label={t('schedules.frequency')}
       >
         {FREQUENCIES.map((item) => (
@@ -103,7 +107,7 @@ export default function CadenceFields({
             key={item}
             value={item}
             className={cn(
-              'h-auto min-h-10 px-1 py-1 text-xs whitespace-normal wrap-anywhere',
+              'h-auto min-h-9 flex-auto shrink px-1 py-1 text-xs whitespace-normal wrap-anywhere',
               !narrow && '@md/cadence:px-2 @md/cadence:text-sm',
               ON,
             )}
@@ -117,7 +121,7 @@ export default function CadenceFields({
         <Field label={t('schedules.onDays')}>
           <ToggleGroup
             type="multiple"
-            variant="outline"
+            spacing={1}
             disabled={disabled}
             value={value.weekdays.map(String)}
             onValueChange={(values) =>
@@ -127,7 +131,7 @@ export default function CadenceFields({
                 ),
               })
             }
-            className="grid w-full min-w-0 grid-cols-7 items-stretch"
+            className="grid w-full min-w-0 grid-cols-7 items-stretch bg-muted p-1"
             aria-label={t('schedules.onDays')}
           >
             {WEEKDAY_ORDER.map((day) => (
@@ -135,7 +139,7 @@ export default function CadenceFields({
                 key={day}
                 value={String(day)}
                 className={cn(
-                  'h-auto min-h-10 px-0 py-1 text-xs whitespace-normal wrap-anywhere',
+                  'h-auto min-h-9 px-0 py-1 text-xs whitespace-normal wrap-anywhere',
                   !narrow && '@md/cadence:text-sm',
                   ON,
                 )}
@@ -255,9 +259,11 @@ export default function CadenceFields({
             </ul>
           ) : (
             <p className="text-sm text-muted-foreground">
-              {invalid
-                ? t('schedules.previewInvalid')
-                : t('schedules.noPreview')}
+              {!current
+                ? t('common.loading')
+                : current.invalid
+                  ? t('schedules.previewInvalid')
+                  : t('schedules.noPreview')}
             </p>
           )}
         </div>

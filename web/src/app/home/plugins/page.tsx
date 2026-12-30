@@ -21,7 +21,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import LoadErrorState from '@/components/LoadErrorState';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
@@ -80,7 +79,6 @@ function PluginListView() {
       } catch (error) {
         console.error('Failed to fetch plugin system status:', error);
         setStatusError(true);
-        toast.error(t('plugins.failedToGetStatus'));
       } finally {
         setStatusLoading(false);
       }
@@ -150,26 +148,6 @@ function PluginListView() {
     }
   };
 
-  const renderPluginDisabledState = () => (
-    <div className="flex justify-center pt-[10vh] px-4">
-      <Alert className="max-w-md">
-        <Power />
-        <AlertTitle>{t('plugins.systemDisabled')}</AlertTitle>
-        <AlertDescription>{t('plugins.systemDisabledDesc')}</AlertDescription>
-      </Alert>
-    </div>
-  );
-
-  const renderPluginConnectionErrorState = () => (
-    <LoadErrorState
-      className="pt-[10vh]"
-      icon={<Unlink className="size-5" aria-hidden="true" />}
-      title={t('plugins.connectionError')}
-      description={t('plugins.connectionErrorDesc')}
-      onRetry={() => setStatusRevision((value) => value + 1)}
-    />
-  );
-
   const renderLoadingState = () => (
     <div className="flex flex-col gap-3 pt-[10vh] px-4 max-w-md mx-auto">
       <Skeleton className="h-6 w-1/2" />
@@ -182,21 +160,34 @@ function PluginListView() {
     return renderLoadingState();
   }
 
-  if (statusError) {
+  if (
+    statusError ||
+    !pluginSystemStatus?.is_enable ||
+    !pluginSystemStatus.is_connected
+  ) {
+    const disabled = !statusError && !pluginSystemStatus?.is_enable;
+    const Icon = disabled ? Power : Unlink;
     return (
       <LoadErrorState
-        title={t('plugins.failedToGetStatus')}
+        className="h-full"
+        icon={<Icon className="size-5" aria-hidden />}
+        title={
+          statusError
+            ? t('plugins.failedToGetStatus')
+            : disabled
+              ? t('plugins.systemDisabled')
+              : t('plugins.connectionError')
+        }
+        description={
+          statusError
+            ? undefined
+            : disabled
+              ? t('plugins.systemDisabledDesc')
+              : t('plugins.connectionErrorDesc')
+        }
         onRetry={() => setStatusRevision((value) => value + 1)}
       />
     );
-  }
-
-  if (!pluginSystemStatus?.is_enable) {
-    return renderPluginDisabledState();
-  }
-
-  if (!pluginSystemStatus?.is_connected) {
-    return renderPluginConnectionErrorState();
   }
 
   return (

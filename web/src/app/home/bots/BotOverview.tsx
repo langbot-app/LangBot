@@ -290,10 +290,13 @@ export default function BotOverview({
   );
   return (
     <section
-      className="@container mx-auto w-full space-y-6 pb-6 pt-2"
+      className={cn(
+        '@container mx-auto w-full pb-6 pt-2',
+        showBindings ? 'space-y-4' : 'space-y-6',
+      )}
       data-testid="bot-overview"
     >
-      <div className="flex flex-wrap items-center gap-4 rounded-(--lb-radius-card) bg-muted px-4 py-4 @lg:gap-5 @lg:px-6 @lg:py-5">
+      <div className="flex flex-wrap items-center gap-4 rounded-(--lb-radius-card) bg-muted px-4 py-4 @lg:gap-5 @lg:px-6">
         <img
           src="/brand/bots.svg"
           className="size-12 shrink-0 @max-sm:hidden"

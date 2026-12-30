@@ -276,6 +276,7 @@ export default function ProviderCard({
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8"
+                    aria-label={t('models.editProvider')}
                     onClick={(e) => {
                       e.stopPropagation();
                       onEditProvider();

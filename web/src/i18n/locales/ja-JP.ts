@@ -7411,6 +7411,7 @@ const jaJP = {
       rowCount: '{{count}} 行',
       addRow: '行を追加',
       editRow: '行を編集',
+      deleteRowTitle: 'この行を削除しますか？',
       columns: '列',
       noRows: 'まだ行がありません。',
       deleteTitle: 'テーブル「{{name}}」を削除しますか？',

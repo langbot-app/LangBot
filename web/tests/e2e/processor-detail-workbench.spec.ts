@@ -63,6 +63,9 @@ test.describe('processor detail workbench', () => {
       '/home/bots?id=linked&tab=advanced&section=routes',
     );
     await expect(overview.getByText('Discarded')).toHaveCount(0);
+    await expect(overview.getByRole('link', { name: /Support/ })).toContainText(
+      'Disabled',
+    );
     await expect(page.locator('#pipeline-form')).toHaveCount(0);
     await expect(page.locator('[data-debug-composer]')).toHaveCount(0);
     expect(sessions).toEqual([]);
@@ -799,4 +802,28 @@ test('merged runner page preserves both runner configurations when switching and
     page.getByRole('button', { name: 'Save', exact: true }),
   ).toBeDisabled();
   await page.screenshot({ path: '../../.codex-run/agent-merged-config.png' });
+});
+
+test('detailed logs open records for this processor independently of dashboard filters', async ({
+  page,
+}) => {
+  const workspace = makeWorkspaceEntry('logs-workspace', 'Test', 'local');
+  const key = 'monitoring.filters.v1:' + workspace.workspace.uuid;
+  const saved = JSON.stringify({ selectedBots: ['unrelated'], mode: 'debug' });
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [workspace],
+    storage: { [key]: saved },
+  });
+  await page.goto('/home/pipelines?id=pipeline-workbench&tab=logs');
+  await page.getByRole('button', { name: 'Detailed Logs' }).click();
+  await expect(page).toHaveURL(
+    /view=records&from=processor&pipelineId=pipeline-workbench/,
+  );
+  await expect(
+    page.getByRole('heading', { name: 'Run history', exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe(
+    saved,
+  );
 });

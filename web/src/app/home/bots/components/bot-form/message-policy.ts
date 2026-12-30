@@ -282,3 +282,28 @@ export function policyAdmitsAll(policy: MessagePolicy | undefined): boolean {
     safety['content-filter']?.['check-sensitive-words'] !== true
   );
 }
+
+export function groupReplySummary(
+  group: Record<string, unknown>,
+  t: TFunction,
+) {
+  const k = (key: string) => 'bots.policy.settings.' + key;
+  const prefixes = Array.isArray(group.prefix) ? group.prefix.map(String) : [];
+  const regexps = Array.isArray(group.regexp) ? group.regexp.map(String) : [];
+  const randomPct = Math.round((Number(group.random) || 0) * 100);
+  const groupConditions = [
+    group.at ? t(k('group.whenAt')) : '',
+    prefixes.length
+      ? t(k('group.whenPrefix'), { prefixes: prefixes.join(' / ') })
+      : '',
+    regexps.length ? t(k('group.whenRegexp'), { count: regexps.length }) : '',
+    randomPct > 0 ? t(k('group.whenRandom'), { percent: randomPct }) : '',
+  ].filter(Boolean);
+  const groupSummary = !group.enabled
+    ? t(k('group.all'))
+    : groupConditions.length
+      ? t(k('group.some'), { conditions: groupConditions.join(t(k('or'))) })
+      : t(k('group.none'));
+
+  return { prefixes, regexps, randomPct, groupSummary, groupConditions };
+}

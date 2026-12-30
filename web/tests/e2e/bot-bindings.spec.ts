@@ -62,6 +62,7 @@ async function openBot(
   page: Page,
   options: Parameters<typeof installLangBotApiMocks>[1] = {},
   simple = false,
+  bindings: typeof routes = routes,
 ) {
   await installLangBotApiMocks(page, {
     authenticated: true,
@@ -75,7 +76,7 @@ async function openBot(
     adapter: 'playwright-adapter',
     enable: true,
     adapter_config: {},
-    event_bindings: simple ? appendMessageRoutingTemplate([], chat) : routes,
+    event_bindings: simple ? appendMessageRoutingTemplate([], chat) : bindings,
     plugin_processors: simple
       ? []
       : [{ processor_uuid: 'archive', enabled: true }],
@@ -139,6 +140,8 @@ test('rule priority and saved order apply separately from commands and listeners
     /stock.*Inventory/,
     /Other messages.*Answers/,
     /warranty.*Shadowed by an earlier rule.*Returns/,
+    /Member joined group.*Inventory/,
+    /Disabled.*VIP/,
   ]);
   await expect(
     summary.getByRole('heading', { name: /Commands/ }),
@@ -168,7 +171,7 @@ test('rule priority and saved order apply separately from commands and listeners
   );
 });
 
-test('expanding and opening a condition edits its saved rule by ID without writing', async ({
+test('opening a visible condition edits its saved rule by ID without writing', async ({
   page,
 }) => {
   const writes: string[] = [];
@@ -181,8 +184,7 @@ test('expanding and opening a condition edits its saved rule by ID without writi
   });
   const summary = await openBot(page);
   const joined = summary.getByRole('button', { name: /Member joined group/ });
-  await expect(joined).toHaveCount(0);
-  await summary.getByTestId('more-routes').click();
+  await expect(joined).toBeVisible();
   await expect(summary.getByRole('link', { name: /Inventory/ })).toHaveCount(2);
   await joined.click();
   await expect(page).toHaveURL(/[?&]ruleId=welcome(&|$)/);
@@ -237,7 +239,7 @@ test('read-only members can inspect bindings but cannot edit or delegate', async
   viewer.membership.role = 'viewer';
   viewer.permissions = ['workspace.view', 'resource.view'];
   const summary = await openBot(page, { workspaces: [viewer] });
-  await expect(summary.getByRole('link', { name: /Inventory/ })).toBeVisible();
+  await expect(summary.getByRole('link', { name: /Inventory/ })).toHaveCount(2);
   await expect(
     summary.getByRole('button', {
       name: /Manage routes|refund|Commands|Also listening/,
@@ -270,4 +272,75 @@ test('a routing review only drafts a question in the context of the current bot'
   await expect(draft).not.toHaveValue(/refund|warranty/);
   await expect(page.getByTestId('assistant-page')).toContainText('Shop');
   expect(writes).toEqual([]);
+});
+
+test('exact group routes stay together and preserve the fallback and original ranks', async ({
+  page,
+}) => {
+  const groups = Array.from({ length: 12 }, (_, i) => ({
+    ...message,
+    ...returns,
+    id: 'group-' + i,
+    priority: 12,
+    filters: [
+      { field: 'chat_type', operator: 'eq', value: 'group' },
+      { field: 'chat_id', operator: 'eq', value: 'store-' + i },
+    ],
+  }));
+  const summary = await openBot(page, {}, false, [...routes, ...groups]);
+  const details = summary.getByTestId('group-routes');
+  await expect(details.locator('summary')).toContainText('12 groups');
+  await expect(summary.getByText('Other messages')).toBeVisible();
+  await details.locator('summary').click();
+  await expect(details.getByRole('link')).toHaveCount(12);
+  await summary.getByRole('searchbox').fill('store-8');
+  await expect(details).toHaveCount(0);
+  await expect(summary.locator('ol li')).toHaveText([/10.*store-8.*Returns/]);
+  await summary.getByRole('button', { name: 'Try a message' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Session ID')).toHaveValue('store-8');
+  await expect(dialog.getByLabel('Session type')).toContainText('Group Chat');
+  await expect(dialog.getByLabel('Message text')).not.toHaveValue('refund');
+});
+
+test('preview checks the saved rules, distinguishes policy stops and clears stale results', async ({
+  page,
+}) => {
+  const summary = await openBot(page);
+  let body;
+  await page.route(
+    '**/api/v1/platform/bots/shop/event-routes/dry-run',
+    async (route) => {
+      body = route.request().postDataJSON();
+      await route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            matched: false,
+            failure_code: 'message_policy',
+            reason: 'trigger.group-respond-rules',
+            matched_binding_index: 4,
+            matched_binding_id: 'refund',
+            diagnostic_steps: [],
+          },
+        },
+      });
+    },
+  );
+  await summary.getByRole('button', { name: 'Try a message' }).click();
+  const dialog = page.getByRole('dialog');
+  const input = dialog.getByLabel('Message text');
+  await input.fill('refund');
+  await dialog.getByRole('button', { name: 'View match' }).click();
+  const result = dialog.getByRole('status');
+  await expect(result).toContainText('Matched, but blocked before delivery');
+  await expect(result).toContainText('Route 1');
+  await expect(result).toContainText('Returns');
+  expect(body).toMatchObject({
+    event_type: 'message.received',
+    payload: { message_text: 'refund', chat_type: 'person' },
+  });
+  expect(body).not.toHaveProperty('event_bindings');
+  await input.fill('stock');
+  await expect(result).toHaveCount(0);
 });

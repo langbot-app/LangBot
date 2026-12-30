@@ -721,11 +721,16 @@ test.describe('bot advanced flows', () => {
     await page.keyboard.press('Escape');
 
     await routeDialog.getByRole('button', { name: 'View match' }).click();
-    await expect(routeDialog.getByText('Matched route')).toBeVisible();
+    const match = routeDialog.getByRole('status');
+    await expect(match).toContainText('Route matched');
+    await expect(match).toContainText('NewAgent');
+    await expect(match.getByText('Matched route 1')).toBeHidden();
     await expect(routeDialog.getByText('Internal server error')).toHaveCount(0);
     const dialogBox = await routeDialog.boundingBox();
     expect(dialogBox).not.toBeNull();
     expect(dialogBox!.height).toBeLessThan(500);
+    await match.locator('summary').click();
+    await expect(match.getByText('Matched route 1')).toBeVisible();
 
     await routeDialog.getByRole('button', { name: 'Close' }).first().click();
     await page.getByRole('tab', { name: 'Platform connection' }).click();

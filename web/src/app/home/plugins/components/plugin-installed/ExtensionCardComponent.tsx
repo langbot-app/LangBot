@@ -22,6 +22,7 @@ import { getCloudServiceClientSync, systemInfo } from '@/app/infra/http';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import { Button } from '@/components/ui/button';
 import styles from '../../plugins.module.css';
+import { PluginRuntimeStatus } from '../extension-detail';
 import { Card } from '@/components/ui/card';
 import {
   Tooltip,
@@ -90,6 +91,8 @@ export default function ExtensionCardComponent({
   const hasSpaceUpload = cardVO.type === 'plugin' && !!cardVO.debug;
   const tombstoned = cardVO.type === 'plugin' && !!cardVO.tombstone;
 
+  const pending =
+    cardVO.type === 'plugin' && cardVO.permission_status?.pending_confirmation;
   const typeLabel = {
     plugin: t('market.typePlugin'),
     mcp: t('market.typeMCP'),
@@ -102,7 +105,7 @@ export default function ExtensionCardComponent({
   }[cardVO.install_source ?? ''];
   const subtitle =
     cardVO.type === 'plugin'
-      ? [cardVO.author, cardVO.name].filter(Boolean).join(' / ')
+      ? [cardVO.author, cardVO.name].filter(Boolean).join('/')
       : cardVO.type === 'mcp'
         ? cardVO.mode?.toUpperCase()
         : cardVO.name !== cardVO.label
@@ -112,17 +115,25 @@ export default function ExtensionCardComponent({
     cardVO.type === 'mcp' && !cardVO.description
       ? cardVO.tools
         ? t('mcp.toolCount', { count: cardVO.tools })
-        : t('mcp.noToolsFound')
+        : !cardVO.enabled
+          ? t('extensionUx.disabledTools')
+          : cardVO.runtimeStatus === 'connected'
+            ? t('mcp.noToolsFound')
+            : t('extensionUx.waitingTools')
       : cardVO.description;
 
   // An enabled server may still be starting or in error.
   const runtime = cardVO.enabled
-    ? (cardVO.runtimeStatus ?? 'connecting')
+    ? (cardVO.runtimeStatus ?? 'disconnected')
     : 'disabled';
   const status = {
     connected: { label: t('mcp.statusConnected'), color: 'bg-emerald-500' },
     connecting: { label: t('mcp.connecting'), color: 'bg-amber-500' },
     error: { label: t('mcp.statusError'), color: 'bg-destructive' },
+    disconnected: {
+      label: t('mcp.statusDisconnected'),
+      color: 'bg-muted-foreground',
+    },
     disabled: { label: t('mcp.statusDisabled'), color: 'bg-muted-foreground' },
   }[runtime];
 
@@ -151,7 +162,7 @@ export default function ExtensionCardComponent({
             src={iconSrc}
             alt=""
             className={cn(
-              'size-12 shrink-0 rounded-xl object-contain',
+              'size-10 shrink-0 rounded-xl object-contain',
               tombstoned && 'opacity-50 grayscale',
             )}
             onError={() => setIconFailed(true)}
@@ -168,7 +179,7 @@ export default function ExtensionCardComponent({
           )}
           <button
             type="button"
-            className="block w-full cursor-pointer truncate text-left text-[17px] font-semibold hover:text-(--lb-link) outline-none after:absolute after:inset-0 after:rounded-(--lb-radius-card) focus-visible:after:ring-2 focus-visible:after:ring-ring"
+            className="block w-full cursor-pointer text-left wrap-anywhere text-[17px] leading-snug font-semibold hover:text-(--lb-link) outline-none after:absolute after:inset-0 after:rounded-(--lb-radius-card) focus-visible:after:ring-2 focus-visible:after:ring-ring"
             title={cardVO.label}
             onClick={onCardClick}
           >
@@ -198,25 +209,6 @@ export default function ExtensionCardComponent({
                   </TooltipContent>
                 </Tooltip>
               )}
-              {cardVO.type === 'plugin' &&
-                cardVO.permission_status?.pending_confirmation && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="flex size-8 items-center justify-center rounded-md text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400"
-                        aria-label={t('pluginPermissions.pending')}
-                        data-testid="plugin-permission-pending"
-                        onClick={() => onCardClick()}
-                      >
-                        <ShieldAlert className="size-4" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="left">
-                      {t('pluginPermissions.pending')}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
             </div>
 
             <div className="flex items-center justify-center">
@@ -385,6 +377,11 @@ export default function ExtensionCardComponent({
                 {t('pluginTombstone.status')}
               </Badge>
             )}
+            {pending && cardVO.permission_status?.compatibility_mode && (
+              <span className="text-amber-800 dark:text-amber-300">
+                {t('pluginPermissions.undeclared')}
+              </span>
+            )}
             {cardVO.debug ? (
               <>
                 <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
@@ -403,7 +400,29 @@ export default function ExtensionCardComponent({
                 )}
               </>
             ) : (
-              source && <span className="ml-auto">{source}</span>
+              !pending && source && <span>{source}</span>
+            )}
+            {pending ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={t('pluginPermissions.reviewLabel')}
+                className="relative ml-auto h-auto min-h-8 max-w-full gap-1.5 bg-amber-500/10 px-2 py-1 text-xs whitespace-normal text-amber-800 hover:bg-amber-500/20 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-200"
+                data-testid="plugin-permission-pending"
+                onClick={onCardClick}
+              >
+                <ShieldAlert className="size-3.5 shrink-0" />
+                {t('pluginPermissions.review')}
+              </Button>
+            ) : (
+              !tombstoned &&
+              !cardVO.debug && (
+                <PluginRuntimeStatus
+                  enabled={cardVO.enabled}
+                  status={cardVO.status}
+                />
+              )
             )}
           </>
         )}

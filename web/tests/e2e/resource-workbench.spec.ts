@@ -11,6 +11,7 @@ const items = [
 const bot = {
   uuid: 'operations',
   name: 'Team desk',
+  description: 'Routes store questions',
   adapter: 'playwright-adapter',
   enable: true,
   adapter_config: {},
@@ -20,6 +21,7 @@ const bot = {
       target_uuid: 'chat',
       enabled: true,
       event_pattern: 'message.received',
+      filters: [{ field: 'chat_id', operator: 'eq', value: 'store-123' }],
     },
     {
       target_type: 'pipeline',
@@ -148,9 +150,11 @@ test('bot cards count distinct processors and search all bindings except discard
     desk.getByText('4 linked processors', { exact: true }),
   ).toBeVisible();
   await expect(desk).not.toContainText('Answer library');
+  await expect(desk).toContainText('Routes store questions');
 
   const search = list.getByRole('searchbox');
   for (const name of [
+    'store-123',
     'Answer library',
     'Greeter',
     'Dispatch',
@@ -357,4 +361,21 @@ test('an empty Space prompt response offers an error instead of endless loading'
   );
   await page.goto('/home/use-prompt?prompt=qa/missing');
   await expect(page.locator('main').getByRole('alert')).toBeVisible();
+});
+
+test('the workflow entry selects workflows and opens the workflow creator directly', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto('/home/workflows');
+  const list = page.locator('[data-resource-index=pipelines]');
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await expect(list.getByRole('link', { name: 'Dispatch' })).toBeVisible();
+  await list.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(list.getByRole('listitem')).toHaveCount(5);
+  await list.getByRole('button', { name: 'Workflow', exact: true }).click();
+  await list
+    .getByRole('button', { name: 'Create workflow', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/home\/workflows\?id=new$/);
 });

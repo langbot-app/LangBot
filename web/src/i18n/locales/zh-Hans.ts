@@ -7000,6 +7000,7 @@ const zhHans = {
       rowCount: '{{count}} 行',
       addRow: '新增一行',
       editRow: '编辑行',
+      deleteRowTitle: '删除这行数据？',
       columns: '列',
       noRows: '还没有数据。',
       deleteTitle: '删除数据表「{{name}}」？',

@@ -15,6 +15,31 @@ import {
 } from '@/components/ui/dialog';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 
+export function PluginRuntimeStatus({
+  status,
+  enabled,
+}: {
+  status?: string;
+  enabled?: boolean;
+}) {
+  const { t } = useTranslation();
+  if (status === 'tombstoned' || (!status && enabled !== false)) return null;
+  const disabled = enabled === false;
+  const running = status === 'initialized' && !disabled;
+  return (
+    <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      <span
+        className={`size-1.5 rounded-full ${running ? 'bg-emerald-500' : disabled ? 'bg-muted-foreground' : 'bg-amber-500'}`}
+      />
+      {disabled
+        ? t('extensionUx.disabled')
+        : running
+          ? t('extensionUx.running')
+          : t('extensionUx.starting')}
+    </span>
+  );
+}
+
 export function ExtensionHeading({
   title,
   type,
@@ -115,8 +140,8 @@ export function ExtensionDelete({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 pb-5 pt-6">
-      <div className="min-w-0 grow basis-56 space-y-1 wrap-anywhere">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pb-5 pt-5">
+      <div className="min-w-0 grow basis-40 space-y-1 wrap-anywhere">
         <p className="text-sm font-medium">{title}</p>
         <p className="text-sm text-muted-foreground">{hint}</p>
       </div>

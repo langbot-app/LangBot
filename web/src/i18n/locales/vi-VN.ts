@@ -7364,6 +7364,7 @@ const viVN = {
       rowCount: '{{count}} hàng',
       addRow: 'Thêm hàng',
       editRow: 'Sửa hàng',
+      deleteRowTitle: 'Xóa hàng này?',
       columns: 'Cột',
       noRows: 'Chưa có hàng nào.',
       deleteTitle: 'Xóa bảng "{{name}}"?',

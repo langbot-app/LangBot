@@ -7553,6 +7553,7 @@ const ptBR = {
       rowCount: '{{count}} linhas',
       addRow: 'Adicionar linha',
       editRow: 'Editar linha',
+      deleteRowTitle: 'Excluir esta linha?',
       columns: 'Colunas',
       noRows: 'Ainda não há linhas.',
       deleteTitle: 'Excluir a tabela "{{name}}"?',

@@ -26,5 +26,5 @@ export default function WorkflowPage() {
     return <WorkflowDetailContent id={detailId} />;
   }
 
-  return <ResourceIndex resource="pipelines" />;
+  return <ResourceIndex resource="pipelines" initialKind="workflow" />;
 }

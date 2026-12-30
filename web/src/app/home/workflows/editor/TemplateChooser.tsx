@@ -44,7 +44,7 @@ export default function TemplateChooser({
   onAskAi?: () => void;
 }) {
   const { t } = useTranslation();
-  const { setGraph, select, resources } = useEditor();
+  const { setGraph, select, resources, refit } = useEditor();
   const newAgent = useDefaultAgent();
   const apply = (preset: WorkflowPreset) => {
     setGraph((current) => {
@@ -61,6 +61,7 @@ export default function TemplateChooser({
       });
     });
     select(null);
+    refit?.();
   };
   const applyTemplate = useApplyTemplate();
   const [market, setMarket] = useState<LibraryWorkflow[]>([]);

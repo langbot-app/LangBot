@@ -21,7 +21,6 @@ import {
   Activity,
   AlertCircle,
   Ban,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
@@ -30,7 +29,6 @@ import {
   ListChecks,
   MessageSquare,
   Plus,
-  Play,
   RefreshCw,
   Shield,
   Settings2,
@@ -39,7 +37,6 @@ import {
   UserMinus,
   UserPlus,
   Workflow,
-  XCircle,
 } from 'lucide-react';
 import ProcessorCommand from '@/app/home/components/entity-select/ProcessorCommand';
 import { ProcessorOption } from '@/app/home/components/entity-select/EntityOptions';
@@ -64,7 +61,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -105,19 +101,17 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { RouteDryRunDialog } from './RouteDryRunDialog';
 import {
   EventBinding,
   Agent,
-  BotRouteDryRunResult,
-  BotRouteDryRunTarget,
   BotEventRouteStatus,
   BotRouteCounts,
 } from '@/app/infra/entities/api';
 import { backendClient } from '@/app/infra/http';
 import AgentCreateContent from '@/app/home/agents/components/AgentCreateContent';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
-import { policyItemLabel } from '@/app/home/monitoring/components/executions/ExecutionTable';
+import { eventDescription, localizedFailureReason } from './route-labels';
 import { toast } from 'sonner';
 import {
   eventGroupLabel,
@@ -242,36 +236,6 @@ function agentSupportsEventPattern(agent: Agent, pattern: string) {
   return patterns.some((p) => eventPatternCovers(p, pattern));
 }
 
-function eventDescription(event: string, t: TFunction) {
-  if (event === '*') return t('bots.eventDescriptions.all');
-  if (event.endsWith('.*')) {
-    const group = event.slice(0, -2);
-    const key = `bots.eventDescriptions.namespace_${group}`;
-    const description = t(key);
-    return description === key
-      ? t('bots.eventDescriptions.namespace', { group })
-      : description;
-  }
-  const key = `bots.eventDescriptions.${event.replace(/\./g, '_')}`;
-  const description = t(key);
-  return description === key ? t('bots.eventDescriptions.custom') : description;
-}
-
-function targetLabel(agent: Agent) {
-  return `${agent.emoji ? `${agent.emoji} ` : ''}${agent.name}`;
-}
-
-function targetTypeLabel(
-  type: BotRouteDryRunTarget['target_type'] | undefined,
-  t: TFunction,
-) {
-  if (type === 'plugin_command') return t('bots.targetCommand');
-  if (type === 'pipeline') return t('bots.targetPipeline');
-  if (type === 'workflow') return t('workflows.title');
-  if (type === 'discard') return t('bots.targetDiscard');
-  return t('bots.targetAgent');
-}
-
 function routeStatusLabel(
   status: BotEventRouteStatus['last_status'] | undefined,
   t: TFunction,
@@ -297,33 +261,6 @@ function routeStatusBadgeClass(
   return 'border-border bg-muted/40 text-muted-foreground';
 }
 
-/** Policy rule name from a drop reason such as `bot:<uuid>: trigger.group-respond-rules`. */
-function policyReasonLabel(reason: string | null | undefined, t: TFunction) {
-  const item = (reason ?? '').split(': ').pop()?.split('.').slice(1).join('.');
-  return policyItemLabel(item || reason, t);
-}
-
-function localizedFailureReason(
-  failureCode: string | null | undefined,
-  fallback: string | null | undefined,
-  t: TFunction,
-) {
-  if (!failureCode) return fallback || '';
-  if (failureCode === 'message_policy') {
-    return t('bots.routeFailure.message_policy', {
-      rule: policyReasonLabel(fallback, t),
-    });
-  }
-  const key = `bots.routeFailure.${failureCode}`;
-  const label = t(key);
-  if (label === key) return fallback || failureCode;
-  // The backend lists the fields the event does have.
-  if (failureCode === 'unknown_filter_field' && fallback) {
-    return `${label} ${fallback}`;
-  }
-  return label;
-}
-
 function routeStatusDetail(
   status: BotEventRouteStatus | undefined,
   t: TFunction,
@@ -340,79 +277,9 @@ function routeStatusDetail(
   return status.reason || formatRouteStatusTime(status.timestamp);
 }
 
-function diagnosticDetailLabel(
-  detail: Record<string, unknown>,
-  fallbackIndex: number,
-  t: TFunction,
-) {
-  const order =
-    typeof detail.binding_index === 'number'
-      ? detail.binding_index
-      : typeof detail.order === 'number'
-        ? detail.order
-        : fallbackIndex;
-  if (detail.step === 'message_policy') {
-    if (detail.group_rules === 'bypassed_by_command') {
-      return t('bots.dryRunGroupRulesBypassed');
-    }
-    return localizedFailureReason(
-      'message_policy',
-      typeof detail.reason === 'string' ? detail.reason : null,
-      t,
-    );
-  }
-  const route = t('bots.dryRunRuleIndex', { index: order + 1 });
-  if (detail.selected) {
-    return t('bots.dryRunDiagnosticSelected', { route });
-  }
-  const failureCode =
-    typeof detail.failure_code === 'string' ? detail.failure_code : null;
-  const reason = localizedFailureReason(
-    failureCode,
-    typeof detail.reason === 'string' ? detail.reason : null,
-    t,
-  );
-  if (detail.matched) {
-    return t('bots.dryRunDiagnosticMatched', { route, reason });
-  }
-  return t('bots.dryRunDiagnosticSkipped', { route, reason });
-}
-
 function formatRouteStatusTime(timestamp: number | null | undefined) {
   if (!timestamp) return '';
   return new Date(timestamp * 1000).toLocaleString(uiLocale());
-}
-
-function samplePayloadForEvent(eventType: string): Record<string, unknown> {
-  if (eventType === 'message.received') {
-    return {
-      message_text: 'Hello',
-      chat_type: 'person',
-      chat_id: 'test-user',
-      user_id: 'test-user',
-    };
-  }
-  if (eventType === 'group.member_joined') {
-    return {
-      group_id: 'test-group',
-      group_name: 'Test Group',
-      user_id: 'test-user',
-      user_name: 'Test User',
-    };
-  }
-  if (eventType === 'group.member_left') {
-    return {
-      group_id: 'test-group',
-      group_name: 'Test Group',
-      user_id: 'test-user',
-      user_name: 'Test User',
-      is_kicked: false,
-    };
-  }
-  if (eventType === 'platform.specific') {
-    return { action: 'test', data: {} };
-  }
-  return {};
 }
 
 // ── target combobox (type + target merged, with search + groups) ───────────────
@@ -932,311 +799,6 @@ function AdapterCapabilitySummary({
   );
 }
 
-// ── route dry-run dialog ─────────────────────────────────────────────────────
-
-function RouteDryRunDialog({
-  botId,
-  bindings,
-  eventOptions,
-  agentOptions,
-}: {
-  botId?: string;
-  bindings: EventBinding[];
-  eventOptions: string[];
-  agentOptions: Agent[];
-}) {
-  const { t } = useTranslation();
-  const firstEvent = eventOptions[0] ?? DEFAULT_EVENTS[0];
-  const [open, setOpen] = useState(false);
-  const [eventType, setEventType] = useState(firstEvent);
-  const [payloadText, setPayloadText] = useState(() =>
-    JSON.stringify(samplePayloadForEvent(firstEvent), null, 2),
-  );
-  const [advancedPayloadOpen, setAdvancedPayloadOpen] = useState(false);
-  const [isRunning, setIsRunning] = useState(false);
-  const [payloadError, setPayloadError] = useState<string | null>(null);
-  const [runError, setRunError] = useState<string | null>(null);
-  const [result, setResult] = useState<BotRouteDryRunResult | null>(null);
-
-  useEffect(() => {
-    if (!eventOptions.includes(eventType)) {
-      setEventType(firstEvent);
-    }
-  }, [eventOptions, eventType, firstEvent]);
-
-  useEffect(() => {
-    setPayloadText(JSON.stringify(samplePayloadForEvent(eventType), null, 2));
-    setPayloadError(null);
-    setResult(null);
-  }, [eventType]);
-
-  function resolveTargetName(resultTarget?: BotRouteDryRunResult['target']) {
-    if (!resultTarget) return '';
-    if (resultTarget.target_name) return resultTarget.target_name;
-    if (resultTarget.target_type === 'discard') return t('bots.targetDiscard');
-    const agent = agentOptions.find((a) => a.uuid === resultTarget.target_uuid);
-    return agent ? targetLabel(agent) : (resultTarget.target_uuid ?? '');
-  }
-
-  function parsePayload(): Record<string, unknown> | null {
-    setPayloadError(null);
-    let payload: Record<string, unknown> = {};
-    if (payloadText.trim()) {
-      try {
-        const parsed = JSON.parse(payloadText);
-        if (
-          parsed === null ||
-          typeof parsed !== 'object' ||
-          Array.isArray(parsed)
-        ) {
-          setPayloadError(t('bots.dryRunPayloadObjectError'));
-          return null;
-        }
-        payload = parsed as Record<string, unknown>;
-      } catch {
-        setPayloadError(t('bots.dryRunPayloadJsonError'));
-        return null;
-      }
-    }
-    return payload;
-  }
-
-  async function runDryRun() {
-    setRunError(null);
-    setResult(null);
-
-    const payload = parsePayload();
-    if (payload === null) return;
-
-    if (!botId) {
-      setRunError(t('bots.dryRunNeedsSavedBot'));
-      return;
-    }
-
-    setIsRunning(true);
-    try {
-      const dryRunResult = await backendClient.dryRunBotEventRoute(botId, {
-        event_type: eventType,
-        payload,
-        event_bindings: bindings,
-      });
-      setResult({
-        ...dryRunResult,
-        diagnostic_steps: dryRunResult.diagnostic_steps ?? [],
-      });
-    } catch (error) {
-      const err = error as { msg?: string };
-      setRunError(err.msg || t('bots.dryRunFailed'));
-    } finally {
-      setIsRunning(false);
-    }
-  }
-
-  const targetName = result ? resolveTargetName(result.target) : '';
-
-  return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-8 px-2 text-xs"
-        onClick={() => setOpen(true)}
-      >
-        <Play className="mr-1 h-3.5 w-3.5" />
-        {t('bots.testRoute')}
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t('bots.dryRunTitle')}</DialogTitle>
-            <DialogDescription>{t('bots.dryRunDescription')}</DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <label className="text-sm font-medium">
-                    {t('bots.dryRunEventType')}
-                  </label>
-                  <Select value={eventType} onValueChange={setEventType}>
-                    <SelectTrigger
-                      className="h-auto min-h-9 w-full"
-                      aria-label={t('bots.dryRunEventType')}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
-                      {groupEventPatterns(eventOptions).map((group) => (
-                        <SelectGroup key={group.namespace}>
-                          <SelectLabel>
-                            {eventGroupLabel(group.namespace, t)}
-                          </SelectLabel>
-                          {group.patterns.map((event) => (
-                            <SelectItem
-                              key={event}
-                              value={event}
-                              description={eventDescription(event, t)}
-                              className="py-2"
-                            >
-                              <EventSelectOptionContent
-                                event={event}
-                                label={eventLabel(event, t)}
-                              />
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-9 shrink-0 self-start px-2 text-xs text-muted-foreground sm:self-auto"
-                  onClick={() => setAdvancedPayloadOpen((value) => !value)}
-                >
-                  {advancedPayloadOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                  {advancedPayloadOpen
-                    ? t('bots.dryRunHidePayload')
-                    : t('bots.dryRunEditPayload')}
-                </Button>
-              </div>
-              {advancedPayloadOpen && (
-                <div className="space-y-1.5 rounded-xl bg-muted/70 p-3">
-                  <label className="text-xs font-medium">
-                    {t('bots.dryRunPayload')}
-                  </label>
-                  <Textarea
-                    value={payloadText}
-                    onChange={(e) => setPayloadText(e.target.value)}
-                    className="min-h-[110px] font-mono text-xs"
-                    spellCheck={false}
-                    placeholder='{"message_text": "hello"}'
-                  />
-                  {payloadError ? (
-                    <p className="text-xs text-destructive">{payloadError}</p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      {t('bots.dryRunPayloadHint')}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {runError && (
-              <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" />
-                <AlertDescription>{runError}</AlertDescription>
-              </Alert>
-            )}
-
-            {result && (
-              <div className="rounded-xl bg-muted/50 p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  {result.matched ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  ) : (
-                    <XCircle className="h-4 w-4 text-muted-foreground" />
-                  )}
-                  <span className="text-sm font-medium">
-                    {result.matched
-                      ? t('bots.dryRunMatched')
-                      : t('bots.dryRunNotMatched')}
-                  </span>
-                  {result.failure_code && (
-                    <Badge variant="outline" className="font-mono text-[10px]">
-                      {result.failure_code}
-                    </Badge>
-                  )}
-                </div>
-
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-md bg-muted/40 p-2">
-                    <p className="text-xs text-muted-foreground">
-                      {t('bots.dryRunTarget')}
-                    </p>
-                    <p className="mt-1 truncate text-sm font-medium">
-                      {result.target
-                        ? `${targetTypeLabel(result.target.target_type, t)}${
-                            targetName ? ` · ${targetName}` : ''
-                          }`
-                        : t('bots.dryRunNoTarget')}
-                    </p>
-                  </div>
-                  <div className="rounded-md bg-muted/40 p-2">
-                    <p className="text-xs text-muted-foreground">
-                      {t('bots.dryRunMatchedRule')}
-                    </p>
-                    <p className="mt-1 truncate text-sm font-medium">
-                      {result.matched_binding_index !== undefined &&
-                      result.matched_binding_index !== null
-                        ? t('bots.dryRunRuleIndex', {
-                            index: result.matched_binding_index + 1,
-                          })
-                        : result.matched_binding_id || t('bots.dryRunNoRule')}
-                    </p>
-                  </div>
-                </div>
-
-                {(result.diagnostic_details?.length ||
-                  result.diagnostic_steps.length > 0) && (
-                  <div className="mt-3">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <ListChecks className="h-3.5 w-3.5" />
-                      {t('bots.dryRunDiagnostics')}
-                    </div>
-                    <ol className="space-y-1 pl-5 text-xs text-muted-foreground">
-                      {result.diagnostic_details?.length
-                        ? result.diagnostic_details.map((detail, index) => (
-                            <li
-                              key={`${index}:${String(detail.binding_id ?? '')}`}
-                              className="list-decimal"
-                            >
-                              {diagnosticDetailLabel(detail, index, t)}
-                            </li>
-                          ))
-                        : result.diagnostic_steps.map((step, index) => (
-                            <li
-                              key={`${index}:${step}`}
-                              className="list-decimal"
-                            >
-                              {step}
-                            </li>
-                          ))}
-                    </ol>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setOpen(false)}
-            >
-              {t('common.close')}
-            </Button>
-            <Button type="button" onClick={runDryRun} disabled={isRunning}>
-              <Play className="h-4 w-4 mr-1" />
-              {isRunning ? t('bots.dryRunRunning') : t('bots.dryRunAction')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
 // ── single binding card ───────────────────────────────────────────────────────
 
 interface BindingCardProps {
@@ -1329,12 +891,13 @@ function BindingCardContent({
       ? t('bots.targetDiscard')
       : '';
   const note = binding.description?.trim();
-  const title = note || targetName || t('bots.routeCard.noTarget');
+  const title =
+    note || (!targetName ? t('bots.routeCard.noTarget') : undefined);
   const when = [
     eventLabel(binding.event_pattern, t),
     ...(filters.length > 0 ? [routeConditionSummary(binding, t)] : []),
   ].join(' · ');
-  const summary = note && targetName ? `${when} → ${targetName}` : when;
+  const summary = targetName ? `${when} → ${targetName}` : when;
   const missingTarget = !targetName;
   // Some API responses omit the binding ID, even for an existing default route.
   // A complete, simple rule only needs a target picker. Explicit edits, route
@@ -1404,12 +967,12 @@ function BindingCardContent({
           data-testid="route-summary"
         >
           <span
-            className={`block truncate text-sm font-medium ${missingTarget ? 'text-destructive' : ''}`}
+            className={`block whitespace-normal wrap-anywhere text-sm font-medium ${missingTarget ? 'text-destructive' : ''}`}
           >
-            {compact ? note || when : title}
+            {compact ? note || when : title || summary}
           </span>
-          {(!compact || note) && (
-            <span className="block truncate text-xs text-muted-foreground">
+          {(compact ? note : title) && (
+            <span className="block whitespace-normal wrap-anywhere text-xs text-muted-foreground">
               {compact ? when : summary}
             </span>
           )}
@@ -2159,6 +1722,7 @@ export default function EventBindingsEditor({
         />
         <div className="flex flex-wrap items-center gap-1">
           <RouteDryRunDialog
+            botPolicy={form.watch('message_policy')}
             botId={botId}
             bindings={bindings}
             eventOptions={dryRunEventOptions}

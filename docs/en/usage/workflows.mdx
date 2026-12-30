@@ -48,6 +48,7 @@ The assistant checks the steps and simulates a run, then lists every step for yo
 
 - Every **start** is one way to trigger the workflow and leads into its own flow. One canvas can hold several starts and flows; the bar at the top left of the canvas lists them all.
 - Click **Add start** for a message, platform event, command, schedule or webhook. Choosing several events adds one start per event. An event or command can have only one start; when "Groups · all events" and "Member joined" both exist, the specific one wins.
+- For workflows with at least three steps, click the step count at the top right of the canvas. Choose a step to jump to it and open its details.
 - **Solid lines** are the execution order: drag from the dot under a step to the dot above another. Dropping on an empty spot lets you pick a new step. You can also click **+** under a dot, or hover a line and click **+** to insert a step.
 - **Classify** and **Condition** have one dot per branch plus **Other**. Branches and flows may lead into the same step; the run continues from whichever path it took. Loops are not allowed.
 - **Colored lines** show where variables come from. Each variable has its own color, also used by the dots beside field names and in the step details. A variable used in several places shares one line that splits at a dot. Point at a line or an output to see only that variable and its name. Selecting a step highlights its lines; the toolbar can show **All variable lines**.

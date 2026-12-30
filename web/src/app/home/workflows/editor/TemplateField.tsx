@@ -222,7 +222,7 @@ export default function TemplateField({
     <div
       className={cn(
         // Text uses the whole box and wraps around the buttons, like a float.
-        'relative w-full min-w-0 rounded-md border bg-transparent py-1.5 pr-1.5 pl-3 shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
+        'relative w-full min-w-0 min-h-10 rounded-(--lb-radius-button) border border-input bg-card py-2 pr-1.5 pl-3 transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
         'flow-root cursor-text',
         invalid && 'border-destructive',
         className,
@@ -291,7 +291,7 @@ export default function TemplateField({
         }}
       />
       {empty && placeholder && (
-        <span className="pointer-events-none absolute top-1.5 right-9 left-3 truncate text-base leading-6 text-muted-foreground pointer-coarse:right-11 md:text-sm">
+        <span className="pointer-events-none absolute top-2 right-9 left-3 truncate text-base leading-6 text-muted-foreground pointer-coarse:right-11 md:text-sm">
           {placeholder}
         </span>
       )}

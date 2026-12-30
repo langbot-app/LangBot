@@ -7508,6 +7508,7 @@ const esES = {
       rowCount: '{{count}} filas',
       addRow: 'Añadir fila',
       editRow: 'Editar fila',
+      deleteRowTitle: '¿Eliminar esta fila?',
       columns: 'Columnas',
       noRows: 'Aún no hay filas.',
       deleteTitle: '¿Eliminar la tabla «{{name}}»?',

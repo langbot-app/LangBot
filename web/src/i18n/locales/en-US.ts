@@ -7399,6 +7399,7 @@ const enUS = {
       rowCount: '{{count}} rows',
       addRow: 'Add row',
       editRow: 'Edit row',
+      deleteRowTitle: 'Delete this row?',
       columns: 'Columns',
       noRows: 'No rows yet.',
       deleteTitle: 'Delete table "{{name}}"?',

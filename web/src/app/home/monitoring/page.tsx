@@ -1,4 +1,4 @@
-import React, {
+import {
   Suspense,
   useState,
   useEffect,
@@ -18,12 +18,9 @@ import {
   SelectTrigger,
 } from '@/components/ui/select';
 import LoadErrorState from '@/components/LoadErrorState';
-import { Card } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { ModelCallRow, ErrorRow } from './components/record-rows';
 import {
-  ChevronRight,
   ChevronDown,
-  ExternalLink,
   RefreshCw,
   Sparkles,
   CheckCircle2,
@@ -53,6 +50,7 @@ import { useExecutions } from './hooks/useExecutions';
 import { cn } from '@/lib/utils';
 import { resolveMonitoringWindow } from './utils/dateUtils';
 import { LoadingPage } from '@/components/ui/loading-spinner';
+import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useCurrentWorkspace } from '@/app/infra/http';
 
 import { uiLocale } from '@/i18n/locale';
@@ -68,6 +66,11 @@ const recordTabs = [
 function MonitoringPageContent() {
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
+  const { knowledgeBases } = useSidebarData();
+  const knowledgeNames = useMemo(
+    () => new Map(knowledgeBases.map(({ id, name }) => [id, name])),
+    [knowledgeBases],
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const focused = searchParams.get('view') === 'records';
   const [find, setFind] = useState('');
@@ -277,7 +280,6 @@ function MonitoringPageContent() {
 
   // Resolve the owning record server-side, including records outside this page.
   const jumpToMessage = (identifier: string) => {
-    setActiveTab('executions');
     setSelectedExecution({ source: 'auto', id: identifier });
   };
 
@@ -320,7 +322,7 @@ function MonitoringPageContent() {
             onHandlingChange={setExecutionHandling}
             onReset={resetFilters}
           />
-          <div className="ml-auto flex shrink-0 items-center gap-2 [&_button]:h-9">
+          <div className="ml-auto flex shrink-0 items-center gap-2 [&_button]:h-9 @max-xs/monitoring:gap-1 @max-xs/monitoring:[&_button]:px-2">
             {canExport && <ExportDropdown filterState={filterState} />}
             <div className="relative flex items-center overflow-hidden rounded-(--lb-radius-button) border border-input bg-card">
               <Button
@@ -338,7 +340,7 @@ function MonitoringPageContent() {
                   {t('monitoring.refreshData')}
                 </span>
                 {refreshInterval > 0 && (
-                  <span className="min-w-8 text-right text-xs tabular-nums text-muted-foreground">
+                  <span className="min-w-8 text-right text-xs tabular-nums text-muted-foreground @max-xs/monitoring:sr-only">
                     {remainingSeconds}s
                   </span>
                 )}
@@ -358,7 +360,7 @@ function MonitoringPageContent() {
                 }}
               >
                 <SelectTrigger
-                  className="w-11 justify-center rounded-l-none border-0 border-l border-input bg-transparent px-2 shadow-none [&>svg:last-child]:hidden"
+                  className="w-11 @max-xs/monitoring:w-8 justify-center rounded-l-none border-0 border-l border-input bg-transparent px-2 shadow-none [&>svg:last-child]:hidden"
                   aria-label={t('monitoring.autoRefreshLabel')}
                   title={
                     refreshInterval
@@ -453,43 +455,6 @@ function MonitoringPageContent() {
               </div>
             </>
           )}
-          {/* Tabs Section */}
-          {!loading && data && (
-            <div
-              className="space-y-1 text-sm text-muted-foreground empty:hidden"
-              role="status"
-            >
-              {activeTab === 'modelCalls' &&
-                data.totalCount.llmCalls + data.totalCount.embeddingCalls >
-                  data.modelCalls.length && (
-                  <p>
-                    {t('monitoring.partialModelCalls', {
-                      shown: data.modelCalls.length,
-                      total:
-                        data.totalCount.llmCalls +
-                        data.totalCount.embeddingCalls,
-                    })}
-                  </p>
-                )}
-              {(data.totalCount.toolCalls ?? 0) > data.toolCalls.length && (
-                <p>
-                  {t('monitoring.partialToolCalls', {
-                    shown: data.toolCalls.length,
-                    total: data.totalCount.toolCalls,
-                  })}
-                </p>
-              )}
-              {activeTab === 'errors' &&
-                data.totalCount.errors > data.errors.length && (
-                  <p>
-                    {t('monitoring.partialErrors', {
-                      shown: data.errors.length,
-                      total: data.totalCount.errors,
-                    })}
-                  </p>
-                )}
-            </div>
-          )}
           {/* Detail records region: one fixed-height surface for every tab. Tab
               switches and expanded records scroll inside it, so the page never
               resizes and nothing below the fold is pushed out of view. */}
@@ -507,7 +472,7 @@ function MonitoringPageContent() {
               onValueChange={setActiveTab}
               className="flex h-full min-h-0 w-full flex-col gap-0"
             >
-              <div className="flex min-w-0 items-center justify-between gap-2 px-3 pt-4 pb-1 @3xl/monitoring:px-5">
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 pt-4 pb-1 @max-xs/monitoring:gap-1 @max-xs/monitoring:px-1 @3xl/monitoring:px-5">
                 <TabsList
                   aria-label={t('indexUx.runs')}
                   className="h-auto min-w-0 max-w-full flex-wrap justify-start gap-0.5"
@@ -516,7 +481,7 @@ function MonitoringPageContent() {
                     <TabsTrigger
                       key={key}
                       value={key}
-                      className="h-auto min-h-8 min-w-0 flex-auto px-2 py-1.5 @max-lg/monitoring:basis-[30%] text-xs whitespace-normal wrap-anywhere @lg/monitoring:px-3 @lg/monitoring:text-sm @3xl/monitoring:px-4"
+                      className="h-auto min-h-8 min-w-0 flex-auto px-2 py-1.5 @max-xs/monitoring:px-1 @max-lg/monitoring:basis-[30%] text-xs whitespace-normal wrap-anywhere @lg/monitoring:px-3 @lg/monitoring:text-sm @3xl/monitoring:px-4"
                     >
                       {t(title)}
                     </TabsTrigger>
@@ -539,6 +504,34 @@ function MonitoringPageContent() {
                 </Button>
               </div>
 
+              {!loading && data && (
+                <div
+                  className="shrink-0 px-3 pt-2 text-xs text-muted-foreground empty:hidden @3xl/monitoring:px-5"
+                  role="status"
+                >
+                  {activeTab === 'modelCalls' &&
+                    data.totalCount.llmCalls + data.totalCount.embeddingCalls >
+                      data.modelCalls.length && (
+                      <p>
+                        {t('monitoring.partialModelCalls', {
+                          shown: data.modelCalls.length,
+                          total:
+                            data.totalCount.llmCalls +
+                            data.totalCount.embeddingCalls,
+                        })}
+                      </p>
+                    )}
+                  {activeTab === 'errors' &&
+                    data.totalCount.errors > data.errors.length && (
+                      <p>
+                        {t('monitoring.partialErrors', {
+                          shown: data.errors.length,
+                          total: data.totalCount.errors,
+                        })}
+                      </p>
+                    )}
+                </div>
+              )}
               <TabsContent
                 value="executions"
                 className="m-0 flex min-h-0 flex-1 flex-col"
@@ -671,7 +664,7 @@ function MonitoringPageContent() {
 
               <TabsContent
                 value="modelCalls"
-                className="m-0 min-h-0 flex-1 overflow-y-auto p-3 sm:p-6"
+                className="m-0 min-h-0 flex-1 overflow-y-auto px-3 py-2 @lg/monitoring:px-5 @lg/monitoring:py-3"
               >
                 <div>
                   {loading && <TabState loading rows={6} />}
@@ -680,243 +673,20 @@ function MonitoringPageContent() {
                     data &&
                     data.modelCalls &&
                     data.modelCalls.length > 0 && (
-                      <div className="space-y-4">
-                        {data.modelCalls.map((call) => {
-                          // A recorded call names the record it belongs to, so
-                          // the whole card opens it; without a match the card
-                          // stays static instead of pretending to be a link.
-                          const target = call.messageId;
-                          const openTarget = () => {
-                            if (target) jumpToMessage(target);
-                          };
-                          return (
-                            <Card
-                              key={call.id}
-                              role={target ? 'button' : undefined}
-                              tabIndex={target ? 0 : undefined}
-                              aria-label={
-                                target
-                                  ? t('monitoring.execution.detail.openObject')
-                                  : undefined
-                              }
-                              onClick={target ? openTarget : undefined}
-                              onKeyDown={
-                                target
-                                  ? (
-                                      event: React.KeyboardEvent<HTMLDivElement>,
-                                    ) => {
-                                      if (
-                                        event.key === 'Enter' ||
-                                        event.key === ' '
-                                      ) {
-                                        event.preventDefault();
-                                        openTarget();
-                                      }
-                                    }
-                                  : undefined
-                              }
-                              className={cn(
-                                'gap-0 px-4 py-4 transition-all duration-200 sm:px-5 sm:py-5',
-                                target &&
-                                  'cursor-pointer hover:bg-muted/40 focus-visible:ring-ring/50 focus-visible:ring-[3px] focus-visible:outline-none',
-                              )}
-                            >
-                              <div className="flex justify-between items-start mb-3">
-                                <div className="flex-1">
-                                  {/* The stored id is the owning record: a
-                                      Pipeline's message, or an Agent run's id
-                                      that the card itself opens. */}
-                                  {call.messageId && (
-                                    <div className="flex items-center gap-2 mb-1">
-                                      <span className="text-xs text-muted-foreground font-mono">
-                                        Query ID: {call.messageId}
-                                      </span>
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-5 px-1.5 text-xs"
-                                        onClick={(event) => {
-                                          // The card itself opens the call's
-                                          // record; this button is the more
-                                          // specific message target.
-                                          event.stopPropagation();
-                                          jumpToMessage(call.messageId!);
-                                        }}
-                                      >
-                                        <ExternalLink className="w-3 h-3 mr-1" />
-                                        {t(
-                                          'monitoring.messageList.viewConversation',
-                                        )}
-                                      </Button>
-                                    </div>
-                                  )}
-                                  <div className="flex items-center gap-2 mb-2">
-                                    {/* Model Type Badge */}
-                                    <Badge
-                                      variant="outline"
-                                      className={
-                                        call.modelType === 'llm'
-                                          ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
-                                          : 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200'
-                                      }
-                                    >
-                                      {call.modelType === 'llm'
-                                        ? t('monitoring.modelCalls.llmModel')
-                                        : t(
-                                            'monitoring.modelCalls.embeddingModel',
-                                          )}
-                                    </Badge>
-                                    {/* Call Type Badge for Embedding */}
-                                    {call.modelType === 'embedding' &&
-                                      call.callType && (
-                                        <Badge
-                                          variant="outline"
-                                          className={
-                                            call.callType === 'retrieve'
-                                              ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900 dark:text-cyan-200'
-                                              : 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
-                                          }
-                                        >
-                                          {call.callType === 'retrieve'
-                                            ? t(
-                                                'monitoring.modelCalls.retrieveCall',
-                                              )
-                                            : t(
-                                                'monitoring.modelCalls.embeddingCall',
-                                              )}
-                                        </Badge>
-                                      )}
-                                    {/* Status Badge */}
-                                    <Badge
-                                      variant="outline"
-                                      className={
-                                        call.status === 'success'
-                                          ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                                          : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
-                                      }
-                                    >
-                                      {call.status}
-                                    </Badge>
-                                  </div>
-                                  {/* Model Name */}
-                                  <div className="font-medium text-sm text-foreground mb-2">
-                                    {call.modelName}
-                                  </div>
-                                  {/* Context Info - only for LLM calls */}
-                                  {call.modelType === 'llm' &&
-                                    call.botName &&
-                                    call.pipelineName && (
-                                      <div className="text-xs text-muted-foreground mb-1">
-                                        {call.botName} → {call.pipelineName}
-                                      </div>
-                                    )}
-                                  {/* Token Info */}
-                                  <div className="text-xs text-muted-foreground space-y-1">
-                                    <div className="flex flex-wrap gap-4">
-                                      {call.modelType === 'llm' &&
-                                        call.tokens && (
-                                          <>
-                                            <span>
-                                              {t(
-                                                'monitoring.llmCalls.inputTokens',
-                                              )}
-                                              : {call.tokens.input}
-                                            </span>
-                                            <span>
-                                              {t(
-                                                'monitoring.llmCalls.outputTokens',
-                                              )}
-                                              : {call.tokens.output}
-                                            </span>
-                                            <span>
-                                              {t(
-                                                'monitoring.llmCalls.totalTokens',
-                                              )}
-                                              : {call.tokens.total}
-                                            </span>
-                                          </>
-                                        )}
-                                      {call.modelType === 'embedding' && (
-                                        <>
-                                          <span>
-                                            {t(
-                                              'monitoring.embeddingCalls.promptTokens',
-                                            )}
-                                            : {call.promptTokens}
-                                          </span>
-                                          <span>
-                                            {t(
-                                              'monitoring.embeddingCalls.totalTokens',
-                                            )}
-                                            : {call.totalTokens}
-                                          </span>
-                                          <span>
-                                            {t(
-                                              'monitoring.embeddingCalls.inputCount',
-                                            )}
-                                            : {call.inputCount}
-                                          </span>
-                                        </>
-                                      )}
-                                      <span>
-                                        {t('monitoring.llmCalls.duration')}:{' '}
-                                        {call.duration}ms
-                                      </span>
-                                      {call.cost && (
-                                        <span>
-                                          {t('monitoring.llmCalls.cost')}: $
-                                          {call.cost.toFixed(4)}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {/* Knowledge Base Info for Embedding */}
-                                    {call.modelType === 'embedding' &&
-                                      call.knowledgeBaseId && (
-                                        <div>
-                                          {t(
-                                            'monitoring.embeddingCalls.knowledgeBase',
-                                          )}
-                                          : {call.knowledgeBaseId}
-                                        </div>
-                                      )}
-                                    {/* Query Text for Embedding Retrieve */}
-                                    {call.modelType === 'embedding' &&
-                                      call.queryText && (
-                                        <div className="mt-2 p-2 bg-muted rounded text-sm">
-                                          <span className="text-muted-foreground">
-                                            {t(
-                                              'monitoring.embeddingCalls.queryText',
-                                            )}
-                                            :{' '}
-                                          </span>
-                                          <span className="text-foreground">
-                                            {call.queryText.length > 100
-                                              ? call.queryText.substring(
-                                                  0,
-                                                  100,
-                                                ) + '...'
-                                              : call.queryText}
-                                          </span>
-                                        </div>
-                                      )}
-                                  </div>
-                                  {call.errorMessage && (
-                                    <div className="mt-2 text-xs text-red-600 dark:text-red-400">
-                                      Error: {call.errorMessage}
-                                    </div>
-                                  )}
-                                </div>
-                                <span className="ml-4 flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap">
-                                  {call.timestamp.toLocaleString(uiLocale())}
-                                  {target && (
-                                    <ChevronRight className="h-4 w-4" />
-                                  )}
-                                </span>
-                              </div>
-                            </Card>
-                          );
-                        })}
-                      </div>
+                      <ul className="divide-y divide-border/70">
+                        {data.modelCalls.map((call) => (
+                          <ModelCallRow
+                            key={call.modelType + call.id}
+                            call={call}
+                            knowledgeName={
+                              call.knowledgeBaseId
+                                ? knowledgeNames.get(call.knowledgeBaseId)
+                                : undefined
+                            }
+                            onOpen={jumpToMessage}
+                          />
+                        ))}
+                      </ul>
                     )}
 
                   {!loading &&
@@ -933,7 +703,7 @@ function MonitoringPageContent() {
 
               <TabsContent
                 value="tokens"
-                className="m-0 min-h-0 flex-1 overflow-y-auto p-3 sm:p-6"
+                className="m-0 min-h-0 flex-1 overflow-y-auto px-3 py-2 @lg/monitoring:px-5 @lg/monitoring:py-3"
               >
                 <TokenMonitoring
                   mode={executionMode}
@@ -956,7 +726,7 @@ function MonitoringPageContent() {
 
               <TabsContent
                 value="feedback"
-                className="m-0 min-h-0 flex-1 overflow-y-auto p-3 sm:p-6"
+                className="m-0 min-h-0 flex-1 overflow-y-auto px-3 py-2 @lg/monitoring:px-5 @lg/monitoring:py-3"
               >
                 <div>
                   {loading && <TabState loading rows={6} />}
@@ -987,7 +757,7 @@ function MonitoringPageContent() {
 
               <TabsContent
                 value="errors"
-                className="m-0 min-h-0 flex-1 overflow-y-auto p-3 sm:p-6"
+                className="m-0 min-h-0 flex-1 overflow-y-auto px-3 py-2 @lg/monitoring:px-5 @lg/monitoring:py-3"
               >
                 <div>
                   {loading && <TabState loading rows={6} />}
@@ -996,146 +766,17 @@ function MonitoringPageContent() {
                     data &&
                     data.errors &&
                     data.errors.length > 0 && (
-                      <div className="space-y-4">
+                      <ul className="divide-y divide-border/70">
                         {data.errors.map((error) => (
-                          <Card
+                          <ErrorRow
                             key={error.id}
-                            className="gap-0 overflow-hidden bg-muted/50 py-0 transition-colors"
-                          >
-                            {/* Error Header - Always Visible */}
-                            <div
-                              className="p-3 cursor-pointer hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors bg-red-50/50 dark:bg-red-950/30 sm:p-5"
-                              onClick={() => toggleErrorExpand(error.id)}
-                            >
-                              <div className="flex items-start justify-between">
-                                <div className="flex items-start flex-1">
-                                  {/* Expand Icon */}
-                                  <div className="mr-3 mt-0.5">
-                                    {expandedErrorId === error.id ? (
-                                      <ChevronDown className="w-5 h-5 text-red-500" />
-                                    ) : (
-                                      <ChevronRight className="w-5 h-5 text-red-500" />
-                                    )}
-                                  </div>
-
-                                  {/* Error Info */}
-                                  <div className="flex-1">
-                                    {/* Query ID */}
-                                    <div className="flex items-center gap-2 mb-1">
-                                      <span className="text-xs text-muted-foreground font-mono">
-                                        Query ID: {error.messageId || '-'}
-                                      </span>
-                                      {error.messageId && (
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-5 px-1.5 text-xs"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            jumpToMessage(error.messageId!);
-                                          }}
-                                        >
-                                          <ExternalLink className="w-3 h-3 mr-1" />
-                                          {t(
-                                            'monitoring.messageList.viewConversation',
-                                          )}
-                                        </Button>
-                                      )}
-                                    </div>
-                                    <div className="flex items-center gap-2 mb-2">
-                                      <span className="font-medium text-sm text-red-700 dark:text-red-300">
-                                        {error.errorType}
-                                      </span>
-                                      <span className="text-red-400">→</span>
-                                      <span className="text-sm text-muted-foreground">
-                                        {error.botName}
-                                      </span>
-                                      <span className="text-red-400">→</span>
-                                      <span className="text-sm text-muted-foreground">
-                                        {error.pipelineName}
-                                      </span>
-                                    </div>
-                                    <p className="text-sm text-red-600 dark:text-red-400 line-clamp-2">
-                                      {error.errorMessage}
-                                    </p>
-                                  </div>
-                                </div>
-
-                                {/* Timestamp */}
-                                <div className="flex flex-col items-end gap-2 ml-4">
-                                  <span className="text-xs text-muted-foreground whitespace-nowrap">
-                                    {error.timestamp.toLocaleString(uiLocale())}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Expanded Details */}
-                            {expandedErrorId === error.id && (
-                              <div className="p-5 bg-background">
-                                <div className="space-y-4 sm:pl-8">
-                                  {/* Error Details */}
-                                  <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-3">
-                                    <h4 className="text-sm font-semibold text-red-700 dark:text-red-400 mb-3">
-                                      {t('monitoring.errors.errorMessage')}
-                                    </h4>
-                                    <div className="text-sm text-red-600 dark:text-red-400 whitespace-pre-wrap break-words">
-                                      {error.errorMessage}
-                                    </div>
-                                  </div>
-
-                                  {/* Context Info */}
-                                  <div className="bg-muted rounded-lg p-3">
-                                    <h4 className="text-sm font-semibold text-foreground mb-3">
-                                      {t('monitoring.messageList.viewDetails')}
-                                    </h4>
-                                    <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-                                      <div className="bg-background rounded p-2">
-                                        <div className="text-muted-foreground">
-                                          {t('monitoring.messageList.bot')}
-                                        </div>
-                                        <div className="font-medium text-foreground">
-                                          {error.botName}
-                                        </div>
-                                      </div>
-                                      <div className="bg-background rounded p-2">
-                                        <div className="text-muted-foreground">
-                                          {t('monitoring.messageList.pipeline')}
-                                        </div>
-                                        <div className="font-medium text-foreground">
-                                          {error.pipelineName}
-                                        </div>
-                                      </div>
-                                      {error.sessionId && (
-                                        <div className="bg-background rounded p-2">
-                                          <div className="text-muted-foreground">
-                                            {t('monitoring.sessions.sessionId')}
-                                          </div>
-                                          <div className="font-medium text-foreground truncate">
-                                            {error.sessionId}
-                                          </div>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Stack Trace */}
-                                  {error.stackTrace && (
-                                    <div className="bg-muted rounded-lg p-3">
-                                      <h4 className="text-sm font-semibold text-foreground mb-3">
-                                        {t('monitoring.errors.stackTrace')}
-                                      </h4>
-                                      <pre className="text-xs text-muted-foreground overflow-auto max-h-60 bg-background p-3 rounded whitespace-pre-wrap break-words">
-                                        {error.stackTrace}
-                                      </pre>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </Card>
+                            error={error}
+                            onOpen={jumpToMessage}
+                            expanded={expandedErrorId === error.id}
+                            toggle={() => toggleErrorExpand(error.id)}
+                          />
                         ))}
-                      </div>
+                      </ul>
                     )}
 
                   {!loading &&

@@ -326,15 +326,7 @@ export default function ScheduleEditor({
                 }
               : undefined
           }
-          aside={
-            showProblem && currentProblem && step === 1 ? (
-              <p className="text-sm text-destructive" role="status">
-                {t(currentProblem)}
-              </p>
-            ) : step === 0 ? (
-              <SchedulePlan />
-            ) : null
-          }
+          aside={step === 0 ? <SchedulePlan /> : null}
           actions={
             <Button
               type="button"
@@ -353,7 +345,16 @@ export default function ScheduleEditor({
                 {name}
               </>
             )}
-            {step === 1 && cadence}
+            {step === 1 && (
+              <>
+                {cadence}
+                {showProblem && currentProblem && (
+                  <p className="text-sm text-destructive" role="status">
+                    {t(currentProblem)}
+                  </p>
+                )}
+              </>
+            )}
             {step === 2 && action}
             {step === 3 && (
               <>
@@ -419,11 +420,13 @@ export default function ScheduleEditor({
                 {preserved && (
                   <div className="rounded-(--lb-radius-card) bg-muted/75 p-4 text-sm">
                     <ActionSummary task={task} resources={resources} />
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {task.owner_type === 'conversation'
-                        ? t('schedules.reminderManaged')
-                        : t('schedules.actionManaged')}
-                    </p>
+                    {task.action_type !== 'workflow' && (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {task.owner_type === 'conversation'
+                          ? t('schedules.reminderManaged')
+                          : t('schedules.actionManaged')}
+                      </p>
+                    )}
                   </div>
                 )}
                 {cadence}

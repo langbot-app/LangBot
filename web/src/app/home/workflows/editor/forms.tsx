@@ -115,7 +115,7 @@ export function RowList({
       {rows.map((row, index) => (
         <div
           key={String(row.id ?? index)}
-          className="space-y-2 rounded-(--lb-radius-button) bg-card p-3"
+          className="space-y-2 rounded-(--lb-radius-button) border border-border/75 bg-card p-3"
         >
           {rows.length > minRows && (
             <div className="flex items-center justify-between text-xs text-muted-foreground">

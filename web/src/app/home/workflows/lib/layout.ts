@@ -1,4 +1,8 @@
-import type { WorkflowGraph, WorkflowPosition } from '@/app/infra/entities/api';
+import type {
+  WorkflowGraph,
+  WorkflowPosition,
+  WorkflowStep,
+} from '@/app/infra/entities/api';
 import { stepBranches } from './catalog';
 import { downstreamIds, startsOf, stepById } from './flow';
 import { inputFields, visibleOutputs } from './ports';
@@ -237,17 +241,35 @@ export function withPositions(graph: WorkflowGraph): WorkflowGraph {
   };
 }
 
+/** The API also accepts a plain reply as a single text part. Project only
+ * this exact equivalent of the text field. Never flatten a multipart message. */
+function editableStep(node: WorkflowStep): WorkflowStep {
+  const { config } = node;
+  if (
+    (node.type === 'classify' || node.type === 'extract') &&
+    config.input === undefined
+  )
+    return { ...node, config: { ...config, input: '{{ trigger.text }}' } };
+  if (node.type === 'start' && !config.type)
+    return { ...node, config: { ...config, type: 'message' } };
+  if (node.type === 'reply' || node.type === 'send') {
+    const { content, ...fields } = config;
+    if (
+      Array.isArray(content) &&
+      content.length === 1 &&
+      content[0]?.type === 'text' &&
+      typeof content[0].text === 'string' &&
+      Object.keys(content[0]).length === 2 &&
+      !fields.image &&
+      !fields.voice &&
+      fields.text === undefined
+    )
+      return { ...node, config: { ...fields, text: content[0].text } };
+  }
+  return node;
+}
+
 /** Bring a stored or imported graph into the shape the canvas edits. */
 export function normalize(graph: WorkflowGraph): WorkflowGraph {
-  return withPositions({
-    ...graph,
-    nodes: graph.nodes.map((node) =>
-      (node.type === 'classify' || node.type === 'extract') &&
-      node.config.input === undefined
-        ? { ...node, config: { ...node.config, input: '{{ trigger.text }}' } }
-        : node.type === 'start' && !node.config.type
-          ? { ...node, config: { ...node.config, type: 'message' } }
-          : node,
-    ),
-  });
+  return withPositions({ ...graph, nodes: graph.nodes.map(editableStep) });
 }

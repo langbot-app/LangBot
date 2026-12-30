@@ -361,17 +361,23 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                       />
                       <BreadcrumbItem className="min-w-0">
                         <BreadcrumbPage
-                          title={knowledgeDetail ? detailEntityName : undefined}
+                          title={
+                            knowledgeDetail || canvas
+                              ? detailEntityName
+                              : undefined
+                          }
                           className={cn(
                             'block truncate',
                             canvas
-                              ? 'max-w-56 font-medium'
+                              ? 'max-w-56 font-medium @max-sm/header:line-clamp-2 @max-sm/header:whitespace-normal @max-sm/header:break-all @max-sm/header:text-xs'
                               : 'max-w-[34vw] md:max-w-[42vw]',
                           )}
                         >
                           {detailEntityName}
                         </BreadcrumbPage>
-                        {pathname === '/home/workflows' && <BetaBadge />}
+                        {pathname === '/home/workflows' && (
+                          <BetaBadge className="@max-lg/header:hidden" />
+                        )}
                       </BreadcrumbItem>
                     </>
                   )}

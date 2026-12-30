@@ -181,14 +181,14 @@ export default function PluginMarketCardComponent({
     >
       <div className="flex min-w-0 items-start gap-3">
         {iconFailed ? (
-          <div className="grid size-12 shrink-0 place-items-center rounded-xl bg-background text-muted-foreground">
+          <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-background text-muted-foreground">
             <Package className="size-6" />
           </div>
         ) : (
           <img
             src={cardVO.iconURL}
             alt=""
-            className="size-12 shrink-0 rounded-xl object-cover"
+            className="size-10 shrink-0 rounded-xl object-cover"
             loading="lazy"
             decoding="async"
             fetchPriority="low"
@@ -202,7 +202,7 @@ export default function PluginMarketCardComponent({
           >
             {cardVO.pluginId}
           </p>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <button
               type="button"
               disabled={disabled}
@@ -210,7 +210,7 @@ export default function PluginMarketCardComponent({
               aria-label={label}
               onClick={handleInstallClick}
               title={cardVO.label}
-              className="min-w-0 truncate text-left text-[17px] font-semibold leading-7 outline-none after:absolute after:inset-0 after:rounded-(--lb-radius-card) hover:text-(--lb-link) focus-visible:after:ring-2 focus-visible:after:ring-ring disabled:cursor-not-allowed"
+              className="min-w-0 line-clamp-2 wrap-anywhere text-left text-[17px] font-semibold leading-snug outline-none after:absolute after:inset-0 after:rounded-(--lb-radius-card) hover:text-(--lb-link) focus-visible:after:ring-2 focus-visible:after:ring-ring disabled:cursor-not-allowed"
             >
               {cardVO.label}
             </button>

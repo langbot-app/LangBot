@@ -37,6 +37,7 @@ import {
   ExtensionDelete,
   ExtensionHeading,
   ExtensionTabs,
+  PluginRuntimeStatus,
   useExtensionTab,
 } from './components/extension-detail';
 import { AssistantAction } from '../components/assistant/AssistantAction';
@@ -60,24 +61,35 @@ import { toast } from 'sonner';
  */
 function PluginNotReady({
   awaitingPermission,
+  disabled,
+  onReview,
 }: {
   awaitingPermission: boolean;
+  disabled: boolean;
+  onReview: () => void;
 }) {
   const { t } = useTranslation();
   return awaitingPermission ? (
     <div
       role="status"
       data-testid="plugin-awaiting-permission"
-      className="flex items-start gap-3 rounded-lg border border-amber-300/60 bg-amber-50 p-4 text-sm dark:border-amber-500/40 dark:bg-amber-950/30"
+      className="flex flex-wrap items-center gap-3 rounded-(--lb-radius-card) bg-amber-500/10 p-4 text-sm"
     >
       <ShieldAlert className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" />
-      <div className="space-y-1">
-        <p className="font-medium">{t('plugins.notReady.awaitingTitle')}</p>
-        <p className="text-muted-foreground">
-          {t('plugins.notReady.awaitingDescription')}
-        </p>
-      </div>
+      <p className="min-w-0 grow basis-48 leading-relaxed">
+        {t('extensionUx.reviewHint')}
+      </p>
+      <Button type="button" size="sm" onClick={onReview}>
+        {t('pluginPermissions.reviewLabel')}
+      </Button>
     </div>
+  ) : disabled ? (
+    <p
+      role="status"
+      className="rounded-(--lb-radius-card) bg-muted p-4 text-sm text-muted-foreground"
+    >
+      {t('extensionUx.inactiveHint')}
+    </p>
   ) : (
     <div
       role="status"
@@ -196,6 +208,11 @@ export default function PluginDetailContent({ id }: { id: string }) {
     };
   }, [pluginAuthor, pluginName, loadAttempt]);
 
+  const awaitingPermission = Boolean(
+    pluginInfo?.permission_status?.pending_confirmation,
+  );
+  const hasLogSource =
+    !!pluginInfo && !awaitingPermission && pluginInfo.status !== 'tombstoned';
   // Whether the runtime captures this plugin's output at all. Debug
   // (WebSocket) plugins and shared-worker slots have no per-plugin stderr,
   // so their logs tab would stay empty forever. `null` = runtime predates the
@@ -206,6 +223,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   useEffect(() => {
     let cancelled = false;
     setLogsSupportedByRuntime(null);
+    if (!hasLogSource) return;
     httpClient
       .getPluginLogs(pluginAuthor, pluginName, 1)
       .then((res) => {
@@ -217,7 +235,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [pluginAuthor, pluginName, panelsKey]);
+  }, [pluginAuthor, pluginName, panelsKey, hasLogSource]);
 
   // Confirming permissions starts the plugin in the background; poll until it
   // is initialized instead of showing a half-loaded page until a manual refresh.
@@ -388,9 +406,6 @@ export default function PluginDetailContent({ id }: { id: string }) {
       <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />
     );
   if (!pluginInfo) return <EntityLoadState />;
-  const awaitingPermission = Boolean(
-    pluginInfo.permission_status?.pending_confirmation,
-  );
   // Only a plugin that is not loaded at all is "starting"; once mounted its
   // own panels report their state (runtime: unmounted → mounted → initialized).
   const tombstone =
@@ -398,7 +413,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   const pluginReady =
     !tombstone && !awaitingPermission && pluginInfo.status !== 'unmounted';
   const logsSupported =
-    !tombstone && (logsSupportedByRuntime ?? !pluginInfo.debug);
+    hasLogSource && (logsSupportedByRuntime ?? !pluginInfo.debug);
   const tombstonePanel = tombstone && (
     <PluginTombstonedPanel
       author={pluginAuthor}
@@ -407,9 +422,11 @@ export default function PluginDetailContent({ id }: { id: string }) {
     />
   );
 
-  const hasWebhooks = pluginInfo.components.some(
-    (component) => component.manifest.manifest.kind === 'Webhook',
-  );
+  const hasWebhooks =
+    pluginReady &&
+    pluginInfo.components.some(
+      (component) => component.manifest.manifest.kind === 'Webhook',
+    );
   const tabs: [string, string][] = [
     ['docs', t('plugins.tabDocs')],
     ['config', t('bots.configuration')],
@@ -418,7 +435,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
     tabs.push(['webhooks', t('pluginWebhooks.title')]);
   if (logsSupported) tabs.push(['logs', t('plugins.tabLogs')]);
   const deleteContent = (
-    <DialogContent>
+    <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
       <DialogHeader className="text-left">
         <DialogTitle>{t('plugins.deleteConfirm')}</DialogTitle>
         <DialogDescription className="wrap-anywhere">
@@ -478,6 +495,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
       </DialogFooter>
     </DialogContent>
   );
+  // Permission review is an expanded section of Documentation, not another tab.
   const active = tabs.some(([value]) => value === tab) ? tab : 'docs';
 
   return (
@@ -502,6 +520,12 @@ export default function PluginDetailContent({ id }: { id: string }) {
                   </span>
                 )}
                 {source}
+                {!awaitingPermission && !tombstone && (
+                  <PluginRuntimeStatus
+                    status={pluginInfo.status}
+                    enabled={pluginInfo.enabled}
+                  />
+                )}
               </>
             }
             actions={
@@ -551,15 +575,24 @@ export default function PluginDetailContent({ id }: { id: string }) {
               className="min-w-0 space-y-4 data-[state=inactive]:hidden"
             >
               {tombstonePanel}
-              {active === 'docs' && !pluginReady && !tombstone && (
-                <PluginNotReady awaitingPermission={awaitingPermission} />
-              )}
+              {active === 'docs' &&
+                !pluginReady &&
+                !tombstone &&
+                !awaitingPermission && (
+                  <PluginNotReady
+                    awaitingPermission={false}
+                    disabled={!pluginInfo.enabled}
+                    onReview={() => select('permissions')}
+                  />
+                )}
               {!!pluginInfo.components.length && (
                 <div className="flex flex-wrap items-center gap-2">
                   {componentBadges}
                 </div>
               )}
               <PluginPermissions
+                installationView
+                reviewRequested={tab === 'permissions'}
                 author={pluginAuthor}
                 name={pluginName}
                 onChange={() => void reloadUntilMounted()}
@@ -585,10 +618,15 @@ export default function PluginDetailContent({ id }: { id: string }) {
               forceMount
               className="mx-auto w-full max-w-3xl space-y-6 data-[state=inactive]:hidden"
             >
+              {active === 'config' && tombstonePanel}
               {!pluginReady
                 ? active === 'config' &&
                   !tombstone && (
-                    <PluginNotReady awaitingPermission={awaitingPermission} />
+                    <PluginNotReady
+                      awaitingPermission={awaitingPermission}
+                      disabled={!pluginInfo.enabled}
+                      onReview={() => select('permissions')}
+                    />
                   )
                 : (openedSettings || active === 'config') && (
                     <fieldset className="min-w-0" disabled={!canManage}>

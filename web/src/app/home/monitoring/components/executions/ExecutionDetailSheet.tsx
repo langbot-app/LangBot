@@ -40,7 +40,7 @@ import type {
 } from '@/app/infra/entities/api/monitoring-executions';
 import { ExecutionValue as Value, hasExecutionValue } from './ExecutionValue';
 import { formatRunDuration } from '@/app/home/agents/components/processor-run-timing';
-import { formatDateTime } from '../../utils/dateUtils';
+import { formatDateTime, parseUTCTimestamp } from '../../utils/dateUtils';
 import {
   executionKindLabel,
   ExecutionKindBadge,
@@ -320,21 +320,27 @@ export default function ExecutionDetailSheet({
       }
     }
   };
-  const itemTime = (item: ExecutionDetailItem) =>
-    item.timestamp_ms
-      ? formatDateTime(new Date(item.timestamp_ms))
-      : typeof item.timestamp === 'string'
-        ? item.timestamp
-        : '';
-  const itemStatus = (item: ExecutionDetailItem) =>
-    item.status ? (
-      <Badge status={item.status}>
-        {t(
-          `monitoring.execution.status.${['success', 'delivered'].includes(item.status) ? 'completed' : item.status}`,
-          { defaultValue: item.status },
-        )}
+  const itemTime = (item: ExecutionDetailItem) => {
+    if (item.timestamp_ms) return formatDateTime(new Date(item.timestamp_ms));
+    if (typeof item.timestamp !== 'string') return '';
+    const date = parseUTCTimestamp(item.timestamp);
+    return Number.isNaN(date.getTime()) ? item.timestamp : formatDateTime(date);
+  };
+  const itemStatus = (item: ExecutionDetailItem) => {
+    if (!item.status) return null;
+    const status = ['success', 'delivered'].includes(item.status)
+      ? 'completed'
+      : item.status === 'error'
+        ? 'failed'
+        : item.status;
+    return (
+      <Badge status={status}>
+        {t(`monitoring.execution.status.${status}`, {
+          defaultValue: item.status,
+        })}
       </Badge>
-    ) : null;
+    );
+  };
   const renderItem = (section: ExecutionSection, item: ExecutionDetailItem) => {
     if (section === 'related') {
       const related = item as unknown as ExecutionRow;

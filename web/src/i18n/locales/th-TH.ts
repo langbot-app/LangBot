@@ -7245,6 +7245,7 @@ const thTH = {
       rowCount: '{{count}} แถว',
       addRow: 'เพิ่มแถว',
       editRow: 'แก้ไขแถว',
+      deleteRowTitle: 'ลบแถวนี้หรือไม่',
       columns: 'คอลัมน์',
       noRows: 'ยังไม่มีแถว',
       deleteTitle: 'ลบตาราง "{{name}}" ใช่ไหม?',

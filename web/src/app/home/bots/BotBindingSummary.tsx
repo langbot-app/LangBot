@@ -8,6 +8,7 @@ import {
   Ban,
   Bot as AgentIcon,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   MessagesSquare,
   Network,
@@ -29,15 +30,14 @@ import {
 } from '../components/home-sidebar/SidebarDataContext';
 import {
   processorEventCompatibility,
-  eventPatternCovers,
   eventPatternLabel,
 } from '../components/event-patterns/event-pattern-groups';
-import { boundProcessorIds } from './bound-processors';
-import { routeConditionSummary } from './components/bot-form/message-policy';
 import {
-  findRouteConflicts,
-  orderedRoutes,
-} from './components/bot-form/route-order';
+  groupReplySummary,
+  resolveRoutePolicy,
+} from './components/bot-form/message-policy';
+import { RouteDryRunDialog } from './components/bot-form/RouteDryRunDialog';
+import { boundProcessorIds, describeRoutes } from './bound-processors';
 
 const processorTypes = {
   pipeline: ['agents.kindBadgePipeline', MessagesSquare],
@@ -47,42 +47,6 @@ const processorTypes = {
   command_processor: ['agents.commandProcessor.type', SquareTerminal],
 } as const;
 const previewLimit = 4;
-
-function condition(binding: EventBinding, afterMessage: boolean, t: TFunction) {
-  const event = binding.event_pattern;
-  const filters = binding.filters ?? [];
-  if (event !== 'message.received') {
-    const label = eventPatternLabel(event, t);
-    return filters.length
-      ? label + ' · ' + routeConditionSummary(binding, t)
-      : label;
-  }
-  if (!filters.length)
-    return t(
-      afterMessage ? 'botBindings.otherMessages' : 'bots.routeSummary.always',
-    );
-  return filters
-    .map((filter) => {
-      if (filter.field === 'message_text' && typeof filter.value === 'string') {
-        if (filter.operator === 'contains')
-          return t('botBindings.contains', { value: filter.value });
-        if (filter.operator === 'starts_with')
-          return t('botBindings.startsWith', { value: filter.value });
-      }
-      if ((filter.operator ?? 'eq') === 'eq') {
-        if (filter.field === 'chat_id')
-          return t('botBindings.chatId', { value: String(filter.value) });
-        if (filter.field === 'chat_type' && filter.value === 'group')
-          return t('bots.sessionTypeGroup');
-        if (filter.field === 'chat_type' && filter.value === 'person')
-          return t('bots.sessionTypePerson');
-        if (filter.field === 'is_at_bot' && filter.value === true)
-          return t('botBindings.mentioned');
-      }
-      return routeConditionSummary({ ...binding, filters: [filter] }, t);
-    })
-    .join(' · ');
-}
 
 function listenerSummary(
   patterns: string[] | undefined,
@@ -168,7 +132,7 @@ interface Trigger {
   label: string;
   note?: string;
   disabled: boolean;
-  blocked?: boolean;
+  blockedBy?: number;
   position?: number;
   ruleId?: string;
 }
@@ -181,7 +145,7 @@ function TriggerLabel({
   edit?: Props['open'];
 }) {
   const { t } = useTranslation();
-  const { label, note, disabled, blocked, ruleId, position } = trigger;
+  const { label, note, disabled, blockedBy, ruleId, position } = trigger;
   const content = (
     <span className="min-w-0 space-y-0.5 wrap-anywhere">
       <span className="block text-sm font-medium">{label}</span>
@@ -192,9 +156,10 @@ function TriggerLabel({
         <span className="block text-xs text-muted-foreground">
           {t('bots.disabledBindings')}
         </span>
-      ) : blocked ? (
+      ) : blockedBy ? (
         <span className="block text-xs text-amber-700 dark:text-amber-400">
-          {t('botBindings.blocked')}
+          {t('botBindings.blocked')} ·{' '}
+          {t('bots.dryRunRuleIndex', { index: blockedBy })}
         </span>
       ) : null}
     </span>
@@ -211,7 +176,7 @@ function TriggerLabel({
         edit('advanced', subscription ? 'plugins' : 'routes', ruleId)
       }
       title={action}
-      className="group/edit flex min-h-9 min-w-0 cursor-pointer items-center gap-2 rounded-md text-left hover:text-(--lb-link) focus-visible:outline-ring"
+      className="group/edit flex min-h-9 min-w-0 w-fit max-w-full cursor-pointer items-center gap-2 rounded-md text-left hover:text-(--lb-link) focus-visible:outline-ring"
     >
       {content}
       <span className="sr-only">{action}</span>
@@ -253,7 +218,7 @@ function ProcessorRow({
   const [expanded, setExpanded] = useState(false);
   const limit = 2;
   return (
-    <li className="grid grid-cols-1 items-start gap-x-6 gap-y-1 py-2.5 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+    <li className="grid grid-cols-1 items-start gap-x-6 gap-y-1 py-1 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
       <div className="min-w-0">
         <Destination
           id={id}
@@ -295,6 +260,87 @@ function ProcessorRow({
   );
 }
 
+interface Rule extends Trigger {
+  binding: EventBinding;
+  position: number;
+}
+
+const rowLayout =
+  'grid grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-2 py-1 @lg:grid-cols-[1.5rem_minmax(0,0.82fr)_1.5rem_minmax(0,1fr)] @lg:gap-x-3';
+
+function RuleRow({
+  rule,
+  target,
+  edit,
+}: {
+  rule: Rule;
+  target?: SidebarEntityItem;
+  edit?: Props['open'];
+}) {
+  const { binding, disabled } = rule;
+  return (
+    <li
+      className={cn(
+        rowLayout,
+        (disabled || rule.blockedBy) && 'text-muted-foreground',
+      )}
+    >
+      <Rank {...rule} />
+      <TriggerLabel trigger={rule} edit={edit} />
+      <ArrowRight aria-hidden className="size-4 text-muted-foreground" />
+      <div className="min-w-0">
+        <Destination
+          id={binding.target_uuid}
+          target={target}
+          discard={binding.target_type === 'discard'}
+          disabled={disabled || !!rule.blockedBy}
+        />
+      </div>
+    </li>
+  );
+}
+
+// Only fold an uninterrupted set of exact group destinations. Never move a
+// fallback, hide a conflict or infer that a keyword belongs to every group.
+function isGroupDestination({ binding, disabled, blockedBy }: Rule) {
+  const filters = binding.filters ?? [];
+  return (
+    !disabled &&
+    !blockedBy &&
+    binding.event_pattern === 'message.received' &&
+    binding.target_type !== 'discard' &&
+    !!binding.target_uuid &&
+    filters.length === 2 &&
+    filters.every((f) => (f.operator ?? 'eq') === 'eq') &&
+    filters.some((f) => f.field === 'chat_type' && f.value === 'group') &&
+    filters.some(
+      (f) => f.field === 'chat_id' && f.value != null && String(f.value) !== '',
+    )
+  );
+}
+function groupRoutes(
+  rules: Rule[],
+  searching: boolean,
+  targets: Map<string, SidebarEntityItem>,
+) {
+  const groups: Rule[][] = [];
+  for (let i = 0; i < rules.length;) {
+    let end = i;
+    if (!searching)
+      while (
+        end < rules.length &&
+        isGroupDestination(rules[end]) &&
+        targets.has(rules[end].binding.target_uuid)
+      )
+        end++;
+    if (end - i >= 4) {
+      groups.push(rules.slice(i, end));
+      i = end;
+    } else groups.push([rules[i++]]);
+  }
+  return groups;
+}
+
 /** This is a read of the saved bot, independent of open editor drafts. */
 export default function BotBindingSummary({
   bot,
@@ -324,40 +370,10 @@ export default function BotBindingSummary({
       target?.kind && t(processorTypes[target.kind][0]),
       ...fields,
     ].some((text) => text?.toLocaleLowerCase().includes(search));
-  const routes = useMemo(() => {
-    const bindings = bot.event_bindings ?? [];
-    const blocked = new Set(
-      findRouteConflicts(bindings, true).map((c) => c.shadowedIndex),
-    );
-    let hasMessage = false;
-    return orderedRoutes(bindings, true).map(({ binding, index }, position) => {
-      const label = condition(
-        binding,
-        hasMessage && !blocked.has(index) && binding.enabled !== false,
-        t,
-      );
-      if (
-        binding.enabled !== false &&
-        eventPatternCovers(binding.event_pattern, 'message.received')
-      )
-        hasMessage = true;
-      const note = binding.description?.trim();
-      return {
-        binding,
-        ruleId: binding.id,
-        disabled: binding.enabled === false,
-        position,
-        label,
-        note:
-          note !== label &&
-          note !== t('bots.routeNote.templatePerson') &&
-          note !== t('bots.routeNote.templateGroup')
-            ? note
-            : undefined,
-        blocked: blocked.has(index),
-      };
-    });
-  }, [bot.event_bindings, t]);
+  const routes = useMemo(
+    () => describeRoutes(bot.event_bindings ?? [], t),
+    [bot.event_bindings, t],
+  );
   const visible = routes.filter(({ binding, label, note }) =>
     matches(
       binding.target_type === 'discard'
@@ -368,6 +384,24 @@ export default function BotBindingSummary({
       binding.target_type === 'discard' ? t('bots.targetDiscard') : undefined,
     ),
   );
+  const selectedRule = search && visible.length === 1 ? visible[0] : undefined;
+  const selectedGroup =
+    selectedRule && isGroupDestination(selectedRule)
+      ? selectedRule.binding
+      : undefined;
+  const selectedPolicy =
+    selectedGroup &&
+    resolveRoutePolicy(bot.message_policy, selectedGroup.policy).trigger?.[
+      'group-respond-rules'
+    ];
+  if (selectedPolicy?.enabled === true) {
+    visible[0] = {
+      ...visible[0],
+      note: [visible[0].note, groupReplySummary(selectedPolicy, t).groupSummary]
+        .filter(Boolean)
+        .join(' · '),
+    };
+  }
   const groups = [
     {
       id: 'commands',
@@ -429,15 +463,14 @@ export default function BotBindingSummary({
     : !visible.length && !groups.some((g) => g.items.length);
   const hidden = byProcessor
     ? 0
-    : Math.max(0, visible.length - previewLimit) +
-      groups.reduce(
+    : groups.reduce(
         (n, g) => n + Math.max(0, g.items.length - previewLimit),
         0,
       );
   const ready = listStatus.pipelines === 'ready';
   return (
     <section
-      className="min-w-0 space-y-3"
+      className="min-w-0 space-y-2"
       data-testid="bot-bindings"
       aria-label={t('botBindings.title')}
     >
@@ -450,13 +483,33 @@ export default function BotBindingSummary({
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 @max-sm:w-full @max-sm:[&>button]:grow @max-sm:[&>button]:px-2 @max-sm:[&>button]:text-xs">
           {dirty ? (
             <span className="text-sm text-muted-foreground">
               {t('botBindings.saved')}
             </span>
           ) : (
             <AssistantAction task="review" routing />
+          )}
+          {!dirty && routes.length > 0 && bot.uuid && (
+            <RouteDryRunDialog
+              saved
+              initialGroupId={
+                selectedGroup
+                  ? String(
+                      selectedGroup.filters?.find((f) => f.field === 'chat_id')
+                        ?.value,
+                    )
+                  : undefined
+              }
+              botPolicy={bot.message_policy}
+              resolveName={(id) => targets.get(id)?.name}
+              botId={bot.uuid}
+              bindings={bot.event_bindings ?? []}
+              eventOptions={
+                supportedEvents?.length ? supportedEvents : ['message.received']
+              }
+            />
           )}
           {canManage && (
             <Button
@@ -477,7 +530,7 @@ export default function BotBindingSummary({
       </div>
       <div className="overflow-clip rounded-(--lb-radius-card) border bg-card">
         {(searchable || routes.length > 1) && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-muted px-4 py-2.5 @lg:sticky @lg:top-0 @lg:z-10 @lg:px-5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-muted px-3 py-2 @lg:sticky @lg:top-0 @lg:z-10 @lg:px-4">
             {switchable && (
               <ToggleGroup
                 type="single"
@@ -507,7 +560,7 @@ export default function BotBindingSummary({
               </p>
             )}
             {searchable && (
-              <div className="relative min-w-0 w-full @lg:ml-auto @lg:w-64">
+              <div className="relative min-w-0 w-full @lg:ml-auto @lg:w-52 @4xl:w-60">
                 <Search
                   aria-hidden
                   className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -566,35 +619,87 @@ export default function BotBindingSummary({
             )}
             {!byProcessor && visible.length > 0 && (
               <ol className="divide-y divide-border/60 px-4 @lg:px-5">
-                {visible
-                  .slice(0, showAll ? undefined : previewLimit)
-                  .map((rule) => {
-                    const { binding, position, disabled } = rule;
-                    return (
-                      <li
-                        key={binding.id || position}
-                        className={cn(
-                          'grid grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 py-2.5 @lg:grid-cols-[1.5rem_minmax(0,1.1fr)_1.5rem_minmax(0,1fr)] @lg:gap-x-4',
-                          disabled && 'text-muted-foreground',
-                        )}
+                {groupRoutes(visible, !!search, targets).map((bundle) => {
+                  const first = bundle[0];
+                  const rows = bundle.map((rule) => (
+                    <RuleRow
+                      key={rule.binding.id || rule.position}
+                      rule={rule}
+                      target={targets.get(rule.binding.target_uuid)}
+                      edit={edit}
+                    />
+                  ));
+                  if (bundle.length === 1) return rows[0];
+                  const targetIds = [
+                    ...new Set(bundle.map((rule) => rule.binding.target_uuid)),
+                  ];
+                  const examples =
+                    targetIds
+                      .slice(0, 2)
+                      .map((id) => targets.get(id)?.name)
+                      .join(' · ') + (targetIds.length > 2 ? ' …' : '');
+                  const group =
+                    bot.message_policy?.trigger?.['group-respond-rules'];
+                  const reply =
+                    group?.enabled === true &&
+                    bundle.every(
+                      ({ binding }) =>
+                        !binding.policy?.trigger?.['group-respond-rules'],
+                    )
+                      ? groupReplySummary(group, t).groupSummary
+                      : null;
+                  return (
+                    <li key={first.ruleId || first.position}>
+                      <details
+                        className="group/groups"
+                        data-testid="group-routes"
                       >
-                        <Rank {...rule} />
-                        <TriggerLabel trigger={rule} edit={edit} />
-                        <ArrowRight
-                          aria-hidden
-                          className="size-4 text-muted-foreground"
-                        />
-                        <div className="min-w-0">
-                          <Destination
-                            id={binding.target_uuid}
-                            target={targets.get(binding.target_uuid)}
-                            discard={binding.target_type === 'discard'}
-                            disabled={disabled}
+                        <summary
+                          className={cn(
+                            rowLayout,
+                            'list-none cursor-pointer rounded-md hover:text-(--lb-link) focus-visible:outline-ring [&::-webkit-details-marker]:hidden',
+                          )}
+                        >
+                          <ChevronRight
+                            className="size-4 text-muted-foreground group-open/groups:rotate-90"
+                            aria-hidden
                           />
-                        </div>
-                      </li>
-                    );
-                  })}
+                          <span className="flex min-h-9 flex-col justify-center gap-0.5 py-1 text-sm font-medium text-(--lb-link)">
+                            {t('botBindings.byGroup', { count: bundle.length })}
+                            {reply && (
+                              <span className="text-xs font-normal text-muted-foreground wrap-anywhere">
+                                {reply}
+                              </span>
+                            )}
+                          </span>
+                          <ArrowRight
+                            className="size-4 text-muted-foreground"
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex flex-wrap items-baseline gap-x-2 text-sm font-medium">
+                            {targetIds.length === 1
+                              ? examples
+                              : t('botBindings.destinations', {
+                                  count: targetIds.length,
+                                })}
+                            <span className="text-xs font-normal text-muted-foreground">
+                              #{first.position + 1}–
+                              {bundle.at(-1)!.position + 1}
+                            </span>
+                            {targetIds.length > 1 && (
+                              <span className="mt-0.5 w-full truncate text-xs font-normal text-muted-foreground group-open/groups:hidden">
+                                {examples}
+                              </span>
+                            )}
+                          </span>
+                        </summary>
+                        <ol className="divide-y divide-border/60 border-t border-border/60">
+                          {rows}
+                        </ol>
+                      </details>
+                    </li>
+                  );
+                })}
               </ol>
             )}
             {!byProcessor &&
@@ -603,7 +708,7 @@ export default function BotBindingSummary({
                 .map((group) => (
                   <div
                     key={group.id}
-                    className="flex flex-wrap items-start gap-x-4 gap-y-1 border-t border-border/60 px-4 py-3 first:border-t-0 @lg:px-5"
+                    className="flex flex-wrap items-start gap-x-4 gap-y-1 border-t border-border/60 px-4 py-2 first:border-t-0 @lg:px-5"
                   >
                     <h3 className="flex min-h-9 items-center text-sm font-medium text-muted-foreground @lg:min-w-28">
                       {edit ? (

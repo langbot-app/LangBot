@@ -116,7 +116,9 @@ for (const entry of ['list', 'sidebar'] as const) {
     );
     await page.reload();
     await page.getByRole('button', { name: /Plugin Tasks/ }).click();
-    await page.getByText('qa/upgradable', { exact: true }).click();
+    await page
+      .getByRole('button', { name: 'qa/upgradable', exact: true })
+      .click();
     dialog = page.getByRole('dialog');
     await expect(
       dialog.getByRole('heading', {

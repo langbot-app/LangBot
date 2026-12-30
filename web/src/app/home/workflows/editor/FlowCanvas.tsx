@@ -784,7 +784,7 @@ function Canvas() {
       showAll={showAll}
     >
       <RoutesContext.Provider value={routes}>
-        <div className="flex h-full min-h-0 flex-col">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden">
           <div
             ref={wrapper}
             className="@container/canvas relative min-h-0 flex-1 overflow-hidden bg-[var(--workflow-canvas)]"

@@ -55,23 +55,24 @@ export default function StepPicker({
   );
   return (
     <div
-      className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[min(460px,calc(100vw-2rem))] overflow-y-auto p-2 text-sm"
+      className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[min(460px,calc(100vw-2rem))] overflow-y-auto overscroll-contain px-2 pb-2 text-sm"
       data-testid="step-picker"
     >
-      <div className="relative mb-1">
-        <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+      <div className="sticky top-0 z-10 -mx-1 bg-popover px-1 pt-2 pb-1">
+        <Search className="pointer-events-none absolute top-5 left-4 z-10 size-4 text-muted-foreground" />
         <ClearableInput
           // On a phone the keyboard would cover the list.
           autoFocus={!mobile}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('workflows.picker.search')}
-          inputClassName="pl-8"
+          inputClassName="pl-9"
+          aria-label={t('workflows.picker.search')}
         />
       </div>
       {actions.length > 0 && (
         <div data-testid="picker-event">
-          <p className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
+          <p className="px-2 pt-3 pb-1.5 text-xs font-medium text-muted-foreground">
             {t('workflows.eventActions.title')}
           </p>
           <div className="flex flex-wrap gap-1.5 px-2 pb-1">
@@ -91,7 +92,7 @@ export default function StepPicker({
                       : undefined
                   }
                   className={cn(
-                    'h-8 gap-1.5 px-2.5 text-xs font-normal',
+                    'h-auto min-h-8 gap-1.5 px-2.5 py-1.5 text-left text-xs font-normal whitespace-normal [overflow-wrap:anywhere]',
                     action.unsupported && 'text-muted-foreground opacity-60',
                   )}
                   onClick={() =>
@@ -113,7 +114,7 @@ export default function StepPicker({
         if (!items.length) return null;
         return (
           <div key={category}>
-            <p className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
+            <p className="px-2 pt-3 pb-1.5 text-xs font-medium text-muted-foreground">
               {t(`workflows.picker.${category}`)}
             </p>
             <div className="grid gap-0.5 sm:grid-cols-2">
@@ -126,7 +127,7 @@ export default function StepPicker({
                     type="button"
                     variant="ghost"
                     data-testid={`pick-${type}`}
-                    className="h-auto items-start justify-start gap-2.5 rounded-lg p-2 text-left font-normal whitespace-normal"
+                    className="h-auto min-w-0 items-start justify-start gap-2.5 rounded-(--lb-radius-button) p-2 text-left font-normal whitespace-normal [overflow-wrap:anywhere]"
                     onClick={() => onPick(type)}
                   >
                     <span

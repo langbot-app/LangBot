@@ -17,6 +17,7 @@ import {
   Braces,
   Loader2,
   ShieldAlert,
+  PowerOff,
   Trash2,
   Wrench,
   XCircle,
@@ -305,8 +306,10 @@ function ResourcesList({
   const [resourceContent, setResourceContent] =
     React.useState<MCPResourceContent | null>(null);
   const [loadingContent, setLoadingContent] = React.useState(false);
+  const resourceRequest = useRef(0);
 
   const handleToggleResource = async (uri: string) => {
+    const request = ++resourceRequest.current;
     if (expandedUri === uri) {
       setExpandedUri(null);
       setResourceContent(null);
@@ -323,13 +326,13 @@ function ResourcesList({
         uri,
         65536,
       );
-      if (resp.contents && resp.contents.length > 0) {
+      if (request === resourceRequest.current && resp.contents?.length) {
         setResourceContent(resp.contents[0]);
       }
     } catch {
-      setResourceContent(null);
+      if (request === resourceRequest.current) setResourceContent(null);
     } finally {
-      setLoadingContent(false);
+      if (request === resourceRequest.current) setLoadingContent(false);
     }
   };
 
@@ -339,14 +342,20 @@ function ResourcesList({
         <Card key={index} className="bg-transparent py-0">
           <CardHeader className="relative rounded-xl p-4 transition-colors hover:bg-muted focus-within:bg-muted">
             <div className="flex flex-wrap items-center justify-between gap-1">
-              <button
-                type="button"
-                aria-expanded={expandedUri === resource.uri}
-                onClick={() => handleToggleResource(resource.uri)}
-                className="cursor-pointer text-sm font-semibold wrap-anywhere after:absolute after:inset-0 hover:text-(--lb-link)"
-              >
-                {resource.name}
-              </button>
+              {serverName ? (
+                <button
+                  type="button"
+                  aria-expanded={expandedUri === resource.uri}
+                  onClick={() => handleToggleResource(resource.uri)}
+                  className="cursor-pointer text-sm font-semibold wrap-anywhere after:absolute after:inset-0 hover:text-(--lb-link)"
+                >
+                  {resource.name}
+                </button>
+              ) : (
+                <span className="text-sm font-semibold wrap-anywhere">
+                  {resource.name}
+                </span>
+              )}
               {resource.mime_type && (
                 <span className="text-xs text-muted-foreground font-mono">
                   {resource.mime_type}
@@ -419,9 +428,11 @@ function RuntimePanel({
   if (!runtimeInfo) {
     return (
       <div className="flex min-h-[280px] items-center justify-center text-sm text-muted-foreground">
-        {content === 'resources'
-          ? t('mcp.noResourcesFound')
-          : t('mcp.noToolsFound')}
+        {mcpTesting
+          ? t('mcp.testing')
+          : content === 'resources'
+            ? t('mcp.noResourcesFound')
+            : t('mcp.noToolsFound')}
       </div>
     );
   }
@@ -559,6 +570,7 @@ interface MCPFormProps {
   activeTab?: string;
   onTabChange?: (value: string) => void;
   readOnly?: boolean;
+  serverEnabled?: boolean;
   sideFooter?: ReactNode;
 }
 
@@ -586,6 +598,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     activeTab = 'tools',
     onTabChange,
     readOnly = false,
+    serverEnabled = true,
     sideFooter,
   },
   ref,
@@ -621,8 +634,23 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   // Keep remote headers separate from local environment variables across Back.
   const previousArgs = useRef<typeof extraArgs>([]);
   const [mcpTesting, setMcpTesting] = useState(false);
-  const [runtimeInfo, setRuntimeInfo] = useState<MCPServerRuntimeInfo | null>(
+  const [liveRuntime, setRuntimeInfo] = useState<MCPServerRuntimeInfo | null>(
     null,
+  );
+  // A draft test runs in a transient session. Keep the result separate from
+  // the saved connection status and never read its resources on the live server.
+  const [draftResult, setDraftResult] = useState<MCPServerRuntimeInfo | null>(
+    null,
+  );
+  const runtimeInfo = draftResult ?? liveRuntime;
+  const testVersion = useRef(0);
+  const testTimer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      ++testVersion.current;
+      window.clearTimeout(testTimer.current);
+    },
+    [],
   );
   // README markdown captured from LangBot Space at install time, surfaced in
   // the Docs tab of the detail panel. Empty for manually-created servers.
@@ -661,8 +689,8 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   }, [mcpTesting, onTestingChange]);
 
   useEffect(() => {
-    onRuntimeInfoChange?.(runtimeInfo);
-  }, [onRuntimeInfoChange, runtimeInfo]);
+    onRuntimeInfoChange?.(liveRuntime);
+  }, [onRuntimeInfoChange, liveRuntime]);
 
   useImperativeHandle(ref, () => ({
     testMcp: () => testMcp(),
@@ -786,22 +814,55 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   }, [initServerName, isEditMode, loadAttempt, loadServerForEdit, reset]);
 
   useEffect(() => {
-    if (isEditMode) return;
     const subscription = form.watch(() => {
-      setRuntimeInfo(null);
-      onDraftChange?.(form.getValues());
+      ++testVersion.current;
+      window.clearTimeout(testTimer.current);
+      setMcpTesting(false);
+      setDraftResult(null);
+      if (!isEditMode) onDraftChange?.(form.getValues());
     });
     return () => subscription.unsubscribe();
   }, [form, isEditMode, onDraftChange]);
 
+  // Poll only the live state. Refreshing the whole form can wipe unsaved
+  // header values while a server is connecting.
+  const wasEnabled = useRef(serverEnabled);
+  const runtimeVersion = useRef(0);
+  const refreshRuntime = useCallback(async (name: string) => {
+    const version = ++runtimeVersion.current;
+    try {
+      const response = await httpClient.getMCPServer(name);
+      if (version === runtimeVersion.current)
+        setRuntimeInfo((response.server ?? response).runtime_info ?? null);
+    } catch {
+      // A transient poll failure must not replace or reset the editor.
+    }
+  }, []);
   useEffect(() => {
-    if (!initServerName || runtimeInfo?.status !== MCPSessionStatus.CONNECTING)
-      return;
-    const timer = window.setInterval(() => {
-      void loadServerForEdit(initServerName);
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [initServerName, runtimeInfo?.status, loadServerForEdit]);
+    const toggled = wasEnabled.current !== serverEnabled;
+    wasEnabled.current = serverEnabled;
+    if (!initServerName || !serverEnabled || mcpTesting) return;
+    if (toggled) {
+      setDraftResult(null);
+      void refreshRuntime(initServerName);
+    }
+    const timer =
+      liveRuntime?.status === MCPSessionStatus.CONNECTING
+        ? window.setInterval(() => {
+            void refreshRuntime(initServerName);
+          }, 3000)
+        : undefined;
+    return () => {
+      runtimeVersion.current = runtimeVersion.current + 1;
+      window.clearInterval(timer);
+    };
+  }, [
+    initServerName,
+    serverEnabled,
+    mcpTesting,
+    liveRuntime?.status,
+    refreshRuntime,
+  ]);
 
   async function handleFormSubmit(value: z.infer<typeof formSchema>) {
     // Belt-and-suspenders: even though the Save button is disabled when
@@ -833,7 +894,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         serverConfig = {
           name: serverName,
           mode: 'remote',
-          enable: true,
+          enable: serverEnabled,
           extra_args: {
             url: value.url!,
             headers,
@@ -850,7 +911,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         serverConfig = {
           name: serverName,
           mode: 'stdio',
-          enable: true,
+          enable: serverEnabled,
           extra_args: {
             command: value.command!,
             args: value.args?.map((arg) => arg.value) || [],
@@ -864,6 +925,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         await httpClient.updateMCPServer(initServerName, serverConfig);
         toast.success(t('mcp.updateSuccess'));
         form.reset(form.getValues());
+        void refreshRuntime(initServerName);
         onFormSubmit();
       } else {
         await httpClient.createMCPServer(serverConfig);
@@ -880,14 +942,24 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   }
 
   async function testMcp() {
+    const version = ++testVersion.current;
+    const shouldTestPersistedServer =
+      isEditMode &&
+      !!initServerName &&
+      !form.formState.isDirty &&
+      serverEnabled;
     setMcpTesting(true);
+    setDraftResult(null);
 
     const showConnectionFailure = (
       message: string,
       info?: MCPServerRuntimeInfo,
     ) => {
       toast.error(t('mcp.connectionFailedStatus'));
-      setRuntimeInfo({
+      const setResult = shouldTestPersistedServer
+        ? setRuntimeInfo
+        : setDraftResult;
+      setResult({
         tool_count: 0,
         tools: [],
         resource_count: 0,
@@ -913,8 +985,6 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       // The form is the source of truth for both draft tests and persisted tests.
       const serverName =
         isEditMode && initServerName ? initServerName : form.getValues('name');
-      const shouldTestPersistedServer =
-        isEditMode && !!initServerName && !form.formState.isDirty;
       const formExtraArgs = form.getValues('extra_args') ?? [];
       const formStdioArgs = form.getValues('args') ?? [];
       let extraArgsData: MCPServerExtraArgsRemote | MCPServerExtraArgsStdio;
@@ -958,12 +1028,12 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         throw new Error(t('mcp.noTaskId'));
       }
 
-      const interval = setInterval(async () => {
+      const checkTest = async () => {
         try {
           const taskResp = await httpClient.getAsyncTask(task_id);
 
+          if (version !== testVersion.current) return;
           if (taskResp.runtime?.done) {
-            clearInterval(interval);
             setMcpTesting(false);
 
             if (taskResp.runtime.exception) {
@@ -977,7 +1047,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
               }
             } else {
               if (shouldTestPersistedServer) {
-                await loadServerForEdit(serverName);
+                await refreshRuntime(serverName);
                 await onPersistedTestComplete?.(serverName);
               } else {
                 // Transient tests have no persisted server to reload tools from.
@@ -988,14 +1058,16 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
                 const runtimeInfoFromTest = taskResp.task_context?.metadata
                   ?.runtime_info as MCPServerRuntimeInfo | undefined;
                 if (runtimeInfoFromTest) {
-                  setRuntimeInfo(runtimeInfoFromTest);
+                  setDraftResult(runtimeInfoFromTest);
                 }
               }
               toast.success(t('mcp.testSuccess'));
             }
+          } else {
+            testTimer.current = window.setTimeout(checkTest, 1000);
           }
         } catch (err) {
-          clearInterval(interval);
+          if (version !== testVersion.current) return;
           setMcpTesting(false);
           const errorMsg =
             (err as CustomApiError).msg ||
@@ -1003,8 +1075,11 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
             t('mcp.getTaskFailed');
           showConnectionFailure(errorMsg);
         }
-      }, 1000);
+      };
+      if (version === testVersion.current)
+        testTimer.current = window.setTimeout(checkTest, 1000);
     } catch (err) {
+      if (version !== testVersion.current) return;
       setMcpTesting(false);
       const errorMsg =
         (err as CustomApiError).msg ||
@@ -1349,14 +1424,39 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     <RuntimePanel
       mcpTesting={mcpTesting}
       runtimeInfo={runtimeInfo}
-      serverName={persistedServerName}
+      serverName={draftResult ? '' : persistedServerName}
       t={t}
     />
   );
 
-  // Only display tool and resource counts once the live server is connected.
+  // The backend can retain a "connecting" snapshot on an inactive server.
+  // A transient draft test still needs its own result, even in that state.
+  const inactive = !serverEnabled && !mcpTesting && !draftResult;
+  const disabledPanel = (
+    <div
+      role="status"
+      className="flex min-h-52 flex-col items-center justify-center gap-2 rounded-(--lb-radius-card) bg-muted/50 px-6 py-8 text-center text-sm"
+    >
+      <PowerOff className="mb-1 size-5 text-muted-foreground" />
+      <p className="font-medium">{t('mcp.statusDisabled')}</p>
+      <p className="max-w-sm text-muted-foreground">
+        {t('extensionUx.disabledTools')}
+      </p>
+      <Button
+        className="mt-2"
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => onTabChange?.('config')}
+      >
+        {t('bots.configuration')}
+      </Button>
+    </div>
+  );
   const runtimeConnected =
-    !mcpTesting && runtimeInfo?.status === MCPSessionStatus.CONNECTED;
+    !inactive &&
+    !mcpTesting &&
+    runtimeInfo?.status === MCPSessionStatus.CONNECTED;
   const toolsCount = runtimeInfo?.tools?.length ?? 0;
   const resourcesCount = runtimeInfo?.resources?.length ?? 0;
   const toolsTabLabel = runtimeConnected
@@ -1393,24 +1493,31 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       <TabsContent value="docs" className="min-w-0">
         <MCPReadme readme={readme} />
       </TabsContent>
-      <TabsContent value="tools" className="min-w-0">
-        <RuntimePanel
-          mcpTesting={mcpTesting}
-          runtimeInfo={runtimeInfo}
-          serverName={persistedServerName}
-          content="tools"
-          t={t}
-        />
-      </TabsContent>
-      <TabsContent value="resources" className="min-w-0">
-        <RuntimePanel
-          mcpTesting={mcpTesting}
-          runtimeInfo={runtimeInfo}
-          serverName={persistedServerName}
-          content="resources"
-          t={t}
-        />
-      </TabsContent>
+      {(['tools', 'resources'] as const).map((content) => (
+        <TabsContent key={content} value={content} className="min-w-0">
+          {inactive ? (
+            disabledPanel
+          ) : (
+            <>
+              {draftResult && (
+                <p
+                  role="status"
+                  className="mb-3 rounded-xl bg-(--lb-selection) px-3 py-2 text-sm text-(--lb-link)"
+                >
+                  {t('extensionUx.draftResult')}
+                </p>
+              )}
+              <RuntimePanel
+                mcpTesting={mcpTesting}
+                runtimeInfo={runtimeInfo}
+                serverName={draftResult ? '' : persistedServerName}
+                content={content}
+                t={t}
+              />
+            </>
+          )}
+        </TabsContent>
+      ))}
       <TabsContent
         value="logs"
         className="h-[max(24rem,calc(100dvh-22rem))] min-w-0 flex-none overflow-y-auto"

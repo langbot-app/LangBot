@@ -137,6 +137,11 @@ export function SidebarDataProvider({
               : bot.adapter,
             chatId: singleChatId(bot.event_bindings),
             processorIds: boundProcessorIds(bot),
+            incoming: {
+              event_bindings: bot.event_bindings,
+              command_settings: bot.command_settings,
+              plugin_processors: bot.plugin_processors,
+            },
             replyIds: (bot.event_bindings ?? [])
               .filter((b) => b.target_type === 'pipeline')
               .map((b) => b.target_uuid),
@@ -293,6 +298,7 @@ export function SidebarDataProvider({
           id: compositeKey,
           name: extractI18nObject(meta.label),
           iconURL: urls[index] || '',
+          pendingConfirmation: plugin.permission_status?.pending_confirmation,
           installSource: plugin.install_source,
           installInfo: plugin.install_info,
           hasUpdate,

@@ -292,7 +292,8 @@ export default function PipelineDetailContent({
                     pipelineId={id}
                     onNavigateToMonitoring={() => {
                       navigate(
-                        '/home/monitoring?pipelineId=' + encodeURIComponent(id),
+                        '/home/monitoring?view=records&from=processor&pipelineId=' +
+                          encodeURIComponent(id),
                       );
                     }}
                   />

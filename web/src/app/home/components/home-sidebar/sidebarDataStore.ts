@@ -22,11 +22,13 @@ export interface SidebarEntityItem {
   replyIds?: string[];
   // Route targets include disabled and conditional rules, not just direct replies.
   processorIds?: string[];
+  incoming?: import('../../bots/bound-processors').IncomingBindings;
   eventPatterns?: string[];
   legacyAdapter?: boolean;
   // MCP-specific fields
   runtimeStatus?: 'connecting' | 'connected' | 'error';
   // Plugin-specific fields
+  pendingConfirmation?: boolean;
   installSource?: string;
   installInfo?: Record<string, unknown>;
   hasUpdate?: boolean;

@@ -105,6 +105,42 @@ test('dragging an output inserts a reference and removing the line drops it', ()
   assert.equal(base.nodes[2].config.cases[0].rules[0].left, '{{ msg.text }}');
 });
 
+test('single text parts from the API are visible and editable without changing authored rich messages', () => {
+  const content = [{ type: 'text', text: 'Hello {{ msg.sender_name }}' }];
+  const rich = [...content, { type: 'at', user_id: '1' }];
+  const graph = normalize({
+    nodes: [
+      start('msg', { type: 'message' }),
+      step('plain', 'reply', { content, quote: true }),
+      step('chat', 'send', { content, target_type: 'group', target_id: '1' }),
+      step('rich', 'reply', { content: rich }),
+    ],
+    edges: [
+      { from: 'msg', to: 'plain' },
+      { from: 'plain', to: 'chat' },
+      { from: 'chat', to: 'rich' },
+    ],
+  });
+  assert.deepEqual(graph.nodes[1].config, {
+    text: content[0].text,
+    quote: true,
+  });
+  assert.deepEqual(graph.nodes[2].config, {
+    text: content[0].text,
+    target_type: 'group',
+    target_id: '1',
+  });
+  assert.deepEqual(graph.nodes[3].config, { content: rich });
+  assert.deepEqual(ports.writeField(graph.nodes[1], 'text', ''), {
+    text: '',
+    quote: true,
+  });
+  assert.deepEqual(
+    ports.dataLinks(graph).map((link) => link.target),
+    ['plain', 'chat'],
+  );
+});
+
 test('attached media stays in the message when a variable changes', () => {
   const node = step('r', 'reply', {
     text: 'a',
