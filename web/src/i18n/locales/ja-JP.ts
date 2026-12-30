@@ -1440,6 +1440,11 @@ const jaJP = {
       page: '移動',
     },
   },
+  runtimeMachines: {
+    tab: 'ランタイム',
+    location:
+      '実行先は {{target}} です。メッセージ、添付ファイル、許可したリソースがこのマシンに送られる場合があります。',
+  },
   common: {
     settingsChanged:
       '他の場所で設定が更新されたため、変更を保存できませんでした。最新の設定を確認してから再試行してください。',
@@ -3287,6 +3292,8 @@ const jaJP = {
     installingRunner: '{{runner}} をインストールしています...',
     runnerInstallSuccess:
       '{{runner}} をインストールしました。インストール済み一覧から選択できます',
+    deprecatedCodingRunner:
+      'このコーディングプラグインは非推奨です。既存の設定は引き続き使えます。新しい接続には lbctl ランタイムをご利用ください。',
     selectedRunnerUnavailable: '選択した Runner は利用できません',
     selectedRunnerUnavailableDescription:
       '{{runner}} は現在登録されていません。別の Runner を選択するか、対応する拡張機能を復元してください。',

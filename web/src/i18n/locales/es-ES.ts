@@ -1462,6 +1462,11 @@ const esES = {
       page: 'Ir a',
     },
   },
+  runtimeMachines: {
+    tab: 'Entornos de ejecución',
+    location:
+      'Se ejecuta en {{target}}. Los mensajes, adjuntos y recursos autorizados pueden enviarse a este equipo.',
+  },
   common: {
     settingsChanged:
       'La configuración cambió en otro lugar. No se guardó tu cambio. Revisa la última versión antes de volver a intentarlo.',
@@ -3329,6 +3334,8 @@ const esES = {
     installingRunner: 'Instalando {{runner}}...',
     runnerInstallSuccess:
       '{{runner}} está instalado y listo para seleccionarse',
+    deprecatedCodingRunner:
+      'Este complemento de programación está en desuso. La configuración actual sigue funcionando. Usa lbctl Runtime para nuevas conexiones.',
     selectedRunnerUnavailable: 'El ejecutor seleccionado no está disponible',
     selectedRunnerUnavailableDescription:
       '{{runner}} no está registrado actualmente. Elige otro ejecutor o restaura su extensión.',

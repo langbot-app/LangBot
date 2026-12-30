@@ -1,4 +1,5 @@
 import type { PipelineConfigTab } from '@/app/infra/entities/pipeline';
+import { defaultPluginRunner } from '@/app/home/pipelines/pipeline-config-safety';
 
 type Values = Record<string, unknown>;
 
@@ -22,10 +23,7 @@ export function defaultAgent(
     schema?.stages
       .find((stage) => stage.name === 'runner')
       ?.config.find((item) => item.name === 'id')?.options ?? [];
-  const id =
-    options.find((option) => option.name.includes('/LocalAgent/'))?.name ??
-    options[0]?.name ??
-    '';
+  const id = defaultPluginRunner(options);
   const values: Values = {};
   for (const item of schema?.stages.find((stage) => stage.name === id)
     ?.config ?? []) {

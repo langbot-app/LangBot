@@ -1,3 +1,7 @@
+import {
+  defaultPluginRunner,
+  isRuntimeRunnerId,
+} from '@/app/home/pipelines/pipeline-config-safety';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -162,6 +166,7 @@ export default function UsePromptPage() {
   // Prompt
   useEffect(() => {
     if (!ref) return;
+    setNewRunner('');
     let cancelled = false;
     backendClient
       .getLibraryPrompt(ref.author, ref.name)
@@ -230,10 +235,7 @@ export default function UsePromptPage() {
   // Default runner for a new target: LocalAgent when available.
   useEffect(() => {
     if (runnerOptions.some((o) => o.name === newRunner)) return;
-    const preferred =
-      runnerOptions.find((o) => /local-?agent/i.test(o.name)) ??
-      runnerOptions[0];
-    setNewRunner(preferred?.name ?? '');
+    setNewRunner(defaultPluginRunner(runnerOptions));
   }, [runnerOptions, newRunner]);
 
   const candidates = useMemo(
@@ -316,7 +318,8 @@ export default function UsePromptPage() {
     canManage &&
     !applying &&
     (isNew
-      ? !!newName.trim() && !!newRunner
+      ? !!newName.trim() &&
+        runnerOptions.some((option) => option.name === newRunner)
       : !!target && !!target.field && !targetLoading);
 
   async function applyToExisting(t0: LoadedTarget) {
@@ -370,7 +373,7 @@ export default function UsePromptPage() {
       config: {
         runner: { id: newRunner },
         runner_config: { [newRunner]: params },
-        ...(newRunner.startsWith('plugin:')
+        ...(newRunner.startsWith('plugin:') || isRuntimeRunnerId(newRunner)
           ? { allowed_workspace_operations: [] }
           : {}),
       },
@@ -574,7 +577,11 @@ export default function UsePromptPage() {
                   type="single"
                   variant="outline"
                   value={targetKind}
-                  onValueChange={(v) => v && setTargetKind(v as TargetKind)}
+                  onValueChange={(v) => {
+                    if (!v || v === targetKind) return;
+                    if (isRuntimeRunnerId(newRunner)) setNewRunner('');
+                    setTargetKind(v as TargetKind);
+                  }}
                   className="w-full sm:w-auto"
                 >
                   <ToggleGroupItem
@@ -683,6 +690,13 @@ export default function UsePromptPage() {
                           ))}
                         </SelectContent>
                       </Select>
+                    )}
+                    {isRuntimeRunnerId(newRunner) && (
+                      <p className="break-words text-xs text-muted-foreground">
+                        {t('runtimeMachines.location', {
+                          target: runnerLabel(newRunner),
+                        })}
+                      </p>
                     )}
                   </div>
                 </div>

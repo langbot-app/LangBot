@@ -1347,6 +1347,11 @@ const zhHant = {
       page: '前往',
     },
   },
+  runtimeMachines: {
+    tab: '執行環境',
+    location:
+      '執行位置為 {{target}}。訊息、附件和獲准存取的資源可能傳至這台機器。',
+  },
   common: {
     settingsChanged: '其他人已更新設定，此次變更未儲存。請確認最新設定後再試。',
     advancedSettings: '進階設定',
@@ -3069,6 +3074,8 @@ const zhHant = {
     },
     installingRunner: '正在安裝 {{runner}}...',
     runnerInstallSuccess: '{{runner}} 已安裝，可從已安裝列表中選擇',
+    deprecatedCodingRunner:
+      '此程式設計外掛已棄用，現有設定仍可使用。新連線請使用 lbctl 執行環境。',
     selectedRunnerUnavailable: '所選運行器不可用',
     selectedRunnerUnavailableDescription:
       '{{runner}} 當前未註冊。請選擇其他運行器，或恢復對應擴展。',

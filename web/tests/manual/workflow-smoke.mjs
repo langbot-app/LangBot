@@ -24,14 +24,23 @@ try {
   await page.goto(
     `http://127.0.0.1:15345/home/workflows?id=${process.env.WORKFLOW_SMOKE_UUID}`,
   );
-  await page.getByRole('tab', { name: /Execution/ }).click({ timeout: 60000 });
+  await page
+    .getByRole('tab', { name: 'Runs', exact: true })
+    .click({ timeout: 60000 });
   const rows = page.getByTestId('workflow-execution-row');
-  await expect(rows).toHaveCount(3);
-  await expect(rows.filter({ hasText: 'Completed' })).toHaveCount(3);
-  await rows.nth(1).click();
   const detail = page.getByTestId('workflow-execution-detail');
-  await expect(detail.getByText('Bot message')).toBeVisible();
-  await expect(detail.getByText('Steps (3)')).toBeVisible();
+  // The fixture sends two test messages and two accepted bot messages.
+  await expect(rows).toHaveCount(4);
+  await expect(rows.filter({ hasText: 'Test run' })).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'Bot message' })).toHaveCount(2);
+  for (const row of (await rows.all()).reverse()) {
+    await row.click();
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail.getByText('Steps (4)', { exact: true })).toBeVisible();
+    // One run status and four persisted step statuses.
+    await expect(detail.getByText('Completed', { exact: true })).toHaveCount(5);
+  }
+  await expect(detail.getByText('Bot message', { exact: true })).toBeVisible();
   await page.screenshot({
     path: process.env.WORKFLOW_SMOKE_SCREENSHOT,
     fullPage: true,
@@ -50,7 +59,7 @@ try {
     ),
   });
   console.log(
-    'Real WebUI: three completed executions, three persisted node records, Workflow rows named in monitoring',
+    'Real WebUI: four completed executions with four steps each, Workflow rows named in monitoring',
   );
 } finally {
   await browser?.close();

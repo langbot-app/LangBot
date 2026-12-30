@@ -1434,6 +1434,11 @@ const viVN = {
       page: 'Đi tới',
     },
   },
+  runtimeMachines: {
+    tab: 'Môi trường chạy',
+    location:
+      'Chạy trên {{target}}. Tin nhắn, tệp đính kèm và tài nguyên được phép có thể được gửi đến máy này.',
+  },
   common: {
     settingsChanged:
       'Cài đặt đã thay đổi ở nơi khác. Thay đổi của bạn chưa được lưu. Hãy xem lại cài đặt mới nhất trước khi thử lại.',
@@ -3260,6 +3265,8 @@ const viVN = {
     },
     installingRunner: 'Đang cài {{runner}}...',
     runnerInstallSuccess: 'Đã cài {{runner}} và có thể chọn',
+    deprecatedCodingRunner:
+      'Plugin lập trình này không còn được khuyến nghị. Cấu hình cũ vẫn hoạt động. Hãy dùng lbctl Runtime cho kết nối mới.',
     selectedRunnerUnavailable: 'Trình chạy đã chọn không khả dụng',
     selectedRunnerUnavailableDescription:
       '{{runner}} hiện chưa được đăng ký. Chọn trình chạy khác hoặc khôi phục tiện ích.',

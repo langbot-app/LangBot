@@ -1439,6 +1439,11 @@ const koKR = {
       page: '바로 가기',
     },
   },
+  runtimeMachines: {
+    tab: '런타임',
+    location:
+      '{{target}} 기기에서 실행됩니다. 메시지, 첨부 파일 및 접근 권한을 부여한 리소스가 이 기기로 전송될 수 있습니다.',
+  },
   common: {
     settingsChanged:
       '다른 곳에서 설정이 변경되어 저장하지 못했습니다. 최신 설정을 확인한 후 다시 시도하세요.',
@@ -3260,6 +3265,8 @@ const koKR = {
     },
     installingRunner: '{{runner}} 설치 중...',
     runnerInstallSuccess: '{{runner}}이(가) 설치되었으며 선택할 수 있습니다',
+    deprecatedCodingRunner:
+      '이 코딩 플러그인은 더 이상 권장하지 않습니다. 기존 설정은 계속 사용할 수 있습니다. 새 연결에는 lbctl 런타임을 사용하세요.',
     selectedRunnerUnavailable: '선택한 Runner를 사용할 수 없습니다',
     selectedRunnerUnavailableDescription:
       '{{runner}}은(는) 현재 등록되어 있지 않습니다. 다른 Runner를 선택하거나 해당 확장을 복원하세요.',
