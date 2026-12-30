@@ -168,9 +168,28 @@ def test_openai_reasoning_levels_follow_litellm_metadata(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize(
+    ('declared', 'expected'),
+    [
+        (['max', 'high', 'none', 'unknown', 'high'], ['provider_default', 'disabled', 'high', 'max']),
+        ([], ['provider_default']),
+    ],
+)
+def test_openai_declared_efforts_override_individual_flags(monkeypatch, declared, expected):
+    request = _requester('openai', 'openai-chat-completions')
+    info = {'reasoning_effort_levels': declared, 'supports_low_reasoning_effort': True}
+    monkeypatch.setattr(request, '_safe_model_info', lambda _: info)
+    monkeypatch.setattr(request, '_supports_reasoning', lambda _: True)
+
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name='custom-model'))
+
+    assert capabilities['levels'] == expected
+
+
 def test_anthropic_adaptive_and_always_on_profiles(monkeypatch):
     request = _requester('anthropic', 'anthropic-messages')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
+    monkeypatch.setattr(request, '_safe_model_info', lambda _: {})
 
     adaptive = request.get_reasoning_capabilities(_runtime_model(request, name='claude-sonnet-4-6', abilities=[]))
     assert adaptive['levels'] == [
@@ -188,6 +207,28 @@ def test_anthropic_adaptive_and_always_on_profiles(monkeypatch):
 
     legacy = request.get_reasoning_capabilities(_runtime_model(request, name='claude-3-5-sonnet', abilities=[]))
     assert legacy['levels'] == ['provider_default', 'low', 'medium', 'high']
+
+
+def test_anthropic_catalog_controls_efforts_and_token_budgets(monkeypatch):
+    request = _requester('anthropic', 'anthropic-messages')
+    monkeypatch.setattr(request, '_supports_reasoning', lambda _: True)
+    catalog = {
+        'claude-sonnet-4-custom': {'supports_adaptive_thinking': True, 'thinking_always_on': True},
+        'claude-opus-4-6': {'supports_adaptive_thinking': False},
+        'claude-fable-5': {'supports_adaptive_thinking': True, 'thinking_always_on': False},
+    }
+    monkeypatch.setattr(request, '_safe_model_info', catalog.__getitem__)
+
+    def profile(name):
+        return request.get_reasoning_capabilities(_runtime_model(request, name=name))
+
+    adaptive = profile('claude-sonnet-4-custom')
+    assert adaptive['levels'] == ['provider_default', 'low', 'medium', 'high', 'xhigh', 'max']
+    assert 'budget_tokens' not in adaptive
+    legacy = profile('claude-opus-4-6')
+    assert legacy['levels'] == ['provider_default', 'low', 'medium', 'high']
+    assert legacy['budget_tokens'] == {'min': 1024, 'max': 32768}
+    assert 'disabled' in profile('claude-fable-5')['levels']
 
 
 def test_deepseek_profiles_match_model_generation(monkeypatch):
@@ -399,16 +440,6 @@ def test_reasoning_argument_translation(monkeypatch):
         _runtime_model(anthropic_request, 'disabled', name='claude-sonnet-4-6')
     ) == {'thinking': {'type': 'disabled'}}
 
-    deepseek_request = _requester('deepseek', 'deepseek-chat-completions')
-    assert deepseek_request._build_reasoning_args(
-        _runtime_model(deepseek_request, 'high', name='deepseek-v4-flash')
-    ) == {
-        'extra_body': {
-            'thinking': {'type': 'enabled'},
-            'reasoning_effort': 'high',
-        }
-    }
-
     kimi_request = _requester('openai', 'moonshot-chat-completions')
     assert kimi_request._build_reasoning_args(_runtime_model(kimi_request, 'enabled', name='kimi-k2.6')) == {
         'extra_body': {'thinking': {'type': 'enabled'}}
@@ -559,9 +590,34 @@ async def test_provider_default_does_not_allow_or_send_reasoning_effort():
     assert 'allowed_openai_params' not in args
 
 
+@pytest.mark.parametrize(
+    ('name', 'level'),
+    [
+        ('deepseek-chat', 'enabled'),
+        ('deepseek-chat', 'disabled'),
+        ('deepseek-v4-flash', 'disabled'),
+        ('deepseek-v4-flash', 'low'),
+        ('deepseek-v4-flash', 'high'),
+        ('deepseek-v4-flash', 'xhigh'),
+        ('deepseek-v4-flash', 'max'),
+    ],
+)
+def test_native_deepseek_delegates_to_litellm_and_preserves_gateway_payload(name, level):
+    native = _requester('deepseek', 'deepseek-chat-completions')
+    gateway = _requester('openai', 'new-api-chat-completions')
+    expected = {'thinking': {'type': 'disabled' if level == 'disabled' else 'enabled'}}
+    if level not in ('disabled', 'enabled'):
+        expected['reasoning_effort'] = level
+
+    params = native._build_reasoning_args(_runtime_model(native, level, name=name))
+    assert 'extra_body' not in params
+    assert litellmchat.litellm.DeepSeekChatConfig().map_openai_params(params, {}, name, False) == expected
+    assert gateway._build_reasoning_args(_runtime_model(gateway, level, name=name)) == {'extra_body': expected}
+
+
 @pytest.mark.asyncio
-async def test_deepseek_disabled_thinking_is_merged_into_extra_body(monkeypatch):
-    request = _requester('deepseek', 'deepseek-chat-completions')
+async def test_deepseek_gateway_merges_disabled_thinking_into_extra_body(monkeypatch):
+    request = _requester('openai', 'new-api-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
     model = _runtime_model(request, 'disabled', name='deepseek-chat')
     model.model_entity.extra_args = {'extra_body': {'custom_extension': True}}
