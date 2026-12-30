@@ -311,3 +311,66 @@ async def test_interactive_test_run_waits_for_the_tester():
         assert cancelled['status'] == 'cancelled' and not workflow_run._waiting
     finally:
         await engine.dispose()
+
+
+async def test_remember_after_midnight_expires_from_the_write_not_the_start(monkeypatch):
+    from datetime import datetime, timezone
+
+    from langbot.pkg.api.context import ExecutionContext
+    from langbot.pkg.api.http.service import workflow
+    from langbot.pkg.workflow import flow, steps
+    from langbot.pkg.workflow.entities import MessageContext
+    from tests.unit_tests.workflow.test_loops_tables import node
+
+    class Clock(datetime):
+        # 23:45 in Kathmandu on January 1.
+        instant = datetime(2035, 1, 1, 18, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz)
+
+    async def wait(seconds):
+        assert seconds == 7200
+        Clock.instant = datetime(2035, 1, 1, 20, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(workflow, 'datetime', Clock)
+    monkeypatch.setattr(flow, 'datetime', Clock)
+    monkeypatch.setattr(steps, 'asyncio', SimpleNamespace(sleep=wait))
+    graph = {
+        'nodes': [
+            node('start', 'start'),
+            node('wait', 'delay', amount=2, unit='hours'),
+            node('daily', 'remember', scope='user', items=[{'key': 'a', 'value': 1}], expires='day'),
+            node('hourly', 'remember', scope='user', items=[{'key': 'b', 'value': 2}], expires=1),
+        ],
+        'edges': [
+            {'from': 'start', 'to': 'wait'},
+            {'from': 'wait', 'to': 'daily'},
+            {'from': 'daily', 'to': 'hourly'},
+        ],
+    }
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    manager = PersistenceManager(SimpleNamespace())
+    manager.db = SimpleNamespace(get_engine=lambda: engine)
+    try:
+        async with engine.begin() as conn:
+            models = [WorkspaceMetadata, Workflow, WorkflowExecution, WorkflowExecutionStep, WorkflowMemory]
+            await conn.run_sync(lambda db: Base.metadata.create_all(db, tables=[m.__table__ for m in models]))
+            await conn.execute(
+                sa.insert(Workflow).values(
+                    uuid='wf', workspace_uuid='workspace', name='Wait', graph=graph, timezone='Asia/Kathmandu'
+                )
+            )
+        service = WorkflowService(SimpleNamespace(persistence_mgr=manager))
+        await service.execute_workflow(
+            ExecutionContext.from_request(request_context()),
+            'wf',
+            trigger_type='message',
+            message_context=MessageContext(message_id='m', message_content='hi', sender_id='u', platform='chat'),
+            session_id='room',
+        )
+        rows = await manager.execute_async(sa.select(WorkflowMemory.key, WorkflowMemory.expires_at))
+        assert dict(rows.all()) == {'a': datetime(2035, 1, 2, 18, 15), 'b': datetime(2035, 1, 1, 21)}
+    finally:
+        await engine.dispose()
