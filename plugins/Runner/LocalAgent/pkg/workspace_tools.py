@@ -196,20 +196,25 @@ class WorkspaceToolsManager:
         """Expose only operations selected for this run to the model."""
         raw_ops = ctx.resources.workspace_operations
         normalized_ops = [normalize_operation(operation) for operation in raw_ops if operation]
-        normalized_ops = [operation for operation in normalized_ops if operation.id]
+        normalized_ops = sorted((operation for operation in normalized_ops if operation.id), key=lambda op: op.id)
         domains = build_domains_from_operations(normalized_ops)
 
         if not normalized_ops:
             return cls(operations=[], domains=[], mode=None, tools=[])
 
-        threshold = get_workspace_direct_threshold(ctx.config)
+        mode = "direct" if len(normalized_ops) <= get_workspace_direct_threshold(ctx.config) else "progressive"
+        return cls._present(normalized_ops, domains, mode)
 
+    def alternative(self) -> WorkspaceToolsManager:
+        """Construct the other presentation from the same immutable run grant."""
+        return self._present(self.operations, self.domains, "progressive" if self.mode == "direct" else "direct")
+
+    @classmethod
+    def _present(cls, normalized_ops, domains, mode: str) -> WorkspaceToolsManager:
         tool_name_map: dict[str, str] = {}
-        if len(normalized_ops) <= threshold:
-            mode = "direct"
+        if mode == "direct":
             tools, tool_name_map = cls._build_direct_tools(normalized_ops)
         else:
-            mode = "progressive"
             tools = cls._build_progressive_tools()
 
         return cls(

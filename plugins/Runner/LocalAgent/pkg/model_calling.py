@@ -224,6 +224,7 @@ async def invoke_with_fallback_result(
     tools: list[LLMTool] | None = None,
     remove_think: bool = False,
     reasoning_levels: dict[str, str] | None = None,
+    request_options: dict[str, dict] | None = None,
 ) -> tuple[LLMCallResult, str]:
     return await _invoke(
         api,
@@ -234,10 +235,13 @@ async def invoke_with_fallback_result(
         remove_think,
         reasoning_levels,
         normalize_llm_call_result,
+        request_options,
     )
 
 
-async def _invoke(api, invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize=None):
+async def _invoke(
+    api, invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize=None, request_options=None
+):
     async def attempt(model_id):
         response = await invoke(
             llm_model_uuid=model_id,
@@ -245,6 +249,7 @@ async def _invoke(api, invoke, model_ids, messages, tools, remove_think, reasoni
             funcs=tools or [],
             remove_think=remove_think,
             reasoning_level=(reasoning_levels or {}).get(model_id, "provider_default"),
+            **(request_options or {}).get(model_id, {}),
         )
         return normalize(response) if normalize else response
 
@@ -266,6 +271,7 @@ class StreamingModelCaller:
         tools: list[LLMTool] | None = None,
         remove_think: bool = False,
         reasoning_levels: dict[str, str] | None = None,
+        request_options: dict[str, dict] | None = None,
     ):
         self.api = api
         self.model_ids = model_ids
@@ -273,6 +279,7 @@ class StreamingModelCaller:
         self.tools = tools or []
         self.remove_think = remove_think
         self.reasoning_levels = dict(reasoning_levels or {})
+        self.request_options = request_options or {}
 
         self._committed_model_id: str | None = None
         self._accumulated_content = ""
@@ -332,6 +339,7 @@ class StreamingModelCaller:
             funcs=self.tools,
             remove_think=self.remove_think,
             reasoning_level=self.reasoning_levels.get(model_id, "provider_default"),
+            **self.request_options.get(model_id, {}),
         )
         try:
             return await self._next_model_chunk(self._active_stream)

@@ -30,11 +30,13 @@ from pkg.messages import (
     build_user_message,
     copy_message,
     get_effective_prompt_config,
+    normalize_provider_message_roles,
 )
 from pkg.rag import RagChunk, format_rag_chunks, prune_redundant_memory_records, retrieve_rag_chunks
 
 DEFAULT_HISTORY_FETCH_LIMIT = 50
 DEFAULT_CONTEXT_WINDOW_TOKENS = 200_000
+UNKNOWN_MODEL_WINDOW_TOKENS = 8_192
 DEFAULT_CONTEXT_RESERVE_TOKENS = 16_384
 DEFAULT_CONTEXT_KEEP_RECENT_TOKENS = 20_000
 DEFAULT_CONTEXT_SUMMARY_TOKENS = 8_000
@@ -135,6 +137,19 @@ Keep each section concise. Preserve exact file paths, function names, and error 
 logger = logging.getLogger(__name__)
 
 
+def candidate_budget_hints(hints: dict, reasoning_level: str) -> dict:
+    """Negotiate a provider floor for this exact Runner-selected reasoning policy."""
+    if "min_output_tokens_by_reasoning_level" not in hints:
+        return hints
+    floors = hints["min_output_tokens_by_reasoning_level"]
+    selected = floors.get(reasoning_level) if isinstance(floors, dict) else None
+    if type(selected) is int and selected > 0:
+        return {**hints, "min_output_tokens": selected}
+    # No verified mapping for this option. Retain the provider's own output
+    # policy rather than forcing another level or disabling reasoning.
+    return {**hints, "min_output_tokens": None, "request_budget_supported": False}
+
+
 @dataclass(frozen=True)
 class ContextBudget:
     """Token-style context budget resolved from runner config and Host metadata."""
@@ -153,23 +168,37 @@ class ContextBudget:
         if not isinstance(metadata, dict):
             metadata = {}
 
-        host_window_tokens = _runtime_context_window_tokens(model or {}) or _runtime_context_window_tokens(metadata)
-        host_max_output_tokens = _runtime_max_output_tokens(metadata)
-        config_window_tokens = _config_token_value(
-            config,
-            "context-window-tokens",
-            DEFAULT_CONTEXT_WINDOW_TOKENS,
-            minimum=0,
-        )
-        window_tokens = config_window_tokens
-        if host_window_tokens is not None:
-            window_tokens = min(host_window_tokens, config_window_tokens)
+        # Only legacy primary metadata can live at the top level. A fallback
+        # with missing metadata must never inherit the primary model's limits.
+        hints = model if model is not None else metadata
+        host_window_tokens = _runtime_context_window_tokens(hints)
+        host_max_output_tokens = _runtime_max_output_tokens(hints)
+        cap = _config_token_value(config, "context-window-tokens", -1, minimum=-1)
+        window = host_window_tokens or UNKNOWN_MODEL_WINDOW_TOKENS
+        if cap >= 0:
+            window = min(window, cap)
 
-        return cls.from_config(
-            config,
-            window_tokens=window_tokens,
-            max_output_tokens=host_max_output_tokens,
-        )
+        result = cls.from_config(config, window_tokens=window, max_output_tokens=host_max_output_tokens)
+        floor = hints.get("min_output_tokens")
+        if result.enabled and type(floor) is int and 0 < floor < window:
+            reserve = max(result.reserve_tokens, floor)
+            return replace(result, reserve_tokens=min(reserve, host_max_output_tokens or reserve))
+        return result
+
+    def invocation_args(self, hints: dict, *, output_limit: int | None = None) -> dict:
+        """Never send private protocol arguments to an older or unsupported Host."""
+        if not self.enabled or hints.get("request_budget_supported") is not True:
+            return {}
+        limit = min(self.reserve_tokens or self.window_tokens, _runtime_max_output_tokens(hints) or self.window_tokens)
+        directive = {"window_tokens": self.window_tokens, "max_output_tokens": limit}
+        if output_limit is not None:
+            # The retained summary is capped separately. Its native generation
+            # budget must also fit any required reasoning allowance.
+            floor = hints.get("min_output_tokens")
+            if type(floor) is int and floor > 0:
+                output_limit = max(output_limit, floor)
+            directive.update(max_output_tokens=min(limit, output_limit), max_injection_tokens=0)
+        return {"extra_args": {"_langbot_request_budget": directive}}
 
     @classmethod
     def from_config(
@@ -206,6 +235,7 @@ class ContextBudget:
         )
         if max_output_tokens is not None and max_output_tokens > 0:
             summary_tokens = min(summary_tokens, max_output_tokens, max(1, (reserve_tokens * 4) // 5))
+            reserve_tokens = min(reserve_tokens, max_output_tokens)
 
         return cls(
             window_tokens=resolved_window_tokens,
@@ -273,6 +303,10 @@ class ContextFrame:
     rag: list[Message] = field(default_factory=list)
     current: list[Message] = field(default_factory=list)
     rag_chunks: list[RagChunk] = field(default_factory=list)
+
+    @classmethod
+    def from_turn(cls, messages: list[Message], *, protected_tool_batches: int = 0) -> "ContextFrame":
+        return _runtime_frame(messages, protected_tool_batches=protected_tool_batches)
 
     def to_messages(self) -> list[Message]:
         return self.prompt + self.summaries + self.history + self.rag + self.current
@@ -373,7 +407,9 @@ class LLMContextSummarizer:
         record_usage: typing.Callable[[dict[str, typing.Any]], None],
         remove_think: bool = False,
         reasoning_level: str = "provider_default",
+        invocation_args: typing.Callable[[int], dict] | None = None,
     ):
+        self.invocation_args = invocation_args
         self.api = api
         self.model_id = model_id
         self.record_usage = record_usage
@@ -400,6 +436,7 @@ class LLMContextSummarizer:
                 funcs=[],
                 remove_think=self.remove_think,
                 reasoning_level=self.reasoning_level,
+                **(self.invocation_args(max_tokens) if self.invocation_args else {}),
             )
         except Exception:
             logger.warning("LLM context summarization failed; using deterministic fallback", exc_info=True)
@@ -428,10 +465,15 @@ class HostContextTokenCounter:
     ):
         self.api = api
         self.model_id = model_id
-        self.tools = list(tools or [])
+        self.bind_tools(tools or [])
         self.reasoning_level = reasoning_level
-        self._counts: dict[tuple[str, str, bool, bytes], int] = {}
+        self._counts: dict[tuple[str, str, bytes, bytes], int] = {}
         self.using_estimate = False
+
+    def bind_tools(self, tools: list) -> None:
+        self.tools = list(tools)
+        schemas = [tool.model_dump(mode="json") if hasattr(tool, "model_dump") else tool for tool in tools]
+        self._schema_key = hashlib.sha256(json.dumps(schemas, ensure_ascii=False).encode()).digest() if tools else b""
 
     def _estimate(self, messages: list[Message], funcs: list) -> int:
         # URLs and base64 lengths do not bound image, audio, or document tokens.
@@ -450,17 +492,22 @@ class HostContextTokenCounter:
 
     async def count(self, messages: list[Message]) -> int:
         """Count a complete request with this model's fixed set of tools."""
-        return await self._count(messages, self.tools)
+        return await self._count(normalize_provider_message_roles(messages), self.tools)
 
     async def count_slice(self, messages: list[Message]) -> int:
         """A section or usage suffix does not own another set of tool schemas."""
         return await self._count(messages, [])
 
-    def _key(self, messages: list[Message], funcs: list) -> tuple[str, str, bool, bytes]:
+    def _key(self, messages: list[Message], funcs: list) -> tuple[str, str, bytes, bytes]:
         payload = json.dumps([message.model_dump(mode="json") for message in messages], sort_keys=True)
-        return self.model_id, self.reasoning_level, bool(funcs), hashlib.sha256(payload.encode()).digest()
+        return (
+            self.model_id,
+            self.reasoning_level,
+            self._schema_key if funcs else b"",
+            hashlib.sha256(payload.encode()).digest(),
+        )
 
-    def _remember(self, key: tuple[str, str, bool, bytes], tokens: int) -> int:
+    def _remember(self, key: tuple[str, str, bytes, bytes], tokens: int) -> int:
         if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
             raise ContextTokenCounterRequiredError("Host count_tokens returned an invalid token count")
         if len(self._counts) >= 32:
@@ -518,7 +565,13 @@ class HostContextTokenCounter:
         key = self._key(suffix, [])
         if key in self._counts:
             return self._counts[key]
-        full_key = self._key(messages, self.tools)
+        normalized = normalize_provider_message_roles(messages)
+        # The Host suffix API uses positions in the original list. If folding
+        # roles changes the shape, count the slice only and leave the final
+        # check to count() on the normalized request.
+        if len(normalized) != len(messages) or any(a.role != b.role for a, b in zip(messages, normalized)):
+            return await self.count_slice(suffix)
+        full_key = self._key(normalized, self.tools)
         if full_key in self._counts:
             return await self.count_slice(suffix)
         try:
@@ -583,6 +636,7 @@ class ContextAssembler:
         token_counter: ContextTokenCounter | None = None,
         workspace_manager: typing.Any = None,
         attachment_references: str | None = None,
+        defer_injections: bool = False,
     ):
         self.api = api
         self.ctx = ctx
@@ -591,6 +645,7 @@ class ContextAssembler:
         self.token_counter = token_counter
         self.workspace_manager = workspace_manager
         self.attachment_references = attachment_references
+        self.defer_injections = defer_injections
 
     async def assemble(self) -> ContextAssembly:
         frame = await self.load_frame()
@@ -635,7 +690,8 @@ class ContextAssembler:
         checkpoint, history_messages, history_cursors = history
         rag_message = build_rag_context_message(format_rag_chunks(rag_chunks))
         prompt_messages = build_prompt_messages(prompt)
-        prompt_messages = prune_redundant_memory_records(prompt_messages, rag_chunks)
+        if not self.defer_injections:
+            prompt_messages = prune_redundant_memory_records(prompt_messages, rag_chunks)
         system_instructions = []
         if self.ctx.config.get("date-grounding", True) is not False:
             # Runtime clock, not the event timestamp: replayed events may be old.
@@ -643,7 +699,7 @@ class ContextAssembler:
             system_instructions.append(build_date_guidance(self.ctx) + "\n" + REMINDER_RULE)
         if schedule_instruction is not None:
             system_instructions.append(schedule_instruction)
-        skills_message = build_skills_system_message(self.ctx)
+        skills_message = None if self.defer_injections else build_skills_system_message(self.ctx)
         if skills_message is not None:
             system_instructions.append(skills_message.content)
         platform_tools_message = build_platform_tools_system_message(self.ctx)
@@ -892,10 +948,12 @@ class ContextCompactor:
         summarizer: ContextSummarizer | None = None,
         usage_anchor: ContextUsageAnchor | None = None,
         token_counter: ContextTokenCounter | None = None,
+        protect_fixed: bool = False,
     ):
         self.budget = budget
         self.summarizer = summarizer
         self.usage_anchor = usage_anchor
+        self.protect_fixed = protect_fixed
         self.token_counter = token_counter
 
     async def compact_messages_async(
@@ -924,7 +982,11 @@ class ContextCompactor:
         messages = frame.to_messages()
         tokens_before = await self._count_request_async(messages, allow_usage_anchor=True)
         omitted_count = 0
-        if not self.budget.enabled or tokens_before <= self.budget.input_tokens:
+        predicted_fit = not self.budget.enabled or tokens_before <= self.budget.input_tokens
+        # Previous paid usage may include temporary model-only context, including
+        # late Host images. An anchor miss must not discard canonical history.
+        verify_miss = self.protect_fixed and self.usage_anchor is not None and not predicted_fit
+        if predicted_fit or verify_miss:
             # An anchored estimate still needs the full provider count before accepting the frame.
             tokens_after = await self._count_request_async(messages) if self.usage_anchor is not None else tokens_before
             if not self.budget.enabled or tokens_after <= self.budget.input_tokens:
@@ -936,7 +998,7 @@ class ContextCompactor:
                     frame=frame if retain_frame else None,
                     diagnostics=ContextDiagnostics(tokens_before=tokens_before, tokens_after=tokens_after),
                 )
-        else:
+        if not predicted_fit:
             frame, omitted_count = await self._summarize_frame_async(frame)
 
         return await self._build_assembly_async(frame, tokens_before, omitted_count, retain_frame)
@@ -1035,7 +1097,10 @@ class ContextCompactor:
 
         # Trim lower-priority sections first. Recount the assembled request because
         # provider framing and tool schemas are not additive across sections.
-        for name, keep_tail in (("rag", False), ("summaries", False), ("history", True), ("prompt", True)):
+        sections = [("rag", False), ("summaries", False), ("history", True)]
+        if not self.protect_fixed:
+            sections.append(("prompt", True))
+        for name, keep_tail in sections:
             section = getattr(frame, name)
             if not section:
                 continue
@@ -1046,6 +1111,10 @@ class ContextCompactor:
             if await self._count_request_async(frame.to_messages()) <= budget:
                 return frame
 
+        if self.protect_fixed:
+            raise ContextTokenCounterRequiredError(
+                "The complete system instructions and current input exceed the model budget"
+            )
         frame = await self._preserve_current_with_async_budget(frame, budget)
         if await self._count_request_async(frame.to_messages()) <= budget:
             return frame

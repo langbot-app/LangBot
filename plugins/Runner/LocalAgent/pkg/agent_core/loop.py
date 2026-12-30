@@ -231,11 +231,12 @@ class AgentLoop:
         self, model_ids: list[str], committed_model_id: str | None, visible_prefix: str
     ) -> typing.AsyncGenerator[ModelTurnEvent, None]:
         """Only transport differs. Both paths end with one complete model turn."""
-        messages = self._prepared_model_messages
+        messages = await self.hooks.render_request(self._prepared_model_messages)
+        tools = self.hooks.model_tools(self.tools)
         if self.streaming:
             async with aclosing(
                 self.model_adapter.stream_turn(
-                    model_ids=model_ids, messages=messages, tools=self.tools, visible_prefix=visible_prefix
+                    model_ids=model_ids, messages=messages, tools=tools, visible_prefix=visible_prefix
                 )
             ) as stream:
                 async for event in stream:
@@ -243,10 +244,10 @@ class AgentLoop:
             return
 
         if committed_model_id is None:
-            result = await self.model_adapter.invoke_turn(model_ids=model_ids, messages=messages, tools=self.tools)
+            result = await self.model_adapter.invoke_turn(model_ids=model_ids, messages=messages, tools=tools)
         else:
             result = await self.model_adapter.invoke_committed_turn(
-                committed_model_id=committed_model_id, messages=messages, tools=self.tools
+                committed_model_id=committed_model_id, messages=messages, tools=tools
             )
         yield ModelTurnEvent.message_end(result)
 

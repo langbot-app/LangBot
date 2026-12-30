@@ -285,11 +285,25 @@ spec:
         en_US: Workspace Operations Direct Mode Threshold
         zh_Hans: 工作区操作直接模式阈值
       description:
-        en_US: Maximum number of authorized workspace operations to expose directly as individual tools before switching to progressive search/describe/call tools.
-        zh_Hans: 直接作为独立工具暴露给模型的工作区操作数量上限。超过此阈值时切换为搜索/描述/调用的渐进式披露模式。
+        en_US: Use -1 to compare token costs for the current model and context (automatic). Nonnegative values retain the fixed direct-operation limit; 0 forces discovery.
+        zh_Hans: 设为 -1 时按当前模型和上下文比较两种工具呈现方式的 Token 成本；非负数保留原有的固定数量上限，0 表示总是使用渐进式披露。
       type: integer
       required: false
-      default: 8
+      default: -1
+      show_if:
+        field: advanced-settings
+        operator: eq
+        value: true
+    - name: context-injection-percent
+      label:
+        en_US: Optional context share (%)
+        zh_Hans: 可选注入预算（%）
+      description:
+        en_US: Share of remaining input space for retrieved chunks, the skill index and the workspace overview. Zero disables these optional additions, not tool permissions.
+        zh_Hans: 检索片段、技能目录和工作区概览共用的剩余输入空间百分比。设为 0 不注入这些可选内容，不影响工具权限。
+      type: integer
+      required: false
+      default: 25
       show_if:
         field: advanced-settings
         operator: eq
@@ -309,9 +323,12 @@ spec:
       label:
         en_US: Context Window Tokens
         zh_Hans: 上下文窗口 Token 数
+      description:
+        en_US: Use -1 for the attempted model's window (8192 if unknown), a positive value for a lower local ceiling, or 0 to disable context budgeting.
+        zh_Hans: -1 使用当前候选模型的窗口（未知时按 8192）；正数为更低的本地上限，0 关闭上下文预算。
       type: integer
       required: false
-      default: 200000
+      default: -1
       show_if:
         field: advanced-settings
         operator: eq

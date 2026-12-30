@@ -1,0 +1,180 @@
+"""Model-facing presentation, separate from the run's capability grants."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from langbot_plugin.api.entities.builtin.provider.message import Message
+
+from pkg.context_pipeline import ContextCompactor, ContextFrame, ContextTokenCounterRequiredError
+from pkg.messages import build_rag_context_message, build_skills_system_message, normalize_provider_message_roles
+from pkg.rag import format_rag_chunks, prune_redundant_memory_records
+from pkg.workspace_tools import PROGRESSIVE_GUIDANCE, format_domains_overview
+
+_DISCOVERY_OVERHEAD_DIVISOR = 8
+
+
+def _guidance(frame, note):
+    if not note:
+        return frame
+    return replace(
+        frame, prompt=normalize_provider_message_roles([*frame.prompt, Message(role="system", content=note)])
+    )
+
+
+async def _largest_prefix(length, materialize, count, ceiling):
+    """Prefer complete higher-ranked units. Always return a tested fitting prefix or the empty baseline."""
+    full = materialize(length)
+    if not length or await count(full.to_messages()) <= ceiling:
+        return full
+    lo, hi = 0, length - 1
+    best = materialize(0)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        attempt = materialize(mid)
+        if await count(attempt.to_messages()) <= ceiling:
+            best, lo = attempt, mid
+        else:
+            hi = mid - 1
+    return best
+
+
+class CandidateToolPresentation:
+    """Bind one stable presentation per candidate, before any tool can execute."""
+
+    def __init__(self, ctx, tools, presentations, contexts, base_grants, executor, request_options):
+        self.ctx = ctx
+        self.tools = tools
+        self.presentations = presentations
+        self.contexts = contexts
+        self.base_grants = base_grants
+        self.executor = executor
+        self.selected = {}
+        self.inject_sources = {}
+        self.request_options = request_options
+        share = ctx.config.get("context-injection-percent", 25)
+        self.injection_percent = max(0, min(100, share)) if type(share) is int else 25
+
+    async def __call__(self, compactor: ContextCompactor, frame: ContextFrame) -> ContextFrame:
+        counter = compactor.token_counter
+        mid = counter.model_id
+        hints = self.contexts.get(mid, {})
+        choices = self.presentations if compactor.budget.enabled else self.presentations[:1]
+        if mid in self.selected:
+            choices = [self.selected[mid]]
+        # Budget optional retrieval separately: it should not trigger a switch away
+        # from a usable direct route. Both candidates pay for actual schema + mandatory guidance.
+        base = replace(frame, rag=[], rag_chunks=[])
+        candidates = []
+        for manager in choices:
+            funcs = self.tools + manager.tools
+            if hints.get("supports_tools") is False:
+                funcs = [t for t in funcs if t.name in hints.get("tool_names", ())]
+            visible = {t.name for t in funcs}
+            progressive = manager.mode == "progressive" and {
+                "workspace_search",
+                "workspace_describe",
+                "workspace_call",
+            } <= (manager._tool_names & visible)
+            if len(choices) > 1 and manager.mode == "progressive" and not progressive:
+                continue
+            shown = _guidance(base, PROGRESSIVE_GUIDANCE if progressive else None)
+            counter.bind_tools(funcs)
+            cost = await counter.count(shown.to_messages()) if len(choices) > 1 else 0
+            candidates.append((manager, funcs, shown, progressive, cost))
+        if len(candidates) == 2 and counter.using_estimate:
+            for i, (manager, funcs, shown, progressive, _) in enumerate(candidates):
+                counter.bind_tools(funcs)
+                cost = await counter.count(shown.to_messages())
+                candidates[i] = manager, funcs, shown, progressive, cost
+        if len(candidates) == 2:
+            direct, deferred = sorted(candidates, key=lambda c: c[0].mode != "direct")
+            headroom = max(0, compactor.budget.input_tokens - deferred[-1])
+            chosen = direct if direct[-1] <= deferred[-1] + headroom // _DISCOVERY_OVERHEAD_DIVISOR else deferred
+        else:
+            chosen = candidates[0]
+        manager, funcs, shown, progressive, _ = chosen
+        self.selected[mid] = manager
+        counter.bind_tools(funcs)
+        self.executor.workspace_manager = manager
+        self.executor.allowed_tools = (self.base_grants | manager._tool_names) & {tool.name for tool in funcs}
+        self.inject_sources[mid] = (frame.rag_chunks, manager.domains if progressive else [])
+        return shown
+
+    async def render_request(self, compactor, messages, protected_batches):
+        """Late-bind optional units on *every* turn; never write them to AgentLoop.messages."""
+        counter = compactor.token_counter
+        mid = counter.model_id
+        chunks, domains = self.inject_sources[mid]
+        skills = getattr(self.ctx.resources, "skills", []) or []
+        negotiated = self.contexts.get(mid, {}).get("request_budget_supported") is True and compactor.budget.enabled
+        if not (chunks or domains or skills):
+            if negotiated:
+                self._finish(compactor, await counter.count(messages), 0)
+            return messages
+        frame = ContextFrame.from_turn(messages, protected_tool_batches=protected_batches)
+        shown, spent = await self._inject(frame, chunks, domains, compactor)
+        result = shown.to_messages()
+        if negotiated:
+            self._finish(compactor, await counter.count(result), spent)
+        return result
+
+    async def _inject(self, frame, chunks, domains, compactor):
+        # Stable priority: retrieved task evidence, skill index, optional domain descriptions.
+        skills = getattr(self.ctx.resources, "skills", []) or []
+        count = compactor.token_counter.count
+        if self.injection_percent == 0:
+            return frame, 0
+        if not compactor.budget.enabled:
+            ceiling = None
+        else:
+            base_cost = await count(frame.to_messages())
+            room = compactor.budget.input_tokens - base_cost
+            if room <= 0:
+                return frame, 0
+            ceiling = base_cost + room * self.injection_percent // 100
+
+        def rag(limit):
+            kept = chunks[:limit]
+            msg = build_rag_context_message(format_rag_chunks(kept))
+            return replace(frame, rag=[msg] if msg else [], rag_chunks=kept)
+
+        if chunks:
+            frame = rag(len(chunks)) if ceiling is None else await _largest_prefix(len(chunks), rag, count, ceiling)
+            # Do not discard prompt memory on the strength of a chunk that was never admitted.
+            frame = replace(frame, prompt=prune_redundant_memory_records(frame.prompt, frame.rag_chunks))
+        if skills:
+
+            def skill(limit):
+                note = build_skills_system_message(self.ctx, limit=limit)
+                return _guidance(frame, note.content if note else None)
+
+            frame = skill(len(skills)) if ceiling is None else await _largest_prefix(len(skills), skill, count, ceiling)
+        if domains:
+
+            def overview(limit):
+                return _guidance(frame, format_domains_overview(domains[:limit]))
+
+            frame = (
+                overview(len(domains))
+                if ceiling is None
+                else await _largest_prefix(len(domains), overview, count, ceiling)
+            )
+        return frame, max(0, await count(frame.to_messages()) - base_cost) if ceiling is not None else 0
+
+    def _finish(self, compactor, input_tokens, spent):
+        """Share unspent optional headroom with the Host that appends visual KB previews."""
+        mid = compactor.token_counter.model_id
+        args = compactor.budget.invocation_args(self.contexts.get(mid, {}))
+        if not args:
+            return
+        directive = args["extra_args"]["_langbot_request_budget"]
+        available = directive["window_tokens"] - input_tokens
+        if compactor.budget.reserve_tokens and input_tokens > compactor.budget.input_tokens:
+            raise ContextTokenCounterRequiredError("Optional context would displace the reserved output budget")
+        if available <= 0:
+            raise ContextTokenCounterRequiredError("No output space remains after preparing the complete model input")
+        directive["max_output_tokens"] = min(directive["max_output_tokens"], available)
+        free = max(0, available - directive["max_output_tokens"])
+        directive["max_injection_tokens"] = min(free, max(0, (free + spent) * self.injection_percent // 100 - spent))
+        self.request_options[mid] = args

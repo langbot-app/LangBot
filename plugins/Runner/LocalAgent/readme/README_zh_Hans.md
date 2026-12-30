@@ -55,7 +55,9 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `tool-execution-mode` | `select` | 否 | `parallel` | 同批工具调用使用 `parallel` 或 `serial` |
 | `max-tool-result-chars` | `integer` | 否 | `20000` | 注入下一次模型请求的工具结果字符上限 |
 | `context-history-fetch-limit` | `integer` | 否 | `50` | 从 Host 历史 API 拉取的消息数 |
-| `context-window-tokens` | `integer` | 否 | `200000` | 上下文窗口 fallback，同时作为 Host 模型元数据的上限 |
+| `context-window-tokens` | `integer` | 否 | `-1` | 使用当前候选模型窗口；未知时按 8192 保护。正数为更低的本地上限，0 关闭预算 |
+| `workspace-direct-threshold` | `integer` | 否 | `-1` | 比较工作区直接工具与渐进式披露的整次请求成本；非负数保留按操作数量选择的旧行为 |
+| `context-injection-percent` | `integer` | 否 | `25` | 检索片段、技能目录、工作区领域概览共用的剩余输入空间百分比；设为 0 不注入这些可选内容，不撤销授权 |
 | `context-reserve-tokens` | `integer` | 否 | `16384` | 为模型输出和 provider 开销预留的 token |
 | `context-keep-recent-tokens` | `integer` | 否 | `20000` | 压缩时保留的近期历史 token |
 | `context-summary-tokens` | `integer` | 否 | `8000` | 压缩摘要的最大 token |
@@ -68,9 +70,13 @@ LocalAgent 0.2.24 绑定知识库后，默认开启主动检索（`knowledge-too
 
 ## 上下文管理
 
+每个候选模型分别计算输入和输出空间。自动工具模式比较带完整 schema 和必要路由提示的两种请求；若直接模式比渐进模式多花的 token 不超过后者剩余空间的 1/8，优先直接调用以省去发现步骤。首轮成功后不再换模式。每次发送前重新按预算选取完整检索块、技能条目和领域描述，不写入历史，也不为它们截断当前问题或必要指令。
+
+只有 Host 和模型接口声明支持时，才向实际请求传递输出上限和留给知识库图片的注入余额；旧 Host 及 Codex 订阅等未支持的接口只做输入预算。协商了输出预算的接口如果最后无法计数，会明确失败，不能拿纯文本估算代替最终检查。Host 计数不是远端账单或延迟的保证。已保存的正数窗口上限和非负工具阈值继续生效，设为 `-1` 才切换自动模式。历史分页、工具授权和大结果存储这次不变。
+
 Local Agent 不按固定对话轮数截断历史，而是按最终 provider 消息和工具 schema 的 token 数进行预算。超过输入预算时，会通过授权模型生成结构化摘要，并保留近期历史。Host 支持状态 API 时，摘要会以会话级 checkpoint 持久化；下次运行可从 checkpoint 游标之后继续拉取历史。
 
-如果 provider 在尚未输出内容前返回上下文溢出错误，Local Agent 会使用更激进的预算再压缩一次，并重试当前模型调用一次。Host 不提供 token 计数能力时，运行会失败关闭，不使用不可靠的字符估算替代。
+如果 provider 在尚未输出内容前返回上下文溢出错误，Local Agent 会使用更激进的预算再压缩一次，并重试当前模型调用一次。Host 无法计数时，纯文本可退回保守估算；媒体无法安全估算时停止，不把估算当作实测。
 
 ## 工具与大结果
 

@@ -72,7 +72,7 @@ def _skill_field(skill: typing.Any, name: str) -> typing.Any:
     return getattr(skill, name, None)
 
 
-def build_skills_system_message(ctx: typing.Any) -> Message | None:
+def build_skills_system_message(ctx: typing.Any, *, limit: int | None = None) -> Message | None:
     """Build a system message advertising the run's authorized skills.
 
     The host surfaces pipeline-visible skills as run facts in
@@ -91,7 +91,7 @@ def build_skills_system_message(ctx: typing.Any) -> Message | None:
     skills = getattr(resources, "skills", None) or []
 
     entries: list[str] = []
-    for skill in skills:
+    for skill in skills[:limit]:
         skill_name = _skill_field(skill, "skill_name")
         if not skill_name:
             continue
