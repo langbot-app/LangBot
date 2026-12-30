@@ -387,23 +387,19 @@ class QQOfficialClient:
                                 content = content.replace(token, '')
                                 message_data['is_at_bot'] = True
                 message_data['content'] = content
-        attachments = d.get('attachments', [])
-        image_attachments = [attachment['url'] for attachment in attachments if await self.is_image(attachment)]
-        image_attachments_type = [
-            attachment['content_type'] for attachment in attachments if await self.is_image(attachment)
-        ]
-        if image_attachments:
-            message_data['image_attachments'] = image_attachments[0]
-            message_data['content_type'] = image_attachments_type[0]
-        else:
-            message_data['image_attachments'] = None
-
+        attachments = d.get('attachments')
+        message_data['attachments'] = attachments if isinstance(attachments, list) else []
+        # Retain the original scalar fields for plugins reading the native event.
+        message_data['image_attachments'] = None
+        for item in message_data['attachments']:
+            if not isinstance(item, dict) or not isinstance(item.get('url'), str):
+                continue
+            mime = item.get('content_type')
+            if isinstance(mime, str) and mime.lower().startswith('image/') and item['url']:
+                message_data['image_attachments'] = item['url']
+                message_data['content_type'] = mime
+                break
         return message_data
-
-    async def is_image(self, attachment: dict) -> bool:
-        """判断是否为图片附件"""
-        content_type = attachment.get('content_type', '')
-        return content_type.startswith('image/')
 
     def allocate_msg_seq(self) -> int:
         """Reserve a sequence for a new outgoing message, including a stream."""

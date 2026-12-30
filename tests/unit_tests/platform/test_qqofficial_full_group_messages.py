@@ -12,11 +12,14 @@ import pytest
 from quart import Quart, request
 
 import langbot.pkg.core.app  # noqa: F401 -- initialize legacy platform registration
+from langbot.pkg.agent.runner import input_media
+from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
+from langbot.pkg.agent.runner.run_inputs import RunInputs
 from langbot.pkg.platform.adapters.qqofficial.adapter import QQOfficialAdapter
 from langbot.pkg.platform.sources.qqofficial import QQOfficialAdapter as LegacyQQOfficialAdapter
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import entities, events, message
-from langbot.pkg.utils import httpclient
+from langbot.pkg.utils import httpclient, image
 
 
 pytestmark = [
@@ -166,7 +169,15 @@ async def test_other_or_unverified_mentions_do_not_authorize_bot_response(
     ]
 
 
-async def test_group_image_without_mention_remains_an_image_without_at(monkeypatch, adapter_class, transport):
+@pytest.fixture
+def public_cdn(monkeypatch):
+    # No live DNS lookup for the mocked QQ media endpoints.
+    monkeypatch.setattr('socket.getaddrinfo', lambda *_: [(0, 0, 0, '', ('8.8.8.8', 443))])
+
+
+async def test_group_image_without_mention_remains_an_image_without_at(
+    monkeypatch, adapter_class, transport, public_cdn
+):
     class Download:
         headers = {'Content-Length': str(len(PNG))}
 
@@ -203,6 +214,104 @@ async def test_group_image_without_mention_remains_an_image_without_at(monkeypat
     assert base64.b64decode(images[0].base64.split(',')[-1]) == PNG
     assert downloads == ['https://images.example/image.png']
     assert len(outbound) == 1 and outbound[0][1]['msg_id'] == 'message-one'
+
+
+@pytest.mark.parametrize('event_type', ['C2C_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'GROUP_AT_MESSAGE_CREATE'])
+async def test_mixed_attachments_reach_runner_in_order(monkeypatch, adapter_class, transport, event_type, public_cdn):
+    payload = group_payload('compare')
+    if event_type == 'C2C_MESSAGE_CREATE':
+        payload['author'] = {'user_openid': 'private-one'}
+        payload.pop('group_openid')
+    payload['attachments'] = [
+        {'url': 'cdn.example/doc', 'content_type': 'application/pdf', 'filename': 'report.pdf', 'size': 3},
+        {'url': 'https://cdn.example/one', 'content_type': 'image/jpeg'},
+        {'url': '//cdn.example/sound', 'content_type': 'audio/mpeg'},
+        {'url': 'https://cdn.example/two', 'content_type': 'image/png'},
+    ]
+    images = []
+
+    async def get_image(pic_url, content_type):
+        images.append((pic_url, content_type))
+        content = pic_url.rsplit('/', 1)[-1].encode()
+        return f'data:{content_type};base64,{base64.b64encode(content).decode()}'
+
+    async def download(url, max_bytes, emit):
+        data, mime = {
+            'https://cdn.example/doc': (b'pdf', 'application/pdf'),
+            'https://cdn.example/sound': (b'mp3', 'audio/mpeg'),
+        }[url]
+        await emit(data)
+        return mime
+
+    monkeypatch.setattr(image, 'get_qq_official_image_base64', get_image)
+    monkeypatch.setattr(input_media, '_download', download)
+    received, outbound = await receive_message(monkeypatch, adapter_class, transport, event_type, payload)
+    (event,) = received
+    chain = event.message_chain
+    assert images == [('https://cdn.example/one', 'image/jpeg'), ('https://cdn.example/two', 'image/png')]
+    assert sum(isinstance(c, message.At) for c in chain) == int(event_type == 'GROUP_AT_MESSAGE_CREATE')
+    assert [c.text for c in chain if isinstance(c, message.Plain)] == ['compare']
+    assert outbound[0][1]['msg_id'] == 'message-one'
+
+    query = SimpleNamespace(message_chain=chain)
+    agent_input = QueryEntryAdapter._build_input(query)
+    inputs = RunInputs(lambda *_: True)
+    try:
+        inputs.prepare(query, agent_input)
+        assert [(a.ref, a.type) for a in agent_input.attachments] == [
+            ('att-1', 'file'),
+            ('att-2', 'image'),
+            ('att-3', 'voice'),
+            ('att-4', 'image'),
+        ]
+        assert (agent_input.attachments[0].name, agent_input.attachments[0].size) == ('report.pdf', 3)
+        assert all(a.content is None and a.url is None for a in agent_input.attachments)
+        for ref, expected, mime in [
+            ('att-4', b'two', 'image/png'),
+            ('att-2', b'one', 'image/jpeg'),
+            ('att-1', b'pdf', 'application/pdf'),
+            ('att-3', b'mp3', 'audio/mpeg'),
+        ]:
+            data, metadata = await inputs.read(None, query, 'run', None, ref)
+            assert (data, metadata['mime_type']) == (expected, mime)
+    finally:
+        inputs.close()
+
+
+async def test_bad_attachment_does_not_drop_neighbors(monkeypatch, adapter_class, transport, public_cdn):
+    async def fail_image(pic_url, content_type):
+        raise TimeoutError
+
+    monkeypatch.setattr(image, 'get_qq_official_image_base64', fail_image)
+    payload = group_payload('')
+    payload['attachments'] = [
+        {'url': 'https://cdn.example/photo', 'content_type': 'image/png'},
+        None,
+        {'content_type': 'voice', 'url': 'https://cdn.example/raw', 'voice_wav_url': 'https://cdn.example/voice'},
+        {'content_type': 'sticker', 'url': 'https://cdn.example/sticker'},
+        {'content_type': 'file', 'url': 'https://127.0.0.1/private'},
+        {'content_type': 'file', 'filename': 'notes.txt', 'url': 'https://cdn.example/text'},
+        {'content_type': 'image/jpeg'},
+        {'content_type': 'video/mp4', 'filename': 'clip.mp4', 'url': 'https://cdn.example/video'},
+    ]
+    received, _ = await receive_message(monkeypatch, adapter_class, transport, 'GROUP_MESSAGE_CREATE', payload)
+    chain = received[0].message_chain
+    assert [c.url for c in chain if isinstance(c, message.Image)] == ['https://cdn.example/photo']
+    assert [c.url for c in chain if isinstance(c, message.Voice)] == ['https://cdn.example/voice']
+    assert [c.name for c in chain if isinstance(c, message.File)] == ['notes.txt', 'clip.mp4']
+    assert str(chain).count('[QQ attachment unavailable]') == 4
+
+
+async def test_file_only_without_body_or_filename(monkeypatch, adapter_class, transport, public_cdn):
+    payload = group_payload()
+    payload.pop('content')
+    payload['attachments'] = [{'content_type': 'application/pdf', 'url': 'cdn.example/doc'}]
+    received, _ = await receive_message(monkeypatch, adapter_class, transport, 'GROUP_MESSAGE_CREATE', payload)
+    chain = received[0].message_chain
+    assert not any(isinstance(c, (message.At, message.Unknown)) for c in chain)
+    assert [(c.name, c.url) for c in chain if isinstance(c, message.File)] == [
+        ('attachment.pdf', 'https://cdn.example/doc')
+    ]
 
 
 @pytest.mark.parametrize('author', [{'openid': 'old-member'}, {'member_openid': 'member-one', 'openid': 'old-member'}])

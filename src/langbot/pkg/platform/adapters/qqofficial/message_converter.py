@@ -6,7 +6,7 @@ import re
 
 from langbot.libs.qq_official_api.qqofficialevent import QQOfficialEvent
 from langbot.pkg.platform.qqofficial_faces import parse_qqofficial_face_components
-from langbot.pkg.utils import image
+from langbot.pkg.platform.qqofficial_attachments import qqofficial_attachments
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
@@ -110,15 +110,7 @@ class QQOfficialMessageConverter(abstract_platform_adapter.AbstractMessageConver
         if event.is_at_bot:
             components.append(platform_message.At(target=event.get('bot_account_id') or 'justbot'))
 
-        if event.attachments:
-            try:
-                base64_url = await image.get_qq_official_image_base64(
-                    pic_url=event.attachments,
-                    content_type=event.content_type,
-                )
-                components.append(platform_message.Image(url=event.attachments, base64=base64_url))
-            except Exception:
-                components.append(platform_message.Image(url=event.attachments))
+        components.extend(await qqofficial_attachments(event.attachment_items))
 
         if event.content:
             components.extend(parse_qqofficial_face_components(event.content))

@@ -168,6 +168,13 @@ def qq_event(event_type: str = 'C2C_MESSAGE_CREATE', **overrides) -> QQOfficialE
     return QQOfficialEvent(payload)
 
 
+@pytest.mark.asyncio
+async def test_legacy_image_without_mime_keeps_its_url():
+    source = qq_event(image_attachments='https://8.8.8.8/photo', content_type=None)
+    event = await QQOfficialEventConverter().target2yiri(source)
+    assert [c.url for c in event.message_chain if c.type == 'Image'] == ['https://8.8.8.8/photo']
+
+
 def test_qqofficial_supported_events_match_manifest():
     assert make_adapter().get_supported_events() == manifest()['spec']['supported_events']
 
