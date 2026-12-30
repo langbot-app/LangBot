@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box import client as box_client
+from langbot_plugin.box.errors import BoxError, BoxValidationError
+from pydantic import model_validator
 
 from ..authz import Permission
 from ..context import PrincipalType
@@ -19,6 +21,20 @@ class Empty(Input):
 class SandboxSettings(Input):
     enabled: bool | None = None
     network: bool | None = None
+
+
+if TYPE_CHECKING or hasattr(box_client, 'WorkspaceOperation'):
+
+    class SandboxVersions(box_client.WorkspaceOperation, Input):
+        pass
+
+else:
+
+    class SandboxVersions(Input):
+        @model_validator(mode='before')
+        @classmethod
+        def require_sdk(cls, value):
+            raise BoxValidationError('Upgrade the Box SDK to manage workspace versions')
 
 
 class RecordSettings(Input):
@@ -69,6 +85,13 @@ async def sandbox_checkpoint(ap, context, payload):
 async def sandbox_restore(ap, context, payload):
     try:
         return await ap.box_service.assistant.checkpoint(context, restore=True)
+    except BoxError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+async def sandbox_versions(ap, context, payload):
+    try:
+        return await ap.box_service.assistant.versions(context, payload)
     except BoxError as exc:
         raise ValueError(str(exc)) from exc
 
@@ -161,6 +184,15 @@ def operations() -> list[Operation]:
             Permission.WORKSPACE_UPDATE,
             sandbox_restore,
             Empty,
+            dict[str, Any],
+            True,
+            principals=account,
+        ),
+        Operation(
+            'assistant.sandbox.versions',
+            Permission.WORKSPACE_UPDATE,
+            sandbox_versions,
+            SandboxVersions,
             dict[str, Any],
             True,
             principals=account,

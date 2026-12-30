@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -58,6 +59,7 @@ const LOCALES: { code: string; label: string }[] = [
   { code: 'vi_VN', label: 'Tiếng Việt' },
   { code: 'es_ES', label: 'Español' },
   { code: 'pt_BR', label: 'Português (Brasil)' },
+  { code: 'ko_KR', label: '한국어' },
 ];
 
 /** Extract a readable message from the backend's ``{code, msg}`` error shape. */
@@ -148,6 +150,17 @@ interface UploadErrorState {
   author?: string;
   slug?: string;
 }
+
+/** Copy shown for each error type: `plugins.spaceUpload.banners.<key>`. */
+const UPLOAD_ERROR_BANNERS: Record<UploadErrorState['type'], string> = {
+  pendingReview: 'pendingReview',
+  sessionExpired: 'sessionExpired',
+  notConnected: 'notConnected',
+  noCreator: 'noCreator',
+  authorMismatch: 'authorMismatch',
+  validation: 'validationFailed',
+  generic: 'genericError',
+};
 
 function parseUploadError(error: unknown): UploadErrorState {
   const raw = formatError(error);
@@ -314,7 +327,7 @@ export default function PluginSpaceUploadDialog({
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
       const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'plugin_upload');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setBindingSpace(false);
@@ -362,6 +375,21 @@ export default function PluginSpaceUploadDialog({
       setSubmitting(false);
     }
   }
+
+  const errorBanner = uploadError ? UPLOAD_ERROR_BANNERS[uploadError.type] : '';
+  const errorTitle = errorBanner
+    ? t(`plugins.spaceUpload.banners.${errorBanner}.title`)
+    : '';
+  const errorDescription =
+    errorBanner === 'genericError' && !uploadError?.detail
+      ? t('plugins.spaceUpload.uploadErrorHint')
+      : errorBanner
+        ? t(`plugins.spaceUpload.banners.${errorBanner}.description`, {
+            author: uploadError?.author || author,
+            creator: uploadError?.slug || config?.creator_slug || '',
+            detail: uploadError?.detail,
+          })
+        : '';
 
   const prerequisitesMet = Boolean(
     config?.space_connected && config?.has_creator_profile,
@@ -489,7 +517,7 @@ export default function PluginSpaceUploadDialog({
               </AlertTitle>
               <AlertDescription className="pt-2 flex items-center justify-between">
                 <span className="text-xs text-red-900/90 dark:text-red-200/90">
-                  无法获取插件上传配置信息，请检查后台服务连接。
+                  {t('plugins.spaceUpload.loadFailedHint')}
                 </span>
                 <Button
                   variant="outline"
@@ -666,7 +694,10 @@ export default function PluginSpaceUploadDialog({
                             className="gap-1.5"
                           >
                             <a
-                              href={`${config?.cloud_service_url || 'https://space.langbot.app'}/creator`}
+                              href={spaceLink(
+                                `${config?.cloud_service_url || 'https://space.langbot.app'}/creator`,
+                                'plugin_upload',
+                              )}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -684,7 +715,10 @@ export default function PluginSpaceUploadDialog({
                             className="gap-1.5"
                           >
                             <a
-                              href={`${config?.cloud_service_url || 'https://space.langbot.app'}/profile?tab=creator`}
+                              href={spaceLink(
+                                `${config?.cloud_service_url || 'https://space.langbot.app'}/profile?tab=creator`,
+                                'plugin_upload',
+                              )}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -727,7 +761,7 @@ export default function PluginSpaceUploadDialog({
                       </span>
                     </div>
                     <span className="text-[11px] text-muted-foreground hidden sm:inline">
-                      点击下方语种切换实时预览
+                      {t('plugins.spaceUpload.localePreviewHint')}
                     </span>
                   </div>
 
@@ -735,7 +769,7 @@ export default function PluginSpaceUploadDialog({
                   <div className="w-full flex items-center justify-between bg-muted/40 p-1 rounded-lg border border-border/70 overflow-hidden">
                     <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground shrink-0">
                       <Globe className="size-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>多语言预览</span>
+                      <span>{t('plugins.spaceUpload.localePreview')}</span>
                     </div>
                     <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                       {LOCALES.map((locale) => {
@@ -824,7 +858,7 @@ export default function PluginSpaceUploadDialog({
                             className="text-[10px] border-blue-200 bg-blue-50/60 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/10 dark:text-blue-300 gap-1 shrink-0 px-1.5 py-0"
                           >
                             <Puzzle className="size-2.5" />
-                            {t('market.typePlugin', '插件')}
+                            {t('market.typePlugin')}
                           </Badge>
                           {license && (
                             <Badge
@@ -841,10 +875,7 @@ export default function PluginSpaceUploadDialog({
                           <p className="text-xs text-muted-foreground leading-relaxed line-clamp-3 whitespace-pre-wrap">
                             {displayDescription || (
                               <span className="italic text-muted-foreground/50">
-                                {t(
-                                  'plugins.spaceUpload.noDescription',
-                                  '（该语言暂无描述）',
-                                )}
+                                {t('plugins.spaceUpload.noDescription')}
                               </span>
                             )}
                           </p>
@@ -891,7 +922,7 @@ export default function PluginSpaceUploadDialog({
                       >
                         <span>{t('plugins.spaceUpload.changelog')}</span>
                         <span className="text-[11px] text-muted-foreground font-normal">
-                          ({t('common.optional', '可选')})
+                          ({t('common.optional')})
                         </span>
                       </Label>
                       <span className="text-[11px] text-muted-foreground">
@@ -955,7 +986,10 @@ export default function PluginSpaceUploadDialog({
                             asChild
                           >
                             <a
-                              href={`${config?.cloud_service_url || 'https://space.langbot.app'}/profile?tab=creator`}
+                              href={spaceLink(
+                                `${config?.cloud_service_url || 'https://space.langbot.app'}/profile?tab=creator`,
+                                'plugin_upload',
+                              )}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -1110,13 +1144,10 @@ export default function PluginSpaceUploadDialog({
                     <div className="w-full max-w-sm mx-auto text-center space-y-4">
                       <div className="space-y-1.5">
                         <h3 className="text-sm font-semibold text-foreground">
-                          {t(
-                            'plugins.spaceUpload.uploadingTitle',
-                            '正在发布插件至 Space',
-                          )}
+                          {t('plugins.spaceUpload.uploadingTitle')}
                         </h3>
                         <p className="text-xs text-muted-foreground">
-                          正在上传包体与清单元数据，请稍候...
+                          {t('plugins.spaceUpload.uploadingDesc')}
                         </p>
                       </div>
 
@@ -1126,7 +1157,7 @@ export default function PluginSpaceUploadDialog({
                           className="h-1.5 w-full bg-muted"
                         />
                         <div className="flex justify-between text-[11px] font-mono text-muted-foreground px-0.5">
-                          <span>上传进度</span>
+                          <span>{t('plugins.spaceUpload.uploadProgress')}</span>
                           <span>{uploadProgress}%</span>
                         </div>
                       </div>
@@ -1142,14 +1173,15 @@ export default function PluginSpaceUploadDialog({
 
                       <div className="space-y-1">
                         <h3 className="text-base font-semibold text-foreground">
-                          {t(
-                            'plugins.spaceUpload.uploadSuccessTitle',
-                            '发布成功，已提交审核',
-                          )}
+                          {t('plugins.spaceUpload.uploadSuccessTitle')}
                         </h3>
                         <p className="text-xs text-muted-foreground leading-relaxed">
-                          插件版本 v{version || '0.1.0'} 已同步至
-                          Space，审核通过后将自动上架。
+                          {t('plugins.spaceUpload.uploadSuccessDesc', {
+                            author,
+                            name,
+                            version: version || '0.1.0',
+                          })}{' '}
+                          {t('plugins.spaceUpload.reviewNoticeDesc')}
                         </p>
                       </div>
 
@@ -1163,13 +1195,13 @@ export default function PluginSpaceUploadDialog({
                               config?.cloud_service_url ||
                               'https://space.langbot.app';
                             window.open(
-                              `${spaceBase}/market`,
+                              spaceLink(`${spaceBase}/market`, 'plugin_upload'),
                               '_blank',
                               'noopener',
                             );
                           }}
                         >
-                          <span>前往扩展市场查看</span>
+                          <span>{t('plugins.spaceUpload.viewInSpace')}</span>
                           <ExternalLink className="size-3.5" />
                         </Button>
 
@@ -1183,7 +1215,7 @@ export default function PluginSpaceUploadDialog({
                             onOpenChange(false);
                           }}
                         >
-                          {t('common.finish', '完成')}
+                          {t('plugins.spaceUpload.finishAndClose')}
                         </Button>
                       </div>
                     </div>
@@ -1209,27 +1241,10 @@ export default function PluginSpaceUploadDialog({
 
                       <div className="space-y-1.5">
                         <h3 className="text-base font-semibold text-foreground">
-                          {uploadError.type === 'pendingReview'
-                            ? '该插件已有版本正在审核中'
-                            : uploadError.type === 'sessionExpired'
-                              ? 'Space 登录状态已失效'
-                              : uploadError.type === 'noCreator'
-                                ? '未设置创作者身份'
-                                : uploadError.type === 'authorMismatch'
-                                  ? '插件作者与创作者不匹配'
-                                  : '发布失败'}
+                          {errorTitle}
                         </h3>
                         <p className="text-xs text-muted-foreground leading-relaxed px-2">
-                          {uploadError.type === 'pendingReview'
-                            ? '当前插件已有版本处于审核中，需等待审核完成后方可提交新版本。'
-                            : uploadError.type === 'sessionExpired'
-                              ? '您的登录凭据已过期，请重新登录 Space 后重试。'
-                              : uploadError.type === 'noCreator'
-                                ? '请先在 Space 设置创作者标识后再发布插件。'
-                                : uploadError.type === 'authorMismatch'
-                                  ? `manifest 中的 author (${uploadError.author || author}) 与 Space 创作者标识不一致。`
-                                  : uploadError.detail ||
-                                    '上传过程中遇到错误，请检查后重试。'}
+                          {errorDescription}
                         </p>
                       </div>
 
@@ -1243,11 +1258,16 @@ export default function PluginSpaceUploadDialog({
                               asChild
                             >
                               <a
-                                href={`${config?.cloud_service_url || 'https://space.langbot.app'}/market`}
+                                href={spaceLink(
+                                  `${config?.cloud_service_url || 'https://space.langbot.app'}/market`,
+                                  'plugin_upload',
+                                )}
                                 target="_blank"
                                 rel="noopener noreferrer"
                               >
-                                <span>前往扩展市场查看</span>
+                                <span>
+                                  {t('plugins.spaceUpload.viewInSpace')}
+                                </span>
                                 <ExternalLink className="size-3.5" />
                               </a>
                             </Button>
@@ -1258,7 +1278,7 @@ export default function PluginSpaceUploadDialog({
                               className="text-xs"
                               onClick={() => onOpenChange(false)}
                             >
-                              {t('common.close', '关闭')}
+                              {t('common.close')}
                             </Button>
                           </>
                         ) : uploadError.type === 'sessionExpired' ? (
@@ -1270,7 +1290,9 @@ export default function PluginSpaceUploadDialog({
                               onClick={handleBindSpace}
                               disabled={bindingSpace}
                             >
-                              <span>重新登录 Space</span>
+                              <span>
+                                {t('plugins.spaceUpload.banners.reauthButton')}
+                              </span>
                               <ExternalLink className="size-3.5" />
                             </Button>
                             <Button
@@ -1280,7 +1302,7 @@ export default function PluginSpaceUploadDialog({
                               className="text-xs"
                               onClick={() => onOpenChange(false)}
                             >
-                              {t('common.close', '关闭')}
+                              {t('common.close')}
                             </Button>
                           </>
                         ) : (
@@ -1292,7 +1314,7 @@ export default function PluginSpaceUploadDialog({
                               className="text-xs"
                               onClick={() => setCurrentStep(2)}
                             >
-                              {t('plugins.spaceUpload.backToEdit', '返回修改')}
+                              {t('plugins.spaceUpload.backToEdit')}
                             </Button>
                             <Button
                               type="button"
@@ -1301,7 +1323,7 @@ export default function PluginSpaceUploadDialog({
                               onClick={handleStartUpload}
                               disabled={submitting}
                             >
-                              {t('plugins.spaceUpload.retryUpload', '重试上传')}
+                              {t('plugins.spaceUpload.retryUpload')}
                             </Button>
                           </>
                         )}
@@ -1344,7 +1366,7 @@ export default function PluginSpaceUploadDialog({
             <div className="flex items-center justify-between w-full text-xs text-muted-foreground">
               <span className="text-[11px] text-muted-foreground">
                 {uploadStatus === 'uploading'
-                  ? '正在与 Space 扩展市场同步，请稍候...'
+                  ? t('plugins.spaceUpload.syncingHint')
                   : ''}
               </span>
               {uploadStatus !== 'uploading' && (
@@ -1358,7 +1380,7 @@ export default function PluginSpaceUploadDialog({
                     onOpenChange(false);
                   }}
                 >
-                  {t('common.close', '关闭')}
+                  {t('common.close')}
                 </Button>
               )}
             </div>

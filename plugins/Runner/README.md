@@ -4,14 +4,11 @@
 
 这些插件是协议消费者。LangBot 宿主端负责运行封套、资源授权、事实存储、拉取接口、结果归一化和投递生命周期；插件只负责对应服务的请求/响应映射和状态交接。
 
-## 兼容分支
+## SDK 兼容性
 
-本仓库跟随 LangBot 4.11.x Runner 集成工作。联合测试时使用：
+本工作树的 LocalAgent 使用 `open_box` 和文件交接接口，Coze、TBox 和 Dify 使用 SDK 的共享附件读取接口。这四个 Runner 要求 `langbot-plugin>=0.7.38,<0.8`。Codex、Claude Code 和 ACP 仍要求 `langbot-plugin>=0.7.37,<0.8`。请配套使用同一工作树的 Core、插件运行时和 SDK。运行时在加载插件前检查依赖。
 
-- `langbot-app/LangBot` 分支 `dev/4.11.x`
-- 插件 SDK：本仓库 `sdk/` 目录（PyPI 包 `langbot-plugin`），与 Core 同一提交联调
-- 本仓库 `plugins/Runner/LocalAgent` 目录，与 Core 同一提交联调
-- `langbot-app/langbot-agent-control-plane` 分支 `main`
+CI 使用仓内 SDK 做集成测试，并用已发布的 SDK 验证安装准入。0.7.36 缺少本轮任务接口，0.7.37 已有该接口，但仍应拒绝这四个依赖新版接口的 Runner。每个 Runner 的最低要求见各自的 `requirements.txt`。
 
 ## 仓库边界
 
@@ -74,7 +71,7 @@ LangBot 默认不会内联完整历史。如果运行器需要更多上下文，
 
 外部服务运行器通常把 LangBot 输入映射为远端平台调用：
 
-- 从 `ctx.input` 读取文本和多模态输入。
+- 从 `ctx.input` 读取原始输入和附件。调度任务的原始文本可能为空。Codex、Claude Code 和 ACP 先处理控制命令和附件，再用 `ctx.get_turn_input()` 组装一次本轮任务与参考资料。LocalAgent 通过 `ctx.get_scheduled_task()` 和 `await ctx.get_prompt()` 读取结构化任务与提示。按接口选择一种方式，避免重复注入。
 - 当目标平台需要时，从 `ctx.event`、`ctx.actor` 和 `ctx.subject` 读取事件、操作者和对象元数据。
 - 从 `ctx.delivery` 和 `ctx.runtime` 读取投递和运行时决策。
 - 从 `ctx.config` 读取静态运行器绑定配置。
@@ -129,7 +126,7 @@ Pipeline 适配字段只用于适配层：
 
 ```bash
 cd plugins/Runner  # from the repository root
-uv sync --dev
+uv sync --locked --dev
 ```
 
 ### 运行测试

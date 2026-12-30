@@ -7,7 +7,7 @@ They show the whole loop: signing a request, pushing a message, and receiving
 multi-part replies on a callback endpoint.
 
 Full guide: [docs.langbot.app — HTTP Bot](https://langbot.app/docs/en/usage/platforms/http-bot).
-Machine-readable contract: [`docs/http-bot-openapi.json`](../../docs/http-bot-openapi.json).
+Machine-readable contract: [`dev-docs/http-bot-openapi.json`](../../dev-docs/http-bot-openapi.json).
 
 ## Files
 

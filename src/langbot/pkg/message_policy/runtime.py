@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
-import os
+import base64
 import random
 import typing
 
@@ -62,7 +62,7 @@ class MessagePolicyRuntime:
     ):
         self.ap = ap
         # The runtime owns its copy: compiling may adjust it (font fallback).
-        self.policy = schema.coerce_policy(schema.merge_policy(schema.neutral_policy(), policy))
+        self.policy = schema.coerce_policy(schema.resolve_policy(policy))
         self.bot_uuid = bot_uuid
         self.route_id = route_id
         self.rate_limiter = rate_limiter
@@ -110,38 +110,13 @@ class MessagePolicyRuntime:
     async def _initialize_long_text(self) -> None:
         from ..pipeline.longtext import strategy as strategy_model
 
-        config = self.policy['output']['long-text-processing']
+        config = self.policy['output']['message-conversion']
         if config['strategy'] == 'none':
             self.long_text_strategy = None
             return
 
-        if config['strategy'] == 'image':
-            use_font = config['font-path']
-            try:
-                if not os.path.exists(use_font):
-                    if os.name == 'nt':
-                        use_font = 'C:/Windows/Fonts/msyh.ttc'
-                        if not os.path.exists(use_font):
-                            self.ap.logger.warn(
-                                'Font file not found, and Windows system font cannot be used, switch to forward message component to send long messages, you can adjust the related settings in the configuration file.'
-                            )
-                            config['strategy'] = 'forward'
-                        else:
-                            self.ap.logger.info('Using Windows system font: ' + use_font)
-                            config['font-path'] = use_font
-                    else:
-                        self.ap.logger.warn(
-                            'Font file not found, and system font cannot be used, switch to forward message component to send long messages, you can adjust the related settings in the configuration file.'
-                        )
-                        config['strategy'] = 'forward'
-            except Exception:
-                self.ap.logger.error(
-                    'Failed to load font file ({}), switch to forward message component to send long messages, you can adjust the related settings in the configuration file.'.format(
-                        use_font
-                    ),
-                    exc_info=True,
-                )
-                config['strategy'] = 'forward'
+        if config['strategy'] in ('image', 'html'):
+            return
 
         for strategy_cls in strategy_model.preregistered_strategies:
             if strategy_cls.name == config['strategy']:
@@ -178,16 +153,60 @@ class MessagePolicyRuntime:
 
     # ---------------------------------------------------------------- admission
 
+    @staticmethod
+    def _is_topic_thread_suffix(thread_id: str) -> bool:
+        """Return whether ``thread_id`` is a positive ASCII integer."""
+        return bool(thread_id) and thread_id.isascii() and thread_id.isdigit() and int(thread_id) > 0
+
+    @staticmethod
+    def _session_ids(launcher_id: typing.Any) -> tuple[str, str | None]:
+        """Return ``(full_id, base_chat_id)`` for a launcher id.
+
+        Forum topics, private-chat topics and linked channel comment threads use
+        ``{chat_id}#{thread_id}``. The suffix stays on the launcher id so replies
+        and per-topic context keep working. ``base_chat_id`` is set only when the
+        base is non-empty and the suffix is a positive ASCII integer, matching
+        Telegram's ``topic_thread_id`` contract. Custom session ids that merely
+        contain ``#`` are left unchanged. Ordinary supergroup replies are not
+        stored this way.
+        """
+        full_id = str(launcher_id)
+        base_id, separator, thread_id = full_id.partition('#')
+        if not separator or not base_id or not MessagePolicyRuntime._is_topic_thread_suffix(thread_id):
+            return full_id, None
+        return full_id, base_id
+
     def check_access(
         self,
         launcher_type: str,
         launcher_id: typing.Any,
         sender_id: typing.Any,
     ) -> AccessVerdict:
-        """Apply the session blacklist or whitelist."""
+        """Apply the session blacklist or whitelist.
+
+        ``group_<id>``, ``person_<id>`` and ``*_<id>`` match that chat and every
+        ``<id>#<thread>`` topic or comment thread whose suffix is a positive
+        integer. ``<type>_<id>#<thread>`` matches only that thread. A policy has
+        one mode, so both entries are the same kind of rule: any hit allows
+        (whitelist) or blocks (blacklist). The topic entry does not exempt a
+        chat that is already listed, and listing a topic does not narrow the
+        chat entry.
+
+        ``group_*`` and ``person_*`` match every chat of that type.
+        ``*_<id>`` matches that sender in any chat, and a chat whose id or
+        topic base id is ``<id>``. It does not match a thread id on its own.
+        """
         access = self.policy['trigger']['access-control']
         mode = access['mode']
         sess_list = access[mode]
+        full_id, base_id = self._session_ids(launcher_id)
+        session_keys = {f'{launcher_type}_{full_id}'}
+        # ``*_<id>`` matches the sender, the full launcher id, and the chat id
+        # under a ``#<thread>`` topic suffix.
+        identity_keys = {full_id, str(sender_id)}
+        if base_id is not None:
+            session_keys.add(f'{launcher_type}_{base_id}')
+            identity_keys.add(base_id)
 
         found = False
         if (launcher_type == 'group' and 'group_*' in sess_list) or (
@@ -196,11 +215,10 @@ class MessagePolicyRuntime:
             found = True
         else:
             for sess in sess_list:
-                if sess == f'{launcher_type}_{launcher_id}':
+                if sess in session_keys:
                     found = True
                     break
-                # ``*_<id>`` covers a user in private chat and inside any group.
-                if sess.startswith('*_') and (sess[2:] == str(launcher_id) or sess[2:] == str(sender_id)):
+                if sess.startswith('*_') and sess[2:] in identity_keys:
                     found = True
                     break
 
@@ -292,6 +310,7 @@ class MessagePolicyRuntime:
             return FilterVerdict(allowed=True)
         if not message.strip():
             return FilterVerdict(allowed=True)
+        original = message
         for content_filter in self.filter_chain:
             if filter_entities.EnableStage.PRE not in content_filter.enable_stages:
                 continue
@@ -307,7 +326,7 @@ class MessagePolicyRuntime:
                 )
             if result.level == filter_entities.ResultLevel.PASS:
                 message = result.replacement
-        return FilterVerdict(allowed=True, text=message, rewritten=True)
+        return FilterVerdict(allowed=True, text=message, rewritten=message != original)
 
     async def filter_outbound(self, query: pipeline_query.Query, message: str) -> FilterVerdict:
         """Check an outgoing text. Masked text passes; only a BLOCK stops it."""
@@ -315,6 +334,7 @@ class MessagePolicyRuntime:
 
         if self.policy['safety']['content-filter']['scope'] == 'income-msg':
             return FilterVerdict(allowed=True)
+        original = message
         message = message.strip()
         for content_filter in self.filter_chain:
             if filter_entities.EnableStage.POST not in content_filter.enable_stages:
@@ -329,7 +349,7 @@ class MessagePolicyRuntime:
                 )
             if result.level in (filter_entities.ResultLevel.PASS, filter_entities.ResultLevel.MASKED):
                 message = result.replacement
-        return FilterVerdict(allowed=True, text=message, rewritten=True)
+        return FilterVerdict(allowed=True, text=message, rewritten=message != original)
 
     # ---------------------------------------------------------------- long text
 
@@ -339,7 +359,8 @@ class MessagePolicyRuntime:
         message_chain: platform_message.MessageChain,
     ) -> platform_message.MessageChain:
         """Return the chain to send: converted when it is plain text over the threshold."""
-        if self.long_text_strategy is None:
+        config = self.policy['output']['message-conversion']
+        if config['strategy'] == 'none':
             self.ap.logger.debug('Long message processing strategy is not set, skip long message processing.')
             return message_chain
 
@@ -347,9 +368,31 @@ class MessagePolicyRuntime:
             self.ap.logger.debug('Message contains non-Plain components, skip long message processing.')
             return message_chain
 
-        if len(str(message_chain)) > self.policy['output']['long-text-processing']['threshold']:
-            converted = platform_message.MessageChain(await self.long_text_strategy.process(str(message_chain), query))
-            object.__setattr__(query, '_policy_long_text', self.policy['output']['long-text-processing']['strategy'])
+        if len(str(message_chain)) > config['threshold']:
+            text = str(message_chain)
+            if config['strategy'] in ('image', 'html'):
+                from ..render import service
+
+                payload = service.Card(template=config['template'] if config['strategy'] == 'html' else '')
+                pages, reason = await service.message_pages(
+                    self.ap,
+                    query._execution_context,
+                    text,
+                    payload,
+                    font_path=config['font-path'],
+                    bot_name=getattr(query, 'bot_name', ''),
+                    sender_name=getattr(query, 'sender_name', ''),
+                )
+                if reason:
+                    await self.record_output(query, [{'kind': 'too_large', 'reason': reason}])
+                if not pages:
+                    return message_chain
+                converted = platform_message.MessageChain(
+                    [platform_message.Image(base64=base64.b64encode(page[0]).decode()) for page in pages]
+                )
+            else:
+                converted = platform_message.MessageChain(await self.long_text_strategy.process(text, query))
+            object.__setattr__(query, '_policy_long_text', config['strategy'])
             return converted
         return message_chain
 

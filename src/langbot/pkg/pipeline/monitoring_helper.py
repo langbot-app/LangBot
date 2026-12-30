@@ -318,13 +318,24 @@ class MonitoringHelper:
         )
 
     @staticmethod
-    async def finish_query(ap, query, message_id: str, status: str) -> None:
+    async def finish_query(ap, query, message_id: str, status: str, *, save_variables: bool = False) -> None:
         """Bound terminal writes and retry transient failures without blocking cleanup."""
         from ..utils import perf
 
         if not message_id:
             return
-        for attempt in range(3):
+        fields = {}
+        if save_variables:
+            # Capture once so retries persist the same public values.
+            try:
+                public = {k: v for k, v in query.variables.items() if not k.startswith('_')}
+                if public:
+                    fields['variables'] = json.dumps(public, ensure_ascii=False, default=str)
+            except Exception:
+                ap.logger.warning('Unable to serialize monitoring variables')
+        # Retry with the same snapshot. Reserve the last attempt for the status
+        # and attribution if storage rejects the optional variables.
+        for attempt, extra in enumerate((fields, fields, {})):
             try:
                 with perf.span('monitoring.terminal', operation='retry' if attempt else 'first'):
                     async with asyncio.timeout(2):
@@ -334,6 +345,7 @@ class MonitoringHelper:
                             status=status,
                             level='error' if status == 'error' else 'info',
                             **_terminal_attribution(query),
+                            **extra,
                         )
                 return
             except Exception as exc:
@@ -363,9 +375,6 @@ class MonitoringHelper:
             else:
                 message_content = str(query)
 
-            # Variables will be updated in record_query_success after preproc stage sets them
-            # Here we just record None, the full variables will be set when query completes
-
             message_id = await ap.monitoring_service.record_message(
                 get_query_execution_context(query),
                 bot_id=bot_id,
@@ -380,42 +389,13 @@ class MonitoringHelper:
                 user_id=getattr(query, 'sender_id', None),
                 user_name=sender_name,
                 runner_name=runner_name,
-                variables=None,  # Will be updated in record_query_success
+                variables=None,  # Only persist public variables after processing.
             )
 
             return message_id
         except Exception as e:
             ap.logger.error(f'Failed to record query start: {e}')
             return ''
-
-    @staticmethod
-    async def record_query_success(
-        ap: app.Application,
-        message_id: str,
-        query: pipeline_query.Query | None = None,
-    ):
-        """Record successful query processing by updating message status and variables"""
-        try:
-            if message_id:
-                # Serialize query.variables (filtering out internal variables)
-                query_variables_str = None
-                if query and hasattr(query, 'variables') and query.variables:
-                    filtered_vars = {k: v for k, v in query.variables.items() if not k.startswith('_')}
-                    if filtered_vars:
-                        try:
-                            query_variables_str = json.dumps(filtered_vars, ensure_ascii=False, default=str)
-                        except Exception:
-                            pass
-
-                await ap.monitoring_service.update_message_status(
-                    get_query_execution_context(query),
-                    message_id=message_id,
-                    status='success',
-                    variables=query_variables_str,
-                    **_terminal_attribution(query),
-                )
-        except Exception as e:
-            ap.logger.error(f'Failed to record query success: {e}')
 
     @staticmethod
     async def record_query_response(

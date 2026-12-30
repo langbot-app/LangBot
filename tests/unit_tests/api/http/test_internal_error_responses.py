@@ -15,7 +15,7 @@ from langbot.pkg.api.http.controller import group
 from langbot.pkg.api.http.controller.groups.webhooks import WebhookRouterGroup
 from langbot.pkg.cloud.entitlements import EntitlementUnavailableError
 from langbot.pkg.core.errors import TaskCapacityError
-from langbot.pkg.plugin.errors import PluginRuntimeNotConnectedError
+from langbot.pkg.plugin.errors import PluginRuntimeNotConnectedError, PluginTombstonedError
 from langbot.pkg.utils.bounded_executor import (
     BlockingWorkCapacityError,
     current_blocking_work_scope,
@@ -65,6 +65,18 @@ class _PluginRuntimeUnavailableRouterGroup(group.RouterGroup):
         @self.route('', methods=['GET'], auth_type=group.AuthType.NONE)
         async def _():
             raise PluginRuntimeNotConnectedError('Plugin runtime is not connected')
+
+
+class _TombstonedPluginRouterGroup(group.RouterGroup):
+    name = 'tombstoned-plugin-test'
+    path = '/tombstoned-plugin-test'
+
+    async def initialize(self) -> None:
+        @self.route('', methods=['GET'], auth_type=group.AuthType.NONE)
+        async def _():
+            raise PluginTombstonedError(
+                'Plugin author/name was unloaded due to inactivity. Reinstall it in the workspace.'
+            )
 
 
 class _DisabledPluginRouterGroup(group.RouterGroup):
@@ -480,3 +492,20 @@ def test_dns_pool_scales_with_main_pool():
     assert dns_pool_limits(8) == (4, 64)
     assert dns_pool_limits(64) == (16, 256)
     assert dns_pool_limits(512) == (16, 256)
+
+
+async def test_tombstoned_plugin_maps_to_409_without_unhandled_error_log():
+    # Plugin logs/README of an idle-unloaded plugin answered 500 with a traceback.
+    logger = Mock()
+    application = SimpleNamespace(logger=logger)
+    quart_app = quart.Quart(__name__)
+    await _TombstonedPluginRouterGroup(application, quart_app).initialize()
+
+    response = await quart_app.test_client().get('/tombstoned-plugin-test')
+
+    assert response.status_code == 409
+    assert await response.get_json() == {
+        'code': 'plugin_tombstoned',
+        'msg': 'Plugin author/name was unloaded due to inactivity. Reinstall it in the workspace.',
+    }
+    logger.error.assert_not_called()

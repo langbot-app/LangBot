@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from store.recall import episode_context
 from typing import Any
 
 from langbot_plugin.api.definition.components.tool.tool import Tool
@@ -29,8 +30,12 @@ class Remember(Tool):
             query_id,
             sorted(params.keys()),
         )
-        bot_uuid = session.bot_uuid or ""
-        session_key, user_key, kb_id, _, config = await store.resolve_user_context(session, bot_uuid)
+        try:
+            session_key, user_key, kb_id, isolation, config = await episode_context(store, session)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        project = isolation == "project"
+        bot_uuid = "" if project else session.bot_uuid or ""
 
         if not kb_id:
             return "Error: no memory knowledge base configured. Create one first."
@@ -45,7 +50,7 @@ class Remember(Tool):
 
         tags = params.get("tags", [])
         importance = params.get("importance", 2)
-        sender_id = str(session.sender_id or "")
+        sender_id = f"agent:{session.scheduled_agent_id}" if project else str(session.sender_id or "")
         logger.info(
             "[LongTermMemory] remember storing episode: query_id=%s kb_id=%s user_key=%s sender_id=%s importance=%s tags=%s content_len=%s",
             query_id,

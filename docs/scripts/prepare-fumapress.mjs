@@ -47,6 +47,21 @@ export function normalizeInternalHtmlUrl(destination) {
   return pathname.endsWith(".html") ? `${pathname.slice(0, -5)}${suffix}` : destination;
 }
 
+function docsDestination(destination, documentPath) {
+  if (!/^https:\/\/(?:space|cloud)\.langbot\.app(?:[/?#]|$)/.test(destination)) {
+    return normalizeInternalHtmlUrl(destination);
+  }
+  const url = new URL(destination);
+  if (url.pathname.startsWith("/api/") || url.pathname === "/mcp" ||
+      url.pathname === "/llms.txt" || url.searchParams.has("ref") ||
+      [...url.searchParams.keys()].some((key) => key.startsWith("utm_"))) return destination;
+  url.searchParams.set("utm_source", "docs");
+  url.searchParams.set("utm_medium", "referral");
+  url.searchParams.set("utm_campaign", "signup");
+  url.searchParams.set("utm_content", documentPath.replace(/\.mdx$/, ""));
+  return url.href;
+}
+
 export function normalizeMdxContent(content, documentPath) {
   let fence;
   return content.split(/(?<=\n)/).map((line) => {
@@ -64,6 +79,8 @@ export function normalizeMdxContent(content, documentPath) {
     }
 
     return line
+      // Bare Cloud links next to CJK punctuation otherwise swallow the following sentence.
+      .replace(/(^|[\s（])(https:\/\/cloud\.langbot\.app)(?=）|\.\s|$)/g, "$1[$2]($2)")
       .replace(/<\/?AccordionGroup>/g, "")
       .replace(/<Accordion\s+title=(["'])(.*?)\1\s*>/g, (_match, _quote, title) =>
         `<details>\n<summary>${title}</summary>`)
@@ -74,9 +91,9 @@ export function normalizeMdxContent(content, documentPath) {
       .replace(/(!\[[^\]\n]*\]\(\s*)(<?)(\.\.?\/[^)\s>]+)(>?)([^)\n]*\))/g, (_match, prefix, open, destination, close, suffix) =>
         `${prefix}${open}${rootRelativeAssetUrl(destination, documentPath)}${close}${suffix}`)
       .replace(/(\]\(\s*<?)([^)\s>]+)(>?)([^)\n]*\))/g, (_match, prefix, destination, close, suffix) =>
-        `${prefix}${normalizeInternalHtmlUrl(destination)}${close}${suffix}`)
+        `${prefix}${docsDestination(destination, documentPath)}${close}${suffix}`)
       .replace(/(\bhref\s*=\s*["'])([^"']+)(["'])/g, (_match, prefix, destination, suffix) =>
-        `${prefix}${normalizeInternalHtmlUrl(destination)}${suffix}`)
+        `${prefix}${docsDestination(destination, documentPath)}${suffix}`)
       .replace(/(\bsrc\s*=\s*["'])(\.\.?\/[^"']+)(["'])/g, (_match, prefix, destination, suffix) =>
         `${prefix}${rootRelativeAssetUrl(destination, documentPath)}${suffix}`);
   }).join("");

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   CircleAlert,
   CircleCheck,
+  CircleStop,
   Forward,
   Loader2,
   RotateCcw,
@@ -21,6 +22,7 @@ import { backendClient } from '@/app/infra/http';
 import type {
   ApiRespWorkflowTest,
   WorkflowGraph,
+  WorkflowTestAnswer,
   WorkflowTestMessage,
 } from '@/app/infra/entities/api';
 import { describeError } from '../lib/issues';
@@ -32,6 +34,7 @@ import {
   parseDebugEventData,
 } from '@/app/home/agents/components/debug-event-data';
 import { OptionSelect } from './fields';
+import TestQuestion from './TestQuestion';
 import { useEditor } from './EditorContext';
 import { startsOf, triggerOf, upstreamStarts } from '../lib/flow';
 import { startColor } from '../lib/ports';
@@ -41,6 +44,8 @@ interface Turn {
   text: string;
   result?: ApiRespWorkflowTest;
   error?: string;
+  /** What the tester answered to ask steps, after how many replies. */
+  answers?: { after: number; text: string }[];
 }
 
 export default function TestRunPanel({
@@ -144,8 +149,81 @@ export default function TestRunPanel({
           ? Boolean(payload)
           : true);
 
+  const last = turns[turns.length - 1];
+  const question =
+    last?.result?.status === 'waiting' ? last.result.question : null;
+
+  const settle = (result: ApiRespWorkflowTest) => {
+    conversation.current = {
+      session_id: result.session_id,
+      memory: result.memory,
+      history: result.history,
+    };
+    // The canvas shows the steps once the run is over.
+    if (result.status !== 'waiting') onResult(result);
+    setTurns((current) =>
+      current.map((turn, index) =>
+        index === current.length - 1 ? { ...turn, result } : turn,
+      ),
+    );
+  };
+  const fail = (error: unknown) => {
+    const reason =
+      (error as { msg?: string; message?: string })?.msg ??
+      (error as Error)?.message ??
+      String(error);
+    setTurns((current) =>
+      current.map((turn, index) =>
+        index === current.length - 1 ? { ...turn, error: reason } : turn,
+      ),
+    );
+  };
+
+  const answer = async (
+    reply: Omit<WorkflowTestAnswer, 'interaction_id'>,
+    said: string,
+  ) => {
+    if (!question || running) return;
+    setRunning(true);
+    setTurns((current) =>
+      current.map((turn, index) =>
+        index === current.length - 1
+          ? {
+              ...turn,
+              error: undefined,
+              answers: [
+                ...(turn.answers ?? []),
+                { after: turn.result?.replies.length ?? 0, text: said },
+              ],
+            }
+          : turn,
+      ),
+    );
+    try {
+      settle(
+        await backendClient.testWorkflow(workflowId, {
+          text: '',
+          session_type: sessionType,
+          answer: { ...reply, interaction_id: question.interaction_id },
+        }),
+      );
+    } catch (error) {
+      // Let the tester correct the answer and try again.
+      setTurns((current) =>
+        current.map((turn, index) =>
+          index === current.length - 1
+            ? { ...turn, answers: turn.answers?.slice(0, -1) }
+            : turn,
+        ),
+      );
+      fail(error);
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const send = async () => {
-    if (!ready || running) return;
+    if (!ready || running || question) return;
     const message = chat ? text.trim() : '';
     if (chat) setText(command ? `${command} ` : '');
     setRunning(true);
@@ -173,28 +251,11 @@ export default function TestRunPanel({
         ...(payload ? { payload } : {}),
         ...conversation.current,
         simulate: !live,
+        interactive: true,
       });
-      conversation.current = {
-        session_id: result.session_id,
-        memory: result.memory,
-        history: result.history,
-      };
-      onResult(result);
-      setTurns((current) =>
-        current.map((turn, index) =>
-          index === current.length - 1 ? { ...turn, result } : turn,
-        ),
-      );
+      settle(result);
     } catch (error) {
-      const reason =
-        (error as { msg?: string; message?: string })?.msg ??
-        (error as Error)?.message ??
-        String(error);
-      setTurns((current) =>
-        current.map((turn, index) =>
-          index === current.length - 1 ? { ...turn, error: reason } : turn,
-        ),
-      );
+      fail(error);
     } finally {
       setRunning(false);
     }
@@ -223,15 +284,64 @@ export default function TestRunPanel({
                 </div>
               </div>
               {result?.replies.map((reply, replyIndex) => (
-                <div key={replyIndex} className="flex">
-                  <div
-                    data-testid="test-reply"
-                    className="max-w-[85%] rounded-2xl rounded-tl-sm border bg-card px-3.5 py-2 text-sm whitespace-pre-wrap break-words"
-                  >
-                    {reply}
+                <div key={replyIndex} className="space-y-2">
+                  <div className="flex">
+                    <div
+                      data-testid="test-reply"
+                      className="max-w-[85%] rounded-2xl rounded-tl-sm border bg-card px-3.5 py-2 text-sm whitespace-pre-wrap break-words"
+                    >
+                      {reply}
+                    </div>
                   </div>
+                  {turn.answers
+                    ?.filter((item) => item.after === replyIndex + 1)
+                    .map((item, answerIndex) => (
+                      <div key={answerIndex} className="flex justify-end">
+                        <div
+                          data-testid="test-answer"
+                          className="max-w-[85%] rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words text-primary-foreground"
+                        >
+                          {item.text}
+                        </div>
+                      </div>
+                    ))}
                 </div>
               ))}
+              {result?.status === 'waiting' && result.question && (
+                <div className="flex min-w-0">
+                  <TestQuestion
+                    key={result.question.interaction_id}
+                    question={result.question}
+                    busy={running}
+                    onAnswer={(reply) => {
+                      const asked = result.question!;
+                      const said =
+                        asked.kind === 'choice'
+                          ? (asked.actions.find(
+                              (action) => action.id === reply.action_id,
+                            )?.label ?? '')
+                          : asked.fields
+                              .filter(
+                                (field) =>
+                                  reply.values?.[field.id] !== '' &&
+                                  reply.values?.[field.id] !== undefined,
+                              )
+                              .map((field) => {
+                                const value = reply.values?.[field.id];
+                                return `${field.label}: ${
+                                  typeof value === 'boolean'
+                                    ? value
+                                      ? '✓'
+                                      : '✗'
+                                    : String(value)
+                                }`;
+                              })
+                              .join('\n');
+                      void answer(reply, said || '-');
+                    }}
+                  />
+                </div>
+              )}
               {result?.handoff && (
                 <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300">
                   <Forward className="size-3.5" />
@@ -240,7 +350,7 @@ export default function TestRunPanel({
                   })}
                 </p>
               )}
-              {result && (
+              {result && result.status !== 'waiting' && (
                 <p
                   className={cn(
                     'flex items-start gap-1.5 text-xs',
@@ -251,6 +361,8 @@ export default function TestRunPanel({
                 >
                   {result.status === 'failed' ? (
                     <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+                  ) : result.status === 'cancelled' ? (
+                    <CircleStop className="mt-0.5 size-3.5 shrink-0" />
                   ) : (
                     <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />
                   )}
@@ -258,11 +370,13 @@ export default function TestRunPanel({
                     {result.status === 'failed'
                       ? describeError(result.error, graph, t) ||
                         t('workflows.test.failed')
-                      : t('workflows.test.summary', {
-                          count: steps.length,
-                          duration,
-                        })}
-                    {result.status !== 'failed' &&
+                      : result.status === 'cancelled'
+                        ? t('workflows.test.questionCancelled')
+                        : t('workflows.test.summary', {
+                            count: steps.length,
+                            duration,
+                          })}
+                    {result.status === 'completed' &&
                       result.replies.length === 0 &&
                       !result.handoff &&
                       ` · ${t('workflows.test.noReply')}`}
@@ -320,6 +434,18 @@ export default function TestRunPanel({
               size="sm"
               className="h-7 shrink-0 text-xs text-muted-foreground"
               onClick={() => {
+                if (question)
+                  // Stop the run that waits for an answer nobody will give.
+                  void backendClient
+                    .testWorkflow(workflowId, {
+                      text: '',
+                      session_type: sessionType,
+                      answer: {
+                        interaction_id: question.interaction_id,
+                        cancel: true,
+                      },
+                    })
+                    .catch(() => undefined);
                 setTurns([]);
                 conversation.current = {};
                 onResult(null);
@@ -396,7 +522,7 @@ export default function TestRunPanel({
             <Button
               type="submit"
               size="icon"
-              disabled={running || !ready}
+              disabled={running || !ready || !!question}
               aria-label={t('workflows.test.send')}
             >
               <Send className="size-4" />
@@ -406,7 +532,7 @@ export default function TestRunPanel({
           <Button
             type="button"
             className="w-full shrink-0"
-            disabled={running || !ready}
+            disabled={running || !ready || !!question}
             onClick={() => void send()}
           >
             <Send className="size-4" />

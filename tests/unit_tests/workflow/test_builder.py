@@ -298,14 +298,12 @@ async def test_a_broken_draft_is_never_offered_for_confirmation(ap):
     assert problem['issues'][0]['node_id'] == 'r'
     good = {**draft(START, node('r', 'reply', text='hi')), 'name': 'Greeter'}
     shown, problem = await review_call(ap, context(), 'save_workflow', good)
-    assert problem is None and shown['preview']['name'] == 'Greeter' and shown['preview']['is_enabled'] is False
+    assert problem is None and shown['preview']['name'] == 'Greeter' and shown['preview']['in_use'] is False
     assert [row['id'] for row in shown['preview']['steps']] == ['start', 'r']
 
 
-async def test_new_workflows_are_saved_turned_off(ap):
-    ap.application_api = SimpleNamespace(
-        execute=AsyncMock(return_value={'workflow': {'uuid': 'new', 'name': 'G', 'is_enabled': False}})
-    )
+async def test_new_workflows_have_no_on_off_switch(ap):
+    ap.application_api = SimpleNamespace(execute=AsyncMock(return_value={'workflow': {'uuid': 'new', 'name': 'G'}}))
     result = await execute_tool(
         ap,
         context(),
@@ -316,7 +314,8 @@ async def test_new_workflows_are_saved_turned_off(ap):
         },
     )
     name, _, payload = ap.application_api.execute.await_args.args
-    assert name == 'workflow.create' and payload['workflow_data']['is_enabled'] is False
+    assert name == 'workflow.create' and 'is_enabled' not in payload['workflow_data']
+    assert 'is_enabled' not in result
     assert result['url'] == '/home/workflows?id=new' and result['secrets_to_fill_in'] == ['k']
 
 
@@ -325,12 +324,13 @@ async def test_a_workflow_changed_meanwhile_is_not_overwritten(ap):
         'uuid': '11111111-1111-1111-1111-111111111111',
         'name': 'n',
         'updated_at': '1',
-        'is_enabled': True,
-        'graph': {'nodes': [START], 'edges': []},
+        'graph': {'nodes': [START, node('old', 'reply', text='old')], 'edges': [{'from': 'start', 'to': 'old'}]},
     }
     ap.workflow_service.get_workflow = AsyncMock(return_value=stored)
+    # A bot routes to it, so the confirmation says the change goes live.
+    ap.workflow_service.bound_bots = AsyncMock(return_value=['Support bot'])
     ap.application_api = SimpleNamespace(
-        execute=AsyncMock(return_value={'workflow': {'uuid': stored['uuid'], 'name': 'n', 'is_enabled': True}})
+        execute=AsyncMock(return_value={'workflow': {'uuid': stored['uuid'], 'name': 'n'}})
     )
     change = {
         'workflow_uuid': stored['uuid'],
@@ -338,7 +338,7 @@ async def test_a_workflow_changed_meanwhile_is_not_overwritten(ap):
         'edges': [{'from': 'start', 'to': 'r'}],
     }
     shown, problem = await review_call(ap, context(), 'save_workflow', change)
-    assert problem is None and shown['preview']['updates'] and shown['preview']['is_enabled']
+    assert problem is None and shown['preview']['updates'] and shown['preview']['in_use']
     stored['updated_at'] = '2'
     assert 'meantime' in (await execute_tool(ap, context(), 'save_workflow', shown))['error']
     ap.application_api.execute.assert_not_awaited()

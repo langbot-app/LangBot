@@ -67,6 +67,24 @@ def test_weekday_range_steps_and_lists_match_calendar(first, last, step, extra):
             assert spec.preview_next_runs(len(expected), now=sunday - dt.timedelta(minutes=1)) == expected
 
 
+def test_cron_step_after_a_single_value_counts_to_the_end_of_the_field():
+    # 0/6 in the hour field starts at hour 0 and repeats every six hours.
+    spec = parse_schedule('cron', cron_expression='0 0/6 * * *')
+    assert spec.preview_next_runs(4, now=dt.datetime(2026, 12, 15, 0)) == [
+        dt.datetime(2026, 12, 15, 6),
+        dt.datetime(2026, 12, 15, 12),
+        dt.datetime(2026, 12, 15, 18),
+        dt.datetime(2026, 12, 16, 0),
+    ]
+    minutes = parse_schedule('cron', cron_expression='5/15 * * * *')
+    assert minutes.preview_next_runs(4, now=dt.datetime(2026, 12, 15, 0)) == [
+        dt.datetime(2026, 12, 15, 0, 5),
+        dt.datetime(2026, 12, 15, 0, 20),
+        dt.datetime(2026, 12, 15, 0, 35),
+        dt.datetime(2026, 12, 15, 0, 50),
+    ]
+
+
 def test_interval_once_preview_and_validation():
     now = dt.datetime(2026, 1, 1)
     assert preview_next_runs({'schedule_type': 'interval', 'interval_seconds': 60}, 3, now=now) == [
@@ -104,6 +122,49 @@ def test_dst_gap_is_shifted_and_fold_fires_once():
     assert fold.next_run(first) == dt.datetime(2026, 11, 2, 6, 30)
 
 
+@pytest.mark.parametrize(
+    ('cron', 'after', 'expected'),
+    [
+        ('*/15 * * * *', (5, 45), (6, 0)),
+        ('*/15 * * * *', (6, 0), (6, 15)),
+        ('0 * * * *', (5, 0), (6, 0)),
+        ('*/15 1 * * *', (5, 45), (6, 0)),
+        ('30 * * * *', (5, 30), (6, 30)),
+    ],
+)
+def test_wildcard_cron_repeats_through_the_fall_back_hour(cron, after, expected):
+    spec = parse_schedule('cron', cron_expression=cron, timezone='America/New_York')
+    assert spec.next_run(dt.datetime(2026, 11, 1, *after)) == dt.datetime(2026, 11, 1, *expected)
+
+
+def test_fixed_time_cron_does_not_repeat_when_asked_during_the_second_hour():
+    spec = parse_schedule('cron', cron_expression='30 1 * * *', timezone='America/New_York')
+    assert spec.next_run(dt.datetime(2026, 11, 1, 6, 10)) == dt.datetime(2026, 11, 2, 6, 30)
+
+
+@pytest.mark.parametrize(
+    ('zone', 'start'),
+    [
+        ('America/New_York', dt.datetime(2026, 11, 1, 3)),
+        ('America/New_York', dt.datetime(2026, 3, 8, 5)),
+        # Lord Howe turns its clocks back by half an hour.
+        ('Australia/Lord_Howe', dt.datetime(2026, 4, 4, 12)),
+    ],
+)
+@pytest.mark.parametrize('jitter_seconds', [0, 1800])
+def test_wildcard_cron_across_clock_changes_matches_every_real_minute(zone, start, jitter_seconds):
+    spec = parse_schedule(
+        'cron', cron_expression='*/15 * * * *', timezone=zone, task_uuid='task-1', jitter_seconds=jitter_seconds
+    )
+    jitter = spec.next_run(start) - start
+    jitter %= dt.timedelta(minutes=15)
+    # Every real quarter hour is a wall-clock quarter hour in these zones.
+    slots = [start + dt.timedelta(minutes=15 * i) + jitter for i in range(-8, 33)]
+    for minute in range(0, 6 * 60):
+        after = start + dt.timedelta(minutes=minute)
+        assert spec.next_run(after) == next(slot for slot in slots if slot > after), after
+
+
 def test_jitter_is_stable_and_independent_of_python_hash_seed():
     values = {
         parse_schedule(
@@ -118,3 +179,21 @@ def test_jitter_is_stable_and_independent_of_python_hash_seed():
         for _ in range(3)
     }
     assert len(values) == 1
+
+
+def test_cron_keeps_a_pending_jittered_run_and_advances_from_its_due_time():
+    spec = parse_schedule('cron', cron_expression='0 9 * * *', task_uuid='task-1', jitter_seconds=60)
+    morning = dt.datetime(2026, 1, 1, 9)
+    due = spec.next_run(morning - dt.timedelta(seconds=1))
+    assert morning < due < morning + dt.timedelta(minutes=1)
+    assert spec.next_run(due - dt.timedelta(microseconds=1)) == due
+    assert spec.next_run(due) == due + dt.timedelta(days=1)
+
+
+def test_jitter_longer_than_the_cron_period_does_not_skip_occurrences():
+    spec = parse_schedule('cron', cron_expression='* * * * *', task_uuid='every-minute', jitter_seconds=180)
+    start = dt.datetime(2026, 1, 1)
+    first, second, third = spec.preview_next_runs(3, now=start)
+    minute = dt.timedelta(minutes=1)
+    assert start < first <= start + minute
+    assert second - first == third - second == minute

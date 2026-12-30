@@ -13,6 +13,7 @@ from quart import Quart
 from langbot_plugin.box.models import BoxSpec
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.box.binding import BoxRunContext, run_context
 from langbot.pkg.api.http.controller.groups.workspaces import (
     InvitationsRouterGroup,
     WorkspacesRouterGroup,
@@ -53,7 +54,7 @@ def _network_stub_client(**attrs):
 
 
 @pytest.fixture
-async def workspace_api(tmp_path):
+async def new_workspace_api(tmp_path):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "workspace-api.db"}')
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -93,7 +94,13 @@ async def workspace_api(tmp_path):
     await UserRouterGroup(application, quart_app).initialize()
     await SystemRouterGroup(application, quart_app).initialize()
 
-    client = quart_app.test_client()
+    yield application, quart_app.test_client(), engine
+    await engine.dispose()
+
+
+@pytest.fixture
+async def workspace_api(new_workspace_api):
+    application, client, engine = new_workspace_api
     init_response = await client.post(
         '/api/v1/user/init',
         json={'user': 'owner@example.com', 'password': 'owner-password'},
@@ -106,8 +113,7 @@ async def workspace_api(tmp_path):
     assert auth_response.status_code == 200
     owner_token = (await auth_response.get_json())['data']['token']
 
-    yield application, client, engine, owner_token
-    await engine.dispose()
+    return application, client, engine, owner_token
 
 
 def _auth(token: str, workspace_uuid: str | None = None) -> dict[str, str]:
@@ -220,6 +226,18 @@ async def test_daily_message_quota_warning_email(workspace_api, monkeypatch):
     assert len(sent) == 2 and await warned_at(start.date()) is not None
     mail = sent[-1]
     assert mail['to'] == ['owner@example.com']
+    # The owner's account language wins; without Space the Workspace language is used.
+    async with ap.persistence_mgr.tenant_uow(ws) as uow:
+        owner = (await uow.execute(sqlalchemy.select(User.uuid))).scalars().first()
+    ap.deployment.instance_uuid = 'instance'
+    fetch = AsyncMock(return_value={owner: 'zh_Hans'})
+    ap.cloud_owner_languages = SimpleNamespace(fetch_owner_languages=fetch)
+    warn = {'used': 8, 'limit': 10, 'usage_date': start.date()}
+    assert await quota_warning.send_warning(ap, ws, **warn) == 'sent'
+    assert '今日消息已用' in sent.pop()['subject']
+    fetch.side_effect = RuntimeError('space down')
+    assert await quota_warning.send_warning(ap, ws, **warn) == 'sent'
+    assert "of today's messages" in sent.pop()['subject']
     assert "of today's messages (" in mail['subject'] and '/10)' in mail['subject']
     assert 'https://langbot.example/home/monitoring?workspace=' + ws + '&amp;open=plans' in mail['html']
     assert '2026-11-21 00:00 UTC' in mail['text']
@@ -900,7 +918,6 @@ async def test_api_key_context_returns_bound_identity_without_workspace_permissi
             'knowledge_engine.list',
             'knowledge_engine.creation_schema',
             'knowledge_engine.retrieval_schema',
-            'knowledge_parser.list',
             'pipeline.extensions.get',
             'pipeline.extensions.update',
             'pipeline.run',
@@ -1269,6 +1286,58 @@ async def test_account_bootstrap_does_not_disclose_non_member_workspaces(workspa
     assert (await current.get_json())['code'] == 'resource_not_found'
 
 
+@pytest.mark.parametrize('login', ['password', 'space'])
+async def test_initial_owner_seeds_regional_settings_once(new_workspace_api, login):
+    from langbot.pkg.i18n.workspace import get_workspace_language, get_workspace_timezone_setting
+
+    ap, client, _ = new_workspace_api
+    ws = (await ap.workspace_service.get_singleton_workspace()).uuid
+    assert await get_workspace_language(ap, ws) == 'en_US'
+    assert await get_workspace_timezone_setting(ap, ws) is None
+
+    async def register(locale, zone):
+        headers = {'X-LangBot-Language': locale, 'X-Workspace-Id': 'untrusted-selector'}
+        if login == 'password':
+            return await client.post(
+                '/api/v1/user/init',
+                json={'user': 'owner@example.com', 'password': 'local-only', 'timezone': zone},
+                headers=headers,
+            )
+        ap.space_service = SimpleNamespace(
+            exchange_oauth_code=AsyncMock(return_value={'access_token': 'test', 'refresh_token': 'test'}),
+            get_user_info_raw=AsyncMock(return_value={'account': {'uuid': 'owner', 'email': 'owner@example.com'}}),
+        )
+        ap.provider_service = SimpleNamespace(update_space_model_provider_api_keys=AsyncMock())
+        return await client.post(
+            '/api/v1/user/space/callback',
+            json={'code': 'v4_test', 'state': await ap.user_service.issue_space_oauth_state('login'), 'timezone': zone},
+            headers=headers,
+        )
+
+    assert (await (await register('zh-Hant', 'Asia/Taipei')).get_json())['code'] == 0
+    assert await get_workspace_language(ap, ws) == 'zh_Hant'
+    assert await get_workspace_timezone_setting(ap, ws) == 'Asia/Taipei'
+    repeated = await register('ja-JP', 'Asia/Tokyo')
+    assert ((await repeated.get_json())['code'] == 0) == (login == 'space')
+    assert await get_workspace_language(ap, ws, refresh=True) == 'zh_Hant'
+    assert await get_workspace_timezone_setting(ap, ws, refresh=True) == 'Asia/Taipei'
+
+
+async def test_invalid_initial_hints_keep_english_and_utc(new_workspace_api):
+    from langbot.pkg.i18n.workspace import get_workspace_language, get_workspace_timezone_setting
+
+    ap, client, _ = new_workspace_api
+    result = await client.post(
+        '/api/v1/user/init',
+        headers={'X-LangBot-Language': 'unsupported'},
+        json={'user': 'owner@example.com', 'password': 'local-only', 'timezone': 'Invalid/Zone'},
+    )
+    assert (await result.get_json())['code'] == 0
+    ws = (await ap.workspace_service.get_singleton_workspace()).uuid
+    assert await get_workspace_language(ap, ws) == 'en_US'
+    assert await get_workspace_timezone_setting(ap, ws) is None
+
+
 async def test_workspace_language_persists_and_controls_api_errors(workspace_api):
     from langbot.pkg.i18n.workspace import get_workspace_language, set_workspace_language
 
@@ -1340,7 +1409,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     from langbot.pkg.box.settings import get_backend
     from langbot.pkg.api.http.context import ExecutionContext
     from langbot_plugin.box.runtime import BoxRuntime
-    from langbot_plugin.box.models import BoxSpec
+    from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
     from tests.utils.box import FakeBackend, InProcessBoxRuntimeClient
 
     application, client, engine, owner_token = workspace_api
@@ -1349,6 +1418,8 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     headers = _auth(owner_token, workspace_uuid)
     docker, e2b = FakeBackend(application.logger), FakeBackend(application.logger)
     docker.name, e2b.name = 'docker', 'e2b'
+    # The remote provider owns its filesystem regardless of its display name.
+    e2b.uses_runtime_directory = False
     runtime = BoxRuntime(application.logger, backends=[docker, e2b], session_ttl_sec=0, data_dir=tmp_path / 'identity')
     runtime._box_config = {'backend': 'docker'}
 
@@ -1371,21 +1442,28 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         initial = await client.get('/api/v1/workspaces/current/sandbox?refresh=true', headers=headers)
         assert initial.status_code == 200
         assert (await initial.get_json())['data']['effective_backend'] == 'docker'
-        old_query = SimpleNamespace(variables={}, _sandbox_backend=await box.resolve_workspace_backend(context))
+        old_query = SimpleNamespace(
+            variables={}, _box_run=BoxRunContext(backend=await box.resolve_workspace_backend(context))
+        )
         old = await runner.acquire(context, {'reuse_key': 'shared'}, old_query)
         await runner.bind(context, old_query, 'old-run', old['id'])
 
         saved = await client.put('/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'e2b'})
         assert saved.status_code == 200
         assert await get_backend(SimpleNamespace(persistence_mgr=application.persistence_mgr), workspace_uuid) == 'e2b'
-        new_query = SimpleNamespace(variables={}, _sandbox_backend=await box.resolve_workspace_backend(context))
+        new_query = SimpleNamespace(
+            variables={}, _box_run=BoxRunContext(backend=await box.resolve_workspace_backend(context))
+        )
         new = await runner.acquire(context, {'reuse_key': 'shared'}, new_query)
         await runner.bind(context, new_query, 'new-run', new['id'])
         assert old['id'] != new['id']
-        assert old_query._box_binding.spec['backend'] == 'docker'
-        assert new_query._box_binding.spec['backend'] == 'e2b'
+        assert docker.start_specs[0].host_path is not None
+        assert e2b.start_specs[0].host_path is None
+        assert e2b.start_specs[0].host_path_mode == BoxHostMountMode.NONE
+        assert run_context(old_query).binding.spec['backend'] == 'docker'
+        assert run_context(new_query).binding.spec['backend'] == 'e2b'
         for query, expected in [(old_query, 'docker'), (new_query, 'e2b')]:
-            info = runtime.get_session(query._box_binding.session_id)
+            info = runtime.get_session(run_context(query).binding.session_id)
             spec = BoxSpec.model_validate(
                 {
                     **{key: value for key, value in info.items() if key in BoxSpec.model_fields},
@@ -1393,7 +1471,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
                     'cmd': 'still-running',
                 }
             )
-            assert (await runtime.execute(spec, action_context=box._action_context(context))).backend_name == expected
+            assert (await runtime.execute(spec, action_context=box.action_context(context))).backend_name == expected
         assert (await box.get_status(context))['backend']['name'] == 'e2b'
 
         unavailable = await client.put(
@@ -1408,8 +1486,8 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         visible = await client.get('/api/v1/workspaces/current/sandbox', headers=headers)
         assert (await visible.get_json())['data']['effective_backend'] == 'docker'
         assert await get_backend(application, workspace_uuid) is None
-        assert new_query._box_binding.spec['backend'] == 'e2b'
-        assert runtime.get_session(new_query._box_binding.session_id) is not None
+        assert run_context(new_query).binding.spec['backend'] == 'e2b'
+        assert runtime.get_session(run_context(new_query).binding.session_id) is not None
         async with engine.begin() as connection:
             await connection.execute(
                 sqlalchemy.update(WorkspaceMembership)
@@ -1421,6 +1499,10 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
             )
         assert (await client.get('/api/v1/workspaces/current/sandbox', headers=headers)).status_code == 200
         assert (await client.delete('/api/v1/workspaces/current/sandbox', headers=headers)).status_code == 403
+        probe = await client.post(
+            '/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': 'opensandbox'}
+        )
+        assert probe.status_code == 403
         assert (
             await client.put('/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'docker'})
         ).status_code == 403
@@ -1599,7 +1681,7 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     )
     old = await box.resolve_workspace_selection(context)
     payload = {'session_id': 'snapshot', 'timeout_sec': 90}
-    before = box._workspace_backend_payload(payload, old)
+    before = box.workspace_backend_payload(payload, old)
     assert before['timeout_sec'] == 2 and before['workspace_max_sessions'] == 2
     assert before['cpus'] == 0.5 and before['idle_ttl_sec'] == 60
     response = await http.put(
@@ -1608,15 +1690,15 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
         json={'backend': 'docker', 'limits': {'timeout_sec': 1, 'max_sessions': 1}},
     )
     assert response.status_code == 200
-    again = box._workspace_backend_payload(payload, old)
-    after = box._workspace_backend_payload(payload, await box.resolve_workspace_selection(context))
+    again = box.workspace_backend_payload(payload, old)
+    after = box.workspace_backend_payload(payload, await box.resolve_workspace_selection(context))
     assert before == again and after['session_id'] != before['session_id']
     assert after['timeout_sec'] == 1 and after['workspace_max_sessions'] == 1
-    rpc.get_sessions = AsyncMock(return_value=[{'session_id': before['session_id'], 'backend_name': 'docker'}])
+    rpc.get_session = AsyncMock(return_value={'session_id': before['session_id'], 'backend_name': 'docker'})
     query = SimpleNamespace(
-        _sandbox_backend='docker',
-        _sandbox_e2b_config={},
-        _sandbox_limits=(await box.resolve_workspace_selection(context))['limits'],
+        _box_run=BoxRunContext(
+            backend='docker', e2b_config={}, limits=(await box.resolve_workspace_selection(context))['limits']
+        )
     )
     with pytest.raises(Exception, match='workspace limits'):
         await RunnerBoxService(box).bind(context, query, 'new-run', before['session_id'])
@@ -1626,22 +1708,30 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     calls.clear()
     assert (await http.post('/api/v1/workspaces/current/sandbox/test', headers=headers, json={})).status_code == 200
     assert calls[0]['validate_e2b_template'] is True
+    calls.clear()
+    for extra in ({'e2b': {'api_key': 'private-draft-key'}}, {'e2b_source': 'workspace'}):
+        response = await http.post(
+            '/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': 'opensandbox', **extra}
+        )
+        assert response.status_code == 400
+        assert 'private-draft-key' not in await response.get_data(as_text=True)
+    assert not calls
     assert await get_settings(ap, ws) != stored  # Only the confirmed limits update changed metadata.
 
 
-async def test_workspace_sandbox_requires_supported_sdk_without_exposing_draft(workspace_api, monkeypatch):
+async def test_workspace_sandbox_rejects_invalid_draft_without_exposing_it(workspace_api):
     from langbot.pkg.box.service import BoxService
-    from langbot.pkg.box import service
 
     ap, http, _, token = workspace_api
     ap.box_service = BoxService(ap, client=_network_stub_client())
-    monkeypatch.setattr(service, 'BoxSpec', SimpleNamespace(model_fields={}))
     response = await http.post(
-        '/api/v1/workspaces/current/sandbox/check', headers=_auth(token), json={'e2b': {'api_key': 'private-draft-key'}}
+        '/api/v1/workspaces/current/sandbox/check',
+        headers=_auth(token),
+        json={'e2b': {'api_key': 'private-draft-key', 'unknown': 'bad'}},
     )
     assert response.status_code == 400
     text = await response.get_data(as_text=True)
-    assert 'upgraded Box SDK' in text and 'private-draft-key' not in text
+    assert 'private-draft-key' not in text
     current = (await (await http.get('/api/v1/workspaces/current', headers=_auth(token))).get_json())['data']
     from langbot.pkg.api.http.context import ExecutionContext
 

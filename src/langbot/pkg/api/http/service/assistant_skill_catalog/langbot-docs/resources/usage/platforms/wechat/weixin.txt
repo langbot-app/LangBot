@@ -12,6 +12,7 @@ Please make sure your mobile WeChat version is **8.0.69** or above, otherwise it
 2. Enter a bot name, select `Personal WeChat Bot` as the platform/adapter
 3. In the **Scan Login** section that appears, click the **Start** button
 4. Scan the QR code with WeChat. On your phone, you'll see "Connect new OpenClaw to WeChat", tap **Continue**
+If WeChat shows a number on your phone, the LangBot scan dialog switches to a number field. Enter the number shown on your phone and click **Continue**. A wrong number asks you to enter it again; after too many wrong numbers, scan again later.
 5. After authorization, the token and account ID will be **auto-filled** in the form
 6. Click **Submit** to complete
 If connection fails, please confirm your WeChat version is 8.0.69 or above.

@@ -12,7 +12,7 @@ from langbot_plugin.api.entities.builtin.runner.input import AgentInput, InputAt
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
 from langbot.pkg.agent.runner import input_media
-from langbot.pkg.box.runner import input_files, prepare_input_files
+from langbot.pkg.box.binding import run_context
 
 IMAGE_URL = 'https://wework.qpic.cn/image.jpg'
 IMAGE_BASE64 = 'data:image/jpeg;base64,/9j/AAAA'
@@ -186,20 +186,21 @@ def test_event_first_input_hands_payloads_to_the_run_registry_only():
 
     # Event runs execute against a text-only chain; the envelope payload is registered by ref.
     query = SimpleNamespace(message_chain=_chain(platform_message.Plain(text=agent_input.text)))
-    prepare_input_files(query, agent_input)
+    run_context(query).inputs.prepare(query, agent_input)
 
     assert agent_input.attachments[0].ref == 'att-1'
     assert agent_input.attachments[0].content is None
-    assert input_files(query)['att-1'].base64 == IMAGE_BASE64
+    assert run_context(query).inputs.files(query)['att-1'].base64 == IMAGE_BASE64
 
 
 @pytest.mark.asyncio
 async def test_id_only_media_resolve_through_the_adapter_file_url(monkeypatch):
     downloads = []
 
-    async def download(url, max_bytes):
+    async def download(url, max_bytes, emit):
         downloads.append(url)
-        return b'file', 'application/pdf'
+        await emit(b'file')
+        return 'application/pdf'
 
     monkeypatch.setattr(input_media, '_download', download)
     adapter = SimpleNamespace(get_file_url=AsyncMock(return_value='https://files.example/media-1'))
@@ -230,7 +231,6 @@ class _Handler:
 
 @pytest.fixture
 def read_action(monkeypatch):
-    from langbot.pkg.plugin import handler as plugin_handler
     from langbot.pkg.plugin import input_attachment_actions
 
     query = SimpleNamespace(
@@ -241,10 +241,11 @@ def read_action(monkeypatch):
     )
     authorized = AsyncMock(return_value=({'run_id': 'run-1'}, None))
     monkeypatch.setattr(input_attachment_actions, '_validate_agent_run_session', authorized)
-    monkeypatch.setattr(plugin_handler, '_resolve_action_query', lambda *args: query)
+    monkeypatch.setattr(input_attachment_actions, '_resolve_action_query', lambda *args: query)
     h = _Handler()
     input_attachment_actions.register(h)
-    return h.actions[PluginToRuntimeAction.READ_INPUT_ATTACHMENT], query, authorized
+    yield h.actions[PluginToRuntimeAction.READ_INPUT_ATTACHMENT], query, authorized
+    run_context(query).inputs.close()
 
 
 @pytest.mark.asyncio
@@ -262,7 +263,7 @@ async def test_read_action_returns_bytes_of_the_runs_own_media(read_action):
         'content': REPORT_BASE64,
     }
     assert authorized.await_args.kwargs['api_capability'] == 'input_attachments'
-    assert query._input_attachment_read_bytes == len(b'%PDF report')
+    assert run_context(query).inputs.read_bytes == len(b'%PDF report')
 
     unknown = await action({'run_id': 'run-1', 'ref': 'att-9'})
     assert unknown.code != 0 and 'Unknown input attachment' in unknown.message
@@ -271,7 +272,7 @@ async def test_read_action_returns_bytes_of_the_runs_own_media(read_action):
 @pytest.mark.asyncio
 async def test_read_action_enforces_the_run_budget(read_action):
     action, query, _ = read_action
-    object.__setattr__(query, '_input_attachment_read_bytes', input_media.MAX_RUN_READ_BYTES)
+    run_context(query).inputs.read_bytes = input_media.MAX_RUN_READ_BYTES
 
     response = await action({'run_id': 'run-1', 'ref': 'att-1'})
 
@@ -302,3 +303,20 @@ def test_steering_items_do_not_expose_refs_of_another_input():
 
     assert item['input']['attachments'][0]['ref'] is None
     assert item['input']['attachments'][0]['url'] == IMAGE_URL
+
+
+def test_artifact_markers_preserve_order_and_metadata_without_inline_content():
+    agent_input = AgentInput(text='compare')
+    input_media.append_artifacts(
+        agent_input,
+        [
+            {'id': 'img', 'mime_type': 'image/png', 'name': 'first.png', 'size': 7},
+            {'id': 'doc', 'mime_type': 'text/plain', 'name': 'second.txt', 'size': 11},
+        ],
+    )
+    assert _texts(agent_input.contents) == [
+        ('text', '[attachment img: image first.png]'),
+        ('text', '[attachment doc: file second.txt]'),
+    ]
+    assert [(a.ref, a.type, a.size) for a in agent_input.attachments] == [('img', 'image', 7), ('doc', 'file', 11)]
+    assert all(a.source == 'artifact' and not (a.url or a.path or a.content) for a in agent_input.attachments)

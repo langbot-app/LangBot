@@ -440,11 +440,20 @@ export default defineConfig({
         // pages: index only their title and description, like OpenAPI pages.
         const isRecipe = page.url.includes("/recipes/");
         const isOpenAPI = page.url.includes("/api-reference/") || isRecipe;
+        // Troubleshooting pages title each entry with the error text users
+        // copy from logs and bot replies, so every distinct heading is
+        // indexed there; repeated labels such as "Cause" are kept once.
+        const isTroubleshooting = page.url.endsWith("/insight/troubleshooting");
+        const sourceHeadings = isTroubleshooting
+          ? sourceStructuredData.headings.filter(
+              (heading, index, all) => all.findIndex((other) => other.content === heading.content) === index,
+            )
+          : sourceStructuredData.headings.slice(0, 4);
         const headings = isOpenAPI
           ? []
-          : sourceStructuredData.headings.slice(0, 4).map((heading) => ({
+          : sourceHeadings.map((heading) => ({
               ...heading,
-              content: heading.content.slice(0, 100),
+              content: heading.content.slice(0, isTroubleshooting ? 160 : 100),
             }));
         const openingContent = isOpenAPI
           ? []

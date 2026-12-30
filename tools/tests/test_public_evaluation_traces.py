@@ -110,6 +110,22 @@ class PublicEvaluationTraceTests(unittest.TestCase):
             ],
         }
         self.assertEqual(validate_model_traces(row, {}), 'verified')
+        streaming = copy.deepcopy(row)
+        receipt = streaming['model_traces'][0]
+        receipt['request']['request_body']['stream'] = True
+        receipt['response']['stream_done'] = True
+        for raw, status in [
+            ('data:[DONE]\r\n\r\n', 'verified'),
+            ('\ufeffdata: [DONE]\n\n', 'verified'),
+            ('\ufeff\ufeffdata: [DONE]\n\n', 'incomplete'),
+            (': comment data: [DONE]\n\n', 'incomplete'),
+            ('data: {"text":"data: [DONE]"}\n\n', 'incomplete'),
+            ('data: [DONE]\ndata: more\n\n', 'incomplete'),
+            ('data: [DONE]\n', 'incomplete'),
+        ]:
+            with self.subTest(raw=raw):
+                receipt['response']['response_body_utf8'] = raw
+                self.assertEqual(validate_model_traces(streaming, {}), status)
         for mutation, expected in [
             ('identity', 'incomplete'),
             ('time', 'invalid_trace_time'),

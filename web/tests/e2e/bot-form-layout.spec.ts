@@ -35,19 +35,28 @@ for (const width of [1440, 390]) {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true);
+  });
+
+  test(`knowledge setup lays out basic information and engine cards at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await installLangBotApiMocks(page, { authenticated: true });
     await page.goto('/home/knowledge?id=new');
     const form = page.locator('#kb-form');
-    await expect(form).toBeVisible();
-    const children = await form.locator(':scope > *').all();
-    expect(children.length).toBeGreaterThan(1);
-    for (let i = 1; i < children.length; i++) {
-      const previous = await children[i - 1].boundingBox();
-      const current = await children[i].boundingBox();
-      if (previous && current)
-        expect(current.y - previous.y - previous.height).toBeGreaterThanOrEqual(
-          20,
-        );
-    }
+    const basic = form.locator('[data-guide="knowledge-basic"]');
+    const engines = form.locator('[data-guide="knowledge-engine"]');
+    await expect(basic).toBeVisible();
+    await expect(engines.getByRole('radiogroup')).toBeVisible();
+    const left = (await basic.boundingBox())!;
+    const right = (await engines.boundingBox())!;
+    const gap =
+      width >= 1024
+        ? right.x - left.x - left.width
+        : right.y - left.y - left.height;
+    expect(gap).toBeGreaterThanOrEqual(20);
+    await expect(engines.getByRole('radio', { checked: true })).toBeVisible();
+    expect(right.x + right.width).toBeLessThanOrEqual(width);
   });
 }
 

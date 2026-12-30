@@ -153,6 +153,34 @@ class _PreparedSuite:
     restart_owned: Callable
 
 
+def opensandbox_environment():
+    """Only use the disposable local Docker service, never a workspace or Cloud account."""
+    from urllib.parse import urlsplit
+
+    url = os.environ.get('LANGBOT_OPENSANDBOX_URL', '')
+    key = Path(os.environ.get('LANGBOT_OPENSANDBOX_API_KEY_FILE', ''))
+    image = os.environ.get('LANGBOT_OPENSANDBOX_IMAGE', '')
+    endpoint = urlsplit(url)
+    require(
+        url == f'http://127.0.0.1:{endpoint.port}' and endpoint.port and key.is_absolute() and key.is_file() and image,
+        'OpenSandbox endurance requires a local QA URL, key file and image',
+    )
+    require(os.environ.get('LANGBOT_OPENSANDBOX_EGRESS_MODE') == 'dns+nft', 'OpenSandbox needs dns+nft')
+    return {
+        'LANGBOT_OPENSANDBOX_URL': url,
+        'LANGBOT_OPENSANDBOX_API_KEY_FILE': str(key),
+        'LANGBOT_OPENSANDBOX_IMAGE': image,
+        'LANGBOT_OPENSANDBOX_EGRESS_MODE': 'dns+nft',
+        'LANGBOT_BOX_CONFIG': json.dumps({'backend': 'opensandbox'}),
+    }
+
+
+def _box_data_dir(private):
+    # BoxRuntime creates private mounts under its own identity directory.
+    # Legacy box.local.host_root does not control those mounts.
+    return private / 'data' / 'box'
+
+
 def _prepare_suite(args, ports, database_url, key, services, owned, coverage_config):
     root, private, env = owned.root, owned.private, owned.env
     host = args.box_backend == 'host'
@@ -177,14 +205,19 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
     config['plugin'].update(enable=True, runtime_ws_url=f'ws://127.0.0.1:{ports["runtime"]}/control/ws')
     config['box'].update(
         enabled=True,
-        backend='host' if host else 'local',
+        backend='local' if args.box_backend == 'docker' else args.box_backend,
         runtime={'endpoint': f'ws://127.0.0.1:{ports["box"]}/control/ws'},
     )
     config['box']['local'].update(
         host_root=str(private / 'box'),
         allowed_mount_roots=[str(private / 'box')],
-        image='' if host else 'python:3.12-alpine',
+        image='python:3.12-alpine' if args.box_backend == 'docker' else '',
     )
+    opensandbox = args.box_backend == 'opensandbox'
+    if opensandbox:
+        config['box']['local']['profile'] = 'offline'
+        config['box']['opensandbox'] = {'allow_writable_rootfs': True}
+        instance = 'qa-' + secrets.token_hex(12)
     state_pgvector_config(config, database_url, args.suite)
     sqlite_queue = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE')
     sqlite_timing = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING')
@@ -209,13 +242,12 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
     )
     if host:
         profile.get('resource_limits', {}).pop('containers', None)
-        if args.mixload_profile is None:
-            for case in profile['cases']:
-                oracle = case.get('box_exec')
-                if oracle and oracle.get('backend') == 'docker':
-                    # Preserve the full count/output/exit oracle, but insist
-                    # on actual Host execution rather than mislabel Docker.
-                    oracle['backend'] = 'host'
+    if (host or opensandbox) and args.mixload_profile is None:
+        # Configurable mixload binds its own oracle in prepare_profile.
+        for case in profile['cases']:
+            oracle = case.get('box_exec')
+            if oracle and oracle.get('backend') == 'docker':
+                oracle['backend'] = args.box_backend
     cli_config = private / 'lbctl.yaml'
     cli_config.write_text(
         yaml.safe_dump(
@@ -325,7 +357,11 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
             '127.0.0.1',
             '--ws-control-port',
             str(ports['box']),
+            '--data-dir',
+            str(_box_data_dir(private)),
+            *(['--instance-id', instance] if opensandbox else []),
         ],
+        extra_env=opensandbox_environment() if opensandbox else None,
     )
     python_command = [sys.executable]
     if coverage_config:
@@ -341,8 +377,10 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
         },
         'pids': pids,
     }
-    if not host and args.suite in ('daily', 'endurance'):
-        profile['observe']['box_data_root'] = str(private / 'box')
+    if opensandbox:
+        profile['observe']['opensandbox_instance'] = instance
+    elif not host and args.suite in ('daily', 'endurance'):
+        profile['observe']['box_data_root'] = str(_box_data_dir(private) / 'workspaces')
     if host:
         profile['observe']['health']['runtime'] = f'http://127.0.0.1:{ports["runtime"]}/healthz'
     budget = SUITE_BUDGETS[args.suite]
@@ -541,6 +579,7 @@ def _report_suite(args, root, database_url, prepared, result, restart_result, re
                 ledger_reference(database_url, core_db_path),
                 provider_records,
                 expected_phases=profile['phases'],
+                box_backend=args.box_backend,
             )
         (root / 'gate/mixed.json').write_text(json.dumps(mixed, indent=2) + '\n')
         result['mixed'] = mixed
@@ -621,7 +660,7 @@ def _run_stack(args):
         database_url = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')
     ports = allocate_ports()
     if (
-        not host
+        args.box_backend == 'docker'
         and subprocess.check_output(
             ['docker', 'ps', '-a', '--filter', 'label=langbot.box=true', '--format', '{{.ID}}'], text=True, timeout=10
         ).strip()
@@ -647,6 +686,11 @@ def _run_stack(args):
     if database_url is not None:
         env['LANGBOT_REGRESSION_DATABASE_URL'] = database_url
 
+    if args.box_backend == 'opensandbox':
+        # Only the Box process should receive the service connection.
+        for name in list(env):
+            if name.startswith('LANGBOT_OPENSANDBOX_') or name == 'LANGBOT_BOX_CONFIG':
+                del env[name]
     # Do not inherit a developer's output path into the isolated service stack.
     env.pop('LANGBOT_PERF_DIR', None)
     env.pop('LANGBOT_PERF_WORKER_DIR', None)
@@ -681,9 +725,9 @@ def _run_stack(args):
             services.close()
             owned.close()
             # This is a disposable CI daemon; still delete only this run's mounted sandboxes.
-            if not host:
+            if args.box_backend == 'docker':
                 cleanup_errors = []
-                containers = owned_box_containers(private / 'box')
+                containers = owned_box_containers(_box_data_dir(private) / 'workspaces')
                 with ThreadPoolExecutor(max_workers=min(16, max(1, len(containers)))) as pool:
                     for container, error in zip(containers, pool.map(_remove_box_container, containers)):
                         if error:

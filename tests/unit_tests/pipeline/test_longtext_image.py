@@ -6,6 +6,7 @@ import pytest
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 from langbot.pkg.pipeline.longtext.strategies.image import Text2ImageStrategy
 from langbot.pkg.pipeline.longtext.strategies import image
+from langbot.pkg.render import text_image
 
 
 class _WideFont:
@@ -22,6 +23,40 @@ def test_image_strategy_line_split_always_consumes_input():
     assert ''.join(lines) == 'abc'
 
 
+class _MixedFont:
+    """Chinese characters and capitals are twice as wide as the other characters."""
+
+    def getlength(self, text: str) -> int:
+        return sum(2 if char.isupper() or ord(char) > 0x2E80 else 1 for char in text)
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        '宽' * 30 + 'i' * 100,
+        'i' * 100 + '宽' * 30,
+        '说明文字' * 8 + ' see https://example.com/a/long/path/to/the/page.html for details',
+    ],
+    ids=['wide first', 'narrow first', 'link after Chinese'],
+)
+def test_image_strategy_wrapped_lines_fit_when_characters_differ_in_width(text):
+    strategy = Text2ImageStrategy(Mock())
+    font = _MixedFont()
+
+    lines = strategy._split_text_lines(text, 40, font)
+
+    assert ''.join(lines) == text
+    assert max(font.getlength(line) for line in lines) <= 40
+    # Every line but the last one is filled, so no space is wasted either.
+    assert min(font.getlength(line) for line in lines[:-1]) >= 39
+
+
+def test_image_strategy_wraps_before_a_number_that_would_be_split():
+    strategy = Text2ImageStrategy(Mock())
+
+    assert strategy._split_text_lines('宽宽宽 1234 end', 9, _MixedFont()) == ['宽宽宽 ', '1234 end']
+
+
 def test_image_strategy_numeric_boundaries_are_found_in_linear_order():
     strategy = Text2ImageStrategy(Mock())
 
@@ -30,7 +65,7 @@ def test_image_strategy_numeric_boundaries_are_found_in_linear_order():
 
 def test_image_strategy_rejects_unbounded_line_count_before_allocating_canvas(monkeypatch):
     strategy = Text2ImageStrategy(Mock())
-    monkeypatch.setattr(image, '_MAX_TEXT_TO_IMAGE_LINES', 2)
+    monkeypatch.setattr(text_image, '_MAX_TEXT_TO_IMAGE_LINES', 2)
 
     with pytest.raises(ValueError, match='2 lines'):
         strategy._split_text_lines('one\ntwo\nthree', 1000, _WideFont())

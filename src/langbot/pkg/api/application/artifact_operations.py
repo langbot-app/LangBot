@@ -5,12 +5,13 @@ from __future__ import annotations
 import base64
 import binascii
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from typing import Literal
 
 from ..authz import Permission
 from ..context import PrincipalType
 from ...storage.artifacts import DEFAULT_TTL_SECONDS, MAX_ARTIFACT_BYTES, MAX_TTL_SECONDS
+from ...storage.artifacts_upload import PreparedArtifactUpload
 from .contracts import Input, Operation
 
 
@@ -20,6 +21,17 @@ class ArtifactCreate(Input):
     content_base64: str | None = Field(default=None, max_length=349528)
     mime_type: str = 'application/octet-stream'
     ttl_seconds: int = Field(default=DEFAULT_TTL_SECONDS, ge=1, le=MAX_TTL_SECONDS)
+
+    @field_validator('content', mode='wrap')
+    @classmethod
+    def accept_multipart_spool(cls, value, handler) -> bytes | PreparedArtifactUpload | None:
+        # Only an in-process adapter can pass a live spool. Keep wire input,
+        # schema and validation error locations identical for all other callers.
+        if isinstance(value, PreparedArtifactUpload):
+            if len(value) > MAX_ARTIFACT_BYTES:
+                raise ValueError('Artifact exceeds the size limit.')
+            return value
+        return handler(value)
 
     @model_validator(mode='after')
     def exactly_one_content(self):
@@ -80,7 +92,8 @@ async def publication_disable(ap, context, payload):
 
 
 async def create(ap, context, payload):
-    values = payload.model_dump(exclude={'content_base64'})
+    values = payload.model_dump(exclude={'content', 'content_base64'})
+    values['content'] = payload.content
     if payload.content_base64 is not None:
         try:
             values['content'] = base64.b64decode(payload.content_base64, validate=True)

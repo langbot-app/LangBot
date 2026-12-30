@@ -309,6 +309,15 @@ async def test_tool_and_rag_helpers_preserve_payload_contracts():
     ) == [{"index": 0, "relevance_score": 0.9}]
     await proxy.vector_upsert("c", [[0.1]], ["id"], documents=["doc"])
     assert await proxy.vector_search("c", [0.1], filters={"a": 1}) == [{"id": "1"}]
+    await proxy.vector_upsert("kb", None, ["chunk"], documents=["# Markdown"])
+    assert handler.calls[-1][1]["vectors"] is None
+    assert handler.calls[-1][1]["documents"] == ["# Markdown"]
+    await proxy.vector_search("kb", search_type="full_text", query_text="Markdown")
+    assert handler.calls[-1][1]["query_vector"] == []
+    assert handler.calls[-1][1]["search_type"] == "full_text"
+    for mode in ("vector", "hybrid"):
+        with pytest.raises(ValueError, match="query vector is required"):
+            await proxy.vector_search("kb", search_type=mode, query_text="Markdown")
     assert await proxy.vector_delete("c", file_ids=["f"]) == 2
     assert await proxy.vector_list("c") == {"items": [], "total": 0}
     assert await proxy.list_knowledge_bases() == []
@@ -342,38 +351,6 @@ async def test_get_knowledge_file_stream_reads_and_deletes_local_chunk_file():
 
     assert await proxy.get_knowledge_file_stream("storage/path") == b"file-bytes"
     assert handler.deleted_files == ["file-key"]
-
-
-@pytest.mark.asyncio
-async def test_parser_helpers_preserve_payload_contracts():
-    handler = FakeHandler(
-        {
-            PluginToRuntimeAction.LIST_PARSERS: {"parsers": [{"name": "parser"}]},
-            PluginToRuntimeAction.INVOKE_PARSER: {"text": "parsed"},
-        }
-    )
-    proxy = LangBotAPIProxy(handler)
-
-    assert await proxy.list_parsers("text/plain") == [{"name": "parser"}]
-    assert await proxy.invoke_parser(
-        "author",
-        "parser",
-        "files/a.txt",
-        "text/plain",
-        "a.txt",
-    ) == {"text": "parsed"}
-    assert handler.calls[-1] == (
-        PluginToRuntimeAction.INVOKE_PARSER,
-        {
-            "plugin_author": "author",
-            "plugin_name": "parser",
-            "storage_path": "files/a.txt",
-            "mime_type": "text/plain",
-            "filename": "a.txt",
-            "metadata": {},
-        },
-        300,
-    )
 
 
 @pytest.mark.asyncio

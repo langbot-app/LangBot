@@ -7,6 +7,7 @@ import logging
 import re
 import typing
 import uuid
+from dataclasses import replace
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
@@ -23,7 +24,7 @@ from pkg.context_pipeline import (
     ContextUsageAnchor,
     usage_total_tokens,
 )
-from pkg.messages import build_user_message
+from pkg.messages import MAX_ATTACHMENT_REFERENCE_CHARS, build_user_message
 from pkg.model_calling import (
     ModelCallError,
     ModelSetupError,
@@ -65,11 +66,15 @@ def build_assistant_message(content: str, tool_calls: list[ToolCallRequest]) -> 
 
 
 def _context_message_for_tool_follow_up(message: Message, tool_calls: list[ToolCallRequest]) -> Message:
-    if not tool_calls or not isinstance(message.content, str):
+    if not tool_calls:
         return message
 
     copied = message.model_copy(deep=True)
-    copied.content = _strip_thinking_blocks(message.content)
+    if isinstance(message.content, str):
+        copied.content = _strip_thinking_blocks(message.content)
+    # The next model request must use the same IDs as the tool results.
+    for call, request in zip(copied.tool_calls, tool_calls, strict=True):
+        call.id = request.id
     return copied
 
 
@@ -164,7 +169,7 @@ class LangBotModelAdapter:
             reasoning_levels=self.reasoning_levels,
         )
         response = call_result.message
-        tool_calls = [ToolCallRequest.from_raw(tool_call) for tool_call in response.tool_calls or []]
+        tool_calls = ToolCallRequest.from_batch(response.tool_calls or [])
         return ModelTurnResult(
             message=_context_message_for_tool_follow_up(response, tool_calls),
             tool_calls=tool_calls,
@@ -193,11 +198,13 @@ class LangBotToolExecutor:
         allowed_tools: set[str],
         max_result_chars: int = DEFAULT_MAX_TOOL_RESULT_CHARS,
         workspace_manager: typing.Any = None,
+        call_tool: typing.Callable | None = None,
     ):
         self.api = api
         self.allowed_tools = allowed_tools
         self.max_result_chars = max_result_chars
         self.workspace_manager = workspace_manager
+        self._call_tool = call_tool
         self.local_tools = {}
 
     def prepare(self, request: ToolCallRequest) -> PreparedToolCall:
@@ -323,7 +330,8 @@ class LangBotToolExecutor:
                             )
                         )
                     raise
-            result = await self.api.call_tool(
+            call_tool = self._call_tool or self.api.call_tool
+            result = await call_tool(
                 tool_name=prepared.request.name,
                 parameters=prepared.parameters,
             )
@@ -348,6 +356,20 @@ class LangBotToolExecutor:
         terminate = error is None and _tool_result_terminates(result)
         model_result = _strip_tool_runtime_hints(result) if error is None else result
         if error is None:
+            if prepared.request.name == "list_input_attachments" and prepared.request.name in self.local_tools:
+                # The local renderer already bounds whole references. A text preview would lose the cursor.
+                return ToolExecutionOutcome(
+                    request=prepared.request,
+                    parameters=prepared.parameters,
+                    result=result,
+                    event_result={"count": len(result["attachments"]), "next_offset": result.get("next_offset")},
+                    message=build_tool_call_message(
+                        prepared.request.id,
+                        prepared.request.name,
+                        result,
+                        max_result_chars=MAX_ATTACHMENT_REFERENCE_CHARS,
+                    ),
+                )
             if isinstance(model_result, str):
                 # Tool strings can contain lone surrogates that UTF-8 transports cannot serialize.
                 text = re.sub(r"[\ud800-\udfff]", "\ufffd", model_result)
@@ -454,6 +476,10 @@ class LangBotContextHooks(AgentLoopHooks):
         self.steering_puller = steering_puller
         self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
+        self._has_tool_media = False
+        self._tool_chain_batches = 0
+        self._protected_tool_batches = 0
+        self._content_policy_retries = 0
 
     def on_fallback(self, model_id: str) -> None:
         self._usage_anchor = None
@@ -478,7 +504,9 @@ class LangBotContextHooks(AgentLoopHooks):
         ):
             usage_anchor = None
         self.compactor.usage_anchor = usage_anchor
-        assembly = await self.compactor.compact_messages_async(messages, retain_frame=False)
+        assembly = await self.compactor.compact_messages_async(
+            messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
+        )
         return assembly.messages
 
     async def after_model_turn(self, result: ModelTurnResult, messages: list[Message]) -> list[Message]:
@@ -495,17 +523,35 @@ class LangBotContextHooks(AgentLoopHooks):
             return messages
         return await self._with_steering(messages, result, 0)
 
+    async def after_tool_call(self, outcome: ToolExecutionOutcome) -> ToolExecutionOutcome:
+        if outcome.model_only_messages:
+            self._has_tool_media = True
+        return outcome
+
     async def prepare_next_turn(
         self,
         messages: list[Message],
         result: ModelTurnResult,
         tool_results: list[Message],
     ) -> list[Message]:
-        # Defer budgeting until the request includes all model-only media.
         return await self._with_steering(messages, result, len(tool_results))
 
     async def _with_steering(self, messages: list[Message], result: ModelTurnResult, tool_count: int) -> list[Message]:
         follow_up = await self.steering_puller.pull_messages() if self.steering_puller else []
+        # A text-only batch can separate steering from the first media result.
+        # Keep counting the chain even while its earlier text may be compacted.
+        if tool_count:
+            self._tool_chain_batches += 1
+        elif not self._has_tool_media:
+            self._tool_chain_batches = 0
+        if self._has_tool_media:
+            # History compaction keeps a suffix. Protect the surviving batches
+            # of this chain, never tools from an earlier request.
+            retained = sum(1 for message in messages if message.role == "assistant" and message.tool_calls)
+            self._protected_tool_batches = min(self._tool_chain_batches, retained)
+        else:
+            # Steering alone expires once consumed.
+            self._protected_tool_batches = 1 if tool_count and follow_up else 0
         self._usage_anchor = self._usage_anchor_from_result(result, len(messages) - tool_count)
         return messages + follow_up if follow_up else messages
 
@@ -514,14 +560,51 @@ class LangBotContextHooks(AgentLoopHooks):
         if not is_overflow or not self.compactor.budget.enabled:
             return None
 
-        assembly = await ContextCompactor(
+        compactor = ContextCompactor(
             self._overflow_retry_budget(),
             summarizer=self.compactor.summarizer,
             token_counter=self.compactor.token_counter,
-        ).compact_messages_async(messages, retain_frame=False)
+        )
+        try:
+            assembly = await compactor.compact_messages_async(
+                messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
+            )
+        except ContextTokenCounterRequiredError:
+            # No safe retry request could be assembled. Report the original overflow.
+            return None
         if not assembly.compacted or assembly.tokens_after >= assembly.tokens_before:
             return None
         return assembly.messages
+
+    async def recover_content_policy(self, error: Exception) -> bool:
+        """Narrow the first turn's history after a provider content-review refusal.
+
+        A refused run leaves its user message in the transcript without an
+        assistant reply, so every later request repeats it and is refused too.
+        The first retry drops those unanswered trailing user messages. Some
+        providers review the whole conversation, so the second retry keeps only
+        the prompt and the current input. The current input is never dropped.
+        """
+        frame = self.initial_frame
+        if frame is None or not frame.history:
+            return False
+        history = list(frame.history)
+        cut = len(history)
+        while cut > 0 and history[cut - 1].role == "user":
+            cut -= 1
+        if self._content_policy_retries == 0 and cut < len(history):
+            kept = history[:cut]
+        else:
+            kept = []
+        self._content_policy_retries += 1
+        logger.warning(
+            "Content review refused the request; retrying without %d history message(s)",
+            len(history) - len(kept),
+        )
+        self.initial_frame = replace(frame, history=kept)
+        self._initial = None
+        self._usage_anchor = None
+        return True
 
     def _overflow_retry_budget(self) -> ContextBudget:
         budget = self.compactor.budget
@@ -562,14 +645,12 @@ class LangBotSteeringPuller:
         self._pending.clear()
 
     async def pull_messages(self, *, mode: str = "all") -> list[Message]:
-        steering_pull = getattr(self.api, "steering_pull", None)
-        if not callable(steering_pull):
+        capabilities = self.api.ctx.context.available_apis
+        if not capabilities.steering_pull:
             return []
-
+        claim = capabilities.steering_ack
         try:
-            capabilities = getattr(getattr(getattr(self.api, "ctx", None), "context", None), "available_apis", None)
-            claim = getattr(capabilities, "steering_ack", False) is True
-            response = await steering_pull(mode=mode, claim=True) if claim else await steering_pull(mode=mode)
+            response = await self.api.steering_pull(mode=mode, claim=claim)
         except PermissionDeniedError:
             return []
         except Exception:

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 from langbot.pkg.api.http.service.schedule import ScheduleService
-from langbot.pkg.entity.persistence import agent_run, monitoring, user  # noqa: F401
+from langbot.pkg.entity.persistence import agent_run, monitoring, skill, user  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
 from langbot.pkg.entity.persistence.schedule import ScheduledWorkspaceCounter
@@ -184,6 +184,68 @@ async def test_completion_after_cancel_does_not_schedule_a_retry():
         await engine.dispose()
 
 
+@pytest.mark.parametrize('source', ['manual', 'retry'])
+async def test_cancelled_claim_does_not_dispatch_an_action(source):
+    engine, repository = await _repository()
+    registry = ExecutorRegistry()
+    calls = []
+    release_lookup = asyncio.Event()
+
+    async def execute(context):
+        calls.append(context.run_uuid)
+        return ScheduledExecutionResult.failure(ErrorBucket.TEMPORARY_UNAVAILABLE)
+
+    registry.register('agent', execute)
+    scheduler = SchedulerEngine(repository, clock=FakeClock(dt.datetime(2026, 1, 1)), registry=registry)
+    try:
+        task = await _task(repository, retry_policy_json={'max_attempts': 3, 'backoff_seconds': 60})
+        if source == 'retry':
+            run = await repository.schedule_retry(
+                WORKSPACE, task.uuid, scheduled_for=scheduler.clock.utc_now(), attempt=2, occurrence_key='test:retry:2'
+            )
+            # Pause the worker after it claims the retry, before it registers the action.
+            lookup_started = asyncio.get_running_loop().create_future()
+            get_task = repository.get_task
+
+            async def delayed_lookup(*args, **kwargs):
+                repository.get_task = get_task
+                lookup_started.set_result(asyncio.current_task())
+                await release_lookup.wait()
+                return await get_task(*args, **kwargs)
+
+            repository.get_task = delayed_lookup
+            await scheduler.load_horizon()
+            worker = await asyncio.wait_for(lookup_started, 5)
+            assert (await repository.get_run(WORKSPACE, task.uuid, run.uuid)).status == 'running'
+        else:
+            run = await repository.trigger_task(WORKSPACE, task.uuid)
+            worker = None
+
+        row = await repository.cancel_run(WORKSPACE, task.uuid, run.uuid)
+        assert row is not None and row.status == 'cancelled'
+        assert scheduler.cancel_run(run.uuid) is False
+        if worker is None:
+            result = await scheduler.execute_run(run, task)
+        else:
+            release_lookup.set()
+            result = await asyncio.wait_for(worker, 5)
+
+        assert calls == []
+        assert result.status == 'cancelled' and result.status_reason == 'user_cancelled'
+        runs = await repository.list_runs(WORKSPACE, task.uuid)
+        assert [(item.uuid, item.status, item.finished_at) for item in runs] == [
+            (row.uuid, 'cancelled', row.finished_at)
+        ]
+        assert (await repository.get_task(WORKSPACE, task.uuid)).consecutive_failures == 0
+        async with engine.connect() as connection:
+            count = (await connection.execute(sa.select(ScheduledWorkspaceCounter.running_count))).scalar_one()
+        assert count == 0
+    finally:
+        release_lookup.set()
+        await scheduler.shutdown()
+        await engine.dispose()
+
+
 def _service(repository, scheduler=None):
     app = SimpleNamespace(
         persistence_mgr=repository.engine,
@@ -316,6 +378,51 @@ def test_unrepresentable_every_falls_back_to_the_next_grid_slot():
     assert slot == dt.datetime(2026, 3, 1, 1, 45, tzinfo=dt.timezone.utc)
     late = dt.datetime(2026, 3, 1, 15, 50, tzinfo=dt.timezone.utc)  # 23:50 local
     assert next_every_slot(45, 'Asia/Shanghai', late) == dt.datetime(2026, 3, 1, 16, 0, tzinfo=dt.timezone.utc)
+
+
+@pytest.mark.parametrize(
+    'zone, after, expected',
+    [
+        # Spring skips 02:15, but 03:00 is on the 45-minute grid.
+        ('America/New_York', '2026-03-08T06:50Z', '2026-03-08T07:00Z'),
+        # Both sides of a repeated hour must find its second 01:30.
+        ('America/New_York', '2026-11-01T05:55Z', '2026-11-01T06:30Z'),
+        ('America/New_York', '2026-11-01T06:15Z', '2026-11-01T06:30Z'),
+        # Lord Howe turns its clocks back by half an hour.
+        ('Australia/Lord_Howe', '2026-04-04T14:55Z', '2026-04-04T15:00Z'),
+    ],
+)
+async def test_first_interval_slot_across_clock_changes(zone, after, expected):
+    slot = next_every_slot(45, zone, dt.datetime.fromisoformat(after))
+    assert slot == dt.datetime.fromisoformat(expected)
+
+
+@pytest.mark.parametrize('pause', [True, False])
+async def test_restoring_a_workflow_start_clears_its_archive_but_keeps_a_manual_pause(pause):
+    engine, repository = await _repository()
+    reconciler = WorkflowScheduleReconciler(repository)
+    node = {'start_step_id': 's', 'schedule_type': 'cron', 'cron_expression': '0 9 * * *'}
+    try:
+        (first,) = await reconciler.reconcile_workflow(WORKSPACE, 'wf', [node])
+        if pause:
+            await repository.pause_task(WORKSPACE, first.uuid)
+        await reconciler.reconcile_workflow(WORKSPACE, 'wf', [])
+        assert await repository.list_tasks(WORKSPACE) == []
+
+        await reconciler.reconcile_workflow(WORKSPACE, 'wf', [node])
+        (restored,) = await repository.list_tasks(WORKSPACE)
+        assert restored.uuid == first.uuid
+        assert restored.archived_at is None and restored.archive_reason is None
+        assert restored.enabled and restored.manual_paused is pause
+        assert restored.status == ('paused' if pause else 'active')
+        assert (restored.next_run_at is None) is pause
+        if pause:
+            due = dt.datetime(2030, 1, 1, 9)
+            await repository.resume_task(WORKSPACE, restored.uuid, next_run_at=due)
+            resumed = await repository.get_task(WORKSPACE, restored.uuid)
+            assert resumed.status == 'active' and not resumed.manual_paused and resumed.next_run_at == due
+    finally:
+        await engine.dispose()
 
 
 async def test_reprojecting_an_unchanged_interval_keeps_its_pending_occurrence():

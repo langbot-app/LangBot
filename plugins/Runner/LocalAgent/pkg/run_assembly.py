@@ -10,6 +10,7 @@ from langbot_plugin.api.entities.builtin.runner import RunnerContext
 
 from pkg.agent_core import AgentLoop, LangBotContextHooks, LangBotModelAdapter, LangBotToolExecutor
 from pkg.agent_core.langbot import LangBotSteeringPuller
+from pkg.agent_core.loop import RunUsage
 from pkg.box import SANDBOX_TOOLS, LocalAgentBox
 from pkg.config import (
     get_max_tool_iterations,
@@ -56,8 +57,8 @@ class AgentRunAssembler:
         box = self.box if self.box.needed(allowed_tools) else None
         if box is None:
             allowed_tools -= SANDBOX_TOOLS
-        elif self.ctx.input.attachments:
-            await box.prepare()
+        box_tools = box.tool_names if box else set()
+        allowed_tools.difference_update(box_tools)
         input_tools = AgentRunExternalTools(self.api, self.ctx)
         readers = [
             tool
@@ -72,7 +73,7 @@ class AgentRunAssembler:
         tool_execution_mode = get_tool_execution_mode(self.ctx.config)
         remove_think = get_remove_think(self.ctx.config)
         workspace_manager = await WorkspaceToolsManager.discover(self.api, self.ctx)
-        workspace_manager.resolve_conflicts(allowed_tools)
+        workspace_manager.resolve_conflicts(allowed_tools | box_tools)
 
         tools = await self._build_tools(allowed_tools)
         tools.extend(workspace_manager.tools)
@@ -100,10 +101,11 @@ class AgentRunAssembler:
             local_tools[spec["name"]] = read
 
         tool_executor = LangBotToolExecutor(
-            box or self.api,
+            self.api,
             all_allowed_tools,
             max_result_chars=max_tool_result_chars,
             workspace_manager=workspace_manager,
+            call_tool=box.call_tool if box else None,
         )
         tool_executor.local_tools.update(local_tools)
         if box:
@@ -112,14 +114,20 @@ class AgentRunAssembler:
         # Resolve only attempted models, after all request-level tool schemas are known.
         levels = model_reasoning_levels(self.ctx.config)
         contexts = self.ctx.runtime.metadata.get("model_contexts") or {}
+        usage = RunUsage()
 
         def model_context(model_id: str) -> ContextCompactor:
             hints = contexts.get(model_id, {})
             level = levels.get(model_id, "provider_default")
-            funcs = [] if hints.get("supports_tools") is False else tools
+            funcs = tools
+            if hints.get("supports_tools") is False:
+                names = hints.get("tool_names", ())
+                funcs = [tool for tool in tools if tool.name in names]
             return ContextCompactor(
                 ContextBudget.from_context(self.ctx, hints),
-                summarizer=LLMContextSummarizer(self.api, model_id, remove_think=remove_think, reasoning_level=level),
+                summarizer=LLMContextSummarizer(
+                    self.api, model_id, record_usage=usage.record, remove_think=remove_think, reasoning_level=level
+                ),
                 token_counter=HostContextTokenCounter(self.api, model_id, funcs, reasoning_level=level),
             )
 
@@ -129,10 +137,12 @@ class AgentRunAssembler:
             self.ctx,
             budget=primary.budget,
             workspace_manager=workspace_manager,
+            attachment_references=box.references if box else None,
         )
         initial_frame = await source.load_frame()
 
         return AgentLoop(
+            usage=usage,
             model_ids=model_ids,
             model_adapter=LangBotModelAdapter(self.api, remove_think=remove_think, reasoning_levels=levels),
             # The model hook budgets the original frame on the first attempt and on fallback.

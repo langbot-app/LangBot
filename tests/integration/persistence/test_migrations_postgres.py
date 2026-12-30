@@ -915,6 +915,8 @@ class TestPostgreSQLTenantRuntime:
                 workspace_uuid = await conn.scalar(text("SELECT uuid FROM workspaces WHERE source = 'local'"))
                 tenant_setting = await conn.scalar(text("SELECT current_setting('langbot.workspace_uuid', true)"))
                 visible_workspaces = await conn.scalar(text('SELECT COUNT(*) FROM workspaces'))
+                assert await conn.scalar(text("SELECT to_regclass('langbot_vectors')")) is None
+                assert await conn.scalar(text("SELECT to_regclass('ix_knowledge_text_search')")) is not None
             assert workspace_uuid == tenant_setting
             assert visible_workspaces == 1
 
@@ -959,6 +961,71 @@ class TestPostgreSQLTenantRuntime:
             assert scopes[-1] == (workspace_uuid, None)
             await service.get_execution_binding(workspace_uuid)
             assert writes == before + 2
+
+            # The host read still establishes the transaction-local tenant.
+            # Only its independent checkout can omit the extra probe.
+            from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
+            from langbot.pkg.persistence.databases import postgresql
+
+            probes = []
+            ping = postgresql._ping_asyncpg
+
+            def observe(*args):
+                probes.append(True)
+                return ping(*args)
+
+            monkeypatch.setattr(postgresql, '_ping_asyncpg', observe)
+            # Fixed binding reads use the singleton scope setup as the checkout probe.
+            before = writes
+            async with manager.tenant_scope(workspace_uuid):
+                binding = await service.get_execution_binding(workspace_uuid)
+            assert binding.workspace_uuid == workspace_uuid
+            assert writes == before + 1 and scopes[-1] == (workspace_uuid, None)
+            assert not probes and engine.pool.checkedout() == 0
+            assert await manager.read_local_workspace_projection(other) is NotImplemented
+            async with manager.tenant_uow(workspace_uuid):
+                assert await manager.read_local_workspace_projection(workspace_uuid) is NotImplemented
+            probes.clear()
+            ledger = RunLedgerStore(manager.get_db_engine())
+            returned_by = []
+
+            @sa.event.listens_for(engine, 'checkin')
+            def capture_return(connection, record):
+                returned_by.append(asyncio.current_task())
+
+            before = writes
+            async with manager.tenant_scope(workspace_uuid):
+                assert await ledger.get_run('absent', manager=manager, workspace_uuid=workspace_uuid) is None
+            assert writes == before + 1 and scopes[-1] == (workspace_uuid, None)
+            assert not probes and engine.pool.checkedout() == 0
+            assert returned_by == [asyncio.current_task()]
+            with pytest.raises(asyncio.CancelledError):
+                async with manager._oss_read_transaction():
+                    raise asyncio.CancelledError
+            assert engine.pool.checkedout() == 0
+            assert await ledger.get_run('absent') is None
+            assert len(probes) == 1
+
+            # Drop the exact driver after checkout, before scope setup.
+            # Only the recovery path probes, and no business SQL is replayed.
+            @sa.event.listens_for(engine, 'checkout', once=True)
+            def disconnect(connection, record, proxy):
+                connection.driver_connection.terminate()
+
+            ledger_reads = []
+
+            @sa.event.listens_for(engine, 'before_cursor_execute')
+            def observe_reads(conn, cursor, statement, parameters, context, executemany):
+                if 'FROM agent_run ' in statement.replace('\n', ' '):
+                    ledger_reads.append(statement)
+
+            assert await ledger.get_run('absent', manager=manager, workspace_uuid=workspace_uuid) is None
+            assert len(probes) == 2 and len(ledger_reads) == 1
+            assert engine.pool.checkedout() == 0
+            before = writes
+            assert await ledger.get_run('absent', manager=manager, workspace_uuid=workspace_uuid) is None
+            assert writes == before + 1 and scopes[-1] == (workspace_uuid, None)
+            assert len(probes) == 2 and len(ledger_reads) == 2 and engine.pool.checkedout() == 0
         finally:
             await _dispose_manager(manager)
 
@@ -1238,9 +1305,9 @@ class TestPostgreSQLTenantRuntime:
                 async def aclose(self):
                     return None
 
-            # Registered on the manager so the staged reload manager inherits it.
+            runtime_application.discover = SimpleNamespace(get_components_by_kind=lambda kind: [])
+            await model_manager.initialize()
             model_manager.requester_dict = {'capacity-probe': CapacityRequester}
-            await model_manager.load_models_from_db()
 
             platform_manager = PlatformManager(runtime_application)
             platform_manager.load_bot = AsyncMock()
@@ -1307,10 +1374,9 @@ class TestPostgreSQLTenantRuntime:
                 statement_counts,
             )
 
-            assert len(model_manager.provider_dict) == workspace_count
-            assert len(model_manager.llm_model_dict) == workspace_count
-            assert len(model_manager.embedding_model_dict) == workspace_count
-            assert len(model_manager.rerank_model_dict) == workspace_count
+            assert model_manager.loaded_workspaces == 0
+            model_tables = ('model_providers', 'llm_models', 'embedding_models', 'rerank_models')
+            assert all(statement_counts[name] == 0 for name in model_tables), statement_counts
             assert platform_manager.load_bot.await_count == workspace_count
             assert len(pipeline_manager.pipelines) == workspace_count
             assert len(rag_manager.knowledge_bases) == workspace_count
@@ -1326,9 +1392,20 @@ class TestPostgreSQLTenantRuntime:
             assert len(plugin_handler.reconciled) == workspace_count
             assert len(plugin_handler.bindings) == workspace_count
             assert plugin_handler.reconcile_timeout == 300.0
-            assert all(count == workspace_count for count in statement_counts.values()), statement_counts
+            assert all(count == workspace_count for name, count in statement_counts.items() if name not in model_tables)
             if max_elapsed is not None:
                 assert elapsed <= max_elapsed
+
+            # Exercise a cold read through the restricted Cloud role and its placement fence.
+            models = await model_manager.runtime_llm_models_for_workspace(contexts[0])
+            assert set(models) == {'capacity-llm-000000'}
+            assert (
+                await model_manager.get_model_by_uuid(contexts[0], 'capacity-llm-000000')
+                is models['capacity-llm-000000']
+            )
+            assert model_manager.lazy_loads_total == model_manager.loaded_workspaces == 1
+            assert len(model_manager.embedding_model_dict) == len(model_manager.rerank_model_dict) == 1
+            assert all(statement_counts[name] == 1 for name in model_tables), statement_counts
         finally:
             cleanup_errors: list[BaseException] = []
             if measured_engine is not None:

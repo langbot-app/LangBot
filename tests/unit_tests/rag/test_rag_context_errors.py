@@ -21,8 +21,8 @@ class _ScalarResult:
     def __init__(self, value):
         self.value = value
 
-    def scalar_one_or_none(self):
-        return self.value
+    def first(self):
+        return None if self.value is None else (self.value, 'legacy')
 
 
 def _request(workspace='workspace-a'):
@@ -66,7 +66,7 @@ async def test_rag_runtime_requires_complete_execution_context(context):
 
 @pytest.mark.asyncio
 async def test_rag_runtime_rejects_missing_workspace_service():
-    service = RAGRuntimeService(SimpleNamespace())
+    service = RAGRuntimeService(SimpleNamespace(persistence_mgr=None))
 
     with pytest.raises(WorkspaceRequiredError, match='execution service is unavailable'):
         await service._validate_execution_context(CONTEXT)
@@ -78,7 +78,7 @@ async def test_rag_runtime_rejects_wrong_instance_before_database_lookup():
     service = RAGRuntimeService(app)
 
     with pytest.raises(WorkspaceRequiredError, match='another LangBot instance'):
-        await service._resolve_knowledge_base_uuid(CONTEXT, 'kb-a')
+        await service._resolve_knowledge_base(CONTEXT, 'kb-a')
 
     app.persistence_mgr.execute_async.assert_not_awaited()
 
@@ -89,7 +89,7 @@ async def test_rag_runtime_maps_unknown_collection_to_workspace_not_found():
     service = RAGRuntimeService(app)
 
     with pytest.raises(WorkspaceNotFoundError, match='Knowledge base not found'):
-        await service._resolve_knowledge_base_uuid(CONTEXT, 'missing')
+        await service._resolve_knowledge_base(CONTEXT, 'missing')
 
 
 @pytest.mark.asyncio
@@ -98,7 +98,7 @@ async def test_rag_runtime_rejects_empty_collection_id(collection_id):
     service = RAGRuntimeService(_runtime_app())
 
     with pytest.raises(WorkspaceNotFoundError, match='Knowledge base not found'):
-        await service._resolve_knowledge_base_uuid(CONTEXT, collection_id)
+        await service._resolve_knowledge_base(CONTEXT, collection_id)
 
     service.ap.persistence_mgr.execute_async.assert_not_awaited()
 
@@ -131,18 +131,18 @@ async def test_runtime_knowledge_base_store_artifact_rejects_invalid_runtime_con
 async def test_runtime_knowledge_base_store_artifact_schedules_file_with_source_context():
     app = _runtime_app()
     app.artifact_service = SimpleNamespace(
-        get=AsyncMock(return_value={'name': 'guide.md', 'size': 123}),
+        get=AsyncMock(return_value={'id': 'artifact-a', 'name': 'guide.md', 'size': 123}),
     )
     entity = KnowledgeBase(uuid='kb-a', workspace_uuid='workspace-a', name='KB', collection_id='kb-a')
     runtime = RuntimeKnowledgeBase(app, entity, CONTEXT)
     runtime._schedule_file = AsyncMock(return_value=17)
     request = _request()
 
-    result = await runtime.store_artifact(request, 'artifact-a', parser_plugin_id='parser-a')
+    result = await runtime.store_artifact(request, 'artifact-a')
 
     assert result == 17
     app.artifact_service.get.assert_awaited_once_with(request, 'artifact-a')
-    scheduled_context, file_data, parser_plugin_id, file_size = runtime._schedule_file.await_args.args
+    scheduled_context, file_data, file_size = runtime._schedule_file.await_args.args
     assert scheduled_context == ExecutionContext.from_request(request)
     uuid.UUID(file_data['uuid'])
     assert {key: file_data[key] for key in file_data if key != 'uuid'} == {
@@ -153,9 +153,13 @@ async def test_runtime_knowledge_base_store_artifact_schedules_file_with_source_
         'status': 'pending',
         'artifact_id': 'artifact-a',
     }
-    assert parser_plugin_id == 'parser-a'
     assert file_size == 123
-    assert runtime._schedule_file.await_args.kwargs == {'source_context': request}
+    assert runtime._schedule_file.await_args.kwargs == {
+        'source_context': request,
+        'upload_key': None,
+        'archive': None,
+        'convert_to_markdown': True,
+    }
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import aclosing
 
 import abc
+import importlib.util
 import asyncio
 import typing
 import time
@@ -379,6 +380,10 @@ class RuntimeProvider:
             else:
                 return result
 
+        except asyncio.CancelledError:
+            status = 'error'
+            error_message = 'Embedding invocation cancelled'
+            raise
         except Exception as e:
             status = 'error'
             error_message = str(e)
@@ -678,6 +683,14 @@ class ProviderAPIRequester(metaclass=abc.ABCMeta):
 
     requester_cfg: dict[str, typing.Any] = {}
 
+    # Top-level modules from optional extras this requester imports lazily.
+    # Deployments without them (Cloud, slim images) cannot run the requester.
+    required_modules: tuple[str, ...] = ()
+
+    @classmethod
+    def is_available(cls) -> bool:
+        return all(importlib.util.find_spec(module) is not None for module in cls.required_modules)
+
     def __init__(self, ap: app.Application, config: dict[str, typing.Any]):
         self.ap = ap
         self.requester_cfg = {**self.default_config}
@@ -849,3 +862,37 @@ class ProviderAPIRequester(metaclass=abc.ABCMeta):
             tuple[bytes, str]: (音频字节数据, mime 类型)
         """
         raise NotImplementedError('This requester does not support tts')
+
+
+class LocalEmbeddingRequester(ProviderAPIRequester):
+    """Share one off-loop initialization attempt per local embedding requester."""
+
+    _embedding_function = None
+    _initializing: asyncio.Task[None] | None = None
+
+    @staticmethod
+    @abc.abstractmethod
+    def _create_embedding_function():
+        """Import the backend and construct its embedding function on a worker."""
+
+    async def initialize(self) -> None:
+        if self._embedding_function is not None:
+            return
+
+        if self._initializing is None:
+            self._initializing = asyncio.create_task(self._initialize())
+            self._initializing.add_done_callback(self._initialization_done)
+
+        # Cancelling a caller cannot stop a running constructor. Keep it available
+        # for other callers, including one arriving after the last waiter left.
+        await asyncio.shield(self._initializing)
+
+    async def _initialize(self) -> None:
+        self._embedding_function = await asyncio.to_thread(self._create_embedding_function)
+
+    def _initialization_done(self, task: asyncio.Task[None]) -> None:
+        self._initializing = None
+        if not task.cancelled():
+            # Retrieve failures even if all waiters were cancelled. Awaiters
+            # still receive the original exception and a later call can retry.
+            task.exception()

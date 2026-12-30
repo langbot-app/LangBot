@@ -12,7 +12,6 @@ title: "コンテキスト API"
 | Runner | `run(ctx)` または `handler(ctx)` | `RunnerContext` |
 | KnowledgeEngine | `ingest(context)`、`retrieve(context)` | `IngestionContext`、`RetrievalContext` |
 | KnowledgeRetriever | `retrieve(context)` | `RetrievalContext` |
-| Parser | `parse(context)` | `ParseContext` |
 | Page | `handle_api(request)` | `PageRequest` |
 
 このページでは、コンテキストのデータとメソッドのみを説明します。モデル、ナレッジベース、ストレージなどの LangBot 機能には `self.plugin` を使用します。詳細は [LangBot API](/ja/plugin/dev/apis/common) を参照してください。プラットフォーム操作は[プラットフォーム API](/ja/plugin/dev/apis/platform)に記載しています。
@@ -56,10 +55,15 @@ sender_id = event.sender_id
 | `await event_context.create_new_conversation()` | `dict[str, Any]` | 現在のチャット会話をクリアし、後続リクエストで新しい会話を作成 |
 | `await event_context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 現在のチャットの Local Agent に設定されたナレッジベースを取得 |
 | `await event_context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 現在のチャットに設定されたナレッジベースを検索 |
+| `await event_context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 同じナレッジベース内でヒットした断片の前後を読む |
 | `event_context.prevent_default()` | - | 現在のイベントのデフォルト処理を停止 |
 | `event_context.prevent_postorder()` | - | 後続プラグインによる現在のイベント処理を停止 |
 
 `reply()` は [MessageChain](/ja/plugin/dev/apis/messages) を受け取ります。リクエスト変数、返信、チャットのナレッジベース API には、関連付けられたリクエストが必要です。`retrieve_knowledge()` の `kb_id` は `list_pipeline_knowledge_bases()` の結果から指定します。
+
+各リクエストで `chunk_id`（検索結果の `id`）または `document_id`（検索結果のメタデータ）のどちらかを指定します。断片を指定した場合、`window=1` は前後 1 件ずつを含みます。文書を指定した場合は `offset` と `limit` を渡し、`next_offset` が null になるまで続きを取得できます。長い断片の続きは同じ `chunk_id` と `window=0` を使い、`next_text_offset` を `text_offset` に指定します。読み取りは現在のリクエストに関連付けられたナレッジベースに限られます。
+
+Core、Runtime、SDK が本文の読み取りに対応している場合、Runner は `await ctx.api.read_knowledge_base(kb_id, chunk_id=hit["id"], window=1)` を呼び出せます。現在の実行に検索が許可された LangRAG 全文検索用ナレッジベースのうち、索引作成が完了した文書だけが対象です。前後各 3 件、文書単位では 1 ページあたり 10 件まで取得できます。戻り値は `document_id`、`items`、`next_offset` を含みます。ベクトル検索と旧形式のナレッジベースでは引き続き検索を使用してください。
 
 `prevent_default()` はデフォルトフローを停止できるイベントにのみ作用します。詳細は[メッセージライフサイクルイベント](/ja/plugin/dev/apis/pipeline-events#デフォルト動作を阻止)を参照してください。
 
@@ -101,6 +105,7 @@ SDK は現在のサブコマンドに入る前に `context.shift()` を呼び出
 | `await context.create_new_conversation()` | `dict[str, Any]` | 現在のチャット会話をクリアし、後続リクエストで新しい会話を作成 |
 | `await context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 現在のチャットの Local Agent に設定されたナレッジベースを取得 |
 | `await context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 現在のチャットに設定されたナレッジベースを検索 |
+| `await context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 同じナレッジベース内でヒットした断片の前後を読む |
 
 これらのリクエストメソッドは EventListener と同じ動作です。登録方法と戻り値は [Command コンポーネント](/ja/plugin/dev/components/command)を参照してください。
 
@@ -143,6 +148,12 @@ sender_id = session.sender_id
 text = ctx.input.to_text()
 event_type = ctx.event.event_type
 ```
+
+`ctx.input.to_text()` は元のメッセージを読みます。スケジュールでは空の場合があります。各ターンで次のどちらかを選んでください。両方のメソッドに `langbot-plugin>=0.7.37,<0.8` が必要です。Core、Plugin Runtime、開発版 SDK は同じチェックアウトのものを使ってください。Runtime は Runner の読み込み前に SDK のバージョンを確認します。
+
+**テキスト Runner** は `ctx.get_turn_input(text=None)` でタスクと信頼できない参考情報を一つの文字列として取得します。加工したテキストを渡せば添付ファイルのラベルを維持できます。セッション制御コマンドはそのまま返ります。
+
+**構造化 Runner** は `ctx.get_scheduled_task()` で `ScheduledTurn` または `None` を取得します。`task.system_instruction()` と `task.task_data()` を使い、Agent やエンドユーザーの指示はユーザー権限のデータとして扱います。`await ctx.get_prompt()`（`GET_PROMPT`、`prompt_get` が必要）で有効なプロンプトと今回の参考情報を一度取得し、テキスト版を重ねて追加しないでください。
 
 ### コンテキストデータ
 
@@ -256,7 +267,15 @@ if data is None:
 
 `await ctx.read_input_attachment_content(ref, mode="auto", offset=0, max_chars=8192, page_start=1, page_end=None)` は同じrun権限で、制限付きテキストまたは構造化メディアを返します。モードと制限は [Artifactの読み取り](/ja/develop/artifacts) を参照してください。新メソッドには対応するCore、SDK、Runtimeが必要です。LocalAgentと一緒に更新してください。
 
+`ctx.context.available_apis` で `input_attachments` と `input_attachment_batches` の両方が許可されている場合、`await ctx.api.read_input_attachments(refs)` で実行に紐づく添付ファイルをまとめて読み取れます。現在の実行から重複のない参照を 1〜20 件指定すると、指定した順に `list[InputAttachmentData]` が返ります。1 回の合計は元データで 4 MiB までです。同じファイルを異なる参照で指定した場合も、参照ごとに実行の読み取り量に加算されます。権限が無効な参照があると全件が失敗します。失敗後に自動で個別の読み取りを再試行しないでください。
+
+旧 SDK との互換性のため、`getattr(ctx.context.available_apis, "input_attachment_batches", False)` で確認できます。一括読み取りが利用できない場合、1 件だけ必要な場合、合計が上限を超える場合は、個別またはチャンク単位の読み取りを使ってください。
+
 `await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` は添付ファイルの一部を読み取ります。Runner は最大 100 MiB のファイルを、全体をメモリに保持せずに保存できます。`chunk.is_last` になるまで `offset + len(chunk.data)` から続けて読み取ります。先に `ctx.context.available_apis.input_attachment_chunks` を確認し、古い Host では 10 MiB までの `read_input_attachment` を使用してください。
+
+アダプターのストリームまたは HTTP(S) URL で提供されるファイルは、Host が一時ファイルに分割して書き込みます。初回の読み取りはスナップショットの完成を待つため、返される合計サイズと後続の読み取り内容が一致します。異なるファイルは並行してダウンロードできます。一括読み取りと Box へのインポートは引き続き 1 ファイル 10 MiB が上限です。
+
+読み取れない添付ファイルを個別にスキップできる場合は、SDK 0.7.38 の `langbot_plugin.api.agent_tools.upload_inputs` から `upload_inputs` をインポートします。`await upload_inputs(ctx)` を呼び出し、各項目の `item.decode()` でアップロードするデータを取得します。Host の読み取りに失敗してもインラインのコピーは使用しません。プロバイダーが旧形式のファイル URL 要素を扱える場合に限り、`include_file_urls=True` を指定します。SDK は URL をダウンロードしません。
 
 ### Box と添付ファイル
 
@@ -264,9 +283,12 @@ Box の有効化、取得、再利用方針は Runner が決めます。リソ�
 
 | メソッド | 戻り値 | 説明 |
 | --- | --- | --- |
+| `ctx.planned_box_files()` | `RunBoxFiles` / `None` | 任意の Host パス情報をローカルで取得。Box の確保やファイルの読み込みは行わない |
+| `await ctx.open_box(reuse_key, options=None)` | `BoxBinding` | 1 回の Host 呼び出しで Box を取得してバインドする。実行終了時に Host が解除する。各ツールの権限は引き続き必要 |
 | `await ctx.bind_box(box_id)` | `BoxBinding` | Box を現在の実行にバインドし、`box_id`、`outbox` を返す。同じ実行内では変更不可 |
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | 入力の `ref` を指定してインポート。省略時は全件。サンドボックスの `path` を返す |
-| `await ctx.export_box_files(paths)` | `list[BoxFile]` | 指定したサンドボックスの絶対パスを一時 Artifact として登録。メッセージは送信しない |
+| `await ctx.export_selected_box_files(paths)` | `list[BoxFile]` | 今回指定した未送信ファイルだけをパス順に返す |
+| `await ctx.export_box_files(paths)` | `list[BoxFile]` | 指定したサンドボックスの絶対パスを登録し、以前の分も含めて今回の実行の未送信ファイルをすべて返す |
 | `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `BoxFile` | 選択したファイルの内容を現在の実行の一時出力として登録する |
 | `await ctx.read_run_file(file_id, **options)` | `list[dict]` | 出力ファイルを制限付きテキストまたは構造化画像・PDF として読み取る |
 | `await ctx.commit_run_files(file_ids)` | `list[BoxFile]` | 実行対象のポリシーで許可された受取人へ出力を公開する |
@@ -278,19 +300,23 @@ Runner は自身の実行ディレクトリで生成したファイルを、Box 
 
 リモート Runner は接続先サービスのファイル API を利用します。Dify、n8n、Multica、DeerFlow、Langflow、WeKnora は今回の応答に含まれる成果物を返信できます。Langflow が添付ファイルを受け取るには入力用のコンポーネントを指定します。Coze と DashScope のワークフローでは、設定済みの LangBot Asset Gateway の `deliver_output_bytes` で 512 KiB 以下のファイルを明示的に返せます。TBox は対応する画像の返信を扱えます。入力と設定の条件は各プラグインの README を参照してください。`output-files-enabled` を `false` にするとリモートファイルの返信を無効にできます。
 
-`BoxFile` は `id`、`name`、`type`、`size`、任意の `path` を含みます。出力ファイルには `artifact_id`、`mime_type`、`digest`、`lifecycle`、`expires_at` も含まれます。`id` は従来どおり run 内の UUID ハンドルで、読み取り、commit、返信にはこの値を使います。`artifact_id` はアカウントの Artifact API の権限を与えません。入力添付ファイルのメタデータは変わらず、明示的にインポートして初めてサンドボックスのパスが生成されます。出力ハンドルは今回の run に属し、重複送信できません。
+実行ごとに一つのプランを共有し、サンドボックスの初回利用時に `await plan.open(ctx, lambda: reuse_key)` を呼びます。コマンドやファイル操作では `plan.inputs[ref]` の完全なパスを使い、出力先は `plan.outbox` とします。Host は参照された入力と出力先を初回利用時に準備します。プログラム内でパスを組み立てる場合は明示的なインポートが必要です。プランがない場合は従来のバインドとインポートの API を使います。入力メタデータは変わりません。
+
+`BoxFile` は `id`、`name`、`type`、`size`、任意の `path` を含みます。出力ファイルには `artifact_id`、`mime_type`、`digest`、`lifecycle`、`expires_at` も含まれます。`id` は従来どおり run 内の UUID ハンドルで、読み取り、commit、返信にはこの値を使います。`artifact_id` はアカウントの Artifact API の権限を与えません。出力ハンドルは今回の run に属し、重複送信できません。
 
 `read_run_file` は [Artifact の読み取り](/ja/develop/artifacts) と同じモード、文字範囲、ページ範囲を使用し、実行中は送信後も読み取れます。commit には明示的な公開ポリシーが必要で、開始時に固定し、提出時に再確認します。受取人は終了後もアカウント Artifact API で管理できますが、ほかのアカウント、キー、run に権限は付与されません。初回公開では `lifecycle="persistent"`、`expires_at=None` となり、再試行は後からの release を維持します。エクスポート、読み取り、返信は自動 commit しません。未公開出力には時間制限付きクリーンアップを行い、失敗時は元の 24 時間の期限が適用されます。設定は [公開と解放](/ja/develop/artifacts#runner-の出力ファイル) を参照してください。
 
 元ファイルの削除は一括登録が完了してから行います。登録失敗時はサンドボックスの元ファイルを保持します。登録後の削除失敗では、返された ID は受理済みのままで warning が付きます。その ID を保持し、重複送信しないでください。プラットフォームへのファイル返信は登録済み Artifact のバイト列を読み取ります。汎用の run ファイル用 HTTP API はありません。
 
-ネイティブツールやファイル操作の前に Box をバインドします。Box を共有しても添付ディレクトリは実行ごとに分かれます。`ctx.variables` の公開リクエスト変数で再利用キーを計算できます。
+まず `await ctx.api.get_box_status()` で状態を確認します。Host が `required_reuse_key` を指定した場合は、その値を `ctx.open_box()` に渡してください。指定がなければ `ctx.variables` から再利用キーを計算できます。Box を共有しても添付ディレクトリは実行ごとに分かれます。
+
+どちらの方法もメッセージを送信しません。今回の対象だけを取得する場合は `export_selected_box_files`、実行中の未送信ファイルすべてを取得する場合は `export_box_files` を使います。空のリストは今回の対象に未送信ファイルがないことを示します。タイムアウトや不正な応答の後は自動で再試行しないでください。
 
 チャットでは `ctx.delivery.automatic_reply` が `True` になり、`RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])` で添付を返せます。Agent とプラグインプロセッサーは `ctx.reply_files()` で明示的に送信します。
 
-自動返信では、`RunnerResult.message_completed` はそれぞれ独立したメッセージとして送信されるため、Runner は回答の前に進捗メッセージを送れます。`RunnerResult.message_delta` はストリーミング対応プラットフォームでは 1 つのストリーミングメッセージを更新します。それ以外では完了したメッセージだけが送信され、delta だけで終わる実行は最後の結果を 1 回送信します。
+自動返信では、`RunnerResult.message_completed` はそれぞれ独立したメッセージとして送信されるため、Runner は回答の前に進捗メッセージを送れます。`RunnerResult.message_delta` はストリーミング対応プラットフォームでは 1 つのストリーミングメッセージを更新します。それ以外では完了したメッセージだけが送信され、delta だけで終わる実行は最後の結果を 1 回送信します。完了メッセージの内容がコンテンツブロックのリストの場合は、テキストブロックを順に連結して 1 件のメッセージとして送信します。
 
-外部ランナーも `AgentRunExternalTools` で同じ手順を使用できます：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files`、`langbot_read_run_file`。入力添付ファイルを読み取れる場合は `langbot_read_input_attachment` も利用できます。イベントへの返信権限がある場合は `langbot_reply_files` も利用できます。すべての呼び出しに現在の実行の権限が適用されます。commit は明示的な Runner API 呼び出しであり、既定のモデルツールには含まれません。
+外部ランナーも `AgentRunExternalTools` で同じ手順を使用できます：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files`、`langbot_read_run_file`。入力添付ファイルを読み取れる場合は `langbot_read_input_attachment` も利用できます。イベントへの返信権限がある場合は `langbot_reply_files` も利用できます。`reuse_key` を省略した場合は、status の必須キー、会話 ID、実行 ID の順に使用します。すべての呼び出しに現在の実行の権限が適用されます。commit は明示的な Runner API 呼び出しであり、既定のモデルツールには含まれません。
 
 ### プロンプト、履歴、イベント
 
@@ -347,7 +373,7 @@ Runner は自身の実行ディレクトリで生成したファイルを、Box 
 
 Runner の実行中に `self.plugin` から呼び出すモデル、ツール、ナレッジベース、ストレージ、プラットフォーム API は、自動的に現在の実行へ関連付けられ、`ctx.resources` に基づいて再検証されます。`run_id` を渡す必要はありません。ハンドラー終了後にバックグラウンドタスクからこのコンテキストや実行に紐づく呼び出しを使用しないでください。
 
-次のメソッドも実行中に `self.plugin` または `ctx.api` から呼び出せます。これらは特定の実行に紐づかないため、インストールに付与された[プラグインの機能](/ja/plugin/dev/permissions#機能)で認可され、`ctx.resources` の制限は受けません：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`、`list_parsers`、`invoke_parser`。実行中の `send_message` も `timeout` を受け付けますが、実行の期限を超えることはありません。省略時の既定は 180 秒です。`langbot-plugin` 0.7.31 以降が必要です。それ以前のバージョンでは、実行中にこれらのメソッドを呼ぶと `AttributeError` になります。
+次のメソッドも実行中に `self.plugin` または `ctx.api` から呼び出せます。これらは特定の実行に紐づかないため、インストールに付与された[プラグインの機能](/ja/plugin/dev/permissions#機能)で認可され、`ctx.resources` の制限は受けません：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`。実行中の `send_message` も `timeout` を受け付けますが、実行の期限を超えることはありません。省略時の既定は 180 秒です。`langbot-plugin` 0.7.31 以降が必要です。それ以前のバージョンでは、実行中にこれらのメソッドを呼ぶと `AttributeError` になります。
 
 `ctx.api` は低レベルの実行スコーププロキシです。通常のコンポーネントコードでは、このページに記載した `ctx` メソッドと、LangBot API 用の `self.plugin` を使用してください。このほか同期メソッド `ctx.api.get_allowed_models()`、`ctx.api.get_allowed_tools()`、`ctx.api.get_allowed_knowledge_bases()` があり、この実行に許可されたリソースのコピーを返します。内容は `ctx.resources.models`、`ctx.resources.tools`、`ctx.resources.knowledge_bases` と同じです。
 
@@ -357,11 +383,10 @@ Runner の実行中に `self.plugin` から呼び出すモデル、ツール、�
 
 | コンポーネントの入口 | 主なデータ | コンポーネントガイド |
 | --- | --- | --- |
-| `KnowledgeEngine.ingest(context: IngestionContext)` | ファイル、対象ナレッジベース、作成設定、解析結果 | [KnowledgeEngine](/ja/plugin/dev/components/knowledge-engine#ドキュメント取り込み) |
+| `KnowledgeEngine.ingest(context: IngestionContext)` | ファイル、対象ナレッジベース、作成設定、解析結果 | [KnowledgeEngine](/ja/plugin/dev/components/knowledge-engine#ドキュメントの取り込み) |
 | `KnowledgeEngine.retrieve(context: RetrievalContext)` | クエリ、対象ナレッジベース、検索設定、フィルター | [KnowledgeEngine](/ja/plugin/dev/components/knowledge-engine#ナレッジ検索) |
 | `KnowledgeRetriever.retrieve(context: RetrievalContext)` | クエリと外部ナレッジベース設定 | [KnowledgeRetriever](/ja/plugin/dev/components/knowledge-retriever#検索コンテキスト) |
-| `Parser.parse(context: ParseContext)` | ファイル内容、ファイル名、MIME タイプ、メタデータ | [Parser](/ja/plugin/dev/components/parser#解析メソッド) |
-| `Page.handle_api(request: PageRequest)` | エンドポイント、HTTP メソッド、本文、ヘッダー | [Page](/ja/plugin/dev/components/page#pagerequest-フィールド) |
+| `Page.handle_api(request: PageRequest)` | エンドポイント、HTTP メソッド、本文、ヘッダー | [Page](/ja/plugin/dev/components/page#pagerequestフィールド) |
 
 ## ACP daemon のファイル返信
 

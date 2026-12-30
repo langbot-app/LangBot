@@ -147,6 +147,35 @@ def recording_transport(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("trigger", ["schedule", "member_schedule"])
+async def test_schedule_without_project_never_falls_back_to_chat(recording_transport, trigger):
+    plugin = PowerContextPlugin()
+    handler = plugin.plugin_runtime_handler = SimpleNamespace()
+    with bind_invocation(handler, config={**CONFIG_A, "scope_id": "chat", "allow_default_scope": True},
+                          binding=_binding("installation-a")):
+        for scope in ("", "default", "project-invalid"):
+            with pytest.raises(ValueError, match="project_scope_id"):
+                await plugin.resolve_query(session=SimpleNamespace(
+                    host_trigger=trigger, scheduled_agent_id="writer", project_scope_id=scope
+                ), query_id=12, create_project=True)
+    assert not RECORD
+
+
+@pytest.mark.asyncio
+async def test_schedule_refuses_foreign_scope_even_if_server_returns_an_id(recording_transport):
+    plugin = PowerContextPlugin()
+    handler = plugin.plugin_runtime_handler = SimpleNamespace()
+    with bind_invocation(handler, config=CONFIG_A, binding=_binding("installation-a")):
+        with pytest.raises(ValueError, match="unrelated"):
+            await plugin.resolve_query(session=SimpleNamespace(
+                host_trigger="schedule", scheduled_agent_id="writer", project_scope_id="project-"+"a"*64
+            ), query_id=12, create_project=True)
+    assert len(RECORD) == 1
+    assert RECORD[0]["json"]["allow_default"] is False
+    assert RECORD[0]["json"]["explicit_scope_id"] is None
+
+
+@pytest.mark.asyncio
 async def test_each_installation_uses_its_own_server_and_token(recording_transport) -> None:
     # One process-wide plugin object and one component object, as in a shared worker.
     handler = SimpleNamespace()

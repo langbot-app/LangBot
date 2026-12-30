@@ -1,6 +1,6 @@
 # ExecutionAPI 操作一览与作用域说明
 
-LangBot Core 通过统一的 `ExecutionAPI` facade 暴露 84 项核心业务能力。插件与 Agent Runner 可以通过统一的授权契约与 SDK 入口调用这些能力。
+LangBot Core 通过统一的 `ExecutionAPI` facade 暴露核心业务能力。插件与 Agent Runner 可以通过统一的授权契约与 SDK 入口调用这些能力。
 
 ## 作用域（Scopes）说明
 
@@ -55,11 +55,12 @@ async for chunk in api.execution.stream(
 - `await api.bind_box(box_id: str) -> BoxBinding`: 绑定当前运行至指定 Box 沙箱。
 - `await api.import_box_attachments(attachment_ids: list[str] | None = None) -> list[BoxFile]`: 将附件导入至绑定的 Box 沙箱。
 - `await api.export_box_files(paths: list[str] | None = None) -> list[BoxFile]`: 从 Box 沙箱导出生成的文件。
-- `await api.read_input_attachment(ref: str) -> InputAttachmentData`: 按 ref 读取当前事件输入附件的字节，无需绑定 Box。Runner 中优先使用 `await ctx.read_input_attachment(attachment)`：Host 不支持时返回 `None`，便于回退到旧逻辑。
+- `await ctx.read_input_attachment(attachment)` 按引用读取单个附件，无需绑定 Box。
+- `await ctx.api.read_input_attachments(refs)` 按请求顺序返回 `list[InputAttachmentData]`。仅在当前运行同时开放 `input_attachments` 和 `input_attachment_batches` 时使用。一次选取 1 到 20 个不同引用，合计最多 4 MiB。每个位置均计入读取预算。整批失败时不自动改为逐件重试。
 
 ---
 
-## 80 项操作完整清单
+## 操作完整清单
 
 本表与 `tests/data/execution_api_catalog.json`（由 LangBot Core 的 `scripts/build/export_execution_catalog.py` 导出）一致，由 `tests/api/test_execution_api_consistency.py` 校验。
 
@@ -99,12 +100,11 @@ async for chunk in api.execution.stream(
 | `execution.vector_delete` | `plugin` | 是 | 否 | 删除特定向量数据 |
 | `execution.vector_list` | `plugin` | 否 | 否 | 列出向量集合中的条目 |
 | `execution.get_knowledge_file_stream` | `plugin` | 是 | 否 | 流式读取知识库文件内容 |
-| `execution.list_parsers` | `plugin` | 否 | 否 | 列出可用的解析器 |
-| `execution.invoke_parser` | `plugin` | 是 | 否 | 调用解析器插件解析文件 |
 | `execution.list_knowledge_bases` | `plugin` | 否 | 否 | 列出插件可访问的知识库 |
 | `execution.retrieve_knowledge` | `plugin_or_run` | 否 | 否 | 检索指定知识库中的切片内容 |
 | `execution.list_pipeline_knowledge_bases` | `plugin` | 否 | 否 | 列出当前查询所属流水线绑定的知识库 |
 | `execution.retrieve_knowledge_base` | `plugin_or_run` | 否 | 否 | 检索指定知识库切片（兼容入口） |
+| `execution.read_knowledge_base` | `plugin_or_run` | 否 | 否 | 在当前查询或运行授权的全文知识库内，按命中块读取相邻原文或按文档分页读取 |
 | `execution.get_prompt` | `run` | 否 | 否 | 获取当前运行预处理后的有效 Prompt |
 | `execution.history_page` | `run` | 否 | 否 | 分页获取当前会话的历史交互记录 |
 | `execution.history_search` | `run` | 否 | 否 | 在当前会话历史中搜索消息 |
@@ -119,9 +119,10 @@ async for chunk in api.execution.stream(
 | `execution.get_box_status` | `plugin_or_run` | 否 | 否 | 获取 Box 沙箱服务运行状态 |
 | `execution.list_boxes` | `plugin_or_run` | 否 | 否 | 列出当前工作区中可用的 Box 沙箱 |
 | `execution.acquire_box` | `plugin_or_run` | 是 | 否 | 申请或复用 Box 沙箱实例 |
+| `execution.open_box` | `run` | 是 | 否 | 获取 Box 并绑定当前运行 |
 | `execution.bind_box` | `run` | 是 | 否 | 将特定 Box 实例与当前运行绑定 |
 | `execution.import_box_attachments` | `run` | 是 | 否 | 导入附件至绑定的 Box 沙箱 |
-| `execution.read_input_attachment` | `run` | 否 | 否 | 按 ref 读取当前事件输入附件的字节 |
+| `execution.read_input_attachment` | `run` | 否 | 否 | 按 ref 读取当前事件输入附件的字节。启用 input_attachment_batches 时可单独传 refs，按序返回 items，最多 20 个不同引用、合计 4 MiB |
 | `execution.read_input_attachment_content` | `run` | 否 | 否 | 按当前 Run 的冻结权限读取输入附件，返回有界文本或结构化媒体 |
 | `execution.export_box_files` | `run` | 是 | 否 | 导出 Box 沙箱生成的文件 |
 | `execution.register_run_output` | `run` | 是 | 否 | 将本次运行选定的文件内容登记为临时输出，返回可用于文件回复的句柄 |

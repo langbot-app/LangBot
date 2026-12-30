@@ -60,6 +60,53 @@ class SuggestTests(unittest.TestCase):
         workflow = 'tests/e2e/test_workflow_e2e.py::test_workflow_command_and_webhook_triggers'
         self.assertTrue(any(workflow in check for check in checks))
 
+    def test_run_files_exercise_storage_and_transport(self):
+        for source, target in (
+            ('input_spool.py', 'test_run_input_snapshot.py'),
+            ('run_inputs.py', 'test_task_inputs.py'),
+            ('run_journal.py', 'test_task_receipts.py'),
+            ('run_ledger_store.py', 'test_task_lifecycle.py'),
+            ('handoff.py', 'test_event_handoff.py'),
+            ('run_ledger_store.py', 'test_handoff_ledger.py'),
+            ('output_files.py', 'test_register_run_output.py'),
+        ):
+            checks = suggest(['src/langbot/pkg/agent/runner/' + source])
+            self.assertTrue({'box', 'persistence', 'permissions'}.issubset(checks['lanes']))
+            self.assertTrue(any(target in item['command'] for item in checks['commands']))
+        checks = suggest(['sdk/src/langbot_plugin/box/file_batches.py'])
+        for target in ('test_file_batches.py', 'test_network_file_plugin_runtime.py'):
+            self.assertTrue(any(target in item['command'] for item in checks['commands']))
+
+    def test_plugin_delegation_runs_without_an_official_consumer(self):
+        for source in ('assignment.py', 'delegation.py'):
+            plan = suggest(['src/langbot/pkg/agent/' + source])
+            self.assertTrue({'persistence', 'permissions'}.issubset(plan['lanes']))
+            for target in ('test_delegation.py', 'test_event_handoff.py', 'p0_permissions'):
+                self.assertTrue(any(target in item['command'] for item in plan['commands']))
+
+    def test_direct_delegation_selects_the_installed_board(self):
+        for source in ('plugins/misc/AgentTeam/main.py', 'src/langbot/pkg/agent/runner/handoff.py'):
+            checks = suggest([source])
+            self.assertTrue({'core', 'permissions'}.issubset(checks['lanes']))
+            commands = ' '.join(item['command'] for item in checks['commands'])
+            self.assertIn('tests/e2e/test_agent_team_delegation.py', commands)
+            self.assertIn('agent_team_journey', commands)
+
+    def test_checkpoint_paths_select_storage_and_runtime(self):
+        for source in (
+            'src/langbot/pkg/api/application/assistant_operations.py',
+            'src/langbot/pkg/box/checkpoint_history.py',
+            'sdk/src/langbot_plugin/box/durable_workspaces.py',
+            'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
+        ):
+            plan = suggest([source])
+            self.assertTrue({'box', 'persistence', 'permissions', 'sdk'}.issubset(plan['lanes']))
+            commands = ' '.join(item['command'] for item in plan['commands'])
+            self.assertIn('test_workspace_checkpoints.py', commands)
+            self.assertIn('tests/box/test_managed_workspace_checkpoint.py', commands)
+            self.assertIn('--extra opensandbox', ' '.join(plan['notes']))
+            self.assertIn('LANGBOT_TEST_WORKSPACE_CHECKPOINT=1', ' '.join(plan['notes']))
+
     def test_removed_test_broadens_selection_without_suggesting_a_missing_file(self):
         removed = 'tests/unit_tests/agent/test_removed.py'
         moved = 'tests/unit_tests/agent/test_resource_builder.py'
@@ -70,7 +117,7 @@ class SuggestTests(unittest.TestCase):
         self.assertTrue(any('tests/unit_tests' in check for check in checks))
 
     def test_empty_and_docs_only_changes_do_not_imply_acceptance(self):
-        for paths in ([], ['docs/en/intro.mdx'], ['web/src/main.tsx']):
+        for paths in ([], ['docs/en/intro.mdx']):
             with self.subTest(paths=paths):
                 data = suggest(paths)
                 self.assertEqual(data['commands'], [])
@@ -78,12 +125,99 @@ class SuggestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             suggest(['../other/test_external.py'])
 
+    def test_browser_changes_suggest_the_installed_pr_suite(self):
+        for path in ('web/src/main.tsx', 'tests/daily/browser_models.py', 'plugins/KnowledgeEngine/LangRAG/main.py'):
+            with self.subTest(path=path):
+                checks = [shlex.split(item['command']) for item in suggest([path])['commands']]
+                self.assertEqual(
+                    sum(
+                        c[-3:] == ['tests/daily/test_browser_journeys.py', '--required-suite', 'browser_pr']
+                        for c in checks
+                    ),
+                    1,
+                )
+
     def test_plugin_page_inputs_select_browser_checks(self):
         for path in ('examples/plugin-page-ui/index.html', 'sdk/src/langbot_plugin/assets/langbot-page-ui.css'):
             with self.subTest(path=path):
                 data = suggest([path])
                 self.assertIn('frontend', data['lanes'])
                 self.assertTrue(any('plugin-page-auth.spec.ts' in item['command'] for item in data['commands']))
+
+    def test_daily_browser_groups_follow_the_changed_surface(self):
+        for path, expected in (
+            ('web/src/app/home/components/assistant/WorkspaceAssistant.tsx', {'assistant'}),
+            ('src/langbot/pkg/api/http/service/assistant_records.py', {'assistant'}),
+            ('web/src/app/home/add-extension/page.tsx', {'extensions', 'pluginpages', 'catalog'}),
+            ('web/src/app/home/agents/AgentDetailContent.tsx', {'extensions'}),
+            ('web/src/app/home/components/space-share/ShareSkillDialog.tsx', {'extensions', 'connected'}),
+            (
+                'web/src/app/home/pipelines/components/pipeline-form/PipelineFormComponent.tsx',
+                {'console', 'sequences', 'editors'},
+            ),
+            ('web/src/app/home/plugins/PluginDetailContent.tsx', {'pluginpages'}),
+            ('src/langbot/pkg/api/http/controller/groups/plugins.py', {'pluginpages', 'restore', 'editors', 'catalog'}),
+            (
+                'web/src/app/home/plugins/components/plugin-installed/plugin-form/PluginForm.tsx',
+                {'pluginpages', 'editors'},
+            ),
+            ('tests/daily/browser_migration.py', {'migration', 'dismissal'}),
+            ('web/tests/daily/knowledge-migration.ts', {'migration', 'dismissal'}),
+            ('web/src/app/home/knowledge/page.tsx', {'migration', 'dismissal'}),
+            ('web/src/app/home/components/space-share/PromptLibraryToolbar.tsx', {'sharing'}),
+            ('web/src/app/home/components/space-share/ShareToSpaceDialog.tsx', {'extensions', 'sharing', 'connected'}),
+            ('web/src/app/home/workflows/market/ShareWorkflowDialog.tsx', {'sharing', 'connected'}),
+            ('src/langbot/pkg/plugin/tombstone.py', {'restore'}),
+            ('tests/daily/browser_pluginpages.py', {'pluginpages', 'restore', 'editors'}),
+            ('web/src/app/home/components/alerts/AlertsPanel.tsx', {'workspace'}),
+            ('web/src/app/home/components/settings-dialog/SettingsDialog.tsx', {'workspace'}),
+            ('src/langbot/pkg/api/http/controller/groups/alerts.py', {'workspace'}),
+            ('src/langbot/pkg/api/http/service/session_push.py', {'bot'}),
+            ('tests/daily/browser_bot.py', {'bot'}),
+            ('web/tests/daily/http-bot.ts', {'survey', 'bot', 'editors'}),
+            ('web/src/app/home/bots/components/bot-form/BotForm.tsx', {'bot', 'editors'}),
+            ('web/src/app/home/components/entity-basic-info/EntityBasicInfoDialog.tsx', {'editors'}),
+            (
+                'web/src/app/home/pipelines/components/pipeline-extensions/PipelineExtension.tsx',
+                {'editors', 'sequences'},
+            ),
+            ('src/langbot/pkg/api/http/service/config_revision.py', {'editors'}),
+            ('web/src/app/home/components/models-dialog/component/provider-form/ProviderForm.tsx', {'editors'}),
+            ('web/src/app/home/knowledge/components/kb-form/KBForm.tsx', {'editors'}),
+            ('web/src/app/home/workflows/WorkflowDetailContent.tsx', {'editors'}),
+            ('web/src/app/home/schedules/ScheduleEditor.tsx', {'editors'}),
+            ('web/src/app/home/components/home-sidebar/FeedbackPopover.tsx', {'survey', 'console'}),
+            ('web/src/app/home/components/survey/SurveyWidget.tsx', {'survey'}),
+            ('plugins/misc/FAQManager/main.py', {'pluginpages', 'restore'}),
+            ('web/tests/daily/workspace.spec.ts', {'workspace'}),
+            ('web/src/app/wizard/page.tsx', {'console', 'discovery'}),
+            ('web/src/app/home/components/account-settings-dialog/TotpEnrollDialog.tsx', {'authenticator'}),
+            (
+                'web/src/app/home/components/account-settings-dialog/AccountSettingsPanel.tsx',
+                {'accounts', 'authenticator', 'connected'},
+            ),
+            ('web/src/app/home/components/assistant/AssistantSandbox.tsx', {'assistant', 'sandbox'}),
+            ('web/src/app/register/page.tsx', {'console', 'registration'}),
+            ('web/src/app/home/bots/components/bot-form/PlatformCommandRegistration.tsx', {'bot', 'commands'}),
+            ('web/src/app/home/pipelines/PipelineMigration.tsx', {'sequences', 'chatmigration'}),
+            ('tests/daily/browser_platform.py', {'platform', 'chatmigration'}),
+            ('tests/daily/peer_core.py', {'devices', 'catalog', 'connected', 'commands'}),
+            ('tests/daily/browser_connected.py', {'connected', 'spaceinit'}),
+            ('web/tests/daily/space-login.ts', {'connected', 'spaceinit'}),
+            ('tests/daily/device_peer.py', {'devices'}),
+            ('web/src/app/home/bots/page.tsx', {'bot'}),
+            ('web/src/app/home/pipelines/components/debug-dialog/DebugDialog.tsx', {'media', 'sequences'}),
+        ):
+            with self.subTest(path=path):
+                args = [
+                    shlex.split(item['command'])[-1]
+                    for item in suggest([path])['commands']
+                    if 'Daily journey' in item['reason']
+                ]
+                self.assertEqual(
+                    {arg for arg in args if 'test_browser_roundtrip[' in arg},
+                    {f'tests/daily/test_browser_journeys.py::test_browser_roundtrip[{name}]' for name in expected},
+                )
 
     def test_retry_policy_suggests_wire_attempts_before_service_suites(self):
         target = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
@@ -100,6 +234,7 @@ class SuggestTests(unittest.TestCase):
         commands = [row['command'] for row in result['commands']]
         self.assertTrue(any('cd plugins/KnowledgeEngine/LangRAG' in cmd for cmd in commands))
         self.assertFalse(any('test_local_runner_fake_provider' in cmd for cmd in commands))
+        self.assertTrue(any('test_knowledge_customer_journey' in cmd for cmd in commands))
 
         target = 'tests/integration/box/test_outbox_export.py'
         result = suggest(['tests/utils/box.py', target, 'tools/base/http_bot.py'])

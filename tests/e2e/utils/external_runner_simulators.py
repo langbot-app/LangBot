@@ -573,6 +573,7 @@ class Vendor:
                         f'fixture:dify:{user}:recovered' if user in self.dify_stale_fired else f'fixture:dify:{user}'
                     )
                     session = self.dify_sessions.setdefault(user, str(uuid.uuid5(uuid.NAMESPACE_URL, seed_key)))
+                    event['response_conversation_id'] = session
                     if 'AGENT_PROBE' in body['query']:
                         events = [
                             {
@@ -672,6 +673,7 @@ class Vendor:
                     self.sessions[conv] = {'vendor': 'coze'}
                 elif conv not in self.sessions:
                     return 404, 'application/json', {'error': 'unknown conversation'}
+                event['response_conversation_id'] = conv
                 if 'SIM_SSE_ERROR' in json.dumps(body):
                     err = {'conversation_id': conv, 'last_error': {'code': 5000, 'msg': 'SIM_SSE_ERROR'}}
                     return 200, 'text/event-stream', f'event:conversation.chat.failed\ndata:{json.dumps(err)}\n\n'
@@ -798,7 +800,11 @@ def vendor_server():
                 if not hmac.compare_digest(expected, self.headers.get('X-LB-Signature', '')):
                     self.send_error(401)
                     return
-                vendor.callbacks.put((self.path, json.loads(body)))
+                payload = json.loads(body)
+                # The callback consumer skips intermediate frames. Retain all deliveries for count checks.
+                with vendor.lock:
+                    vendor.requests.append({'method': self.command, 'path': self.path, 'body': payload})
+                vendor.callbacks.put((self.path, payload))
                 status, kind, data = 200, 'application/json', {}
             else:
                 path = urllib.parse.urlsplit(self.path).path

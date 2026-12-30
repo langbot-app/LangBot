@@ -32,6 +32,8 @@ class UpstreamHandler(BaseHTTPRequestHandler):
             ]
             if body.get('incomplete'):
                 chunks.pop()
+            if 'stream_text' in body:
+                chunks = [body['stream_text'].encode()]
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
@@ -94,7 +96,7 @@ class RecordingProxyTests(unittest.TestCase):
     def records(self) -> list[dict]:
         # Reading through the proxy's lock waits for any completion append.
         with self.proxy.record_lock:
-            return [json.loads(line) for line in self.record.read_text().splitlines()]
+            return [json.loads(line) for line in self.record.read_text().split('\n') if line]
 
     def test_exact_inputs_usage_and_credentials_boundary(self) -> None:
         body = {'model': 'flash', 'messages': [{'role': 'user', 'content': 'public question'}]}
@@ -123,6 +125,25 @@ class RecordingProxyTests(unittest.TestCase):
         self.assertEqual(records[1]['usage'], {'total_tokens': 7})
         self.assertEqual(records[1]['response_body_utf8'], raw.decode())
         self.assertTrue(records[1]['stream_done'])
+
+    def test_stream_marker_must_be_an_event_not_generated_text(self) -> None:
+        message = 'Here is data: [DONE] in a tutorial'
+        data = json.dumps({'choices': [{'delta': {'content': message}}]})
+        self.post({'stream': True, 'stream_text': f'data: {data}\n\n'})
+        self.proxy.shutdown()
+        response = self.records()[-1]
+        self.assertEqual(response['content'], message)
+        self.assertFalse(response['stream_done'])
+        self.assertEqual(response['outcome'], 'incomplete_stream')
+
+    def test_stream_accepts_compact_data_and_preserves_unicode(self) -> None:
+        text = '\ufeffdata:{"choices":[{"delta":{"content":"one\u2028two"}}]}\r\n\r\ndata:[DONE]\r\n\r\n'
+        self.assertEqual(self.post({'stream': True, 'stream_text': text}), text.encode())
+        self.proxy.shutdown()
+        response = self.records()[-1]
+        self.assertTrue(response['stream_done'])
+        self.assertEqual(response['outcome'], 'ok')
+        self.assertEqual(response['content'], 'one\u2028two')
 
     def test_incomplete_stream_is_explicit_in_record(self) -> None:
         self.post({'model': 'flash', 'messages': [], 'stream': True, 'incomplete': True})

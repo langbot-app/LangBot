@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: agent_team_comment_task
+  label:
+    en_US: Comment on team task
+    zh_Hans: 发表任务评论
+  description:
+    en_US: Comment on team task
+    zh_Hans: 发表任务评论
+spec:
+  parameters:
+    type: object
+    properties:
+      task:
+        type: string
+        description: Task number, such as AT-012.
+      text:
+        type: string
+        description: Shared comment, up to 1500 characters.
+      request_id:
+        type: string
+        description: Unique short ID per user request (max 80 characters). Reuse unchanged on retries.
+    required:
+    - task
+    - text
+    - request_id
+    additionalProperties: false
+  llm_prompt: Post a shared comment. On teams with comment review enabled this can trigger leader review. A scheduled worker can only comment once on its own active task.
+execution:
+  python:
+    path: team.py
+    attr: CommentTask

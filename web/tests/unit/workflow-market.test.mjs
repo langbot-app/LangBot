@@ -101,6 +101,13 @@ test('bindTemplate fills models and keeps Agent instructions', () => {
   assert.equal(graph.nodes[1].config.model_uuid, '');
 });
 
+test('applying a marketplace template never opts into sandbox sharing', () => {
+  const original = { ...graph, share_sandbox: true };
+  const { graph: bound } = market.bindTemplate(original, {}, runners);
+  assert.equal('share_sandbox' in bound, false);
+  assert.equal(original.share_sandbox, true);
+});
+
 test('cleared bots, tables and ids are reported as unfilled', () => {
   const step = (id, type, config) => ({ id, type, name: '', config });
   const { unfilled } = market.bindTemplate(

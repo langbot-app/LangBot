@@ -25,10 +25,11 @@ from tests.utils.artifact_store import _artifact_store  # noqa: F401
 
 
 @contextlib.asynccontextmanager
-async def endpoint(root, context):
+async def endpoint(root, context, *, backend=None, config=None):
     logger = logging.getLogger(__name__)
-    runtime = BoxRuntime(logger, data_dir=root / 'data', backends=[DockerBackend(logger)])
-    runtime.init({'backend': 'docker', 'assistant_workspace_checkpoints': True})
+    runtime = BoxRuntime(logger, data_dir=root / 'data', backends=[backend or DockerBackend(logger)])
+    config = config or {'backend': 'docker', 'assistant_workspace_checkpoints': True}
+    runtime.init(config)
     await runtime.initialize()
     token = 'workspace-checkpoint-test-control-token'
     server = TestServer(create_app(runtime, control_token=token, trusted_instance_uuid=context.instance_uuid))
@@ -48,7 +49,7 @@ async def endpoint(root, context):
             client = ActionRPCBoxClient(logger)
             client.set_handler(handler)
             try:
-                await client.init({'backend': 'docker', 'assistant_workspace_checkpoints': True})
+                await client.init(config)
                 yield client
             finally:
                 await handler.close()
@@ -369,6 +370,11 @@ def test_capture_pages_scan_once_and_reject_a_changed_tree(tmp_path, monkeypatch
     if mutation == 'unsent':
         files[3].write_bytes(b'y' * 8192)
     if mutation == 'new_path':
+        identity = codec._identity(root.lstat())
+        original_identity = codec._identity
+        monkeypatch.setattr(
+            codec, '_identity', lambda st: identity if st.st_ino == identity[1] else original_identity(st)
+        )
         (root / 'after-capture').touch()
     if mutation != 'none':
         with pytest.raises(ValueError, match='changed'):
@@ -425,3 +431,348 @@ def test_writer_identity_publication_can_retry_after_interruption(tmp_path, monk
     assert not stamp.exists()
     writer = codec.read_writer(stamp)
     assert len(writer) == 32 and codec.read_writer(stamp) == writer
+
+
+def test_search_stops_at_first_unreported_match():
+    from langbot.pkg.box.checkpoint_history import _search
+
+    class Counted(str):
+        calls = 0
+
+        def find(self, *args):
+            self.calls += 1
+            return super().find(*args)
+
+    lines = list(range(1, 101))
+    assert _search('hit\r\n' * 100, 'hit') == {'lines': lines, 'truncated': False}
+    source = Counted('hit\u2028' * 1000)
+    assert _search(source, 'hit') == {'lines': lines, 'truncated': True}
+    assert source.calls == 101
+
+
+@pytest.mark.asyncio
+async def test_reduced_checkout_limits_leave_current_project_available(tmp_path, artifact_store):
+    from langbot_plugin.box import workspace_checkpoint as codec
+    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.api.application.assistant_operations import SandboxVersions
+
+    context = ExecutionContext(
+        instance_uuid='quota-test', workspace_uuid='00000000-0000-0000-0000-000000000001', placement_generation=1
+    )
+    store = WorkspaceCheckpoints(await artifact_store(SimpleNamespace(), context))
+    spec = BoxSpec(session_id='assistant', cmd='true', workspace_quota_mb=4)
+    project = tmp_path / 'project'
+    project.mkdir()
+    document = project / 'note'
+    document.write_bytes(b'x' * (2 * 1024**2))
+    info = {'awake': False, 'exists': True, 'atomic_checkout': True, 'limit': 4 * 1024**2}
+
+    async def transfer(request, **params):
+        if params.get('identity'):
+            return 'writer', info
+        if params.get('verify'):
+            entries, _ = codec.decode(params['archive'], info['limit'], 4 * 1024**2, 500)
+            codec.verify_tree(project, entries, info['limit'], 4 * 1024**2, 500)
+            return 'writer', None
+        return 'writer', codec.capture(project, set(params['known']), info['limit'], 4 * 1024**2, 500)
+
+    large = (await store.save(context, spec, transfer))['revision']
+    fork = SandboxVersions(action='fork', expected_revision=large, version=large, branch='large')
+    await store.history.run(context, spec, transfer, fork)
+    document.write_bytes(b'small')
+    current = (await store.save(context, spec, transfer))['revision']
+    before = await store.current(context)
+    with pytest.raises(BoxValidationError, match='quota'):
+        rollback = SandboxVersions(action='rollback', expected_revision=current, version=large)
+        await store.history.run(context, spec.model_copy(update={'workspace_quota_mb': 1}), transfer, rollback)
+    assert await store.current(context) == before
+    info['limit'] = 65536
+    with pytest.raises(BoxValidationError, match='transfer limit'):
+        switch = SandboxVersions(action='switch', expected_revision=current, branch='large')
+        await store.history.run(context, spec, transfer, switch)
+    assert await store.current(context) == before
+    assert document.read_bytes() == b'small'
+    # Older Runtimes cannot preflight direct writes or report a confirmed conflict.
+    assert 'write' not in (await store.history.run(context, spec, transfer, SandboxVersions(action='list')))['actions']
+    request = SandboxVersions(action='write', expected_revision=current, path='second', content_base64='YQ==')
+    with pytest.raises(BoxValidationError, match='Upgrade the Box Runtime'):
+        await store.history.run(context, spec, transfer, request)
+    info['max_entries'] = 1
+    with pytest.raises(BoxValidationError, match='entry limit'):
+        await store.history.run(context, spec, transfer, request)
+    assert await store.current(context) == before
+    assert not (project / 'second').exists()
+    assert (await store.save(context, spec, transfer))['revision'] != current
+
+
+@pytest.mark.asyncio
+async def test_history_pins_prune_and_failed_commit(tmp_path, artifact_store, monkeypatch):
+    import base64
+    from langbot_plugin.box import workspace_checkpoint as codec
+    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.api.application.assistant_operations import SandboxVersions
+
+    context = ExecutionContext(
+        instance_uuid='version-test', workspace_uuid='00000000-0000-0000-0000-000000000001', placement_generation=1
+    )
+    ap = await artifact_store(SimpleNamespace(), context)
+    store = WorkspaceCheckpoints(ap)
+    spec = BoxSpec(session_id='assistant', cmd='true', workspace_quota_mb=64)
+    project = tmp_path / 'project'
+    project.mkdir()
+    for n in range(260):
+        (project / f'asset-{n}').write_bytes(b'unchanged')
+    document = project / 'note'
+    document.write_bytes(b'original')
+
+    async def transfer(request, **params):
+        if params.get('identity'):
+            return 'writer', {'awake': False, 'exists': True, 'limit': 2**20}
+        if params.get('abort'):
+            return 'writer', None
+        return 'writer', codec.capture(project, set(params['known']), 2**20, 2**20, 500)
+
+    async def version(action, **params):
+        return await store.history.run(context, spec, transfer, SandboxVersions(action=action, **params))
+
+    first = await store.save(context, spec, transfer)
+    original = first['revision']
+    old_blobs = (await store.current(context))[1]['blobs']
+    assert 'history' not in (await store.current(context))[1]
+    fork = await version('fork', expected_revision=original, version=original, branch='review')
+    with pytest.raises(BoxValidationError, match='Refresh'):
+        await version('retain', expected_revision=original, keep=2)
+    with pytest.raises(BoxValidationError, match='atomic Runtime'):
+        await version('switch', expected_revision=fork['revision'], branch='review')
+    managed = spec.model_copy(update={'managed_assistant': True, 'backend': 'opensandbox'})
+    assert not (await store.history.run(context, managed, transfer, SandboxVersions(action='list')))['atomic_checkout']
+    with monkeypatch.context() as older_sdk:
+        older_sdk.delattr(codec, 'manifest_digest')
+        assert not store.supports_checkout({'atomic_checkout': True})
+    with pytest.raises(BoxValidationError, match='Managed OpenSandbox'):
+        await store.history.run(
+            context,
+            managed,
+            transfer,
+            SandboxVersions(action='load', expected_revision=fork['revision'], roots=['note']),
+        )
+    document.write_bytes(b'new contents')
+
+    with monkeypatch.context() as fault:
+
+        async def fail_after_publish(*args):
+            raise RuntimeError('commit failed')
+
+        fault.setattr(store.history, 'collect', fail_after_publish)
+        with pytest.raises(RuntimeError, match='commit failed'):
+            await store.save(context, spec, transfer)
+    assert (await version('list'))['revision'] == fork['revision']
+    second = await store.save(context, spec, transfer)
+    assert second['new_blobs'] == 1
+    latest = second['revision']
+    assert (await version('list'))['branches'] == {'main': latest, 'review': original}
+    reads = []
+    get = store.store.get
+
+    async def counted(context, ref, **options):
+        reads.append(ref)
+        return await get(context, ref, **options)
+
+    monkeypatch.setattr(store.store, 'get', counted)
+    assert (await version('files', version=original))['next_offset'] == 100
+    assert len((await version('files', version=latest, offset=200))['entries']) == 61
+    assert not reads
+    assert base64.b64decode((await version('read', version=original, path='note'))['content_base64']) == b'original'
+    assert len(reads) == 1
+    with pytest.raises(ValueError, match='relative project file path'):
+        await version('read', version=latest, path='../note')
+    with pytest.raises(BoxValidationError, match='regular file'):
+        await version('read', version=latest, path='absent')
+    assert len(reads) == 1
+    dropped = await version('drop', expected_revision=latest, branch='review')
+    assert dropped['versions'] == [latest]
+    with pytest.raises(FileNotFoundError):
+        await get(context, reads[0])
+    (shared,) = set(old_blobs.values()) - set(reads)
+    assert await get(context, shared) == b'unchanged'
+    with pytest.raises(BoxValidationError, match='Unknown checkpoint version'):
+        await version('files', version=original)
+    await version('retain', expected_revision=dropped['revision'], keep=2)
+    document.write_bytes(b'third')
+    await store.save(context, spec, transfer)
+    assert len((await version('list'))['versions']) == 2
+    assert await store.clear(context, 'writer', lambda: asyncio.sleep(0))
+    with pytest.raises(FileNotFoundError):
+        await get(context, shared)
+    with pytest.raises(BoxValidationError, match='Save a checkpoint'):
+        await version('list')
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.getenv('LANGBOT_TEST_WORKSPACE_CHECKPOINT') != '1', reason='requires a local Docker test image')
+async def test_administrator_file_checkout_and_lost_receipt(tmp_path, artifact_store, monkeypatch):
+    import base64
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+    import quart
+    from langbot_plugin.runtime.security import PLUGIN_FILE_STORAGE_DIR_ENV
+    from langbot.pkg.api.application import ApplicationAPI, ApplicationAPIException
+    from langbot.pkg.api.application.assistant_operations import operations
+    from langbot.pkg.api.authz import permissions_for_role
+    from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+    from langbot.pkg.api.http.controller.groups.assistant import AssistantRouterGroup
+    from langbot.pkg.box.service import BoxService
+
+    monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(tmp_path / 'packets'))
+    context = RequestContext(
+        instance_uuid='versioned-assistant',
+        placement_generation=1,
+        auth_type='user-token',
+        request_id='test',
+        principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='operator'),
+        workspace=WorkspaceContext(
+            '00000000-0000-0000-0000-000000000001', 'member', 'owner', permissions_for_role('owner')
+        ),
+    )
+    ap = await artifact_store(SimpleNamespace(), context)
+    ap.instance_config.data['box'] = {
+        'enabled': True,
+        'backend': 'docker',
+        'assistant_workspace_checkpoints': True,
+        'local': {'image': 'python:3.12-alpine', 'workspace_quota_mb': 64, 'profile': 'offline'},
+    }
+    ap.application_api = api = ApplicationAPI(ap, operations=operations())
+
+    async def versions(action, **params):
+        return await api.execute('assistant.sandbox.versions', context, {'action': action, **params})
+
+    async def checkpoint():
+        return (await api.execute('assistant.sandbox.checkpoint', context, {}))['revision']
+
+    async with endpoint(tmp_path / 'a', context) as client, endpoint(tmp_path / 'b', context) as peer:
+        ap.box_service = service = BoxService(ap, client=client)
+        service._available = True
+
+        async def command(script):
+            async with service.assistant.turn():
+                async with service.assistant._opened(context) as query:
+                    result = await service.execute_tool({'command': script, 'timeout_sec': 10}, query)
+                    assert result['ok'], result
+                    return result['stdout'].strip()
+
+        viewer = replace(
+            context, workspace=replace(context.workspace, role='viewer', permissions=permissions_for_role('viewer'))
+        )
+        with pytest.raises(ApplicationAPIException) as denied:
+            await api.execute('assistant.sandbox.versions', viewer, {'action': 'list'})
+        assert denied.value.error.status_code == 403
+        with pytest.raises(ApplicationAPIException):
+            await versions('rollback', version='a' * 32)
+        await command('cd /workspace && echo original > note && dd if=/dev/zero of=shared bs=1M count=3')
+        original = await checkpoint()
+        app = quart.Quart(__name__)
+        router = AssistantRouterGroup(ap, app)
+        router._authenticate_account = AsyncMock(
+            return_value=(SimpleNamespace(uuid='operator'), 'test@example.invalid')
+        )
+        router._resolve_account_context = AsyncMock(return_value=viewer)
+        await router.initialize()
+        web = app.test_client()
+        url = '/api/v1/assistant/sandbox/versions'
+        headers = {'Authorization': 'Bearer synthetic'}
+        read = {'action': 'read', 'version': original, 'path': 'note'}
+        assert (await web.post(url, headers={'X-API-Key': 'synthetic'}, json=read)).status_code == 401
+        assert (await web.post(url, headers=headers, json=read)).status_code == 403
+        router._resolve_account_context.return_value = context
+        response = await web.post(url, headers=headers, json=read)
+        assert base64.b64decode((await response.get_json())['data']['content_base64']) == b'original\n'
+        retain = {'action': 'retain', 'expected_revision': original, 'keep': 4}
+        assert (await web.post(url, headers=headers, json=retain)).status_code == 200
+        assert (await versions('list'))['atomic_checkout']
+        await command('echo main > /workspace/note')
+        main = await checkpoint()
+        fork = await versions('fork', branch='experiment', expected_revision=main, version=original)
+        installed = []
+        rpc = client.workspace_checkpoint
+
+        async def lose_confirmation(*args, **params):
+            receipt = await rpc(*args, **params)
+            if params.get('replace_digest') and params['last']:
+                installed.append(True)
+                raise TimeoutError('lost the swap response')
+            return receipt
+
+        async def forbid_replay(*args, **kwargs):
+            pytest.fail('File checkout attempted to replay a command or tool')
+
+        async def switch():
+            return await versions('switch', branch='experiment', expected_revision=fork['revision'])
+
+        with monkeypatch.context() as lost:
+            lost.setattr(client, 'workspace_checkpoint', lose_confirmation)
+            lost.setattr(service, 'execute_tool', forbid_replay)
+            with pytest.raises(ApplicationAPIException):
+                await switch()
+        assert installed == [True]
+        assert (await versions('list'))['checkout'] == {'branch': 'experiment', 'version': original}
+        with pytest.raises(Exception, match='pending file checkout'):
+            await command('false')
+        with pytest.raises(ApplicationAPIException):
+            await checkpoint()
+        with pytest.raises(ApplicationAPIException):
+            await versions('cancel', expected_revision=fork['revision'])
+        switched = await switch()
+        assert switched['transfer_bytes'] < 3 * 1024 * 1024
+        assert await command('cat /workspace/note') == 'original'
+        # A lost direct write can only be reconciled with the same path and content.
+        write = {'expected_revision': switched['revision'], 'path': 'note'}
+        data = base64.b64encode(b'changed').decode()
+        with monkeypatch.context() as lost:
+            lost.setattr(client, 'workspace_checkpoint', lose_confirmation)
+            lost.setattr(service, 'execute_tool', forbid_replay)
+            with pytest.raises(ApplicationAPIException):
+                await versions('write', **write, content_base64=data)
+        assert installed == [True, True]
+        pending = await versions('list')
+        assert pending['checkout']['write'] == 'note' and pending['branches']['experiment'] == original
+        with pytest.raises(ApplicationAPIException):
+            await versions('write', **write, content_base64='YQ==')
+        written = await versions('write', **write, content_base64=data)
+        item = await versions('read', version=written['branches']['experiment'], path='note')
+        assert base64.b64decode(item['content_base64']) == b'changed'
+        assert await command('cat /workspace/note') == 'changed'
+        await command('echo branch > /workspace/note')
+        with pytest.raises(ApplicationAPIException):
+            await versions('switch', branch='main', expected_revision=written['revision'])
+        assert not (await versions('list'))['checkout']
+        branch = await checkpoint()
+        restored = await versions('switch', branch='main', expected_revision=branch)
+        assert await command('cat /workspace/note') == 'main'
+        assert restored['branches'] == {'main': main, 'experiment': branch}
+        with monkeypatch.context() as guard:
+            guard.setattr(service, 'execute_tool', forbid_replay)
+            guard.setattr(service, 'create_session', forbid_replay)
+            guard.setattr(client, 'execute', forbid_replay)
+            rollback = await versions('rollback', version=original, expected_revision=restored['revision'])
+        assert rollback['branches'] == {'main': original, 'experiment': branch}
+        service.client = peer
+        available = (await versions('list'))['actions']
+        assert 'load' in available and not {'write', 'edit', 'switch', 'rollback'} & set(available)
+        # A fresh placement can start from one root without fetching the large shared object.
+        loaded = await versions('load', expected_revision=rollback['revision'], roots=['note'])
+        assert loaded['transfer_bytes'] < 3 * 1024 * 1024
+        assert await command('test ! -e /workspace/shared && cat /workspace/note') == 'original'
+        migrated = await versions('list')
+        assert migrated['branches'] == rollback['branches']
+        await command('echo edited > /workspace/note && echo conflict > /workspace/shared')
+        with pytest.raises(ApplicationAPIException):
+            await checkpoint()
+        assert (await versions('list'))['revision'] == migrated['revision']
+        await command('rm /workspace/shared')
+        edited = await checkpoint()
+        full = await versions('load', expected_revision=edited, roots=[])
+        assert full['transfer_bytes'] > 3 * 1024 * 1024
+        assert await command('test "$(wc -c < /workspace/shared)" -eq 3145728 && cat /workspace/note') == 'edited'
+        await versions('switch', branch='experiment', expected_revision=full['revision'])
+        assert await command('test -s /workspace/shared && cat /workspace/note') == 'branch'
+        await service.assistant.reset(context)

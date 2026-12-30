@@ -27,6 +27,17 @@ The legacy DingTalk HTTP client now returns successful JSON response bodies from
 | `robot-name` | no | Used for bot mention/self filtering and display. |
 | `encrypt-key` | no | DingTalk callback encryption key when configured. |
 | `verification-token` | no | DingTalk callback verification token when configured. |
+| `markdown_card` | no | Card replies. Default on: the built-in A2UI card carries Markdown, streaming replies and interactions. |
+| `reply_card_template_id` | no | Self-built DingTalk card platform template for ordinary reply cards. Empty uses the A2UI card. |
+
+### Reply card paths
+
+Ordinary reply cards have two paths, chosen per card in `DingTalkClient.create_and_card_for_target`:
+
+- A2UI (default): `POST /v1.0/card/ai/instances/createAndDeliver`, updates through `PUT /v1.0/card/ai/instances/update`.
+- Self-built template (`reply_card_template_id` set): `POST /v1.0/card/instances/createAndDeliver` with `cardParamMap`, updates through `PUT /v1.0/card/instances`. Variables: `content`, `answer`, `reasoning`, `hasReasoning`, `flowStatus` (`1` waiting, `2` replying, `3` finished), `query`. This is the pre-4.11.5 contract, so templates published then keep working. If the template card cannot be created, the reply falls back to the A2UI card and the reason is written to the bot log.
+
+Interaction cards (`send_interaction` / `update_interaction`) always use A2UI. The key is new on purpose: bots saved before 4.11.5 may still carry `card_template_id`, and an upgrade must not switch them off the A2UI card. The frozen `sources/dingtalk` adapter does not read either key.
 
 ## Supported Events
 

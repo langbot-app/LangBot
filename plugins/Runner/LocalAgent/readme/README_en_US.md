@@ -9,12 +9,9 @@ tool loop, RAG orchestration, and optional context compaction.
 
 ## Compatibility
 
-This plugin tracks the LangBot 4.11.x Runner integration work. Test it with:
+This build requires `langbot-plugin>=0.7.38,<0.8`. Use Core, the Plugin Runtime and the SDK from this checkout. The Runtime rejects incompatible packages before loading the Runner. CI installs the in-tree SDK with `uv sync --locked --extra dev` and checks its API contract.
 
-- `langbot-app/LangBot` branch `dev/4.11.x`
-- `langbot-app/langbot-plugin-sdk` branch `dev/4.11.x`
-- `plugins/Runner` in the same LangBot checkout
-- `langbot-app/langbot-agent-control-plane` branch `main`
+LocalAgent reads validated assignments from `ctx.get_scheduled_task()` and retrieves turn references through `await ctx.get_prompt()`. Tool calls reuse that context.
 
 ## Scope
 
@@ -67,6 +64,7 @@ The SDK proxy import path is
 | knowledge-bases | knowledge-base-multi-selector | no | [] | Knowledge bases for RAG |
 | advanced-settings | boolean | no | false | Show advanced retrieval, tool, timeout, and context controls; affects form visibility only |
 | date-grounding | boolean | no | `true` | Add current UTC date and verification guidance |
+| knowledge-tool-enabled | boolean | no | true | Allow the model to use `knowledge` for additional searches of selected and authorized bases. Automatic retrieval defaults to on. With a compatible Core and SDK, the model can read passages around a full-text hit or page through a document. |
 | retrieval-top-k | integer | no | 5 | Retrieval results requested per knowledge base |
 | rerank-model | rerank-model-selector | no | '' | Rerank model for improved retrieval |
 | rerank-top-k | integer | no | 5 | Top-K results after reranking |
@@ -131,6 +129,12 @@ When a sandbox or Host tool already returns explicit `path` fields, Local Agent
 treats those as authoritative sandbox references. If the surrounding result is
 large, the model and Host events receive those references plus a bounded preview
 only.
+
+Core supplies the read-only `knowledge` tool to Runners. Document editing requires separate authorization. LocalAgent 0.2.24 no longer registers the tool locally. Deploy it with a Core version that provides the tool before resuming traffic.
+
+With a knowledge base selected, LocalAgent 0.2.24 defaults both **Agent knowledge lookup** (`knowledge-tool-enabled`) and **Automatic knowledge retrieval** (`knowledge-auto-retrieve`) to on. Saved settings take precedence, including an explicit `false`. For on-demand search only, turn off automatic retrieval and leave lookup on. If the model does not search, there are zero searches. Turn both off to disable both paths. Other plugins may recall memories independently.
+
+Use `knowledge` with `list`, `search` or `read`. Search only selected, authorized bases. Pass one `kb_id` or a non-empty array of distinct `kb_ids`. Check `failed_kb_ids` before treating an empty result as a miss.
 
 ## Context Management
 
@@ -314,4 +318,6 @@ migration decisions; token compaction does not import old transcripts or shared 
 
 ## Box
 
-`box-enabled`: enables sandbox execution and file tools. `box-session-id-template`: defaults to `{launcher_type}_{launcher_id}` for per-chat reuse; `{global}` shares within the Workspace. Templates also support `{sender_id}`, `{bot_id}`, `{run_id}`, and public request variables. The Runner selects the Box, imports inputs, and explicitly exports the current run outbox on successful completion.
+`box-enabled` enables sandbox execution and file tools. `box-session-id-template` defaults to `{launcher_type}_{launcher_id}` for per-chat reuse. `{global}` shares within the Workspace. Templates also support `{sender_id}`, `{bot_id}`, `{run_id}`, and public request variables.
+
+Direct answers and input attachment reads do not open a Box. Use the exact `sandbox_path` and run outbox supplied by the Host in the first command. The Host stages only referenced inputs and creates the output directory on demand. With an older Host, call `prepare_box_attachments` to get the paths first. Call `export_box_files` to deliver selected outputs.

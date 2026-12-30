@@ -5,6 +5,8 @@ description: "Connect MCP (Model Context Protocol) servers to LangBot to extend 
 
 LangBot can call tools from MCP servers. Once an MCP server is added, the built-in Agent — with tool use enabled on its model — can invoke those tools during a conversation.
 
+If a tool succeeds with an empty `content` array, LangBot passes any `structuredContent` object to the Agent as JSON text. When `content` contains blocks, LangBot uses only those blocks to avoid duplicating the result.
+
 <Info title="MCP supports two modes: local (stdio) and remote.">
   Install from [LangBot Space](https://space.langbot.app) for the smoothest setup — listed MCPs are pre-configured and ready to use.
 
@@ -97,6 +99,8 @@ stdio MCP runs inside Box in network-only mode. Mounting a local host project vi
 </Warning>
 
 ## Share to LangBot Space
+
+See [Share an MCP server](/en/usage/publish#share-an-mcp-server) for the full steps with screenshots.
 
 A remote MCP server can be submitted to the marketplace with **Share to Space** on its detail page. Only remote servers can be shared for now.
 

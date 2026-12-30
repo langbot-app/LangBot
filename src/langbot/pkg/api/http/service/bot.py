@@ -4,6 +4,7 @@ import uuid
 import typing
 import json
 import asyncio
+import contextlib
 import datetime
 import sqlalchemy
 
@@ -22,6 +23,7 @@ from ....entity.persistence import pipeline as persistence_pipeline
 from ....persistence.dialect import is_unique_violation
 from ....workspace.errors import WorkspaceNotFoundError
 from .bot_errors import BotApplyError, bot_error_message
+from .config_revision import ConfigConflict
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 from ....utils import httpclient
 from ....platform.sources import http_bot_signing
@@ -40,6 +42,10 @@ from ....platform.command_registration import (
     command_sets,
     command_set_hash,
 )
+
+
+# Matches the VARCHAR(255) bots.name / bots.description columns.
+BOT_TEXT_FIELD_MAX_LENGTH = 255
 
 
 class BotService:
@@ -549,7 +555,7 @@ class BotService:
             from ....workflow.triggers import accepts_event
 
             compatible = workflow is not None and accepts_event(workflow, event_type)
-            found = bool(workflow and workflow.get('is_enabled', True))
+            found = bool(workflow)
             return self._diagnostic_result(
                 matched=found and compatible,
                 binding=selected_binding,
@@ -1086,6 +1092,14 @@ class BotService:
             update_data.pop('uuid', None)
 
         update_data = {key: value for key, value in update_data.items() if key in self.BOT_FIELDS}
+        for field in ('name', 'description'):
+            # Both columns are VARCHAR(255); PostgreSQL rejects longer values
+            # with a 500, so report the limit to the caller instead.
+            value = update_data.get(field)
+            if isinstance(value, str) and len(value) > BOT_TEXT_FIELD_MAX_LENGTH:
+                raise ValueError(
+                    f'bot_data.{field} must be at most {BOT_TEXT_FIELD_MAX_LENGTH} characters (got {len(value)})'
+                )
         if 'adapter' in update_data:
             update_data['adapter'] = canonical_adapter_name(update_data['adapter'])
         if 'event_bindings' in update_data:
@@ -1280,10 +1294,12 @@ class BotService:
         if persistence_bot is None:
             raise WorkspaceNotFoundError('Bot not found')
 
-        adapter_runtime_values = {}
+        adapter_runtime_values = {'status': None, 'last_error': None}
 
         runtime_bot = await self.ap.platform_mgr.get_bot_by_uuid(context, bot_uuid)
         if runtime_bot is not None:
+            adapter_runtime_values['status'] = runtime_bot.adapter_status
+            adapter_runtime_values['last_error'] = runtime_bot.last_adapter_error
             adapter_runtime_values['bot_account_id'] = runtime_bot.adapter.bot_account_id
 
         # Webhook URL for adapters that declare a generated webhook config item.
@@ -1352,14 +1368,16 @@ class BotService:
             raise WorkspaceNotFoundError('Bot not found')
         try:
             if bot.get('enable'):
-                runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
-                await runtime_bot.run()
+                async with self._finish_without_client(context, bot['uuid']):
+                    await self._start_bot(context, bot['uuid'])
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
         return bot_data['uuid']
 
-    async def update_bot(self, context: TenantContext, bot_uuid: str, bot_data: dict) -> None:
+    async def update_bot(
+        self, context: TenantContext, bot_uuid: str, bot_data: dict, *, expected_revision: str | None = None
+    ) -> str | None:
         """Update bot"""
         workspace_uuid = require_workspace_uuid(context)
         current_bindings = None
@@ -1397,14 +1415,20 @@ class BotService:
                 adapter = update_data['adapter'] if 'adapter' in update_data else current['adapter']
                 await require_workspace_platform(self.ap, workspace_uuid, adapter)
 
+        revision = uuid.uuid4().hex
+        statement = sqlalchemy.update(persistence_bot.Bot).where(persistence_bot.Bot.uuid == bot_uuid)
+        if expected_revision is not None:
+            statement = statement.where(persistence_bot.Bot.config_revision == expected_revision)
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.update(persistence_bot.Bot).values(update_data).where(persistence_bot.Bot.uuid == bot_uuid),
+                statement.values(**update_data, config_revision=revision),
                 persistence_bot.Bot,
                 workspace_uuid,
             )
         )
         if getattr(result, 'rowcount', None) == 0:
+            if expected_revision is not None:
+                raise ConfigConflict
             raise WorkspaceNotFoundError('Bot not found')
 
         runtime_fields = {
@@ -1430,7 +1454,7 @@ class BotService:
                 policy_mgr = getattr(self.ap, 'message_policy_mgr', None)
                 if policy_mgr is not None:
                     policy_mgr.invalidate_bot(workspace_uuid, bot_uuid)
-            return
+            return revision if expected_revision is not None else None
 
         if update_data.get('command_settings', {}).get('platform_commands', {}).get('enabled') is False:
             # Clear the managed platform menu before the adapter restarts.
@@ -1438,6 +1462,7 @@ class BotService:
             if runtime_bot is not None and isinstance(runtime_bot.adapter, PlatformCommandRegistrar):
                 await self.sync_platform_commands(context, bot_uuid)
         await self._apply_bot_configuration(context, bot_uuid)
+        return revision if expected_revision is not None else None
 
     async def list_upgrade_checks(self, context: TenantContext) -> dict:
         from .message_upgrade import checks
@@ -1536,7 +1561,7 @@ class BotService:
                 scope_statement(
                     sqlalchemy.update(model)
                     .where(model.uuid == bot_uuid, snapshot == original)
-                    .values(event_bindings=routes),
+                    .values(event_bindings=routes, config_revision=uuid.uuid4().hex),
                     model,
                     context,
                 )
@@ -1559,10 +1584,10 @@ class BotService:
         if bot is None:
             raise WorkspaceNotFoundError('Bot not found')
         try:
-            await self.ap.platform_mgr.remove_bot(context, bot_uuid)
-            if bot.get('enable'):
-                runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
-                await runtime_bot.run()
+            async with self._finish_without_client(context, bot_uuid):
+                await self.ap.platform_mgr.remove_bot(context, bot_uuid)
+                if bot.get('enable'):
+                    await self._start_bot(context, bot_uuid)
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
@@ -1575,6 +1600,49 @@ class BotService:
             ):
                 session.using_conversation = None
 
+    async def _start_bot(self, context: TenantContext, bot_uuid: str) -> None:
+        while True:
+            # Read the Bot before every import. This start may have waited for seconds, and a Bot
+            # that was disabled or deleted meanwhile must not load its platform SDK for nothing.
+            bot = await self.get_bot(context, bot_uuid, include_secret=True)
+            if bot is None or not bot.get('enable'):
+                return
+            if await self.ap.platform_mgr.prepare_adapter(bot['adapter']):
+                break
+        runtime_bot = await self.ap.platform_mgr.load_bot(
+            context, bot, read_saved=lambda: self._get_bot_row(context, bot_uuid)
+        )
+        if runtime_bot is not None:
+            await runtime_bot.run()
+
+    @contextlib.asynccontextmanager
+    async def _finish_without_client(self, context: TenantContext, bot_uuid: str) -> typing.AsyncIterator[None]:
+        """Apply a saved change in the background if the client leaves first.
+
+        Importing a platform SDK or stopping an adapter can take many seconds.
+        """
+        try:
+            yield
+        except asyncio.CancelledError:
+            if getattr(self.ap, 'stopping', False) is not True:
+                self.ap.task_mgr.create_task(
+                    self._apply_abandoned_change(context, bot_uuid),
+                    kind='bot-apply',
+                    name=f'bot-apply-{bot_uuid}',
+                    workspace_uuid=require_workspace_uuid(context),
+                )
+            raise
+
+    async def _apply_abandoned_change(self, context: TenantContext, bot_uuid: str) -> None:
+        async with self.ap.persistence_mgr.tenant_scope(require_workspace_uuid(context)):
+            try:
+                if await self.get_bot(context, bot_uuid) is None:
+                    await self.ap.platform_mgr.remove_bot(context, bot_uuid)
+                else:
+                    await self._apply_bot_configuration(context, bot_uuid)
+            except Exception as exc:
+                self.ap.logger.error(f'Failed to apply bot {bot_uuid}: {exc}')
+
     async def delete_bot(self, context: TenantContext, bot_uuid: str) -> None:
         """Delete bot"""
         result = await self.ap.persistence_mgr.execute_async(
@@ -1586,7 +1654,8 @@ class BotService:
         )
         if getattr(result, 'rowcount', None) == 0:
             raise WorkspaceNotFoundError('Bot not found')
-        await self.ap.platform_mgr.remove_bot(context, bot_uuid)
+        async with self._finish_without_client(context, bot_uuid):
+            await self.ap.platform_mgr.remove_bot(context, bot_uuid)
 
     async def list_event_logs(
         self, context: TenantContext, bot_uuid: str, from_index: int, max_count: int
@@ -1917,6 +1986,9 @@ class BotService:
             raise Exception(f'Invalid message_chain format: {str(e)}')
 
         # Send message via adapter
+        from ....render.references import resolve_images
+
+        await resolve_images(self.ap, context, message_chain)
         await runtime_bot.adapter.send_message(target_type, str(target_id), message_chain)
 
     async def call_platform_api(

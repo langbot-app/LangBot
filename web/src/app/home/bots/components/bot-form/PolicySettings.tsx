@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import RenderTemplateEditor from '@/app/home/components/render/RenderTemplateEditor';
 import { SessionMultiSelector } from '@/app/home/components/session-select/SessionSelect';
 import { Label } from '@/components/ui/label';
 import {
@@ -248,8 +249,18 @@ export default function PolicySettings({
   const setFilter = patch('safety', 'content-filter');
   const rate = stage('safety', 'rate-limit');
   const setRate = patch('safety', 'rate-limit');
-  const longText = stage('output', 'long-text-processing');
-  const setLongText = patch('output', 'long-text-processing');
+  // Core migrates long-text-processing to message-conversion; read the old key only as a fallback.
+  const legacyConversion = policy.output?.['message-conversion']
+    ? {}
+    : ((policy.output?.['long-text-processing'] as Values) ?? {});
+  const longText = {
+    ...stage('output', 'message-conversion'),
+    ...legacyConversion,
+  };
+  const writeConversion = patch('output', 'message-conversion');
+  // Write the whole stage so a policy still read from the legacy key moves over intact.
+  const setLongText = (values: Values) =>
+    writeConversion({ ...longText, ...values });
   const delay = stage('output', 'force-delay');
   const setDelay = patch('output', 'force-delay');
   const outMisc = stage('output', 'misc');
@@ -305,6 +316,7 @@ export default function PolicySettings({
   const delayMin = num(delay.min);
   const delayMax = num(delay.max);
   const longStrategy = String(longText.strategy ?? 'none');
+  const threshold = Math.max(0, num(longText.threshold, 0));
   const exception = String(outMisc['exception-handling'] ?? 'show-hint');
   const hintKeys = [
     'failure-hint',
@@ -772,46 +784,63 @@ export default function PolicySettings({
           summary={
             longStrategy === 'none'
               ? t(k('long.none'))
-              : t(k('long.summary'), {
-                  threshold: num(longText.threshold, 1000),
-                  strategy: t(k(`long.strategy.${longStrategy}`)),
-                })
+              : threshold === 0
+                ? t(k('long.summaryAll'), {
+                    strategy: t(k(`long.strategy.${longStrategy}`)),
+                  })
+                : t(k('long.summary'), {
+                    threshold,
+                    strategy: t(k(`long.strategy.${longStrategy}`)),
+                  })
           }
         >
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            {t(k('long.when'))}
-            <NumberInput
-              value={num(longText.threshold, 1000)}
-              min={1}
-              className="w-24"
-              disabled={disabled || longStrategy === 'none'}
-              onChange={(value) =>
-                setLongText({ threshold: Math.max(1, value) })
-              }
-            />
-            {t(k('long.chars'))}
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={longStrategy}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={longStrategy}
+            disabled={disabled}
+            className="flex-wrap justify-start"
+            onValueChange={(strategy) => strategy && setLongText({ strategy })}
+          >
+            {['none', 'image', 'html', 'forward'].map((strategy) => (
+              <ToggleGroupItem key={strategy} value={strategy} className="px-3">
+                {t(k(`long.strategy.${strategy}`))}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          {longStrategy !== 'none' && (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {t(k(`long.hint.${longStrategy}`))}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                {t(k('long.when'))}
+                <NumberInput
+                  value={threshold}
+                  min={0}
+                  className="w-24"
+                  disabled={disabled}
+                  onChange={(value) =>
+                    setLongText({ threshold: Math.max(0, value) })
+                  }
+                />
+                {t(k('long.chars'))}
+                <span className="text-xs text-muted-foreground">
+                  {t(k('long.zeroMeansAll'))}
+                </span>
+              </div>
+            </>
+          )}
+          {longStrategy === 'html' && (
+            <RenderTemplateEditor
+              kind="card"
+              value={String(longText.template ?? '')}
               disabled={disabled}
-              onValueChange={(strategy) =>
-                strategy && setLongText({ strategy })
-              }
-            >
-              {['none', 'forward', 'image'].map((strategy) => (
-                <ToggleGroupItem
-                  key={strategy}
-                  value={strategy}
-                  className="px-3"
-                >
-                  {t(k(`long.strategy.${strategy}`))}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </div>
-          {longStrategy === 'image' && (
+              onChange={(template) => setLongText({ template })}
+            />
+          )}
+          {(longStrategy === 'image' || longStrategy === 'html') && (
             <div className="space-y-1.5">
               <Label className="text-sm font-normal">{t(k('long.font'))}</Label>
               <Input

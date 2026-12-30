@@ -396,6 +396,38 @@ def archive_workspace_directory(root: str, relative: str, max_bytes: int) -> byt
             return output.getvalue()
 
 
+def legacy_workspace_files(
+    root: str, device: int, inode: int, target: tuple[int, int] | None = None
+) -> bool:
+    """Detect or adopt files written by the old root guest, under the owner lock."""
+
+    def fail(error):
+        raise error
+
+    if target is None and os.lstat(root).st_uid == 0:
+        return True  # The Runtime may not be able to open a root-owned directory.
+    with _parent_directory(root, "unused", create=False) as (directory, _):
+        info = os.fstat(directory)
+        if (info.st_dev, info.st_ino) != (device, inode):
+            raise ValueError("Workspace changed before ownership migration")
+        for _, dirs, files, parent in os.fwalk(".", dir_fd=directory, onerror=fail):
+            for name in dirs + files:
+                entry = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if entry.st_dev != device:
+                    raise ValueError("Workspace migration cannot cross filesystems")
+                if entry.st_uid or not (
+                    stat.S_ISDIR(entry.st_mode) or stat.S_ISREG(entry.st_mode)
+                ):
+                    continue
+                if target is None:
+                    return True
+                if stat.S_ISDIR(entry.st_mode) or entry.st_nlink == 1:
+                    os.chown(name, *target, dir_fd=parent, follow_symlinks=False)
+        if target is not None and info.st_uid == 0:
+            os.fchown(directory, *target)
+    return False
+
+
 def clear_workspace_directory(root: str, device: int, inode: int) -> None:
     """Clear an identity-bound workspace without following links or other devices."""
     if os.name == "nt":

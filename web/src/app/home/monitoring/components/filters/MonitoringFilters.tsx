@@ -33,6 +33,7 @@ import type {
   ExecutionModeFilter,
 } from '@/app/infra/entities/api/monitoring-executions';
 
+import { uiLocale } from '@/i18n/locale';
 interface MonitoringFiltersProps {
   selectedBots: string[];
   selectedPipelines: string[];
@@ -295,18 +296,18 @@ export default function MonitoringFilters({
           className="h-9 w-auto max-w-48 min-w-0 gap-2 @max-md/monitoring:max-w-28 @max-md/monitoring:px-2.5 [&>svg]:shrink-0"
           title={
             timeRange === 'custom' && customDateRange
-              ? `${customDateRange.from.toLocaleString()} – ${customDateRange.to.toLocaleString()}`
+              ? `${customDateRange.from.toLocaleString(uiLocale())} – ${customDateRange.to.toLocaleString(uiLocale())}`
               : undefined
           }
         >
           {timeRange === 'custom' && customDateRange ? (
             <span className="min-w-0 truncate text-xs tabular-nums">
-              {customDateRange.from.toLocaleDateString(undefined, {
+              {customDateRange.from.toLocaleDateString(uiLocale(), {
                 month: '2-digit',
                 day: '2-digit',
               })}
               {' – '}
-              {customDateRange.to.toLocaleDateString(undefined, {
+              {customDateRange.to.toLocaleDateString(uiLocale(), {
                 month: '2-digit',
                 day: '2-digit',
               })}

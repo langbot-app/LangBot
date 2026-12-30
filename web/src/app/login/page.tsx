@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -64,7 +65,7 @@ const TERMINAL_INVITATION_ERROR_CODES = new Set([
 
 export default function Login() {
   const navigate = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [spaceLoading, setSpaceLoading] = useState(false);
   const [showLocalLogin, setShowLocalLogin] = useState(false);
   const [showSpaceLogin, setShowSpaceLogin] = useState(false);
@@ -311,7 +312,7 @@ export default function Login() {
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback`;
       const response = await httpClient.getSpaceAuthorizeUrl(redirectUri);
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'login');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setSpaceLoading(false);
@@ -620,7 +621,7 @@ export default function Login() {
                 >
                   {t('common.termsOfService')}
                 </a>
-                {'、'}
+                {/^(zh|ja)/.test(i18n.language) ? '、' : ', '}
                 <a
                   href="https://langbot.app/privacy"
                   target="_blank"

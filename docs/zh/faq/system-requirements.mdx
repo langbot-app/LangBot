@@ -1,0 +1,23 @@
+---
+title: "部署 LangBot 需要什么服务器配置？"
+description: "仅调用云端大模型 API 时 LangBot 资源占用很轻，常见入门级云服务器或个人电脑即可胜任；开启本地嵌入模型、代码沙箱、大量插件或本地大模型时需预留更多内存与算力。"
+---
+
+如果你通过 API 调用云端大模型，LangBot 本身资源占用很轻，常见的入门级云服务器（VPS）或个人电脑即可流畅运行。
+
+## 不同使用场景的资源建议
+
+- **仅调用云端 API**：只连接微信、QQ、飞书、Telegram 等聊天平台并调用云端大模型或外部 Agent 平台 API 时，核心服务开销很小，普通轻量主机或本机即可胜任。
+- **知识库、沙箱与多插件**：如果开启内置本地嵌入模型（Chroma / SeekDB）、启用代码沙箱（Box Runtime，如 Docker / nsjail）或同时安装较多插件与 MCP 服务，建议预留更充裕的内存、CPU 和磁盘空间。
+- **本地大模型场景**：若在同一台机器上通过 Ollama、LMStudio 等运行本地大模型，硬件瓶颈主要取决于所选模型的参数规模，需按模型要求配备相应的内存或显卡显存。
+
+## 相关文档
+
+- [一行命令安装 LangBot](/zh/deploy/langbot/one-line)
+- [Docker 部署指南](/zh/deploy/langbot/docker)
+- [系统配置与资源限制](/zh/deploy/settings)
+
+## 相关问题
+
+- [没有服务器或公网 IP 能用 LangBot 吗？](/zh/faq/no-server-public-ip)
+- [Windows / macOS 能用 LangBot 吗？有桌面版吗？](/zh/faq/desktop-windows-mac)

@@ -169,6 +169,8 @@ def _stream(suite, agent, scope, row, *, interrupt=None, box_session_id=None, fr
                     if interrupt == 'cancel':
                         if before_cancel is not None:
                             before_cancel()
+                        row['cancel_requested_at'] = time.time()
+                        row['_cancel_clock'] = time.monotonic()
                         break  # Closing this public debug stream cancels its run.
             if frame.get('kind') in {'completed', 'error'}:
                 return frames
@@ -320,6 +322,8 @@ def run_case(suite, case, row, *, before_cancel=None):
         )
         row['frames'] = frames
         run, events = _terminal(suite, agent, scope, row, expected)
+        if '_cancel_clock' in row:
+            row['cancel_observed_ms'] = round((time.monotonic() - row.pop('_cancel_clock')) * 1000, 3)
         row['run_events'] = events
         request_count = (
             4 if scenario == 'execution.retry_side_effects' else 1 if scenario == 'model.stream_disconnect' else 2

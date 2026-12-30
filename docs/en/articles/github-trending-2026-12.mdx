@@ -1,0 +1,60 @@
+---
+title: "LangBot Reaches #1 on GitHub Trending"
+description: "On December 11, 2026, LangBot reached #1 on GitHub Trending across all languages, gaining more than 7,000 stars in two weeks."
+---
+
+This article is synchronized from the LangBot Blog. [Read the canonical version](https://langbot.app/en/blog/github-trending-2026-12).
+
+Published 2026-12-21 · Author: LangBot Team
+
+Over the past two weeks, interest in LangBot on GitHub picked up sharply.
+
+Before December 6, the repository averaged around 16 to 25 new stars per day. Growth jumped from 41 stars on December 6 to 392 on December 7, reached 503 on December 9, and crossed 1,100 new stars on December 10. On December 11, 2026, LangBot reached #1 overall on GitHub Trending across all languages. It also held the #1 spot on Python Trending for three consecutive days from December 11 through December 13.
+
+At the peak on December 11, the repository gained nearly 1,300 stars in a single day, followed by 887 on December 12 and 516 on December 13. Across the two-week stretch, it added more than 7,000 stars, pushing the total past 26,000. Since the mid-December peak, daily additions have stayed above 220 stars—more than ten times the previous baseline.
+
+![LangBot star growth curve on Star History](/images/articles/source/images/github-trending-2026-12/01.png)
+
+Looking at the recent releases gives a clear picture of what drew developers in. LangBot has expanded from a bridge between LLMs and messaging apps into a broader workspace for visual workflows, conversational setup, and multi-platform collaboration.
+
+## Visual Workflows and Schedules
+
+LangBot 4.12.0 introduced a visual workflow editor (Beta) alongside built-in scheduled tasks.
+
+Previously, most bot setups followed a linear path: receive a message, pass it to a model, and send back the reply. With workflows, that flow can be broken into discrete steps on a visual canvas. A workflow can classify user intent first, route matching requests to an agent or knowledge base, call an external HTTP API, run logic in a sandbox, or branch to a fallback reply for manual follow-up.
+
+Triggers are no longer limited to incoming chat messages. Platform events such as group joins or friend requests, cron-style schedules, and incoming webhooks can all start a workflow. Teams can automate recurring digests, scheduled checks, and automated alerts directly inside the same workspace without maintaining separate cron scripts.
+
+![LangBot visual workflow editor](/images/articles/source/images/github-trending-2026-12/02.png)
+
+## Building Bots Through Conversation
+
+Also introduced in 4.12.0 and refined in 4.12.1 is the Workspace Assistant.
+
+New users opening the admin console for the first time often have to figure out the order of creating models, pipelines, and bots. Now, from any page in the console, you can open the Workspace Assistant panel on the right and describe what you want in plain language—for example, creating a release-notes support chat pipeline or drafting a scheduled summary workflow. The assistant inspects the models and resources already available in the workspace and proposes a concrete setup.
+
+Changes are never applied silently. The assistant displays the exact creation or update actions it plans to take, waits for explicit confirmation, and then applies them and opens the new resource in the editor so you can fine-tune prompts, model settings, or workflow steps right away.
+
+![Workspace Assistant proposing exact actions for confirmation](/images/articles/source/images/github-trending-2026-12/03.png)
+
+## Message-to-Image and Live Tool Progress
+
+Long replies with tables, bullet lists, or code blocks often clutter group chats or wrap awkwardly on mobile screens. Releases 4.12.2 and 4.12.3 added message conversion so long replies can be sent as images instead of flooding a busy chat thread, keeping group conversations easier to scan.
+
+Another change focused on day-to-day chat experience is real-time activity visibility. When an agent searches a knowledge base, sets a reminder, or invokes an external tool, the chat interface shows a live status notice naming the tool or knowledge base currently running, rather than leaving users staring at an empty typing indicator while waiting for a multi-step response to complete.
+
+![Debug Chat showing live tool invocation progress](/images/articles/source/images/github-trending-2026-12/04.png)
+
+## More Messaging Platforms and Coding Collaboration
+
+On the platform side, 4.12.3 added support for WhatsApp Business and Zalo, bringing LangBot to more regional and business messaging channels where existing bots, knowledge bases, and workflows can be reused directly without rebuilding logic per platform.
+
+For developer workflows, 4.12.2 added bidirectional file transfer between LangBot Runners and coding agents like Codex and Claude Code, making it easier to send logs, drafts, or source files in and out directly from chat while keeping work inside your workspace. Meanwhile, LangBot Desktop for macOS and Windows is currently in testing to give local users a simpler desktop launcher and automatic update path.
+
+## Try LangBot
+
+If you want to skip server setup and API key hunting, you can start with LangBot Cloud at [cloud.langbot.app](https://cloud.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup). No self-hosting or external model keys are required—just sign in, pick a model, and launch your first bot across your chat channels.
+
+If you prefer to run LangBot on your own infrastructure or inspect how the workflows, adapters, and plugins are built, the source code and deployment guides are available on GitHub at https://github.com/langbot-app/LangBot. You can deploy with Docker or run it locally and connect your preferred model providers.
+
+Thank you to everyone in the community who starred the repository, opened issues, tested new releases, shared feedback, and contributed code over the past two weeks.

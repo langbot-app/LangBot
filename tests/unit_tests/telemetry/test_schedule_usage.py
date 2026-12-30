@@ -90,7 +90,9 @@ async def test_finished_runs_count_action_owner_trigger_outcome_and_buckets(repo
     results = iter(
         [
             ScheduledExecutionResult.success(SECRET),
+            ScheduledExecutionResult(status='cancelled', status_reason='runner_cancelled'),
             ScheduledExecutionResult.failure(ErrorBucket.PERMANENT_INVALID, reason='agent_not_found'),
+            ScheduledExecutionResult.failure(ErrorBucket.PERMISSION_DENIED, reason='task_files_unavailable'),
             ScheduledExecutionResult.failure(ErrorBucket.PERMANENT_INVALID, reason=SECRET),
         ]
     )
@@ -99,17 +101,19 @@ async def test_finished_runs_count_action_owner_trigger_outcome_and_buckets(repo
     scheduler = SchedulerEngine(
         repository, clock=clock, registry=registry, run_observer=schedule_usage.run_observer(app())
     )
-    for _ in range(3):
+    for _ in range(5):
         task = await _task(repository)
         await scheduler.execute_run(await _claim(repository, task, clock.utc_now()), task)
 
     counts = counted()
     assert counts[('schedule.run', 'agent', 'user', 'schedule', 'ok', '')] == 1
+    assert counts[('schedule.run', 'agent', 'user', 'schedule', 'cancelled', 'runner_cancelled')] == 1
     assert counts[('schedule.run', 'agent', 'user', 'schedule', 'failed', 'agent_not_found')] == 1
+    assert counts[('schedule.run', 'agent', 'user', 'schedule', 'failed', 'task_files_unavailable')] == 1
     # A reason that is not one of LangBot's codes never leaves.
     assert counts[('schedule.run', 'agent', 'user', 'schedule', 'failed', 'other')] == 1
     # Started 30 s after it was due.
-    assert counts[('schedule.size', 'agent', '<1s', '<60s')] == 3
+    assert counts[('schedule.size', 'agent', '<1s', '<60s')] == 5
     assert 'alice' not in json.dumps(usage.take_batch(WORKSPACE))
 
 
@@ -128,6 +132,15 @@ async def test_misfires_and_claim_time_skips_are_counted_without_running(reposit
 
     assert calls == []
     assert counted() == {('schedule.run', 'workflow', 'workflow', 'schedule', 'misfired', 'misfire_grace_exceeded'): 1}
+
+
+async def test_skipped_retry_preserves_the_claim_reason():
+    observe = schedule_usage.run_observer(app())
+    task = SimpleNamespace(action_type='agent', owner_type='user')
+    run = SimpleNamespace(workspace_uuid=WORKSPACE, trigger_source='retry')
+    observe(task, run, 'skipped', 'claim_not_running')
+
+    assert counted() == {('schedule.run', 'agent', 'user', 'retry', 'skipped', 'claim_not_running'): 1}
 
 
 async def test_circuit_opening_and_retries_are_counted():
@@ -254,7 +267,8 @@ def test_every_reason_code_the_scheduler_sets_is_reported():
         *root.glob('*/schedule_*.py'),
     ]
     pattern = re.compile(
-        r"(?:reason=|await self._insert_skipped\([^)]*?|_Skip\(|ScheduleDeliveryError\([^,]+,\s*)'([a-z][a-z0-9_]+)'", re.S
+        r"(?:reason=|await self._insert_skipped\([^)]*?|_Skip\(|ScheduleDeliveryError\([^,]+,\s*)'([a-z][a-z0-9_]+)'",
+        re.S,
     )
     found = {code for path in files for code in pattern.findall(path.read_text())}
     assert {'bot_not_found', 'misfire_grace_exceeded', 'timeout'} <= found

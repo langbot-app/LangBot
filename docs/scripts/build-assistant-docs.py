@@ -53,6 +53,7 @@ COMMENT = re.compile(r'<!--.*?-->', re.DOTALL)
 FENCE = re.compile(r'^(\s*)(```|~~~)')
 IMAGE_LINK = re.compile(r'\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)')
 IMAGE = re.compile(r'!\[[^\]]*\]\([^)]*\)')
+HTML_IMAGE_LINK = re.compile(r'<a\b[^>]*>\s*' + IMAGE.pattern + r'\s*</a>', re.IGNORECASE)
 HTML_MEDIA = re.compile(
     r'<(?:img|picture|source|video|audio|iframe|Image)\b[^>]*?(?:/>|>.*?</(?:picture|video|audio|iframe|Image)>|>)',
     re.IGNORECASE | re.DOTALL,
@@ -102,6 +103,7 @@ def clean_body(body: str) -> str:
     body = IMPORT_EXPORT.sub('', body)
     body = HTML_MEDIA.sub('', body)
     body = IMAGE_LINK.sub('', body)
+    body = HTML_IMAGE_LINK.sub('', body)
     body = IMAGE.sub('', body)
     body = strip_jsx(body)
 

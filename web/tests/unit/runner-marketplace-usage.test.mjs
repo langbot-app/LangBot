@@ -97,6 +97,7 @@ test('legacy API fallback preserves usage and rejects missing usage metadata', a
     '../../src/app/infra/http/CloudServiceClient.ts',
     {
       './BaseHttpClient': { BaseHttpClient },
+      '@/lib/space-link': load('../../src/lib/space-link.ts'),
       '@/app/infra/entities/plugin': entities,
     },
   );

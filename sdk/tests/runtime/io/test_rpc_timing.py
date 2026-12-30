@@ -67,8 +67,18 @@ async def test_timing_pairs_frames_using_existing_wire_trace(timings, action):
         "rpc.encode",
         "rpc.send",
         "rpc.decode",
+        "rpc.dispatch_wait",
+        "rpc.request_validate",
     }
     assert sum(row["name"] == "rpc.decode" for row in rows) == 2
+    stages = {row["name"]: row for row in rows}
+    for name in ("rpc.dispatch_wait", "rpc.request_validate"):
+        assert stages[name]["run_id"] == perf._digest("one")
+        assert stages[name]["duration_ns"] >= 0
+    assert (
+        stages["rpc.dispatch_wait"]["start_ns"]
+        <= stages["rpc.request_validate"]["start_ns"]
+    )
     assert {row["trace_id"] for row in rows} == {perf._digest(TRACE)}
     assert {row["rpc_id"] for row in rows} == {perf._digest(request["seq_id"], 8)}
     for row in rows:
@@ -77,6 +87,54 @@ async def test_timing_pairs_frames_using_existing_wire_trace(timings, action):
             assert row["run_id"] == perf._digest("one")
     assert "private content" not in repr(rows)
     assert handler._rpc_traces == {}
+
+
+@pytest.mark.parametrize("inline", [False, True])
+@pytest.mark.parametrize("wire_trace", [False, True])
+async def test_rpc_stage_boundary_survives_clock_read_delay(
+    timings, monkeypatch, inline, wire_trace
+):
+    class Clock:
+        # Both clocks advance together. Only the time spent between reads
+        # changes, as when the thread is briefly descheduled.
+        ticks = 0
+        delay = 1_000_000
+        epoch = 1_700_000_000_000_000_000
+
+        def perf_counter_ns(self):
+            self.ticks += 100
+            return self.ticks
+
+        def time_ns(self):
+            self.ticks += self.delay
+            self.delay //= 2
+            return self.epoch + self.ticks
+
+    clock = Clock()
+    monkeypatch.setattr(perf, "time", clock)
+    handler = Handler(LoopbackConnection())
+    handler.inline_small_messages = inline
+    handler.supports_log_trace = wire_trace
+    action = PluginToRuntimeAction.RUN_GET
+
+    @handler.action(action)
+    async def respond(data):
+        return ActionResponse.success(data)
+
+    payload = {"run_id": "one"}
+    async with ProtocolSession(handler):
+        with log_scope(TRACE):
+            assert await handler.call_action(action, payload) == payload
+
+    (wait,) = [row for row in timings if row["name"] == "rpc.dispatch_wait"]
+    (validate,) = [row for row in timings if row["name"] == "rpc.request_validate"]
+    assert wait["start_ns"] <= validate["start_ns"]
+    assert wait["start_ns"] + wait["duration_ns"] == validate["start_ns"]
+    assert wait["duration_ns"] > 0 and validate["duration_ns"] > 0
+    assert clock.epoch <= wait["start_ns"] <= clock.epoch + clock.ticks
+    assert wait["span_id"] != validate["span_id"]
+    for key in ("rpc_id", "trace_id", "run_id"):
+        assert wait[key] == validate[key]
 
 
 @pytest.mark.parametrize(
@@ -103,6 +161,9 @@ async def test_queue_measurements_belong_to_the_run_without_a_wire_trace(
     assert "log_trace_id" not in json.loads(conn.sent[0])
     waits = [row for row in timings if row["name"] == "rpc.receive_queue"]
     assert [row["operation"] for row in waits] == ["request", "response"]
+    assert {
+        row["name"] for row in timings if row.get("run_id") == perf._digest("test-run")
+    } >= {"rpc.dispatch_wait", "rpc.request_validate"}
     assert {row["duration_ns"] for row in waits} == {500}
     assert {row["run_id"] for row in waits} == {perf._digest("test-run")}
     assert len({row["rpc_id"] for row in waits}) == 1

@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -38,6 +39,7 @@ import {
   SettingsGroup,
 } from '../settings-dialog/panel-layout';
 
+import { uiLocale } from '@/i18n/locale';
 interface AccountSettingsPanelProps {
   // True when this panel is the active section and the dialog is open.
   active: boolean;
@@ -259,7 +261,10 @@ export default function AccountSettingsPanel({
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
       const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(
+        response.authorize_url,
+        'account_settings',
+      );
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setSpaceBindLoading(false);
@@ -308,11 +313,7 @@ export default function AccountSettingsPanel({
                   {t('account.passwordStatus')}
                 </span>
               }
-              description={
-                hasPassword
-                  ? t('account.passwordSetDescription')
-                  : t('account.setPasswordHint')
-              }
+              description={!hasPassword && t('account.setPasswordHint')}
             >
               <Button
                 variant="outline"
@@ -332,10 +333,8 @@ export default function AccountSettingsPanel({
                   {t('account.spaceStatus')}
                 </span>
               }
-              description={
-                accountType === 'space'
-                  ? t('account.spaceBoundDescription')
-                  : t('account.bindSpaceDescription')
+              hint={
+                accountType === 'local' && t('account.bindSpaceDescription')
               }
             >
               {accountType === 'local' ? (
@@ -366,7 +365,7 @@ export default function AccountSettingsPanel({
           {passkeySupported && (
             <SettingsGroup
               title={t('account.passkeySectionTitle')}
-              description={t('account.passkeySectionDesc')}
+              hint={t('account.passkeySectionDesc')}
               actions={
                 <Button
                   variant="outline"
@@ -403,15 +402,15 @@ export default function AccountSettingsPanel({
                         {[
                           pk.created_at &&
                             t('account.passkeyCreated', {
-                              date: new Date(
-                                pk.created_at,
-                              ).toLocaleDateString(),
+                              date: new Date(pk.created_at).toLocaleDateString(
+                                uiLocale(),
+                              ),
                             }),
                           pk.last_used_at &&
                             t('account.passkeyLastUsed', {
                               date: new Date(
                                 pk.last_used_at,
-                              ).toLocaleDateString(),
+                              ).toLocaleDateString(uiLocale()),
                             }),
                         ]
                           .filter(Boolean)
@@ -450,6 +449,9 @@ export default function AccountSettingsPanel({
               action on the Account's own row. */}
           <SettingsGroup
             title={t('account.totpSectionTitle')}
+            hint={
+              !isManager && !totpStatus?.enabled && t('account.totpSectionDesc')
+            }
             description={
               isManager
                 ? t('account.totpManagerSectionDesc')
@@ -457,7 +459,7 @@ export default function AccountSettingsPanel({
                   ? t('account.totpEnabledDesc', {
                       count: totpStatus.recovery_codes_remaining,
                     })
-                  : t('account.totpSectionDesc')
+                  : undefined
             }
           >
             {totpRows.length === 0 ? (
@@ -505,7 +507,7 @@ export default function AccountSettingsPanel({
                             t('account.totpLastUsed', {
                               date: new Date(
                                 row.last_used_at,
-                              ).toLocaleDateString(),
+                              ).toLocaleDateString(uiLocale()),
                             }),
                         ]
                           .filter(Boolean)

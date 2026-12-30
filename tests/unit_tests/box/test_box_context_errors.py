@@ -10,9 +10,12 @@ import pytest
 from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxValidationError
 
 from langbot.pkg.api.context import ExecutionContext, PrincipalType
-from langbot.pkg.box.runner import RunBoxBinding, RunnerBoxService, binding_for, run_artifact_context
+from langbot.pkg.box.binding import BoxRunContext
+from langbot.pkg.agent.runner.output_files import run_artifact_context
+from langbot.pkg.box.binding import binding_for
+from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
-from tests.utils.box import make_app
+from tests.utils.box import bind_run, make_binding, make_app
 
 
 _CONTEXT = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
@@ -35,7 +38,7 @@ def test_runner_binding_and_artifact_context_fail_closed_without_trusted_state()
     with pytest.raises(BoxValidationError, match='bind a Box'):
         binding_for(SimpleNamespace())
 
-    query = SimpleNamespace(_box_binding=RunBoxBinding('run-a', 'box-a', {}, 'run-a'))
+    query = SimpleNamespace(_box_run=bind_run(BoxRunContext(), make_binding('run-a', 'box-a', {}, 'run-a')))
     with pytest.raises(BoxValidationError, match='trusted execution context'):
         run_artifact_context(query)
 
@@ -47,8 +50,9 @@ def test_runner_binding_and_artifact_context_fail_closed_without_trusted_state()
 
 
 def test_runner_binding_rejects_closed_run_and_allows_explicit_cleanup_access():
-    binding = RunBoxBinding('run-a', 'box-a', {}, 'run-a', closing=True)
-    query = SimpleNamespace(_box_binding=binding)
+    binding = make_binding('run-a', 'box-a', {}, 'run-a')
+    query = SimpleNamespace(_box_run=bind_run(BoxRunContext(), binding))
+    query._box_run.close()
     with pytest.raises(BoxValidationError, match='access has ended'):
         binding_for(query)
     assert binding_for(query, allow_closed=True) is binding
@@ -95,11 +99,13 @@ async def test_cloud_box_service_requires_admission_and_passes_context_to_admiss
     with pytest.raises(BoxAdmissionError, match='admission is unavailable'):
         await service.require_workspace_sandbox(_CONTEXT)
 
-    service.resolve_workspace_selection = AsyncMock(return_value=SimpleNamespace(credential_source='none'))
+    service.resolve_workspace_selection = AsyncMock(
+        return_value=SimpleNamespace(backend='opensandbox', credential_source='none')
+    )
     admission = SimpleNamespace(require=AsyncMock())
     service._admission = admission
     assert await service.require_workspace_sandbox(_CONTEXT) == _CONTEXT
-    admission.require.assert_awaited_once_with(_CONTEXT, credential_source='none')
+    admission.require.assert_awaited_once_with(_CONTEXT, backend='opensandbox', credential_source='none')
 
 
 @pytest.mark.asyncio
@@ -108,7 +114,8 @@ async def test_runner_box_sessions_delegates_validated_workspace_context():
     box = SimpleNamespace(
         require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
         client=client,
-        _action_context=lambda context: context,
+        managed_admission_required=False,
+        action_context=lambda context: context,
     )
     result = await RunnerBoxService(box).sessions(_CONTEXT)
 

@@ -25,12 +25,15 @@
     "c": [["kb.file.ingest", {"engine":"langbot/rag-engine","parser":"builtin","ext":"pdf","outcome":"ok","err":"","dur":"<60s"}, 12]]
   },
   "kb_engines": ["author/name", ...],   // 当前已加载 KB 用到的引擎插件 ID，去重，最多 16 个
+  "kb_full_text_count": 2,             // 全文检索
+  "kb_vector_count": 1,                // 纯向量检索
+  "kb_hybrid_count": 0,                // 混合检索
+  "kb_legacy_count": 1,                // 旧版模式，含使用该模式的第三方引擎
   "kb_file_count": 123,                 // 无法得到时为 -1（Cloud runtime 和其他资源计数一样给 -1）
   "deploy_source": "lbctl",             // 取环境变量 LANGBOT_DEPLOY_SOURCE，只接受 ^[a-z0-9_-]{1,32}$，否则省略
   "deploy_tool_version": "0.4.1",       // 取 LANGBOT_DEPLOY_TOOL_VERSION，只接受 ^[0-9A-Za-z.+_-]{1,32}$，否则省略
   "lbctl_versions": ["0.4.1"],          // 本批次内见过的 lbctl UA 版本，最多 5 个
   "workflow_count": 3,                  // 工作流数量；无法得到时为 -1（2026-12 起）
-  "workflow_enabled_count": 2,          // 其中已启用的数量；无法得到时为 -1
   "workflow_table_count": 1,            // 工作流数据表数量；无法得到时为 -1
   "schedule_count": 4,                  // 未归档的定时任务数（成员、插件、工作流创建的，不含聊天提醒）；无法得到时为 -1（LANG-974 起）
   "schedule_active_count": 3,           // 其中正在运行（active、enabled、未手动暂停）的数量；无法得到时为 -1
@@ -38,6 +41,7 @@
 }
 ```
 
+- 四项检索模式计数按工作区统计已加载的知识库，排除草稿。空注册表上报四个 0，读取失败时四项均为 -1。未知模式不生成新字段。自部署的 `knowledge_base_count` 仍取数据库总数，可能与四项之和不同。
 - `c` 是 `[metric, dims, count]` 三元组列表。每个 Workspace 每批最多 512 条（2026-12 前为 256）。
 - dims 的 key 和 value 都只能取下表白名单。value 是不超过 64 字符的字符串，空值用 `""`。
 - count 是 1..1000000 的整数。
@@ -54,6 +58,7 @@
 | `kb.file.upload` | engine, ext, size | ext = pdf/docx/doc/md/txt/html/xlsx/csv/pptx/json/zip/other；size = <1M / <10M / <50M / >=50M |
 | `kb.file.ingest` | engine, parser, outcome, err, dur | parser = builtin/plugin；outcome = ok/failed/cancelled；err = 异常类名（匹配 `^[A-Za-z0-9_.]{0,64}$`，成功时为 ""）；dur = <10s / <60s / <5m / >=5m |
 | `kb.file.delete` | engine | |
+| `kb.document.write` | action, by, outcome | action = create/save/edit/restore，by = webui/assistant/api/agent，outcome = ok/conflict/failed。每次进入文档写入服务计一次，版本或原文匹配冲突计入 conflict，其他失败计入 failed。lbctl 归入 api，其命令名称由 lbctl.cmd 另行记录。 |
 | `kb.retrieve` | engine, origin, outcome, hit, dur | origin = pipeline/agent/workflow/plugin/webui_test/api；outcome = ok/failed；hit = empty/nonempty；dur = <500ms / <2s / <10s / >=10s |
 | `kb.migration.run` | outcome | ok/failed |
 | `ugc.share.preview` | type | prompt/skill/mcp/plugin |

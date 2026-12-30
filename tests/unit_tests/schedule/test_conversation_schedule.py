@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
 from langbot.pkg.agent.runner import transcript_store
+from langbot.pkg.agent.runner.platform_tools import execute_platform_tool
+from langbot.pkg.agent.runner.result_normalizer import AgentResultNormalizer
 from langbot.pkg.agent.schedule_event import build_schedule_event
 from langbot.pkg.agent.schedule_executor import AgentScheduledExecutor
 from langbot.pkg.api.http.context import ExecutionContext
@@ -16,7 +19,7 @@ from langbot.pkg.platform.botmgr import RuntimeBot
 from langbot.pkg.platform.schedule_conversation import ConversationScheduledExecutor
 from langbot.pkg.platform.schedule_executor import BotMessageScheduledExecutor
 from langbot.pkg.schedule.schemas import validate_action_spec
-from langbot.pkg.schedule.spi import ScheduledExecutionContext
+from langbot.pkg.schedule.spi import ErrorBucket, ScheduledExecutionContext
 
 AGENT = {
     'uuid': 'agent-1',
@@ -77,14 +80,15 @@ class FakePolicyManager:
         return self.policy
 
 
-def make_ap(*, bindings, answer='Good morning!', policy=None, bot_enabled=True, agent=AGENT):
+def make_ap(*, bindings, answer='Good morning!', policy=None, bot_enabled=True, agent=AGENT, results=None):
     sent, monitoring, runs = [], [], []
     runtime_bot = FakeRuntimeBot(bindings)
 
     async def run(event, binding, bound_plugins=None, adapter_context=None):
         runs.append((event, binding, adapter_context))
         await adapter_context['_result_observer']({'type': 'run.started', 'run_id': 'agent-run-1'})
-        yield provider_message.Message(role='assistant', content=answer)
+        for item in results if results is not None else [provider_message.Message(role='assistant', content=answer)]:
+            yield item
 
     async def get_bot(context, bot_uuid, include_secret=False):
         return {'uuid': 'bot-1', 'name': 'Bot', 'enable': bot_enabled} if bot_uuid == 'bot-1' else None
@@ -245,7 +249,9 @@ async def test_route_to_agent_runs_agent_and_delivers(transcripts):
     assert ap.sent == [('bot-1', 'group', 'g1', [{'type': 'Plain', 'text': 'Good morning!'}])]
     # Outbound policy of the matched route ran.
     assert ap.message_policy_mgr.policy.prepared
-    assert ap.message_policy_mgr.calls[0] == ('bot-1', 'route-1', None)
+    # Both the initial route lookup and outbound delivery need the selected policy.
+    assert ap.message_policy_mgr.calls[0] == ap.message_policy_mgr.calls[-1] == ('bot-1', 'route-1', None)
+    assert event.delivery.platform_capabilities.get('supported_apis') == ['send_message']
     # Monitoring and transcript use the same conversation id real chats use.
     assert ap.monitoring[0]['session_id'] == 'group_g1'
     assert ap.monitoring[0]['pipeline_id'] == 'agent-1' and ap.monitoring[0]['handled_by'] == 'scheduler'
@@ -329,6 +335,93 @@ async def test_no_reply_completes_without_delivery(answer, transcripts):
     assert not ap.sent and not ap.monitoring and not transcripts
 
 
+def _chunk(text, *, is_final=False, all_content=True, **extra):
+    return provider_message.MessageChunk(
+        role='assistant', content=text, all_content=text if all_content else None, is_final=is_final, **extra
+    )
+
+
+@pytest.mark.parametrize(
+    'results',
+    [
+        # DifyAgent / CozeAgent / n8n / Tbox: cumulative snapshots, the last one final, no message.completed.
+        [_chunk('Good'), _chunk('Good morning'), _chunk('Good morning!', is_final=True)],
+        # Snapshot carried only in ``content``.
+        [_chunk('Good morning!', is_final=True, all_content=False)],
+        [
+            _chunk('Good morning!', is_final=True, all_content=False).model_copy(
+                update={'content': [provider_message.ContentElement.from_text('Good morning!')]}
+            )
+        ],
+    ],
+)
+@pytest.mark.asyncio
+async def test_streamed_answer_without_completed_message_is_delivered(results, transcripts):
+    # #3728: streamed answers were ignored and the run recorded as agent_skipped.
+    ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+
+    assert result.status == 'completed' and result.status_reason != 'agent_skipped', result
+    assert ap.sent == [('bot-1', 'group', 'g1', [{'type': 'Plain', 'text': 'Good morning!'}])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'results',
+    [
+        pytest.param(
+            [
+                _chunk('Good'),
+                provider_message.MessageChunk(
+                    role='assistant', content=' morning!', all_content='Good morning!', is_final=True
+                ),
+            ],
+            id='delta',
+        ),
+        pytest.param(
+            [provider_message.Message(role='assistant', content=text) for text in ('draft', 'Good morning!')],
+            id='completed',
+        ),
+    ],
+)
+async def test_last_complete_answer_reaches_chat_and_history(transcripts, results):
+    ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+
+    assert result.status == 'completed'
+    expected = [{'type': 'Plain', 'text': 'Good morning!'}]
+    assert ap.sent == [('bot-1', 'group', 'g1', expected)], 'wrong final scheduled answer'
+    assert [row['content'] for row in transcripts] == ['Good morning!']
+    assert [row['message_content'] for row in ap.monitoring] == [expected]
+
+
+@pytest.mark.asyncio
+async def test_completed_message_still_wins_over_streamed_chunks(transcripts):
+    results = [_chunk('draft', is_final=True), provider_message.Message(role='assistant', content='Good morning!')]
+    ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
+    await ConversationScheduledExecutor(ap).execute(context(action()))
+    assert ap.sent == [('bot-1', 'group', 'g1', [{'type': 'Plain', 'text': 'Good morning!'}])]
+
+
+@pytest.mark.asyncio
+async def test_non_final_or_tool_call_chunks_are_not_delivered(transcripts):
+    results = [
+        _chunk('thinking about it'),
+        _chunk(
+            '',
+            is_final=True,
+            tool_calls=[
+                provider_message.ToolCall(
+                    id='t1', type='function', function=provider_message.FunctionCall(name='x', arguments='{}')
+                )
+            ],
+        ),
+    ]
+    ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+    assert result.status_reason == 'agent_skipped' and not ap.sent
+
+
 @pytest.mark.asyncio
 async def test_banned_conversation_skips(transcripts):
     ap = make_ap(bindings=[route('agent', 'agent-1')], policy=FakePolicy(banned={'group_g1'}))
@@ -352,6 +445,49 @@ async def test_outbound_filter_block_is_not_delivered(transcripts):
     result = await ConversationScheduledExecutor(ap).execute(context(action()))
     assert result.status == 'skipped' and result.status_reason == 'outbound_blocked'
     assert not ap.sent and not transcripts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('isolated', [False, True])
+@pytest.mark.parametrize('with_message', [False, True])
+@pytest.mark.parametrize('failure_code', [None, 'cancelled', 'runner.error'])
+async def test_scheduled_runner_terminal_output(transcripts, isolated, with_message, failure_code):
+    ap = make_ap(bindings=[route('agent', 'agent-1')])
+
+    async def run(event, binding, bound_plugins=None, adapter_context=None):
+        if isolated:
+            adapter_context['_on_run_created']('agent-run-1')
+        if with_message:
+            yield provider_message.Message(role='assistant', content='draft')
+        observe = adapter_context['_result_observer']
+        if failure_code is None:
+            await observe({'type': 'run.cancelled', 'run_id': 'agent-run-1'})
+            return
+        terminal = {
+            'type': 'run.failed',
+            'run_id': 'agent-run-1',
+            'data': {'error': 'stopped', 'code': failure_code, 'retryable': False},
+        }
+        await observe(terminal)
+        await AgentResultNormalizer(ap).normalize(terminal, SimpleNamespace(id='runner-1'))
+
+    ap.agent_run_orchestrator.run = run
+    if isolated:
+        spec = {'type': 'agent', 'agent_uuid': 'agent-1', 'prompt_template': 'Clean up'}
+        result = await AgentScheduledExecutor(ap).execute(context(spec))
+    else:
+        result = await ConversationScheduledExecutor(ap).execute(context(action()))
+
+    assert result.result_summary is None
+    assert not ap.sent and not ap.monitoring and not transcripts
+    if failure_code == 'runner.error':
+        assert (result.status, result.status_reason) == ('failed', 'agent_execution_failed')
+        assert result.error_bucket == ErrorBucket.TEMPORARY_UNAVAILABLE
+        assert 'stopped' in result.error_message
+    else:
+        assert (result.status, result.status_reason) == ('cancelled', 'runner_cancelled')
+        assert result.agent_run_id == 'agent-run-1'
+        assert result.error_bucket is None
 
 
 # ---------------------------------------------------------- legacy actions
@@ -421,3 +557,104 @@ async def test_legacy_agent_task_without_delivery_has_a_trusted_context(transcri
     assert event.event_type == 'schedule.triggered' and event.input.text is None
     assert event.conversation_id == 'schedule_task-1'
     assert not ap.sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'name, kind, recipient, error, suppress',
+    [
+        ('platform_send_message', 'group', 'g1', None, True),
+        ('platform_send_message', 'group', ' g1 ', None, True),
+        ('platform_send_message', 'group', ' g2 ', None, False),
+        ('platform_send_message', 'person', ' g1 ', None, False),
+        ('platform_send_message', 'group', 'g2', None, False),
+        ('platform_send_message', 'person', 'g1', None, False),
+        ('platform_send_message', 'group', 'g1', 'failed', False),
+        ('list_skills', 'group', 'g1', None, False),
+        ('send_message', 'group', 'g1', None, True),
+        ('event_reply', None, None, None, True),
+        ('reply_message', None, None, None, True),
+    ],
+)
+async def test_only_successful_send_to_scheduled_chat_suppresses_delivery(
+    transcripts, name, kind, recipient, error, suppress
+):
+    ap = make_ap(bindings=[route('agent', 'agent-1')])
+
+    async def run(event, binding, bound_plugins=None, adapter_context=None):
+        observe = adapter_context['_result_observer']
+        params = {'text': 'hello'}
+        if kind:
+            params.update(target_type=kind, target_id=recipient)
+        data = {'tool_name': name, 'tool_call_id': 'x'}
+        await observe({'type': 'tool.call.started', 'data': {**data, 'parameters': params}})
+        await observe({'type': 'tool.call.completed', 'data': {**data, 'error': error}})
+        yield provider_message.Message(role='assistant', content='hello')
+
+    ap.agent_run_orchestrator.run = run
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+    assert result.status == 'completed'
+    assert (result.status_reason == 'agent_sent') == suppress
+    assert len(ap.sent) == (0 if suppress else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'completions, expected, auto',
+    [
+        pytest.param([('progress', True)], ['working', 'done'], True, id='progress'),
+        pytest.param([('final', True), ('progress', False)], ['done'], False, id='reverse'),
+        pytest.param([('final', False), ('progress', True)], ['working', 'done'], True, id='failed-final'),
+    ],
+)
+async def test_tool_and_scheduler_deliver_final_answer_once(transcripts, completions, expected, auto):
+    # Trace original arguments, execute the real tool and observe the adapter handoff.
+    ap = make_ap(bindings=[route('agent', 'agent-1')])
+    delivered = []
+
+    async def send(target_type, target_id, message):
+        delivered.append((target_type, target_id, str(message)))
+
+    bot = SimpleNamespace(adapter=SimpleNamespace(get_supported_apis=lambda: ['send_message'], send_message=send))
+    tools = SimpleNamespace(platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=bot)))
+
+    async def run(event, binding, bound_plugins=None, adapter_context=None):
+        observe = adapter_context['_result_observer']
+        session = {'authorization': {'bot_id': event.bot_id}}
+        started = {name for name, _ in completions}
+        requests = {}
+        # Start in request order even when completion order is reversed.
+        for call_id, text in [('progress', 'working'), ('final', 'done')]:
+            if call_id not in started:
+                continue
+            params = {'target_type': 'group', 'target_id': ' g1 ', 'text': text}
+            data = {'tool_name': 'platform_send_message', 'tool_call_id': call_id, 'parameters': params}
+            requests[call_id] = data
+            await observe({'type': 'tool.call.started', 'data': data})
+        for call_id, success in completions:
+            data = requests[call_id]
+            if success:
+                await execute_platform_tool(
+                    tools, adapter_context['_execution_context'], session, data['tool_name'], data['parameters']
+                )
+            await observe(
+                {
+                    'type': 'tool.call.completed',
+                    'data': {
+                        'tool_name': data['tool_name'],
+                        'tool_call_id': call_id,
+                        'error': None if success else 'failed',
+                    },
+                }
+            )
+        yield provider_message.Message(role='assistant', content='done')
+
+    ap.agent_run_orchestrator.run = run
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+    delivered.extend((kind, dest, chain[0]['text']) for _, kind, dest, chain in ap.sent)
+    assert delivered == [('group', 'g1', text) for text in expected], 'incorrect scheduled delivery sequence'
+    assert result.status == 'completed'
+    assert len(ap.sent) == int(auto)
+    assert (result.status_reason == 'agent_sent') == (not auto)
+    assert [row['content'] for row in transcripts] == (['done'] if auto else [])
+    assert len(ap.monitoring) == len(transcripts)

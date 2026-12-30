@@ -156,8 +156,119 @@ async def test_nested_loops_and_step_cap():
     ]
     graph['nodes'][1]['config'] = {'items': 500, 'limit': 500}
     graph['nodes'][2]['config'] = {'items': 500, 'limit': 500}
+    # The short run above checks both loop variables. Use a literal here so
+    # the template deadline cannot interrupt the independent step limit.
+    graph['nodes'][3] = node('mark', 'set', items=[{'key': 'x', 'value': 'mark'}])
     steps, error = await run(graph)
     assert error == 'Workflow ran more than 1000 steps'
+    assert len(steps) == 1000 and steps[-1]['seq'] == 1000
+
+
+def alternating_branch_graph(*, nested):
+    loop = 'inner' if nested else 'loop'
+    graph = {
+        'nodes': [
+            node('start', 'start'),
+            node('seed', 'transform', mode='upper', input='seed'),
+            node(loop, 'loop', items='{{ outer.item }}' if nested else ['a', 'b', 'a']),
+            node(
+                'cond',
+                'condition',
+                cases=[{'id': 'a', 'rules': [{'left': '{{ ' + loop + '.item }}', 'op': 'equals', 'right': 'a'}]}],
+            ),
+            node('left', 'transform', mode='upper', input='{{ ' + loop + '.item }}'),
+            node('remember', 'remember', scope='run', items=[{'key': 'last_a', 'value': '{{ left.value }}'}]),
+            node('right', 'transform', mode='upper', input='{{ ' + loop + '.item }}'),
+            node(
+                'join',
+                'transform',
+                mode='upper',
+                input=('{{ outer_mark.value }}|' if nested else '{{ seed.value }}|')
+                + 'A={{ left.value }}|B={{ right.value }}|MEM={{ memory.run.last_a }}',
+            ),
+            node(
+                'after',
+                'set',
+                items=[
+                    {'key': 'all', 'value': '{{ ' + ('outer' if nested else loop) + '.results }}'},
+                ],
+            ),
+        ],
+        'edges': [
+            {'from': 'start', 'to': 'seed'},
+            {'from': loop, 'to': 'cond', 'branch': 'each'},
+            {'from': 'cond', 'to': 'left', 'branch': 'a'},
+            {'from': 'left', 'to': 'remember'},
+            {'from': 'remember', 'to': 'join'},
+            {'from': 'cond', 'to': 'right', 'branch': 'else'},
+            {'from': 'right', 'to': 'join'},
+        ],
+    }
+    if nested:
+        graph['nodes'].extend(
+            [
+                node('outer', 'loop', items=[['a', 'b', 'a'], [], ['b', 'a']]),
+                node('outer_mark', 'transform', mode='upper', input='outer-{{ outer.index }}'),
+                node(
+                    'after_inner',
+                    'set',
+                    items=[
+                        {'key': 'outer_value', 'value': '{{ outer_mark.value }}:{{ inner.count }}'},
+                        {'key': 'inner_collected', 'value': '{{ inner.results }}'},
+                    ],
+                ),
+            ]
+        )
+        graph['edges'].extend(
+            [
+                {'from': 'seed', 'to': 'outer'},
+                {'from': 'outer', 'to': 'outer_mark', 'branch': 'each'},
+                {'from': 'outer_mark', 'to': loop},
+                {'from': loop, 'to': 'after_inner', 'branch': 'else'},
+                {'from': 'outer', 'to': 'after', 'branch': 'else'},
+            ]
+        )
+    else:
+        graph['edges'].extend(
+            [
+                {'from': 'seed', 'to': loop},
+                {'from': loop, 'to': 'after', 'branch': 'else'},
+            ]
+        )
+    return graph
+
+
+@pytest.mark.asyncio
+async def test_loop_branch_outputs_are_current_iteration_only():
+    steps, error = await run(alternating_branch_graph(nested=False))
+    assert error is None
+    expected = ['SEED|A=A|B=|MEM=A', 'SEED|A=|B=B|MEM=A', 'SEED|A=A|B=|MEM=A']
+    assert [step['outputs']['value'] for step in steps if step['node_id'] == 'join'] == expected
+    after = steps[-1]['inputs']['items']
+    assert [item['value'] for item in after[0]['value']] == expected
+
+
+@pytest.mark.asyncio
+async def test_nested_loop_branch_outputs_preserve_parent_and_explicit_memory():
+    steps, error = await run(alternating_branch_graph(nested=True))
+    assert error is None
+    assert [step['outputs']['value'] for step in steps if step['node_id'] == 'join'] == [
+        'OUTER-0|A=A|B=|MEM=A',
+        'OUTER-0|A=|B=B|MEM=A',
+        'OUTER-0|A=A|B=|MEM=A',
+        'OUTER-2|A=|B=B|MEM=A',
+        'OUTER-2|A=A|B=|MEM=A',
+    ]
+    expected = ['OUTER-0:3', 'OUTER-1:0', 'OUTER-2:2']
+    inner = [step for step in steps if step['node_id'] == 'after_inner']
+    assert [step['inputs']['items'][0]['value'] for step in inner] == expected
+    assert [[item['value'] for item in step['inputs']['items'][1]['value']] for step in inner] == [
+        ['OUTER-0|A=A|B=|MEM=A', 'OUTER-0|A=|B=B|MEM=A', 'OUTER-0|A=A|B=|MEM=A'],
+        [],
+        ['OUTER-2|A=|B=B|MEM=A', 'OUTER-2|A=A|B=|MEM=A'],
+    ]
+    after = steps[-1]['inputs']['items']
+    assert [item['outer_value'] for item in after[0]['value']] == expected
 
 
 @pytest.mark.asyncio
@@ -328,6 +439,13 @@ async def test_workflow_versions(tmp_path):
     await service.update_workflow('ws', 'wf', {'name': 'New'})
     versions = await service.list_versions('ws', 'wf')
     assert [(item['version'], item['name']) for item in versions] == [(2, 'New'), (1, 'Old')]
+    from langbot.pkg.api.application.contracts import ApplicationAPIException
+
+    with pytest.raises(ApplicationAPIException) as stale:
+        await service.restore_version('ws', 'wf', 1, expected_revision='stale')
+    assert stale.value.error.status_code == 409
+    assert (await service.get_workflow('ws', 'wf'))['name'] == 'New'
+    assert await service.list_versions('ws', 'wf') == versions
     await service.restore_version('ws', 'wf', 1)
     assert (await service.get_workflow('ws', 'wf'))['name'] == 'Old'
     versions = await service.list_versions('ws', 'wf')

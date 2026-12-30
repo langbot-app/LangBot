@@ -194,8 +194,7 @@ class WorkspaceToolsManager:
         ctx: Any,
     ) -> WorkspaceToolsManager:
         """Expose only operations selected for this run to the model."""
-        resources = getattr(ctx, "resources", None)
-        raw_ops = getattr(resources, "workspace_operations", None) or []
+        raw_ops = ctx.resources.workspace_operations
         normalized_ops = [normalize_operation(operation) for operation in raw_ops if operation]
         normalized_ops = [operation for operation in normalized_ops if operation.id]
         domains = build_domains_from_operations(normalized_ops)
@@ -203,8 +202,7 @@ class WorkspaceToolsManager:
         if not normalized_ops:
             return cls(operations=[], domains=[], mode=None, tools=[])
 
-        config = getattr(ctx, "config", None) if isinstance(getattr(ctx, "config", None), dict) else {}
-        threshold = get_workspace_direct_threshold(config)
+        threshold = get_workspace_direct_threshold(ctx.config)
 
         tool_name_map: dict[str, str] = {}
         if len(normalized_ops) <= threshold:
@@ -511,18 +509,8 @@ class WorkspaceToolsManager:
                     },
                 }
 
-        workspace_proxy = getattr(api, "workspace", None)
-        if workspace_proxy is None or not callable(getattr(workspace_proxy, "call", None)):
-            return {
-                "ok": False,
-                "error": {
-                    "code": "unsupported",
-                    "message": "Workspace operations not supported by host or SDK",
-                },
-            }
-
         try:
-            res = await workspace_proxy.call(operation_id, **arguments)
+            res = await api.workspace.call(operation_id, **arguments)
         except Exception as exc:
             return {
                 "ok": False,

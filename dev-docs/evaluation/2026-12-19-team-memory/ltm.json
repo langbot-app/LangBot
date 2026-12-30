@@ -1,0 +1,115 @@
+{
+  "schema": "langbot.team-memory-results.v1",
+  "dataset_sha256": "ee7a43974c80be5a1ed2cbd76944d50cb1c38517008fa38bbce354ee8cdef439",
+  "question_set_sha256": "160303bacc3482a0391bc1d2a0df6be8ba367233a1e82c6f2fa44e9abcd71d2d",
+  "backend": "langbot-team/LongTermMemory",
+  "runner": "plugin:langbot-team/CodexAgent/default",
+  "model": "gpt-6.3-astra",
+  "embedding": "all-MiniLM-L6-v2",
+  "usage_complete": false,
+  "correct": 3,
+  "cards": [
+    {
+      "id": "write",
+      "status": "done",
+      "answer": "SAVED",
+      "exact": true,
+      "run": "76370db2ad4cc28f",
+      "schedule": "a517c768f436b9f8",
+      "thread": "5f61e02beb0b8702",
+      "box": "2baf21b58ff447d7",
+      "seconds": 43.67,
+      "retained_usage": {
+        "input_tokens": 50579,
+        "output_tokens": 305,
+        "cached_input_tokens": 36901,
+        "total_tokens": 50884
+      },
+      "tool_results": 2,
+      "embedding_requests": 2,
+      "ranked_hits": [],
+      "trace_sha256": "b36eb3fb877c6391692700e8186f789ef2ec3e02dc4657b1174bbc9e2b674c80"
+    },
+    {
+      "id": "alpha-spring",
+      "status": "done",
+      "answer": "ORCHID-74D85C2E",
+      "exact": true,
+      "run": "529b2b719cf6c92d",
+      "schedule": "0fe1d7fc29fbc72a",
+      "thread": "5eb6f62c80a83536",
+      "box": "ae03454a6af08ac2",
+      "seconds": 33.73,
+      "retained_usage": {
+        "input_tokens": 50566,
+        "output_tokens": 253,
+        "cached_input_tokens": 36707,
+        "total_tokens": 50819
+      },
+      "tool_results": 1,
+      "embedding_requests": 1,
+      "ranked_hits": [
+        {
+          "history_index": 0,
+          "ref": "de3da1bbb274747e"
+        },
+        {
+          "history_index": 1,
+          "ref": "4290bb92b96e3bd5"
+        }
+      ],
+      "trace_sha256": "c377f3eac306aa5d44dca636b03b31018248e3246395c283731e7240bc7ac683"
+    },
+    {
+      "id": "alpha-winter",
+      "status": "done",
+      "answer": "GARNET-3BA096F1",
+      "exact": true,
+      "run": "7ba30922aa862e06",
+      "schedule": "3742da6b7e2e1b8b",
+      "thread": "9b886a54b2e7cda1",
+      "box": "ea8502e67b74a947",
+      "seconds": 40.81,
+      "retained_usage": {
+        "input_tokens": 50565,
+        "output_tokens": 258,
+        "cached_input_tokens": 36709,
+        "total_tokens": 50823
+      },
+      "tool_results": 1,
+      "embedding_requests": 1,
+      "ranked_hits": [
+        {
+          "history_index": 1,
+          "ref": "4290bb92b96e3bd5"
+        },
+        {
+          "history_index": 0,
+          "ref": "de3da1bbb274747e"
+        }
+      ],
+      "trace_sha256": "d506ad09251fb3daafe683162bd2a24709fbceb4651c510f0dfb969e29853d9a"
+    },
+    {
+      "id": "beta-spring",
+      "status": "done",
+      "answer": "UNKNOWN",
+      "exact": true,
+      "run": "b8395958109d08f4",
+      "schedule": "678fe6fb93c572db",
+      "thread": "c432cf6445ce4e93",
+      "box": "86b4d47c5abb0bc8",
+      "seconds": 46.2,
+      "retained_usage": {
+        "input_tokens": 50479,
+        "output_tokens": 280,
+        "cached_input_tokens": 37015,
+        "total_tokens": 50759
+      },
+      "tool_results": 1,
+      "embedding_requests": 1,
+      "ranked_hits": [],
+      "trace_sha256": "2b3fb0a9398ef03a085f4f630ea65bebf0fcec111befabaf25a610a5b0b16736"
+    }
+  ]
+}

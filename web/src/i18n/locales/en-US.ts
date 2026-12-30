@@ -172,6 +172,9 @@ const enUS = {
       docker: 'Local container isolation',
       e2b: 'Cloud remote sandbox',
       nsjail: 'Lightweight kernel isolation',
+      opensandbox: 'Remote container sandbox',
+      platform: 'Hosted by LangBot, billed per second from Workspace credits',
+      e2bWorkspace: 'Use your own E2B account; no platform credits are used',
     },
     limitGroups: {
       perSandbox: 'Per-sandbox resources',
@@ -209,11 +212,6 @@ const enUS = {
       'Blank values inherit deployment defaults. Changes apply to new tasks only.',
     inherit: 'Inherit default',
     limitMax: 'Maximum: {{value}}',
-    limitUnsupported: 'Unsupported by this backend or deployment policy',
-    e2bLimitUnsupported:
-      'Controlled by the E2B template/service; this setting is unsupported',
-    nsjailCgroupUnsupported:
-      'nsjail cgroup limits are not enabled on this host; enabled automatically when the host supports cgroup v2 (or configures box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Enter values within the displayed bounds',
 
     confirm: 'Confirm and save',
@@ -221,18 +219,13 @@ const enUS = {
     current: 'Currently active: {{backend}}',
     unsaved: 'Unsaved',
     configureE2b: 'Configure E2B',
+    configureE2bWorkspace: 'Your E2B account',
+    billingTitle: 'Billing',
     e2bModes: {
-      platformCheckHint:
-        'Checks connectivity only. No sandbox is created and no credits are charged.',
-      title: 'E2B Credential Source',
-      platformTitle: 'LangBot Official Sandbox',
-      platformDesc:
-        'Managed CubeSandbox billed per second from Workspace credits.',
-      customTitle: 'Custom E2B (BYO)',
-      customDesc:
-        'Use your own E2B / CubeSandbox endpoint and key; no credits billed.',
       platformSummary:
         'Default spec: {{cpus}} vCPU / {{gib}} GiB · Rate: {{perSec}} credits/s ({{perHour}} credits/hr)',
+      openSandboxPolicy:
+        'Minimum {{minSeconds}}s per sandbox across all runs. Pauses are free. Resuming only charges the difference. Minimum balance {{minBalance}} credits.',
       platformPolicy:
         'Minimum charge: {{minSeconds}}s on initial window · Minimum balance: {{minBalance}} credits',
       billingRulesLink: 'View sandbox billing rules',
@@ -306,6 +299,13 @@ const enUS = {
       cgroup_unavailable: 'nsjail cgroup resource limits are not ready',
       isolation_unavailable:
         'nsjail namespace, mount or network isolation failed',
+      opensandbox_sdk_missing: 'Install the OpenSandbox SDK on Box Runtime',
+      opensandbox_authentication_failed:
+        'OpenSandbox authentication failed. Check the service key.',
+      opensandbox_profile:
+        'OpenSandbox needs a writable root filesystem. Check box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'Box has no confirmation of OpenSandbox egress enforcement.',
       sdk_missing: 'E2B SDK is not installed',
       missing_credentials: 'E2B API key is missing',
       connection_failed: 'Cannot connect to E2B; check URLs and network',
@@ -323,6 +323,11 @@ const enUS = {
     saveFailed: 'Failed to save language',
   },
   workspaceSettings: {
+    services: {
+      title: 'Services',
+      description:
+        'External services this Workspace calls, such as web search and message rendering',
+    },
     preferences: 'Preferences',
     seats: '{{used}} / {{max}} seats',
     memberCount: '{{count}} members',
@@ -411,6 +416,81 @@ const enUS = {
     keepHelp: 'Older conversations and records are deleted every hour.',
     exportLabel: 'Export records',
   },
+  renderTemplate: {
+    label: 'Template',
+    builtIn: 'Built-in',
+    custom: 'Custom',
+    reset: 'Restore built-in template',
+    help: 'Variables: {{variables}}. Pages run no JavaScript and cannot load external resources; fixed-height templates are not split into pages.',
+  },
+  workspaceServices: {
+    loadFailed: 'Could not load service settings',
+    saved: 'Saved',
+    saveFailed: 'Could not save',
+    saveBeforeTest: 'Save before testing',
+    testButton: 'Test',
+    search: {
+      title: 'Web search',
+      description:
+        'The service the assistant, Agents and workflows use to search the web',
+      provider: 'Search service',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'Requires a LangBot account; each search uses credits',
+      deepseekHelp:
+        "Uses this Workspace's own DeepSeek API key; no LangBot credits are used",
+      apiKey: 'API key',
+      apiKeyHelp: 'Your DeepSeek platform API key',
+      apiKeySaved: 'A key is saved; entering a new one replaces it',
+      apiKeyKeep: 'Leave empty to keep it',
+      test: 'Test connection',
+      testHelp: 'Runs one real search with the saved settings',
+      testSpaceHelp:
+        'Runs one real search with the saved settings and uses credits for one search',
+      testPassed: 'Search service is working',
+      testFailed: 'Test failed',
+    },
+    render: {
+      title: 'Message rendering',
+      description:
+        'The service bot message conversion, workflows and plugins use to render text or HTML as images',
+      provider: 'Render service',
+      auto: 'Automatic',
+      space: 'LangBot Space',
+      custom: 'Self-hosted',
+      off: 'Off',
+      autoHelp:
+        'Uses the instance renderer if one is configured, otherwise Space once a LangBot account is logged in',
+      spaceHelp:
+        'Renders through the LangBot Models gateway; each image uses 0.1 credits and needs a LangBot account',
+      customHelp:
+        'Uses your own langbot-renderer, such as the one started by docker compose --profile all',
+      offHelp:
+        'No render service: text-to-image falls back to built-in drawing and HTML rendering is unavailable',
+      url: 'Service URL',
+      urlHelp: 'Base URL of the renderer, without /v1/render',
+      token: 'Access token',
+      tokenHelp: 'Required if the renderer sets RENDERER_TOKEN',
+      tokenSaved:
+        'A token is saved; changing the URL or entering a new token replaces it',
+      tokenOptional: 'Optional',
+      test: 'Test connection',
+      testSpaceHelp:
+        'Renders one small image through Space and uses 0.1 credits',
+      testCustomHelp: 'Calls /healthz on the saved service',
+      testOffHelp: 'There is no service to test while it is off',
+      testPassed: 'Render service is working',
+      testFailed: 'Test failed',
+      errors: {
+        needsAccount:
+          'Log in to a LangBot account under Account to render with Space',
+        noCredits: 'The LangBot account does not have enough credits',
+        unavailable:
+          'The render service is unavailable; check the URL or try again later',
+        unauthorized: 'The render service rejected the access token',
+      },
+    },
+  },
   workspaceTimezone: {
     label: 'Workspace time zone',
     description:
@@ -445,15 +525,49 @@ const enUS = {
     cancelled: 'Cancelled',
     ignored: 'Ignored',
   },
+  survey: {
+    thanks: 'Thanks for your feedback!',
+    collapse: 'Minimize survey',
+    expand: 'Open survey',
+    skip: 'Skip',
+    specify: 'Please specify',
+    error: 'Couldn’t submit your answers. Please try again.',
+  },
   githubStarPrompt: {
-    title: 'LangBot has handled {{total}} events for you',
-    description:
-      'If LangBot has been helpful, a Star on GitHub helps more people discover it.',
-    later: 'Maybe later',
-    star: 'Star',
+    title: '{{total}} events handled',
+    description: 'Star LangBot on GitHub to help others find it.',
+    star: 'GitHub Star',
     close: 'Close',
   },
   assistant: {
+    approvalMode: {
+      label: 'Approval mode',
+      current: 'Approval mode: {{mode}}',
+      default: 'Default',
+      scopeHint:
+        'Applies to this conversation. New conversations start with your last choice.',
+      auto: 'Auto',
+      autoDescription:
+        'Runs every step, including changes, and only stops when you need to choose a plan.',
+      pre_approval: 'Pre-approval',
+      pre_approvalDescription:
+        'Asks before each change. Dangerous operations need an extra confirmation.',
+      checkpoint: 'Checkpoint',
+      checkpointDescription:
+        'You approve a plan first. Changes in the plan run on their own; dangerous or unplanned steps stop for you.',
+      unsupported: 'This server does not support approval modes yet.',
+      saveFailed: 'Could not change the approval mode.',
+      autoApproved: 'Auto-run',
+      autoApprovedHint: 'Ran without asking because of the approval mode.',
+      confirmDangerous:
+        'I understand this operation is dangerous and may not be reversible.',
+      planTitle: 'Approve this plan',
+      planHint:
+        'Writes in this plan then run on their own. Dangerous or unplanned steps still stop for you.',
+      outsidePlanTitle: 'Confirm steps outside the plan',
+      outsidePlanHint:
+        'Changes in the approved plan already ran. The steps below are outside it or dangerous, so they need your confirmation.',
+    },
     feedback: {
       up: 'Helpful',
       down: 'Not helpful',
@@ -468,9 +582,18 @@ const enUS = {
       about:
         'Where the assistant runs code, works with files and builds plugins. The Workspace has one; its files and installed packages are kept, and members see each other’s files.',
       aboutEphemeral:
-        'On Cloud the assistant sandbox is temporary: it is cleared after about 5 minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
+        'On Cloud the assistant sandbox is temporary: it is cleared after about {{minutes}} minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
+      aboutPersistent:
+        'On Cloud, files in /workspace are kept for {{duration}} after the last use, then cleared automatically. Each sandbox holds up to 4 GB. Packages installed outside /workspace are reset every time.',
+      workspaceDisk: 'Workspace file space: {{used}} / {{limit}} reserved',
+      durationMinutes: '{{count}} min',
+      durationHours: '{{count}} h',
       enabled: 'Enabled',
       network: 'Network access',
+      networkUnavailable:
+        'Network access is not available for this sandbox yet. It stays offline.',
+      networkIsolated:
+        'With network access on, the assistant uses its own sandbox. It can reach the public internet but not private networks, and it does not share files with Agents.',
       usage: 'Space used',
       check: 'Check again',
       reset: 'Empty the sandbox',
@@ -643,6 +766,18 @@ const enUS = {
     close: 'Close',
     welcome:
       'Tell me what you want to build. I can inspect this Workspace and propose configurations for bots, Agents, knowledge bases, Chats and more, then apply them after your confirmation.',
+    externalAgent: {
+      title: 'Let another agent manage LangBot',
+      hint: 'Paste this prompt into an agent that can reach this instance, such as Codex or Claude Code.',
+      intro:
+        'Connect to my existing LangBot instance without redeploying it. Read the key from the LANGBOT_API_KEY environment variable. Never request or display it in chat.',
+      mcp: 'Prefer MCP (Streamable HTTP) at {{mcpEndpoint}}. Send the key in the X-API-Key header and call get_system_info to verify the connection.',
+      cli: 'If MCP is unsupported, verify your identity with the CLI:',
+      confirm:
+        'If the key is missing or the instance is unreachable, explain how to set up access. Once connected, verify the workspace and permissions. Ask what I want to do and wait for my confirmation before making changes.',
+      copy: 'Copy prompt',
+      copied: 'Copied',
+    },
     discover: 'What models, knowledge bases and Chats are available?',
     build: 'Help me create a knowledge-base question-answering application.',
     toolResult: 'Operation result',
@@ -1061,6 +1196,9 @@ const enUS = {
     instructionHint:
       'What it should do at that time. It is given as an instruction, not as a user message.',
     instructionPlaceholder: "e.g. Greet everyone and list today's meetings.",
+    sandboxGroup: 'Shared sandbox group (optional)',
+    sandboxGroupHint:
+      'Use the same group for your schedules in this workspace to share temporary files and processes. Leave blank to use the default settings.',
     backgroundHint: 'Nothing is posted to a chat; the result is kept in Runs.',
     allowSkip: 'Let it stay silent',
     allowSkipHint: 'If there is nothing worth saying, it may skip this time.',
@@ -1146,6 +1284,8 @@ const enUS = {
     errors: {
       name: 'Give the schedule a name.',
       weekdays: 'Pick at least one day.',
+      sandboxGroup:
+        'Use 1–128 letters (A–Z, a–z), digits, or . _ : - for the sandbox group.',
       runAt: 'Pick a time in the future.',
       cron: 'Enter a cron expression.',
       interval: 'Repeat at most once a minute.',
@@ -1220,6 +1360,7 @@ const enUS = {
       circuit_open: 'Skipped while cooling down after repeated failures.',
       misfire_grace_exceeded: 'LangBot was not running at the scheduled time.',
       user_cancelled: 'Stopped by a member.',
+      runner_cancelled: 'The Agent runner cancelled this run.',
       host_lease_expired: 'LangBot restarted while this was running.',
       host_shutdown: 'LangBot shut down while this was running.',
       timeout: 'Took longer than the timeout.',
@@ -1229,6 +1370,8 @@ const enUS = {
       delivery_failed: 'The message could not be sent.',
       task_not_active: 'The schedule was paused or archived before the retry.',
       invalid_action_spec: 'The schedule settings are incomplete.',
+      sandbox_scope_denied:
+        'This schedule no longer has access to the shared sandbox.',
       workflow_delivery_failed: 'The workflow could not reply.',
     },
     confirm: {
@@ -1292,6 +1435,9 @@ const enUS = {
     },
   },
   common: {
+    settingsChanged:
+      'Settings changed elsewhere. Your change was not saved. Review the latest settings before retrying.',
+    advancedSettings: 'Advanced Settings',
     refresh: 'Refresh',
     clickToCopy: 'Click to copy',
     finish: 'Finish',
@@ -1877,7 +2023,7 @@ const enUS = {
           whitelistEmpty: 'The list is empty: no chat gets replies',
           note: 'Note (optional)',
           format:
-            'Chat format: person_<user id> for private chats, group_<group id> for groups; person_* / group_* match all private chats / all groups.',
+            'Chat format: person_<user id> for private chats, group_<group id> for groups. A chat entry also covers every forum topic, private-chat topic, and linked channel comment thread in that chat; add #<thread id> to match one thread. person_* / group_* match all private chats / all groups.',
         },
         ignore: {
           title: 'Ignored messages',
@@ -1950,18 +2096,29 @@ const enUS = {
           wait: 'Wait',
         },
         long: {
-          title: 'Long text',
+          title: 'Message conversion',
           none: 'Unchanged',
           summary: 'Over {{threshold}} characters: {{strategy}}',
+          summaryAll: 'All text replies: {{strategy}}',
           when: 'Over',
-          chars: 'characters:',
+          chars: 'characters',
+          zeroMeansAll: '0 converts every text reply',
           strategy: {
             none: 'Unchanged',
-            forward: 'Merged forward',
             image: 'Image',
+            html: 'HTML template',
+            forward: 'Merged forward',
           },
-          font: 'Image font path',
-          fontPlaceholder: 'Leave empty for the default font',
+          hint: {
+            image:
+              'Renders the reply Markdown as a card image with the render service from workspace settings',
+            html: 'Renders the reply as an image with an HTML template you can replace',
+            forward:
+              'Sends a merged forward message; some platforms do not support it',
+          },
+          font: 'Fallback font path',
+          fontPlaceholder:
+            'Used for built-in drawing when the render service is unavailable; leave empty for the default font',
         },
         errors: {
           title: 'When something fails',
@@ -2215,6 +2372,7 @@ const enUS = {
     botName: 'Bot Name',
     botDescription: 'Bot Description',
     botNameRequired: 'Bot name cannot be empty',
+    botTextTooLong: 'Must be at most 255 characters',
     botDescriptionRequired: 'Bot description cannot be empty',
     adapterRequired: 'Adapter cannot be empty',
     connectionMode: 'Connection method',
@@ -3012,6 +3170,11 @@ const enUS = {
     concurrencyHint:
       'Choose how many tasks this Agent can handle at once (1–64). New tasks wait in a queue when the limit is reached. Set 0 for no limit.',
     concurrencyQueued: 'Waiting in queue',
+    knowledgeEdits: 'Document access',
+    knowledgeReadOnly: 'Read only',
+    knowledgeEditable: 'Can edit',
+    knowledgeEditsHint:
+      'Newly linked bases default to Can edit. Anyone who can message this Agent may trigger changes that publish immediately without approval. For untrusted chats, choose Read only before saving.',
     bindableEventsDescription:
       'Add an event to automatically provide its tools to the Agent.',
     configuredEvents: 'Added events',
@@ -3048,6 +3211,11 @@ const enUS = {
     mcpTools: 'MCP',
     pluginTools: 'Plugins',
     skillTools: 'Skills',
+    followHostTools: 'Automatically enable new tools',
+    followHostToolsHint:
+      'Uncheck built-in, MCP, plugin or skill tools to exclude them. Switch off to start with an empty manual selection. Scheduled tasks and Agent Team require explicit selection.',
+    manualHostToolsHint:
+      'Only manually selected tools are available. Leave all unchecked to disable them. Scheduled tasks and Agent Team require tools explicitly saved on this Agent.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Details',
     apiToolHideDetails: 'Hide',
@@ -3217,6 +3385,7 @@ const enUS = {
     getPluginListError: 'Failed to get plugin list:',
     noPluginInstalled: 'No plugins installed',
     noExtensionInstalled: 'No extensions installed',
+    allFormatsShort: 'All',
     searchInstalled: 'Search installed extensions',
     noMatchingExtensions: 'No extensions match "{{query}}"',
     loadingExtensions: 'Loading extensions...',
@@ -3284,7 +3453,6 @@ const enUS = {
       EventListener: 'Chat Event Hook',
       Command: 'Command',
       KnowledgeEngine: 'Knowledge Engine',
-      Parser: 'Parser',
       Page: 'Page',
       Webhook: 'Webhook',
       Runner: 'Runner',
@@ -3357,6 +3525,14 @@ const enUS = {
       stepConfirm: 'Confirm & Upload',
       stepResult: 'Upload Result',
       startUpload: 'Start Upload',
+      loadFailedHint:
+        'Could not read the plugin upload settings. Check the connection to the backend.',
+      localePreview: 'Language preview',
+      localePreviewHint: 'Select a language below to preview it',
+      uploadProgress: 'Upload progress',
+      syncingHint: 'Syncing with the Extension Market. Please wait...',
+      uploadErrorHint:
+        'Something went wrong during the upload. Check and try again.',
       uploadingTitle: 'Uploading to Extension Market...',
       uploadingDesc:
         'Packaging local plugin files, validating manifest, and syncing to LangBot Space...',
@@ -3550,6 +3726,9 @@ const enUS = {
       'Update plugin {{author}}/{{name}} from v{{from}} to v{{to}}?',
     saveConfigSuccessNormal: 'Configuration saved successfully',
     saveConfigError: 'Configuration save failed: ',
+    configConflict:
+      'Settings changed since you opened this page. Your draft is still here. Copy your changes before reloading.',
+    reloadConfig: 'Discard draft and reload',
     config: 'Configuration',
     readme: 'Documentation',
     viewSource: 'View Source',
@@ -3675,17 +3854,12 @@ const enUS = {
     runnerUsageAll: 'All',
     runnerUsageAgent: 'Agent / Chat',
     runnerUsageEvent: 'Plugin processor',
-    searchPlaceholder: 'Search plugins...',
-    searchPlaceholderCount:
-      'Search {{count}} extensions, capabilities, or use cases...',
-    searchResults: 'Found {{count}} extensions',
-    totalPlugins: 'Total {{count}} extensions',
+    searchPlaceholder: 'Search extensions, capabilities, or use cases...',
     noPlugins: 'No plugins available',
     noResults: 'No relevant plugins found',
     loadingMore: 'Loading more...',
     loading: 'Loading...',
-    allLoaded: 'All plugins displayed',
-    allLoadedCount: 'All {{count}} extensions displayed',
+    allLoaded: 'All extensions displayed',
     install: 'Install',
     installCard: 'Install {{name}}',
     installedCard: 'Installed {{name}}',
@@ -3740,7 +3914,6 @@ const enUS = {
       EventListener: 'Chat Event Hook',
       Command: 'Command',
       KnowledgeEngine: 'Knowledge Engine',
-      Parser: 'Parser',
       Page: 'Page',
       Webhook: 'Webhook',
       Runner: 'Runner',
@@ -4083,6 +4256,7 @@ const enUS = {
       selectKnowledgeBases: 'Select knowledge bases',
     },
     debugDialog: {
+      toolFailedInTurn: 'A tool call failed during this turn.',
       title: 'Debug chat',
       selectPipeline: 'Select Chat',
       sessionType: 'Session Type',
@@ -4108,6 +4282,7 @@ const enUS = {
       connectionError: 'WebSocket connection error',
       connectionFailed: 'WebSocket connection failed',
       notConnected: 'WebSocket not connected, please try again later',
+      voiceUploadFailed: 'Voice upload failed',
       imageUploadFailed: 'Image upload failed',
       reply: 'Reply',
       replyTo: 'Reply to',
@@ -4149,6 +4324,7 @@ const enUS = {
     description: 'Configuring knowledge bases for improved LLM responses',
     metadata: 'Metadata',
     documents: 'Documents',
+    resizeDirectory: 'Resize document list',
     kbNameRequired: 'Knowledge base name cannot be empty',
     kbDescriptionRequired: 'Knowledge base description cannot be empty',
     embeddingModelUUIDRequired: 'Embedding model cannot be empty',
@@ -4171,16 +4347,118 @@ const enUS = {
       'Knowledge base created cannot be modified embedding model',
     updateKnowledgeBaseSuccess: 'Knowledge base updated successfully',
     updateKnowledgeBaseFailed: 'Knowledge base update failed: ',
+    editor: {
+      insertImage: 'Insert image',
+      convertAndEdit: 'Convert to Markdown and edit',
+      pasteImageHint: 'Insert image or paste a screenshot',
+      pasteImageUnavailable:
+        'Clipboard has no image file. Copy the image itself or paste a screenshot.',
+      imageTotalLimit:
+        'Each version can contain up to 32 images totalling at most 40 MiB.',
+      justEdited: 'Just edited',
+      discard: 'Discard changes',
+      leaveWarning:
+        'Leaving this knowledge base will discard all unsaved document changes.',
+      untitled: 'Untitled',
+      draft: 'Draft',
+      emptyHint: 'Use + to create or upload a document',
+      actions: 'Document options',
+      title: 'Document title',
+      updated: 'Edited {{time}}',
+      currentVersion: 'Current version',
+      source: 'Markdown source',
+      placeholder: 'Start writing, or type / for commands…',
+      format: 'Text formatting',
+      commands: 'Insert block',
+      paragraph: 'Paragraph',
+      heading1: 'Heading 1',
+      heading2: 'Heading 2',
+      orderedList: 'Numbered list',
+      quote: 'Blockquote',
+      codeBlock: 'Code block',
+      inlineCode: 'Inline code',
+      strike: 'Strikethrough',
+      link: 'Link',
+      linkUrl: 'Link URL',
+      removeLink: 'Remove link',
+      add: 'Add document',
+      create: 'New document',
+      body: 'Document content',
+      richText: 'Rich text',
+      sourceRequired:
+        'Edit this content in Markdown to preserve its formatting.',
+      heading: 'Heading',
+      bold: 'Bold',
+      italic: 'Italic',
+      list: 'Bulleted list',
+      history: 'Version history',
+      version: 'Version {{version}}',
+      restore: 'Restore this version',
+      historyRetention:
+        'Saving or restoring keeps only the latest 3 versions, including the current one.',
+      historyChanged: 'The document has changed. Select a version again.',
+      conflict:
+        'A newer version was saved. Your draft is still here. Copy your changes before canceling and reopening the latest version.',
+      unavailable: 'The full document text is unavailable for editing.',
+      pdfHint:
+        'The agent uses extracted text and images. The original PDF is not sent to the model.',
+      parsedText: 'Parsed text',
+      original: 'Original file',
+    },
     documentsTab: {
+      image: 'Image',
+      imageLimit:
+        'Each image must be at most 10 MiB and 25 megapixels, with neither side over 32,768 pixels.',
+      invalidImage:
+        'Choose a valid, single-frame PNG, JPEG, WebP or GIF image.',
+      imageUnavailable: 'Image unavailable',
+      loadImage: 'Load external image',
+      openExternalImage: 'Open external image',
+      enlargeImage: 'Enlarge {{name}}',
+      fullImage: 'Show actual size',
+      fitImage: 'Fit to screen',
+      interrupted: 'Interrupted',
+      cleanupHint:
+        'Processing was interrupted. Remove this entry before uploading the original file again.',
+      cleanup: 'Remove interrupted entry',
+      contactAdmin:
+        'Processing was interrupted. Ask an administrator to check the document status.',
+      confirmCleanup:
+        'This removes the document and its index entries. You will need to upload the original file again.',
+      parseFailed:
+        'The document could not be processed. Check that it opens correctly and upload it again.',
+      invalidPdf: 'Missing PDF header. Choose a valid PDF file.',
+      fileActions: 'Actions for {{name}}',
+      rename: 'Rename',
       name: 'Name',
       status: 'Status',
       noResults: 'No documents',
-      dragAndDrop: 'Drag and drop files here or click to upload',
+      dragAndDrop: 'Drop files here or click to choose',
       uploading: 'Uploading...',
-      supportedFormats:
-        'Supports PDF, Word, TXT, Markdown, HTML, ZIP and other document formats',
-      uploadSuccess: 'File uploaded successfully!',
-      uploadError: 'File upload failed: ',
+      supportedFormats: '{{formats}} · Up to 10 MB per file',
+      uploadSuccess: 'Uploaded {{name}}',
+      uploadError: 'Upload failed. Please try again.',
+      langragUnavailable: 'LangRAG is unavailable',
+      langragRecovery:
+        'Check that the LangRAG plugin is installed and enabled in this workspace, then refresh the page.',
+      checkFailed: 'File check failed',
+      transferFailed: 'File upload failed',
+      importFailed: 'Could not add the document to the knowledge base',
+      networkError: 'Check your network connection and try again.',
+      reportError:
+        'If this happens again, share the request ID with your administrator so they can check the server logs.',
+      errorCode: 'Error code',
+      requestId: 'Request ID',
+      checkingFile: 'Checking file format…',
+      addFiles: 'Add files',
+      removeFile: 'Remove {{name}}',
+      submitted: 'Submitted',
+      batchSubmitted: 'Submitted {{count}}',
+      batchProgress: '{{done}} of {{total}} submitted',
+      emptyFile: 'This file is empty. Choose a file with content.',
+      convertDoc: 'Save the DOC file as DOCX before uploading.',
+      unsupportedFormat:
+        'This file format is not supported by the current knowledge engine.',
       uploadingFile: 'Uploading file...',
       fileSizeExceeded:
         'File size exceeds 10MB limit. Please split into smaller files.',
@@ -4191,11 +4469,6 @@ const enUS = {
       processing: 'Processing',
       completed: 'Completed',
       failed: 'Failed',
-      selectParser: 'Select Parser',
-      builtInParser: 'Provided by Knowledge engine',
-      noParserAvailable:
-        'No parser supports this file type. Please install a parser plugin that can handle this format.',
-      installParserHint: 'Browse parser plugins in Extension Market →',
       confirmUpload: 'Upload',
       cancelUpload: 'Cancel',
     },
@@ -4214,6 +4487,9 @@ const enUS = {
     knowledgeEngine: 'Knowledge Engine',
     knowledgeEngineRequired: 'Knowledge engine is required',
     selectKnowledgeEngine: 'Select Knowledge Engine',
+    engineUnavailable: 'Knowledge engine {{engine}} is unavailable',
+    engineRecovery:
+      'Install or enable the plugin in this workspace, then refresh. Uploads, document editing and search are unavailable until then.',
     installedEngines: 'Installed knowledge engines',
     noInstalledEngines: 'No knowledge engine plugins are installed yet.',
     marketplaceEngines: 'Knowledge engine plugins in Marketplace',
@@ -4236,10 +4512,62 @@ const enUS = {
       'Knowledge engine cannot be changed after creation',
     basicInfo: 'Basic Information',
     basicInfoDescription: 'Set the knowledge base name, icon and description',
+    page: {
+      settings: 'Configuration',
+      chooseEngine: 'Choose a knowledge engine',
+      retrieveDescription:
+        'Run a query to see which passages this knowledge base returns with the current settings.',
+      retrieveAfterSetup:
+        'Retrieval testing is available after the engine settings are saved.',
+      setupRequired: 'Setup required',
+      setupRequiredHint:
+        'Finish the knowledge engine settings below and save to start adding content to this knowledge base.',
+      engineHint:
+        'The engine decides how content is stored and searched. It cannot be changed after creation.',
+      setupAfterCreate:
+        "This engine's own settings are filled in after the knowledge base is created.",
+      indexing: 'Indexing',
+      indexingDescription:
+        'Choose how documents are indexed and whether uploaded originals are kept.',
+      capabilities: {
+        doc_ingestion: 'Document upload',
+        doc_parsing: 'Built-in parsing',
+        parsed_markdown: 'Editable Markdown',
+        retrieve_only: 'Retrieval only',
+      },
+    },
+    librarySettings: 'Knowledge base settings',
+    documentExcerpts: 'Document excerpts',
+    originalUnavailable: 'The original file is unavailable.',
+    passagesUnavailable:
+      'No passages are available to browse. You can search this knowledge base.',
+    passageNumber: 'Passage {{number}}',
+    previewUnavailable: 'Preview is unavailable for this file.',
+    vectorIndex: {
+      loadFailed: 'Could not load vector index status.',
+      enableHint: 'Saving builds a vector index for the existing documents.',
+      disableHint:
+        'Saving removes the vector index. Documents remain available for full-text search.',
+      building: 'Building vector index · {{done}} / {{total}} passages',
+      removing: 'Removing vector index…',
+      failed: 'The vector index update failed.',
+      legacy:
+        'This legacy knowledge base uses its original vector index. Search is available. Editing, reading adjacent passages and switching vector indexing are unavailable.',
+      partialSave:
+        'Other settings were saved, but the vector index update did not start.',
+    },
+    retainOriginals: 'Keep original uploads',
+    retainOriginalsHint:
+      'Applies to future uploads and enables file previews. Turning this off keeps previously saved originals.',
+    enableVectors: 'Enable vector search',
+    vectorRequirements:
+      'Requires an embedding model and a vector database. Uses more compute and storage. Hybrid search is the default when enabled.',
     engineSettings: 'Engine Settings',
     engineSettingsDescription:
       'Configuration for the selected knowledge engine',
-    engineSettingsReadonly: 'read-only in edit mode',
+    retrievalTuning: 'Retrieval tuning',
+    indexSettings: 'Document indexing',
+    engineSettingsReadonly: 'Read-only after initialization',
     engineSettingsInvalid:
       'Engine settings validation failed, please check required fields',
     retrievalSettingsInvalid:
@@ -4254,6 +4582,9 @@ const enUS = {
       'Once deleted, all documents and data in this knowledge base will be permanently removed.',
     noEnginesAvailable: 'No knowledge base engines available',
     installEngineHint: 'Please install a "Knowledge Engine" plugin first',
+    createKnowledgeBaseSuccess: 'Knowledge base created.',
+    knowledgeBaseDraftSaved:
+      'Draft saved. Review the settings and save again to finish setup.',
     createKnowledgeBaseFailed: 'Failed to create knowledge base: ',
     loadKnowledgeBaseFailed: 'Failed to load knowledge base: ',
     deleteKnowledgeBaseFailed: 'Failed to delete knowledge base: ',
@@ -5127,9 +5458,38 @@ const enUS = {
     boxSessionCreated: 'Created',
     boxSessionLastUsed: 'Last used',
   },
+  supportLangBot: {
+    moreSupport: 'More ways to support',
+    about: 'About LangBot',
+    changelog: 'Changelog',
+    title: 'Support LangBot',
+    description:
+      'Thanks for using LangBot. Here are a few ways you can help the project grow.',
+    sponsor: 'Sponsor LangBot',
+    sponsorHint:
+      'Your sponsorship gives us more time to fix bugs, improve the docs and build new features.',
+    afdian: 'Afdian',
+    follow: 'Follow us',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'Star the repository',
+    creditsHint: 'Buy credits to call AI models in LangBot.',
+    buy: 'Buy credits',
+    share: 'Give us a shout-out on social media',
+    post: 'Want an AI assistant in your group chat? Try LangBot. It’s open source, works with Discord and Slack, and you can host it yourself.',
+    copy: 'Copy post',
+    copied: 'Copied',
+    copyFailed: 'Couldn’t copy. Select the text above and copy it manually.',
+  },
   settingsDialog: {
+    modelsAndServices: 'Models & services',
+    operations: 'Operations',
+    selfHosted: 'Self-hosted',
+    defaultTimezone: 'Default UTC',
+    details: 'Details',
     title: 'Settings',
     nav: {
+      services: 'Services',
       workspace: 'Workspace',
       operationTrace: 'Operation Log',
       alerts: 'Alerts',
@@ -5768,6 +6128,18 @@ const enUS = {
     connecting: 'Connecting to WeChat service...',
     waitingForScan: 'Waiting for scan',
     retry: 'Retry',
+    enterVerifyCode: 'Enter the number shown on your phone',
+    verifyCodeHint:
+      'After the scan, WeChat shows a number on your phone. Enter it here to continue.',
+    verifyCodePlaceholder: 'Number',
+    verifySubmit: 'Continue',
+    verifying: 'Verifying...',
+    verifyCodeWrong:
+      "That number didn't match. Enter the number shown on your phone again.",
+    verifyCodeInvalid: 'Enter the number shown on your phone',
+    verifyCodeBlocked: 'Too many wrong numbers. Scan again later.',
+    verifyCodeRequired:
+      'WeChat asked for the number shown on your phone. Scan again.',
   },
   dingtalk: {
     createApp: 'One-Click Create DingTalk App',
@@ -5851,7 +6223,7 @@ const enUS = {
       share: 'Share to template market',
       useTitle: 'Use a workflow template',
       useHint:
-        'Creates a disabled workflow in this Workspace with models picked for you. Review it, then enable it.',
+        'Creates a workflow in this Workspace with models picked for you. Review it, then bind it to a bot.',
       createFromTemplate: 'Create workflow',
       created: 'Workflow “{{name}}” created',
       notFound: 'This template does not exist or was removed',
@@ -5925,6 +6297,7 @@ const enUS = {
       loop: 'Loop',
       delay: 'Wait',
       table: 'Data table',
+      convert: 'Message conversion',
     },
     stepDesc: {
       start: 'When this flow runs',
@@ -5954,6 +6327,7 @@ const enUS = {
       loop: 'Run the next steps once for every item of a list',
       delay: 'Pause for a while, then go on',
       table: 'Add, find, update or delete rows of a data table',
+      convert: 'Render text or HTML as images',
     },
     picker: {
       search: 'Search steps',
@@ -6004,6 +6378,7 @@ const enUS = {
       is_group: 'Is group chat',
       group_id: 'Group ID',
       platform: 'Platform',
+      image: 'First image',
       images: 'Images',
       voice: 'Voice',
       args: 'Command arguments',
@@ -6291,6 +6666,10 @@ const enUS = {
       startFrom: 'Start from',
       live: 'Really send requests and use tools',
       liveHint: 'Requests and tools really run, and may send or change things',
+      questionWaiting: 'Waiting for your answer…',
+      questionAnswer: 'Submit',
+      questionCancelled: 'Stopped',
+      questionChoose: 'Choose',
     },
     run: {
       status: {
@@ -6400,6 +6779,18 @@ const enUS = {
       codeHint: 'Runs in the sandbox for up to 10 seconds; return a dict',
       outputs: 'Results',
       outputsHint: 'Keys of the returned dict, so later steps can insert them',
+    },
+    convert: {
+      mode: 'Conversion',
+      modes: {
+        text_image: 'Text to image',
+        html: 'HTML rendering',
+      },
+      inputText: 'Text to convert',
+      inputHtml: 'HTML to render',
+      hint: "Put the result's image into a Reply step image. If rendering fails, text holds the original so you can still reply. Through LangBot Space each image uses 0.1 credits.",
+      width: 'Width',
+      widthHint: 'Page width in CSS pixels; default 800',
     },
     tts: {
       text: 'Text to read',
@@ -6795,6 +7186,9 @@ const enUS = {
       defaultKey: 'setting',
       valuePlaceholder: 'Value',
       listPlaceholder: 'One per line',
+      shareSandbox: 'Share this run’s sandbox',
+      shareSandboxHint:
+        'Authorized Local Agent and code steps share temporary files and processes. If the caller provides a sandbox, these steps reuse it.',
       secretPlaceholder: 'Hidden after saving',
     },
     listeners: {
@@ -6891,7 +7285,7 @@ const enUS = {
       timeoutHint: 'Without an answer it takes the “Other” branch',
       minutes: '{{count}} min',
       hours: '{{count}} h',
-      note: 'Platforms without buttons get a text to answer. Restarting LangBot ends the wait. Test runs take the first button.',
+      note: 'Platforms without buttons get a text to answer. Restarting LangBot ends the wait. Test runs show the buttons or form here and wait for you.',
     },
     ai: {
       title: 'Describe it to AI',

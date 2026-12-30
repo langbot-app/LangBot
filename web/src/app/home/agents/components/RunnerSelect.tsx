@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bot,
@@ -12,6 +13,7 @@ import { toast } from 'sonner';
 
 import { getCloudServiceClientSync, httpClient } from '@/app/infra/http';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
+import type { I18nObject } from '@/app/infra/entities/common';
 import type { IDynamicFormItemOption } from '@/app/infra/entities/form/dynamic';
 import type { PluginV4 } from '@/app/infra/entities/plugin';
 import type {
@@ -57,7 +59,6 @@ function installErrorMessage(
   t: ReturnType<typeof useTranslation>['t'],
   usage: CatalogUsage = 'agent',
 ) {
-  // Command plugins are not Runners; keep their install errors free of Runner wording.
   const scope =
     usage === 'command' ? 'agents.commandProcessor' : 'wizard.aiEngine';
   if (error instanceof RunnerMarketplaceError) {
@@ -72,13 +73,15 @@ function installErrorMessage(
   return getErrorMessage(error) || t(`${scope}.installFailed`);
 }
 
-function pluginOptionParts(option: IDynamicFormItemOption): {
-  author: string;
-  name: string;
-} | null {
-  if (!option.name.startsWith('plugin:')) return null;
-  const match = option.name.match(/^plugin:([^/]+)\/([^/]+)(?:\/|$)/);
-  return match ? { author: match[1], name: match[2] } : null;
+type RunnerOption = IDynamicFormItemOption & {
+  description?: string | I18nObject;
+  iconPluginId?: string | null;
+};
+
+function useRunnerIcon(option: RunnerOption) {
+  const pluginId = option.iconPluginId ?? runnerPluginId(option.name);
+  const [author, name] = (pluginId ?? '').split('/');
+  return useInstalledPluginIcon(author, name);
 }
 
 function usageIcon(usage: CatalogUsage) {
@@ -89,28 +92,52 @@ function usageIcon(usage: CatalogUsage) {
       : Bot;
 }
 
-function InstalledRunnerContent({
+function SelectIcon({
+  url,
+  usage,
+  compact = false,
+}: {
+  url: string | null;
+  usage: CatalogUsage;
+  compact?: boolean;
+}) {
+  const [failed, setFailed] = useState<string>();
+  const Icon = usageIcon(usage);
+  return url && url !== failed ? (
+    <img
+      src={url}
+      alt=""
+      onError={() => setFailed(url)}
+      className={
+        compact
+          ? 'size-5 shrink-0 rounded object-cover'
+          : 'row-span-2 size-7 shrink-0 rounded-md object-cover'
+      }
+    />
+  ) : (
+    <Icon
+      aria-hidden="true"
+      className={
+        compact
+          ? 'size-4 shrink-0 text-muted-foreground'
+          : 'row-span-2 size-5 justify-self-center text-muted-foreground'
+      }
+    />
+  );
+}
+
+export function InstalledRunnerContent({
   option,
   usage,
 }: {
-  option: IDynamicFormItemOption;
+  option: RunnerOption;
   usage: CatalogUsage;
 }) {
-  const Icon = usageIcon(usage);
-  const parts = pluginOptionParts(option);
-  const iconURL = useInstalledPluginIcon(parts?.author, parts?.name);
+  const iconURL = useRunnerIcon(option);
 
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {iconURL ? (
-        <img
-          src={iconURL}
-          alt=""
-          className="size-5 shrink-0 rounded object-cover"
-        />
-      ) : (
-        <Icon className="size-4 shrink-0 text-muted-foreground" />
-      )}
+      <SelectIcon url={iconURL} usage={usage} compact />
       <span className="truncate">{extractI18nObject(option.label)}</span>
     </span>
   );
@@ -121,25 +148,15 @@ function InstalledRunnerOptionContent({
   description,
   usage,
 }: {
-  option: IDynamicFormItemOption;
+  option: RunnerOption;
   description: string;
   usage: CatalogUsage;
 }) {
-  const Icon = usageIcon(usage);
-  const parts = pluginOptionParts(option);
-  const iconURL = useInstalledPluginIcon(parts?.author, parts?.name);
+  const iconURL = useRunnerIcon(option);
 
   return (
     <span className="grid w-full min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-center gap-x-2 text-left">
-      {iconURL ? (
-        <img
-          src={iconURL}
-          alt=""
-          className="row-span-2 size-7 shrink-0 rounded-md object-cover"
-        />
-      ) : (
-        <Icon className="row-span-2 size-5 justify-self-center text-muted-foreground" />
-      )}
+      <SelectIcon url={iconURL} usage={usage} />
       <span className="truncate font-medium leading-5">
         {extractI18nObject(option.label)}
       </span>
@@ -179,6 +196,7 @@ function installedRunnerDescription(
 }
 
 function MarketplaceRunnerContent({
+  usage,
   plugin,
   installing,
   progress,
@@ -186,6 +204,7 @@ function MarketplaceRunnerContent({
   installLabel,
   onInstall,
 }: {
+  usage: CatalogUsage;
   plugin: PluginV4;
   installing: boolean;
   progress: number;
@@ -204,11 +223,7 @@ function MarketplaceRunnerContent({
 
   return (
     <div className="grid w-full min-w-0 grid-cols-[1.75rem_minmax(0,1fr)_4rem] items-center gap-x-2 rounded-sm px-2 py-1.5 hover:bg-accent focus-within:bg-accent">
-      <img
-        src={iconURL}
-        alt=""
-        className="row-span-2 size-7 shrink-0 rounded-md object-cover"
-      />
+      <SelectIcon url={iconURL} usage={usage} />
       <span className="truncate font-medium leading-5">
         {extractI18nObject(plugin.label) || plugin.name}
       </span>
@@ -237,17 +252,19 @@ export default function RunnerSelect({
   installScope,
   onInstalled,
   usage = 'agent',
+  resumeInstall = true,
   disabled = false,
   onEventProcessorInstalled,
   onCommandProcessorInstalled,
 }: {
-  options: IDynamicFormItemOption[];
+  options: RunnerOption[];
   label: string;
   value: string;
   onValueChange: (value: string) => void;
   installScope: string;
   onInstalled?: (installed: InstalledRunner) => void;
   usage?: CatalogUsage;
+  resumeInstall?: boolean;
   disabled?: boolean;
   onEventProcessorInstalled?: (component: RunnerDescriptor) => void;
   onCommandProcessorInstalled?: (component: CommandProcessorDescriptor) => void;
@@ -282,7 +299,7 @@ export default function RunnerSelect({
     return options.some((option) => option.name === value)
       ? null
       : ('missing' as const);
-  }, [value, options]);
+  }, [value, options, usage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -330,6 +347,7 @@ export default function RunnerSelect({
   useEffect(() => {
     if (
       usage === 'agent' ||
+      !resumeInstall ||
       disabled ||
       !readPendingRunnerInstall(installScope)
     )
@@ -360,6 +378,7 @@ export default function RunnerSelect({
   }, [
     installScope,
     usage,
+    resumeInstall,
     disabled,
     onEventProcessorInstalled,
     onCommandProcessorInstalled,
@@ -369,7 +388,7 @@ export default function RunnerSelect({
 
   useEffect(() => {
     void loadCatalog();
-  }, [loadCatalog]);
+  }, [loadCatalog, usage]);
 
   useEffect(() => {
     const syncPendingInstall = () =>
@@ -413,8 +432,10 @@ export default function RunnerSelect({
           installed: 'plugins.installed',
           noInstalled: 'agents.commandProcessor.noPlugins',
           marketplace: 'plugins.marketplace',
-          marketUrl:
+          marketUrl: spaceLink(
             'https://space.langbot.app/market?type=plugin&component=Command',
+            'runner_select',
+          ),
           noMarketplace: 'agents.commandProcessor.noMarketplace',
           docs: 'agents.commandProcessor.docs',
           docsUrl: 'https://langbot.app/docs/zh/plugin/dev/components/command',
@@ -437,7 +458,10 @@ export default function RunnerSelect({
             usage === 'event'
               ? 'plugins.marketplace'
               : 'agents.marketplaceRunners',
-          marketUrl: `https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=${usage}`,
+          marketUrl: spaceLink(
+            `https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=${usage}`,
+            'runner_select',
+          ),
           noMarketplace: 'wizard.aiEngine.noMarketplaceRunners',
           docs:
             usage === 'event'
@@ -563,11 +587,16 @@ export default function RunnerSelect({
             </SelectLabel>
             {displayOptions.length > 0 ? (
               displayOptions.map((option) => {
-                const description = installedRunnerDescription(
-                  option,
-                  marketplaceRunners,
-                  installedPluginDescriptions,
-                );
+                const description =
+                  (typeof option.description === 'string'
+                    ? option.description
+                    : option.description &&
+                      extractI18nObject(option.description)) ||
+                  installedRunnerDescription(
+                    option,
+                    marketplaceRunners,
+                    installedPluginDescriptions,
+                  );
                 return (
                   <SelectItem
                     key={option.name}
@@ -626,6 +655,7 @@ export default function RunnerSelect({
                 return (
                   <MarketplaceRunnerContent
                     key={pluginId}
+                    usage={usage}
                     plugin={plugin}
                     installing={activePluginId === pluginId}
                     progress={installProgress}
@@ -643,18 +673,22 @@ export default function RunnerSelect({
               </div>
             )}
           </SelectGroup>
-          <SelectSeparator />
-          <a
-            href={copy.docsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-2 rounded-sm px-2 py-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-          >
-            {t(copy.docs)}
-            <ExternalLink className="size-3" />
-          </a>
+          {copy.docsUrl && copy.docs && (
+            <>
+              <SelectSeparator />
+              <a
+                href={copy.docsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 rounded-sm px-2 py-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                {t(copy.docs)}
+                <ExternalLink className="size-3" />
+              </a>
+            </>
+          )}
         </SelectContent>
       </Select>
       {!diagnosing && runnerProblem && (

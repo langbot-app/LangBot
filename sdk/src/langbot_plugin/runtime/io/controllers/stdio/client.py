@@ -73,6 +73,7 @@ class StdioClientController(Controller):
         self.working_dir = working_dir
         self.capture_stderr = capture_stderr
         self.close_process_on_callback_return = close_process_on_callback_return
+        self._close_lock = asyncio.Lock()
 
     async def run(
         self,
@@ -106,17 +107,31 @@ class StdioClientController(Controller):
 
     async def close(self) -> None:
         """Close pipes and reap the owned subprocess."""
-        if self.connection is not None:
-            with contextlib.suppress(Exception):
-                await self.connection.close()
-            self.connection = None
+        async with self._close_lock:
+            try:
+                if self.connection is not None:
+                    with contextlib.suppress(Exception):
+                        await self.connection.close()
+            finally:
+                self.connection = None
+                await self._reap_process()
 
+    async def _reap_process(self) -> None:
         process = self.process
         if process is None:
             return
+        cancelled = False
+        if process.returncode is None:
+            # A supervisor can cancel the launch task during graceful exit.
+            # Keep ownership until the bounded stop sequence finishes.
+            stop = asyncio.create_task(stop_process(process))
+            while not stop.done():
+                try:
+                    await asyncio.shield(stop)
+                except asyncio.CancelledError:
+                    cancelled = True
+            if not stop.result():
+                raise RuntimeError("Stdio subprocess did not exit after SIGKILL")
         self.process = None
-        if process.returncode is not None:
-            return
-
-        if not await stop_process(process):
-            raise RuntimeError("Stdio subprocess did not exit after SIGKILL")
+        if cancelled:
+            raise asyncio.CancelledError

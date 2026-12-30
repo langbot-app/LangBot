@@ -16,6 +16,7 @@ import pytest
 from langbot_plugin.api.entities.builtin.provider.message import (
     ContentElement,
     FunctionCall,
+    LLMInvokeResult,
     LLMStreamEvent,
     Message,
     MessageChunk,
@@ -44,6 +45,7 @@ from langbot_plugin.api.entities.builtin.runner.result import (
 from langbot_plugin.api.entities.builtin.runner.runtime import AgentRuntimeContext
 from langbot_plugin.api.entities.builtin.runner.transcript import TranscriptItem
 from langbot_plugin.api.entities.builtin.runner.trigger import AgentTrigger
+from langbot_plugin.api.proxies.runner import PermissionDeniedError
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -141,6 +143,8 @@ class FakeRunnerAPIProxy:
         self._knowledge_bases = knowledge_bases or []
 
         # Mock methods
+        self.ctx = make_context()
+        self.ctx.context.available_apis.steering_pull = True
         self.invoke_llm = AsyncMock()
         self.invoke_llm_stream = AsyncMock()
         self.get_tool_detail = AsyncMock(
@@ -154,6 +158,7 @@ class FakeRunnerAPIProxy:
         self.retrieve_knowledge = AsyncMock()
         self.invoke_rerank = AsyncMock()
         self.count_tokens = AsyncMock(side_effect=self._count_tokens)
+        self.find_history_suffix = AsyncMock(return_value=None)
         self.get_prompt = AsyncMock(return_value=[])
         self.steering_pull = AsyncMock(return_value={"items": []})
         self.state_get = AsyncMock(return_value={"value": None})
@@ -175,6 +180,19 @@ class FakeRunnerAPIProxy:
                 "has_more": False,
             }
         )
+
+    async def invoke_llm_with_usage(self, **kwargs):
+        return await self.invoke_llm(**kwargs)
+
+    def invoke_llm_stream_events(self, **kwargs):
+        return self.invoke_llm_stream(**kwargs)
+
+    async def count_tokens_with_suffix(self, *, messages, funcs, suffix_start, max_suffix_tokens, **kwargs):
+        suffix = await self.count_tokens(messages=messages[suffix_start:], funcs=[], **kwargs)
+        full = (
+            await self.count_tokens(messages=messages, funcs=funcs, **kwargs) if suffix <= max_suffix_tokens else None
+        )
+        return suffix, full
 
     def get_allowed_models(self) -> list[ModelResource]:
         return self._models
@@ -805,8 +823,8 @@ class TestContextCompaction:
     async def test_async_compaction_uses_llm_summary_and_previous_checkpoint(self):
         """Compaction can use Host model APIs for Pi-style checkpoint summaries."""
         fake_api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-1")])
-        fake_api.invoke_llm = AsyncMock(
-            return_value=Message(role="assistant", content="## Goal\nLLM checkpoint sentinel")
+        fake_api.invoke_llm_with_usage = AsyncMock(
+            return_value=LLMInvokeResult(message=Message(role="assistant", content="## Goal\nLLM checkpoint sentinel"))
         )
         old_summary = Message(
             role="system",
@@ -828,7 +846,7 @@ class TestContextCompaction:
             keep_recent_tokens=0,
             summary_tokens=120,
         )
-        summarizer = LLMContextSummarizer(fake_api, "model-1", remove_think=True)
+        summarizer = LLMContextSummarizer(fake_api, "model-1", record_usage=MagicMock(), remove_think=True)
 
         assembly = await ContextCompactor(
             budget,
@@ -843,8 +861,8 @@ class TestContextCompaction:
         assert assembly.summary_message is not None
         assert "source=llm" in assembly.summary_message.content
         assert "LLM checkpoint sentinel" in assembly.summary_message.content
-        fake_api.invoke_llm.assert_awaited_once()
-        kwargs = fake_api.invoke_llm.await_args.kwargs
+        fake_api.invoke_llm_with_usage.assert_awaited_once()
+        kwargs = fake_api.invoke_llm_with_usage.await_args.kwargs
         assert kwargs["llm_model_uuid"] == "model-1"
         assert kwargs["funcs"] == []
         assert kwargs["remove_think"] is True
@@ -1277,17 +1295,14 @@ class TestContextCompaction:
                 ).compact_async(prompt_messages=[], history_messages=[], current_messages=assembly.messages[-1:])
 
     @pytest.mark.asyncio
-    async def test_async_compaction_requires_host_token_counter(self):
-        """Runtime compaction fails closed when Host token counting is unavailable."""
-
-        class APIWithoutCounter:
-            pass
-
+    async def test_async_compaction_respects_token_count_denial(self):
+        api = FakeRunnerAPIProxy()
+        api.count_tokens.side_effect = PermissionDeniedError("counting denied")
         budget = ContextBudget(window_tokens=80, reserve_tokens=20)
-        with pytest.raises(ContextTokenCounterRequiredError):
+        with pytest.raises(PermissionDeniedError, match="counting denied"):
             await ContextCompactor(
                 budget,
-                token_counter=HostContextTokenCounter(APIWithoutCounter(), "model-1"),
+                token_counter=HostContextTokenCounter(api, "model-1"),
             ).compact_async(
                 prompt_messages=[],
                 history_messages=[],
@@ -1401,7 +1416,7 @@ class TestContextAssembler:
     async def test_rag_context_is_separate_from_current_user_message(self):
         """RAG chunks keep metadata internally while rendered context stays stable."""
         fake_api = FakeRunnerAPIProxy(
-            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],
+            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],
         )
         fake_api.retrieve_knowledge = AsyncMock(
             return_value=[
@@ -1418,7 +1433,7 @@ class TestContextAssembler:
                 "prompt": [{"role": "system", "content": "Static prompt"}],
                 "knowledge-bases": ["kb-1"],
             },
-            resources=AgentResources(knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")]),
+            resources=AgentResources(knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])]),
             input_text="current question",
         )
 
@@ -1533,6 +1548,45 @@ class TestContextAssembler:
         fake_api.state_set.assert_not_awaited()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "filtered",
+        [
+            {"role": "assistant", "content": ""},
+            {"role": "tool", "tool_call_id": "orphan", "content": "unmatched"},
+        ],
+    )
+    async def test_checkpoint_resumes_after_last_summarized_message(self, filtered):
+        api = FakeRunnerAPIProxy()
+        ctx = make_context(history_available=True, input_text="next")
+        ctx.context.available_apis.state = True
+        old = "old " * 500
+        items = [
+            {"seq": 1, "event_id": "a", "content_json": filtered},
+            {"seq": 2, "event_id": "b", "role": "user", "content": old},
+            {"seq": 3, "event_id": "c", "role": "assistant", "content": "recent"},
+        ]
+        api.history_page.return_value = {"items": items[::-1]}
+        summary = "<conversation_summary>old request</conversation_summary>"
+        summarizer = MagicMock(summarize=AsyncMock(return_value=summary))
+        budget = ContextBudget(window_tokens=150, reserve_tokens=0, keep_recent_tokens=25, summary_tokens=50)
+        assembler = ContextAssembler(
+            api, ctx, budget=budget, summarizer=summarizer, token_counter=make_token_counter(api)
+        )
+
+        await assembler.assemble()
+
+        assert [m.content for m in summarizer.summarize.await_args.args[0]] == [old]
+        payload = api.state_set.await_args.args[2]
+        assert payload["covers_until"] == "2"
+        api.state_get.return_value = {"value": payload}
+        api.history_page.side_effect = lambda after_cursor, **kwargs: {
+            "items": [item for item in items if item["seq"] > int(after_cursor)]
+        }
+        resumed = await assembler.load_frame()
+        assert api.history_page.await_args.kwargs["after_cursor"] == "2"
+        assert [m.content for m in resumed.history] == [summary, "recent"]
+
+    @pytest.mark.asyncio
     async def test_compaction_checkpoint_writes_state_after_compaction(self):
         """A compacted assembly persists the new summary and covered transcript cursor."""
 
@@ -1601,7 +1655,7 @@ class TestDefaultRunner:
     @pytest.mark.asyncio
     async def test_streaming_tool_call_arguments_continue_when_later_delta_has_no_id(self):
         class StreamingAPI:
-            def invoke_llm_stream(self, *args, **kwargs):
+            def invoke_llm_stream_events(self, *args, **kwargs):
                 async def stream():
                     yield MessageChunk(
                         role="assistant",
@@ -1650,7 +1704,7 @@ class TestDefaultRunner:
     @pytest.mark.asyncio
     async def test_streaming_distinct_tool_ids_at_same_delta_position_stay_separate(self):
         class StreamingAPI:
-            def invoke_llm_stream(self, *args, **kwargs):
+            def invoke_llm_stream_events(self, *args, **kwargs):
                 async def stream():
                     yield MessageChunk(
                         role="assistant",
@@ -1770,7 +1824,7 @@ class TestDefaultRunner:
         assert "LLM model failed; falling back to next configured model: model-1" in caplog.text
 
     @pytest.mark.asyncio
-    async def test_invoke_with_fallback_result_uses_usage_api_when_available(self):
+    async def test_invoke_with_fallback_result_uses_usage_api(self):
         fake_api = FakeRunnerAPIProxy()
         fake_api.invoke_llm_with_usage = AsyncMock(
             return_value=LLMCallResult(
@@ -2465,6 +2519,9 @@ class TestDefaultRunner:
         fake_api = FakeRunnerAPIProxy(
             models=[ModelResource(model_id="model-1")],
         )
+        fake_api.invoke_llm_with_usage = AsyncMock(
+            return_value=LLMInvokeResult(message=Message(role="assistant", content=""))
+        )
         fake_api.history_page = AsyncMock(
             return_value={
                 "items": [
@@ -2537,7 +2594,8 @@ class TestDefaultRunner:
         assert contents[-1] == "current compact request"
 
     @pytest.mark.asyncio
-    async def test_follow_up_turn_context_is_transformed_after_tool_results(self, runner, monkeypatch):
+    @pytest.mark.parametrize("summary", [None, "Earlier", ""])
+    async def test_follow_up_turn_context_is_transformed_after_tool_results(self, runner, monkeypatch, summary):
         """Tool follow-up turns re-run context compaction before the next model call."""
         fake_api = FakeRunnerAPIProxy(
             models=[ModelResource(model_id="model-1")],
@@ -2568,6 +2626,14 @@ class TestDefaultRunner:
             }
         )
         fake_api.call_tool = AsyncMock(return_value="tool result " + "x" * 300)
+        first = {"prompt_tokens": 288, "completion_tokens": 2, "total_tokens": 290}
+        compact = {"prompt_tokens": 11, "completion_tokens": 2, "total_tokens": 13, "cached_tokens": 4}
+        final = {"prompt_tokens": 14, "completion_tokens": 3, "total_tokens": 17}
+        fake_api.invoke_llm_with_usage = AsyncMock(
+            return_value=LLMInvokeResult(
+                message=Message(role="assistant", content=summary or ""), usage=compact if summary is not None else None
+            )
+        )
         captured_turn_messages: list[list[Message]] = []
 
         async def mock_stream(*args, **kwargs):
@@ -2587,6 +2653,9 @@ class TestDefaultRunner:
                 )
             else:
                 yield MessageChunk(role="assistant", content="Done", is_final=True)
+
+            if summary is not None:
+                yield LLMStreamEvent(usage=first if len(captured_turn_messages) == 1 else final)
 
         fake_api.invoke_llm_stream = mock_stream
         monkeypatch.setattr(runner, "get_run_api", lambda ctx: fake_api)
@@ -2624,12 +2693,27 @@ class TestDefaultRunner:
             for message in captured_turn_messages[1]
         )
         assert any(message.role == "tool" for message in captured_turn_messages[1])
+        fake_api.call_tool.assert_awaited_once()
+        if summary is None:
+            assert results[-1].usage is None
+        else:
+            usage = results[-1].usage
+            assert usage.model_calls == 3
+            assert usage.turns == [first, compact, final]
+            assert (usage.prompt_tokens, usage.completion_tokens, usage.total_tokens) == (313, 7, 320)
+            assert ("Earlier" in captured_turn_messages[1][0].content) is bool(summary)
+        fake_api.invoke_llm_with_usage.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_streaming_context_overflow_compacts_and_retries_before_failure(self, runner, monkeypatch):
         """Provider context overflow before first token triggers a compacted retry."""
         fake_api = FakeRunnerAPIProxy(
             models=[ModelResource(model_id="model-1")],
+        )
+        fake_api.invoke_llm_with_usage = AsyncMock(
+            return_value=LLMInvokeResult(
+                message=Message(role="assistant", content="Earlier"), usage={"total_tokens": 13}
+            )
         )
         fake_api.history_page = AsyncMock(
             return_value={
@@ -2683,6 +2767,8 @@ class TestDefaultRunner:
         results = [result async for result in runner.run(ctx)]
 
         assert any(r.type == RunnerResultType.RUN_COMPLETED for r in results)
+        assert results[-1].usage.model_calls == 1
+        assert results[-1].usage.total_tokens == 13
         assert len(captured_turn_messages) == 2
         assert not any(
             isinstance(message.content, str) and "<conversation_summary>" in message.content
@@ -3315,7 +3401,7 @@ class TestDefaultRunner:
         """KB retrieval only calls authorized knowledge bases."""
         fake_api = FakeRunnerAPIProxy(
             models=[ModelResource(model_id="model-1")],
-            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],  # Only kb-1 authorized
+            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],  # Only kb-1 authorized
         )
 
         async def mock_stream(*args, **kwargs):
@@ -3333,7 +3419,7 @@ class TestDefaultRunner:
             },
             resources=AgentResources(
                 models=[ModelResource(model_id="model-1")],
-                knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],  # Only kb-1 authorized
+                knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],  # Only kb-1 authorized
             ),
         )
 
@@ -3386,7 +3472,7 @@ class TestDefaultRunner:
                 ModelResource(model_id="model-1"),
                 ModelResource(model_id="rerank-1", model_type="rerank"),
             ],
-            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],
+            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],
         )
         fake_api.retrieve_knowledge = AsyncMock(
             return_value=[
@@ -3416,7 +3502,7 @@ class TestDefaultRunner:
                     ModelResource(model_id="model-1"),
                     ModelResource(model_id="rerank-1", model_type="rerank"),
                 ],
-                knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],
+                knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],
             ),
             input_text="find sentinel",
         )
@@ -3757,8 +3843,8 @@ class TestDefaultRunner:
 async def test_retrieve_rag_chunks_deduplicates_identical_chunks_across_kbs():
     fake_api = FakeRunnerAPIProxy(
         knowledge_bases=[
-            KnowledgeBaseResource(kb_id="kb-1"),
-            KnowledgeBaseResource(kb_id="kb-2"),
+            KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"]),
+            KnowledgeBaseResource(kb_id="kb-2", operations=["retrieve"]),
         ]
     )
     fake_api.retrieve_knowledge = AsyncMock(

@@ -1,0 +1,24 @@
+---
+title: "LangBot 支持 MCP 吗？"
+description: "支持。LangBot 可作为 MCP 客户端接入远程（Streamable HTTP / SSE 自动探测）和本地（stdio）MCP 服务器，并支持从 LangBot Space 一键安装。"
+---
+
+支持。LangBot 内置 MCP（Model Context Protocol）客户端能力，可以让机器人直接调用外部 MCP 服务器提供的工具和数据源。
+
+## 支持的模式与安装方式
+
+- **远程模式（`remote`）**：填入远程 MCP 服务 URL，LangBot 会自动探测 Streamable HTTP 或 SSE 传输协议，无需手动区分。
+- **本地模式（`stdio`）**：通过启动命令运行本地 MCP Server（需实例的 Box Runtime 可用）。
+- **安装入口**：在 WebUI 的 **插件管理 → MCP 管理** 中，可以从 **LangBot Space** 一键安装已上架的 MCP 服务器，也可以点击「添加」手动填写 URL 或命令并测试连通。
+
+使用 MCP 工具时，聊天/Agent 需使用**内置 Agent**，并选择已开启**工具使用能力（Tool Use）**的大模型。
+
+## 相关文档
+
+- [MCP 服务器配置指南](/zh/usage/mcp/readme)
+- [模型工具使用能力设置](/zh/usage/models/readme)
+
+## 相关问题
+
+- [LangBot 插件是什么？怎么安装插件？](/zh/faq/plugins)
+- [LangBot 机器人能联网搜索吗？](/zh/faq/web-search)

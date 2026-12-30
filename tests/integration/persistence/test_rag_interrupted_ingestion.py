@@ -347,18 +347,6 @@ async def test_late_observed_identity_survives_recovery_without_false_completion
 
 
 @pytest.mark.asyncio
-async def test_parser_transport_failure_retains_upload(runtime):
-    file = await seed(runtime)
-    runtime.ap.storage_mgr.load_scoped_object_key = AsyncMock(return_value=b'file')
-    runtime.ap.plugin_connector.call_parser = AsyncMock(side_effect=TimeoutError())
-    with pytest.raises(TimeoutError):
-        await runtime._store_file_task(CONTEXT, file, Mock(), parser_plugin_id='author/parser')
-    assert (await read_file_row(runtime))['status'] == 'interrupted'
-    runtime.ap.storage_mgr.delete_scoped_object_key.assert_not_awaited()
-    runtime.ap.plugin_connector.call_rag_ingest.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_kb_delete_serializes_with_new_upload_admission(runtime):
     from langbot.pkg.entity.persistence.rag import Chunk
 

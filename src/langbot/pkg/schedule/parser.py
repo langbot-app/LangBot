@@ -32,6 +32,32 @@ def _utc_naive(value: dt.datetime) -> dt.datetime:
     return value
 
 
+def next_every_slot(every: int, timezone_name: str, after: dt.datetime | None = None) -> dt.datetime:
+    """Next UTC instant whose local minute-of-day is a multiple of ``every``."""
+    try:
+        zone = ZoneInfo(timezone_name or 'UTC')
+    except (ValueError, ZoneInfoNotFoundError):
+        zone = dt.timezone.utc
+    instant = (
+        _utc_naive(after or dt.datetime.now(dt.timezone.utc))
+        .replace(tzinfo=dt.timezone.utc)
+        .replace(second=0, microsecond=0)
+    )
+    local = instant.astimezone(zone)
+    minute = local.hour * 60 + local.minute
+    wait = min(every - minute % every, 1440 - minute)
+    candidate = instant + dt.timedelta(minutes=wait)
+    if candidate.astimezone(zone).utcoffset() == local.utcoffset():
+        return candidate
+
+    # A clock change can skip or repeat slots. Walk real minutes only in that case.
+    while True:
+        instant += dt.timedelta(minutes=1)
+        local = instant.astimezone(zone)
+        if (local.hour * 60 + local.minute) % every == 0:
+            return instant
+
+
 def _parse_field(raw: str, index: int) -> frozenset[int]:
     low, high = _FIELD_RANGES[index]
     values: set[int] = set()
@@ -40,7 +66,8 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
         if not item:
             raise ValueError('cron contains an empty list item')
         step = 1
-        if '/' in item:
+        has_step = '/' in item
+        if has_step:
             item, step_raw = item.split('/', 1)
             try:
                 step = int(step_raw)
@@ -58,7 +85,8 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
                 raise ValueError('cron ranges must be ascending')
         else:
             start = _field_value(item, index)
-            end = start
+            # 5/15 starts at 5 and repeats to the end of the field, as cron does.
+            end = high if has_step else start
         if start < low or end > high:
             raise ValueError(f'cron value {start}-{end} outside {low}-{high}')
         values.update(range(start, end + 1, step))
@@ -233,6 +261,23 @@ class ScheduleSpec:
     def cron(self) -> CronExpression | None:
         return self._cron
 
+    def next_task_run(
+        self, owner_type: str | None, after: dt.datetime, *, now: dt.datetime | None = None
+    ) -> dt.datetime | None:
+        """Workflow interval projections count local minutes from midnight."""
+        if (
+            owner_type == 'workflow'
+            and self.schedule_type == 'interval'
+            and self.interval_seconds
+            and self.interval_seconds <= 1440 * 60
+            and self.interval_seconds % 60 == 0
+        ):
+            # On recovery, skip missed slots in local time instead of adding elapsed periods.
+            if now is not None:
+                after = max(_utc_naive(after), _utc_naive(now))
+            return _utc_naive(next_every_slot(self.interval_seconds // 60, self.timezone, after))
+        return self.next_run(after)
+
     def next_run(self, after: dt.datetime, *, warning_sink: list[str] | None = None) -> dt.datetime | None:
         after = _utc_naive(after)
         if self.schedule_type == 'once':
@@ -241,9 +286,19 @@ class ScheduleSpec:
         if self.schedule_type == 'interval':
             return after + dt.timedelta(seconds=self.interval_seconds)  # type: ignore[arg-type]
         zone = ZoneInfo(self.timezone)
-        local_after = after.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
-        start = local_after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+        # Search in unshifted UTC so a pending occurrence is not skipped when its cron minute has passed.
+        jitter = dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+        local_after = (after - jitter).replace(tzinfo=dt.timezone.utc).astimezone(zone)
+        start = local_after.replace(tzinfo=None, second=0, microsecond=0) + dt.timedelta(minutes=1)
         assert self._cron is not None
+        # As in classic cron, a wildcard minute or hour runs again in a repeated (fall-back) hour;
+        # fixed times run only the first time.
+        repeats = any(part.startswith('*') for part in _MULTISPACE.split(self._cron.expression)[:2])
+        overlap = local_after.replace(fold=0).utcoffset() - local_after.replace(fold=1).utcoffset()
+        if repeats and overlap > dt.timedelta(0):
+            # The second pass revisits wall times earlier than local_after.
+            start -= overlap
+        repeated_due: dt.datetime | None = None
         for candidate in self._cron.matching_minutes(start):
             aware, shifted = _resolve_local(candidate, zone)
             if shifted:
@@ -252,9 +307,16 @@ class ScheduleSpec:
                 if warning_sink is not None:
                     warning_sink.append(message)
             due = aware.astimezone(dt.timezone.utc).replace(tzinfo=None)
-            due += dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+            due += jitter
+            if repeats and not shifted and repeated_due is None:
+                second = (
+                    candidate.replace(tzinfo=zone, fold=1).astimezone(dt.timezone.utc).replace(tzinfo=None) + jitter
+                )
+                if second > due and second > after:
+                    repeated_due = second
             if due > after:
-                return due
+                # A later wall time's first pass can follow an earlier wall time's second pass.
+                return due if repeated_due is None else min(due, repeated_due)
         raise ValueError('could not find a matching cron occurrence within search horizon')
 
     calculate_next_run = next_run

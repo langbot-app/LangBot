@@ -26,11 +26,26 @@ if TYPE_CHECKING:
     from ..workspace.service import WorkspaceService
 
 
+_KB_MODE_FIELDS = {
+    'full_text': 'kb_full_text_count',
+    'vector': 'kb_vector_count',
+    'hybrid': 'kb_hybrid_count',
+    'legacy': 'kb_legacy_count',
+}
+
+
 def _knowledge_engine_id(kb) -> str:
     try:
         return kb.get_knowledge_engine_plugin_id()[:64]
     except Exception:
         return ''
+
+
+def _knowledge_mode_field(kb) -> str | None:
+    try:
+        return _KB_MODE_FIELDS.get(kb.knowledge_base_entity.retrieval_mode)
+    except (AttributeError, TypeError):
+        return None
 
 
 @dataclass(kw_only=True, slots=True, frozen=True)
@@ -62,6 +77,7 @@ class RuntimeHeartbeatSource:
         if len(active) == 1 and not cloud_runtime:
             self.set_default_workspace(next(iter(active)))
         resources = self._cloud_resources(active) if cloud_runtime else {}
+        knowledge = self._knowledge_resources(active)
         snapshots: list[WorkspaceSnapshot] = []
         for workspace_uuid, binding in sorted(active.items()):
             features = self._instance_features()
@@ -69,6 +85,7 @@ class RuntimeHeartbeatSource:
                 features.update(resources[workspace_uuid])
             else:
                 features.update(await self._standalone_resources(workspace_uuid))
+            features.update(knowledge[workspace_uuid])
             features.update(await stored.workspace_counts(self.persistence, workspace_uuid))
             if self.enabled() and self.alerts is not None:
                 try:
@@ -98,12 +115,37 @@ class RuntimeHeartbeatSource:
                 pass
         return features
 
+    def _knowledge_resources(self, active: dict[str, WorkspaceExecutionBinding]) -> dict[str, dict]:
+        """Count loaded bases in one pass. Standalone keeps its separate database total."""
+        fields = list(_KB_MODE_FIELDS.values())
+        cloud = self.cloud_runtime
+        if cloud:
+            fields.append('knowledge_base_count')
+        counts: dict[str, dict] = {ws: dict.fromkeys(fields, 0) for ws in active}
+        engines = defaultdict(set)
+        try:
+            for kb in self.rag.knowledge_bases.values():
+                ws = kb.execution_context.workspace_uuid
+                if ws not in counts:
+                    continue
+                if cloud:
+                    counts[ws]['knowledge_base_count'] += 1
+                if engine := _knowledge_engine_id(kb):
+                    engines[ws].add(engine)
+                if field := _knowledge_mode_field(kb):
+                    counts[ws][field] += 1
+        except Exception:
+            # Discard partial snapshots so an unavailable registry never looks empty.
+            return {ws: {**dict.fromkeys(fields, -1), 'kb_engines': []} for ws in active}
+        for ws, resource in counts.items():
+            resource['kb_engines'] = sorted(engines.get(ws, ()))[:16]
+        return counts
+
     def _cloud_resources(self, active: dict[str, WorkspaceExecutionBinding]) -> dict[str, dict]:
         """Scan each live registry once per pass, including late registrations."""
         counts: dict[str, dict] = {
             ws: {
                 'pipeline_count': 0,
-                'knowledge_base_count': 0,
                 'kb_file_count': -1,
                 'plugin_count': self.plugins.installation_count(ws),
                 'mcp_server_count': 0,
@@ -119,13 +161,6 @@ class RuntimeHeartbeatSource:
         for pipeline in self.pipelines.pipelines:
             if pipeline.workspace_uuid in counts:
                 counts[pipeline.workspace_uuid]['pipeline_count'] += 1
-        engines = defaultdict(set)
-        for kb in self.rag.knowledge_bases.values():
-            ws = kb.execution_context.workspace_uuid
-            if ws in counts:
-                counts[ws]['knowledge_base_count'] += 1
-                if engine := _knowledge_engine_id(kb):
-                    engines[ws].add(engine)
         for session in self.tools.mcp_tool_loader.sessions.values():
             ws = session.execution_context.workspace_uuid
             if ws in counts:
@@ -135,7 +170,6 @@ class RuntimeHeartbeatSource:
                 counts[ws]['skill_count'] += skill_count
         for ws, resource in counts.items():
             resource.update(bot_features(bots.get(ws, ())))
-            resource['kb_engines'] = sorted(engines.get(ws, ()))[:16]
             resource['extension_count'] = resource['plugin_count'] + resource['mcp_server_count']
         return counts
 
@@ -160,13 +194,4 @@ class RuntimeHeartbeatSource:
                 features['skill_count'] = self.skills.total_cached_skill_count()
             except Exception:
                 pass
-        try:
-            engines = {
-                engine
-                for kb in self.rag.knowledge_bases.values()
-                if kb.execution_context.workspace_uuid == workspace_uuid and (engine := _knowledge_engine_id(kb))
-            }
-            features['kb_engines'] = sorted(engines)[:16]
-        except Exception:
-            features['kb_engines'] = []
         return features

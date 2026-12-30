@@ -5,11 +5,13 @@ import { httpClient } from '@/app/infra/http/HttpClient';
 import KBMigrationDialog from '@/app/home/knowledge/components/kb-migration-dialog/KBMigrationDialog';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import KBDetailContent from './KBDetailContent';
+import { useCurrentWorkspace } from '@/app/infra/http';
 
 export default function KnowledgePage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const detailId = searchParams.get('id');
+  const workspace = useCurrentWorkspace();
   const { refreshKnowledgeBases } = useSidebarData();
 
   // Migration dialog state — checked on page load regardless of detail view
@@ -48,7 +50,10 @@ export default function KnowledgePage() {
           externalKbCount={migrationExternalCount}
           onMigrationComplete={handleMigrationComplete}
         />
-        <KBDetailContent key={detailId} id={detailId} />
+        <KBDetailContent
+          key={`${workspace?.workspace.uuid}-${workspace?.placement_generation}-${detailId}`}
+          id={detailId}
+        />
       </>
     );
   }

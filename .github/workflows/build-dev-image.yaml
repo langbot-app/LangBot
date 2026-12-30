@@ -24,6 +24,10 @@ on:
         description: "Also publish the immutable rockchin/langbot:sha-<commit> tag"
         type: boolean
         default: true
+      opensandbox:
+        description: "Also build the Box image with the OpenSandbox client"
+        type: boolean
+        default: false
 
 jobs:
   build-dev-image:
@@ -91,3 +95,34 @@ jobs:
             echo "- digest: \`rockchin/langbot@${DIGEST}\`"
             while IFS= read -r tag; do echo "- tag: \`${tag}\`"; done <<< "${TAGS}"
           } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s %s\n' "$GITHUB_SHA" "$DIGEST" > "$RUNNER_TEMP/langbot-image.txt"
+
+      - name: Pass the exact Core image to Test Dev Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-image-reference-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/langbot-image.txt
+          if-no-files-found: error
+
+      - name: Build and push OpenSandbox Box image
+        if: github.event_name == 'workflow_dispatch' && inputs.opensandbox
+        id: box
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: langbot-extra
+          push: true
+          build-args: |
+            LANGBOT_BUILD_REVISION=${{ github.sha }}
+            LANGBOT_EXTRA=opensandbox
+          tags: rockchin/langbot:sha-${{ github.sha }}-opensandbox
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Record OpenSandbox Box image digest
+        if: steps.box.outcome == 'success'
+        env:
+          DIGEST: ${{ steps.box.outputs.digest }}
+        run: |
+          echo "- OpenSandbox Box digest: \`rockchin/langbot@${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"

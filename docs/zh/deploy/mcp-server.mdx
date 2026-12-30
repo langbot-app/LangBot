@@ -17,6 +17,16 @@ LangBot 自带 MCP 服务。外部的 AI 助手或 Agent 连上之后，可以�
 
 Agent 也可以从实例本身开始：`http://<你的 LangBot>:5300/llms.txt`（LangBot Cloud 为 `https://cloud.langbot.app/llms.txt`）列出该实例的版本、Service API 与 MCP 地址、获取密钥的方法，并链接到本文档。它由运行中的实例实时生成，始终与实例版本一致。
 
+### 部署在内网的实例
+
+MCP 客户端必须能访问上面的地址。Claude、ChatGPT 网页版的「连接器」从公网发起连接，访问不到内网里的 LangBot。请使用运行在内网电脑上的客户端，例如 Claude Code、Codex 或 Cursor。以 Claude Code 为例：
+
+```bash
+claude mcp add --transport http langbot http://192.168.1.10:5300/mcp --header "X-API-Key: <key>"
+```
+
+也可以让本机的 AI 助手调用 [`lbctl`](/zh/deploy/lbctl)。
+
 ## 工具
 
 工具使用和 WebUI 相同的操作、权限与校验，返回内容里的密钥会被隐藏。

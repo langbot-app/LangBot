@@ -125,19 +125,46 @@ async def store(tmp_path):
     await engine.dispose()
 
 
-async def _start(manager, adapter, *, request=None):
+async def _start(
+    manager, adapter, *, request=None, session=None, timeout=30, responders='actor', on_unsupported='error'
+):
+    # SQLite admission precedes delivery. Allow for CI scheduling without
+    # turning a failed request into a timeout waiting for an unsent card.
     task = asyncio.create_task(
         manager.request_interaction(
-            session=_session(),
+            session=session if session is not None else _session(),
             adapter=adapter,
             request_payload=request or _request(),
-            timeout=2,
-            on_unsupported='error',
-            responders='actor',
+            timeout=timeout,
+            on_unsupported=on_unsupported,
+            responders=responders,
         )
     )
-    await asyncio.wait_for(adapter.sent.wait(), 1)
-    return task
+    sent = asyncio.create_task(adapter.sent.wait())
+    try:
+        await asyncio.wait({task, sent}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        if task.done():
+            await task
+            pytest.fail('Interaction finished before a response could be submitted')
+        assert sent.done(), 'Adapter did not send the interaction within 10 seconds'
+        return task
+    except BaseException:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+    finally:
+        sent.cancel()
+        await asyncio.gather(sent, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_start_surfaces_admission_failure(store, monkeypatch):
+    async def fail(**kwargs):
+        raise RuntimeError('admission failed')
+
+    monkeypatch.setattr(store, 'create_request', fail)
+    with pytest.raises(RuntimeError, match='admission failed'):
+        await _start(InteractionManager(SimpleNamespace(), store=store), Adapter())
 
 
 def _callback(token, **overrides):
@@ -187,17 +214,7 @@ async def test_forged_token_actor_and_conversation_do_not_consume(store):
 async def test_responder_list_rejects_other_actor_before_consuming(store):
     adapter = Adapter()
     manager = InteractionManager(SimpleNamespace(), store=store)
-    task = asyncio.create_task(
-        manager.request_interaction(
-            session=_session(),
-            adapter=adapter,
-            request_payload=_request(),
-            timeout=2,
-            on_unsupported='error',
-            responders=['user-1'],
-        )
-    )
-    await asyncio.wait_for(adapter.sent.wait(), 1)
+    task = await _start(manager, adapter, responders=['user-1'])
     with pytest.raises(ValueError, match='allowed responder'):
         await manager.consume_callback(**_callback(adapter.token, actor_id='attacker'))
     assert (await store.get_request('run-1', 'approval'))['status'] == 'pending'
@@ -231,17 +248,7 @@ async def test_human_wait_pauses_runner_budget(store, monkeypatch, cancel):
     elapsed = 0
     clock = SimpleNamespace(time=time.time, monotonic=lambda: elapsed)
     monkeypatch.setattr('langbot.pkg.agent.runner.interaction_manager.time', clock)
-    task = asyncio.create_task(
-        manager.request_interaction(
-            session=session,
-            adapter=adapter,
-            request_payload=_request(),
-            timeout=3600,
-            on_unsupported='error',
-            responders='actor',
-        )
-    )
-    await asyncio.wait_for(adapter.sent.wait(), 2)
+    task = await _start(manager, adapter, session=session, timeout=3600)
     assert runtime['deadline_at'] == now + 3660
     elapsed = 2400
     if cancel:
@@ -374,17 +381,9 @@ class LegacyAdapter:
 async def test_legacy_adapter_without_capabilities_uses_text_fallback(store):
     adapter = LegacyAdapter()
     manager = InteractionManager(SimpleNamespace(), store=store)
-    task = asyncio.create_task(
-        manager.request_interaction(
-            session=_session(),
-            adapter=adapter,
-            request_payload=_request(fallback_text='Approve the request?'),
-            timeout=2,
-            on_unsupported='degrade',
-            responders='actor',
-        )
+    task = await _start(
+        manager, adapter, request=_request(fallback_text='Approve the request?'), on_unsupported='degrade'
     )
-    await asyncio.wait_for(adapter.sent.wait(), 1)
     assert 'Approve the request?' in adapter.messages[0]
     assert '1 Yes / 2 No' in adapter.messages[0]
 
@@ -397,7 +396,7 @@ async def test_legacy_adapter_without_capabilities_uses_text_fallback(store):
     )
 
     assert consumed
-    result = await asyncio.wait_for(task, 1)
+    result = await asyncio.wait_for(task, 10)
     assert result['status'] == 'submitted'
     assert result['submission']['action_id'] == 'no'
 

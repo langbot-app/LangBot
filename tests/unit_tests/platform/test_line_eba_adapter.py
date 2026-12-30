@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
 import pathlib
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -17,6 +19,7 @@ from langbot.pkg.platform.adapters.line.adapter import LineAdapter
 from langbot.pkg.platform.adapters.line.errors import NotSupportedError
 from langbot.pkg.platform.adapters.line.event_converter import LineEventConverter
 from langbot.pkg.platform.adapters.line.message_converter import LineMessageConverter
+from langbot.pkg.platform.sources.line import LINEAdapter as LegacyLineAdapter
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
@@ -146,6 +149,15 @@ def build_adapter(logger: DummyLogger | None = None) -> LineAdapter:
     )
 
 
+@pytest.fixture(params=[LegacyLineAdapter, LineAdapter], ids=['legacy', 'omni'])
+async def line_adapter(request):
+    adapter = request.param(config={'channel_access_token': TOKEN, 'channel_secret': SECRET}, logger=DummyLogger())
+    try:
+        yield adapter
+    finally:
+        await adapter.kill()
+
+
 class EventSink:
     def __init__(self):
         self.events: list[platform_events.Event] = []
@@ -160,14 +172,8 @@ async def dispatch(adapter: LineAdapter, body: str, signature: str | None = None
     )
     pending = list(adapter.background_tasks)
     if pending:
-        await asyncio_gather(pending)
+        await asyncio.gather(*pending, return_exceptions=True)
     return response
-
-
-async def asyncio_gather(tasks):
-    import asyncio
-
-    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def parse_events(body: str) -> list:
@@ -198,6 +204,40 @@ async def test_webhook_rejects_missing_and_invalid_signature():
     body = webhook_body(message_event())
     assert (await adapter.handle_unified_webhook('bot', '', DummyRequest(body, None))).status_code == 400
     assert (await adapter.handle_unified_webhook('bot', '', DummyRequest(body, 'bogus'))).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_line_webhook_ack_does_not_wait_for_listener(line_adapter):
+    """LINE must receive an ACK even when a long-running listener cannot finish yet."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def listener(event, adapter):
+        entered.set()
+        await release.wait()
+        finished.set()
+
+    line_adapter.register_listener(platform_events.FriendMessage, listener)
+    body = webhook_body(message_event())
+    request = DummyRequest(body, sign(body))
+    webhook = asyncio.create_task(line_adapter.handle_unified_webhook('bot', '', request))
+    # The barrier determines ordering. The timeout only guards against a stalled dispatch.
+    try:
+        async with asyncio.timeout(10):
+            await entered.wait()
+            acknowledged = webhook.done()
+            release.set()
+            response = await webhook
+            await finished.wait()
+    finally:
+        release.set()
+        if not webhook.done():
+            webhook.cancel()
+            await asyncio.gather(webhook, return_exceptions=True)
+
+    assert acknowledged, 'webhook waited for the listener to finish'
+    assert (response['code'] if isinstance(response, dict) else response.status_code) == 200
 
 
 @pytest.mark.asyncio
@@ -394,6 +434,24 @@ async def test_outgoing_image_requires_a_public_url():
     chain = platform_message.MessageChain([platform_message.Image(base64='ZGly')])
     with pytest.raises(NotSupportedError):
         await LineMessageConverter.yiri2target(chain)
+
+
+@pytest.mark.asyncio
+async def test_line_push_delivers_text_and_image(line_adapter):
+    bot = Mock()
+    line_adapter.bot = bot
+    url = 'https://images.example.invalid/preview.png'
+    chain = platform_message.MessageChain([platform_message.Plain(text='ready'), platform_message.Image(url=url)])
+
+    await line_adapter.send_message('person', 'U-recipient', chain)
+
+    push = bot.push_message_with_http_info if isinstance(line_adapter, LegacyLineAdapter) else bot.push_message
+    requests = [call.args[0] for call in push.call_args_list]
+    assert requests and all(request.to == 'U-recipient' for request in requests)
+    messages = [message for request in requests for message in request.messages]
+    assert [message.type for message in messages] == ['text', 'image']
+    assert messages[0].text == 'ready'
+    assert messages[1].original_content_url == messages[1].preview_image_url == url
 
 
 @pytest.mark.asyncio

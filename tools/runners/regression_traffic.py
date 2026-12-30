@@ -50,6 +50,7 @@ def main():
     parser.add_argument('--pid', action='append', default=[], metavar='NAME=PID')
     parser.add_argument('--health', action='append', default=[], metavar='NAME=URL')
     parser.add_argument('--container', action='append', default=[])
+    parser.add_argument('--opensandbox-instance', help='Sample OpenSandbox containers owned by this Box instance')
     parser.add_argument('--box-data-root', type=Path, help='Dynamically sample Box containers mounted under this root')
     parser.add_argument(
         '--service-log',

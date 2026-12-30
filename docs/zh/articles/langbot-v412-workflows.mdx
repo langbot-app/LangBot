@@ -1,0 +1,92 @@
+---
+title: "LangBot 4.12 工作流来了，说一句话 AI 全自动搭好"
+description: "LangBot 4.12 带来工作流（Beta）：说一句需求，工作区助手全自动在画布上搭好、自测、保存并启用。社群报名、告警进群、出行换汇三个真实场景，附真实部署截图和升级提示。"
+---
+
+本文同步自 LangBot Blog。 [阅读 Blog 原文](https://langbot.app/zh/blog/langbot-v412-workflows).
+
+发布于 2026-12-08 · 作者：LangBot Team
+
+LangBot 是一个开源的 AI 聊天机器人与智能体平台，把 QQ、微信、飞书、钉钉、Discord、Telegram、Slack 等聊天平台和大模型、知识库、插件连在一起。
+
+**LangBot 4.12 带来了工作流（Beta）。最省事的用法是：你不用自己拖节点，说一句话就行。** 工作区助手会自己开一个工作流，在画布上一步步把流程搭出来，用模拟数据自测，再把要做的改动列给你确认；你点确认，它就保存；需求里说一句「保存并启用」，它还会启用并接到机器人上。
+
+下面这张图是助手正在搭的样子：右边是我们发的那段需求，左边画布被虚线框起来，底部显示「Building · 15 steps」，节点一个个冒出来。
+
+![工作区助手正在画布上全自动搭建「Maker Club 社群助手」，已搭到第 15 步](/images/articles/source/images/langbot-412/wf-hero-building.png)
+
+## 它能替你做什么：三个真实场景
+
+下面三个例子都是在一台真实部署的 LangBot 上，由助手根据一段话搭出来，然后在真实群聊里跑通的。
+
+### 1. 社群：早安提醒、报名登记、有问必答
+
+我们对助手说：「工作日早上 9 点在 Maker Club 群里发一条早安提醒；有人发 `/signup 名字` 就登记进报名表、去重并告诉他目前几人报名；有人 @ 机器人就以社群助手的身份回答。」
+
+助手搭出三条流程，一条定时、一条命令、一条消息。现在群里每天早上自动有提醒，报名人数自己往上涨，新人问「新手能来吗」也有人接。
+
+![Maker Club 群里：早安提醒、两次报名确认、AI 回答新人提问](/images/articles/source/images/langbot-412/wf-12-group-chat.png)
+
+### 2. 团队：监控告警进群，AI 翻译成人话
+
+运维的告警通常是一段 JSON。我们说：「监控系统会往 Webhook 推告警，让模型把它写成两三句人话：哪里坏了、先查什么，发到 Team Ops 群；严重级别是 critical 的开头加上 🚨 Critical。」
+
+助手用 Webhook 起点接住告警，再接上模型总结和条件分支，五步搭好。
+
+![助手正在搭「商城告警进 Team Ops」：Webhook → 写总结 → 是否严重 → 发群](/images/articles/source/images/langbot-412/wf-14-build-alerts.png)
+
+外部系统推过来两条告警，群里收到的是这样的消息，同事直接接手：
+
+![Team Ops 群里：普通告警和 🚨 Critical 告警都被写成了可读的处理建议](/images/articles/source/images/langbot-412/wf-15-ops-chat.png)
+
+### 3. 出行群：一条命令查汇率
+
+朋友一起去东京，群里总有人问「这个多少钱合人民币/美元」。我们说：「有人发 `/rate 金额 币种 币种`，就去公开汇率接口查实时汇率，换算后回一句话；币种不认识就礼貌提示。」
+
+助手搭了命令起点、HTTP 请求、数值换算和回复。群里现在是这样：
+
+![Weekend Trip 群里：/rate 42000 JPY USD 和 /rate 300 USD JPY 都得到了实时换算](/images/articles/source/images/langbot-412/wf-16-trip-chat.png)
+
+这三个例子分别用到了定时、命令、消息、Webhook 四种起点。剩下一种是**平台事件**：有人入群、退群、撤回消息、加好友时触发，适合做入群欢迎、好友申请自动处理这类事。
+
+## 助手搭的时候，你在做什么
+
+- **看着它搭**：画布实时出现草稿，你可以随时在对话框里补一句「再加一个……」，它会在下一步之前读到；
+- **回答它的问题**：它查不到的信息会直接问你，比如要往哪个群发；
+- **确认再保存**：自测通过后它列出所有步骤，你确认了才保存；你要求启用的话，它会启用并把机器人的消息接过来；
+- **想改就再说一句**：在编辑页点「用 AI 修改」，没提到的步骤不动。我们第一次在真实群里试 `/signup` 时报名没进表，把现象告诉它，它把报名改成了命令起点；我们再在机器人设置里放开了群聊响应规则，下一次就对了。
+
+## 也可以自己动手
+
+助手搭出来的就是普通的工作流，打开就能在画布上改。一张画布可以有好几个起点，每个起点往下是自己的流程；步骤包括调用 Agent、单次模型调用、分类、提取字段、查知识库、条件分支、数据表、HTTP 请求、语音，以及事件自带的平台操作（设置提醒、撤回消息、禁言成员等）。
+
+![一张画布上的三个起点：工作日定时、/signup 命令、群消息](/images/articles/source/images/langbot-412/wf-02-canvas.png)
+
+右上角的**试运行**会把当前画布跑一遍，走过的步骤变绿，点开能看每一步的输入输出；机器人动作在这里只是模拟，不会真发出去。上线后，**运行记录**里能看到每一次真实触发，每次保存都会留一个版本，随时可以恢复。
+
+![试运行：走过的步骤变绿，回复显示在右侧面板](/images/articles/source/images/langbot-412/wf-08-test-run.png)
+
+不想从零开始，也可以从 LangBot Space 的**模板市场**挑一个：RSS 早报、关键词提醒、群聊总结、Webhook 告警转发等，选中后再让助手按你的需要改。
+
+![空白工作流的起点：交给 AI 描述、内置模板和模板市场](/images/articles/source/images/langbot-412/wf-11-templates.png)
+
+## 4.12 还带来了什么
+
+- **定时任务（Beta）**：新的定时任务页面和工作区时区；聊天里的 Agent 可以给当前会话设提醒。
+- **按机器人设置消息策略和命令**：访问控制、过滤、启用哪些插件，以及命令开关、前缀，都在每个机器人上设置。
+- **工作区助手更能干**：除了搭工作流，还能引导创建机器人、建知识库、读网页和公开仓库。
+
+完整更新见 [v4.12.0 发布说明](https://github.com/langbot-app/LangBot/releases/tag/v4.12.0)。
+
+## 升级前看一眼
+
+- 这个版本有新的数据库迁移，**升级前请备份 `data/` 目录**，用 PostgreSQL 的同时备份数据库；降级需要用这份备份恢复。
+- 原来流水线上的插件选择和配置文件里的命令设置，会在升级时搬到各个机器人上。已有机器人保留原来的命令前缀（比如 `!`），**新建的机器人默认前缀是 `/`**。
+- 工作流还是 Beta，欢迎在 [GitHub Issues](https://github.com/langbot-app/LangBot/issues) 反馈。
+
+## 怎么开始
+
+- **不想自己部署**：打开 [LangBot Cloud（cloud.langbot.app）](https://cloud.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup)，登录就能用，不用自己找模型 API，自带模型和免费额度。接好机器人，点右下角的「询问助手」，说出你的需求。
+- **自己部署**：一行命令安装，见 [GitHub](https://github.com/langbot-app/LangBot) 或 [部署文档](https://langbot.app/docs/zh/insight/guide)。
+
+完整说明在[工作流文档](https://langbot.app/docs/zh/usage/workflows)。社群那个例子的完整过程，见[一句话给社群机器人加上报名和早安提醒](https://langbot.app/zh/blog/community-bot-workflow-signups)。

@@ -44,11 +44,14 @@ import {
   SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
 
+import { uiLocale } from '@/i18n/locale';
 interface OperationTracePanelProps {
   active: boolean;
 }
 
 const ALL_VALUE = '__all__';
+const filterTriggerClass =
+  'w-full min-w-0 min-h-8 data-[size=sm]:h-auto text-left whitespace-normal [overflow-wrap:anywhere] *:data-[slot=select-value]:line-clamp-none max-sm:px-2 max-sm:text-xs';
 const PAGE_SIZE = 20;
 
 /**
@@ -261,12 +264,12 @@ function formatTimestamp(value: string | null): string {
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate();
-  const time = date.toLocaleTimeString([], {
+  const time = date.toLocaleTimeString(uiLocale(), {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
   });
-  return sameDay ? time : `${date.toLocaleDateString()} ${time}`;
+  return sameDay ? time : `${date.toLocaleDateString(uiLocale())} ${time}`;
 }
 
 /**
@@ -533,6 +536,7 @@ export default function OperationTracePanel({
         <div className="flex min-w-0 items-center gap-2">
           {governance && (
             <Badge
+              className="max-w-full whitespace-normal"
               variant={governance.configured_level > 0 ? 'default' : 'outline'}
             >
               {t('operationTrace.levelBadge', {
@@ -545,16 +549,22 @@ export default function OperationTracePanel({
         </div>
         {/* Keep the actions in one right-aligned cluster: the panel toolbar
             spreads direct children apart, so they are grouped instead. */}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button
+            title={t('operationTrace.collectionSettings')}
+            className="max-sm:size-8 max-sm:p-0"
             size="sm"
             variant="outline"
             onClick={() => setSettingsOpen(true)}
           >
             <SlidersHorizontal className="size-3.5" />
-            {t('operationTrace.collectionSettings')}
+            <span className="max-sm:sr-only">
+              {t('operationTrace.collectionSettings')}
+            </span>
           </Button>
           <Button
+            title={t('operationTrace.export')}
+            className="max-sm:size-8 max-sm:p-0"
             size="sm"
             variant="outline"
             onClick={() => void downloadLogs()}
@@ -565,9 +575,11 @@ export default function OperationTracePanel({
             ) : (
               <Download className="size-3.5" />
             )}
-            {t('operationTrace.export')}
+            <span className="max-sm:sr-only">{t('operationTrace.export')}</span>
           </Button>
           <Button
+            title={t('operationTrace.refresh')}
+            className="max-sm:size-8 max-sm:p-0"
             size="sm"
             variant="outline"
             onClick={() => void load(query)}
@@ -578,7 +590,9 @@ export default function OperationTracePanel({
             ) : (
               <RefreshCw className="size-3.5" />
             )}
-            {t('operationTrace.refresh')}
+            <span className="max-sm:sr-only">
+              {t('operationTrace.refresh')}
+            </span>
           </Button>
         </div>
       </PanelToolbar>
@@ -595,7 +609,7 @@ export default function OperationTracePanel({
 
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <History className="size-4" />
               <h3 className="text-sm font-semibold">
                 {t('operationTrace.records')}
@@ -642,7 +656,7 @@ export default function OperationTracePanel({
                 </Badge>
               )}
             </div>
-            <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+            <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto]">
               <Select
                 value={query.action ?? ALL_VALUE}
                 onValueChange={(value) =>
@@ -653,7 +667,7 @@ export default function OperationTracePanel({
                   }))
                 }
               >
-                <SelectTrigger size="sm" className="w-full">
+                <SelectTrigger size="sm" className={filterTriggerClass}>
                   <SelectValue placeholder={t('operationTrace.filterAction')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -679,7 +693,7 @@ export default function OperationTracePanel({
                   }))
                 }
               >
-                <SelectTrigger size="sm" className="w-full">
+                <SelectTrigger size="sm" className={filterTriggerClass}>
                   <SelectValue
                     placeholder={t('operationTrace.filterResource')}
                   />
@@ -710,7 +724,7 @@ export default function OperationTracePanel({
                   }))
                 }
               >
-                <SelectTrigger size="sm" className="w-full">
+                <SelectTrigger size="sm" className={filterTriggerClass}>
                   <SelectValue placeholder={t('operationTrace.filterActor')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -734,7 +748,7 @@ export default function OperationTracePanel({
               <Button
                 size="sm"
                 variant={mutationsOnly ? 'default' : 'outline'}
-                className="h-8"
+                className="h-auto min-h-8 whitespace-normal max-sm:text-xs"
                 onClick={() =>
                   setQuery((prev) => ({
                     ...prev,

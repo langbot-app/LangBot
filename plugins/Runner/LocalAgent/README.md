@@ -8,7 +8,9 @@ Local Agent 是 LangBot 官方的进程内运行器。它在 LangBot 插件进�
 
 ## SDK 兼容性
 
-LocalAgent 要求 `langbot-plugin>=0.7.18`，不设版本上限。插件包与项目声明保持一致；CI 每次安装 PyPI 最新稳定版 SDK，记录实际版本并验证契约和测试。`uv.lock` 保存最近一次解析结果，CI 会更新其中的 SDK 选择。
+此版本要求 `langbot-plugin>=0.7.38,<0.8`。请使用同一工作树的 Core、插件运行时和 SDK。版本不匹配时，运行时会在加载 Runner 前拒绝该插件包。CI 使用 `uv.lock` 和仓内 SDK 验证接口与行为。
+
+LocalAgent 通过 `ctx.get_scheduled_task()` 读取宿主核实过的任务，通过 `await ctx.get_prompt()` 获取本轮参考资料。后续工具循环复用这份上下文。
 
 ## 主要能力
 
@@ -47,6 +49,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `box-session-id-template` | `string` | 是 | `{launcher_type}_{launcher_id}` | 预设下拉选择共享范围，支持自定义插值模板 |
 | `advanced-settings` | `boolean` | 否 | `false` | 展开检索、工具、超时和上下文管理的高级参数；仅影响表单显示 |
 | `date-grounding` | `boolean` | 否 | `true` | 注入当前 UTC 日期，并提醒核实时效信息 |
+| `knowledge-tool-enabled` | `boolean` | 否 | `true` | 允许模型用 `knowledge` 工具主动补查已选且获授权的知识库。默认保留自动检索。支持段落阅读的 Core 和 SDK 可在全文库中按命中块阅读上下文，或按文档分页阅读。 |
 | `retrieval-top-k` | `integer` | 否 | `5` | 每个知识库请求的检索条数 |
 | `rerank-model` | `rerank-model-selector` | 否 | 空 | 可选重排模型 |
 | `rerank-top-k` | `integer` | 否 | `5` | 重排后保留的结果数 |
@@ -58,6 +61,12 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `context-reserve-tokens` | `integer` | 否 | `16384` | 为模型输出和 provider 开销预留的 token |
 | `context-keep-recent-tokens` | `integer` | 否 | `20000` | 压缩时保留的近期历史 token |
 | `context-summary-tokens` | `integer` | 否 | `8000` | 压缩摘要的最大 token |
+
+Core 向 Runner 提供只读工具 `knowledge`，编辑文档需单独授权。LocalAgent 0.2.24 不再自行注册该工具。升级时请配套部署支持此工具的 Core，再恢复流量。
+
+LocalAgent 0.2.24 绑定知识库后，默认开启主动检索（`knowledge-tool-enabled`）和自动检索（`knowledge-auto-retrieve`）。已保存的开关值优先，显式关闭后再添加知识库也不会重新开启。只想按需查库时，关闭自动检索并保留主动检索，模型不查库时检索次数为零。两项都关闭时不检索。其他插件仍可能独立召回记忆。
+
+模型可用 `knowledge` 的 `list`、`search`、`read` 列库、搜索和阅读原文。搜索范围限于已选且获授权的库。指定单库用 `kb_id`，指定多库用非空且不重复的 `kb_ids` 数组。结果为空时先看 `failed_kb_ids`，区分未命中与检索失败。
 
 ## 上下文管理
 
@@ -87,12 +96,12 @@ Local Agent 不按固定对话轮数截断历史，而是按最终 provider 消�
 ## 开发与测试
 
 ```bash
-uv sync --extra dev --upgrade-package langbot-plugin
+uv sync --locked --extra dev
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
 ```
 
-测试使用已发布的 SDK。若导入或契约检查失败，先核对实际安装版本和 PyPI 发布内容；不要用本地 SDK 源码替代发布包掩盖兼容问题。
+在本插件目录执行以上命令。`uv` 通过 `../../../sdk` 加载同一工作树的开发版 SDK。
 
 ## 文件交付
 
@@ -100,7 +109,7 @@ uv run --no-sync ruff check .
 
 清理警告不代表导出失败，不应因此重复交付。Core 接收后的平台发送失败会终止运行，避免重新生成或重发可能已经送达的文件。流式文字已发出时不会被撤回。
 
-最低 SDK 版本已包含显式路径导出 API。Core 和 Plugin Runtime 也须提供配套契约；缺少 `export_box_files(paths)` 时，插件会明确拒绝准备文件工具。
+本版本直接调用 SDK 的 `export_box_files(paths)`。请配套升级 Core 和插件运行时，并按本次运行的权限配置文件交付。
 
 ## 当前边界
 
@@ -140,8 +149,10 @@ SDK 支持的结构化提示词内容与消息元数据会保留；无效内容�
 和当前请求变量组合模板。变量不存在时会明确报错，不会悄悄把不同会话合并。
 托管环境要求固定共享范围时，运行器采用 Host 返回的范围限制。
 
-LocalAgent 在执行前获取并绑定 Box，再导入当前附件。生成的文件须放到提示词指定的
-本次运行 outbox 中。成功完成后，流水线把导出的文件作为回复附件发送；Agent 通过
+LocalAgent 直接回答或仅读取输入附件时不会申请 Box。Host 在首轮提供附件的 `sandbox_path` 和本轮 outbox。
+第一次使用沙箱工具时才绑定 Box。命令直接使用完整路径，Host 按需导入引用的附件并创建输出目录。
+旧版 Host 未提供路径时，通过 `prepare_box_attachments` 获取路径。
+生成文件后调用 `export_box_files` 选择要交付的文件。流水线把导出的文件作为回复附件发送，Agent 通过
 当前事件的回复 API 发送，仍遵守该事件允许调用的工具范围。关闭沙箱后不提供原生文件和执行工具。
 
 Box 复用不等于文件发送范围复用：每次运行的收件与发件目录独立。Box 空闲回收后会重新创建，

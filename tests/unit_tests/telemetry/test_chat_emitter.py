@@ -12,6 +12,8 @@ from unittest.mock import AsyncMock, Mock
 
 import langbot_plugin.api.entities.builtin.provider.session as provider_session
 
+from langbot.pkg.api.context import ExecutionContext
+
 
 def get_modules():
     # Import the application package first: the handler package is wired into
@@ -66,6 +68,8 @@ def build_query():
     query = Mock()
     query.query_id = 7
     query.query_uuid = 'exec-uuid'
+    query.bot_uuid = query.pipeline_uuid = None
+    query._execution_context = ExecutionContext('instance-1', 'workspace-1', 1)
     query.launcher_type = provider_session.LauncherTypes.PERSON
     query.launcher_id = 'user-1'
     query.sender_id = 'user-1'
@@ -101,8 +105,8 @@ async def test_normal_query_sends_no_legacy_payload_and_annotates_the_trace(monk
     ap.telemetry.start_send_task.assert_not_called()
     ap.telemetry.send.assert_not_called()
     # The survey trigger and its milestone bookkeeping still fire.
-    ap.survey.trigger_event.assert_awaited_once_with('first_bot_response_success')
-    ap.survey.record_bot_response_success.assert_awaited_once()
+    ap.survey.trigger_event.assert_awaited_once_with('workspace-1', 'first_bot_response_success')
+    ap.survey.record_bot_response_success.assert_awaited_once_with('workspace-1')
     # Execution-scoped fields are attached to the owning trace instead.
     assert binding.state.runner == 'runner-1'
     assert binding.state.runner_category == 'embedded'

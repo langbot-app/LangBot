@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import subprocess
 import time
-import signal
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 import logging
+
+from tools.base.env import stop_owned_process
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,7 @@ class LangBotProcess:
         env_overrides: dict[str, str] | None = None,
         telemetry_port: int | None = None,
         coverage_config: Path | None = None,
+        model_catalog_port: int | None = None,
     ):
         self.project_root = project_root
         self.work_dir = work_dir  # Directory containing data/config.yaml
@@ -43,6 +46,7 @@ class LangBotProcess:
         self.env_overrides = env_overrides or {}
         self.coverage_config = coverage_config
         self.telemetry_port = telemetry_port
+        self.model_catalog_port = model_catalog_port
         self.process: Optional[subprocess.Popen] = None
         self._stdout_file = None
         self._stderr_file = None
@@ -51,6 +55,9 @@ class LangBotProcess:
         self._stdout_data: bytes = b''
         self._stderr_data: bytes = b''
         self._coverage_file: Optional[Path] = None
+
+    def _plain_command(self) -> list[str]:
+        return [sys.executable, '-m', 'langbot', *self.cli_args]
 
     def start(self) -> bool:
         """Start LangBot process and wait for it to be ready."""
@@ -88,6 +95,9 @@ class LangBotProcess:
             env['SPACE__DISABLE_TELEMETRY'] = 'false'
             env['LANGBOT_TELEMETRY_INGEST_TOKEN'] = 'local-test'
         env['SPACE__DISABLE_MODELS_SERVICE'] = 'true'
+        if self.model_catalog_port is not None:
+            env['SPACE__URL'] = f'http://127.0.0.1:{self.model_catalog_port}'
+            env['SPACE__DISABLE_MODELS_SERVICE'] = 'false'
         if self.debug:
             env['DEBUG'] = 'true'
 
@@ -129,7 +139,7 @@ precision = 2
                 *self.cli_args,
             ]
         else:
-            cmd = [sys.executable, '-m', 'langbot', *self.cli_args]
+            cmd = self._plain_command()
 
         logger.info(f'Starting LangBot in: {self.work_dir}')
         logger.info(f'Command: {cmd}')
@@ -143,7 +153,7 @@ precision = 2
             env=env,
             stdout=self._stdout_file,
             stderr=self._stderr_file,
-            preexec_fn=os.setsid if os.name != 'nt' else None,
+            start_new_session=os.name != 'nt',
         )
 
         # Wait for startup
@@ -183,32 +193,15 @@ precision = 2
         self.stop()
         return False
 
-    def stop(self) -> None:
-        """Stop LangBot process gracefully."""
+    def stop(self, *, timeout: float = 5, abrupt: bool = False) -> bool:
+        """Stop Core and collect logs. Return False on timeout or an explicit crash."""
         if self.process is None:
-            return
+            return True
 
         logger.info('Stopping LangBot process...')
 
-        # Try graceful shutdown first
-        if os.name != 'nt':
-            # Send SIGTERM to process group
-            os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
-        else:
-            self.process.terminate()
-
-        # Wait for graceful shutdown
-        try:
-            self.process.wait(timeout=5)
-            logger.info('LangBot stopped gracefully')
-        except subprocess.TimeoutExpired:
-            # Force kill
-            logger.warning('Force killing LangBot process')
-            if os.name != 'nt':
-                os.killpg(os.getpgid(self.process.pid), signal.SIGKILL)
-            else:
-                self.process.kill()
-            self.process.wait()
+        graceful = stop_owned_process(self.process, timeout, abrupt=abrupt, group_grace=timeout)
+        logger.info('Core exited with code %s', self.process.returncode)
 
         # Collect output for debugging
         if self._stdout_file:
@@ -221,6 +214,32 @@ precision = 2
         self._stderr_data = self._stderr_path.read_bytes() if self._stderr_path.exists() else b''
 
         self.process = None
+        return graceful
+
+    def stop_cleanly(self, *, timeout: float) -> None:
+        """A forced shutdown can lose coverage even after all requests succeeded."""
+        process = self.process
+        assert process is not None, 'Core process is missing'
+        was_running = self.is_running()
+        graceful = self.stop(timeout=timeout)
+        assert was_running and graceful and process.returncode == 0, (
+            f'Core did not exit cleanly: {process.returncode} (was_running={was_running}, graceful={graceful})'
+        )
+
+    @contextmanager
+    def require_clean_exit(self, *, timeout: float):
+        """Check the last Core generation without obscuring an earlier test failure."""
+        try:
+            yield
+        except BaseException as error:
+            if self.process is not None:
+                try:
+                    self.stop_cleanly(timeout=timeout)
+                except Exception as cleanup_error:
+                    error.add_note(f'Core cleanup also failed: {cleanup_error}')
+            raise
+        else:
+            self.stop_cleanly(timeout=timeout)
 
     def is_running(self) -> bool:
         """Check if process is still running."""

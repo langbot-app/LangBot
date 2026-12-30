@@ -125,6 +125,7 @@ _BINARY_FILE_CHUNK_MAGIC = b"LBF1"
 _MAX_BINARY_FILE_CHUNK_HEADER_BYTES = 64 * 1024
 MAX_INFLIGHT_ACTIONS = 128
 MAX_RESERVED_ACTIONS = 4
+_INLINE_MESSAGE_BYTES = 4096
 MAX_STREAM_QUEUE_SIZE = 128
 STREAM_WINDOW = 8
 MAX_STREAM_FRAME_BYTES = 1024 * 1024
@@ -142,6 +143,43 @@ _TRANSFER_OWNER_DIR = ".transfer-owners"
 _TRANSFER_LOCKS_GUARD = threading.Lock()
 _TRANSFER_LOCKS: dict[tuple[str, str], tuple[threading.RLock, int]] = {}
 _ACTIVE_TRANSFER_HANDLERS: dict[tuple[str, str], weakref.ReferenceType[Any]] = {}
+
+
+def _inline_budget(value: Any, remaining: int, depth: int = 8) -> int:
+    """Conservatively bound both JSON bytes and work before running a serializer."""
+    # Charge every node for separators and traversal, even empty containers.
+    remaining -= 12
+    if remaining < 0 or depth == 0:
+        return -1
+    kind = type(value)
+    if value is None or kind is bool:
+        return remaining
+    if kind is str:
+        if len(value) > remaining:
+            return -1
+        return remaining - len(json.encoder.encode_basestring_ascii(value))
+    if kind is float or (kind is int and value.bit_length() <= 63):
+        return remaining - 24
+    if kind is ChunkStatus:
+        return remaining - 12
+    if kind is not list and kind is not dict:
+        return -1
+    if len(value) * 12 > remaining:
+        return -1
+    if kind is dict:
+        for key, item in value.items():
+            if type(key) is not str:
+                return -1
+            remaining = _inline_budget(key, remaining, depth - 1)
+            remaining = _inline_budget(item, remaining, depth - 1)
+            if remaining < 0:
+                return -1
+    else:
+        for item in value:
+            remaining = _inline_budget(item, remaining, depth - 1)
+            if remaining < 0:
+                return -1
+    return remaining
 
 
 class _StreamQueue(asyncio.Queue):
@@ -844,6 +882,7 @@ class Handler(abc.ABC):
 
     seq_id_index: int = 0
     supports_log_trace: bool = False
+    inline_small_messages: bool = False
 
     _disconnect_callback: Callable[[Handler], Coroutine[Any, Any, bool]] | None
 
@@ -1042,6 +1081,7 @@ class Handler(abc.ABC):
             can_request_cancel = (
                 target is not None
                 and target is not current
+                and not target.done()
                 and (not target_context_known or target_context == request_context)
             )
             if can_request_cancel:
@@ -1085,13 +1125,25 @@ class Handler(abc.ABC):
         action_context: ActionEnvelopeContext | None = None,
         blocking_scope: str | None = None,
     ) -> str:
-        """Serialize protocol JSON outside the shared event loop."""
+        """Offload serialization unless a plain Core reply has bounded work."""
 
         serialize = lambda: json.dumps(  # noqa: E731
             payload.model_dump() if hasattr(payload, "model_dump") else payload
         )
         if blocking_scope == TRANSPORT_CONTROL_SCOPE:
             return await run_transport_control_work(serialize)
+        if (
+            self.inline_small_messages
+            and type(payload) is ActionResponse
+            and _inline_budget(vars(payload), _INLINE_MESSAGE_BYTES) >= 0
+        ):
+            started = perf.start()
+            encoded = serialize()
+            if started:
+                perf.record("rpc.encode_inline", started, rpc_id=payload.seq_id)
+            # A stream producer and a writable socket might never suspend.
+            await asyncio.sleep(0)
+            return encoded
         with blocking_work_scope(
             blocking_scope or self._message_blocking_scope(action_context),
         ):
@@ -1242,8 +1294,14 @@ class Handler(abc.ABC):
 
     async def run(self) -> None:
         disconnect_error = ConnectionClosedError("Connection closed")
+        inline = False
         try:
             while True:
+                # Buffered WebSocket reads may complete without yielding. Give
+                # action tasks and other sockets a turn even on malformed input.
+                if inline:
+                    inline = False
+                    await asyncio.sleep(0)
                 try:
                     message = await self.conn.receive()
                 except ConnectionClosedError as exc:
@@ -1306,9 +1364,18 @@ class Handler(abc.ABC):
                                 json.loads,
                                 message,
                             )
+                        elif (
+                            self.inline_small_messages
+                            and len(message) <= _INLINE_MESSAGE_BYTES
+                            and message.isascii()
+                        ):
+                            # Bound both the work and the exact wire bytes. Keep
+                            # the same JSON and envelope checks on both paths.
+                            inline = True
+                            req_data = json.loads(message)
                         else:
                             req_data = await self._decode_message(message)
-                    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                    except (TypeError, ValueError, RecursionError) as exc:
                         logger.warning("Ignored malformed runtime message: %s", exc)
                         continue
                 if not isinstance(req_data, dict):
@@ -1355,7 +1422,12 @@ class Handler(abc.ABC):
                             )
                 if "code" in req_data:
                     await self._route_response(
-                        seq_id, req_data, wire_size=len(message.encode("utf-8"))
+                        seq_id,
+                        req_data,
+                        wire_size=len(message)
+                        if inline
+                        else len(message.encode("utf-8")),
+                        inline=inline,
                     )
                     continue
 
@@ -1394,6 +1466,8 @@ class Handler(abc.ABC):
                 task = asyncio.create_task(
                     self._handle_action(
                         req_data,
+                        inline=inline,
+                        dispatched_at=perf.start(),
                         control_scope=(
                             TRANSPORT_CONTROL_SCOPE
                             if control_candidate and effective_registration
@@ -1452,12 +1526,18 @@ class Handler(abc.ABC):
                 await self._cleanup_owned_transfers(close_root=True)
 
     async def _route_response(
-        self, seq_id: int, req_data: dict[str, Any], *, wire_size: int | None = None
+        self,
+        seq_id: int,
+        req_data: dict[str, Any],
+        *,
+        wire_size: int | None = None,
+        inline: bool = False,
     ) -> None:
         try:
-            response = await self._validate_message_model(
-                ActionResponse,
-                req_data,
+            response = (
+                ActionResponse.model_validate(req_data)
+                if inline
+                else await self._validate_message_model(ActionResponse, req_data)
             )
         except Exception as exc:
             logger.warning(
@@ -1511,14 +1591,17 @@ class Handler(abc.ABC):
         req_data: dict[str, Any],
         *,
         control_scope: str | None = None,
+        inline: bool = False,
+        dispatched_at: int = 0,
     ) -> None:
+        started = perf.start() if dispatched_at else 0
         seq_id = req_data.get("seq_id", -1)
         action_name = str(req_data.get("action", ""))
         context_token = None
         try:
             request = (
                 ActionRequest.model_validate(req_data)
-                if control_scope == TRANSPORT_CONTROL_SCOPE
+                if inline or control_scope == TRANSPORT_CONTROL_SCOPE
                 else await self._validate_message_model(ActionRequest, req_data)
             )
             action_name = request.action
@@ -1529,13 +1612,31 @@ class Handler(abc.ABC):
                 action_name,
                 request.context,
             )
+            if started:
+                validated = perf.start()
+                run_id = _perf_run(request.data, action_name)
+                perf.record_stages(
+                    (
+                        ("rpc.dispatch_wait", dispatched_at, started),
+                        ("rpc.request_validate", started, validated),
+                    ),
+                    trace_id=request.log_trace_id,
+                    run_id=run_id,
+                    rpc_id=seq_id,
+                )
             context_token = self._current_action_context.set(action_context)
             current_task = asyncio.current_task()
             if current_task is not None:
                 self._action_task_contexts[current_task] = action_context
-                pending_context = self._pending_action_cancellations.get(current_task)
-                if pending_context is not None and pending_context != action_context:
-                    self._pending_action_cancellations.pop(current_task, None)
+                if current_task in self._pending_action_cancellations:
+                    pending_context = self._pending_action_cancellations[current_task]
+                    if pending_context != action_context:
+                        self._pending_action_cancellations.pop(current_task)
+                    elif self.inline_small_messages:
+                        # A small cancel can overtake an offloaded request.
+                        # Compare the validated contexts before running any
+                        # business code. CLI slot handlers retain their fence.
+                        raise asyncio.CancelledError
 
             from langbot_plugin.api.proxies.invocation import (
                 AUDIT_CORRELATION_FIELD,
@@ -1687,6 +1788,7 @@ class Handler(abc.ABC):
         seq_id: int | None = None,
     ) -> None:
         self._action_tasks.discard(task)
+        self._pending_action_cancellations.pop(task, None)
         self._reserved_action_tasks.discard(task)
         self._stream_ack_tasks.discard(task)
         if seq_id is not None and self._action_tasks_by_seq.get(seq_id) is task:

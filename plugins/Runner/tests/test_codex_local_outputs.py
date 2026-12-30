@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib
+import json
 import os
 import sys
 import tomllib
@@ -10,8 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from langbot_plugin.api.agent_tools import local_outputs
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
-from langbot_plugin.api.entities.builtin.runner import RunnerResult
+from langbot_plugin.api.entities.builtin.runner import InputAttachment, RunnerResult
 
 ROOT = Path(__file__).resolve().parents[1] / "codex-agent"
 
@@ -21,9 +23,7 @@ def native(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT))
     for key in [k for k in sys.modules if k == "pkg" or k.startswith("pkg.")]:
         monkeypatch.delitem(sys.modules, key)
-    return pytest.importorskip(
-        "langbot_plugin.api.agent_tools.local_outputs", reason="requires in-tree file delivery SDK"
-    )
+    return local_outputs
 
 
 def context(automatic=True):
@@ -313,23 +313,24 @@ def test_project_mcp_override_keeps_its_own_approval(native, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_local_chat_survives_missing_output_sdk(monkeypatch, tmp_path):
+async def test_local_message_uses_shared_attachment_reader(native, monkeypatch, tmp_path):
     from tests.test_plugin_layout import _native_ctx
 
-    monkeypatch.syspath_prepend(str(ROOT))
-    for key in [k for k in sys.modules if k == "pkg" or k.startswith("pkg.")]:
-        monkeypatch.delitem(sys.modules, key)
-    monkeypatch.setitem(sys.modules, "langbot_plugin.api.agent_tools.local_outputs", None)
     module = importlib.import_module("pkg.native_cli")
     runner = object.__new__(module.NativeCodexRunner)
     runner.get_plugin_config = lambda: {}
     ctx = _native_ctx({"location": "local", "workspace": str(tmp_path)})
-    ctx.delivery.automatic_reply = True
-    object.__setattr__(ctx.context.available_apis, "run_outputs", True)
+    ctx.context.available_apis.input_attachment_chunks = True
+    ctx.input.attachments = [InputAttachment(ref="att-1", name="sheet.csv", type="file")]
+    reader = AsyncMock(return_value=SimpleNamespace(data=b"row,42", is_last=True))
+    runner.get_run_api = lambda _: SimpleNamespace(read_input_attachment_chunk=reader)
 
     async def turn(ctx, config, prompt, session_id):
         assert "_local_outputs" not in config and "LangBot output directory:" not in prompt
+        (entry,) = json.loads(prompt.splitlines()[-1])
+        assert Path(entry["path"]).read_bytes() == b"row,42"
         yield RunnerResult.run_completed(ctx.run_id, finish_reason="stop")
 
     monkeypatch.setattr(runner, "_run_local_or_ssh", turn)
     assert [f.type async for f in runner.run(ctx)][-1] == "run.completed"
+    reader.assert_awaited_once_with("att-1", 0)

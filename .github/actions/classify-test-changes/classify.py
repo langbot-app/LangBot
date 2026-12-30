@@ -2,8 +2,10 @@
 
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 LANES = (
@@ -45,7 +47,11 @@ def under(path, *prefixes):
 
 
 CI_TOOL_PATHS = {
+    'tools/ci_web.py',
+    'tools/ci_web_areas.py',
+    'tools/ci_core_shards.py',
     'tools/ci_core_tests.py',
+    'tools/ci_startup.py',
     'tools/verify_junit.py',
     'tools/check_ci_telemetry.py',
     'tools/tests/test_p0_acceptance.py',
@@ -106,12 +112,20 @@ UNTESTED_PREFIXES = ('res/', 'desktop/', 'skills/')
 # Core Smoke starts Core, the Runtime, plugins and a Box from the checkout. These
 # locations are not read by that stack or by the regression-tool tests.
 SMOKE_UNAFFECTED_PREFIXES = ('docs/', 'dev-docs/', 'res/', 'desktop/', 'examples/', '.github/ISSUE_TEMPLATE/')
-# tools/profiles load this parser fixture in the smoke suite.
 SMOKE_SKILL_FIXTURES = 'skills/skills/langbot-testing/fixtures/'
 
 
 def affects_smoke(paths):
     """Return whether any path can change the result of Core Smoke."""
+    if not paths:
+        return True
+    if all(path.startswith('web/') for path in paths):
+        from tools.ci_web import select_web
+
+        # Core Smoke does not consume the UI sources or leaf tests in a
+        # focused plan. Keep shared fixtures, harness and fallback runs.
+        if select_web(paths)['mode'] == 'focused':
+            return False
     for path in paths:
         if path in UNTESTED_ROOT_FILES or under(path, *SMOKE_UNAFFECTED_PREFIXES):
             continue
@@ -153,6 +167,18 @@ def classify(paths):
             'web/pnpm-lock.yaml',
         }:
             lanes.add('production_image')
+        # The lightweight tools job lacks the Runtime dependencies for Box simulations.
+        if under(
+            path,
+            'tools/capabilities/box/',
+            'tools/cases/box/',
+            'tools/base/deterministic_clock.py',
+            'tools/base/deterministic_scheduler.py',
+            'tools/runners/box_dst.py',
+            'tools/tests/test_box_dst.py',
+            'tests/manual/sqlite_write_admission.py',
+        ):
+            lanes.add('box')
         if path in STANDALONE_WORKFLOWS:
             lanes.add('workflows')
         elif path in UNTESTED_ROOT_FILES or under(path, *UNTESTED_PREFIXES):
@@ -163,9 +189,13 @@ def classify(paths):
             # This standalone probe has an explicit Core test target in tools/ci_core_tests.py.
             lanes |= {'core', 'packaging'}
         elif under(path, 'tools/'):
+            if path in {'tools/capabilities/browser_coverage.py', 'tools/capabilities/coverage.py'}:
+                lanes.add('frontend')
             if path in E2E_TOOL_PATHS:
                 # Imported by tests/e2e/test_*.py; keep full E2E and LocalAgent lanes active.
                 lanes |= {'core', 'box', 'packaging'}
+            elif path == 'tools/runners/opensandbox_ci.py':
+                lanes |= {'core', 'sdk', 'box', 'packaging'}
             elif path.endswith('.md'):
                 lanes.add('packaging')
             elif under(path, *REGRESSION_TOOL_PREFIXES):
@@ -176,14 +206,23 @@ def classify(paths):
                 lanes |= ALL - {'production_image'}
         elif path in {'pyproject.toml', 'uv.lock', 'pytest.ini', 'run_tests.sh', 'Makefile'}:
             lanes |= ALL - {'docs', 'workflows'}
+        elif under(path, 'renderer/', 'src/langbot/pkg/render/'):
+            lanes |= {'core', 'permissions', 'plugin_identity'}
         elif under(path, 'sdk/'):
             lanes |= CORE_BOUNDARIES | {'compatibility', 'plugins', 'packaging'}
         elif under(path, 'plugins/'):
             lanes |= {'plugins', 'packaging'}
+            if under(path, 'plugins/KnowledgeEngine/LangRAG/'):
+                lanes.add('frontend')
+            if under(path, 'plugins/misc/AgentTeam/'):
+                # The startup suite installs the board and delegates through the real Runtime.
+                lanes |= {'core', 'permissions'}
             if under(path, 'plugins/Runner/', 'plugins/scripts/') or path == 'plugins/catalog.json':
                 lanes |= {'core', 'sdk', 'permissions', 'box', 'plugin_identity'}
         elif under(path, 'web/'):
             lanes.add('frontend')
+            if path == 'web/src/app/home/components/workspace-settings/ExecutionEnvironmentPanel.tsx':
+                lanes |= {'core', 'sdk', 'box'}
             if path in {'web/package.json', 'web/package-lock.json', 'web/pnpm-lock.yaml'}:
                 lanes.add('packaging')
         elif under(path, 'docs/'):
@@ -213,6 +252,8 @@ def classify(paths):
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
+            if under(path, 'tests/daily/browser_', 'tests/daily/test_browser_journeys.py', 'src/langbot/pkg/provider/'):
+                lanes.add('frontend')
             if path in {
                 'src/langbot/pkg/command/runner_sessions.py',
                 'src/langbot/pkg/agent/runner/session_controls.py',
@@ -240,7 +281,35 @@ def classify(paths):
             if under(
                 path,
                 'src/langbot/pkg/persistence/',
+                'src/langbot/pkg/rag/',
+                'src/langbot/pkg/agent/runner/run_journal.py',
+                'src/langbot/pkg/agent/runner/run_ledger_store.py',
+                'src/langbot/pkg/agent/runner/orchestrator.py',
+                'src/langbot/pkg/agent/runner/handoff.py',
+                'src/langbot/pkg/agent/assignment.py',
+                'src/langbot/pkg/agent/delegation.py',
+                'src/langbot/pkg/agent/runner/run_inputs.py',
+                'src/langbot/pkg/utils/execution_lease.py',
+                'src/langbot/pkg/workspace/service.py',
+                'tests/unit_tests/agent/test_handoff_',
+                'tests/integration/storage/test_event_',
+                'tests/integration/storage/test_eba_artifacts.py',
+                'src/langbot/pkg/agent/runner/dashboard_inputs.py',
+                'src/langbot/pkg/agent/schedule_executor.py',
+                'src/langbot/pkg/schedule/schemas.py',
+                'tests/integration/storage/test_task_',
+                'src/langbot/pkg/agent/runner/input_spool.py',
+                'src/langbot/pkg/agent/runner/output_files.py',
+                'src/langbot/pkg/plugin/dashboard_media.py',
+                'src/langbot/pkg/plugin/input_attachment_actions.py',
+                'src/langbot/pkg/platform/adapters/websocket/',
                 'src/langbot/pkg/box/agent_retention.py',
+                'src/langbot/pkg/box/checkpoint',
+                'src/langbot/pkg/box/assistant.py',
+                'src/langbot/pkg/box/workspace_service.py',
+                'tests/unit_tests/box/test_workspace_providers.py',
+                'tests/unit_tests/box/test_workspace_checkpoints.py',
+                'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
                 'tests/unit_tests/box/test_agent_retention.py',
                 'src/langbot/pkg/storage/',
                 'src/langbot/pkg/entity/persistence/',
@@ -256,11 +325,20 @@ def classify(paths):
                 'src/langbot/pkg/plugin/',
                 'src/langbot/pkg/pipeline/',
                 'src/langbot/pkg/agent/',
+                'src/langbot/pkg/api/http/service/schedule.py',
+                'src/langbot/pkg/api/application/assistant_operations.py',
+                'src/langbot/pkg/api/http/controller/groups/assistant.py',
+                'src/langbot/pkg/schedule/schemas.py',
+                'tests/integration/storage/test_task_',
+                'src/langbot/pkg/workflow/',
+                'src/langbot/pkg/api/http/service/workflow.py',
+                'src/langbot/pkg/api/http/service/workflow_run.py',
                 'src/langbot/pkg/storage/',
                 'tests/unit_tests/box/',
                 'tests/unit_tests/plugin/',
                 'tests/unit_tests/pipeline/',
                 'tests/unit_tests/agent/',
+                'tests/unit_tests/workflow/',
                 'tests/integration/box/',
                 'tests/e2e/',
             ):
@@ -335,7 +413,7 @@ def main():
             print(f'Change detection unavailable ({exc}); selecting all CI lanes.')
             lanes = ALL
         else:
-            lanes = classify(paths)
+            lanes = classify(paths) if paths else ALL
             smoke = event != 'pull_request' or affects_smoke(paths)
     else:
         lanes = ALL
@@ -354,4 +432,5 @@ def main():
 
 
 if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     main()

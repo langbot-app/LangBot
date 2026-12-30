@@ -25,6 +25,12 @@ The adapter is registered as `telegram-omni`.
 | `markdown_card` | No | `true` | Whether to render Markdown card style replies. |
 | `enable-stream-reply` | Yes | `false` | Whether to use Telegram streaming reply mode. |
 
+## Streaming replies
+
+With `enable-stream-reply` enabled, private chats and groups use the same lifecycle. The adapter sends one `Thinking...` message in the destination thread and tracks its Telegram message ID only after the send succeeds. Subsequent updates edit that message. The adapter ignores chunks without an active reply and clears its stream state on shutdown.
+
+Start streaming tests with `create_message_card` so they exercise the same path as the runner. See `test_native_stream_completion.py` and `test_telegram_reply_thread.py` for checks on the destination thread, edit target and send count.
+
 ## Events
 
 Telegram declares these EBA events:
@@ -42,6 +48,8 @@ Telegram declares these EBA events:
 - `platform.specific`
 
 For `message.received`, the adapter converts `message_thread_id` to a string in `MessageReceivedEvent.thread_id` only when `is_topic_message` is true. Ordinary replies keep `thread_id=None` even if Telegram supplies `message_thread_id`.
+
+Session and reply routing share `pkg/platform/telegram_topics.py` with the legacy adapter. Ordinary group replies and General use the group ID for access checks. Actual topics use `<chat>#<thread>`. A visible channel post or a direct comment on it also keeps the thread for delivery, while the standard event field above still describes topics only. A nested reply without a visible channel post stays in the discussion group. Saved targets with a thread suffix keep their explicit destination.
 
 `platform.specific` is currently used for Telegram-only callback and chat-member update payloads that do not yet have a more specific common event type.
 

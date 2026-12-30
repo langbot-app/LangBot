@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime as dt
+import json
 import logging
 import os
 import posixpath
@@ -14,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from typing import TYPE_CHECKING
 
+from ..runtime import bounded_executor
 from .backend import BaseSandboxBackend, _CommandResult
 from .errors import BoxError, BoxValidationError
 from .models import (
@@ -25,7 +28,11 @@ from .models import (
     BoxSpec,
 )
 from .security import validate_sandbox_security
+from .start_recovery import FailedStartAttempt, StartProbeResult
 from .windows_job import WindowsJob
+
+if TYPE_CHECKING:
+    from .file_operations import FileRequest
 
 _UTC = dt.timezone.utc
 _INHERITED_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM")
@@ -94,6 +101,8 @@ class HostProcessBackend(BaseSandboxBackend):
 
     execution_scoped_mounts = True
     name = "host"
+    uses_host_windows_cleanup = True
+    reports_host_shell = True
     unsafe_direct_execution = True
 
     def __init__(self, logger: logging.Logger):
@@ -105,28 +114,36 @@ class HostProcessBackend(BaseSandboxBackend):
     def _select_shell() -> tuple[str | None, str]:
         if not _WINDOWS:
             return shutil.which("sh"), "sh"
+
+        def _is_usable_unix_shell(path: str | None) -> bool:
+            if not path:
+                return False
+            normalized = path.replace("\\", "/").lower()
+            return (
+                "/windows/system32/" not in normalized
+                and "/microsoft/windowsapps/" not in normalized
+            )
+
         for name in ("bash.exe", "sh.exe"):
             executable = shutil.which(name)
-            if (
-                executable
-                and "/windows/system32/" not in executable.replace("\\", "/").lower()
-            ):
+            if _is_usable_unix_shell(executable):
+                assert executable is not None
                 return executable, "git-bash"
-        for variable, suffix in (
-            ("ProgramFiles", "Git"),
-            ("LOCALAPPDATA", "Programs/Git"),
-        ):
-            root = os.environ.get(variable)
-            if root:
-                for name in ("bash.exe", "sh.exe"):
-                    executable = os.path.join(root, suffix, "bin", name)
-                    if os.path.isfile(executable):
-                        return executable, "git-bash"
+            for variable, suffix in (
+                ("ProgramFiles", ("Git",)),
+                ("LOCALAPPDATA", ("Programs", "Git")),
+            ):
+                root = os.environ.get(variable)
+                if root:
+                    for rel in (("bin", name), ("usr", "bin", name)):
+                        candidate = os.path.join(root, *suffix, *rel)
+                        if os.path.isfile(candidate):
+                            return candidate, "git-bash"
         return shutil.which("powershell.exe"), "powershell"
 
     @staticmethod
     def _process_options() -> dict:
-        if _WINDOWS:
+        if sys.platform == "win32":
             return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
         return {"start_new_session": True}
 
@@ -172,12 +189,31 @@ class HostProcessBackend(BaseSandboxBackend):
             "inode_quota": False,
         }
 
+    async def probe_failed_start(self, attempt: FailedStartAttempt) -> StartProbeResult:
+        if not attempt.backend_session_id:
+            return StartProbeResult.UNKNOWN
+        if attempt.backend_session_id in self._sessions:
+            return StartProbeResult.LIVE
+        # Host processes are only spawned by exec after session publication.
+        if attempt.session_dir:
+            try:
+                await bounded_executor.run_blocking_cleanup(
+                    shutil.rmtree, attempt.session_dir
+                )
+            except FileNotFoundError:
+                pass
+        return StartProbeResult.NEVER_STARTED
+
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
+        backend_session_id = f"host-{uuid.uuid4().hex[:12]}"
+        spec._start_backend_session_id = backend_session_id
+        spec._start_session_dir = None
         if not await self.is_available():
             raise BoxError("host backend requires sh, Git Bash, or PowerShell")
         validate_sandbox_security(spec)
 
         root_path = tempfile.mkdtemp(prefix="langbot-box-host-")
+        spec._start_session_dir = root_path
         home_path = os.path.join(root_path, "home")
         tmp_path = os.path.join(root_path, "tmp")
         os.makedirs(home_path)
@@ -200,7 +236,6 @@ class HostProcessBackend(BaseSandboxBackend):
             sorted(mounts.items(), key=lambda item: len(item[0]), reverse=True)
         )
 
-        backend_session_id = f"host-{uuid.uuid4().hex[:12]}"
         self._sessions[backend_session_id] = _HostSession(
             root_path=root_path,
             home_path=home_path,
@@ -232,7 +267,7 @@ class HostProcessBackend(BaseSandboxBackend):
     def _file_workspace_root(self, session: BoxSessionInfo) -> str:
         return self._require_session(session).workspace_path
 
-    async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
+    def _execution_state(self, session: BoxSessionInfo, spec: BoxSpec) -> _HostSession:
         state = self._require_session(session)
         mounts = {posixpath.normpath(spec.mount_path): state.workspace_path}
         mounts.update(
@@ -242,12 +277,77 @@ class HostProcessBackend(BaseSandboxBackend):
                 if mount.mode != BoxHostMountMode.NONE
             }
         )
-        state = dataclasses.replace(
+        return dataclasses.replace(
             state,
             mounts=tuple(
                 sorted(mounts.items(), key=lambda item: len(item[0]), reverse=True)
             ),
         )
+
+    async def execute_file_operation(
+        self, session: BoxSessionInfo, request: FileRequest, spec: BoxSpec
+    ) -> BoxExecutionResult:
+        from . import _file_guest
+        from .file_operations import (
+            FILE_MUTATIONS,
+            GREP_REGEX_TIMEOUT_SECONDS,
+            worker_input,
+        )
+
+        state = self._execution_state(session, spec)
+        # Use the most specific execution-scoped mount, just like exec, but
+        # do not allow an unmapped virtual path to become a Runtime host path.
+        mount = next(
+            (
+                pair
+                for pair in state.mounts
+                if request.path == pair[0] or request.path.startswith(pair[0] + "/")
+            ),
+            None,
+        )
+        if mount is None:
+            raise BoxValidationError("Box file path has no host mount")
+        self._map_path(state, request.path)
+        if request.op in FILE_MUTATIONS:
+            mode = next(
+                (m.mode for m in spec.extra_mounts if m.mount_path == mount[0]),
+                session.host_path_mode,
+            )
+            if mode == BoxHostMountMode.READ_ONLY:
+                raise BoxValidationError("Box file operation requires a writable mount")
+
+        # An isolated interpreter avoids the guest shell, its startup files,
+        # PATH resolution and command-line limits for large file contents.
+        start = dt.datetime.now(_UTC)
+        timeout_sec: int | float = spec.timeout_sec
+        bounded_win_grep = _WINDOWS and request.op == "grep"
+        if bounded_win_grep:
+            timeout_sec = min(
+                float(spec.timeout_sec),
+                max(2.0, GREP_REGEX_TIMEOUT_SECONDS + 1.75),
+            )
+        result = await self._run_process(
+            [sys.executable, "-I", "-S", os.path.abspath(_file_guest.__file__)],
+            cwd=state.root_path,
+            env=self._build_env(state, {}),
+            timeout_sec=timeout_sec,
+            input_data=worker_input(request, mount=mount),
+        )
+        if bounded_win_grep and result.timed_out:
+            duration_ms = int((dt.datetime.now(_UTC) - start).total_seconds() * 1000)
+            return BoxExecutionResult(
+                session_id=session.session_id,
+                backend_name=self.name,
+                status=BoxExecutionStatus.COMPLETED,
+                exit_code=0,
+                stdout=json.dumps({"ok": False, "error": "Regex search timed out"}),
+                stderr="",
+                duration_ms=duration_ms,
+            )
+        return self._execution_result(session, spec, result, start)
+
+    async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
+        state = self._execution_state(session, spec)
         workdir = self._map_path(state, spec.workdir)
         os.makedirs(workdir, exist_ok=True)
         command = self._rewrite_shell_paths(state, spec.cmd)
@@ -268,6 +368,15 @@ class HostProcessBackend(BaseSandboxBackend):
             env=self._build_env(state, spec.env),
             timeout_sec=spec.timeout_sec,
         )
+        return self._execution_result(session, spec, result, start)
+
+    def _execution_result(
+        self,
+        session: BoxSessionInfo,
+        spec: BoxSpec,
+        result: _CommandResult,
+        start: dt.datetime,
+    ) -> BoxExecutionResult:
         duration_ms = int((dt.datetime.now(_UTC) - start).total_seconds() * 1000)
         if result.timed_out:
             return BoxExecutionResult(
@@ -466,19 +575,44 @@ class HostProcessBackend(BaseSandboxBackend):
 
     async def _run_shell_args(self, arguments, cwd, env, timeout_sec) -> _CommandResult:
         assert self._shell is not None
+        return await self._run_process([self._shell, *arguments], cwd, env, timeout_sec)
+
+    async def _run_process(
+        self,
+        arguments: list[str],
+        cwd: str,
+        env: dict[str, str],
+        timeout_sec: int | float,
+        *,
+        input_data: bytes | None = None,
+    ) -> _CommandResult:
         process = await asyncio.create_subprocess_exec(
-            self._shell,
             *arguments,
             cwd=cwd,
             env=env,
-            stdin=asyncio.subprocess.DEVNULL if _WINDOWS else None,
+            stdin=asyncio.subprocess.PIPE
+            if input_data is not None
+            else (asyncio.subprocess.DEVNULL if _WINDOWS else None),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             **self._process_options(),
         )
         job = await self._attach_job(process)
+
+        async def feed_and_wait():
+            if input_data is not None:
+                assert process.stdin is not None
+                try:
+                    process.stdin.write(input_data)
+                    await process.stdin.drain()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                finally:
+                    process.stdin.close()
+            await process.wait()
+
         completion = asyncio.gather(
-            process.wait(),
+            feed_and_wait(),
             self._read_stream(process.stdout),
             self._read_stream(process.stderr),
         )

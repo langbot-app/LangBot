@@ -12,8 +12,7 @@ import sqlalchemy
 from langbot_plugin.api.entities.builtin.runner.interaction import InteractionRequest
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ...entity.persistence.agent_interaction import AgentInteraction
 from ...persistence.tenant_uow import TenantUnitOfWork
@@ -107,7 +106,7 @@ class InteractionStore:
 
     def __init__(self, engine: AsyncEngine):
         self.engine = engine
-        self._session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def create_request(
         self,

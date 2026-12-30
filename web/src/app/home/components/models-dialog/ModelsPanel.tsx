@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useState, useEffect } from 'react';
 import { Plus, Boxes } from 'lucide-react';
 import { httpClient, systemInfo } from '@/app/infra/http/HttpClient';
@@ -284,7 +285,7 @@ export default function ModelsPanel({
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
       const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'models');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
     }
@@ -735,15 +736,11 @@ export default function ModelsPanel({
             <h3 className="text-sm font-semibold">
               {t('models.customProviders')}
             </h3>
-            <p className="text-xs text-muted-foreground">
-              {otherProviders.length === 0
-                ? t(
-                    systemInfo.disable_models_service
-                      ? 'models.addProviderHintSimple'
-                      : 'models.addProviderHint',
-                  )
-                : t('models.providerCount', { count: otherProviders.length })}
-            </p>
+            {otherProviders.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {t('models.providerCount', { count: otherProviders.length })}
+              </p>
+            )}
           </div>
           {canManage && (
             <Button size="sm" variant="outline" onClick={handleCreateProvider}>

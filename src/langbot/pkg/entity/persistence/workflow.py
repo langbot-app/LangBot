@@ -6,6 +6,7 @@ from .base import Base
 
 class Workflow(Base):
     __tablename__ = 'workflows'
+    config_revision = sa.Column(sa.String(32), nullable=False, server_default='0')
 
     uuid = sa.Column(sa.String(255), primary_key=True)
     workspace_uuid = sa.Column(
@@ -17,7 +18,6 @@ class Workflow(Base):
     graph = sa.Column(sa.JSON, nullable=False)
     triggers = sa.Column(sa.JSON, nullable=False, server_default='[{"type":"message"}]')
     timezone = sa.Column(sa.String(100), nullable=False, server_default='UTC')
-    is_enabled = sa.Column(sa.Boolean, nullable=False, server_default=sa.true())
     created_at = sa.Column(sa.DateTime, nullable=False, server_default=sa.func.now())
     updated_at = sa.Column(sa.DateTime, nullable=False, server_default=sa.func.now(), onupdate=sa.func.now())
 

@@ -1,0 +1,28 @@
+---
+title: "没有服务器或公网 IP 能用 LangBot 吗？"
+description: "可以。可以使用免部署的 LangBot Cloud，或在本地电脑上部署 LangBot 接入 Telegram、Discord、飞书长连接、钉钉 Stream、个人微信等无需公网 IP 的平台。"
+---
+
+可以，没有云服务器或公网 IP 也能正常使用 LangBot，具体取决于你选用的运行方式和聊天平台。
+
+## 方案一：使用 LangBot Cloud（最省事）
+
+直接使用 [LangBot Cloud](https://cloud.langbot.app)，由平台提供运行环境、域名与 HTTPS 回调地址，不需要自己准备服务器、公网 IP 或 SSL 证书。
+
+## 方案二：本地电脑运行 + 长连接 / 轮询平台
+
+如果你把 LangBot 装在自己的 Windows / macOS 电脑或内网设备上，以下无需公网 Webhook 回调的平台可以直接使用：
+
+- Telegram、Discord、Slack（Socket Mode）、飞书长连接、钉钉 Stream 模式、企业微信智能机器人（长连接）、个人微信扫码助手，以及 QQ OneBot 客户端等。
+
+而微信公众号、企业微信自建应用等需要配置公网 Webhook URL 的平台，如果自部署则需公网入口或内网穿透。
+
+## 相关文档
+
+- [快速入门指南](/zh/insight/guide)
+- [机器人与平台接入总览](/zh/usage/platforms/readme)
+
+## 相关问题
+
+- [LangBot Cloud 和自部署有什么区别？该选哪个？](/zh/faq/cloud-vs-self-hosted)
+- [Windows / macOS 能用 LangBot 吗？有桌面版吗？](/zh/faq/desktop-windows-mac)

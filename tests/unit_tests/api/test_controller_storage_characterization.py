@@ -53,22 +53,29 @@ async def test_stored_plugin_config_reads_workspace_row_and_falls_back(tmp_path)
                 plugin_author='author',
                 plugin_name='plugin',
                 config={'persisted': True, 'value': 3},
+                install_info={'_manifest': {'metadata': {'name': 'plugin'}}},
             )
         )
 
     persistence_mgr = PersistenceManager(SimpleNamespace())
     persistence_mgr.db = SimpleNamespace(get_engine=lambda: engine)
     router = object.__new__(PluginsRouterGroup)
-    router.ap = SimpleNamespace(persistence_mgr=persistence_mgr)
+    connector = AsyncMock()
+    connector.get_plugin_info.return_value = {'plugin_config': {'fallback': True}}
+    router.ap = SimpleNamespace(persistence_mgr=persistence_mgr, plugin_connector=connector)
 
-    stored = await router._get_stored_plugin_config(
-        _request_context(), 'author', 'plugin', {'plugin_config': {'fallback': True}}
+    stored, revision, manifest = await router._get_stored_plugin_config(_request_context(), 'author', 'plugin')
+    connector.get_plugin_info.assert_not_awaited()
+    assert manifest == {'metadata': {'name': 'plugin'}}
+    missing, missing_revision, _ = await router._get_stored_plugin_config(
+        _request_context(), 'missing-author', 'missing-plugin'
     )
-    missing = await router._get_stored_plugin_config(
-        _request_context(), 'missing-author', 'missing-plugin', {'plugin_config': {'fallback': True}}
-    )
+    connector.get_plugin_info.return_value = None
+    assert await router._get_stored_plugin_config(_request_context(), 'missing-author', 'missing-plugin') is None
 
     assert stored == {'persisted': True, 'value': 3}
+    assert revision.endswith(':1')
+    assert missing_revision is None
     assert missing == {'fallback': True}
     await engine.dispose()
 

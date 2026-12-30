@@ -1,6 +1,5 @@
 """Local Claude file transfer through the Runner, SDK tool and native result stream."""
 
-import importlib.util
 import json
 import os
 import sys
@@ -29,10 +28,6 @@ def file_context(tmp_path, **config):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    importlib.util.find_spec("langbot_plugin.api.agent_tools.local_outputs") is None,
-    reason="Local workspace transfer requires the in-tree SDK",
-)
 @pytest.mark.parametrize(
     ("enabled", "assets", "input_grant", "output_grant", "expected_input", "expected_output"),
     [
@@ -101,14 +96,11 @@ async def test_run_respects_independent_file_grants(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("location", ["remote-ssh", "daemon", "local-old-sdk"])
-async def test_remote_and_older_sdk_keep_normal_prompt(runner, monkeypatch, tmp_path, location):
+@pytest.mark.parametrize("location", ["remote-ssh", "daemon"])
+async def test_remote_keeps_normal_prompt(runner, monkeypatch, tmp_path, location):
     native = sys.modules["pkg.native_cli"]
     context = file_context(tmp_path)
-    if location == "local-old-sdk":
-        monkeypatch.setitem(sys.modules, "langbot_plugin.api.agent_tools.local_outputs", None)
-    else:
-        context.config.update({"location": location, "ssh-target": "host", "daemon-id": "daemon"})
+    context.config.update({"location": location, "ssh-target": "host", "daemon-id": "daemon"})
     context.state.conversation[native.SESSION_STATE_KEY] = "previous-session"
     runner.get_run_api = lambda ctx: pytest.fail("must not transfer local files")
 

@@ -1,0 +1,92 @@
+---
+title: "LangBot 4.12 workflows build themselves from one sentence"
+description: "LangBot 4.12 adds Workflows (Beta): describe what you need and the Workspace assistant builds it on the canvas, tests it, saves it and switches it on. Three real scenarios (community sign-ups, alerts in team chat, currency rates for a trip group), real screenshots and upgrade notes."
+---
+
+This article is synchronized from the LangBot Blog. [Read the canonical version](https://langbot.app/en/blog/langbot-v412-workflows).
+
+Published 2026-12-08 · Author: LangBot Team
+
+LangBot is an open-source AI chatbot and agent platform that connects messaging platforms such as Discord, Telegram, Slack, WeChat, QQ, Lark and DingTalk to large language models, knowledge bases and plugins.
+
+**LangBot 4.12 adds Workflows (Beta), and the easiest way to make one is not to drag anything at all. Describe what you need.** The Workspace assistant opens a new workflow, builds it step by step on the canvas, tests it with sample data and lists the changes for you to confirm. Confirm, and it saves the workflow; ask it to switch the workflow on and it also connects it to your bot.
+
+This is what that looks like mid-build. On the right is the request we sent; on the left the canvas is framed by a dashed line, the badge at the bottom says "Building · 15 steps", and steps keep appearing.
+
+![The Workspace assistant building the "Maker Club community helper" workflow, 15 steps in](/images/articles/source/images/langbot-412/wf-hero-building.png)
+
+## What it can do for you: three real scenarios
+
+Each example below was built by the assistant from one request on a real LangBot deployment, then run in a real group chat.
+
+### 1. Community: a morning note, sign-ups and answers
+
+We asked: "Every weekday at 9:00, post a morning note to the Maker Club group. When someone sends `/signup <name>`, add them to the sign-up table (no duplicates) and tell them how many have signed up. When someone mentions the bot, answer as a friendly community helper."
+
+The assistant built three flows: a schedule, a command and a message. The group now gets its reminder automatically, the head count goes up by itself, and newcomers asking "is it OK for beginners?" get an answer.
+
+![The Maker Club room: a morning note, two sign-up confirmations and an AI answer to a newcomer](/images/articles/source/images/langbot-412/wf-12-group-chat.png)
+
+### 2. Team: monitoring alerts in plain English
+
+Monitoring alerts usually arrive as JSON. We asked: "Our monitoring system will POST alerts to a webhook. Have the model turn each one into two or three plain sentences (what broke, what to check first) and post it to Team Ops. Start critical ones with 🚨 Critical."
+
+The assistant built it in five steps: a webhook start, a model summary, a severity check and two posts.
+
+![The assistant building "Shop alerts to Team Ops": webhook → write summary → is it critical? → post](/images/articles/source/images/langbot-412/wf-14-build-alerts.png)
+
+Two alerts later, this is what the team saw, and someone picked it up right away:
+
+![Team Ops: a warning and a 🚨 Critical alert, each written as something to act on](/images/articles/source/images/langbot-412/wf-15-ops-chat.png)
+
+### 3. Trip group: currency rates on demand
+
+Friends planning a Tokyo trip keep asking "how much is that in dollars?". We asked: "When someone sends `/rate <amount> <from> <to>`, look up live rates from a public exchange-rate API, convert the amount and reply in one line. If a currency code is unknown, say so politely."
+
+The assistant built a command start, an HTTP request, the arithmetic and a reply. The group now looks like this:
+
+![Weekend Trip: /rate 42000 JPY USD and /rate 300 USD JPY answered with live rates](/images/articles/source/images/langbot-412/wf-16-trip-chat.png)
+
+Those three examples use four kinds of start: schedule, command, message and webhook. The fifth is **platform events**: a member joins or leaves, a message is recalled, a friend request arrives. That covers jobs like welcoming new members or handling friend requests.
+
+## What you do while it builds
+
+- **Watch**: the draft appears on the canvas as it goes. Add "also do…" in the chat at any time and it reads it before the next step.
+- **Answer its questions**: when it needs something it cannot look up, such as which room to post in, it asks.
+- **Confirm, then save**: after its own test it lists every step, and nothing is saved until you confirm. If you asked for it, the workflow is switched on and connected to the bot.
+- **Change it with another sentence**: choose **Edit with AI** in the editor; steps you don't mention stay as they are. The first time we tried `/signup` in the real room, the name didn't reach the list. We told the assistant and it rebuilt sign-ups around a command start; after we also loosened the bot's group reply rules, the next try worked.
+
+## Or build it yourself
+
+What the assistant builds is an ordinary workflow you can open and edit. A canvas can hold several starts, each leading into its own flow. Steps include running an Agent, a single model call, classify, extract, knowledge search, conditions, data tables, HTTP requests, speech, and the platform actions the triggering event offers (set a reminder, delete a message, mute a member and so on).
+
+![Three starts on one canvas: a weekday schedule, the /signup command and group messages](/images/articles/source/images/langbot-412/wf-02-canvas.png)
+
+**Test run** at the top right runs what is on the canvas. Steps that ran turn green and you can open each one to see its input and output; bot actions are simulated, so nothing is really sent. Once live, the **Runs** tab lists every real trigger, and every save keeps a version you can restore.
+
+![A test run: steps that ran turn green and the reply shows in the side pane](/images/articles/source/images/langbot-412/wf-08-test-run.png)
+
+You can also start from the **template market** on LangBot Space, with templates such as an RSS morning digest, keyword alerts, group chat summaries and webhook alert forwarding, then ask the assistant to adapt one.
+
+![Starting points in an empty workflow: Describe it to AI, built-in templates and the template market](/images/articles/source/images/langbot-412/wf-11-templates.png)
+
+## Also in 4.12
+
+- **Scheduled tasks (Beta)**: a Schedules page and a Workspace time zone. Chat Agents can set reminders for the current conversation.
+- **Message policy and commands per bot**: access control, filters, enabled plugins, command on/off and prefixes are set on each bot.
+- **A more capable Workspace assistant**: besides workflows, it guides bot setup, creates knowledge bases and reads web pages and public repositories.
+
+See the full [v4.12.0 release notes](https://github.com/langbot-app/LangBot/releases/tag/v4.12.0).
+
+## Before you upgrade
+
+- This release adds database migrations. **Back up the `data/` directory first** (and PostgreSQL, if you use it); rolling back needs that backup.
+- Plugin selection from pipelines and command settings from the config file move onto each bot during the upgrade. Existing bots keep their prefixes (such as `!`); **new bots default to `/`**.
+- Workflows are in Beta. Feedback is welcome on [GitHub Issues](https://github.com/langbot-app/LangBot/issues).
+
+## Get started
+
+- **No server needed**: open [LangBot Cloud (cloud.langbot.app)](https://cloud.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup). There is nothing to deploy and no model API to bring; models and free credits come with your account. Connect a bot, click **Ask assistant** and say what you need.
+- **Self-host**: LangBot is open source and installs with one command; see [GitHub](https://github.com/langbot-app/LangBot) or the [docs](https://langbot.app/docs/en/insight/guide).
+
+The full reference is on the [Workflows docs page](https://langbot.app/docs/en/usage/workflows). The community example is told step by step in [Add sign-ups and a morning note to your community bot in one sentence](https://langbot.app/en/blog/community-bot-workflow-signups).

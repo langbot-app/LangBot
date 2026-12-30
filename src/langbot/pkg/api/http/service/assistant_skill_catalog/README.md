@@ -20,6 +20,7 @@
 | Skill | 用途 |
 | --- | --- |
 | `im-bot-setup` | 在 IM 平台上搭建或修改机器人的完整流程 |
+| `knowledge-editing` | 在 LangRAG 中定位文档、核对版本、创建或精确修改 Markdown，并检查保存结果 |
 | `langbot-docs` | 用随包的官方文档快照回答产品与使用问题 |
 | `langbot-plugin-dev` | 在沙箱里为用户编写、构建并安装插件；`resources/sdk-pitfalls.md` 取自仓库顶层同名 Skill |
 

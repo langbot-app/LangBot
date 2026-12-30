@@ -69,6 +69,15 @@ async def get_workspace_metadata_map(
     return dict(result.all())
 
 
+async def insert_workspace_metadata_if_absent(uow, workspace_uuid: str, key: str, value: str) -> None:
+    """Initialize a setting without overwriting a concurrent or earlier choice."""
+    await uow.execute(
+        upsert_insert(uow, WorkspaceMetadata)
+        .values(workspace_uuid=workspace_uuid, key=key, value=value)
+        .on_conflict_do_nothing(index_elements=['workspace_uuid', 'key'])
+    )
+
+
 async def upsert_workspace_metadata(
     executor: typing.Any,
     workspace_uuid: str,

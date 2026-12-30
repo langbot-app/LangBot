@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import time
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -86,9 +88,9 @@ class RuntimeOpsMetrics:
         "shared_slot_attach_failures_total",
         "shared_slot_attach_timeouts_total",
         "shared_slot_detach_total",
-        "shared_backoff_current_seconds",
+        "_shared_backoffs",
         "shared_backoff_total_seconds",
-        "dedicated_backoff_current_seconds",
+        "_dedicated_backoffs",
         "dedicated_backoff_total_seconds",
         "dependency_cache_hits_total",
         "dependency_cache_misses_total",
@@ -111,9 +113,9 @@ class RuntimeOpsMetrics:
         self.shared_slot_attach_failures_total = 0
         self.shared_slot_attach_timeouts_total = 0
         self.shared_slot_detach_total = 0
-        self.shared_backoff_current_seconds = 0.0
+        self._shared_backoffs: dict[object, float] = {}
         self.shared_backoff_total_seconds = 0.0
-        self.dedicated_backoff_current_seconds = 0.0
+        self._dedicated_backoffs: dict[object, float] = {}
         self.dedicated_backoff_total_seconds = 0.0
         self.dependency_cache_hits_total = 0
         self.dependency_cache_misses_total = 0
@@ -139,25 +141,30 @@ class RuntimeOpsMetrics:
         while self.worker_exits[0][0] <= self.worker_exits[-1][0] - 600:
             self.worker_exits.popleft()
 
-    def record_shared_backoff(self, delay_seconds: float) -> None:
-        """Record one shared-worker restart delay before it is slept off."""
+    @property
+    def shared_backoff_current_seconds(self) -> float:
+        return next(reversed(self._shared_backoffs.values()), 0.0)
+
+    @property
+    def dedicated_backoff_current_seconds(self) -> float:
+        return next(reversed(self._dedicated_backoffs.values()), 0.0)
+
+    @contextmanager
+    def restart_backoff(self, delay_seconds: float, *, shared: bool) -> Iterator[None]:
+        """Expose the latest still-active delay and accumulate scheduled seconds."""
 
         delay = max(float(delay_seconds), 0.0)
-        self.shared_backoff_current_seconds = delay
-        self.shared_backoff_total_seconds += delay
-
-    def record_dedicated_backoff(self, delay_seconds: float) -> None:
-        """Record one dedicated-worker restart delay before it is slept off."""
-
-        delay = max(float(delay_seconds), 0.0)
-        self.dedicated_backoff_current_seconds = delay
-        self.dedicated_backoff_total_seconds += delay
-
-    def clear_shared_backoff(self) -> None:
-        self.shared_backoff_current_seconds = 0.0
-
-    def clear_dedicated_backoff(self) -> None:
-        self.dedicated_backoff_current_seconds = 0.0
+        active = self._shared_backoffs if shared else self._dedicated_backoffs
+        if shared:
+            self.shared_backoff_total_seconds += delay
+        else:
+            self.dedicated_backoff_total_seconds += delay
+        token = object()
+        active[token] = delay
+        try:
+            yield
+        finally:
+            del active[token]
 
     def snapshot(self) -> dict[str, Any]:
         """Return identity-free counters and gauges."""

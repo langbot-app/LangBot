@@ -16,6 +16,7 @@ from langbot_plugin.api.entities.builtin.runner.event import (
 from langbot_plugin.api.entities.builtin.runner.input import AgentInput
 
 from ..agent.runner.config_resolver import RunnerConfigResolver
+from ..agent.runner.errors import RunnerExecutionError
 from ..agent.runner.host_models import (
     AgentBinding,
     AgentEventEnvelope,
@@ -25,6 +26,7 @@ from ..agent.runner.host_models import (
 )
 from ..agent.runner.platform_tools import resolve_agent_platform_tool_names
 from ..agent.runner.resource_policy import ResourcePolicyProjector
+from ..i18n import t
 from . import access
 from .operations import STEP_ONLY_TOOLS
 
@@ -83,6 +85,26 @@ def _envelope(runtime, message, text) -> AgentEventEnvelope:
     )
 
 
+async def submit_agent(ap, runtime, caller, *, occurrence_id: str, processor_id: str, text: str, artifact_ids=None):
+    """Host-only delegation. A retry reuses the occurrence, a loop iteration gets its own."""
+    if runtime.test or runtime.simulate or runtime.execution_context is None:
+        raise PermissionError('Only live, authenticated workflows can delegate')
+    identity = (runtime.workflow_uuid, runtime.run_id, occurrence_id)
+    if not all(isinstance(value, str) and value.strip() for value in identity):
+        raise ValueError('Workflow dispatch requires a stable step occurrence')
+    request_id = 'workflow:' + uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(identity)).hex
+    receipt = await ap.agent_run_orchestrator.handoffs.submit(
+        caller,
+        request_id,
+        processor_id,
+        text,
+        source='workflow',
+        artifact_ids=artifact_ids,
+        execution=runtime.execution_context,
+    )
+    return dict(receipt, request_id=request_id)
+
+
 async def run_agent(ap, runtime, message, *, config, text, deliver, use_history, step_id, processor_id) -> str:
     """Run one Agent turn. ``deliver`` sends the answer to the user as the Agent itself would."""
     _, runner_id, runner_config = RunnerConfigResolver.resolve_agent_config(config)
@@ -124,13 +146,20 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
     )
     answer = ''
     parts: list[str] = []
-    async with aclosing(
-        ap.agent_run_orchestrator.run(
-            envelope,
-            binding,
-            adapter_context={'_execution_context': runtime.execution_context, **(runtime.delivery if live else {})},
-        )
-    ) as stream:
+    cancelled = False
+
+    async def observe(result):
+        # Normalization omits run.cancelled from the message stream. Let the orchestrator finalize the run first.
+        nonlocal cancelled
+        if result.get('type') == 'run.cancelled':
+            cancelled = True
+
+    adapter_context = {'_execution_context': runtime.execution_context, **(runtime.delivery if live else {})}
+    adapter_context['_result_observer'] = observe
+    scope = getattr(runtime, 'sandbox_scope', None)
+    if scope is not None:
+        adapter_context['_sandbox_scope'] = scope
+    async with aclosing(ap.agent_run_orchestrator.run(envelope, binding, adapter_context=adapter_context)) as stream:
         async for output in stream:
             current = output_text(output)
             if type(output).__name__ == 'MessageChunk':
@@ -138,6 +167,8 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
             elif current:
                 parts.append(current)
                 answer = ''
+    if cancelled:
+        raise RunnerExecutionError(runner_id, t('Task was cancelled'), error_code='cancelled')
     answer = '\n'.join([*parts, answer] if answer else parts).strip()
     if not deliver:
         return answer

@@ -15,10 +15,20 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Annotated, Any, Literal
 
-from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
+from langbot_plugin.api.entities.builtin.runner.input import MAX_INPUT_BATCH_FILES, valid_input_batch
 from langbot_plugin.entities.io.context import InstallationBinding
 from langbot_plugin.entities.io.resp import ActionResponse
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, TypeAdapter, ValidationError, create_model
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    RootModel,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+    model_validator,
+)
 
 from .contracts import ApplicationAPIError, ApplicationAPIException, Input
 from .streaming import isolated_stream
@@ -90,6 +100,11 @@ class ExecutionOperation:
     error_details: Callable[[dict], dict | None] | None = field(default=None, kw_only=True)
     # Standalone callbacks may share a transaction for placement and grant checks only.
     shared_admission: bool = field(default=False, kw_only=True)
+    output_adapter: TypeAdapter = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        # Compile union schemas once per operation, not once per stream chunk.
+        object.__setattr__(self, 'output_adapter', TypeAdapter(self.output_type))
 
     @property
     def operation_id(self) -> str:
@@ -104,12 +119,37 @@ class ExecutionOperation:
             'side_effect': self.side_effect,
             'streaming': self.streaming,
             'input_schema': self.input_type.model_json_schema(),
-            'output_schema': TypeAdapter(self.output_type).json_schema(),
+            'output_schema': self.output_adapter.json_schema(),
         }
 
 
 def _fail(code: str, message: str, status: int = 400) -> None:
     raise ApplicationAPIException(ApplicationAPIError(code, message, status))
+
+
+class ExecutionReadInputAttachmentInput(_HostInput):
+    ref: Text | None = None
+    refs: Annotated[list[Text], Field(min_length=1, max_length=MAX_INPUT_BATCH_FILES)] | None = None
+    offset: Nonnegative | None = None
+    length: Positive | None = None
+
+    @model_validator(mode='after')
+    def selection(self):
+        if 'refs' in self.model_fields_set:
+            if not valid_input_batch(self.refs, self.model_fields_set):
+                raise ValueError('A batch requires distinct whole input references')
+        elif not self.ref:
+            raise ValueError('An input reference is required')
+        return self
+
+
+class ExecutionInputAttachmentOutput(Output):
+    ref: str
+    name: str | None = None
+    mime_type: str | None = None
+    size: int
+    content: str
+    offset: int | None = None
 
 
 class ExecutionSetQueryVariableInput(_HostInput):
@@ -165,7 +205,8 @@ class ExecutionCallToolInput(_HostInput):
         return data
 
 
-def _box_export_error(data: dict) -> dict | None:
+def _agent_api_error(data: dict) -> dict | None:
+    """Forward a structured AgentAPIError so Runners can act on its stable code."""
     from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
 
     if 'error' not in data:
@@ -173,7 +214,7 @@ def _box_export_error(data: dict) -> dict | None:
     try:
         return {'error': AgentAPIError.model_validate(data['error']).model_dump(mode='json')}
     except ValidationError:
-        _fail('invalid_output', 'Invalid Box export error details', 500)
+        _fail('invalid_output', 'Invalid execution error details', 500)
 
 
 _runner_admin = partial(ExecutionOperation, scope='runner_admin', allow_persistent_authorization=True)
@@ -209,6 +250,39 @@ Retrieval = _input(
     top_k=(Positive, 5),
     filters=(Object | None, None),
 )
+
+
+class ReadKnowledgePassages(_HostInput):
+    query_id: QueryID | None = None
+    query_uuid: Text | None = None
+    kb_id: Text
+    chunk_id: Text | None = None
+    document_id: Text | None = None
+    window: Annotated[int, Field(ge=0, le=3)] = 1
+    offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0
+    limit: Annotated[int, Field(ge=1, le=10)] = 5
+    text_offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0
+
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        data = super().host_payload(payload, context)
+        if context.run_id is None and data.get('query_id') is None:
+            _fail('invalid_input', 'A query or a trusted run is required to read passages')
+        return data
+
+    @model_validator(mode='after')
+    def check_selection(self):
+        if (self.chunk_id is None) == (self.document_id is None):
+            raise ValueError('Provide one chunk_id or document_id')
+        if self.chunk_id and {'offset', 'limit'} & self.model_fields_set:
+            raise ValueError('offset and limit are for document reads')
+        if self.document_id and {'window', 'text_offset'} & self.model_fields_set:
+            raise ValueError('window and text_offset are for chunk reads')
+        if self.text_offset and self.window:
+            raise ValueError('Continue a single passage with window=0')
+        return self
+
+
 Storage = _input(
     'ExecutionStorageInput',
     owner_type=(Literal['plugin', 'workspace'], ...),
@@ -350,9 +424,16 @@ EXECUTION_OPERATIONS = (
     ExecutionOperation('get_llm_models', Empty, _output('ExecutionModelsOutput', llm_models=(list[str], ...))),
     ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run'),
     ExecutionOperation(
-        'invoke_llm', ModelCall, _output('ExecutionModelOutput', message=(Object, ...)), 'plugin_or_run', True
+        'invoke_llm',
+        ModelCall,
+        _output('ExecutionModelOutput', message=(Object, ...)),
+        'plugin_or_run',
+        True,
+        error_details=_agent_api_error,
     ),
-    ExecutionOperation('invoke_llm_stream', ModelCall, StreamOutput, 'plugin_or_run', True, True),
+    ExecutionOperation(
+        'invoke_llm_stream', ModelCall, StreamOutput, 'plugin_or_run', True, True, error_details=_agent_api_error
+    ),
     ExecutionOperation('call_tool', ExecutionCallToolInput, ToolOutput, 'plugin_or_run', True),
     ExecutionOperation(
         'get_tool_detail',
@@ -427,7 +508,7 @@ EXECUTION_OPERATIONS = (
             'ExecutionVectorUpsertInput',
             collection_id=(Text, ...),
             ids=(list[str], ...),
-            vectors=(list[list[float]], ...),
+            vectors=(list[list[float]] | None, ...),
             documents=(list[str] | None, None),
             metadata=(list[Object] | None, None),
         ),
@@ -478,25 +559,6 @@ EXECUTION_OPERATIONS = (
         side_effect=True,
     ),
     ExecutionOperation(
-        'list_parsers',
-        _input('ExecutionParsersInput', mime_type=(str | None, None)),
-        _output('ExecutionParsersOutput', parsers=(list[JsonValue], ...)),
-    ),
-    ExecutionOperation(
-        'invoke_parser',
-        _input(
-            'ExecutionParserInput',
-            plugin_author=(Text, ...),
-            plugin_name=(Text, ...),
-            storage_path=(Text, ...),
-            filename=(str, ''),
-            mime_type=(str, 'application/octet-stream'),
-            metadata=(Object, {}),
-        ),
-        JSONOutput,
-        side_effect=True,
-    ),
-    ExecutionOperation(
         'list_knowledge_bases', Empty, _output('ExecutionKnowledgeBasesOutput', knowledge_bases=(list[JsonValue], ...))
     ),
     ExecutionOperation('retrieve_knowledge', Retrieval, ResultsOutput, 'plugin_or_run'),
@@ -517,6 +579,17 @@ EXECUTION_OPERATIONS = (
             filters=(Object | None, None),
         ),
         ResultsOutput,
+        'plugin_or_run',
+    ),
+    ExecutionOperation(
+        'read_knowledge_base',
+        ReadKnowledgePassages,
+        _output(
+            'ExecutionKnowledgePassages',
+            document_id=(str, ...),
+            items=(list[Object], ...),
+            next_offset=(int | None, ...),
+        ),
         'plugin_or_run',
     ),
     ExecutionOperation('get_prompt', Empty, _output('ExecutionPromptOutput', prompt=(list[Object], ...)), 'run'),
@@ -585,6 +658,13 @@ EXECUTION_OPERATIONS = (
         True,
     ),
     ExecutionOperation(
+        'open_box',
+        _input('ExecutionOpenBoxInput', reuse_key=(Text, ...), options=(Object, {})),
+        _output('ExecutionOpenBoxOutput', box_id=(str, ...), outbox=(str, ...)),
+        'run',
+        True,
+    ),
+    ExecutionOperation(
         'bind_box',
         _input('ExecutionBindBoxInput', box_id=(Text, ...)),
         _output('ExecutionBoxBindingOutput', box_id=(str, ...), outbox=(str, ...)),
@@ -600,21 +680,9 @@ EXECUTION_OPERATIONS = (
     ),
     ExecutionOperation(
         'read_input_attachment',
-        _input(
-            'ExecutionReadInputAttachmentInput',
-            ref=(Text, ...),
-            offset=(Nonnegative | None, None),
-            length=(Positive | None, None),
-        ),
-        _output(
-            'ExecutionInputAttachmentOutput',
-            ref=(str, ...),
-            name=(str | None, None),
-            mime_type=(str | None, None),
-            size=(int, ...),
-            content=(str, ...),
-            offset=(int | None, None),
-        ),
+        ExecutionReadInputAttachmentInput,
+        ExecutionInputAttachmentOutput
+        | _output('ExecutionInputAttachmentsOutput', items=(list[ExecutionInputAttachmentOutput], ...)),
         'run',
     ),
     ExecutionOperation(
@@ -637,7 +705,7 @@ EXECUTION_OPERATIONS = (
         ItemsOutput,
         'run',
         True,
-        error_details=_box_export_error,
+        error_details=_agent_api_error,
     ),
     ExecutionOperation(
         'register_run_output',
@@ -890,8 +958,6 @@ EXECUTION_OPERATIONS = (
         True,
     ),
 )
-if not hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT'):
-    EXECUTION_OPERATIONS = tuple(op for op in EXECUTION_OPERATIONS if op.action != 'register_run_output')
 
 _BY_ID = {operation.operation_id: operation for operation in EXECUTION_OPERATIONS}
 
@@ -1038,7 +1104,7 @@ class ExecutionAPI:
             details = operation.error_details(response.data) if operation.error_details else None
             raise ApplicationAPIException(ApplicationAPIError('application_error', response.message, 400, details))
         try:
-            result = TypeAdapter(operation.output_type).validate_python(response.data, strict=True)
+            result = operation.output_adapter.validate_python(response.data, strict=True)
             return result.model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
@@ -1070,7 +1136,7 @@ class ExecutionAPI:
             # The step that asked shows what went wrong, so domain errors pass through.
             result = await handler(self.ap, context, data)
         try:
-            return TypeAdapter(operation.output_type).validate_python(result or {}, strict=True).model_dump(mode='json')
+            return operation.output_adapter.validate_python(result or {}, strict=True).model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
 

@@ -1,0 +1,19 @@
+# What is LangBot and what can it do?
+
+> LangBot is an open-source multi-platform AI bot and agent platform that connects LLMs and Dify, Coze, n8n, etc. to WeChat, QQ, Lark, DingTalk, Discord, Telegram, and other chat apps.
+
+LangBot is an open-source, multi-platform AI bot and agent platform for connecting LLMs and external AI workflows to everyday chat apps, complete with a visual web management console.
+
+## What LangBot Can Do
+- **Unified multi-platform integration**: Manage bots across more than a dozen messaging platforms—including WeChat, WeCom, QQ, Lark, DingTalk, Discord, Telegram, Slack, and LINE—from one backend.
+- **Connect LLMs and agent platforms**: Natively supports OpenAI, Claude, Gemini, DeepSeek, Ollama, and other models, as well as external agent platforms like Dify, n8n, Coze, and Langflow.
+- **Out-of-the-box extensions**: Built-in RAG knowledge base, visual workflows, MCP tool ecosystem, plugin system, and code execution sandbox—well suited for community Q&A, customer support triage, team collaboration, and personal assistants.
+
+## Related Docs
+- Quickstart Guide
+- Feature Specifications
+- Bots Overview
+
+## Related FAQs
+- Is LangBot free? Open-source license and pricing
+- Which chat platforms does LangBot support?

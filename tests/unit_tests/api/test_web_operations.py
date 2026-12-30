@@ -25,13 +25,14 @@ assistant = assistant_fixture
 
 @pytest.fixture(autouse=True)
 def fresh():
+    web_operations._searches.clear()
     web_operations._recent.clear()
     web_operations._pages.clear()
 
 
 def app(*, keys=('key',), **data):
     row = SimpleNamespace(base_url='https://gateway/v1/', api_keys=list(keys or ()))
-    found = SimpleNamespace(first=lambda: row if keys is not None else None)
+    found = SimpleNamespace(first=lambda: row if keys is not None else None, scalar_one_or_none=lambda: None)
     return SimpleNamespace(
         persistence_mgr=SimpleNamespace(execute_async=AsyncMock(return_value=found)),
         instance_config=SimpleNamespace(data=data),
@@ -47,10 +48,17 @@ def answers(monkeypatch, module, handler):
 
     real = httpx.AsyncClient
     monkeypatch.setattr(
-        module.httpx,
-        'AsyncClient',
-        lambda **options: real(
-            transport=httpx.MockTransport(handle), event_hooks=options.get('event_hooks'), timeout=options['timeout']
+        module,
+        'httpx',
+        SimpleNamespace(
+            **{
+                **vars(httpx),
+                'AsyncClient': lambda **options: real(
+                    transport=httpx.MockTransport(handle),
+                    event_hooks=options.get('event_hooks'),
+                    timeout=options['timeout'],
+                ),
+            }
         ),
     )
     return seen
@@ -107,6 +115,23 @@ async def test_search_says_why_it_did_not_work(monkeypatch, response, code):
     assert failed.value.error.code == code
 
 
+@pytest.mark.parametrize('status', [302, 429, 500, 502])
+async def test_failed_search_cannot_cache_a_success_shaped_body(monkeypatch, status):
+    partial = completion([{'url': 'https://example.org/stale'}])
+    partial.status_code = status
+    responses = iter([partial, completion([{'url': 'https://example.org/current'}])])
+    calls = answers(monkeypatch, web_operations, lambda _: next(responses))
+    query = web_operations.SearchInput(query='fresh')
+    application, ctx = app(), context()
+    with pytest.raises(ApplicationAPIException) as failed:
+        await web_operations.search(application, ctx, query)
+    assert failed.value.error.code == 'web_search_failed'
+    result = await web_operations.search(application, ctx, query)
+    assert result['results'][0]['url'] == 'https://example.org/current'
+    assert await web_operations.search(application, ctx, query) == result
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize(
     'ap,code',
     [
@@ -129,8 +154,53 @@ async def test_a_loop_cannot_spend_an_account(monkeypatch):
         await web_operations.search(app(), context(), web_operations.SearchInput(query='a'))
     with pytest.raises(ApplicationAPIException) as failed:
         await web_operations.search(app(), context(), web_operations.SearchInput(query='a'))
-    assert failed.value.error.code == 'web_rate_limited' and len(seen) == 2
+    assert failed.value.error.code == 'web_rate_limited' and len(seen) == 1
     await web_operations.search(app(), context(workspace='workspace-b'), web_operations.SearchInput(query='a'))
+
+
+async def test_direct_search_and_mask_roundtrip(monkeypatch):
+    from langbot.pkg.api.application import search_settings as settings
+
+    ap = app(keys=None, system={'jwt': {'secret': 'instance-test-secret'}})
+    ctx = context()
+    save = AsyncMock()
+    monkeypatch.setattr(settings, 'upsert_workspace_metadata', save)
+    payload = settings.Settings(services={'search': {'provider': 'deepseek', 'api_key': 'test-key'}})
+    masked = await settings.update_settings(ap, ctx, payload)
+    assert masked == {'services': {'search': {'provider': 'deepseek', 'api_key': '***'}}}
+    stored = save.await_args.args[-1]
+    assert 'test-key' not in stored
+    monkeypatch.setattr(settings, 'get_workspace_metadata', AsyncMock(return_value=stored))
+    assert await settings.get_settings(ap, ctx, None) == masked
+    await settings.update_settings(ap, ctx, settings.Settings(**masked))
+    assert save.await_args.args[-1] == stored
+    seen = answers(
+        monkeypatch,
+        web_operations,
+        lambda _: httpx.Response(
+            200, json={'results': [{'url': 'https://example.com', 'snippet': 'found', 'site_name': 'example'}]}
+        ),
+    )
+    query = web_operations.SearchInput(query='search test')
+    result = await web_operations.search(ap, ctx, query)
+    assert result['results'][0]['summary'] == 'found' and result['results'][0]['site'] == 'example'
+    assert await web_operations.search(ap, ctx, query) == result
+    (request,) = seen
+    assert str(request.url) == 'https://api.deepseek.com/v1/tools/search'
+    assert json.loads(request.content) == query.model_dump() and request.headers['Authorization'] == 'Bearer test-key'
+    ap.instance_config.data['system']['jwt']['secret'] = 'rotated-test-secret'
+    with pytest.raises(ApplicationAPIException) as failed:
+        await web_operations.search(ap, ctx, query)
+    assert failed.value.error.code == 'web_search_invalid_key' and failed.value.error.status_code == 401
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize('status,code', [(401, 'web_search_invalid_key'), (500, 'web_search_provider_error')])
+async def test_direct_search_error(monkeypatch, status, code):
+    answers(monkeypatch, web_operations, lambda _: httpx.Response(status))
+    with pytest.raises(ApplicationAPIException) as failed:
+        await web_operations._deepseek_search('test-key', web_operations.SearchInput(query='query'))
+    assert failed.value.error.code == code
 
 
 def test_search_is_no_api_of_its_own():
@@ -269,6 +339,196 @@ async def test_a_link_that_cannot_be_parsed_does_not_fail_the_page(monkeypatch):
         await runner.cleanup()
 
 
+@pytest.mark.parametrize(
+    'header, encoding, prefix',
+    [
+        ('text/html', 'gb2312', '<html><head><meta charset="gb2312">'),
+        ('text/html', 'big5', '<meta http-equiv="Content-Type" content="text/html; charset=big5">'),
+        ('application/xhtml+xml', 'shift_jis', '<?xml version="1.0" encoding="shift_jis"?>'),
+        # Browsers read gb2312 as its superset, and pages rely on it.
+        ('text/html', 'gbk', '<meta charset="gb2312"><meta name="author" content="朱镕基">'),
+        ('text/html; charset=GB2312', 'gbk', '<meta name="author" content="朱镕基">'),
+        ('text/html', 'utf-16', ''),
+        # The header wins over the page, as in a browser.
+        ('text/html; charset=utf-8', 'utf-8', '<meta charset="gb2312">'),
+        ('text/html', 'utf-8', ''),
+        ('text/html', 'utf-8', '<meta charset="no-such-charset">'),
+    ],
+)
+async def test_a_page_is_decoded_with_the_charset_it_declares(monkeypatch, header, encoding, prefix):
+    from aiohttp import web
+
+    async def handler(request):
+        text = '中文镕' if encoding == 'gbk' else '中文'
+        html = f'{prefix}<title>天文</title><main>{text} <a href="/next">日本</a></main>'
+        return web.Response(body=html.encode(encoding), headers={'Content-Type': header})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        page = await web_page.read_page(base + '/')
+        assert (page.title, page.links) == ('天文', (('日本', f'{base}/next'),))
+        assert ('中文镕' if encoding == 'gbk' else '中文') in page.text
+    finally:
+        await runner.cleanup()
+
+
+async def test_a_header_naming_an_unknown_charset_makes_the_page_unreadable(monkeypatch):
+    from aiohttp import web
+
+    async def handler(request):
+        return web.Response(body='<main>中文</main>'.encode(), headers={'Content-Type': 'text/html; charset=no-such'})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        with pytest.raises(WebPageError) as failed:
+            await web_page.read_page(base + '/')
+        assert failed.value.code == 'web_page_unreachable'
+    finally:
+        await runner.cleanup()
+
+
+async def test_a_charset_named_in_plain_text_does_not_change_how_it_is_decoded(monkeypatch):
+    from aiohttp import web
+
+    async def handler(request):
+        return web.Response(body='<meta charset="gb2312"> 中文'.encode(), headers={'Content-Type': 'text/plain'})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        assert (await web_page.read_page(base + '/')).text == '<meta charset="gb2312"> 中文'
+    finally:
+        await runner.cleanup()
+
+
+def test_a_form_around_the_whole_page_is_not_dropped_with_it():
+    title, text, links = web_page._extract(
+        """<html><head><title>Notices</title></head><body>
+        <form method="post" action="./Notice.aspx" id="aspnetForm">
+          <input type="hidden" name="__VIEWSTATE" value="/wEPDwUKMTY=">
+          <div class="menu"><nav><a href="/">Home</a></nav></div>
+          <h1>Road closed</h1><p>The bridge is closed until <a href="/map">Friday</a>.</p>
+          <select><option>Choose a district</option></select>
+        </form></body></html>""",
+        'https://city.example/Notice.aspx',
+    )
+
+    assert (title, text) == ('Notices', 'Road closed\nThe bridge is closed until\nFriday\n.')
+    assert links == (('Friday', 'https://city.example/map'),)
+
+
+def test_a_form_inside_the_page_is_still_dropped():
+    _, text, links = web_page._extract(
+        """<body><form action="/search"><label>Search this site</label><a href="/advanced">Advanced</a></form>
+        <h1>Road closed</h1><form action="/subscribe"><h3>Newsletter</h3><button>Subscribe</button></form></body>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('Road closed', ())
+
+
+def test_a_form_around_a_page_without_landmarks_is_not_dropped():
+    _, text, links = web_page._extract(
+        """<form id="aspnetForm"><div><h2>Notices</h2>
+        <p>Road closed until <a href="/time">Friday</a>.</p></div></form>""",
+        'https://city.example/',
+    )
+
+    assert text == 'Notices\nRoad closed until\nFriday\n.'
+    assert links == (('Friday', 'https://city.example/time'),)
+
+
+def test_a_form_with_a_header_of_its_own_is_still_dropped():
+    _, text, links = web_page._extract(
+        """<form action="/subscribe"><header>Newsletter</header><label>Email</label>
+        <!-- The provider of the newsletter asks to keep this comment. -->
+        <a href="/subscribe">Subscribe</a></form><p>Bridge closed</p>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('Bridge closed', ())
+
+
+def test_a_form_inside_the_form_around_the_page_is_dropped():
+    # HTML does not allow a form in a form, but the parser keeps both.
+    _, text, links = web_page._extract(
+        """<body><form id="aspnetForm"><form action="/search"><a href="/advanced">Advanced</a></form>
+        <p>The bridge is closed until Friday.</p></form><div>Contact us</div></body>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('The bridge is closed until Friday.\nContact us', ())
+
+
+NOTICE = '<div>Please accept our cookie policy to continue browsing.</div>'
+SUBSCRIBE = """<form action="/subscribe"><p>Get weekly road alerts, written by the people who repair them</p>
+    <label>Email <input type="email"></label><a href="/subscribe">Subscribe</a></form>"""
+ARTICLE = '<article><p>Bridge closed <a href="/map">Map</a></p></article>'
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        f'<main><p>Bridge closed <a href="/map">Map</a></p>{SUBSCRIBE}</main>',
+        f'<p>Bridge closed <a href="/map">Map</a></p>{SUBSCRIBE}',
+        f'{ARTICLE}{SUBSCRIBE}',
+        # The article is read even when it is shorter than the text around the form.
+        f'{NOTICE}<form id="aspnetForm">{ARTICLE}</form>',
+        f'{NOTICE}<form id="aspnetForm"><input name="q">{ARTICLE}</form>{SUBSCRIBE}',
+        f'<main></main>{NOTICE}<form>{ARTICLE}</form>',
+        # An article that is itself part of a widget is not the page.
+        f'<form><article>Newsletter <input type="email"></article></form>{ARTICLE}',
+        f'<form><article>Newsletter</article></form>{ARTICLE}',
+    ],
+)
+def test_the_article_is_read_whatever_the_length_of_the_text_around_it(body):
+    _, text, links = web_page._extract(f'<body>{body}</body>', 'https://city.example/')
+
+    assert text == 'Bridge closed\nMap'
+    assert links == (('Map', 'https://city.example/map'),)
+
+
+def test_a_web_forms_page_with_a_search_field_is_read_beside_other_text():
+    _, text, _ = web_page._extract(
+        f"""<body>{NOTICE}<form><input type="hidden" name="__VIEWSTATE" value="/wEPDwUKMTY=">
+        <input name="q"><p>Bridge closed</p></form></body>""",
+        'https://city.example/',
+    )
+
+    assert text == 'Please accept our cookie policy to continue browsing.\nBridge closed'
+
+
+def test_a_search_box_above_the_form_around_the_page_is_dropped():
+    _, text, _ = web_page._extract(
+        '<body><form><input name="q"><button>Search</button></form><form><p>Bridge closed</p></form></body>',
+        'https://city.example/',
+    )
+
+    assert text == 'Bridge closed'
+
+
+def test_forms_that_each_hold_an_article_do_not_replace_the_page():
+    card = '<form action="/cart"><article>{}</article><input name="amount"></form>'
+    _, text, _ = web_page._extract(
+        '<body><h1>Road signs</h1>' + card.format('Stop') + card.format('Yield') + '</body>', 'https://city.example/'
+    )
+
+    assert text == 'Road signs'
+
+
+@pytest.mark.parametrize('around', ['<form><main>{}</main></form>', '<main><form>{}</form></main>'])
+def test_the_main_part_is_read_when_there_is_more_text_beside_it(around):
+    _, text, _ = web_page._extract(
+        '<body><div>'
+        + 'A long notice about cookies. ' * 20
+        + '</div>'
+        + around.format('<p>Bridge closed</p>')
+        + '</body>',
+        'https://city.example/',
+    )
+
+    assert text == 'Bridge closed'
+
+
 def conversation(*, user='', search=None, fetched=None):
     messages = [{'role': 'user', 'content': user}]
     for name, result in (('web_search', search), ('web_fetch', fetched)):
@@ -378,6 +638,39 @@ async def test_the_assistant_cannot_make_addresses_up(assistant, name, arguments
     ap.application_api.execute.assert_not_awaited()
     result = service.public_view(await service.get(ctx, cid))['messages'][1]['tool']['result']
     assert 'not given by the user' in result['error']
+
+
+async def test_next_assistant_round_uses_the_search_provider_saved_during_the_turn(assistant, monkeypatch):
+    from langbot.pkg.api.application import search_settings
+
+    service, ap, provider = assistant
+    ctx = context()
+    ap.persistence_mgr.db = SimpleNamespace(name='sqlite')
+    ap.instance_config = SimpleNamespace(data={'system': {'jwt': {'secret': 'fixture-instance'}}})
+    ap.workspace_service = SimpleNamespace(
+        get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid=ctx.instance_uuid))
+    )
+    requests = answers(
+        monkeypatch,
+        web_operations,
+        lambda _: httpx.Response(200, json={'results': [{'url': 'https://news.example/guide', 'title': 'Guide'}]}),
+    )
+
+    async def switch_before_search():
+        settings = search_settings.Settings(services={'search': {'provider': 'deepseek', 'api_key': 'fixture-key'}})
+        await search_settings.update_settings(ap, ctx, settings)
+        return call('web_search', '{"query":"Guide"}')
+
+    seen = script(provider, switch_before_search, Message(role='assistant', content='Done'))
+    cid = await begin(service, ctx, text='Find the guide')
+    await ended(service, cid)
+    assert (await service.get(ctx, cid))['status'] == 'ready'
+    first, following = seen
+    assert 'Web searches use Space' in first[0].content
+    assert [str(request.url) for request in requests] == ['https://api.deepseek.com/v1/tools/search']
+    assert json.loads(following[-1].content)['results'][0]['title'] == 'Guide'
+    assert 'Web searches use the configured DeepSeek' in following[0].content
+    assert 'Web searches use Space' not in following[0].content
 
 
 async def test_the_assistant_reads_what_the_user_sent(assistant):

@@ -12,6 +12,8 @@ import pytest
 
 from langbot.pkg.api.context import ExecutionContext
 from langbot.pkg.api.http.service import knowledge as knowledge_service
+from langbot.pkg.entity.persistence.artifact import ArtifactReference
+from langbot.pkg.entity.persistence.rag import File
 from langbot.pkg.plugin import connector as connector_module
 
 
@@ -34,13 +36,19 @@ class _UnitOfWork:
 @pytest.mark.parametrize('file_count', [0, 3, 501])
 async def test_knowledge_delete_batches_chunk_and_file_deletes(monkeypatch, file_count):
     calls: list[object] = []
+    image_lookups = []
     files = [SimpleNamespace(uuid=f'file-{index}', status='complete', artifact_id=None) for index in range(file_count)]
 
     class _Persistence:
         def tenant_uow(self, _workspace_uuid):
             return _UnitOfWork(calls)
 
-        async def execute_async(self, _statement):
+        async def execute_async(self, statement):
+            entity = statement.column_descriptions[0]['entity']
+            if entity is ArtifactReference:
+                image_lookups.append(statement)
+                return SimpleNamespace(all=lambda: [])
+            assert entity is File
             return SimpleNamespace(all=lambda: files)
 
     app = SimpleNamespace(
@@ -60,6 +68,7 @@ async def test_knowledge_delete_batches_chunk_and_file_deletes(monkeypatch, file
 
     batches = math.ceil(file_count / 500)
     # One fence, one deleting update, bounded child batches, and one KB delete.
+    assert len(image_lookups) == batches
     assert len(calls) == 3 + batches * 2
     assert sum('file_id IN' in str(statement) for statement in calls) == batches
     assert sum('uuid IN' in str(statement) for statement in calls) == batches

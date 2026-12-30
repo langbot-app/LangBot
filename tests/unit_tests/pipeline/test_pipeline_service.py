@@ -25,6 +25,7 @@ async def test_update_pipeline_filters_protected_fields_without_mutating_input(m
         'uuid': 'caller-uuid',
         'for_version': '1.0.0',
         'stages': ['CallerStage'],
+        'config_revision': 'caller-revision',
         'is_default': True,
         'name': 'Updated pipeline',
     }
@@ -36,7 +37,8 @@ async def test_update_pipeline_filters_protected_fields_without_mutating_input(m
 
     update_stmt = mock_app.persistence_mgr.execute_async.await_args_list[0].args[0]
     updated_fields = {getattr(field, 'key', str(field)) for field in update_stmt._values}
-    assert updated_fields == {'name'}
+    assert updated_fields == {'name', 'config_revision'}
+    assert 'caller-revision' not in update_stmt.compile().params.values()
 
     mock_app.bot_service.update_bot.assert_not_awaited()
     mock_app.pipeline_mgr.prepare_pipeline.assert_awaited_once_with(

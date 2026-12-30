@@ -4,6 +4,8 @@ Use these tools to run a backend regression, inspect evidence from an existing r
 
 For one behavior, start with the [focused pytest examples](../tests/README.md#find-a-focused-test-for-a-change). The `mock_llm` fixture uses the same HTTP server and scenario format as `tools.runners.mock_llm`. Use the CLI when the client runs outside pytest.
 
+For LocalAgent, LangRAG, scheduled conversations or message adapters, use `python3 -m tools.runners.mutation_controls --base origin/master --list` to see the affected business rules and fixed faults. The [test effectiveness guide](../dev-docs/TEST_EFFECTIVENESS.md) covers reproduction, nearby cases and evidence review.
+
 ## Where code and tests live
 
 The harness has three reusable layers. Dependencies point from cases to capabilities to base. [Runners](runners/) call those layers to execute suites or expose individual tools.
@@ -17,6 +19,8 @@ The harness has three reusable layers. Dependencies point from cases to capabili
 [Profiles](profiles/), [fixtures](fixtures/), and [contracts](contracts/) supply inputs and define the behavior covered by the harness. [`tools/evaluation`](evaluation/README.md) owns public-dataset evaluation. [`scripts/gates`](../scripts/gates/) holds static repository checks. Product tests live in [`tests/`](../tests/README.md). For Agent and browser QA, use [`lbs` in `skills/`](../skills/README.md).
 
 ## Run a standalone tool
+
+See [Agent regression checks](docs/agent-regressions.md) for deterministic LocalAgent replay, delivery faults, concurrent cancellation, and the Daily Endurance comparison.
 
 Start a deterministic OpenAI-compatible test backend. In LangBot, point the Provider at `http://127.0.0.1:18080/v1` if Core runs on the same host, or use a host address reachable from Core's container. Use a test-only API key and select `mock-chat` for a basic generation check. [Mock models and fault injection](docs/mock-backends.md)
 

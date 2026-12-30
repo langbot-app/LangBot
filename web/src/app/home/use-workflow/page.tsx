@@ -79,7 +79,6 @@ export default function UseWorkflowPage() {
         name: label,
         description: pickLocale(item.description, i18n.language),
         emoji: item.emoji || '🧭',
-        is_enabled: false,
         graph: normalize(graph),
         ...(item.timezone ? { timezone: item.timezone } : {}),
       });

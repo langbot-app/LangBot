@@ -21,7 +21,7 @@ def load_tutorial():
     examples = []
     for locale in ("zh", "en", "ja"):
         path = ROOT / locale / "plugin/dev/components/runner.mdx"
-        source = path.read_text()
+        source = path.read_text(encoding="utf-8")
         python = re.findall(r"^```python\n(.*?)^```", source, re.M | re.S)
         manifests = [
             block

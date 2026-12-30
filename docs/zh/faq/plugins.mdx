@@ -1,0 +1,27 @@
+---
+title: "LangBot 插件是什么？怎么安装插件？"
+description: "LangBot 插件可为机器人扩展工具、命令、事件处理器、RAG 引擎和运行器。支持从插件市场一键安装，或上传 .lbpkg 文件 / 从 GitHub Release 安装。"
+---
+
+LangBot 插件是一套跨进程、事件驱动的扩展组件，用来在不修改主程序源码的情况下为机器人增加新能力。
+
+## 插件能提供哪些扩展
+
+- **工具（Tools）**：供内置 LocalAgent 在对话中调用（如联网搜索、网页抓取、外部 API）。
+- **命令（Commands）** 与 **事件处理器**：响应群聊/私聊命令，或在消息处理前后拦截、修改上下文。
+- **RAG 引擎与运行器**：扩展外部知识库（如 RAGFlow）或外部 Agent 运行器。
+
+## 如何安装与启用插件
+
+1. 打开 WebUI 的**插件管理**页面，点击右上角从**插件市场**一键安装（仅展示兼容当前版本的插件），或选择本地上传 `.lbpkg` 安装包 / 通过 GitHub Release 安装。
+2. 安装完成后，进入机器人的**事件路由 → 插件和命令**启用该插件，或在聊天/Agent 配置中勾选要开放给 AI 调用的工具。
+
+## 相关文档
+
+- [LangBot 插件与扩展](/zh/plugin/plugin-intro)
+- [LangBot 插件市场](https://space.langbot.app/market)
+
+## 相关问题
+
+- [LangBot 支持 MCP 吗？](/zh/faq/mcp)
+- [LangBot 机器人能联网搜索吗？](/zh/faq/web-search)

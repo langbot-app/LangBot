@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 import copy
 import json
+import os
 from pathlib import Path
 import threading
 import secrets
@@ -87,7 +88,7 @@ def check_reply(parts, expected, sender_id='qa-isolation-member'):
     )
 
 
-def turn(suite, item, number, barrier, receipt):
+def turn(suite, item, number, barrier, receipt, *, barrier_seconds=10):
     receipt.update(
         group=item['group'],
         turn=number,
@@ -96,7 +97,7 @@ def turn(suite, item, number, barrier, receipt):
         model=item['model'],
         expected=item['case']['expect'],
     )
-    barrier.wait(timeout=suite.timeout(10))
+    barrier.wait(timeout=suite.timeout(barrier_seconds))
     response_error = None
     try:
         receipt['response'] = checked(
@@ -174,6 +175,8 @@ def verify_wire(suite, row, receipts):
     path = Path(suite.path(suite.profile['smoke']['mock_records']))
     records = [json.loads(line) for line in path.read_text().splitlines()]
     owned = {receipt['group'] for receipt in receipts}
+    by_token = {receipt['token']: receipt for receipt in receipts}
+    require(len(by_token) == len(receipts), 'Multiple submissions share a token')
     matched = []
     for record in records:
         messages = record.get('request', {}).get('messages', [])
@@ -181,13 +184,17 @@ def verify_wire(suite, row, receipts):
         if not starts:
             continue
         markers = list(GROUP_TURN.finditer(str(messages[starts[-1]].get('content', ''))))
-        if not markers or markers[-1][1] not in owned:
+        if not markers:
+            continue
+        marker = markers[-1]
+        if marker[1] not in owned and marker[3] not in by_token:
             continue
         require(
             record['status'] == 200 and record.get('response_complete'), 'Owned model request failed or did not finish'
         )
-        expected = next((receipt for receipt in receipts if receipt['token'] == markers[-1][3]), None)
+        expected = by_token.get(marker[3])
         require(expected is not None, 'Model request has an unowned token')
+        require((marker[1], int(marker[2])) == (expected['group'], expected['turn']), 'Token belongs to another turn')
         require(record['request']['model'] == expected['model'], 'Conversation used an unexpected model')
         acknowledgement = group_ack(messages, starts[-1])
         require(
@@ -250,6 +257,11 @@ def parallel_history(suite, row, bots):
 
 
 def cancel_neighbor(suite, row, bot):
+    if os.environ.get('LANGBOT_QA_CANCEL_PRESSURE') == '1':
+        from tools.cases.cancel_pressure import run_pressure
+
+        return run_pressure(suite, row, bot)
+
     peer, receipt, future = lane(suite, *bot), {}, None
     with ThreadPoolExecutor(max_workers=1) as pool:
 

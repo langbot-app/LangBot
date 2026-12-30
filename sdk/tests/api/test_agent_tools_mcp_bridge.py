@@ -38,10 +38,12 @@ from langbot_plugin.api.entities.builtin.runner import (
     HistoryPage,
     TranscriptItem,
 )
+from langbot_plugin.api.entities.builtin.runner.box import BoxStatus
 from langbot_plugin.api.entities.builtin.runner.context_access import (
     ContextAccess,
     ContextAPICapabilities,
 )
+from langbot_plugin.api.entities.builtin.runner.event import ConversationContext
 
 
 def _ctx() -> RunnerContext:
@@ -164,7 +166,8 @@ def test_agent_run_external_tools_are_annotation_backed() -> None:
     assert mcp_tools["langbot_get_current_event"]["annotations"]["readOnlyHint"] is True
 
 
-def test_agent_run_external_tools_are_run_authorization_filtered() -> None:
+@pytest.mark.asyncio
+async def test_agent_run_external_tools_are_run_authorization_filtered() -> None:
     api = FakeRunAPI()
     tools = AgentRunExternalTools(api, _ctx())
 
@@ -174,7 +177,7 @@ def test_agent_run_external_tools_are_run_authorization_filtered() -> None:
     }
 
     with pytest.raises(ValueError, match="Unknown LangBot external tool"):
-        asyncio.run(tools.call_tool("langbot_history_page", {"limit": 1}))
+        await tools.call_tool("langbot_history_page", {"limit": 1})
 
 
 @pytest.mark.asyncio
@@ -204,9 +207,10 @@ async def test_external_box_tools_use_authorized_run_api(
     method, args, forwarded, kwargs
 ):
     ctx = _authorized_ctx()
-    api = MagicMock()
+    target = "export_selected_box_files" if method == "export_box_files" else method
+    api = MagicMock(spec=[target])
     operation = AsyncMock(return_value={"ok": True})
-    setattr(api, method, operation)
+    setattr(api, target, operation)
     tools = AgentRunExternalTools(api, ctx)
     name = f"langbot_{method}"
     with pytest.raises(ValueError, match="Unknown LangBot external tool"):
@@ -216,6 +220,56 @@ async def test_external_box_tools_use_authorized_run_api(
     assert name in {tool["name"] for tool in tools.mcp_tools()}
     assert await tools.call_tool(name, args) == {"ok": True}
     operation.assert_awaited_once_with(*forwarded, **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected", [[], [{"id": "this-batch"}]])
+async def test_external_export_uses_only_the_current_selection(selected):
+    ctx = _authorized_ctx()
+    api = MagicMock()
+    api.export_selected_box_files = AsyncMock(return_value=selected)
+    pending = [{"id": "earlier"}, {"id": "this-batch"}]
+    api.export_box_files = AsyncMock(return_value=pending)
+    tools = AgentRunExternalTools(api, ctx)
+    args = {"paths": ["/workspace/a"]}
+    with pytest.raises(ValueError, match="Unknown LangBot external tool"):
+        await tools.call_tool("langbot_export_box_files", args)
+    api.export_selected_box_files.assert_not_called()
+    api.export_box_files.assert_not_called()
+    ctx.context.available_apis.box = True
+    result = await tools.call_tool("langbot_export_box_files", args)
+    api.export_selected_box_files.assert_awaited_once_with(args["paths"])
+    assert result == selected
+    api.export_box_files.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_acquire_box_reuses_conversation_key_across_runs():
+    first = _authorized_ctx()
+    first.context.available_apis.box = True
+    first.conversation = ConversationContext(conversation_id="conversation-1")
+    second = first.model_copy(update={"run_id": "run_2"})
+    third = first.model_copy(
+        update={
+            "run_id": "run_3",
+            "conversation": ConversationContext(conversation_id="conversation-2"),
+        }
+    )
+    api = MagicMock()
+    api.get_box_status = AsyncMock(
+        return_value=BoxStatus(available=True, enabled=True, required_reuse_key=None)
+    )
+    api.acquire_box = AsyncMock(return_value={"ok": True})
+
+    await AgentRunExternalTools(api, first).call_tool("langbot_acquire_box", {})
+    await AgentRunExternalTools(api, second).call_tool("langbot_acquire_box", {})
+    await AgentRunExternalTools(api, third).call_tool("langbot_acquire_box", {})
+
+    assert [call.args[0] for call in api.acquire_box.await_args_list] == [
+        "conversation-conversation-1",
+        "conversation-conversation-1",
+        "conversation-conversation-2",
+    ]
 
 
 @pytest.mark.asyncio

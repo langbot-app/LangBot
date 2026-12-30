@@ -1,0 +1,20 @@
+# Can I use LangBot without my own LLM API key?
+
+> Yes. LangBot Cloud and Space-initialized local instances include LangBot Models with starter credits, or you can run local models via Ollama without an API key.
+
+Yes. Even if you do not have a third-party LLM API key yet, there are two ways to get started right away.
+
+## Option 1: Built-in LangBot Models
+- Sign in to LangBot Cloud (https://cloud.langbot.app) or initialize your self-hosted instance with a **LangBot Space account**.
+- Available models under **LangBot Models** are added automatically with starter credits, so you do not need to configure a Base URL or API key manually.
+
+## Option 2: Local Models (Ollama / LMStudio)
+If you have a machine with sufficient RAM or GPU, you can run open-weight models locally using **Ollama** or **LMStudio** and connect LangBot to your local endpoint without any external API key.
+
+## Related Docs
+- Model Configuration: LangBot Models
+- Quickstart Guide
+
+## Related FAQs
+- Is LangBot free? Open-source license and pricing
+- Which LLMs does LangBot support? Can I use DeepSeek, Qwen, or Ollama?

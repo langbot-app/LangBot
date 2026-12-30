@@ -1,0 +1,19 @@
+# Can LangBot connect to personal WeChat? How does it differ from Official Account and WeCom?
+
+> Yes. LangBot provides a personal WeChat assistant (OpenClaw) with one-click QR login, as well as official WeChat Official Account and WeCom (internal app, smart bot, customer service) integrations.
+
+Yes. LangBot supports connecting to personal WeChat as well as official WeChat ecosystem channels (WeChat Official Account and WeCom).
+
+## Differences Between the Three WeChat Options
+- **Personal WeChat (OpenClaw QR Assistant)**: Select the personal WeChat bot adapter in the LangBot WebUI and scan the QR code with mobile WeChat (**version 8.0.69 or above is required**) to authorize. It supports 1-on-1 chat and streaming. As a personal assistant integration, be mindful of WeChat's official restrictions on automated behavior and follow platform rules.
+- **WeChat Official Account**: Connects via the official WeChat Public Platform API for external follower Q&A, supporting 48-hour customer service message replies. Requires a public Webhook URL (or LangBot Cloud).
+- **WeCom (Internal App / Smart Bot / Customer Service)**: Uses official WeCom APIs with higher stability and compliance. **WeCom Smart Bot** supports long-connection mode (no public IP needed) and streaming, while **WeCom Customer Service** is built for external customer support.
+
+## Related Docs
+- Personal WeChat (OpenClaw) Guide
+- WeChat Official Account
+- WeCom Integration
+
+## Related FAQs
+- What is the difference between personal QQ (OneBot) and QQ Official Bot?
+- Can I use LangBot without a server or public IP?

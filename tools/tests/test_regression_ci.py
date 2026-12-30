@@ -27,18 +27,31 @@ from tools.runners.ci_scenarios import (
     state_pgvector_config,
     suite_profile,
 )
-from tools.base.env import ROOT, _stop_owned_process
+from tools.base.env import ROOT, stop_owned_process
 from tools.capabilities.coverage import load_catalog
 from tools.runners.suite_engine import validate
 
 
 class OwnedProcessTeardownTests(unittest.TestCase):
+    def test_shutdown_failure_still_reaps_other_services_and_closes_logs(self):
+        owned = regression_env.OwnedProcesses(ROOT, ROOT, {}, stop_timeout=5)
+        runtime, core, log = Mock(), Mock(), Mock()
+        owned.processes.extend([runtime, core])
+        owned.logs.append(log)
+        error = subprocess.TimeoutExpired(['core'], 5)
+        with patch.object(regression_env, 'stop_owned_process', side_effect=[error, True]) as stop:
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                owned.close()
+        self.assertIs(raised.exception, error)
+        self.assertEqual(stop.call_args_list, [call(core, 5), call(runtime, 5)])
+        log.close.assert_called_once_with()
+
     def test_graceful_stop_terminates_leader_before_group_cleanup(self):
         process = Mock(pid=1234)
         process.poll.return_value = None
 
         with patch('tools.base.env.os.killpg') as killpg:
-            _stop_owned_process(process, timeout=5)
+            self.assertTrue(stop_owned_process(process, timeout=5))
 
         process.terminate.assert_called_once_with()
         process.wait.assert_called_once_with(timeout=5)
@@ -47,21 +60,68 @@ class OwnedProcessTeardownTests(unittest.TestCase):
     def test_timeout_escalates_to_sigkill(self):
         process = Mock(pid=1234)
         process.poll.return_value = None
-        process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 5), 0]
+        process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 15), 0]
 
         with patch('tools.base.env.os.killpg') as killpg:
-            _stop_owned_process(process, timeout=5)
+            self.assertFalse(stop_owned_process(process, timeout=15))
 
         process.terminate.assert_called_once_with()
-        process.wait.assert_has_calls([call(timeout=5), call()])
+        process.wait.assert_has_calls([call(timeout=15), call(timeout=5)])
         killpg.assert_called_once_with(1234, signal.SIGKILL)
+
+    def test_crash_kills_the_owned_group_without_requesting_graceful_shutdown(self):
+        process = Mock(pid=1234)
+        with patch('tools.base.env.os.killpg') as killpg:
+            self.assertFalse(stop_owned_process(process, timeout=15, abrupt=True))
+
+        process.terminate.assert_not_called()
+        killpg.assert_called_once_with(1234, signal.SIGKILL)
+        process.wait.assert_called_once_with(timeout=5)
+
+    def test_group_cleanup_runs_only_after_owner_exit(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+        events = []
+        process.terminate.side_effect = lambda: events.append('terminate')
+        process.wait.side_effect = lambda timeout: events.append('reaped')
+
+        def group_signal(pid, sig):
+            self.assertEqual(pid, process.pid)
+            events.append(sig)
+            if sig == 0:
+                raise ProcessLookupError
+
+        with patch('tools.base.env.os.killpg', side_effect=group_signal):
+            stop_owned_process(process, timeout=15, group_grace=5)
+        self.assertEqual(events, ['terminate', 'reaped', signal.SIGTERM, 0])
+
+    def test_windows_stop_does_not_signal_process_groups(self):
+        with patch('tools.base.env.os.name', 'nt'), patch('tools.base.env.os.killpg', create=True) as killpg:
+            for abrupt in (False, True):
+                process = Mock(pid=1234)
+                process.poll.return_value = None
+                stop_owned_process(process, timeout=15, abrupt=abrupt)
+                self.assertEqual(process.kill.called, abrupt)
+                self.assertEqual(process.terminate.called, not abrupt)
+                process.wait.assert_called_once_with(timeout=5 if abrupt else 15)
+            killpg.assert_not_called()
+
+    def test_windows_timeout_kills_the_leader(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 15), 0]
+        with patch('tools.base.env.os.name', 'nt'), patch('tools.base.env.os.killpg', create=True) as killpg:
+            self.assertFalse(stop_owned_process(process, timeout=15))
+        process.terminate.assert_called_once_with()
+        process.kill.assert_called_once_with()
+        killpg.assert_not_called()
 
     def test_missing_process_group_is_ignored_after_leader_exit(self):
         process = Mock(pid=1234)
         process.poll.return_value = 0
 
         with patch('tools.base.env.os.killpg', side_effect=ProcessLookupError) as killpg:
-            _stop_owned_process(process, timeout=5)
+            stop_owned_process(process, timeout=5)
 
         process.terminate.assert_not_called()
         killpg.assert_called_once_with(1234, signal.SIGTERM)
@@ -176,7 +236,7 @@ class CIProfileTest(unittest.TestCase):
                     patch.object(regression_ci, 'prepare_source_plugins', return_value={'plugins': []}),
                     patch.object(regression_ci, 'package_marketplace', return_value=nullcontext('http://localhost')),
                     patch.object(subprocess, 'Popen', return_value=Mock(pid=123)),
-                    patch.object(regression_env, '_stop_owned_process') as stop,
+                    patch.object(regression_env, 'stop_owned_process') as stop,
                     patch.object(regression_ci, 'ready'),
                     patch.object(regression_ci.Suite, 'call', return_value={'workspace_uuid': 'ws'}),
                     patch.object(regression_ci, 'api', return_value=(200, {'code': 0, 'data': {'token': 'test'}})),
@@ -769,6 +829,9 @@ class MixedScheduleTest(unittest.TestCase):
         for name in ('endurance', 'postgres-endurance'):
             job = workflow['jobs'][name]
             step = next(s for s in job['steps'] if s.get('id') == 'execute')
+            lane = 'daily' if name == 'endurance' else 'daily-pg'
+            paths = [s.get('with', {}).get('path', '') for s in job['steps'] if 'upload-artifact' in s.get('uses', '')]
+            self.assertIn(f'.qa/{lane}/mixed/run/gate/suite/*/box-rss.jsonl', '\n'.join(paths))
             self.assertEqual(
                 step['env']['EXTENDED_LOAD'], "${{ github.event_name == 'schedule' || inputs.extended_load }}"
             )
@@ -776,7 +839,7 @@ class MixedScheduleTest(unittest.TestCase):
             for extended in ('true', 'false'):
                 with self.subTest(job=name, extended=extended), tempfile.TemporaryDirectory() as folder:
                     root = Path(folder)
-                    script = 'uv() { echo "$@" >> calls; }\n' + step['run']
+                    script = 'uv() { echo "${LANGBOT_QA_BOX_RSS_SHADOW:-off} $@" >> calls; }\n' + step['run']
                     env = dict(os.environ, WORKLOAD='all', EXTENDED_LOAD=extended)
                     subprocess.run(['bash', '-ec', script], cwd=root, env=env, check=True)
                     calls = [line.split() for line in (root / 'calls').read_text().splitlines()]
@@ -784,6 +847,7 @@ class MixedScheduleTest(unittest.TestCase):
                     self.assertEqual(len(calls), 3 if name == 'endurance' else 2)
                     for call in calls:
                         selected = 'endurance' in call and extended == 'true'
+                        self.assertEqual(call[0], extended if 'endurance' in call else 'off')
                         self.assertEqual('--load-profile' in call, selected)
                         self.assertEqual('--budget-seconds' in call, selected)
                         if selected:
@@ -1127,15 +1191,23 @@ class MixedScheduleTest(unittest.TestCase):
         verdict = jobs['verdict']
         self.assertEqual(set(verdict['needs']), jobs.keys() - {'verdict'})
         daily = dict.fromkeys(verdict['needs'], 'success')
-        manual = {**daily, 'dify-cloud': 'skipped'}
+        manual = {**daily, 'dify-cloud': 'skipped', 'real-clock-soak': 'skipped'}
         persistence = jobs['persistence-runtime']
         self.assertEqual(persistence['uses'], './.github/workflows/persistence-acceptance.yml')
-        self.assertNotIn('if', persistence)
+        self.assertEqual(persistence['if'], "inputs.validation_scope != 'opensandbox_only'")
         matrix = {name for name, job in jobs.items() if "inputs.validation_scope == 'full'" in job.get('if', '')}
         workload_only = {**manual, **dict.fromkeys(matrix, 'skipped')}
         commands = [
             (True, True, daily, 0),
             (True, False, manual, 0),
+            (True, True, {**manual, 'dify-cloud': 'success'}, 0, False, False),
+            (True, False, {**manual, 'real-clock-soak': 'success'}, 0, False, True),
+            *[
+                (True, True, {**daily, job: status}, 1)
+                for job in ('user-journeys', 'agent-team', 'real-clock-soak')
+                for status in ('failure', 'skipped', 'cancelled')
+            ],
+            (True, True, {**daily, 'real-clock-soak': 'success'}, 1, False, False),
             (False, False, workload_only, 0),
             (False, False, {**workload_only, 'persistence-runtime': 'skipped'}, 1),
             (False, False, {**workload_only, 'external-runners-protocol': 'skipped'}, 1),
@@ -1147,7 +1219,14 @@ class MixedScheduleTest(unittest.TestCase):
             (True, True, {name: state for name, state in daily.items() if name != 'migrations'}, 1),
             *[(True, True, {**daily, 'migrations': state}, 1) for state in ('failure', 'skipped', 'cancelled')],
         ]
-        for full, dify, results, expected in commands:
+        isolated = {**dict.fromkeys(daily, 'skipped'), 'opensandbox': 'success'}
+        commands += [
+            (False, False, isolated, 0, True),
+            (False, False, {**isolated, 'opensandbox': 'skipped'}, 1, True),
+            (False, False, {**isolated, 'postgres-endurance': 'success'}, 1, True),
+            (True, False, {**manual, 'opensandbox': 'failure'}, 1, False),
+        ]
+        for full, dify, results, expected, *isolated_mode in commands:
             with self.subTest(full=full, dify=dify, migrations=results.get('migrations')):
                 with tempfile.TemporaryDirectory() as folder:
                     summary = Path(folder) / 'summary.md'
@@ -1158,6 +1237,8 @@ class MixedScheduleTest(unittest.TestCase):
                             **os.environ,
                             'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'],
                             'FULL_MATRIX': str(full).lower(),
+                            'OSB_ONLY': str(bool(isolated_mode and isolated_mode[0])).lower(),
+                            'LONG_SOAK': str(isolated_mode[1] if len(isolated_mode) > 1 else dify).lower(),
                             'LIVE_DIFY': str(dify).lower(),
                             'JOB_RESULTS': json.dumps({name: {'result': value} for name, value in results.items()}),
                             'GITHUB_STEP_SUMMARY': str(summary),
@@ -1358,7 +1439,14 @@ class MixedScheduleTest(unittest.TestCase):
         coverage_job = jobs['coverage']
         self.assertEqual(
             coverage_job['needs'],
-            ['endurance', 'api-contracts', 'state-isolation-contracts', 'fuzz-contracts', 'postgres-endurance'],
+            [
+                'endurance',
+                'api-contracts',
+                'state-isolation-contracts',
+                'fuzz-contracts',
+                'postgres-endurance',
+                'opensandbox',
+            ],
         )
         steps = {step.get('name'): step for step in coverage_job['steps']}
         self.assertEqual(
@@ -1622,7 +1710,7 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertNotIn('daily-pg', text)
 
         job = workflow['jobs']['postgres-endurance']
-        self.assertNotIn('if', job)
+        self.assertEqual(job['if'], "inputs.validation_scope != 'opensandbox_only'")
         self.assertNotIn('needs', job)
         self.assertEqual(job['timeout-minutes'], 60)
         self.assertEqual(job['env']['SPACE__DISABLE_TELEMETRY'], 'true')

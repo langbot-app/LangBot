@@ -29,8 +29,8 @@ jobs:
         run: |
           printf 'UV_PROJECT_ENVIRONMENT=%s/local-agent-venv\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Install dependencies with the latest stable SDK
-        run: uv sync --extra dev --upgrade-package langbot-plugin
+      - name: Install dependencies with the coordinated SDK
+        run: uv sync --locked --extra dev
         working-directory: plugins/Runner/LocalAgent
 
       - name: Report SDK version and verify explicit-export contract

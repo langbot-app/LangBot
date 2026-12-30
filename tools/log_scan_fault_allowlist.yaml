@@ -1,4 +1,4 @@
-# Fault-injection allowlist used ONLY for `.qa/daily/faults/run` in
+# Fault-injection allowlist for the faults and state lanes in
 # `.github/workflows/daily-endurance.yml`.
 # Clean lanes (`mixed`, `contracts`, `core-smoke.yml`, `persistence-acceptance.yml`,
 # and `run-api-contracts`) MUST continue using the strict `tools/log_scan_allowlist.yaml`.
@@ -43,9 +43,6 @@
 - pattern: 'runtime|RUNTIME.IO|receive||Skipping non-JSON output on stdio connection'
   reason: Expected startup/non-JSON output lines from stdio fixture plugins (3 in daily/api, up to 6 in core-smoke).
   max_count: 6
-- pattern: 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
-  reason: Stdio plugin connections may close a few milliseconds ahead of the Runtime shutdown flag (up to 5 fixture workers).
-  max_count: 5
 - pattern: 'runtime|RUNTIME.PLUGIN|_stop_installation_worker||Failed to notify revoked plugin worker: Connection closed'
   reason: Revocation races the closed worker at Runtime shutdown.
   max_count: 1
@@ -79,6 +76,9 @@
 - pattern: 'core|CORE.HTTP|access||GET /api/v1/plugins 5xx'
   reason: HTTP 500 access log paired with the bounded PluginRuntimeNotConnectedError restart race (1 per Core/Runtime restart).
   max_count: 2
+- pattern: 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
+  reason: Intentional Runtime interruption can disconnect up to five fixture workers during fault tests.
+  max_count: 5
 - pattern: 'runtime|RUNTIME.IO|receive||Error receiving message: 标准输出流意外关闭。'
   reason: Process-group SIGTERM during runtime_restart_recovery can close stdio plugin stdout ahead of Runtime shutdown state (up to 5 fixture workers).
   max_count: 5

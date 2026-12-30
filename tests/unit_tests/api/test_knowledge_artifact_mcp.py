@@ -14,7 +14,8 @@ from langbot.pkg.api.mcp import server as mcp_server
 
 
 @pytest.mark.asyncio
-async def test_knowledge_artifact_mcp_routes_only_reference_and_trusted_context(monkeypatch):
+@pytest.mark.parametrize('convert', [None, False])
+async def test_knowledge_artifact_mcp_routes_only_reference_and_trusted_context(monkeypatch, convert):
     context = SimpleNamespace(workspace_uuid='workspace-1')
 
     app = SimpleNamespace()
@@ -22,9 +23,10 @@ async def test_knowledge_artifact_mcp_routes_only_reference_and_trusted_context(
     monkeypatch.setattr(mcp_server, 'get_request_context', lambda: SimpleNamespace(workspace_uuid='workspace-1'))
     server = mcp_server.LangBotMCPServer(app)
     server.application_api.execute = AsyncMock(return_value=42)
-    result = await server.mcp.call_tool(
-        'add_knowledge_file_artifact', {'kb_uuid': 'kb-one', 'artifact_id': 'art_example'}
-    )
+    arguments = {'kb_uuid': 'kb-one', 'artifact_id': 'art_example'}
+    if convert is not None:
+        arguments['convert_to_markdown'] = convert
+    result = await server.mcp.call_tool('add_knowledge_file_artifact', arguments)
     content = result.content if hasattr(result, 'content') else result[0]
     if not isinstance(content, list):
         content = [content]
@@ -32,7 +34,7 @@ async def test_knowledge_artifact_mcp_routes_only_reference_and_trusted_context(
     server.application_api.execute.assert_awaited_once_with(
         'knowledge.file.store_artifact',
         context,
-        {'kb_uuid': 'kb-one', 'artifact_id': 'art_example', 'parser_plugin_id': None},
+        {'kb_uuid': 'kb-one', 'artifact_id': 'art_example', 'convert_to_markdown': convert is not False},
     )
 
 

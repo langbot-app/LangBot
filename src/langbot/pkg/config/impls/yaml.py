@@ -55,7 +55,10 @@ class YAMLConfigFile(file_model.ConfigFile):
             except yaml.YAMLError as e:
                 raise Exception(f'Syntax error in config file {self.config_file_name}: {e}')
 
-        if completion:
+        if cfg is None:
+            cfg = {}
+
+        if completion and self.template_data:
             for key in self.template_data:
                 if key not in cfg:
                     cfg[key] = self.template_data[key]

@@ -206,6 +206,25 @@ def owned_box_containers(data_root, checked=None):
     return owned
 
 
+def opensandbox_containers(instance):
+    """The local service copies the Box instance metadata to its workload container."""
+    return subprocess.check_output(
+        [
+            'docker',
+            'ps',
+            '--no-trunc',
+            '--filter',
+            'label=opensandbox.io/id',
+            '--filter',
+            f'label=langbot-instance={instance}',
+            '--format',
+            '{{.ID}}',
+        ],
+        text=True,
+        timeout=10,
+    ).split()
+
+
 def sample_containers(configured, data_root, run=subprocess.run, discover=owned_box_containers):
     def selected():
         return set(configured) | (set(discover(data_root)) if data_root else set())
@@ -225,12 +244,19 @@ def sample_containers(configured, data_root, run=subprocess.run, discover=owned_
     result = stats(containers)
     observation = {}
     missing = missing_containers(result.stderr, containers) if result.returncode == 1 else set()
-    # Docker 26 can close the stats stream with EOF when a sampled sandbox is deleted.
-    eof = result.returncode == 1 and result.stderr.strip() == 'EOF' and not result.stdout.strip()
+    # Docker 26 can emit one EOF line per deleted sandbox when closing the stats stream.
+    stderr_lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
+    eof = (
+        result.returncode == 1
+        and bool(stderr_lines)
+        and all(line == 'EOF' for line in stderr_lines)
+        and not result.stdout.strip()
+    )
     if (missing or eof) and data_root:
         current = selected()
         removed = containers - current
-        if removed and (eof or missing <= removed):
+        confirmed = len(stderr_lines) <= len(removed) if eof else missing <= removed
+        if removed and confirmed:
             observation['container_churn'] = {
                 'removed': sorted(removed),
                 'added': sorted(current - containers),
@@ -241,7 +267,7 @@ def sample_containers(configured, data_root, run=subprocess.run, discover=owned_
             result = stats(current)
     observation['containers'] = [json.loads(line) for line in result.stdout.splitlines() if line]
     if result.returncode:
-        observation['container_error'] = result.stderr.strip()
+        observation['container_error'] = result.stderr.strip() or f'docker stats exited with code {result.returncode}'
     return observation
 
 
@@ -471,7 +497,9 @@ def run_command(args, argument_error):
                         row['health'][name] = read_endpoint_snapshot(url, timeout_seconds=3)
                     except RuntimeError as exc:
                         row['health'][name] = {'error': str(exc)}
-                if args.container or args.box_data_root:
+                if instance := getattr(args, 'opensandbox_instance', None):
+                    row.update(sample_containers(args.container, instance, discover=opensandbox_containers))
+                elif args.container or args.box_data_root:
                     row.update(sample_containers(args.container, args.box_data_root))
                 stream.write(redact(json.dumps(row)) + '\n')
                 stream.flush()
@@ -890,6 +918,10 @@ def run_command(args, argument_error):
         for sample in samples
     )
     summary['observation_failures'] = sum(bool(sample.get('container_error')) for sample in samples)
+    if args.box_data_root and any(row.get('checks', {}).get('box_exec') for row in rows):
+        running = summary['resource_observations']['running_containers']
+        if running['status'] != 'observed' or not running['peak']:
+            sampling_errors.append('Verified Box commands without complete running container evidence')
     summary['sampling_errors'] = sampling_errors
     if args.groups:
         for index, group in enumerate(groups):

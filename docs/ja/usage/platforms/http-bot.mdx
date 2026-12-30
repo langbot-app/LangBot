@@ -172,6 +172,8 @@ POST /bots/{bot_uuid}/sync
 同期モードは**ロスあり**（`sequence` とストリーミング境界が失われる）で、最大 `コールバックタイムアウト × 4` 秒ブロックします。リアルタイムやマルチパートの場合はコールバックモードを優先してください。`session_id` ごとに進行中の `/sync` は 1 つのみです。
 </Warning>
 
+`/sync` の入力は個別のターンとして実行されます。同じセッション内の別のメッセージへの返信はコールバックに届きます。送信元のメッセージがないプッシュ送信はセッション ID と種類だけで照合されます。
+
 ## エラーコード
 
 ```json
@@ -224,7 +226,7 @@ python client.py push \
 
 ターミナル 1 が各返信パート（`[part ]` / `[FINAL]`）をシーケンス番号付きで表示します——これが署名検証済みの 1→M マルチパート返信のライブ動作です。
 
-機械可読の契約はメインリポジトリの [`docs/http-bot-openapi.json`](https://github.com/langbot-app/LangBot/blob/master/docs/http-bot-openapi.json) にあります。
+機械可読の契約はメインリポジトリの [`dev-docs/http-bot-openapi.json`](https://github.com/langbot-app/LangBot/blob/master/dev-docs/http-bot-openapi.json) にあります。
 
 ## セキュリティチェックリスト
 

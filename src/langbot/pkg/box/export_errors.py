@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 
+from langbot_plugin.api.entities.builtin.runner.box import box_export_frame
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
 from langbot_plugin.box.errors import BoxValidationError
 
 
-EXPORT_ERROR_PREFIX = 'LANGBOT_EXPORT_V1:'
 SCRIPT_ERROR_PREFIX = 'LANGBOT_OUTBOX_LIMIT:'
 SCRIPT_ERROR_EXIT_CODE = 73
 LIMIT_LABELS = {
@@ -27,7 +26,7 @@ LIMIT_LABELS = {
 class BoxExportError(BoxValidationError):
     def __init__(self, error: AgentAPIError):
         self.error = error
-        super().__init__(EXPORT_ERROR_PREFIX + error.model_dump_json())
+        super().__init__(box_export_frame(error))
 
 
 def export_error(
@@ -109,15 +108,3 @@ def script_export_error(
         )
     except (ValueError, TypeError, KeyError):
         return None
-
-
-def transport_export_error(stdout: str) -> BoxExportError | None:
-    clipped = re.search(r'\n\.\.\. \[raw output clipped at (\d+) bytes, (\d+) bytes discarded\]$', stdout)
-    if clipped:
-        limit, discarded = map(int, clipped.groups())
-        if limit > 0 and discarded > 0:
-            return export_error('transport_bytes', limit=limit, actual=limit + discarded)
-    clipped = re.search(r'\n\.\.\. \[output clipped at (\d+) bytes\]$', stdout)
-    if clipped and int(clipped[1]) > 0:
-        return export_error('transport_bytes', limit=int(clipped[1]))
-    return None

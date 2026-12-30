@@ -126,6 +126,7 @@ import {
 } from '@/app/home/components/event-patterns/event-pattern-groups';
 import EventSelectOptionContent from '@/app/home/components/event-patterns/EventSelectOptionContent';
 
+import { uiLocale } from '@/i18n/locale';
 export const PIPELINE_DISCARD = '__discard__';
 
 // ── types ─────────────────────────────────────────────────────────────────────
@@ -474,7 +475,7 @@ function diagnosticDetailLabel(
 
 function formatRouteStatusTime(timestamp: number | null | undefined) {
   if (!timestamp) return '';
-  return new Date(timestamp * 1000).toLocaleString();
+  return new Date(timestamp * 1000).toLocaleString(uiLocale());
 }
 
 function samplePayloadForEvent(eventType: string): Record<string, unknown> {

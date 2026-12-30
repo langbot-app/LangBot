@@ -527,7 +527,7 @@ async def test_builtin_status_and_usage_use_tenant_uow_on_real_sqlite():
 
         app = SimpleNamespace(
             persistence_mgr=scoped_only_mgr,
-            model_mgr=SimpleNamespace(runtime_llm_models_for_workspace=lambda ws: {}),
+            model_mgr=SimpleNamespace(runtime_llm_models_for_workspace=AsyncMock(return_value={})),
             runner_registry=SimpleNamespace(get=AsyncMock(return_value=None)),
         )
         bot = SimpleNamespace(

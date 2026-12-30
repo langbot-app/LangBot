@@ -42,7 +42,7 @@ class MixedEvidenceTest(unittest.TestCase):
                 CREATE TABLE agent_run (run_id TEXT, status TEXT, conversation_id TEXT,
                     bot_id TEXT, started_at TEXT, finished_at TEXT);
                 CREATE TABLE agent_run_event (run_id TEXT, sequence INTEGER,
-                    type TEXT, data_json TEXT, created_at TEXT);
+                    type TEXT, data_json TEXT, created_at TEXT, source TEXT DEFAULT 'runner');
             """)
             # Box a/b tool windows overlap; the next turn starts after both finish.
             for case, group, offset in (('chat', 'c', 0), ('box', 'a', 0), ('box', 'b', 1), ('rag_chat', 'r', 0)):
@@ -118,15 +118,39 @@ class MixedEvidenceTest(unittest.TestCase):
                                 ),
                             ):
                                 db.execute(
-                                    'INSERT INTO agent_run_event VALUES (?,?,?,?,?)',
+                                    'INSERT INTO agent_run_event(run_id, sequence, type, data_json, created_at) VALUES (?,?,?,?,?)',
                                     (
                                         run,
-                                        sequence,
+                                        sequence + 1,
                                         kind,
                                         json.dumps({'tool_name': 'exec', 'tool_call_id': call, 'result': result}),
                                         self.stamp(when),
                                     ),
                                 )
+                    text = reply + ' GROUP_ACK=' + token
+                    self.rows[-1].update(
+                        member_id='member',
+                        output={
+                            'code': 0,
+                            'data': {
+                                'session_id': group,
+                                'reply_to': token,
+                                'message': [{'type': 'Plain', 'text': text}],
+                            },
+                        },
+                    )
+                    for seq, (kind, data) in enumerate(
+                        (
+                            ('message.delta', {'chunk': {'content': text}}),
+                            ('message.completed', {'message': {'content': text}}),
+                            ('run.completed', {}),
+                        ),
+                        5 if case == 'box' else 1,
+                    ):
+                        db.execute(
+                            'INSERT INTO agent_run_event VALUES (?,?,?,?,?,?)',
+                            (run, seq, kind, json.dumps(data), self.stamp(begin + 5), 'runner'),
+                        )
                     prior_messages = messages + [{'role': 'assistant', 'content': reply + ' GROUP_ACK=' + token}]
                     previous = token
         self.write()
@@ -185,6 +209,16 @@ class MixedEvidenceTest(unittest.TestCase):
                 self.write()
                 self.assertIn(reason, check()['errors'][0])
 
+    def test_opensandbox_requires_its_own_receipts(self):
+        def verify():
+            return verify_mixed(self.suite, self.db, self.paths, box_backend='opensandbox')
+
+        self.assertFalse(verify()['passed'])
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE agent_run_event SET data_json=replace(data_json,'docker','opensandbox')")
+        self.assertTrue(verify()['passed'])
+        self.assertFalse(self.verdict()['passed'])
+
     def test_real_receipts_identify_three_routes_and_overlapping_distinct_boxes(self):
         result = self.verdict()
         self.assertTrue(result['passed'], result)
@@ -237,6 +271,50 @@ class MixedEvidenceTest(unittest.TestCase):
         self.write()
         (self.phase / 'summary.json').unlink()
         self.assertEqual(self.verdict()['outcome'], 'INCOMPLETE')
+
+    def test_success_cannot_mask_inconsistent_business_evidence(self):
+        original = self.db.read_bytes()
+        for mutation in (
+            "UPDATE agent_run_event SET sequence=5 WHERE run_id='c-1' AND sequence=3",
+            "DELETE FROM agent_run_event WHERE run_id='c-1' AND sequence=3",
+            "UPDATE agent_run_event SET type='run.failed' WHERE run_id='r-1' AND sequence=3",
+            "UPDATE agent_run_event SET data_json='{}' WHERE run_id='c-1' AND sequence=1",
+            "UPDATE agent_run_event SET data_json=(SELECT data_json FROM agent_run_event WHERE run_id='c-2' AND sequence=2) WHERE run_id='c-1' AND sequence=2",
+            "INSERT INTO agent_run_event VALUES ('c-1',4,'run.completed','{}',NULL,'runner')",
+            "INSERT INTO agent_run_event VALUES ('c-1',4,'message.delta','{}',NULL,'runner')",
+            "INSERT INTO agent_run_event VALUES ('c-1',4,'admin.audit','{}',NULL,'runner')",
+        ):
+            with self.subTest(mutation=mutation):
+                with closing(sqlite3.connect(self.db)) as db, db:
+                    db.execute(mutation)
+                self.assertEqual(self.verdict()['outcome'], 'FAIL')
+                self.db.write_bytes(original)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO agent_run_event VALUES ('c-1',4,'admin.audit','{}',NULL,'host')")
+        self.assertTrue(self.verdict()['passed'])
+        self.rows[0]['output'] = self.rows[1]['output']
+        self.write()
+        self.assertEqual(self.verdict()['outcome'], 'FAIL')
+
+    def test_correct_last_snapshot_does_not_hide_foreign_or_reversed_deltas(self):
+        for first in ('FOREIGN', 'LANGBOT_CHAT_OK'):
+            with self.subTest(first=first), closing(sqlite3.connect(self.db)) as db:
+                db.execute("UPDATE agent_run_event SET sequence=sequence+2 WHERE run_id='c-1'")
+                for i, value in enumerate((first, 'LANGBOT_'), 1):
+                    db.execute(
+                        "INSERT INTO agent_run_event VALUES ('c-1',?,'message.delta',?,NULL,'runner')",
+                        (i, json.dumps({'chunk': {'content': value}})),
+                    )
+                db.commit()
+                self.assertIn('Intermediate snapshot', self.verdict()['errors'][0])
+                db.execute("DELETE FROM agent_run_event WHERE run_id='c-1' AND sequence<=2")
+                db.execute("UPDATE agent_run_event SET sequence=sequence-2 WHERE run_id='c-1'")
+                db.commit()
+
+    def test_concurrent_box_commands_violate_the_scripted_order(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE agent_run_event SET sequence=5-sequence WHERE run_id='a-1' AND sequence IN (2,3)")
+        self.assertIn('in order', self.verdict()['errors'][0])
 
     def test_missing_paired_tool_timestamps_is_incomplete(self):
         original = self.db.read_bytes()

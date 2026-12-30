@@ -89,3 +89,33 @@ jobs:
           fi
           echo "Attempted $ran misc suites"
           exit $status
+
+  candidate-sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: [AgentTeam, PowerContext]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+      - name: Test delegated memory with the in-tree SDK
+        working-directory: plugins
+        env:
+          PLUGIN: ${{ matrix.plugin }}
+        run: |
+          # AgentTeam's requirements-dev.txt pins the released SDK for the other job.
+          uv venv .venv --python 3.11
+          uv pip install --python .venv/bin/python ../sdk pytest pytest-asyncio -r "misc/$PLUGIN/requirements.txt"
+          uv pip check --python .venv/bin/python
+          .venv/bin/python - <<'PY'
+          from langbot_plugin.api.entities.events import AgentContextRequested
+          from langbot_plugin.api.entities.permissions import delegated_tool_sources
+          assert callable(delegated_tool_sources)
+          assert "project_scope_id" in AgentContextRequested.model_fields
+          PY
+          cd "misc/$PLUGIN"
+          ../../.venv/bin/python -m pytest tests -q -rs -p no:cacheprovider

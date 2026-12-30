@@ -10,7 +10,9 @@ import time
 import json
 import os
 import re
-from collections import OrderedDict
+import secrets
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
 from contextlib import asynccontextmanager
 from openai import AsyncOpenAI
 from ..http_pool import RequesterHTTPPool
@@ -20,6 +22,7 @@ import httpx
 from urllib.parse import urlsplit
 from ..request_policy import current_call, RequestPolicy, error_metadata
 
+import langbot
 import litellm
 import litellm.exceptions as litellm_exceptions
 from litellm import acompletion, aembedding, arerank, atranscription, aspeech
@@ -33,6 +36,86 @@ from ....utils import httpclient, image
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
+
+
+@dataclass
+class _StreamToolCall:
+    index: int
+    id: str = ''
+    name: str = ''
+    type: str = 'function'
+    arguments: list[str] = field(default_factory=list)
+    fields: dict[str, typing.Any] = field(default_factory=dict)
+    possible_continuation: _StreamToolCall | None = None
+
+    def has_complete_arguments(self) -> bool:
+        # A repeated name can start another call at the same position. An
+        # empty or partial argument fragment can still belong to a late ID.
+        try:
+            return isinstance(json.loads(''.join(self.arguments)), dict)
+        except json.JSONDecodeError:
+            return False
+
+
+class _StreamToolCalls:
+    """Track provider indices until each named call has a stable wire ID."""
+
+    def __init__(self):
+        self.by_index: dict[int, _StreamToolCall] = {}
+        self.by_id: dict[str, _StreamToolCall] = {}
+        self.pending: deque[_StreamToolCall] = deque()
+
+    def resolve(self, index: int, call_id: str, name: str) -> _StreamToolCall:
+        call = self.by_index.get(index)
+        if call_id in self.by_id:
+            call = self.by_id[call_id]
+        elif call is None or (call_id and call.id) or (name and call.name and name != call.name):
+            call = _StreamToolCall(index)
+        elif name and call_id and call.has_complete_arguments():
+            # A new start frame for the same function can precede its arguments.
+            # If none follow, this frame only supplied the missing ID.
+            call.possible_continuation = _StreamToolCall(index)
+            call = call.possible_continuation
+        self.by_index[index] = call
+        if call_id:
+            call.id = call_id
+            self.by_id[call_id] = call
+        if name:
+            call.name = name
+        return call
+
+    def drain(self, final: bool) -> list[dict] | None:
+        # MessageChunk drops the index. Publishing a provisional ID would split
+        # one call in ID-keyed consumers. Keep later calls in source order too.
+        normalized = []
+        while self.pending:
+            call = self.pending[0]
+            if not call.id and not final:
+                break
+            self.pending.popleft()
+            if not call.arguments:
+                continue
+            continuation = call.possible_continuation
+            if continuation and not ''.join(continuation.arguments).strip():
+                call.id = continuation.id
+                call.fields.update(continuation.fields)
+                continuation.arguments.clear()
+            if not call.id:
+                # Ollama can omit IDs entirely. Avoid collisions with provider IDs.
+                call.id = f'call_{call.index}'
+                while call.id in self.by_id:
+                    call.id += '_'
+                self.by_id[call.id] = call
+            value = {
+                'id': call.id,
+                'type': call.type,
+                'function': {'name': call.name, 'arguments': ''.join(call.arguments)},
+            }
+            if call.fields:
+                value['provider_specific_fields'] = call.fields.copy()
+            normalized.append(value)
+            call.arguments.clear()
+        return normalized or None
 
 
 class _EmbeddingRetryClient:
@@ -355,6 +438,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     def _build_litellm_model_name(self, model_name: str, custom_llm_provider: str | None = None) -> str:
         """Build LiteLLM model name with provider prefix if needed."""
         provider = custom_llm_provider or self.requester_cfg.get('custom_llm_provider', '')
+        if provider == 'gemini' and model_name.startswith('models/'):
+            # Google's model list (and its OpenAI-compatible mirror) returns ids
+            # such as "models/gemini-2.5-flash". LiteLLM's native Gemini route
+            # already adds the "models/" segment, so keep only the bare id.
+            model_name = model_name[len('models/') :]
         if provider:
             # LiteLLM format: provider/model_name
             if model_name.startswith(f'{provider}/'):
@@ -858,6 +946,33 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return 'tts'
         return 'llm'
 
+    @staticmethod
+    def _opencode_scan_payload(item: dict[str, typing.Any]) -> dict[str, typing.Any] | None:
+        """Map OpenCode Console model metadata to the generic scan fields."""
+        kind = item.get('type')
+        if kind not in ('chat', 'embedding'):
+            # Decision (System One) models do not speak Chat Completions.
+            return None
+        if kind == 'embedding':
+            return {**item, 'type': 'embedding'}
+        capabilities = item.get('capabilities') if isinstance(item.get('capabilities'), dict) else {}
+        modalities = item.get('modalities') if isinstance(item.get('modalities'), dict) else {}
+        limit = item.get('limit') if isinstance(item.get('limit'), dict) else {}
+
+        def supported(name):
+            value = capabilities.get(name)
+            return isinstance(value, dict) and value.get('supported') is True
+
+        inputs = modalities.get('input') if isinstance(modalities.get('input'), list) else []
+        return {
+            **item,
+            'type': 'llm',
+            'supports_function_calling': supported('tools'),
+            'supports_reasoning': supported('reasoning'),
+            'supports_vision': any(isinstance(v, str) and v.startswith('image/') for v in inputs),
+            'context_length': limit.get('context'),
+        }
+
     def _enrich_scanned_model(
         self,
         model_id: str,
@@ -872,7 +987,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
         if model_type == 'llm':
             abilities = []
-            if self._supports_function_calling(model_id):
+            if (model_payload and model_payload.get('supports_function_calling') is True) or (
+                self._supports_function_calling(model_id)
+            ):
                 abilities.append('func_call')
             supports_provider_reported_vision = bool(
                 model_payload
@@ -1205,96 +1322,47 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     def _normalize_stream_tool_calls(
         self,
         raw_tool_calls: typing.Any,
-        tool_call_state: dict[int, dict[str, typing.Any]],
+        calls: _StreamToolCalls,
+        *,
+        final: bool = False,
     ) -> list[dict] | None:
         """Fill OpenAI-style streaming tool-call deltas so MessageChunk can validate them.
 
         Also preserves provider_specific_fields (e.g., Gemini thought_signature) for
         round-tripping to the next request.
         """
-        if not raw_tool_calls:
+        if not raw_tool_calls and not final:
             return None
 
-        normalized = []
-        for fallback_index, raw_tool_call in enumerate(raw_tool_calls):
+        for fallback_index, raw_tool_call in enumerate(raw_tool_calls or []):
             tool_call = self._as_dict(raw_tool_call)
             index = tool_call.get('index')
             if not isinstance(index, int):
                 index = fallback_index
 
-            state = tool_call_state.setdefault(
-                index,
-                {
-                    'id': '',
-                    'type': 'function',
-                    'name': '',
-                    'provider_specific_fields': None,
-                },
-            )
-            if tool_call.get('id'):
-                state['id'] = tool_call['id']
-            if tool_call.get('type'):
-                state['type'] = tool_call['type']
-
-            # Preserve provider_specific_fields from the raw tool call
-            if 'provider_specific_fields' in tool_call:
-                state['provider_specific_fields'] = tool_call['provider_specific_fields']
-
             function = self._as_dict(tool_call.get('function'))
-            if function.get('name'):
-                state['name'] = function['name']
+            call = calls.resolve(index, tool_call.get('id') or '', function.get('name') or '')
+            if tool_call.get('type'):
+                call.type = tool_call['type']
+            # Function-level fields take precedence, including on buffered deltas.
+            call.fields.update(tool_call.get('provider_specific_fields') or {})
+            call.fields.update(function.get('provider_specific_fields') or {})
 
-            # Also check function-level provider_specific_fields
-            if 'provider_specific_fields' in function:
-                # Merge function-level into tool-level, function-level takes precedence
-                func_psf = function['provider_specific_fields']
-                if state['provider_specific_fields']:
-                    merged = {**state['provider_specific_fields'], **func_psf}
-                    state['provider_specific_fields'] = merged
-                else:
-                    state['provider_specific_fields'] = func_psf
-
-            arguments = function.get('arguments')
-            if arguments is None:
-                arguments = ''
-            elif not isinstance(arguments, str):
-                arguments = str(arguments)
-
-            # Some OpenAI-compatible providers (notably Ollama's
-            # /v1/chat/completions) stream a tool-call delta with an `index` and
-            # a `function` payload but never emit an OpenAI-style `id`. Without
-            # an id the call used to be dropped here, so the whole tool call
-            # silently vanished: a tool-only turn then yielded no content and no
-            # tool call, the stream "completed" with 0 chars, and the chat
-            # appeared stuck. Synthesize a stable per-index id so named-but-idless
-            # tool calls survive. Providers that do send ids keep theirs.
-            if not state['id'] and state['name']:
-                state['id'] = f'call_{index}'
-
-            if not state['id'] or not state['name']:
+            if not call.name:
                 continue
+            if not call.arguments:
+                calls.pending.append(call)
+            arguments = function.get('arguments')
+            call.arguments.append('' if arguments is None else str(arguments))
 
-            tool_call_dict: dict[str, typing.Any] = {
-                'id': state['id'],
-                'type': state['type'] or 'function',
-                'function': {
-                    'name': state['name'],
-                    'arguments': arguments,
-                },
-            }
-
-            # Include provider_specific_fields if present
-            if state['provider_specific_fields']:
-                tool_call_dict['provider_specific_fields'] = state['provider_specific_fields']
-
-            normalized.append(tool_call_dict)
-
-        return normalized or None
+        return calls.drain(final)
 
     def _build_common_args(self, args: dict, include_retry_params: bool = True) -> dict:
         """Apply common requester config to args dict."""
         if self.requester_cfg.get('base_url'):
             args['api_base'] = self.requester_cfg['base_url']
+            if self._get_custom_llm_provider() == 'gemini':
+                args['api_base'] = self._gemini_native_api_base(args['api_base'])
         if self.requester_cfg.get('timeout'):
             args['timeout'] = self.requester_cfg['timeout']
         if include_retry_params:
@@ -1305,6 +1373,30 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             if self.requester_cfg.get('api_version'):
                 args['api_version'] = self.requester_cfg['api_version']
         return args
+
+    @staticmethod
+    def _gemini_native_api_base(base_url: str) -> str:
+        """Map a Google AI Studio base URL to the native API root LiteLLM expects.
+
+        The Gemini preset defaults to the OpenAI-compatible root
+        (``.../v1beta/openai``), which model scanning uses. LiteLLM's native
+        Gemini route appends ``/models/{model}:generateContent`` to the base,
+        so the ``/openai`` suffix must be dropped and a bare host needs the
+        API version, otherwise every call returns 404.
+        """
+        base = base_url.rstrip('/')
+        if base.endswith('/openai'):
+            base = base[: -len('/openai')]
+        parts = urlsplit(base)
+        if parts.scheme and parts.netloc and parts.path in ('', '/'):
+            base = f'{base}/v1beta'
+        return base
+
+    @staticmethod
+    def _gemini_openai_models_base(base_url: str) -> str:
+        """Return the OpenAI-compatible root used to list Gemini models."""
+        base = LiteLLMRequester._gemini_native_api_base(base_url)
+        return f'{base}/openai'
 
     _QUOTA_ERROR_CODES = frozenset(
         {
@@ -1326,6 +1418,20 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         r'insufficient[ _-]?(?:user[ _-]?)?(?:balance|quota|credits?|funds)|'
         r'quota (?:is )?(?:not enough|exceeded|exhausted)|'
         r'credit balance is too low|exceeded your current quota|out of credits',
+        re.IGNORECASE,
+    )
+    _CONTENT_POLICY_ERROR_CODES = frozenset(
+        {
+            'content_policy_violation',
+            'content_filter',
+            'content_policy',
+            'sensitive_words_detected',
+            'data_inspection_failed',
+        }
+    )
+    _CONTENT_POLICY_MESSAGE_PATTERN = re.compile(
+        r'flagged by the content audit|content[ _-]?(?:policy|filter|audit|moderation)|'
+        r'内容审核|敏感词|违规内容|data[ _-]?inspection[ _-]?failed',
         re.IGNORECASE,
     )
     _SAFE_ERROR_CODE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
@@ -1353,7 +1459,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 if isinstance(upstream, dict):
                     if code is None and isinstance(upstream.get('code'), str) and upstream['code']:
                         code = upstream['code']
-                    if code is None and upstream.get('type') in LiteLLMRequester._QUOTA_ERROR_CODES:
+                    if code is None and (
+                        upstream.get('type') in LiteLLMRequester._QUOTA_ERROR_CODES
+                        or upstream.get('type') in LiteLLMRequester._CONTENT_POLICY_ERROR_CODES
+                    ):
                         code = upstream['type']
                     if isinstance(upstream.get('message'), str):
                         texts.append(upstream['message'])
@@ -1382,6 +1491,15 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         if status == 402:
             return True
         return bool(cls._QUOTA_MESSAGE_PATTERN.search(text or ''))
+
+    @classmethod
+    def _is_content_policy_error(cls, e: Exception, status: int | None, code: str | None, text: str) -> bool:
+        if isinstance(e, getattr(litellm, 'ContentPolicyViolationError', ())):
+            return True
+        if code and code.lower() in cls._CONTENT_POLICY_ERROR_CODES:
+            return True
+        # Free-text matches only count for client errors, never for outages.
+        return status in (400, 403, 422) and bool(cls._CONTENT_POLICY_MESSAGE_PATTERN.search(text or ''))
 
     @staticmethod
     def _is_stream_eof_without_finish(e: Exception) -> bool:
@@ -1413,6 +1531,16 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             raise errors.RequesterError(
                 t('Insufficient balance or quota for this model. Please top up and try again.'),
                 code='quota_exceeded',
+                retryable=False,
+                **metadata,
+            ) from e
+        if self._is_content_policy_error(e, status, upstream_code, upstream_text):
+            raise errors.RequesterError(
+                t(
+                    "The model provider's content review blocked this input. "
+                    'Rephrase it and try again, or start a new conversation with /new.'
+                ),
+                code='content_policy',
                 retryable=False,
                 **metadata,
             ) from e
@@ -1505,6 +1633,18 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         conversation_header = policy.conversation_header or ('x-session-id' if is_openrouter else None)
         if state and state.conversation_id and conversation_header and conversation_header not in existing:
             headers[conversation_header] = state.conversation_id
+        if urlsplit(base).hostname == 'opencode.ai':
+            # OpenCode Go rejects chat requests without a stable session id and
+            # asks clients to identify themselves instead of a generic SDK UA.
+            if 'x-opencode-session' not in existing:
+                session = state.conversation_id if state else None
+                if not session:
+                    # No conversation (e.g. the workspace assistant): keep one id across retries.
+                    fallback = 'lb-' + secrets.token_hex(16)
+                    session = state.prepared.setdefault('opencode_session', fallback) if state else fallback
+                headers['x-opencode-session'] = session
+            if 'user-agent' not in existing:
+                headers['User-Agent'] = 'LangBot/' + langbot.__version__
         if headers:
             args['extra_headers'] = headers
 
@@ -1853,7 +1993,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
         chunk_idx = 0
         role = 'assistant'
-        tool_call_state: dict[int, dict[str, typing.Any]] = {}
+        tool_call_state = _StreamToolCalls()
         think_state = _ThinkStripState() if remove_think else None
         reasoning_started = False
         reasoning_closed = False
@@ -1864,6 +2004,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
         async def _finish():
             """Emit the chunks that close a stream, in the order callers expect."""
+            # EOF without a finish reason must not turn a partial batch into a success.
+            pending = tool_call_state.drain(final=True)
+            if pending:
+                yield provider_message.MessageChunk(role=role, tool_calls=pending)
+
             if raw_content_parts:
                 yield provider_message.MessageChunk(
                     role=role,
@@ -1952,9 +2097,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                             # Stream explicit markers so downstream adapters and
                             # the debug page see the same format as non-streaming
                             # responses.
-                            if not reasoning_started:
+                            if not reasoning_started or reasoning_closed:
                                 delta_content = '<think>\n'
                                 reasoning_started = True
+                                reasoning_closed = False
                             else:
                                 delta_content = ''
                             delta_content += display_reasoning_content
@@ -1966,9 +2112,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                         if remove_think:
                             delta_content = delta_content or None
                         else:
-                            if not reasoning_started:
+                            if not reasoning_started or reasoning_closed:
                                 delta_content = '<think>\n'
                                 reasoning_started = True
+                                reasoning_closed = False
                             else:
                                 delta_content = ''
                             delta_content += display_reasoning_content
@@ -1987,7 +2134,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     if think_state is not None and delta_content:
                         delta_content = think_state.feed(delta_content)
 
-                    tool_calls = self._normalize_stream_tool_calls(delta.get('tool_calls'), tool_call_state)
+                    tool_calls = self._normalize_stream_tool_calls(
+                        delta.get('tool_calls'), tool_call_state, final=bool(finish_reason)
+                    )
 
                     if not delta_content and not tool_calls and not provider_fields and not finish_reason:
                         chunk_idx += 1
@@ -2165,9 +2314,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
                 results = []
                 for r in response.results:
+                    if r.get('index') is None:
+                        continue
                     results.append(
                         {
-                            'index': r.get('index', 0),
+                            'index': r['index'],
                             'relevance_score': r.get('relevance_score', 0.0),
                         }
                     )
@@ -2251,9 +2402,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         raw_results = data.get('results', []) if isinstance(data, dict) else []
         results = []
         for r in raw_results:
+            if r.get('index') is None:
+                continue
             results.append(
                 {
-                    'index': r.get('index', 0),
+                    'index': r['index'],
                     'relevance_score': r.get('relevance_score', r.get('score', 0.0)) or 0.0,
                 }
             )
@@ -2388,6 +2541,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             raise errors.RequesterError('Base URL required for model scanning')
 
         native_anthropic = self._requester_name() == 'anthropic-messages'
+        native_gemini = self._get_custom_llm_provider() == 'gemini'
+        if native_gemini:
+            # Bearer auth only works on Google's OpenAI-compatible model list.
+            base_url = self._gemini_openai_models_base(base_url)
         headers = {}
         models_url = f'{base_url}/models'
         if native_anthropic:
@@ -2425,6 +2582,12 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 model_id = item.get('id')
                 if not model_id:
                     continue
+                if urlsplit(base_url).hostname == 'opencode.ai':
+                    item = self._opencode_scan_payload(item)
+                    if item is None:
+                        continue
+                if native_gemini and model_id.startswith('models/'):
+                    model_id = model_id[len('models/') :]
 
                 models.append(self._enrich_scanned_model(model_id, item))
 

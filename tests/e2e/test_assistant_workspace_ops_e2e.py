@@ -53,7 +53,7 @@ async def test_workspace_disclosure_and_approved_pipeline_lifecycle(resources): 
         async with engine.connect() as connection:
             return (await connection.execute(sa.select(LegacyPipeline.uuid, LegacyPipeline.workspace_uuid))).all()
 
-    async def approve(operation, arguments, before):
+    async def approve(operation, arguments, before, *, dangerous=False):
         call = {'operation_id': operation, 'arguments': arguments}
         assert is_write('workspace_call', call)
         model.provider.invoke_llm.side_effect = [
@@ -74,7 +74,12 @@ async def test_workspace_disclosure_and_approved_pipeline_lifecycle(resources): 
         assert pending['status'] == 'approval'
         assert service.public_view(pending)['pending'][0]['arguments'] == call
         assert await stored() == before
-        result = await service.turn(manager, cid, 1, approved=True)
+        if dangerous:
+            from langbot.pkg.api.http.service.assistant import AssistantError
+
+            with pytest.raises(AssistantError, match='dangerous_confirmation_required'):
+                await service.turn(manager, cid, 1, approved=True)
+        result = await service.turn(manager, cid, 1, approved=True, confirm_dangerous=dangerous)
         assert result['status'] == 'ready'
         tool = next(msg for msg in result['messages'] if msg['role'] == 'tool')
         payload = json.loads(tool['content'])
@@ -90,5 +95,5 @@ async def test_workspace_disclosure_and_approved_pipeline_lifecycle(resources): 
     listed = await execute_tool(ap, reader, 'workspace_call', {'operation_id': 'pipeline.list'})
     assert listed['ok'] is True
     assert [(row['uuid'], row['name']) for row in listed['result']] == [(uuid, 'approval-e2e')]
-    await approve('pipeline.delete', {'pipeline_uuid': uuid}, [(uuid, manager.workspace_uuid)])
+    await approve('pipeline.delete', {'pipeline_uuid': uuid}, [(uuid, manager.workspace_uuid)], dangerous=True)
     assert await stored() == []

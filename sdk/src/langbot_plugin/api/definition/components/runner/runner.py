@@ -101,6 +101,18 @@ class Runner(BaseComponent):
         """Execute with per-invocation APIs, tracing, cancellation and completion."""
         if ctx._api is not None:
             raise RuntimeError("Runner context is already active")
+        if ctx.is_scheduled:
+            task = ctx.get_scheduled_task()
+            if task is None:
+                yield RunnerResult.run_failed(
+                    ctx.run_id,
+                    error="Missing or invalid scheduled task.",
+                    code="runner.invalid_schedule",
+                    retryable=False,
+                )
+                return
+            # Freeze the legacy Host projection before commands, files or model calls.
+            ctx.context.scheduled_task = task
         results: asyncio.Queue[RunnerResult] = asyncio.Queue(maxsize=256)
         ctx._api = _TracedRunAPI(self.get_run_api(ctx), ctx.run_id, results)
         ctx._results = results

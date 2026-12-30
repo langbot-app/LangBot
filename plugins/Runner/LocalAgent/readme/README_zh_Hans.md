@@ -6,6 +6,12 @@ Local Agent 是 LangBot 官方的进程内运行器。它在 LangBot 插件进�
 
 `plugin:langbot-team/LocalAgent/default`
 
+## SDK 兼容性
+
+此版本要求 `langbot-plugin>=0.7.38,<0.8`。请使用同一工作树的 Core、插件运行时和 SDK。版本不匹配时，运行时会在加载 Runner 前拒绝该插件包。CI 使用 `uv.lock` 和仓内 SDK 验证接口与行为。
+
+LocalAgent 通过 `ctx.get_scheduled_task()` 读取宿主核实过的任务，通过 `await ctx.get_prompt()` 获取本轮参考资料。后续工具循环复用这份上下文。
+
 ## 主要能力
 
 - 支持主模型与 fallback 模型切换。
@@ -41,6 +47,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `knowledge-bases` | `knowledge-base-multi-selector` | 否 | `[]` | 用于 RAG 的知识库 |
 | `advanced-settings` | `boolean` | 否 | `false` | 展开检索、工具、超时和上下文管理的高级参数；仅影响表单显示 |
 | `date-grounding` | `boolean` | 否 | `true` | 注入当前 UTC 日期，并提醒核实时效信息 |
+| `knowledge-tool-enabled` | `boolean` | 否 | `true` | 允许模型用 `knowledge` 工具主动补查已选且获授权的知识库。默认保留自动检索。支持段落阅读的 Core 和 SDK 可在全文库中按命中块阅读上下文，或按文档分页阅读。 |
 | `retrieval-top-k` | `integer` | 否 | `5` | 每个知识库请求的检索条数 |
 | `rerank-model` | `rerank-model-selector` | 否 | 空 | 可选重排模型 |
 | `rerank-top-k` | `integer` | 否 | `5` | 重排后保留的结果数 |
@@ -52,6 +59,12 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `context-reserve-tokens` | `integer` | 否 | `16384` | 为模型输出和 provider 开销预留的 token |
 | `context-keep-recent-tokens` | `integer` | 否 | `20000` | 压缩时保留的近期历史 token |
 | `context-summary-tokens` | `integer` | 否 | `8000` | 压缩摘要的最大 token |
+
+Core 向 Runner 提供只读工具 `knowledge`，编辑文档需单独授权。LocalAgent 0.2.24 不再自行注册该工具。升级时请配套部署支持此工具的 Core，再恢复流量。
+
+LocalAgent 0.2.24 绑定知识库后，默认开启主动检索（`knowledge-tool-enabled`）和自动检索（`knowledge-auto-retrieve`）。已保存的开关值优先，显式关闭后再添加知识库也不会重新开启。只想按需查库时，关闭自动检索并保留主动检索，模型不查库时检索次数为零。两项都关闭时不检索。其他插件仍可能独立召回记忆。
+
+模型可用 `knowledge` 的 `list`、`search`、`read` 列库、搜索和阅读原文。搜索范围限于已选且获授权的库。指定单库用 `kb_id`，指定多库用非空且不重复的 `kb_ids` 数组。结果为空时先看 `failed_kb_ids`，区分未命中与检索失败。
 
 ## 上下文管理
 
@@ -81,12 +94,12 @@ Local Agent 不按固定对话轮数截断历史，而是按最终 provider 消�
 ## 开发与测试
 
 ```bash
-uv sync --dev
+uv sync --locked --extra dev
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
 ```
 
-本地联调需要使用包含 Runner Protocol v1 的 LangBot Plugin SDK。若 LangBot 固定的 PyPI 版本缺少新实体，请先安装工作区中的本地 SDK，并使用 `uv run --no-sync` 启动，避免同步过程覆盖 editable 安装。
+在本插件目录执行以上命令。`uv` 通过 `../../../sdk` 加载同一工作树的开发版 SDK。
 
 ## 当前边界
 
@@ -121,4 +134,4 @@ SDK 支持的结构化提示词内容与消息元数据会保留；无效内容�
 
 ## Box 沙箱
 
-`box-enabled` 控制是否使用沙箱。`box-session-id-template` 默认 `{launcher_type}_{launcher_id}` 按聊天复用，使用 `{global}` 可在工作区共享，也支持 `{sender_id}`、`{bot_id}`、`{run_id}` 和请求变量。运行器选择 Box 并导入当前附件；成功完成后显式导出本次运行 outbox 的文件。
+`box-enabled` 控制是否使用沙箱。`box-session-id-template` 默认 `{launcher_type}_{launcher_id}` 按聊天复用，使用 `{global}` 可在工作区共享，也支持 `{sender_id}`、`{bot_id}`、`{run_id}` 和请求变量。只读附件不会打开 Box。执行命令时直接使用 Host 提供的完整路径，按需导入引用的附件并创建本轮 outbox。调用 `export_box_files` 交付选中的文件。

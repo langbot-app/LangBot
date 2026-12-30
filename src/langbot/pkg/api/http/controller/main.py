@@ -96,6 +96,7 @@ class HTTPController:
         # initialize() so the service layer is ready.
         self.mcp_mount: MCPMount | None = None
         self._routes_registered: bool = False
+        self.server_task: asyncio.Task | None = None
 
     async def initialize(self) -> None:
         # Register custom error handler for file size limit
@@ -138,7 +139,7 @@ class HTTPController:
                 except Exception as e:
                     self.ap.logger.error(f'Failed to start HTTP service: {e}')
 
-            self.ap.task_mgr.create_task(
+            server = self.ap.task_mgr.create_task(
                 exception_handler(
                     host=self.ap.instance_config.data['api'].get('host', '0.0.0.0'),
                     port=self.ap.instance_config.data['api']['port'],
@@ -148,7 +149,7 @@ class HTTPController:
                 scopes=[core_entities.LifecycleControlScope.APPLICATION],
             )
 
-            # await asyncio.sleep(5)
+            self.server_task = server.task
 
     async def _run_task(self, host: str, port: int, shutdown_trigger) -> None:
         """Serve the Quart app, fronted by the MCP dispatcher at /mcp.

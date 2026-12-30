@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import typing
 
+from langbot.pkg.i18n import t
+
 
 A2UI_CATALOG_ID = 'https://dingtalk.com/card/a2ui/catalogs/public/catalog.json'
 A2UI_MESSAGE_VERSION = 'v1.0'
@@ -30,7 +32,7 @@ def brand_components() -> list[dict[str, typing.Any]]:
         {
             'id': 'langbot-generated',
             'component': 'Text',
-            'text': 'AI-generated',
+            'text': t('AI-generated'),
             'variant': 'caption',
         },
         {

@@ -8,6 +8,7 @@ def write_qa_runner_plugin(plugin_root: Path) -> None:
     """Write a deterministic Runner plugin used by this E2E."""
     runner_dir = plugin_root / 'components' / 'runner'
     runner_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_root / 'README.md').write_text('# Runner QA\n\nDeterministic delivery checks.\n', encoding='utf-8')
     (plugin_root / 'assets').mkdir(parents=True, exist_ok=True)
     (plugin_root / 'assets' / 'icon.svg').write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>',
@@ -148,6 +149,16 @@ def write_qa_runner_plugin(plugin_root: Path) -> None:
                         logging.getLogger(__name__).warning('Runner trace probe')
                     content = f'{ctx.config.get("prefix", "e2e echo")}: {text}'
                     self.plugin.runner_inputs = getattr(self.plugin, 'runner_inputs', []) + [text]
+                    if text.startswith('media probe '):
+                        import hashlib
+
+                        (attachment,) = ctx.input.attachments
+                        resolved = await ctx.read_input_attachment(attachment)
+                        if resolved is None or resolved.ref != attachment.ref:
+                            raise RuntimeError('Missing or mismatched input attachment')
+                        content += f' sha256={hashlib.sha256(resolved.data).hexdigest()}'
+                    if text.startswith('scope probe '):
+                        content += f' [{ctx.conversation.session_id}]'
                     if text == 'lifecycle-counts':
                         content = json.dumps({'received': self.plugin.received, 'ran': self.plugin.runner_inputs})
                     if text.startswith('boundary probe'):

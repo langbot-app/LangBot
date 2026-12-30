@@ -4,7 +4,7 @@
 
 A Chat (formerly Pipeline) defines how AI handles and answers messages: which runner, model and prompt to use, and which plugin tools, MCP servers and skills the AI may call. In a bot's event routing, hand "message received" to a Chat; one Chat can be used by several bots.
 LangBot automatically creates a default Chat when first started. A new bot routes its messages to the default Chat. When you create the first model, it becomes the default Chat's model.
-Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (long text, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See Bots. The plugin list in a Chat only controls which plugin tools the AI may call.
+Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (message conversion, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See Bots. The plugin list in a Chat only controls which plugin tools the AI may call.
 You can create multiple Chats for different bots to adapt to different scenarios.
 A Chat can be configured with the following features:
 
@@ -39,22 +39,37 @@ When using external Agent platforms, LangBot explicitly passes the following par
 - `sender_name`: Sender name
 You can customize any variable through plugins.
 
+### Choose tools for an independent Agent
+Edit the Agent in Processors. With the default tool settings, each run picks up available tools that the Runner has permission to use, including tools from newly enabled plugins. In automatic mode, deselect a tool to exclude it while continuing to pick up new tools.
+To use a fixed list, switch to manual selection and select the tools you need. Leave the manual list empty to disable these tools. Existing manual selections are preserved. Platform actions have separate grants. Schedules and Agent Team assignments require explicit selections even when automatic mode is available for interactive runs.
+On a top-level Agent Team board task, choose **Sandbox → Separate for each Agent** before dispatch to give each Agent its own temporary `/workspace` on that card. The leader and workers can use the same filenames without overwriting one another. Pass the results in the handoff because teammates cannot open your local paths. Use the default **This task only** for a shared directory or for a workflow.
+Agent debugging and run logs show each tool call separately. You can inspect its arguments, result and errors even when the model reuses a call ID in a later turn.
+
 ### Set instructions for an Agent
 Open an Agent under **Processors** and choose a Runner that supports prompts. In **Preset instructions**, describe its role, working style and expected output. Use **Preview** to check Markdown, then save the Agent. A task brief can add requirements for one run.
 - **LocalAgent** uses the system message in the existing prompt. Example messages stay in the prompt. Choose a primary model, optional fallback models and a reasoning level where the model supports it.
+  When LocalAgent summarizes older messages, it saves the position of the last message in the summary. The next run loads history after that point, even if LocalAgent filtered out empty replies or unmatched tool results.
+  The run's token total includes any usage the model reports for summarizing history, even if the summary is empty and LocalAgent falls back to a local summary.
+  When a tool returns an image or file, LocalAgent keeps the current instruction, tool calls, results and attachment together, including any instructions you add between tool calls. If they still exceed the context window after history is compressed, the run fails. Check which tools have already run before retrying.
+  If a streaming or non-streaming model call times out before the first usable output and the run still has time, LocalAgent tries the next configured model. After accepting non-whitespace text or a tool call, it keeps the current model to avoid repeating work. Streaming preserves leading spaces and line breaks from the selected model; those from a failed candidate are discarded.
+  When a non-streaming model returns an empty tool call ID, LocalAgent assigns one so the next model request includes the matching result, even when several tools run together.
 - **Codex Agent** applies the session prompt when a new session starts. A resumed session keeps its original instructions. Enter a model name or leave it blank for the Codex default. Thinking budget options depend on the model.
 Available fields depend on the Runner. For a managed external Agent, edit instructions in its own platform if the Runner provides no instruction field.
 
 ### Prompt library
 With the built-in Agent, the **Prompt** field has two buttons:
 - **Prompt library** opens a dialog to search reviewed prompts shared on LangBot Space. Chats show Chat prompts by default and Agents show Agent prompts; you can switch to the other kind. Choose **Replace current prompt** or **Append to current prompt**, then save.
-- **Share** submits the current prompt to LangBot Space. Prompts containing credentials such as API keys or tokens are refused; emails, phone numbers and internal URLs need your confirmation. A prompt becomes public once it passes review.
+- **Share** submits the current prompt to LangBot Space. Prompts containing credentials such as API keys or tokens are refused; emails, phone numbers and internal URLs need your confirmation. A prompt becomes public once it passes review. See Share a prompt for the full steps with screenshots.
 With a LangBot Account bound to the instance you can favorite prompts. Favorites belong to the account, so they also appear on the LangBot Space website when you sign in with it.
 On the LangBot Space templates page, a prompt's **Use** button opens your LangBot instance (your dedicated Cloud instance if you have one, otherwise LangBot Cloud; the settings button next to it sets a self-hosted address). Pick an existing Chat or Agent, or create a new one, and the prompt is written into its prompt setting and takes effect immediately. Only runners with a prompt setting, such as the built-in Agent, can receive it.
 
 ## Other Configurations
+With speech recognition enabled, each recording in a message is transcribed in order. The duration limit applies to each recording. **Keep Original Voice** places each recording before its transcript. If a recording is too long or transcription fails, **Notify User** stops processing the message without replacing any recordings. **Ignore** keeps the affected recording and continues with the others.
 If a Chat's Runner plugin is still starting, LangBot waits up to 30 seconds for that installed, enabled plugin before reporting it unavailable. This does not install plugins or confirm permissions automatically. If the Runner is missing, open **Plugins** in the same Workspace to check installation, enablement and permission confirmation. For failed downloads, dependencies or initialization, inspect the installation task and Plugin Runtime logs, resolve the cause and retry. If the plugin is running but the selected Runner is absent, check the plugin version and select an available Runner in the Chat's AI settings. The monitoring error includes the failure details.
 Please refer to the descriptions in the configuration form.
+
+## Attachments in Debug Chat
+When you send several attachments, Debug Chat identifies each failed upload by filename. Your text and any successfully uploaded attachments still go through. If you send only attachments and every upload fails, no empty message is sent. If a file exceeds the size limit, reduce its size or split the document, then select and send just the failed files again.
 
 ## Deleting a Chat
 A Chat that a bot's event binding still points to cannot be deleted; the error lists the bots that use it. Point those bindings at another Chat or Agent first, then delete it. The same applies to Agents.

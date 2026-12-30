@@ -277,7 +277,11 @@ async def test_login_callback_rejects_downgraded_legacy_code(space_oauth_api):
 
 
 @pytest.mark.asyncio
-async def test_cloud_login_callback_reconciles_authorized_workspace_before_local_authentication(space_oauth_api):
+async def test_cloud_login_callback_reconciles_authorized_workspace_before_local_authentication(
+    space_oauth_api, monkeypatch
+):
+    initialize = AsyncMock()
+    monkeypatch.setattr('langbot.pkg.api.http.controller.groups.user.initialize_owner_timezone', initialize)
     application, client = space_oauth_api
     application.deployment.mode = 'cloud'
     calls: list[str] = []
@@ -293,7 +297,8 @@ async def test_cloud_login_callback_reconciles_authorized_workspace_before_local
 
     authenticated_account = application.user_service.authenticate_space_user.return_value[1]
 
-    async def authenticate(*_args):
+    async def authenticate(*_args, timezone):
+        assert timezone == 'Asia/Taipei'
         calls.append('authenticate')
         return 'space-login-token', authenticated_account
 
@@ -301,12 +306,15 @@ async def test_cloud_login_callback_reconciles_authorized_workspace_before_local
 
     response = await client.post(
         '/api/v1/user/space/callback',
-        json={'code': 'v4_oauth-code', 'state': 'opaque-login-state'},
+        json={'code': 'v4_oauth-code', 'state': 'opaque-login-state', 'timezone': 'Asia/Taipei'},
     )
 
     assert response.status_code == 200
     assert (await response.get_json())['data']['workspace_uuid'] == WORKSPACE_UUID
     assert calls == ['reconcile', 'authenticate']
+    initialize.assert_awaited_once_with(
+        application, application.workspace_collaboration_service.resolve_account_workspace.return_value, 'Asia/Taipei'
+    )
     application.directory_projection_service.reconcile_workspaces.assert_awaited_once_with((WORKSPACE_UUID,))
 
 

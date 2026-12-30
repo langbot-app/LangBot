@@ -15,9 +15,9 @@ Connecting n8n's visual workflow automation with LangBot's multi-platform bot fr
 ## Deploy LangBot in 3 Commands
 LangBot is a production-ready bot framework that connects to multiple messaging platforms and AI services including Dify, FastGPT, Coze, OpenAI, Claude, and Gemini. Deploy it instantly:
 ```bash
-cd your-workspace
-mkdir -p langbot-instance && cd langbot-instance
 curl -fsSL https://langbot.app/install.sh | bash
+
+# Windows PowerShell: irm https://langbot.app/install.ps1 | iex
 ```
 On first launch, LangBot initializes automatically. Open `http://127.0.0.1:5300` in your browser.
 Register your admin account when prompted. You'll land on the dashboard where you can manage bots, models, pipelines, and integrations.

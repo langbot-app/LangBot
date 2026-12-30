@@ -56,7 +56,7 @@ def main():
     )
     parser.add_argument(
         '--box-backend',
-        choices=('docker', 'host'),
+        choices=('docker', 'host', 'opensandbox'),
         default='docker',
         help='Host is an unsafe, loopback-only fixture lane, not Docker or a sandbox acceptance test',
     )
@@ -132,13 +132,15 @@ def main():
             parser.error(str(exc))
     if args.mixload_profile is not None and args.suite != 'endurance':
         parser.error('--mixload-profile requires --suite endurance')
+    if args.box_backend == 'opensandbox' and args.suite != 'endurance':
+        parser.error('OpenSandbox requires --suite endurance')
     if args.box_backend == 'host':
         if args.plugins is None or args.plugins.resolve() != (ROOT / 'plugins').resolve():
             parser.error('Host requires --plugins pointing to this checkout’s bundled trusted fixtures')
         if args.plugin_wheelhouse is None or not any(args.plugin_wheelhouse.glob('*.whl')):
             parser.error('Host requires --plugin-wheelhouse with prefetched local wheels')
         if args.suite == 'endurance' and args.mixload_profile is None:
-            parser.error('Host endurance requires --mixload-profile; the stock verifier is Docker only')
+            parser.error('Host endurance requires --mixload-profile; the stock verifier requires isolated containers')
     elif args.plugin_wheelhouse is not None:
         parser.error('--plugin-wheelhouse is only supported for --box-backend host')
     if args.output.exists():

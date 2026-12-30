@@ -33,7 +33,7 @@ If a change modifies SDK entities, component APIs, action protocols, `lbp rt`, o
 
 The process entrypoint is small and layered:
 
-1. `main.py` delegates to `langbot.__main__.main()`.
+1. `main.py` delegates to `langbot.__main__.main()`. On Linux the Core server uses uvloop when installed to reduce cross-thread wakeup costs. Other platforms, environments without uvloop, and the migration command use the default asyncio event loop. The entrypoint does not change the process-wide loop policy. After application shutdown, the entrypoint uses `asyncio.Runner` to cancel and join remaining tasks before closing the loop. This lets WebSocket handlers and their workers release context-local state in the tasks that acquired it.
 2. `src/langbot/__main__.py` parses `--standalone-runtime`, `--standalone-box`, and `--debug`, checks dependencies, generates missing config/data files, and calls `pkg.core.boot.main()`.
 3. `pkg/core/boot.py` executes startup stages in order: `LoadConfigStage`, `GenKeysStage`, `SetupLoggerStage`, `BuildAppStage`, `ShowNotesStage`.
 4. `BuildAppStage` constructs the `Application` object by wiring managers, services, runtime connectors, and controllers.
@@ -138,6 +138,7 @@ Platform code lives under `pkg/platform/`.
 - `botmgr.py` owns runtime bots, routing rules, event logging, webhook pushing, and adapter lifecycle.
 - Bots store `message_policy` (trigger, safety, general output and plugin enablement; routes may override it) and exclusive Agent/Pipeline/Workflow routes in `event_bindings` and independent plugin subscriptions in `plugin_processors` (`processor_uuid`, `enabled`). Subscriptions resolve event patterns from the installed Runner and fan out alongside the primary route. Configuration, state, debug and run logs belong to the reusable processor instance.
 - `sources/` contains adapter implementations. Each adapter subclasses `langbot_plugin.api.definition.abstract.platform.adapter.AbstractMessagePlatformAdapter` from the SDK.
+- Core reads platform manifests without importing unused adapters. The first Bot to need a cold SDK starts an import on a dedicated single worker. Other cold starts wait on Core and check their saved configuration again before submitting work. Cached adapters and runtime lookups do not wait for imports. An admitted import may finish and populate the class cache after its caller leaves. Before registering a Bot, Core rechecks its saved state under the runtime lock. Feishu registration explicitly requests its SDK on the default executor. Both import paths expose the Core loop to SDKs that capture it during import.
 - Platform entities such as `MessageChain`, `Image`, `At`, `Voice`, and events come from the SDK (`sdk/`, `langbot_plugin`), not from Core.
 - `pkg/platform/image_urls.py` renews image references in authorized monitoring/history responses and before Host model attempts without downloading. The shared resource URL catalog persists renewed URLs behind stable references. OneBot connection-local state in `adapters/aiocqhttp/image_urls.py` identifies the implementation lazily and reuses NapCat credentials until their returned TTL expires. Other implementations use standard `get_msg` when the URL's creation or last successful check is at least 30 minutes old. URLs can be shared across Workspaces; bot ownership checks, credentials and original message identities remain scoped to their connection.
 
@@ -164,6 +165,7 @@ Agent orchestration lives under `pkg/agent/`; model providers and tools live und
 
 - `modelmgr/` manages configured model providers and requesters.
 - `pkg/agent/runner/` discovers plugin Runner components, resolves bindings, constructs run-scoped context/resources, and records execution state.
+- [Reliable Agent handoff](dev-docs/architecture/event-handoff.md) uses the existing event, binding, run ledger and Artifact references for private asynchronous Host requests.
 - `tools/toolmgr.py` aggregates tools from native tools, plugin tools, external MCP servers, and skill-authoring tools.
 - `tools/loaders/mcp.py` is the MCP client side: external MCP servers that LangBot connects to for agent tools.
 - RAG lives across `pkg/rag/`, `pkg/vector/`, model services, and plugin KnowledgeEngine actions.
@@ -193,12 +195,49 @@ The Plugin Runtime supports stdio and WebSocket control transports. Direct local
 
 ## Box Runtime and Skills
 
-Runner plugins own sandbox policy: enablement, reuse-key interpolation, acquisition,
+For lifecycle ownership, deployment and rollback, see [Box lifecycle](dev-docs/architecture/box-lifecycle.md).
+
+Core owns Workspace settings, entitlement projection, retention and transfer limits,
+and turn ownership. Core reads deployment policy through `pkg/box/config.py` and
+Workspace settings through `pkg/box/settings.py`. Box Runtime advertises capabilities
+during INIT and enforces physical capacity, process limits and filesystem boundaries.
+
+Runner plugins choose sandbox enablement, reuse-key interpolation, acquisition,
 binding, and explicit file import/export. The Host exposes authenticated resource
 APIs (`get_box_status`, `list_boxes`, `acquire_box`) and run-bound operations
 (`bind_box`, `import_box_attachments`, `export_box_files`, `reply_files`). Box Runtime
-owns atomic capacity enforcement and container reuse/lifecycle. Reusing an existing
+owns backend lifecycle and atomically enforces capacity on acquisition. Reusing an existing
 Box is allowed when no additional capacity remains.
+
+One `BoxRunContext` holds the execution identity, Workspace selection, Box
+receipts, binding, turns, MCP sessions, attachment spools and output ownership. Runner, Agent and
+workflow invocations attach it to the current Query. Assistant passes the same
+context directly. Preparation claims the Query before the first asynchronous
+resource lookup. Each invocation owns its input references and read budgets.
+Closing rejects new work before cleanup locks are acquired.
+Release clears the references and allows another invocation to use that Query.
+
+`BoxScope` identifies an owner. A binding stores one immutable `SessionHandle`
+for a specific incarnation. `ctx.open_box()` sends one run-scoped action to
+the Host. The Host serializes opens and binds, checks the creation receipt
+against a direct lookup, and returns only the confirmed binding. A conflicting
+key fails before allocation. A failed bind does not imply that a shared
+environment can be deleted. Explicit listing and binding remain available.
+Workflow steps pin one generation and never adopt a timeout successor.
+
+Runtime status counts running slots, including in-flight starts and cleanup.
+Core can only narrow the reported availability. Status reads never increase
+the node limit. New self-hosted configuration sets
+`box.allow_workspace_capacity_expansion` to false. An absent key retains the
+previous policy on settings changes and acquisition. The atomic admission
+decision also checks resource units and the creation queue.
+
+Turn holds keep a managed environment available across commands. With
+`managed_turn_lease`, Core requests a 120-second lease and renews confirmed holds
+every 40 seconds. Renewals cannot create, wake or reacquire sessions. Waiting
+for an interaction rotates the token, and finish stops renewal before release.
+Each in-flight operation remains counted separately. Unleased clients keep
+their existing release and idle-expiry behavior.
 
 A run binds one Box before native sandbox tools or file transfer. The Host does not
 choose a conversation scope or stage attachments before starting the Runner. Input
@@ -207,23 +246,47 @@ the run. Output export requires explicit normalized absolute sandbox file paths 
 opaque handles scoped to that run. The selected files are validated as one batch
 before registration; successful export removes only those files, and cleanup
 failure is a warning with accepted handles retained. Writing an outbox file alone
-does not deliver it. Core and Plugin Runtime must provide the selected-path API;
-LocalAgent CI verifies this contract against the latest stable published SDK.
-`message.completed.file_ids` attaches explicitly exported files to Pipeline output;
-Agents send them explicitly with `ctx.reply_files()`, subject to event reply permission.
-The Pipeline wrapper never scans a Box. Binding ends with the run; the reusable Box
-remains subject to Runtime idle expiry. Legacy shared workspace files survive expiry.
-In explicit network mode Runtime owns the workspace and removes it after the backend
-has stopped; reusable session files last only for that session.
-Network runs bind a Runtime session generation. Bound execution and transfer
-cannot use a replacement with the same Box ID; stale cleanup leaves that
-replacement intact. A new run must acquire and bind explicitly.
+does not deliver it. `message.completed.file_ids` attaches explicitly exported
+files to Pipeline output. Agents send them with `ctx.reply_files()`, subject to
+event reply permission. The Pipeline wrapper never scans a Box. The Runner
+uses `selected_ids` to distinguish the current batch from earlier pending
+files. A malformed or missing selection is terminal. Closing
+a run fences file access before cleanup, then releases its holds. A reusable
+session may outlive its run. Runtime removes temporary storage after confirmed
+stop. Named volumes and managed file leases have separate retention policies.
+
+Network runs bind a Runtime session generation. External deletion, TTL expiry
+and unrelated replacement fence both execution and file transfer, even when
+the Box ID is reused. Stale cleanup leaves the replacement intact.
+Only a trusted Runtime `command_timeout` retirement permits an open run to
+recover its binding. Runtime checks the retired generation and Workspace
+placement before creating or returning its recorded successor. Core rechecks
+the run, placement, Box ID, backend and configuration revision before adopting
+that generation. A command rejected before execution for that retirement may
+be retried once. Timed-out commands and commands with unknown outcomes are
+never automatically replayed. Before publishing the recovered environment to
+the next operation, Core restores successfully imported inputs at their prior
+paths. Retained files must match their original digests. User edits are never
+overwritten during recovery. Intermediate results in lost temporary storage
+cannot be recreated this way.
+
+Native file tools pass a typed request to the public SDK client. The
+`typed_file_operations` RPC carries session policy and one validated operation.
+Core never sends a guest script for these tools. Runtime checks generation,
+mounts, admission, quotas and timeouts under the same lifecycle as EXEC.
+Each provider chooses its own adapter. A file result bypasses command preview
+formatting. An ambiguous write or edit cannot be automatically replayed.
+Process probes, stops and relay connections pin both session and process
+generations so a delayed request cannot reach a same-name restart.
+
 Box is the optional sandbox subsystem used by native execution tools, stdio MCP servers, agent-side skill authoring, and managed processes. Skill storage and read-only access are Core responsibilities and remain available without Box. Core and Box communicate exclusively over authenticated RPC; Core never shares a filesystem with Box and user host mounts are not supported.
 
 In this repo:
 
 - `pkg/box/service.py` is the application-facing facade for exec, sessions, managed processes, status, reconnects, and sandbox profiles.
-- Its internal `prepare_skill_artifact` seam checks a pinned repository publication and prepares the Runtime's own verified cache over authenticated RPC. Each execution composes artifact references from authorized run pins; user execution payloads cannot choose cache digests or host mounts. See [Runtime artifact cache](dev-docs/BOX_ARTIFACT_CACHE.md).
+- `pkg/box/backend_policy.py` applies deployment defaults and checks Runtime capabilities for the selected Workspace. Assistant and private Agent operations share the storage policy for backend compatibility, SDK support and mount requirements. A conflicting storage advertisement blocks acquisition and retirement. Core retains control of authorization and Cloud admission. Runners keep the existing Box calls.
+- `pkg/box/billing.py` checks the Runtime billing protocol, balance and pricing revision for platform-funded compute. It reports confirmed windows to Space and acknowledges only accepted batches. The backend policy maps the signed connection to provider-specific options. Workspace and deployment credentials do not create platform usage events. Every Cloud session still requires a fresh admission grant. Only OpenSandbox is registered for platform funding. The SDK retains the original E2B usage codec for compatibility. Managed OpenSandbox verifies the signed account binding against the Box deployment and only accepts platform funding. The Runner cannot supply a connection, billing revision or credentials.
+- BoxService's internal `prepare_skill_artifact` seam checks a pinned repository publication and prepares the Runtime's own verified cache over authenticated RPC. Each execution composes artifact references from authorized run pins; user execution payloads cannot choose cache digests or host mounts. See [Runtime artifact cache](dev-docs/BOX_ARTIFACT_CACHE.md).
 - [Outbox export failures](dev-docs/BOX_OUTBOX_EXPORT.md) documents bounded reads, permission fallback, and cleanup after Runner acceptance.
 - `pkg/box/connector.py` connects to the Box Runtime over stdio when Core launches it (Windows, Linux and macOS alike), or over WebSocket for Docker, `--standalone-box`, or an explicit `box.runtime.endpoint`. The rule is shared with the Plugin Runtime connector through `ManagedRuntimeConnector.select_runtime_transport()`.
 - Core-launched Box subprocesses receive a stable `LANGBOT_BOX_INSTANCE_ID`:
@@ -253,7 +316,7 @@ In `sdk/`:
 
 - `src/langbot_plugin/box/server.py` implements `lbp box` and the WebSocket endpoints on `:5410`.
 - `src/langbot_plugin/box/runtime.py` owns sandbox sessions, Runtime-private workspaces, artifact cache mounts, quotas, and managed processes.
-- `backend.py`, `nsjail_backend.py`, and `e2b_backend.py` implement sandbox backends.
+- `backend.py`, `nsjail_backend.py`, `e2b_backend.py` and `opensandbox_backend.py` implement sandbox backends. OpenSandbox uses Runtime-owned connection settings. Assistant and private Agent workspaces can use Docker named volumes or remote lifecycle API snapshots. Only Box resolves the service account and image for the trusted Workspace. Network policy and storage capabilities travel through Box RPC.
 - `src/langbot_plugin/skill_store.py` is consumed by Core, not Box. Activation
   pins the first revision for a run in Host-owned run ledger metadata; instructions,
   resource reads, execution mounts, and revision-scoped dependency state use that
@@ -322,6 +385,8 @@ Maintenance rule: when adding, removing, or changing an HTTP endpoint that shoul
 Persistence is centered on `pkg/persistence/mgr.py`.
 
 - SQLite is the default database; PostgreSQL is supported.
+- Independent single-workspace OSS reads on pooled file SQLite use one fixed, UUID-bound SELECT for the Workspace directory and execution state. Each binding check reads a fresh snapshot and applies the same lifecycle, generation, and fence checks. Caller-owned transactions keep their session and pending changes. A separate fixed metadata lookup can use the same connection path under an explicit matching Workspace scope. Plugin admission and reconciliation also use fresh parameterized reads for installation flags, individual settings and the ordered Workspace directory. Other scopes and backends retain the scoped read path.
+- File SQLite retains up to 15 workers across adjacent bursts and reuses recently returned connections first. Once more than five connections have been in use together, 30 seconds without parallel borrowing allows the WAL pool to retire when all connections are back. New checkouts go to a fresh pool while old workers close. Shutdown waits for that cleanup. Shared in-memory databases never retire on idle.
 - Every SQLite connection sets a 30-second `busy_timeout` for concurrent writer bursts and a 64 MiB `journal_size_limit`, including connections recreated after migration or pool disposal. SQLite's default automatic checkpoint policy and synchronous setting remain unchanged. The limit reduces retained WAL space when the WAL resets; it does not cap active transactions or WAL pinned by readers. Online maintenance does not periodically force checkpoints or truncate WAL files. Diagnose persistent excess growth by checking checkpoint progress and actual transaction lifetimes, then shorten the responsible transaction rather than forcing readers to finish.
 - After schema initialization and migration, every SQLite startup completes `wal_checkpoint(TRUNCATE)` before runtime setup and producers start. Lock waits allow up to 60 seconds; checkpoint I/O may take longer. An incomplete checkpoint fails startup without undoing successful migrations, and the next startup retries even at schema head. The connection busy timeout is restored afterward. PostgreSQL is unaffected.
 - SQLite files use incremental auto-vacuum. Migration `0042_sqlite_incremental_vacuum` converts existing files before producers start, with a verified backup and restoration on conversion failure when a full rebuild is required. Fresh files enable the format before creating tables. Monitoring cleanup reclaims free pages in independent adaptive batches (1–512 pages, starting at 8, targeting 25 ms), pausing 250 ms between batches and starting no new batches after a two-second round budget. Busy writers take priority. No full `VACUUM` or forced WAL checkpoint runs during online cleanup.

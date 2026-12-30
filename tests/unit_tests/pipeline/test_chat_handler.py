@@ -273,6 +273,35 @@ class TestChatMessageHandlerReal:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize('is_stream', [False, True])
+    async def test_attachment_only_completion_with_empty_tool_calls(
+        self, fake_app, mock_event_ctx, chat_session, is_stream
+    ):
+        """Log formatting must not interrupt an attachment-only response."""
+        from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
+        from langbot_plugin.api.entities.builtin.provider.message import Message
+
+        from tests.factories import text_query
+
+        fake_app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
+        query = text_query('send the report')
+        query.session = chat_session
+        query.adapter.is_stream_output_supported = AsyncMock(return_value=is_stream)
+        query.adapter.create_message_card = AsyncMock()
+        attachments = MessageChain([File(name='report.txt', base64='b2s=')])
+
+        async def run_from_query(_query):
+            yield Message(role='assistant', content=None, tool_calls=[], attachments=attachments)
+
+        fake_app.agent_run_orchestrator.run_from_query = run_from_query
+        handler = get_chat_handler().ChatMessageHandler(fake_app)
+        results = [result async for result in handler.handle(query)]
+
+        assert len(results) == 1
+        assert results[0].result_type == get_entities().ResultType.CONTINUE, results[0].debug_notice
+        assert query.resp_messages[-1].get_content_platform_message_chain() == attachments
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('is_stream', [False, True])
     async def test_closing_handler_closes_agent_run_in_same_task(
         self, fake_app, mock_event_ctx, chat_session, is_stream
     ):

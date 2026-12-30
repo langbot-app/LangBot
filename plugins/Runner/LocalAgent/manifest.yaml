@@ -3,11 +3,11 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: LocalAgent
-  version: 0.2.22
+  version: 0.2.24
   compatibility:
     langbot:
-      # schedule.*, workflow.* and web.* operations first ship in 4.12.0.
-      min: "4.12.0"
+      # The runtime also enforces the SDK minimum for open_box in requirements.txt.
+      min: "4.12.4"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent
   label:
     en_US: Local Agent
@@ -78,7 +78,6 @@ spec:
       - knowledge.file.delete
       - knowledge.file.list
       - knowledge.file.store
-      - knowledge.parser.list
       - mcp.resource.list
       - mcp.resource.read
       - mcp.resource.templates
@@ -227,7 +226,6 @@ spec:
       - bot.platform_api
       - bot.read
       - config.read
-      - knowledge.parser
       - knowledge.read
       - knowledge.vector
       - langbot.info

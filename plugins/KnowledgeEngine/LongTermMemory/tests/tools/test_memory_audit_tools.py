@@ -96,8 +96,10 @@ async def test_remember_writes_audit_entry():
 
 
 @pytest.mark.asyncio
-async def test_processor_memory_round_trip_and_scope_isolation():
+@pytest.mark.parametrize("auto_recall", [True, False])
+async def test_processor_memory_round_trip_and_scope_isolation(auto_recall):
     plugin = FakePlugin()
+    plugin.get_config = lambda: {"auto_recall_enabled": auto_recall}
     plugin.storage["kb_configs"] = json.dumps(
         {"kb-1": {"embedding_model_uuid": "emb-1", "isolation": "session"}}
     ).encode()
@@ -186,3 +188,50 @@ async def test_forget_does_not_report_success_when_backend_keeps_record():
     plugin.vector_delete = no_delete
     with pytest.raises(RuntimeError, match="did not remove"):
         await plugin.memory_store.delete_episode_by_id("kb-1", "kept", "bot-1:group_1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isolation", ["session", "bot"])
+async def test_delegated_episode_isolation_and_optional_recall(isolation):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from components.event_listener.memory_injector import MemoryInjector
+
+    plugin = FakePlugin()
+    plugin.storage["kb_configs"] = json.dumps(
+        {"kb-1": {"embedding_model_uuid": "emb-1", "isolation": isolation}}
+    ).encode()
+    enabled = False
+    plugin.get_config = lambda: {"auto_recall_enabled": enabled}
+    write, read, injector = Remember(), RecallMemory(), MemoryInjector()
+    write.plugin = read.plugin = injector.plugin = plugin
+    a, b = ("project-" + ch * 64 for ch in "ab")
+
+    def member(agent, scope=a):
+        return SimpleNamespace(host_trigger="schedule", project_scope_id=scope, scheduled_agent_id=agent,
+                               knowledge_base_ids=["kb-1"], sender_id="scheduler", bot_uuid=None)
+
+    await write.call({"content": "PRIVATE_PROFILE"}, _session(), 1)
+    query = {"query": "test", "project_scope_id": a}
+    assert (await write.call({"content": "VERIFIED_COMMAND", "project_scope_id": b}, member("analyst"), 2)).startswith("Remembered")
+    shared = await read.call(query, member("qa"), 3)
+    assert "VERIFIED_COMMAND" in shared and "PRIVATE_PROFILE" not in shared
+    assert "agent:analyst" in shared and "scheduler" not in shared
+    assert "VERIFIED_COMMAND" not in await read.call(query, _session(), 4)
+    assert "VERIFIED_COMMAND" not in await read.call(query, member("qa", b), 5)
+    lost_kb = member("qa")
+    lost_kb.knowledge_base_ids = []
+    for denied in [lost_kb, member("qa", ""), member("qa", "global"), member("", a)]:
+        assert (await read.call(query, denied, 6)).startswith("Error:")
+        assert (await write.call({"content": "unauthorized"}, denied, 7)).startswith("Error:")
+    assert len(plugin.records) == 2
+    plugin.memory_store.load_session_profile = AsyncMock(side_effect=AssertionError("personal read"))
+    plugin.memory_store.load_speaker_profile = AsyncMock(side_effect=AssertionError("personal read"))
+    for enabled, scope, expected in [(False, a, False), (True, a, True), (True, b, False)]:
+        event = SimpleNamespace(trigger="schedule.triggered", project_scope_id=scope, knowledge_base_ids=["kb-1"],
+                                agent_id="qa", tools=["recall_memory"], query_text="command", context_text="")
+        await injector._agent_context(SimpleNamespace(event=event))
+        assert ("VERIFIED_COMMAND" in event.context_text) == expected
+        assert "PRIVATE_PROFILE" not in event.context_text
+    plugin.memory_store.load_session_profile.assert_not_awaited()
+    plugin.memory_store.load_speaker_profile.assert_not_awaited()

@@ -7,6 +7,9 @@ and runtime model/provider behavior without calling real LLM APIs.
 
 from __future__ import annotations
 
+import asyncio
+import threading
+
 import pytest
 from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
@@ -463,6 +466,50 @@ async def test_runtime_provider_invoke_embedding_returns_vectors(runtime_provide
 
     assert len(result) == 2
     assert result[0] == [0.1, 0.2, 0.3]
+
+
+@pytest.mark.asyncio
+async def test_runtime_provider_records_cancelled_local_embeddings(runtime_provider, runtime_embedding_model):
+    from langbot.pkg.provider.modelmgr.requesters.chromaembed import ChromaEmbedding
+
+    app = runtime_provider.requester.ap
+    runtime_provider.requester = ChromaEmbedding(app, {})
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+
+    def embed(_texts):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(10)
+        return [[1.0]]
+
+    runtime_provider.requester._embedding_function = embed
+
+    def invoke(message_id):
+        return runtime_provider.invoke_embedding(
+            runtime_embedding_model, [message_id], execution_context=TEST_EXECUTION_CONTEXT, message_id=message_id
+        )
+
+    try:
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            running = group.create_task(invoke('running'))
+            await started.wait()
+            queued = group.create_task(invoke('queued'))
+            await asyncio.sleep(0)  # Let the second invocation submit while the worker is occupied.
+            for task in (queued, running):
+                task.cancel('caller cancelled')
+                with pytest.raises(asyncio.CancelledError, match='caller cancelled'):
+                    await task
+    finally:
+        release.set()
+        # Drain the shared worker before another test uses its capacity.
+        await runtime_provider.requester.invoke_embedding(runtime_embedding_model, ['drain'])
+
+    records = [call.kwargs for call in app.monitoring_service.record_embedding_call.await_args_list]
+    assert [(r['message_id'], r['status'], r['error_message']) for r in records] == [
+        ('queued', 'error', 'Embedding invocation cancelled'),
+        ('running', 'error', 'Embedding invocation cancelled'),
+    ]
 
 
 @pytest.mark.asyncio

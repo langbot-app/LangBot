@@ -113,6 +113,8 @@ class PgVectorDatabase(VectorDatabase):
     create a fresh schema, but it uses the same explicit tenant keys.
     """
 
+    supports_chunk_reuse = True
+
     def __init__(
         self,
         ap: app.Application,

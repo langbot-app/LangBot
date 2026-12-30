@@ -451,7 +451,7 @@ class WecomBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         if hasattr(self.bot, 'set_card_source'):
             self.bot.set_card_source(
                 {
-                    'icon_url': 'https://raw.githubusercontent.com/RockChinQ/LangBot/master/res/logo-blue.png',
+                    'icon_url': 'https://raw.githubusercontent.com/langbot-app/LangBot/master/res/logo-blue.png',
                     'desc': 'LangBot',
                     'desc_color': 0,
                 }

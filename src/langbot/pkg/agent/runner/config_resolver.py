@@ -55,6 +55,15 @@ class RunnerConfigResolver:
         ):
             raise ValueError("Agent config field 'allowed_skills' must be a list of skill names or null")
 
+        if 'excluded_tools' in config:
+            if 'allowed_tools' in config:
+                raise ValueError("Agent config cannot specify both 'allowed_tools' and 'excluded_tools'")
+            excluded = config['excluded_tools']
+            if not isinstance(excluded, list) or any(
+                not isinstance(name, str) or not name or name != name.strip() for name in excluded
+            ):
+                raise ValueError("Agent config field 'excluded_tools' must be a list of tool names")
+
         for configured_runner_id, runner_config in runner_configs.items():
             if not isinstance(configured_runner_id, str) or not configured_runner_id:
                 raise ValueError("Agent config field 'runner_config' must use non-empty string runner IDs")

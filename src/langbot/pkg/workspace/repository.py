@@ -13,26 +13,7 @@ from ..entity.persistence.workspace import (
     WorkspaceMembership,
     WorkspaceSource,
 )
-
-
-_WORKSPACE_COLUMNS = Workspace.__table__.c
-_EXECUTION_COLUMNS = WorkspaceExecutionState.__table__.c
-_EXECUTION_PROJECTION = (
-    sqlalchemy.select(
-        _WORKSPACE_COLUMNS.uuid,
-        _WORKSPACE_COLUMNS.instance_uuid,
-        _WORKSPACE_COLUMNS.source,
-        _WORKSPACE_COLUMNS.status,
-        _WORKSPACE_COLUMNS.created_at,
-        _EXECUTION_COLUMNS.instance_uuid.label('execution_instance_uuid'),
-        _EXECUTION_COLUMNS.active_generation,
-        _EXECUTION_COLUMNS.state,
-        _EXECUTION_COLUMNS.write_fenced,
-        _EXECUTION_COLUMNS.source.label('execution_source'),
-    )
-    .outerjoin(WorkspaceExecutionState.__table__, _EXECUTION_COLUMNS.workspace_uuid == _WORKSPACE_COLUMNS.uuid)
-    .where(_WORKSPACE_COLUMNS.uuid == sqlalchemy.bindparam('workspace_uuid'))
-)
+from ..persistence.repositories.workspace_execution import read_execution_projection
 
 
 class WorkspaceRepository:
@@ -71,8 +52,7 @@ class WorkspaceRepository:
     async def get_execution_projection(self, workspace_uuid: str) -> dict[str, typing.Any] | None:
         """Read current fencing records without flushing caller-owned writes."""
         with self.session.no_autoflush:
-            result = await self.session.execute(_EXECUTION_PROJECTION, {'workspace_uuid': workspace_uuid})
-        row = result.mappings().first()
+            row = await read_execution_projection(self.session, workspace_uuid)
         if row is None:
             return None
         projection = dict(row)

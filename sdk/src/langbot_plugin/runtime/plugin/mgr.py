@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from langbot_plugin.runtime.plugin.worker_watchdog import (
     WorkerWatchdog,
+    cancel_and_join,
     supervise_liveness,
 )
 from langbot_plugin.entities.io.actions.enums import CommonAction
@@ -49,7 +50,6 @@ from langbot_plugin.api.entities.builtin.runner.session_controls import SessionC
 from langbot_plugin.api.definition.components.knowledge_engine.engine import (
     KnowledgeEngine,
 )
-from langbot_plugin.api.definition.components.parser.parser import Parser
 from langbot_plugin.api.definition.components.webhook import Webhook
 from langbot_plugin.entities.io.actions.enums import (
     RuntimeToLangBotAction,
@@ -88,6 +88,7 @@ from langbot_plugin.runtime.plugin.worker_launcher import (
 )
 from langbot_plugin.runtime.plugin.restart_coordinator import (
     PluginRestartCoordinator,
+    RestartCircuitCapacityError,
     RestartPermit,
 )
 
@@ -107,6 +108,21 @@ _SHARED_TRANSPORT_READY_TIMEOUT_SEC = 120.0
 _SHARED_SLOT_ATTACH_TIMEOUT_SEC = 120.0
 _PLUGIN_WORKER_STOP_TIMEOUT_SEC = 5.0
 _RECONCILE_APPLY_WINDOW = 16
+
+# LangRAG now owns parsing. Keep installed files intact for rollback, but
+# never import the retired plugin against an SDK without the Parser component.
+_RETIRED_PARSER = ("langbot-team", "GeneralParsers")
+
+
+async def _await_worker_cleanup(operation: typing.Awaitable[typing.Any]) -> None:
+    """Treat a cancelled cleanup RPC like other best-effort transport failures."""
+    # Owner cancellation still propagates from gather. A cancelled child
+    # must not abort the remaining teardown or leave a draining slot behind.
+    (result,) = await asyncio.gather(operation, return_exceptions=True)
+    if isinstance(result, asyncio.CancelledError):
+        raise RuntimeError("Worker cleanup operation cancelled") from result
+    if isinstance(result, BaseException):
+        raise result
 
 
 def _next_restart_delay(delay: float, consecutive_failures: int) -> float:
@@ -632,10 +648,13 @@ class PluginManager:
     def _revoke_registration_capabilities_for_binding(
         self,
         binding: InstallationBinding,
-    ) -> None:
+    ) -> bool:
+        pending = False
         for key, registration in list(self._pending_registrations.items()):
             if registration.binding == binding:
                 self._pending_registrations.pop(key, None)
+                pending = True
+        return pending
 
     @staticmethod
     def _windows_plugin_environment() -> dict[str, str]:
@@ -807,6 +826,15 @@ class PluginManager:
         except Exception as e:  # noqa: BLE001 - diagnostics must stay best-effort
             logger.warning(f"Failed to notify plugin diagnostic for {plugin_id}: {e}")
 
+    @staticmethod
+    def _legacy_plugin_paths() -> list[str]:
+        return [
+            path
+            for path in glob.glob("data/plugins/*")
+            if os.path.basename(path) != "__".join(_RETIRED_PARSER)
+            and os.path.isdir(path)
+        ]
+
     async def ensure_all_plugins_dependencies_installed(self):
         semaphore = asyncio.Semaphore(2)
 
@@ -837,9 +865,7 @@ class PluginManager:
                     tail,
                 )
 
-        plugin_paths = [
-            path for path in glob.glob("data/plugins/*") if os.path.isdir(path)
-        ]
+        plugin_paths = self._legacy_plugin_paths()
         current_paths = set(plugin_paths)
         for stale_path in self._dependency_errors.keys() - current_paths:
             self._dependency_errors.pop(stale_path, None)
@@ -849,10 +875,7 @@ class PluginManager:
         # A control socket alone is not enough: LangBot must first fence this
         # Runtime to one Workspace/generation through SET_RUNTIME_CONFIG.
         await self.context.wait_for_workspace_binding()
-        for plugin_path in glob.glob("data/plugins/*"):
-            if not os.path.isdir(plugin_path):
-                continue
-
+        for plugin_path in self._legacy_plugin_paths():
             try:
                 self.start_plugin_supervisor(plugin_path)
             except RuntimeError as exc:
@@ -1158,9 +1181,16 @@ class PluginManager:
 
         previous = self.context.activate_installation_binding(binding)
         if previous is not None and previous != binding:
-            async with self._installation_lifecycle_semaphore():
-                await self._revoke_installation_runtime(previous)
-        self._active_binding_by_uuid[binding.installation_uuid] = binding
+            # Activation already fenced the old revision. Finish revocation
+            # and update the manager index before releasing the operation lock.
+            async def replace(old: InstallationBinding) -> None:
+                async with self._installation_lifecycle_semaphore():
+                    await self._revoke_installation_runtime(old)
+                self._active_binding_by_uuid[binding.installation_uuid] = binding
+
+            await self._complete_installation_transition(replace(previous))
+        else:
+            self._active_binding_by_uuid[binding.installation_uuid] = binding
 
         if artifact is None:
             self._installations.pop(binding, None)
@@ -1168,6 +1198,11 @@ class PluginManager:
                 "installation_uuid": binding.installation_uuid,
                 "state": "artifact_missing",
             }
+
+        # A separately upgraded Runtime can still receive an enabled entry
+        # on reconnect from a Core that predates the retirement.
+        if (artifact.plugin_author, artifact.plugin_name) == _RETIRED_PARSER:
+            enabled = False
 
         current = self._installations.get(binding)
         if current is None:
@@ -1180,16 +1215,12 @@ class PluginManager:
             )
             self._installations[binding] = current
         else:
-            current.enabled = enabled
-            if current.execution_mode != execution_mode:
-                async with self._installation_lifecycle_semaphore():
-                    await self._stop_installation_worker(current)
+            if enabled and current.execution_mode != execution_mode:
+                await self._stop_for_apply(current)
                 current.execution_mode = execution_mode
+            current.enabled = enabled
 
         if enabled:
-            current.error_code = None
-            current.error_message = None
-            current.dependency_environment = None
             if (
                 self.dependency_environment_store.base_path
                 != self.artifact_store.base_path
@@ -1213,13 +1244,8 @@ class PluginManager:
                         install_gate=self._installation_lifecycle_semaphore(),
                     )
                 )
-                current.dependency_environment = dependency_environment
             except DependencyEnvironmentPreparationError as exc:
-                async with self._installation_lifecycle_semaphore():
-                    await self._stop_installation_worker(current)
-                current.state = "failed"
-                current.error_code = "dependency_prepare_failed"
-                current.error_message = str(exc)
+                await self._stop_for_apply(current, dependency_error=str(exc))
                 logger.error(
                     "Plugin dependency preparation failed for installation %s: %s",
                     binding.installation_uuid,
@@ -1227,12 +1253,9 @@ class PluginManager:
                 )
                 return self._installation_state_result(current)
             except Exception:
-                async with self._installation_lifecycle_semaphore():
-                    await self._stop_installation_worker(current)
-                current.state = "failed"
-                current.error_code = "dependency_prepare_failed"
-                current.error_message = (
-                    "Plugin dependency environment preparation failed"
+                await self._stop_for_apply(
+                    current,
+                    dependency_error="Plugin dependency environment preparation failed",
                 )
                 logger.exception(
                     "Unexpected plugin dependency preparation failure for %s",
@@ -1249,18 +1272,55 @@ class PluginManager:
                     "installation_uuid": binding.installation_uuid,
                     "state": "superseded",
                 }
+            # A concurrent retry may still need the published environment
+            # while a replay is preparing its replacement.
+            current.dependency_environment = dependency_environment
+            # Only the live supervisor can advance from backoff to a real
+            # launch. A replay must not reset its state or last failure.
+            supervisor = current.launch_task
+            if current.shared_worker is not None:
+                # Slot initialization failures can be retried on a registered
+                # handler. A whole-worker failure must wait for its supervisor.
+                supervisor = (
+                    current.shared_worker.launch_task
+                    if current.error_code == "worker_launch_failed"
+                    else None
+                )
+            if supervisor is not None and not supervisor.done():
+                return self._installation_state_result(current)
             current.state = "starting"
+            current.error_code = None
+            current.error_message = None
             if execution_mode is PluginExecutionMode.SHARED_CERTIFIED:
                 self._attach_shared_worker(current)
             else:
                 self._schedule_installation_worker(current)
         else:
-            current.state = "disabled"
-            current.error_code = None
-            current.error_message = None
-            async with self._installation_lifecycle_semaphore():
-                await self._stop_installation_worker(current)
+            await self._stop_for_apply(current)
+            current.execution_mode = execution_mode
         return self._installation_state_result(current)
+
+    async def _stop_for_apply(
+        self, runtime: PluginInstallationRuntime, *, dependency_error: str | None = None
+    ) -> None:
+        """Finish a committed stop without shielding preparation or relaunch."""
+
+        async def stop() -> None:
+            runtime.enabled = False
+            async with self._installation_lifecycle_semaphore():
+                await self._stop_installation_worker(runtime)
+            if dependency_error is None:
+                runtime.state = "disabled"
+                runtime.error_code = None
+                runtime.error_message = None
+            else:
+                runtime.enabled = True
+                runtime.dependency_environment = None
+                runtime.state = "failed"
+                runtime.error_code = "dependency_prepare_failed"
+                runtime.error_message = dependency_error
+
+        await self._complete_installation_transition(stop())
 
     @staticmethod
     def _installation_state_result(
@@ -1592,6 +1652,33 @@ class PluginManager:
             else None
         )
 
+    async def _record_worker_failure(
+        self, permit: RestartPermit, *, shared: bool
+    ) -> None:
+        """Keep supervision alive without launching past an unrecorded failure."""
+        delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
+        warned = False
+        while True:
+            try:
+                await permit.record_failure()
+                return
+            except RestartCircuitCapacityError:
+                # The launch slot has already been released. Wait outside the
+                # coordinator lock so active probes can free their records.
+                if not warned:
+                    logger.warning(
+                        "Plugin restart circuit capacity reached; delaying retry"
+                    )
+                    warned = True
+            if self._is_closing():
+                return
+            wait = delay * random.uniform(0.8, 1.2)
+            with self.ops_metrics.restart_backoff(wait, shared=shared):
+                await asyncio.sleep(wait)
+            if self._is_closing():
+                return
+            delay = min(delay * 2, _PLUGIN_RESTART_MAX_DELAY_SEC)
+
     async def _supervise_shared_worker(self, worker: SharedPluginWorkerRuntime) -> None:
         """Restart one digest worker while any attached slot remains desired."""
 
@@ -1604,7 +1691,9 @@ class PluginManager:
             and worker.slots
         ):
             permit: RestartPermit | None = None
-            permit = await self.restart_coordinator.acquire(f"shared:{digest}")
+            permit = await self.restart_coordinator.acquire(
+                f"shared:{digest}", is_restart=consecutive_failures > 0
+            )
             if self._is_closing():
                 await permit.abandon()
                 return
@@ -1612,6 +1701,8 @@ class PluginManager:
             try:
                 for runtime in worker.slots.values():
                     runtime.state = "starting"
+                    runtime.error_code = None
+                    runtime.error_message = None
                     runtime.ready_event.clear()
                 worker.transport_registered_event.clear()
                 worker.ready_event.clear()
@@ -1632,19 +1723,18 @@ class PluginManager:
                 if permit is not None:
                     await permit.abandon()
                 return
-            await permit.record_failure()
+            uptime = asyncio.get_running_loop().time() - started_at
+            await self._record_worker_failure(permit, shared=True)
             if self._is_closing():
                 return
-            uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
                 delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
                 consecutive_failures = 0
             consecutive_failures += 1
             worker.ready_event.clear()
             restart_delay = delay * random.uniform(0.8, 1.2)
-            self.ops_metrics.record_shared_backoff(restart_delay)
-            await asyncio.sleep(restart_delay)
-            self.ops_metrics.clear_shared_backoff()
+            with self.ops_metrics.restart_backoff(restart_delay, shared=True):
+                await asyncio.sleep(restart_delay)
             delay = _next_restart_delay(delay, consecutive_failures)
 
     async def _watch_worker(self, runtime):
@@ -1683,7 +1773,6 @@ class PluginManager:
         worker.ready_event.clear()
         worker_task = asyncio.create_task(self._launch_shared_worker(worker))
         ready_task = asyncio.create_task(worker.transport_registered_event.wait())
-        stable_task: asyncio.Task[None] | None = None
         try:
             done, _ = await asyncio.wait(
                 {worker_task, ready_task},
@@ -1692,6 +1781,10 @@ class PluginManager:
             )
             if ready_task not in done:
                 if worker_task in done:
+                    if worker_task.cancelled():
+                        raise RuntimeError(
+                            "Shared worker cancelled before registration"
+                        )
                     await worker_task
                     raise RuntimeError(
                         "Shared plugin worker exited before registration"
@@ -1702,37 +1795,20 @@ class PluginManager:
                     f"{_SHARED_TRANSPORT_READY_TIMEOUT_SEC:.0f} seconds"
                 )
 
-            worker_task = asyncio.create_task(
-                supervise_liveness(worker_task, self._watch_worker(worker))
-            )
             permit.mark_ready()
-            if not permit.is_half_open_probe:
-                await worker_task
-                if worker.slots:
-                    raise RuntimeError("Shared plugin worker exited")
-                return
-
-            stable_task = asyncio.create_task(asyncio.sleep(_PLUGIN_STABLE_WINDOW_SEC))
-            done, _ = await asyncio.wait(
-                {worker_task, stable_task},
-                return_when=asyncio.FIRST_COMPLETED,
+            # Enter the cleanup scope before yielding control. Cancelling a
+            # newly scheduled supervisor before its first step leaks the worker.
+            await supervise_liveness(
+                worker_task,
+                self._watch_worker(worker),
+                stability=(_PLUGIN_STABLE_WINDOW_SEC, permit.mark_stable)
+                if permit.is_half_open_probe
+                else None,
             )
-            if stable_task in done:
-                await permit.mark_stable()
-            await worker_task
             if worker.slots:
                 raise RuntimeError("Shared plugin worker exited")
         finally:
-            for task in (ready_task, stable_task):
-                if task is not None and not task.done():
-                    task.cancel()
-            await asyncio.gather(
-                *(task for task in (ready_task, stable_task) if task is not None),
-                return_exceptions=True,
-            )
-            if not worker_task.done():
-                worker_task.cancel()
-            await asyncio.gather(worker_task, return_exceptions=True)
+            await cancel_and_join(ready_task, worker_task)
 
     @staticmethod
     def _record_shared_worker_failure(
@@ -1740,6 +1816,7 @@ class PluginManager:
         exc: BaseException,
     ) -> None:
         for runtime in worker.slots.values():
+            runtime.ready_event.clear()
             runtime.state = "failed"
             runtime.error_code = "worker_launch_failed"
             runtime.error_message = str(exc) or type(exc).__name__
@@ -1781,20 +1858,29 @@ class PluginManager:
         self.ops_metrics.shared_slot_attach_total += 1
 
         def attach_done(completed: asyncio.Task[None]) -> None:
-            if worker.attach_tasks.get(runtime.binding) is completed:
+            owns_attach = worker.attach_tasks.get(runtime.binding) is completed
+            if owns_attach:
                 worker.attach_tasks.pop(runtime.binding, None)
             with contextlib.suppress(ValueError):
                 self.plugin_run_tasks.remove(completed)
+            current = (
+                owns_attach
+                and runtime.shared_worker is worker
+                and worker.plugin_handler is handler
+                and worker.slots.get(runtime.binding) is runtime
+                and self.context.is_current_installation_binding(runtime.binding)
+            )
+            exc: BaseException | None
             if completed.cancelled():
-                return
-            exc = completed.exception()
+                # A cancelled settings or slot RPC can end an otherwise live
+                # attach. No further registration will advance it from starting.
+                if not current or not runtime.enabled or self._is_closing():
+                    return
+                exc = RuntimeError("Shared plugin slot initialization cancelled")
+            else:
+                exc = completed.exception()
             if exc is not None:
-                if (
-                    runtime.shared_worker is worker
-                    and worker.plugin_handler is handler
-                    and worker.slots.get(runtime.binding) is runtime
-                    and self.context.is_current_installation_binding(runtime.binding)
-                ):
+                if current:
                     if runtime.plugin_container is not None:
                         self._binding_by_container_id.pop(
                             id(runtime.plugin_container),
@@ -1847,12 +1933,16 @@ class PluginManager:
         handler: runtime_plugin_handler_cls.PluginConnectionHandler,
         worker: SharedPluginWorkerRuntime,
     ) -> None:
-        if (
-            worker is None
-            or worker.plugin_handler is not handler
-            or worker.slots.get(runtime.binding) is not runtime
-            or not self.context.is_current_installation_binding(runtime.binding)
-        ):
+        def current() -> bool:
+            return (
+                worker is not None
+                and runtime.shared_worker is worker
+                and worker.plugin_handler is handler
+                and worker.slots.get(runtime.binding) is runtime
+                and self.context.is_current_installation_binding(runtime.binding)
+            )
+
+        if not current():
             return
         plugin_settings = await self.context.control_handler.call_action(
             RuntimeToLangBotAction.GET_PLUGIN_SETTINGS,
@@ -1862,12 +1952,7 @@ class PluginManager:
             },
             action_context=runtime.binding,
         )
-        if (
-            runtime.shared_worker is not worker
-            or worker.plugin_handler is not handler
-            or worker.slots.get(runtime.binding) is not runtime
-            or not self.context.is_current_installation_binding(runtime.binding)
-        ):
+        if not current():
             return
         installation_uuid = plugin_settings.get("installation_uuid")
         if (
@@ -1880,25 +1965,42 @@ class PluginManager:
             plugin_settings,
             timeout=None,
         )
-        if (
-            runtime.shared_worker is not worker
-            or worker.plugin_handler is not handler
-            or worker.slots.get(runtime.binding) is not runtime
-            or not self.context.is_current_installation_binding(runtime.binding)
-        ):
-            with contextlib.suppress(Exception):
-                await handler.detach_plugin_slot(runtime.binding)
-            return
-        container_data = await handler.get_plugin_slot_container(runtime.binding)
-        if (
-            runtime.shared_worker is not worker
-            or worker.plugin_handler is not handler
-            or worker.slots.get(runtime.binding) is not runtime
-            or not self.context.is_current_installation_binding(runtime.binding)
-        ):
-            with contextlib.suppress(Exception):
-                await handler.detach_plugin_slot(runtime.binding)
-            return
+        # The worker now owns a slot. A failed or cancelled lookup must roll
+        # it back before this lock allows another attach for the same binding.
+        published = False
+        try:
+            if not current():
+                return
+            container_data = await handler.get_plugin_slot_container(runtime.binding)
+            if not current():
+                return
+            self._publish_shared_slot(runtime, handler, container_data)
+            published = True
+        finally:
+            if not published:
+                try:
+                    # A cancelled cleanup RPC must not mask the original
+                    # lookup error. Caller cancellation still propagates.
+                    (result,) = await asyncio.gather(
+                        asyncio.wait_for(
+                            handler.detach_plugin_slot(runtime.binding),
+                            timeout=_PLUGIN_WORKER_STOP_TIMEOUT_SEC,
+                        ),
+                        return_exceptions=True,
+                    )
+                    if isinstance(result, BaseException):
+                        logger.warning("Shared slot rollback failed: %r", result)
+                except Exception:
+                    logger.warning(
+                        "Failed to roll back shared plugin slot", exc_info=True
+                    )
+
+    def _publish_shared_slot(
+        self,
+        runtime: PluginInstallationRuntime,
+        handler: runtime_plugin_handler_cls.PluginConnectionHandler,
+        container_data: dict[str, typing.Any],
+    ) -> None:
         plugin_container = runtime_plugin_container.PluginContainer.from_dict(
             container_data.get("plugin_container", container_data)
         )
@@ -1917,6 +2019,8 @@ class PluginManager:
         ):
             raise ValueError("Shared plugin slot changed its manifest identity")
         plugin_container._runtime_plugin_handler = handler
+        # Slots added after registration use the same handler as initial slots.
+        runtime.plugin_handler = handler
         runtime.plugin_container = plugin_container
         if runtime.log_buffer is None:
             runtime.log_buffer = runtime_plugin_handler_cls.PluginLogBuffer()
@@ -1942,15 +2046,19 @@ class PluginManager:
             if handler is not None:
                 handler.cancel_inflight_messages_for_context(runtime.binding)
                 with contextlib.suppress(Exception):
-                    await handler.detach_plugin_slot(runtime.binding)
+                    await _await_worker_cleanup(
+                        handler.detach_plugin_slot(runtime.binding)
+                    )
             worker.slots.pop(runtime.binding, None)
             self.ops_metrics.shared_slot_detach_total += 1
             if handler is not None:
                 handler.set_shared_pool_bindings(worker.artifact.digest, worker.slots)
             runtime.shared_worker = None
-            runtime.plugin_handler = None
-            runtime.plugin_container = None
-            runtime.ready_event.clear()
+            self._clear_installation_transport(runtime)
+            # A new binding can join the digest while the last slot's detach
+            # RPC is in flight. The original handler remains in service.
+            if worker.slots:
+                worker.draining = False
             self._refresh_shared_worker_ready(worker)
             empty = not worker.slots
             if empty:
@@ -1970,9 +2078,9 @@ class PluginManager:
             handler.cancel_inflight_messages()
             self._mark_connection_expecting_eof(handler.conn)
             with contextlib.suppress(Exception):
-                await handler.shutdown_plugin()
+                await _await_worker_cleanup(handler.shutdown_plugin())
             with contextlib.suppress(Exception):
-                await handler.close()
+                await _await_worker_cleanup(handler.close())
             if handler in self.plugin_handlers:
                 self.plugin_handlers.remove(handler)
             worker.plugin_handler = None
@@ -1988,10 +2096,11 @@ class PluginManager:
             close = getattr(controller, "close", None)
             if close is not None:
                 with contextlib.suppress(Exception):
-                    await close()
+                    await _await_worker_cleanup(close())
             if worker.controller is controller:
                 worker.controller = None
         if not worker.slots:
+            await self.restart_coordinator.retire(f"shared:{worker.artifact.digest}")
             transfer_root = (
                 self.artifact_store.base_path
                 / "shared-transfers"
@@ -2054,7 +2163,6 @@ class PluginManager:
         binding = runtime.binding
         delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
         consecutive_failures = 0
-        attempt_number = 0
         while (
             not self._is_closing()
             and runtime.enabled
@@ -2062,13 +2170,17 @@ class PluginManager:
             and self.context.is_current_installation_binding(binding)
         ):
             permit: RestartPermit | None = None
-            permit = await self.restart_coordinator.acquire(binding.installation_uuid)
+            permit = await self.restart_coordinator.acquire(
+                binding.installation_uuid, is_restart=consecutive_failures > 0
+            )
             if self._is_closing():
                 await permit.abandon()
                 return
             started_at = asyncio.get_running_loop().time()
             try:
                 runtime.state = "starting"
+                runtime.error_code = None
+                runtime.error_message = None
                 await self._run_installation_worker_attempt(runtime, permit)
             except asyncio.CancelledError:
                 if permit is not None:
@@ -2079,6 +2191,9 @@ class PluginManager:
                     "Plugin installation worker failed: %s",
                     binding.installation_uuid,
                 )
+            finally:
+                if runtime.launch_task is asyncio.current_task():
+                    runtime.ready_event.clear()
 
             if (
                 self._is_closing()
@@ -2090,10 +2205,10 @@ class PluginManager:
                     await permit.abandon()
                 return
 
-            await permit.record_failure()
+            uptime = asyncio.get_running_loop().time() - started_at
+            await self._record_worker_failure(permit, shared=False)
             if self._is_closing():
                 return
-            uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
                 delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
                 consecutive_failures = 0
@@ -2105,11 +2220,9 @@ class PluginManager:
                 binding.installation_uuid,
                 restart_delay,
             )
-            self.ops_metrics.record_dedicated_backoff(restart_delay)
-            await asyncio.sleep(restart_delay)
-            self.ops_metrics.clear_dedicated_backoff()
+            with self.ops_metrics.restart_backoff(restart_delay, shared=False):
+                await asyncio.sleep(restart_delay)
             delay = _next_restart_delay(delay, consecutive_failures)
-            attempt_number += 1
 
     async def _run_installation_worker_attempt(
         self,
@@ -2123,7 +2236,6 @@ class PluginManager:
             self.launch_plugin_installation(runtime.binding)
         )
         ready_task = asyncio.create_task(runtime.ready_event.wait())
-        stable_task: asyncio.Task[None] | None = None
         try:
             done, _ = await asyncio.wait(
                 {worker_task, ready_task},
@@ -2131,38 +2243,19 @@ class PluginManager:
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if ready_task in done:
-                worker_task = asyncio.create_task(
-                    supervise_liveness(worker_task, self._watch_worker(runtime))
-                )
                 if permit is not None:
                     permit.mark_ready()
                 runtime.state = "running"
                 runtime.error_code = None
                 runtime.error_message = None
-                if permit is None or not permit.is_half_open_probe:
-                    try:
-                        await worker_task
-                    except Exception as exc:
-                        self._record_installation_launch_failure(runtime, exc)
-                        raise
-                    if runtime.enabled:
-                        self._record_installation_launch_failure(
-                            runtime,
-                            RuntimeError("Plugin installation worker exited"),
-                        )
-                    return
-
-                stable_task = asyncio.create_task(
-                    asyncio.sleep(_PLUGIN_STABLE_WINDOW_SEC)
-                )
-                done, _ = await asyncio.wait(
-                    {worker_task, stable_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if stable_task in done:
-                    await permit.mark_stable()
                 try:
-                    await worker_task
+                    await supervise_liveness(
+                        worker_task,
+                        self._watch_worker(runtime),
+                        stability=(_PLUGIN_STABLE_WINDOW_SEC, permit.mark_stable)
+                        if permit is not None and permit.is_half_open_probe
+                        else None,
+                    )
                 except Exception as exc:
                     self._record_installation_launch_failure(runtime, exc)
                     raise
@@ -2175,6 +2268,8 @@ class PluginManager:
 
             if worker_task in done:
                 try:
+                    if worker_task.cancelled():
+                        raise RuntimeError("Plugin worker cancelled before ready")
                     await worker_task
                 except Exception as exc:
                     self._record_installation_launch_failure(runtime, exc)
@@ -2192,16 +2287,7 @@ class PluginManager:
             self._record_installation_launch_failure(runtime, timeout_error)
             raise timeout_error
         finally:
-            for task in (ready_task, stable_task):
-                if task is not None and not task.done():
-                    task.cancel()
-            await asyncio.gather(
-                *(task for task in (ready_task, stable_task) if task is not None),
-                return_exceptions=True,
-            )
-            if not worker_task.done():
-                worker_task.cancel()
-            await asyncio.gather(worker_task, return_exceptions=True)
+            await cancel_and_join(ready_task, worker_task)
 
     @staticmethod
     def _record_installation_launch_failure(
@@ -2404,27 +2490,37 @@ class PluginManager:
         if runtime is None:
             return
         environment = runtime.dependency_environment
-        retired = None
-        if (
-            environment is not None
-            and not any(
-                current != binding
-                and current.artifact_digest == binding.artifact_digest
-                for current in self._active_binding_by_uuid.values()
-            )
-            and environment.root_path.is_dir()
+        paths = set()
+        if environment is not None and not any(
+            current.dependency_environment is not None
+            and current.dependency_environment.root_path == environment.root_path
+            for current in self._installations.values()
         ):
-            retired = environment.root_path.with_name(f".retired-{uuid.uuid4().hex}")
-            environment.root_path.rename(retired)
+            paths.add(environment.root_path)
+        artifact = runtime.artifact
+        if self.worker_launcher.runtime_profile == "oss_dev" and not any(
+            current.artifact.plugin_author == artifact.plugin_author
+            and current.artifact.plugin_name == artifact.plugin_name
+            for current in self._installations.values()
+        ):
+            paths.update(self.dependency_environment_store.release_paths(artifact))
+
+        # Detach before yielding so a concurrent apply never sees a retiring tree.
+        retired = []
+        for path in paths:
+            if path.is_dir():
+                retired.append(
+                    path.rename(path.with_name(f".retired-{uuid.uuid4().hex}"))
+                )
 
         def clean():
             for path in (runtime.paths.jail_root_path, runtime.paths.tmp_path):
                 if path.exists():
                     shutil.rmtree(path)
-            if retired is not None:
-                for directory, _, _ in os.walk(retired):
+            for path in retired:
+                for directory, _, _ in os.walk(path):
                     os.chmod(directory, 0o700)
-                shutil.rmtree(retired)
+                shutil.rmtree(path)
 
         await self._run_artifact_store_operation(clean)
 
@@ -2432,17 +2528,19 @@ class PluginManager:
         self,
         binding: InstallationBinding,
     ) -> None:
-        self._revoke_registration_capabilities_for_binding(binding)
+        pending = self._revoke_registration_capabilities_for_binding(binding)
         runtime = self._installations.get(binding)
         if runtime is None:
             return
-        await self._stop_installation_worker(runtime)
+        await self._stop_installation_worker(runtime, registration_revoked=pending)
         if self._installations.get(binding) is runtime:
             self._installations.pop(binding, None)
 
     async def _stop_installation_worker(
         self,
         runtime: PluginInstallationRuntime,
+        *,
+        registration_revoked: bool = False,
     ) -> None:
         if runtime.shared_worker is not None:
             await self._detach_shared_worker_slot(runtime)
@@ -2452,23 +2550,30 @@ class PluginManager:
         if handler is not None:
             handler.cancel_inflight_messages()
             self._mark_connection_expecting_eof(handler.conn)
+            process = handler.stdio_process
             try:
-                await handler.shutdown_plugin()
+                if registration_revoked and process is not None:
+                    # An unregistered child sends REGISTER_PLUGIN before it can
+                    # acknowledge SHUTDOWN. Stop it before yielding to that RPC.
+                    if process.returncode is None:
+                        with contextlib.suppress(ProcessLookupError):
+                            process.terminate()
+                else:
+                    await _await_worker_cleanup(handler.shutdown_plugin())
             except Exception as exc:
                 logger.warning("Failed to notify revoked plugin worker: %s", exc)
             close = getattr(handler, "close", None)
             try:
                 if close is not None:
-                    await close()
+                    await _await_worker_cleanup(close())
                 else:
-                    await handler.conn.close()
+                    await _await_worker_cleanup(handler.conn.close())
             except Exception as exc:
                 logger.warning("Failed to close revoked plugin worker: %s", exc)
             finally:
                 if handler in self.plugin_handlers:
                     self.plugin_handlers.remove(handler)
                 runtime.plugin_handler = None
-            process = handler.stdio_process
             if process is not None and process.returncode is None:
                 try:
                     stopped = await stdio_client_controller.stop_process(process)
@@ -2502,7 +2607,11 @@ class PluginManager:
                     runtime.binding.installation_uuid,
                 )
         if runtime.launch_task is task:
+            runtime.ready_event.clear()
             runtime.launch_task = None
+        # The completion callback may already have cleared the task reference.
+        if runtime.launch_task is None and (task is None or task.done()):
+            await self.restart_coordinator.retire(runtime.binding.installation_uuid)
 
     async def add_plugin_handler(
         self,
@@ -2513,6 +2622,26 @@ class PluginManager:
             await handler.run()
         finally:
             await self.remove_plugin_handler(handler)
+
+    def _clear_installation_transport(self, runtime: PluginInstallationRuntime) -> None:
+        if runtime.plugin_container is not None:
+            self._binding_by_container_id.pop(id(runtime.plugin_container), None)
+        runtime.plugin_container = None
+        runtime.plugin_handler = None
+        runtime.ready_event.clear()
+
+    def _installation_disconnected(self, runtime: PluginInstallationRuntime) -> None:
+        self._clear_installation_transport(runtime)
+        # The controller can take time to exit after the transport closes.
+        if (
+            runtime.enabled
+            and runtime.state == "running"
+            and not self._is_closing()
+            and self.context.is_current_installation_binding(runtime.binding)
+        ):
+            self._record_installation_launch_failure(
+                runtime, RuntimeError("Plugin worker disconnected")
+            )
 
     async def remove_plugin_handler(
         self,
@@ -2532,23 +2661,11 @@ class PluginManager:
                     worker.transport_registered_event.clear()
                     worker.ready_event.clear()
                     for runtime in worker.slots.values():
-                        runtime.plugin_handler = None
-                        if runtime.plugin_container is not None:
-                            self._binding_by_container_id.pop(
-                                id(runtime.plugin_container),
-                                None,
-                            )
-                        runtime.plugin_container = None
+                        self._installation_disconnected(runtime)
                 return
         for runtime in self._installations.values():
             if runtime.plugin_handler is handler:
-                if runtime.plugin_container is not None:
-                    self._binding_by_container_id.pop(
-                        id(runtime.plugin_container),
-                        None,
-                    )
-                runtime.plugin_handler = None
-                runtime.plugin_container = None
+                self._installation_disconnected(runtime)
                 return
         for plugin_container in list(self.plugins):
             if plugin_container._runtime_plugin_handler is handler:
@@ -3902,10 +4019,12 @@ class PluginManager:
                     if plugin._runtime_plugin_handler is None:
                         continue
 
-                    async for resp in plugin._runtime_plugin_handler.execute_command(
+                    stream = plugin._runtime_plugin_handler.execute_command(
                         command_context.model_dump(mode="json")
-                    ):
-                        yield CommandReturn.model_validate(resp["command_response"])
+                    )
+                    async with contextlib.aclosing(stream):
+                        async for resp in stream:
+                            yield CommandReturn.model_validate(resp["command_response"])
 
                     break
 
@@ -4109,96 +4228,6 @@ class PluginManager:
             if component.manifest.kind == KnowledgeEngine.__kind__:
                 return {"schema": component.manifest.spec.get("retrieval_schema", [])}
         return {"schema": []}
-
-    # ================= Parser Methods =================
-
-    def _find_parser_plugin(
-        self, plugin_author: str, plugin_name: str
-    ) -> tuple[runtime_plugin_container.PluginContainer | None, str | None]:
-        """Find plugin with Parser component and return (plugin, component_name)."""
-        plugin = self.find_plugin(plugin_author, plugin_name)
-        if plugin is None:
-            return None, None
-
-        for component in plugin.components:
-            if component.manifest.kind == Parser.__kind__:
-                return plugin, component.manifest.metadata.name
-        return plugin, None
-
-    def _get_connected_parser_plugin(
-        self, plugin_author: str, plugin_name: str
-    ) -> tuple[runtime_plugin_container.PluginContainer, str]:
-        """Helper to find a Parser plugin and ensure it's connected.
-
-        Args:
-            plugin_author: Author of the plugin.
-            plugin_name: Name of the plugin.
-
-        Returns:
-            Tuple of (plugin_container, component_name).
-
-        Raises:
-            ValueError: If plugin not found, has no Parser component, or is not connected.
-        """
-        plugin, component_name = self._find_parser_plugin(plugin_author, plugin_name)
-
-        if plugin is None:
-            raise ValueError(f"Plugin {plugin_author}/{plugin_name} not found")
-        if component_name is None:
-            raise ValueError(
-                f"Plugin {plugin_author}/{plugin_name} has no Parser component"
-            )
-        if plugin._runtime_plugin_handler is None:
-            raise ValueError(f"Plugin {plugin_author}/{plugin_name} is not connected")
-
-        return plugin, component_name
-
-    async def list_parsers(self) -> list[dict[str, typing.Any]]:
-        """List all available parsers from plugins.
-
-        Returns a list of parsers with their supported MIME types.
-        """
-        parsers: list[dict[str, typing.Any]] = []
-
-        for plugin in self._plugins_for_current_scope():
-            if (
-                plugin.status
-                != runtime_plugin_container.RuntimeContainerStatus.INITIALIZED
-            ):
-                continue
-
-            for component in plugin.components:
-                if component.manifest.kind == Parser.__kind__:
-                    meta = component.manifest.metadata
-                    supported_mime_types = component.manifest.spec.get(
-                        "supported_mime_types", []
-                    )
-
-                    parsers.append(
-                        {
-                            "plugin_id": f"{plugin.manifest.metadata.author}/{plugin.manifest.metadata.name}",
-                            "plugin_author": plugin.manifest.metadata.author,
-                            "plugin_name": plugin.manifest.metadata.name,
-                            "name": meta.label or meta.name,
-                            "description": meta.description,
-                            "supported_mime_types": supported_mime_types,
-                        }
-                    )
-        return parsers
-
-    async def parse_document(
-        self,
-        plugin_author: str,
-        plugin_name: str,
-        context_data: dict[str, typing.Any],
-        file_bytes: bytes,
-    ) -> dict[str, typing.Any]:
-        """Call plugin to parse a document."""
-        plugin, _ = self._get_connected_parser_plugin(plugin_author, plugin_name)
-        resp = await plugin._runtime_plugin_handler.parse_document(
-            context_data, file_bytes
-        )
-        return resp
 
 
 def _format_plugin_diagnostic(diagnostic: dict[str, typing.Any]) -> str:

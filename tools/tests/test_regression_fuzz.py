@@ -63,6 +63,16 @@ class FuzzTests(unittest.TestCase):
             for skipped in ROUTE_MATRIX_SKIP_SUBSTRINGS:
                 self.assertNotIn(skipped, template)
 
+    def test_offline_matrix_keeps_settings_but_excludes_outbound_connection_tests(self):
+        inventory = {entry['route'] for entry in route_inventory({'contracts': []})['routes']}
+        routes = discover_matrix_routes()
+        for service in ('search', 'render'):
+            settings = f'/api/v1/workspaces/current/services/{service}'
+            self.assertIn(f'POST {settings}/test', inventory)
+            self.assertNotIn(('POST', settings + '/test'), routes)
+            self.assertIn(('GET', settings), routes)
+            self.assertIn(('PUT', settings), routes)
+
     def test_migration_rejections_require_the_original_preview_and_preserved_edit(self):
         suite = SimpleNamespace(
             variables={'workspace_uuid': 'workspace', 'chat_model': 'model'},
@@ -282,7 +292,7 @@ class FuzzTests(unittest.TestCase):
                 if method == 'PUT':
                     starred.update(body)
                 return ok(starred)
-            if path.endswith('/_/metadata') or path in ('/api/v1/knowledge/engines', '/api/v1/knowledge/parsers'):
+            if path.endswith('/_/metadata') or path in ('/api/v1/knowledge/engines',):
                 return ok({})
             for kind, (collection, _, identity) in COLLECTIONS.items():
                 if path == collection or (kind == 'pipeline' and path.endswith('/copy')):

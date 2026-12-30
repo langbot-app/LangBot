@@ -254,7 +254,7 @@ class DefaultRunner(Runner):
 
     def _get_input_text(self, ctx: RunnerContext) -> str:
         """Get text input from context."""
-        return ctx.input.to_text()
+        return ctx.get_provider_input().text
 
     def _get_biz_params(self, ctx: RunnerContext) -> dict[str, typing.Any]:
         """Get business parameters for workflow from adapter params."""

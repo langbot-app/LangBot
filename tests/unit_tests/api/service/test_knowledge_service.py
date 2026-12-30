@@ -8,8 +8,10 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
+from langbot.pkg.api.http.service.config_revision import ConfigConflict
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
+from langbot.pkg.rag.errors import KnowledgeUploadUnavailable
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
 
@@ -21,7 +23,8 @@ CONTEXT = ExecutionContext(
 
 
 class _Rows:
-    def __init__(self, rows=()):
+    def __init__(self, rows=(), *, rowcount=1):
+        self.rowcount = rowcount
         self.rows = list(rows)
 
     def all(self):
@@ -54,7 +57,6 @@ def _app():
             get_rag_creation_schema=AsyncMock(return_value={}),
             get_rag_retrieval_schema=AsyncMock(return_value={}),
             list_knowledge_engines=AsyncMock(return_value=[{'plugin_id': 'author/engine'}]),
-            list_parsers=AsyncMock(return_value=[]),
         ),
     )
 
@@ -219,6 +221,52 @@ async def test_update_initializes_a_draft_after_required_settings_are_complete()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('response', [TimeoutError(), {'schema': []}, [{'name': 'embedding_model_uuid'}]])
+async def test_text_only_creation_requires_explicit_support_without_changing_vector_creation(response):
+    app = _app()
+    service = KnowledgeService(app)
+    app.plugin_connector.get_rag_creation_schema.side_effect = [response, response]
+    app.rag_mgr.create_knowledge_base.return_value = SimpleNamespace(uuid='kb')
+    data = {'knowledge_engine_plugin_id': 'langbot-team/LangRAG'}
+    with pytest.raises(ValueError, match='text-only support'):
+        await service.create_knowledge_base(CONTEXT, data)
+    app.rag_mgr.create_knowledge_base.assert_not_awaited()
+    data['creation_settings'] = {'embedding_model_uuid': 'model'}
+    assert await service.create_knowledge_base(CONTEXT, data) == 'kb'
+
+
+@pytest.mark.asyncio
+async def test_langrag_draft_uses_optional_schema_and_restores_storage_mode_after_failure():
+    app = _app()
+    draft = {
+        'uuid': 'draft',
+        'knowledge_engine_plugin_id': 'langbot-team/LangRAG',
+        'retrieval_mode': 'legacy',
+        'retrieval_settings': {'search_type': 'vector'},
+        'initialized': False,
+    }
+    service = KnowledgeService(app)
+    app.rag_mgr.get_knowledge_base_details.return_value = draft
+    schema = [{'name': 'embedding_model_uuid', 'required': True}]
+    app.plugin_connector.get_rag_creation_schema.return_value = schema
+    data = {'initialize_engine': True, 'creation_settings': {}, 'retrieval_settings': {'search_type': 'hybrid'}}
+    with pytest.raises(ValueError, match='required'):
+        await service.update_knowledge_base(CONTEXT, 'draft', data)
+    app.persistence_mgr.execute_async.assert_not_awaited()
+
+    schema[0]['required'] = False
+    app.rag_mgr.get_knowledge_base_details.side_effect = [draft, {**draft, 'initialized': True}]
+    app.rag_mgr.load_knowledge_base.return_value = SimpleNamespace(_on_kb_create=AsyncMock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        await service.update_knowledge_base(CONTEXT, 'draft', data)
+    initialize, restore = [call.args[0].compile().params for call in app.persistence_mgr.execute_async.await_args_list]
+    assert initialize['retrieval_mode'] == 'full_text'
+    assert initialize['retrieval_settings']['search_type'] == 'full_text'
+    assert restore['retrieval_mode'] == 'legacy' and restore['retrieval_settings'] == draft['retrieval_settings']
+    assert restore['initialized'] is False
+
+
+@pytest.mark.asyncio
 async def test_create_enforces_workspace_knowledge_base_limit():
     app = _app()
     app.instance_config.data = {'system': {'limitation': {'max_knowledge_bases': 2}}}
@@ -290,6 +338,7 @@ async def test_file_listing_checks_parent_knowledge_base_first():
 async def test_store_and_delete_file_require_runtime_parent_and_capability():
     app = _app()
     runtime_kb = SimpleNamespace(
+        get_knowledge_engine_plugin_id=Mock(return_value='author/engine'),
         store_file=AsyncMock(return_value=17),
         delete_file=AsyncMock(),
     )
@@ -297,10 +346,15 @@ async def test_store_and_delete_file_require_runtime_parent_and_capability():
     app.rag_mgr.get_knowledge_base_details.return_value = {'knowledge_engine': {'capabilities': ['doc_ingestion']}}
     service = KnowledgeService(app)
 
-    assert await service.store_file(CONTEXT, 'kb-a', 'upload.pdf', 'author/parser') == 17
-    runtime_kb.store_file.assert_awaited_once_with(CONTEXT, 'upload.pdf', parser_plugin_id='author/parser')
+    assert await service.store_file(CONTEXT, 'kb-a', 'upload.pdf') == 17
+    runtime_kb.store_file.assert_awaited_once_with(CONTEXT, 'upload.pdf')
     await service.delete_file(CONTEXT, 'kb-a', 'file-a')
     runtime_kb.delete_file.assert_awaited_once_with(CONTEXT, 'file-a')
+
+    app.rag_mgr.get_knowledge_base_details.return_value = {'knowledge_engine': {'capabilities': []}}
+    with pytest.raises(Exception, match='does not support document deletion'):
+        await service.delete_file(CONTEXT, 'kb-a', 'file-b')
+    runtime_kb.delete_file.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -313,21 +367,14 @@ async def test_delete_knowledge_base_rejects_cross_workspace_uuid():
 
 
 @pytest.mark.asyncio
-async def test_engine_and_parser_discovery_require_context_and_filter_results():
+async def test_engine_discovery_requires_context():
     app = _app()
     app.plugin_connector.list_knowledge_engines.return_value = [{'plugin_id': 'author/engine'}]
-    app.plugin_connector.list_parsers.return_value = [
-        {'id': 'text', 'supported_mime_types': ['text/plain']},
-        {'id': 'pdf', 'supported_mime_types': ['application/pdf']},
-    ]
     service = KnowledgeService(app)
 
     assert await service.list_knowledge_engines(CONTEXT) == [{'plugin_id': 'author/engine'}]
-    assert await service.list_parsers(CONTEXT, 'application/pdf') == [
-        {'id': 'pdf', 'supported_mime_types': ['application/pdf']}
-    ]
     with pytest.raises(WorkspaceRequiredError):
-        await service.list_parsers(None)
+        await service.list_knowledge_engines(None)
 
 
 @pytest.mark.asyncio
@@ -472,6 +519,19 @@ class TestCreateKnowledgeBase:
 
 class TestUpdateKnowledgeBase:
     @pytest.mark.asyncio
+    async def test_edit_during_validation_cannot_evict_the_winning_engine(self):
+        app = _app()
+        app.rag_mgr.get_knowledge_base_details.side_effect = [{'config_revision': 'seen'}, {'config_revision': 'newer'}]
+        app.persistence_mgr.execute_async.return_value = SimpleNamespace(rowcount=0)
+        with pytest.raises(ConfigConflict):
+            await KnowledgeService(app).update_knowledge_base(
+                CONTEXT, 'kb1', {'name': 'Stale'}, expected_revision='seen'
+            )
+        stmt = app.persistence_mgr.execute_async.await_args.args[0]
+        assert 'seen' in stmt.whereclause.compile().params.values()
+        app.rag_mgr.remove_knowledge_base_from_runtime.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_updates_mutable_fields_only(self):
         app = _app()
         app.rag_mgr.get_knowledge_base_details.return_value = {'uuid': 'kb1', 'name': 'Updated'}
@@ -535,7 +595,7 @@ class TestCheckDocCapability:
             'knowledge_engine': {'capabilities': ['other_capability']}
         }
 
-        with pytest.raises(Exception, match='does not support document upload'):
+        with pytest.raises(KnowledgeUploadUnavailable, match='installed and enabled'):
             await KnowledgeService(app)._check_doc_capability(
                 CONTEXT,
                 'kb1',
@@ -568,44 +628,6 @@ class TestListKnowledgeEngines:
 
         with pytest.raises(RuntimeError, match='Connection error'):
             await KnowledgeService(app).list_knowledge_engines(CONTEXT)
-
-
-class TestListParsers:
-    @pytest.mark.asyncio
-    async def test_returns_all_parsers(self):
-        app = _app()
-        app.plugin_connector.list_parsers.return_value = [
-            {'id': 'parser1', 'supported_mime_types': ['text/plain']},
-            {'id': 'parser2', 'supported_mime_types': ['application/pdf']},
-        ]
-
-        result = await KnowledgeService(app).list_parsers(CONTEXT)
-
-        assert result == [
-            {'id': 'parser1', 'supported_mime_types': ['text/plain']},
-            {'id': 'parser2', 'supported_mime_types': ['application/pdf']},
-        ]
-        app.plugin_connector.list_parsers.assert_awaited_once_with()
-
-    @pytest.mark.asyncio
-    async def test_filters_by_mime_type(self):
-        app = _app()
-        app.plugin_connector.list_parsers.return_value = [
-            {'id': 'parser1', 'supported_mime_types': ['text/plain']},
-            {'id': 'parser2', 'supported_mime_types': ['application/pdf']},
-        ]
-
-        result = await KnowledgeService(app).list_parsers(CONTEXT, 'application/pdf')
-
-        assert result == [{'id': 'parser2', 'supported_mime_types': ['application/pdf']}]
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_when_plugin_disabled(self):
-        app = _app()
-        app.plugin_connector.is_enable_plugin = False
-
-        assert await KnowledgeService(app).list_parsers(CONTEXT) == []
-        app.plugin_connector.list_parsers.assert_not_awaited()
 
 
 class TestGetEngineSchemas:

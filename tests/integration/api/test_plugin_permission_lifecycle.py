@@ -7,13 +7,13 @@ LANGBOT_PERMISSION_E2E=1 .venv/bin/python -m pytest -q -s \
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import base64
 from importlib.metadata import version
 import os
 from pathlib import Path
 import secrets
-import signal
 import socket
 import subprocess
 import sys
@@ -26,6 +26,7 @@ import pytest
 import yaml
 
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
+from tools.base.env import stop_owned_process
 
 
 pytestmark = [
@@ -91,15 +92,16 @@ def package(path, name, version, operations, *, runner=False, gate=False):
             'class PermissionProbe(EventListener):\n'
             '    async def initialize(self):\n'
             '        self.plugin.permission_probe = self\n'
-            '    async def probe(self, operation):\n'
-            '        return await self.plugin.workspace.call(operation)\n'
+            '    async def probe(self, operation, arguments):\n'
+            '        return await self.plugin.workspace.call(operation, **arguments)\n'
         ),
         'components/pages/probe.py': (
             'from langbot_plugin.api.definition.components.page import Page, PageResponse\n'
             'class ProbePage(Page):\n'
             '    async def handle_api(self, request):\n'
             '        operation = (request.body or {}).get("operation", "stats.basic")\n'
-            '        result = await self.plugin.permission_probe.probe(operation)\n'
+            '        arguments = (request.body or {}).get("arguments", {})\n'
+            '        result = await self.plugin.permission_probe.probe(operation, arguments)\n'
             '        return PageResponse.ok(result)\n'
         ),
         'assets/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
@@ -221,14 +223,19 @@ class Instance:
             json={'workspace_operations': operations, 'capabilities': capabilities or [], 'confirm': confirm},
         )
 
-    def call(self, name, operation='stats.basic', *, wait_ready=False):
+    def call(self, name, operation='stats.basic', *, wait_ready=False, **arguments):
         deadline = time.monotonic() + (45 if wait_ready else 0)
         while True:
             response = self.request(
                 f'SDK call {name} {operation}',
                 'POST',
                 f'/api/v1/plugins/permissionse2e/{name}/page-api',
-                json={'page_id': 'probe', 'endpoint': '/probe', 'method': 'POST', 'body': {'operation': operation}},
+                json={
+                    'page_id': 'probe',
+                    'endpoint': '/probe',
+                    'method': 'POST',
+                    'body': {'operation': operation, 'arguments': arguments},
+                },
             )
             if response.status_code != 400 or response.json().get('msg') != 'Plugin not found':
                 return response
@@ -251,6 +258,9 @@ def instance(request):
     create_test_directories(private)
     config = yaml.safe_load(config_path.read_text())
     config['api']['host'] = '127.0.0.1'
+    if getattr(request, 'param', None) in ('team-memory', 'team-memory-pc'):
+        config['box'].update(enabled=True, backend='docker')
+        config['box']['local'].update(profile='offline', image='python:3.12-alpine')
     if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         config['plugin']['tombstone'] = {'enabled': True, 'dry_run': False}
     config['system']['jwt']['secret'] = secrets.token_urlsafe(32)
@@ -290,8 +300,14 @@ def instance(request):
         PYTHONNOUSERSITE='1',
     )
     command = [sys.executable, '-m', 'langbot']
+    team_probe = getattr(request, 'param', None) in ('agent-team', 'team-memory', 'team-memory-pc')
     if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         command = [sys.executable, str(ROOT / 'tests/fixtures/tombstone_instance.py')]
+    elif team_probe:
+        # This plugin declares scheduling permissions from the coordinated SDK checkout.
+        environment['PYTHONPATH'] += os.pathsep + str(ROOT / 'sdk/src')
+        if request.param == 'agent-team':
+            command = [sys.executable, str(ROOT / 'tests/manual/fixtures/agent_team_instance.py')]
     metadata = {
         'command': command,
         'ports': ports,
@@ -302,6 +318,7 @@ def instance(request):
     }
     metadata['schema_setup'] = 'Normal fresh-instance startup, no precreated database'
     process = None
+    expected_logs = []
     try:
         with (directory / 'core.stdout.log').open('wb') as stdout, (directory / 'core.stderr.log').open('wb') as stderr:
             process = subprocess.Popen(
@@ -339,28 +356,39 @@ def instance(request):
                 assert key_response.status_code == 200, key_response.text
                 running.api_key = {'Authorization': f'Bearer {key_response.json()["data"]["key"]["key"]}'}
                 deadline = time.monotonic() + 60
+                polling_started = datetime.now(timezone.utc)
+                unavailable = 0
                 while time.monotonic() < deadline:
+                    # The HTTP server starts before the separate Runtime. Confirm
+                    # the connection milestone before probing the live status.
+                    if not team_probe and b'plugin_runtime_ready' not in (directory / 'core.stdout.log').read_bytes():
+                        assert process.poll() is None, f'Core exited; inspect {directory.name} logs'
+                        time.sleep(0.1)
+                        continue
                     readiness = client.get('/api/v1/system/status/plugin-system', headers=running.member)
+                    if team_probe and readiness.status_code == 503:
+                        unavailable += 1
                     if readiness.status_code == 200 and readiness.json()['data']['is_connected']:
                         break
                     time.sleep(0.3)
                 else:
                     pytest.fail('Plugin Runtime startup timed out')
+                if unavailable:
+                    # Count client-observed readiness responses only. Leave all business requests under log_scan.
+                    expected_logs.append(
+                        {
+                            'case': request.param,
+                            'pattern': 'core|CORE.HTTP|access||GET /api/v1/system/status/plugin-system 5xx',
+                            'reason': 'The Runtime returned 503 while starting, then reported connected.',
+                            'max_count': unavailable,
+                            'not_before': polling_started.isoformat(),
+                            'not_after': datetime.now(timezone.utc).isoformat(),
+                        }
+                    )
                 yield running
     finally:
         if process is not None:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=5)
-            except ProcessLookupError:
-                pass
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            graceful = stop_owned_process(process, timeout=15, group_grace=5)
             metadata['exit_code'] = process.poll()
             metadata['stopped'] = process.poll() is not None
             members = subprocess.check_output(['ps', '-eo', 'pid,pgid,stat'], text=True).splitlines()[1:]
@@ -371,6 +399,9 @@ def instance(request):
             ]
             (directory / 'instance-metadata.json').write_text(json.dumps(metadata, indent=2))
             assert not metadata['remaining_live_processes'], 'Owned process group did not stop'
+            if team_probe:
+                (directory / 'expected-log-anomalies.json').write_text(json.dumps(expected_logs), encoding='utf-8')
+                assert graceful and process.returncode == 0, 'Team Core did not exit cleanly'
 
 
 @pytest.mark.contract('permission_lifecycle')
@@ -630,6 +661,65 @@ def test_real_operations_transport(instance):
     )
     assert failed.status_code == 200 and 'event: error\n' in failed.text, failed.text
     assert 'event: done' not in failed.text
+
+
+@pytest.mark.contract('permission_transport')
+def test_installed_plugin_delegation_is_private_and_does_not_create_schedules(instance):
+    """A Page delegates to another installation's Runner with no scheduler or Box grants."""
+    sender, peer = 'delegator', 'delegation-runner'
+    grants = ['agent.list', 'agent.delegation.submit', 'agent.delegation.receipt']
+    for name in (sender, peer):
+        instance.install(name, '0.1.0', grants, runner=name == peer)
+        assert instance.change(name, grants, confirm=True).status_code == 200
+        assert instance.call(name, 'agent.list', wait_ready=True).json()['data']['ok']
+
+    deadline = time.monotonic() + 45
+    while True:
+        metadata = instance.request(
+            'runner metadata', 'POST', '/api/v1/operations/agent.metadata', json={}, record=False
+        )
+        runners = metadata.json()['data']['event_processors']
+        runner = next((row['id'] for row in runners if peer in row['id']), None)
+        if runner:
+            break
+        assert time.monotonic() < deadline, metadata.text
+        time.sleep(0.2)
+    config = {'runner': {'id': runner}, 'runner_config': {runner: {}}}
+    created = instance.request(
+        'create delegation target',
+        'POST',
+        '/api/v1/operations/agent.create',
+        json={'agent_data': {'name': 'Delegation target', 'config': config}},
+    )
+    agent = created.json()['data']['uuid']
+    action = {'type': 'agent', 'agent_uuid': agent, 'prompt_template': 'Confirm receipt'}
+
+    def call(plugin, operation, **arguments):
+        response = instance.call(plugin, 'agent.delegation.' + operation, request_id='attempt-1', **arguments)
+        assert response.status_code == 200, response.text
+        return response.json()['data']
+
+    accepted = call(sender, 'submit', action_spec=action)
+    assert accepted['ok'], accepted
+    run = accepted['result']['run_id']
+    assert call(sender, 'submit', action_spec=action)['result']['run_id'] == run
+    deadline = time.monotonic() + 45
+    while True:
+        receipt = call(sender, 'receipt')['result']
+        assert receipt['run_id'] == run
+        if receipt['status'] not in ('queued', 'claimed', 'running'):
+            break
+        assert time.monotonic() < deadline, receipt
+        time.sleep(0.2)
+    assert receipt['status'] == 'completed' and receipt['result_summary'] == 'OPERATIONS_OK', receipt
+    assert call(peer, 'receipt')['error']['code'] == 'resource_not_found'
+    assert instance.change(sender, ['agent.list']).status_code == 200
+    assert call(sender, 'receipt')['error']['code'] == 'permission_denied'
+    assert call(sender, 'submit', action_spec=action)['error']['code'] == 'permission_denied'
+    history = instance.request('public runs', 'GET', f'/api/v1/agents/{agent}/runs')
+    assert history.json()['data']['items'] == []
+    schedules = instance.request('all schedules', 'GET', '/api/v1/schedules', params={'include_archived': 'true'})
+    assert schedules.json()['data']['schedules'] == []
 
 
 @pytest.mark.contract('permission_inflight')

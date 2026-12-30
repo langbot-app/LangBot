@@ -8,6 +8,7 @@ import { toolSummary } from '@/app/home/agents/components/tool-summary';
 import { MessageContentRenderer } from './MessageContentRenderer';
 import { ConversationTurn } from '../utils/conversationTurns';
 
+import { uiLocale } from '@/i18n/locale';
 interface ConversationTurnListProps {
   turns: ConversationTurn[];
   expandedTurnId: string | null;
@@ -98,7 +99,7 @@ export function ConversationTurnList({
                 )}
               </div>
               <div className="mt-2 text-xs tabular-nums text-muted-foreground">
-                {item.startedAt.toLocaleString()}
+                {item.startedAt.toLocaleString(uiLocale())}
               </div>
             </div>
           ))}
@@ -118,7 +119,7 @@ export function ConversationTurnList({
             </span>
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs tabular-nums text-muted-foreground">
-            <span>{turn.startedAt.toLocaleString()}</span>
+            <span>{turn.startedAt.toLocaleString(uiLocale())}</span>
             <span>
               {t('monitoring.llmCalls.title')} {turn.llmCalls.length}
             </span>
@@ -127,7 +128,7 @@ export function ConversationTurnList({
             </span>
             <span>
               {t('monitoring.llmCalls.totalTokens')}{' '}
-              {turn.totalTokens.toLocaleString()}
+              {turn.totalTokens.toLocaleString(uiLocale())}
             </span>
           </div>
         </header>
@@ -208,7 +209,9 @@ export function ConversationTurnList({
                       </div>
                       <div className="space-y-3 p-4">
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                          <span>{call.timestamp.toLocaleTimeString()}</span>
+                          <span>
+                            {call.timestamp.toLocaleTimeString(uiLocale())}
+                          </span>
                           {step.kind !== 'error' && (
                             <span>{formatDuration(step.call.duration)}</span>
                           )}
@@ -219,11 +222,15 @@ export function ConversationTurnList({
                             <>
                               <span>
                                 {t('monitoring.llmCalls.inputTokens')}{' '}
-                                {step.call.tokens.input.toLocaleString()}
+                                {step.call.tokens.input.toLocaleString(
+                                  uiLocale(),
+                                )}
                               </span>
                               <span>
                                 {t('monitoring.llmCalls.outputTokens')}{' '}
-                                {step.call.tokens.output.toLocaleString()}
+                                {step.call.tokens.output.toLocaleString(
+                                  uiLocale(),
+                                )}
                               </span>
                             </>
                           )}
@@ -285,7 +292,9 @@ export function ConversationTurnList({
                 className="space-y-2 border-t py-3 first:border-t-0 first:pt-0 last:pb-0"
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>{message.timestamp.toLocaleTimeString()}</span>
+                  <span>
+                    {message.timestamp.toLocaleTimeString(uiLocale())}
+                  </span>
                   {statusBadge(message.status)}
                 </div>
                 <MessageBody content={message.messageContent} />

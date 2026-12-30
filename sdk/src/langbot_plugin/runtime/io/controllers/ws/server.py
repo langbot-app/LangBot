@@ -19,6 +19,30 @@ protocol_logger = logging.getLogger(f"{__name__}.protocol")
 protocol_logger.setLevel(logging.WARNING)
 
 
+class _BareTcpProbeFilter(logging.Filter):
+    """Drop handshake errors for connections that close before sending a byte.
+
+    Kubernetes ``tcpSocket`` probes connect and close every few seconds; each
+    one otherwise logs an ERROR with a ~25-line traceback.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.msg != "opening handshake failed" or not record.exc_info:
+            return True
+        exc = record.exc_info[1]
+        if not isinstance(exc, websockets.exceptions.InvalidMessage):
+            return True
+        cause = exc.__cause__
+        while cause is not None:
+            if isinstance(cause, EOFError) and "after 0 bytes" in str(cause):
+                return False
+            cause = cause.__cause__
+        return True
+
+
+protocol_logger.addFilter(_BareTcpProbeFilter())
+
+
 def process_http_request(
     connection,
     request,

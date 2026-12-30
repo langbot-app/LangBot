@@ -112,8 +112,9 @@ class StdioConnection(connection.Connection):
                     self.stdin.write(chunk_msg.encode("utf-8") + b"\n")
                     await self.stdin.drain()
                     offset += chunk_size
-                    # Small delay to prevent overwhelming the connection
-                    await asyncio.sleep(0.001)
+                    # drain() applies backpressure when the pipe is full. Yield
+                    # fairly even when a fast reader keeps it below the watermark.
+                    await asyncio.sleep(0)
 
                 # Send end marker
                 chunk_end = json.dumps({"type": "chunk_end"})
@@ -228,16 +229,15 @@ class StdioConnection(connection.Connection):
                                             raise ConnectionClosedError(
                                                 "Runtime message has too many stdio fragments"
                                             )
-                                        if not chunk_line or not self._is_valid_json(
-                                            chunk_line
-                                        ):
+                                        try:
+                                            chunk_data = json.loads(chunk_line)
+                                        except json.JSONDecodeError:
                                             if chunk_line:
                                                 logger.warning(
                                                     "Skipping non-JSON output on stdio connection"
                                                 )
                                             continue
 
-                                        chunk_data = json.loads(chunk_line)
                                         if not isinstance(chunk_data, dict):
                                             logger.warning(
                                                 "Skipping non-object output on stdio connection"

@@ -15,6 +15,7 @@ import {
   type QuotaLevel,
 } from './useDailyMessageQuota';
 
+import { uiLocale } from '@/i18n/locale';
 const BAR_COLOR: Record<QuotaLevel, string> = {
   normal: 'bg-primary',
   warning: 'bg-amber-500',
@@ -51,8 +52,8 @@ export function SidebarDailyMessageQuota() {
   const percent = Math.min(100, (quota.used / quota.limit) * 100);
   const reset = formatQuotaReset(t, quota.resets_at);
   const summary = t('dailyMessageQuota.usage', {
-    used: quota.used.toLocaleString(),
-    limit: quota.limit.toLocaleString(),
+    used: quota.used.toLocaleString(uiLocale()),
+    limit: quota.limit.toLocaleString(uiLocale()),
   });
 
   return (
@@ -188,10 +189,10 @@ export function WorkspaceDailyMessageQuota({
                     level === 'exhausted' && 'text-destructive',
                   )}
                 >
-                  {quota.used.toLocaleString()}
+                  {quota.used.toLocaleString(uiLocale())}
                   <span className="text-sm font-normal text-muted-foreground">
                     {' '}
-                    / {quota.limit.toLocaleString()}
+                    / {quota.limit.toLocaleString(uiLocale())}
                   </span>
                 </p>
               </div>

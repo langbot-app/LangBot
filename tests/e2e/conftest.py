@@ -106,6 +106,26 @@ def e2e_client(e2e_port, langbot_process):
         yield client
 
 
+@pytest.fixture
+def e2e_headers(e2e_client):
+    """Workspace-scoped auth headers for the shared session instance.
+
+    Every test on the shared instance must sign in as the same owner: only the
+    first ``user/init`` creates an account, so per-test credentials fail to
+    authenticate once another test has initialized the instance.
+    """
+    credentials = {'user': 'codex-e2e@example.com', 'password': 'codex-local-test-password'}
+    initialized = e2e_client.post('/api/v1/user/init', json=credentials)
+    assert initialized.status_code == 200, initialized.text
+    authenticated = e2e_client.post('/api/v1/user/auth', json=credentials)
+    assert authenticated.status_code == 200, authenticated.text
+    headers = {'Authorization': f'Bearer {authenticated.json()["data"]["token"]}'}
+    bootstrap = e2e_client.get('/api/v1/workspaces/bootstrap', headers=headers)
+    assert bootstrap.status_code == 200, bootstrap.text
+    headers['X-Workspace-Id'] = bootstrap.json()['data']['workspaces'][0]['workspace']['uuid']
+    return headers
+
+
 @pytest.fixture(scope='session')
 def e2e_db_path(e2e_tmpdir):
     """Path to SQLite database file."""

@@ -206,11 +206,6 @@ async def retrieve_knowledge(ap, context, data):
     return {'results': [entry.model_dump(mode='json') for entry in entries]}
 
 
-@shared('list_parsers')
-async def list_parsers(ap, context, data):
-    return {'parsers': capabilities.plain(await ap.knowledge_service.list_parsers(context.execution, data.mime_type))}
-
-
 @shared('vector_search')
 async def vector_search(ap, context, data):
     return {

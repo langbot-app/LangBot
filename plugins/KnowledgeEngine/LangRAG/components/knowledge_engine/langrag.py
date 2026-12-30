@@ -1,7 +1,9 @@
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Iterable
-from components.shared_state import SerialState, serialized
+from copy import copy
+from components.shared_state import SerialState
 
 from langbot_plugin.api.definition.components.knowledge_engine import (
     KnowledgeEngine,
@@ -18,9 +20,10 @@ from langbot_plugin.api.entities.builtin.rag import (
 )
 
 from .parser import FileParser
-from .query_rewrite import retrieve_with_rewrite
+from .utils import config_bool
+from .query_rewrite import expand_query_keywords, retrieve_with_rewrite, search_with_fallback
 from .rerank import llm_rerank, model_rerank
-from .strategies import get_strategy
+from .strategies import ChunkStrategy, get_strategy
 from components.observability.telemetry import add_stage_duration, hash_text, telemetry
 
 logger = logging.getLogger(__name__)
@@ -30,6 +33,27 @@ logger = logging.getLogger(__name__)
 # timeouts.
 EMBEDDING_BATCH_SIZE = 32
 PARSED_TEXT_LIMIT_BYTES = 4 * 1024 * 1024
+
+# Keep complete Markdown for the caller. Search and embedding inputs should
+# contain only captions, never image destinations or inline binary payloads.
+_IMAGE_LINK = re.compile(r'!\[((?:\\.|[^\]\\\n]){0,1024})\]\([ \t]*(?:<[^>\n]*>|[^\s)]*)(?:[ \t]+"[^"\n]*")?[ \t]*\)')
+_IMAGE_SOURCE = re.compile(r'data:image/[\w.+-]+;base64,[a-z0-9+/=]+|kb-image:art_[0-9a-f]{32}', re.I)
+
+
+def _index_text(text: str) -> str:
+    if not text:
+        return text
+    if '![' in text:
+        text = _IMAGE_LINK.sub(r'\1', text)
+    return _IMAGE_SOURCE.sub('', text)
+
+
+def _index_section(section):
+    cleaned = copy(section)
+    cleaned.content = _index_text(section.content)
+    if getattr(section, 'heading', None):
+        cleaned.heading = _index_text(section.heading)
+    return cleaned
 
 
 def _validate_parsed_text_budget(parts: Iterable[str]) -> None:
@@ -74,21 +98,6 @@ def _resolve_retrieval_settings(retrieval_settings: dict) -> dict:
     return resolved
 
 
-async def _search_with_auto_fallback(plugin, search_type, **kwargs) -> tuple[list[dict], object]:
-    """Run vector_search and support ``auto`` (hybrid with vector fallback)."""
-    raw_mode = getattr(search_type, "value", search_type)
-    if raw_mode != "auto":
-        results = await plugin.vector_search(search_type=search_type, **kwargs)
-        return results, search_type
-    try:
-        results = await plugin.vector_search(search_type=SearchType.HYBRID, **kwargs)
-        return results, SearchType.HYBRID
-    except Exception:
-        logger.info("LangRAG auto hybrid search unavailable; falling back to vector search")
-        results = await plugin.vector_search(search_type=SearchType.VECTOR, **kwargs)
-        return results, SearchType.VECTOR
-
-
 def _trace_spans(trace_id: str, stage_durations: dict[str, float]) -> list[dict]:
     """Build LangRAG-local spans from recorded stage timings."""
     return [
@@ -97,7 +106,7 @@ def _trace_spans(trace_id: str, stage_durations: dict[str, float]) -> list[dict]
             "span_id": f"{trace_id}:{stage}",
             "name": stage,
             "kind": "langrag.stage",
-            "status": "completed",
+            "status": "failed" if stage.endswith("_failed") else "completed",
             "duration_ms": duration,
         }
         for stage, duration in stage_durations.items()
@@ -105,13 +114,7 @@ def _trace_spans(trace_id: str, stage_durations: dict[str, float]) -> list[dict]
 
 
 class LangRAG(KnowledgeEngine):
-    """Simple Knowledge Engine implementation using Plugin IPC.
-
-    Provides:
-    - Document ingestion with parsing, chunking, embedding, and vector storage
-    - Vector-based retrieval
-    - Full integration with Host's embedding models and vector database
-    """
+    """Ingest and retrieve chunks through the Host, with optional embeddings."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -134,6 +137,7 @@ class LangRAG(KnowledgeEngine):
         return [
             KnowledgeEngineCapability.DOC_INGESTION,
             KnowledgeEngineCapability.DOC_PARSING,
+            "parsed_markdown",
         ]
 
     # ========== Lifecycle Hooks ==========
@@ -149,7 +153,7 @@ class LangRAG(KnowledgeEngine):
 
     # ========== Helpers ==========
 
-    async def _embed_and_upsert(
+    async def _upsert_batch(
         self,
         collection_id: str,
         embedding_model_uuid: str,
@@ -158,13 +162,35 @@ class LangRAG(KnowledgeEngine):
         metas: list[dict],
         trace_id: str | None = None,
         parent_stage_durations: dict[str, float] | None = None,
+        staged: bool = False,
     ) -> int:
-        """Embed a batch of texts and upsert into the vector store.
+        """Store one batch and return the number of chunks acknowledged by the Host."""
 
-        Returns the number of vectors stored.
-        """
+        async def upsert(vectors: list[list[float]] | None) -> None:
+            await self._state.mutate(
+                self.plugin,
+                collection_id,
+                lambda: self.plugin.vector_upsert(
+                    collection_id=collection_id,
+                    vectors=vectors,
+                    ids=ids,
+                    metadata=metas,
+                    documents=texts,
+                ),
+                'Host vector_upsert outcome unknown',
+                isolated=staged,
+            )
+
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
+        if not embedding_model_uuid:
+            try:
+                await upsert(None)
+                return len(texts)
+            finally:
+                if parent_stage_durations is not None:
+                    add_stage_duration(parent_stage_durations, "text_upsert", telemetry.elapsed_ms(started_at))
+
         status = "failed"
         error = None
         vectors_stored = 0
@@ -184,18 +210,7 @@ class LangRAG(KnowledgeEngine):
                     stage_durations["embedding"],
                 )
             stage_started = telemetry.start_timer()
-            await self._state.mutate(
-                self.plugin,
-                collection_id,
-                lambda: self.plugin.vector_upsert(
-                    collection_id=collection_id,
-                    vectors=vectors,
-                    ids=ids,
-                    metadata=metas,
-                    documents=texts,
-                ),
-                'Host vector_upsert outcome unknown',
-            )
+            await upsert(vectors)
             add_stage_duration(
                 stage_durations,
                 "vector_upsert",
@@ -261,7 +276,7 @@ class LangRAG(KnowledgeEngine):
         expansion only needs one representative vector per adjacent unit
         because the stored metadata ``text`` field carries the display context.
         """
-        doc_id = meta.get("document_id", "")
+        doc_id = meta.get("index_generation") or meta.get("document_id", "")
         index_type = meta.get("index_type", "chunk")
 
         if index_type == "parent_child":
@@ -286,14 +301,13 @@ class LangRAG(KnowledgeEngine):
         results: list[dict],
         collection_id: str,
         window: int,
-        ids_to_fetch: set[str],
     ) -> list[dict]:
         """Fallback lookup using SDK ``vector_list`` when ``vector_get_by_ids`` is absent."""
         vector_list = getattr(self.plugin, "vector_list", None)
         if not callable(vector_list):
             return []
 
-        groups: dict[tuple[str, str], set[int]] = {}
+        groups: dict[tuple[str, str], dict[str, int]] = {}
         for res in results:
             meta = res.get("metadata", {})
             doc_id = meta.get("document_id") or meta.get("file_id") or ""
@@ -304,39 +318,57 @@ class LangRAG(KnowledgeEngine):
             base_idx = self._metadata_int(meta.get(idx_field))
             if base_idx is None:
                 continue
-            group = groups.setdefault((str(doc_id), idx_field), set())
-            for offset in range(1, window + 1):
-                if base_idx - offset >= 0:
-                    group.add(base_idx - offset)
-                group.add(base_idx + offset)
+            for offset in range(-window, window + 1):
+                if offset and (neighbor := self._neighbor_id(meta, offset)):
+                    groups.setdefault((str(doc_id), idx_field), {})[neighbor] = base_idx + offset
 
         if not groups:
             return []
 
         semaphore = asyncio.Semaphore(4)
 
-        async def _fetch_group(doc_id: str, idx_field: str, indices: set[int]) -> list[dict]:
+        async def _fetch_group(doc_id: str, idx_field: str, targets: dict[str, int]) -> list[dict]:
             async with semaphore:
-                sorted_indices = sorted(indices)
-                try:
-                    resp = await vector_list(
-                        collection_id=collection_id,
-                        filters={"$and": [{"file_id": doc_id}, {idx_field: {"$in": sorted_indices}}]},
-                        limit=max(len(sorted_indices) * 4, 20),
-                        offset=0,
-                    )
-                except Exception:
-                    resp = await vector_list(
-                        collection_id=collection_id,
-                        filters={"file_id": doc_id},
-                        limit=max(max(sorted_indices) + 10, 100),
-                        offset=0,
-                    )
-                items = resp.get("items", []) if isinstance(resp, dict) else (resp or [])
-                return [item for item in items if isinstance(item, dict) and item.get("id") in ids_to_fetch]
+                indices = sorted(set(targets.values()))
+                # Keep file_id at the top level for stores that drop unsupported fields.
+                filters = {"file_id": doc_id, idx_field: {"$in": indices}}
+                limit = max(len(indices) * 4, 20)
+                offset = 0
+                found = {}
+                seen = set()
+                while len(found) < len(targets):
+                    try:
+                        resp = await vector_list(
+                            collection_id=collection_id, filters=filters, limit=limit, offset=offset
+                        )
+                    except Exception:
+                        if offset:
+                            logger.debug("Keeping partial context after a page lookup failed", exc_info=True)
+                            break
+                        if idx_field not in filters:
+                            raise
+                        filters = {"file_id": doc_id}
+                        limit = max(indices[-1] + 10, 100)
+                        continue
+
+                    items = resp.get("items", []) if isinstance(resp, dict) else (resp or [])
+                    total = resp.get("total", -1) if isinstance(resp, dict) else -1
+                    # Many children or QA pairs can fill a page without yielding a target.
+                    previous_count = len(seen)
+                    for item in items:
+                        if isinstance(item, dict) and (item_id := item.get("id")):
+                            seen.add(item_id)
+                            if item_id in targets:
+                                found[item_id] = item
+                    if len(seen) == previous_count:
+                        break
+                    offset += len(items)
+                    if offset >= total >= 0 or (total < 0 and len(items) < limit):
+                        break
+                return list(found.values())
 
         batches = await asyncio.gather(
-            *(_fetch_group(doc_id, idx_field, indices) for (doc_id, idx_field), indices in groups.items())
+            *(_fetch_group(doc_id, idx_field, targets) for (doc_id, idx_field), targets in groups.items())
         )
         return [item for batch in batches for item in batch]
 
@@ -360,29 +392,20 @@ class LangRAG(KnowledgeEngine):
         if not callable(get_by_ids) and not callable(vector_list):
             return
 
-        ids_to_fetch: set[str] = set()
-        # Map result → adjacent IDs needed
-        for res in results:
-            meta = res.get("metadata", {})
-            for offset in range(1, window + 1):
-                before_id = self._neighbor_id(meta, -offset)
-                after_id = self._neighbor_id(meta, offset)
-                if before_id:
-                    ids_to_fetch.add(before_id)
-                if after_id:
-                    ids_to_fetch.add(after_id)
-
-        if not ids_to_fetch:
-            return
-
         if callable(get_by_ids):
+            ids_to_fetch = {
+                neighbor
+                for res in results
+                for offset in range(-window, window + 1)
+                if offset and (neighbor := self._neighbor_id(res.get("metadata", {}), offset))
+            }
+            if not ids_to_fetch:
+                return
             adjacent = await get_by_ids(
                 collection_id=collection_id, ids=list(ids_to_fetch)
             )
         else:
-            adjacent = await self._fetch_adjacent_via_vector_list(
-                results, collection_id, window, ids_to_fetch
-            )
+            adjacent = await self._fetch_adjacent_via_vector_list(results, collection_id, window)
         # Build lookup: id → text
         adj_map: dict[str, str] = {}
         for item in adjacent:
@@ -428,14 +451,68 @@ class LangRAG(KnowledgeEngine):
 
     # ========== Core Methods ==========
 
-    @serialized
     async def ingest(self, context: IngestionContext) -> IngestionResult:
-        """Handle document ingestion: Read -> Parse -> Chunk -> Embed -> Store.
+        metadata = context.file_object.metadata
+        staged = (
+            (getattr(metadata, "extra", None) or {}).get("staged_index") is True
+            and metadata.document_id.startswith("edit:")
+        )
+        return await self._state.run(
+            self.plugin,
+            context.get_collection_id(),
+            lambda: self._ingest(context, staged),
+            allow_fenced=staged,
+        )
 
-        Uses an async generator pipeline: the strategy yields batches
-        incrementally, and each batch is embedded and upserted as soon as it
-        is ready.  This ensures partial results are persisted early.
-        """
+    def _vision_callback(self, settings: dict):
+        """Use only this KB's settings (including any inherited by Core)."""
+        if not config_bool(settings.get("enable_vision")):
+            return None
+        model = (settings.get("vision_llm_model_uuid") or "").strip()
+        if not model:
+            return None
+
+        async def invoke_vision(image_b64: str, prompt: str) -> str:
+            from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
+
+            content = [ContentElement.from_image_base64(image_b64), ContentElement.from_text(prompt)]
+            response = await self.plugin.invoke_llm(model, [Message(role="user", content=content)], timeout=60)
+            if isinstance(response.content, str):
+                return response.content
+            return "".join(e.text for e in response.content if e.type == "text" and e.text)
+
+        return invoke_vision
+
+    async def _parse_upload(self, context, invoke_vision, stage_durations):
+        telemetry = self.plugin.telemetry
+        file = context.file_object
+        started = telemetry.start_timer()
+        try:
+            content = await self.plugin.get_knowledge_file_stream(file.storage_path)
+        except Exception as exc:
+            raise ValueError(f"Could not read file: {exc}") from exc
+        finally:
+            add_stage_duration(stage_durations, "file_read", telemetry.elapsed_ms(started))
+
+        started = telemetry.start_timer()
+        try:
+            return await FileParser(self.plugin.offload).parse_document(
+                content,
+                file.metadata.filename,
+                mime_type=getattr(file.metadata, "mime_type", "") or "",
+                invoke_vision=invoke_vision,
+                docx_image_refs=(getattr(file.metadata, "extra", {}) or {}).get("docx_image_refs"),
+                prepared_markdown=context.parsed_content.text if context.parsed_content is not None else None,
+            )
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"Failed to parse file {file.metadata.filename}: {exc}") from exc
+        finally:
+            add_stage_duration(stage_durations, "parser_internal", telemetry.elapsed_ms(started))
+
+    async def _ingest(self, context: IngestionContext, staged: bool) -> IngestionResult:
+        """Parse and store chunks progressively, embedding batches only when configured."""
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("ingest")
@@ -463,72 +540,41 @@ class LangRAG(KnowledgeEngine):
             f"Ingesting file: {filename} (doc={doc_id}) into collection: {collection_id}"
         )
 
+        doc_metadata = None
         try:
-            # 1. Parse file content (prefer pre-parsed content from external Parser plugin)
-            sections = None
-            doc_metadata = None
-            if context.parsed_content and context.parsed_content.text:
-                stage_started = telemetry.start_timer()
-                text_content = context.parsed_content.text
-                parser_source = "external"
-                logger.info(
-                    f"Using pre-parsed content from external parser for {filename}"
+            # Old Hosts and document edits supply the complete source. Only an
+            # initial upload may request a second pass over a scoped original.
+            parsed = context.parsed_content
+            invoke_vision = self._vision_callback(context.creation_settings)
+            enrich = (
+                parsed is not None
+                and metadata_extra.get("enrich_document_images") is True
+                and metadata_extra.get("return_markdown") is True
+                and "kb-image:art_" in parsed.text
+                and (
+                    filename.lower().endswith(".pdf")
+                    or (invoke_vision is not None and filename.lower().endswith((".md", ".markdown")))
                 )
-                # Extract structured sections and metadata if available
-                if context.parsed_content.sections:
-                    sections = context.parsed_content.sections
-                    telemetry_sections_count = len(sections)
-                    logger.info(
-                        f"Found {len(sections)} structured sections from parser"
-                    )
-                if context.parsed_content.metadata:
-                    doc_metadata = context.parsed_content.metadata
-                    correlation.update(
-                        telemetry.correlation_summary(doc_metadata, trace_id=trace_id)
-                    )
-                    logger.info(
-                        f"Found document metadata from parser: "
-                        f"{[k for k in doc_metadata if k != 'images']}"
-                    )
-                add_stage_duration(
-                    stage_durations,
-                    "parser_external",
-                    telemetry.elapsed_ms(stage_started),
-                )
-            else:
-                parser_source = "internal"
-                logger.warning(
-                    f"No external parser content for {filename}; "
-                    "falling back to internal FileParser. Consider configuring an "
-                    "external parser (e.g. GeneralParsers) for better results."
-                )
+            )
+            parser_source = "preparsed" if parsed is not None else "internal"
+            if parsed is None or enrich:
                 try:
-                    stage_started = telemetry.start_timer()
-                    content_bytes = await self.plugin.get_knowledge_file_stream(
-                        context.file_object.storage_path
-                    )
-                    add_stage_duration(
-                        stage_durations,
-                        "file_read",
-                        telemetry.elapsed_ms(stage_started),
-                    )
-                except Exception as e:
-                    telemetry_error = e
-                    telemetry_status = DocumentStatus.FAILED
-                    logger.error(f"Failed to get file content: {e}")
-                    return IngestionResult(
-                        document_id=doc_id,
-                        status=DocumentStatus.FAILED,
-                        error_message=f"Could not read file: {e}",
-                    )
-                parser = FileParser(self.plugin.offload)
-                stage_started = telemetry.start_timer()
-                text_content = await parser.parse(content_bytes, filename)
-                add_stage_duration(
-                    stage_durations,
-                    "parser_internal",
-                    telemetry.elapsed_ms(stage_started),
-                )
+                    parsed = await self._parse_upload(context, invoke_vision, stage_durations)
+                    parser_source = "internal"
+                except ValueError as exc:
+                    if not enrich:
+                        raise
+                    # Host-extracted text and image links remain usable even
+                    # when optional layout processing cannot read the original.
+                    logger.warning("Keeping Host image references after %s", type(exc).__name__)
+                    enrich = False
+
+            text_content = parsed.text
+            sections = parsed.sections
+            telemetry_sections_count = len(sections) if sections else 0
+            doc_metadata = parsed.metadata
+            if doc_metadata:
+                correlation.update(telemetry.correlation_summary(doc_metadata, trace_id=trace_id))
 
             # Bound both representations independently: strategies consume the
             # sections when present, not necessarily the parser's flat text.
@@ -538,20 +584,57 @@ class LangRAG(KnowledgeEngine):
             telemetry_text_length = len(text_content) if text_content else 0
             telemetry_content_hash = hash_text(text_content)
 
-            if not text_content:
+            # Return the parser output before chunking. Overlapping chunks cannot reconstruct it.
+            source = (
+                {"markdown": text_content}
+                if metadata_extra.get("return_markdown") and text_content is not None
+                else {}
+            )
+            if enrich or (
+                source and context.parsed_content is None and filename.lower().endswith(".docx")
+                and metadata_extra.get("docx_image_refs")
+            ):
+                source["enriched_document_images"] = True
+            # Preserve the legacy Markdown search text while keeping the source
+            # above intact. Illustrated pages need their original text anchors.
+            if (
+                text_content and not sections and not metadata_extra.get("parse_only")
+                and filename.lower().endswith((".md", ".markdown")) and "![" not in text_content
+            ):
+                text_content = await FileParser(self.plugin.offload).markdown_index_text(text_content)
+                _validate_parsed_text_budget((text_content,))
+
+            # A document containing only illustrations needs a searchable title.
+            images_only = bool(text_content and '![' in text_content and not _IMAGE_LINK.sub('', text_content).strip())
+            text_content = _index_text(text_content)
+            if images_only:
+                text_content = (filename + '\n' + text_content).strip()
+                sections = None
+            if sections:
+                sections = [_index_section(section) for section in sections]
+            previous = metadata_extra.get("previous_chunks")
+            incremental = (
+                staged
+                and index_type == "chunk"
+                and not parsed.sections
+                and isinstance(previous, list)
+                and len(previous) <= 16_384
+                and not metadata_extra.get("parse_only")
+            )
+            if metadata_extra.get("parse_only") or not text_content:
+                if incremental:
+                    source["reused_chunks"] = []
                 telemetry_status = DocumentStatus.COMPLETED
-                logger.warning(f"No text content extracted from file: {filename}")
                 return IngestionResult(
                     document_id=doc_id,
                     status=DocumentStatus.COMPLETED,
                     chunks_created=0,
+                    metadata=source,
                 )
 
             # 3. Build chunks via strategy (async generator)
-            strategy = get_strategy(index_type)
-            embedding_model_uuid = context.creation_settings.get(
-                "embedding_model_uuid", ""
-            )
+            strategy = ChunkStrategy(previous) if incremental else get_strategy(index_type)
+            embedding_model_uuid = (context.creation_settings.get("embedding_model_uuid") or "").strip()
             logger.info(f"Strategy: {index_type} ({strategy.__class__.__name__})")
 
             # 4. Progressive ingest: consume generator → accumulate → embed+upsert
@@ -590,7 +673,7 @@ class LangRAG(KnowledgeEngine):
                     pending_texts = pending_texts[EMBEDDING_BATCH_SIZE:]
                     pending_ids = pending_ids[EMBEDDING_BATCH_SIZE:]
                     pending_metas = pending_metas[EMBEDDING_BATCH_SIZE:]
-                    total_stored += await self._embed_and_upsert(
+                    total_stored += await self._upsert_batch(
                         collection_id,
                         embedding_model_uuid,
                         t,
@@ -598,12 +681,13 @@ class LangRAG(KnowledgeEngine):
                         m,
                         trace_id=trace_id,
                         parent_stage_durations=stage_durations,
+                        staged=staged,
                     )
                     telemetry_chunks_created = total_stored
 
             # Flush remaining
             if pending_texts:
-                total_stored += await self._embed_and_upsert(
+                total_stored += await self._upsert_batch(
                     collection_id,
                     embedding_model_uuid,
                     pending_texts,
@@ -611,9 +695,13 @@ class LangRAG(KnowledgeEngine):
                     pending_metas,
                     trace_id=trace_id,
                     parent_stage_durations=stage_durations,
+                    staged=staged,
                 )
                 telemetry_chunks_created = total_stored
 
+            if incremental:
+                source["reused_chunks"] = strategy.reused_chunks
+                total_stored += sum(count for _, _, count in strategy.reused_chunks)
             if total_stored:
                 unit = "Q&A pairs" if index_type == "qa" else "chunks"
                 logger.info(f"Ingestion complete: {total_stored} {unit} stored")
@@ -624,6 +712,7 @@ class LangRAG(KnowledgeEngine):
                 document_id=doc_id,
                 status=DocumentStatus.COMPLETED,
                 chunks_created=total_stored,
+                metadata=source,
             )
 
         except Exception as e:
@@ -653,6 +742,7 @@ class LangRAG(KnowledgeEngine):
                     settings=context.creation_settings,
                     stage_durations_ms=stage_durations,
                     parser_source=parser_source,
+                    parser_metadata=doc_metadata,
                     knowledge_base_id=context.knowledge_base_id,
                     trace_id=trace_id,
                     correlation=correlation,
@@ -666,8 +756,14 @@ class LangRAG(KnowledgeEngine):
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("retrieval")
         stage_durations: dict[str, float] = {}
+        search_modes: set[str] = set()
         query = context.query
         effective_settings = _resolve_retrieval_settings(context.retrieval_settings)
+        embedding_model_uuid = (context.creation_settings.get("embedding_model_uuid") or "").strip()
+        if not embedding_model_uuid:
+            # Presets and per-query overrides cannot enable vectors on a text-only index.
+            effective_settings["search_type"] = SearchType.FULL_TEXT
+            effective_settings.pop("vector_weight", None)
         top_k = effective_settings.get("top_k", 5)
         collection_id = context.get_collection_id()
         search_type = effective_settings.get("search_type", SearchType.VECTOR)
@@ -692,7 +788,7 @@ class LangRAG(KnowledgeEngine):
 
         try:
             # Read hybrid fusion weight (YAML default 0.7; vdb fallback handles None)
-            vector_weight = float(effective_settings.get("vector_weight", 0.7))
+            vector_weight = float(effective_settings.get("vector_weight", 0.7)) if embedding_model_uuid else None
 
             # Determine strategy for post-processing
             index_type = context.creation_settings.get("index_type") or "chunk"
@@ -729,7 +825,7 @@ class LangRAG(KnowledgeEngine):
             query_rewrite = effective_settings.get("query_rewrite", "off")
             rewrite_llm = effective_settings.get("rewrite_llm_model_uuid", "")
 
-            if query_rewrite != "off" and rewrite_llm:
+            if query_rewrite not in ("off", "keywords") and rewrite_llm:
                 logger.info(f"Query rewrite enabled: strategy={query_rewrite}")
                 stage_started = telemetry.start_timer()
                 results = await retrieve_with_rewrite(
@@ -738,14 +834,13 @@ class LangRAG(KnowledgeEngine):
                     query_rewrite=query_rewrite,
                     rewrite_llm=rewrite_llm,
                     collection_id=collection_id,
-                    embedding_model_uuid=context.creation_settings.get(
-                        "embedding_model_uuid", ""
-                    ),
+                    embedding_model_uuid=embedding_model_uuid,
                     fetch_k=fetch_k,
                     filters=context.filters or None,
                     search_type=search_type,
                     vector_weight=vector_weight,
                     stage_durations=stage_durations,
+                    search_modes=search_modes,
                 )
                 add_stage_duration(
                     stage_durations,
@@ -753,12 +848,12 @@ class LangRAG(KnowledgeEngine):
                     telemetry.elapsed_ms(stage_started),
                 )
             else:
-                # Original logic: embed query → vector_search
+                # Hybrid search embeds the original question and expands only its lexical query.
+                query_text = query
+                if query_rewrite == "keywords" and search_type != SearchType.VECTOR:
+                    query_text = await expand_query_keywords(self.plugin, rewrite_llm, query, stage_durations)
                 query_vector: list[float] = []
                 if search_type != SearchType.FULL_TEXT:
-                    embedding_model_uuid = context.creation_settings.get(
-                        "embedding_model_uuid", ""
-                    )
                     stage_started = telemetry.start_timer()
                     query_vectors = await self.plugin.invoke_embedding(
                         embedding_model_uuid, [query]
@@ -770,21 +865,17 @@ class LangRAG(KnowledgeEngine):
                         telemetry.elapsed_ms(stage_started),
                     )
 
-                stage_started = telemetry.start_timer()
-                results, search_type = await _search_with_auto_fallback(
+                results = await search_with_fallback(
                     self.plugin,
                     search_type,
+                    stage_durations=stage_durations,
+                    search_modes=search_modes,
                     collection_id=collection_id,
                     query_vector=query_vector,
                     top_k=fetch_k,
                     filters=context.filters or None,
-                    query_text=query,
+                    query_text=query_text,
                     vector_weight=vector_weight,
-                )
-                add_stage_duration(
-                    stage_durations,
-                    "vector_search",
-                    telemetry.elapsed_ms(stage_started),
                 )
 
             # Post-process (strategy may deduplicate). If reranking is enabled,
@@ -869,9 +960,7 @@ class LangRAG(KnowledgeEngine):
                     telemetry.elapsed_ms(stage_started),
                 )
 
-            # C2: Context window — attempt to fetch adjacent chunks from the same
-            # document to provide surrounding context.  Only works when the vector
-            # store supports ``vector_get_by_ids`` (gracefully skipped otherwise).
+            # C2: Context window — fetch adjacent chunks from the same document.
             context_window = effective_settings.get("context_window", 0)
             if context_window and context_window > 0:
                 try:
@@ -883,10 +972,7 @@ class LangRAG(KnowledgeEngine):
                         telemetry.elapsed_ms(stage_started),
                     )
                 except Exception as e:
-                    logger.debug(
-                        f"Context window expansion skipped (vector_get_by_ids "
-                        f"not supported or failed): {e}"
-                    )
+                    logger.debug("Context window expansion skipped: %s", e)
 
             # Format results
             stage_started = telemetry.start_timer()
@@ -995,6 +1081,8 @@ class LangRAG(KnowledgeEngine):
             telemetry_status = "failed"
             raise
         finally:
+            if search_modes:
+                search_type = next(iter(search_modes)) if len(search_modes) == 1 else "mixed"
             await self._record_diagnostic(
                 "record_retrieval",
                 telemetry.record_retrieval(
@@ -1027,9 +1115,15 @@ class LangRAG(KnowledgeEngine):
                 ),
             )
 
-    @serialized
     async def delete_document(self, kb_id: str, document_id: str) -> bool:
-        """Delete a document's vectors by file_id."""
+        # The Host can retire an immutable generation independently of an old
+        # in-place writer. Legacy deletions still require a healthy collection.
+        generation = bool(re.fullmatch(r"edit:(?:upload|[0-9a-f]{32}):.+", document_id))
+        return await self._state.run(
+            self.plugin, kb_id, lambda: self._delete_document(kb_id, document_id, generation), allow_fenced=generation
+        )
+
+    async def _delete_document(self, kb_id: str, document_id: str, generation: bool) -> bool:
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("delete")
@@ -1041,21 +1135,16 @@ class LangRAG(KnowledgeEngine):
             result_count = await self._state.mutate(
                 self.plugin,
                 kb_id,
-                lambda: self.plugin.vector_delete(
-                    collection_id=kb_id,
-                    file_ids=[document_id],
-                ),
+                lambda: self.plugin.vector_delete(collection_id=kb_id, file_ids=[document_id]),
                 'Host vector_delete outcome unknown',
+                isolated=generation,
             )
             # The Host answered, but a malformed count does not say what happened
             # to the rows: the vector store's state is unknown, so this knowledge
             # base has to be reconciled before it accepts another mutation.
             if type(result_count) is not int or result_count < 0:
-                await self._state.fence(
-                    self.plugin,
-                    kb_id,
-                    'Host vector_delete returned a malformed count',
-                )
+                if not generation:
+                    await self._state.fence(self.plugin, kb_id, 'Host vector_delete returned a malformed count')
                 raise ValueError("Host vector_delete must return a nonnegative integer count")
             count = result_count
             # An authoritative no-op also confirms absence (empty ingest or retry).

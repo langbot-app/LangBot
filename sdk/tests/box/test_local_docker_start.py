@@ -2,7 +2,9 @@
 
 from contextlib import asynccontextmanager
 import logging
-from unittest.mock import AsyncMock
+import os
+import sys
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -136,3 +138,80 @@ async def test_local_start_retry_requires_confirmed_cleanup(
             assert (await rt.get_capacity(ctx))["used"] == 0
             await rt.create_session(req, ctx)
             assert len(launches) == 2 and not marker.exists()
+
+
+async def test_reconciled_start_retires_only_the_durable_marker(tmp_path, monkeypatch):
+    ctx = context()
+    req = spec(ctx)
+    launches = []
+
+    async def run(args, **kwargs):
+        if args[1] == "run":
+            launches.append(args[args.index("--name") + 1])
+            raise BoxError("lost reply")
+        if args[1] == "rm":
+            return _CommandResult(-1, "", "", timed_out=True)
+        if args[1] == "inspect":
+            assert args[-1] == launches[0]
+            return _CommandResult(0, "exited", "")
+        return _CommandResult(0, "", "")
+
+    async with docker_runtime(tmp_path, monkeypatch, run) as rt:
+        path = rt._durable_path(ctx, "assistant")
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "keep").write_text("durable")
+        with pytest.raises(BoxError, match="lost reply"):
+            await rt.create_session(req, ctx)
+        await rt.stop_background_reaper()
+        await rt._reconcile_failed_starts()
+        assert not rt._failed_start_workspaces
+        assert not path.with_suffix(".docker-start").exists()
+        assert (path / "keep").read_text() == "durable"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux bind ownership")
+@pytest.mark.parametrize(
+    "security", ["ordinary", "rootless", "timeout", "image-timeout"]
+)
+async def test_checkpoint_assistant_docker_user(tmp_path, monkeypatch, security):
+    launches, probes = [], []
+
+    async def run(args, **kwargs):
+        if args[1] == "info":
+            probes.append(args)
+            return _CommandResult(
+                0, f'["name={security}"]', "", timed_out=security == "timeout"
+            )
+        if args[1:3] == ["image", "inspect"]:
+            return _CommandResult(-1, "", "", timed_out=True)
+        if args[1] == "run":
+            launches.append(args)
+        return _CommandResult(0, "", "")
+
+    ctx = context()
+    async with docker_runtime(tmp_path, monkeypatch, run) as rt:
+        rt._box_config["assistant_workspace_checkpoints"] = True
+        monkeypatch.setattr(os, "geteuid", lambda: 1008)
+        scan = Mock(return_value=security == "image-timeout")
+        monkeypatch.setattr("langbot_plugin.box.file_io.legacy_workspace_files", scan)
+        if security.endswith("timeout"):
+            failure = "identity probe" if security == "timeout" else "image inspection"
+            path = rt._durable_path(ctx, "assistant")
+            with pytest.raises(BoxError, match=f"{failure} timed out"):
+                await rt.create_session(spec(ctx), ctx)
+            assert not launches
+            assert not path.with_suffix(".docker-start").exists()
+            assert not path.with_suffix(".docker-owner").exists()
+            assert (await rt.get_capacity(ctx))["used"] == 0
+            return
+        await rt.create_session(spec(ctx), ctx)
+        await rt.delete_session(spec(ctx).session_id)
+        await rt.create_session(spec(ctx), ctx)
+        assert len(launches) == 2 and len(probes) == 1
+        args = launches[-1]
+        if security == "ordinary":
+            scan.assert_called_once()
+            assert args[args.index("--user") + 1] == f"1008:{os.getegid()}"
+        else:
+            scan.assert_not_called()
+            assert "--user" not in args

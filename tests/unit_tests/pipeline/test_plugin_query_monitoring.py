@@ -191,6 +191,7 @@ async def test_group_query_monitoring_session_id_is_consistent_across_all_writer
             )
 
         class Persistence:
+            tenant_scope = contextlib.nullcontext
             serialize_model = PersistenceManager.serialize_model
             active_transaction = contextvars.ContextVar('group-session-test-tx', default=None)
 

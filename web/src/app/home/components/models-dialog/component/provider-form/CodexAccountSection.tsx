@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import type { useCodexLogin } from './useCodexLogin';
 
+import { uiLocale } from '@/i18n/locale';
 export default function CodexAccountSection({
   login,
   providerId,
@@ -109,7 +110,9 @@ export default function CodexAccountSection({
           </a>
           <p className="text-xs text-muted-foreground">
             {t('models.codex.expiresAt', {
-              time: new Date(device.expires_at * 1000).toLocaleTimeString(),
+              time: new Date(device.expires_at * 1000).toLocaleTimeString(
+                uiLocale(),
+              ),
             })}
           </p>
           {login.retrying && (

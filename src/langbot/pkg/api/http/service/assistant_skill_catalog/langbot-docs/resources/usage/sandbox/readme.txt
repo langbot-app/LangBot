@@ -11,10 +11,11 @@ Once Box is enabled, the built-in Agent automatically gains six tools — no nee
 | `exec` | Run shell commands inside the sandbox |
 | `read` | Read workspace files |
 | `write` | Create or overwrite files |
-| `edit` | Modify files via string replacement |
+| `edit` | Replace a unique string in a UTF-8 file. If UTF-8 decoding fails, the tool returns an error and leaves the file unchanged. |
 | `glob` | Find files by glob pattern |
 | `grep` | Search file contents by regex |
 All six tools execute inside the Box session against `/workspace`. With Host selected, commands run directly on the Box Runtime host.
+Sending an attachment does not start a sandbox. LocalAgent can answer directly or use `langbot_read_input_attachment` without opening a Box. A sandbox command can use the supplied full paths on its first call. Core copies only the inputs referenced by the command and creates the run’s output directory on first use. Delivering generated files still requires an explicit `export_box_files` call.
 These tools target the built-in Agent. When using external runners such as Dify, n8n, Langflow, or Coze, use that platform's own tool mechanism.
 
 ## Sandbox Scope
@@ -27,6 +28,15 @@ The Chat's AI configuration lets you choose how the sandbox is shared across mes
 | Per conversation | `{launcher_type}_{launcher_id}_{conversation_id}` | Isolated by conversation |
 | Per message | `{query_id}` | Fully stateless |
 Commands within the same scope share filesystem state. Choose "per message" for a separate workspace. Scope controls session reuse; it is not a security boundary. Host has no host-level isolation even when different scopes are used.
+
+### Pass files between workflow steps
+Turn on **Share this run’s sandbox** in workflow settings. For example, a LocalAgent can write `/workspace/data.csv`, a Python step can process the file, and a second Agent can read the result. Calls and handoffs to child workflows inherit the sandbox. Each Agent still needs permission for the tools it uses.
+Sharing is off by default. When enabled, the workflow allocates a sandbox on first use and releases it at the end. Running again in the same chat starts fresh. If the caller supplies a shared sandbox, the workflow uses it and leaves its lifetime to the caller. If the sandbox expires during execution, the run reports an error. Restart from saved outputs.
+
+### Scheduled and collaborative tasks
+With the default setting, an isolated Agent schedule without a chat target can reuse its sandbox across runs of that schedule. Different schedules have separate defaults. Custom templates still apply. Avoid chat-specific variables when there is no chat target.
+To pass files between two background Agent schedules, enter the same **Shared sandbox group**, such as `reports`. Only schedules created by the same member in the same Workspace share that group. When creating a targetless Agent schedule or a message workflow schedule with `input_text` via the API, set `action_spec.sandbox_group`. Use 1–128 ASCII letters, digits or `._:-`. Only group tasks you trust together and save important outputs elsewhere.
+When an authorized plugin requests an isolated scope for collaboration, that scope takes precedence over the ordinary LocalAgent template. Only tasks with the same scope in the same plugin installation and Workspace can share files and processes this way. Deployments restricted to a global sandbox cannot provide this isolation. Save deliverables before the sandbox expires.
 
 ## Lifecycle
 | Condition | Behavior |
@@ -57,7 +67,7 @@ Set `box.enabled: false`. Everything that depends on the sandbox (built-in tools
 - Runtimes & Extensions Compared — how the sandbox, Skills, MCP, and plugins divide responsibilities
 
 ## Keep files across private Agent messages
-On self-hosted Docker or nsjail, enable this option in Core's `config.yaml`. It is off by default. It applies when a bot routes a private message to an Agent that uses Box through an installed Runner. Group chats and other runs keep their existing behavior.
+On self-hosted Docker, nsjail or OpenSandbox with persistence, enable this option in Core's `config.yaml`. It is off by default. It applies when a bot routes a private message to an Agent that uses Box through an installed Runner. Group chats and other runs keep their existing behavior.
 ```yaml
 box:
   agent_workspaces:
@@ -74,12 +84,12 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 - Files in `/workspace` and installed packages are kept, also across restarts. After the last assistant turn using the sandbox finishes, the Box Runtime releases its active slot when no command, transfer, or managed process is running. The next turn reopens the workspace. The 10-minute idle timeout remains in effect if early release is unavailable.
 - When a Workspace has not used its assistant sandbox for 30 days, the hourly maintenance deletes its files. Set the number of days with `box.assistant_sandbox_retention_days`; `0` keeps them.
 - Network access is on by default; an administrator can turn it off in the panel. A command may take 120 seconds, and one runs at a time.
-- The limit is 2 GB unless the disk quota under **Settings → Workspace → Execution → Workspace limits** sets another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
+- The limit is 2 GB unless the disk quota under **Settings → Models & services → Execution → Workspace limits** sets another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
 - Files the assistant exports can be downloaded below its answer. A plugin it built is previewed first and installed when you confirm.
 - Do not put passwords or keys into it.
-It needs Docker, nsjail or E2B with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
+Self-hosted deployments need Docker, nsjail, E2B or OpenSandbox with persistence with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The assistant excludes the unisolated `host` backend. For platform-managed deployments, see the OpenSandbox checkpoint requirements below. The panel explains why a sandbox is unavailable.
 With local storage, Docker and nsjail keep files under `workspaces/.langbot-durable-workspaces` in the Box Runtime data directory. Include it in backups and keep it on a persistent volume in container deployments. E2B keeps files in the paused sandbox.
-If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. Stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
+If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. The current Box Runtime retries the check. Once it confirms the container never started or has stopped, it removes the marker and releases the slot, keeping the workspace files. If the workspace remains blocked, stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
 
 ### Use JuiceFS for the assistant workspace
 Consider JuiceFS when a large workspace moves between hosts and the first task reads only a few files. The assistant keeps using `/workspace`. This option applies to self-hosted Linux Docker and nsjail. It leaves ordinary Agent scratch space, attachment import and Artifact publication unchanged. Managed Cloud, E2B and Host do not support it.
@@ -127,7 +137,35 @@ On a self-hosted POSIX Docker or nsjail Runtime, enable `box.assistant_workspace
 On a new placement generation, the first assistant tool call restores a missing workspace. To transfer ownership manually within the same generation, call `POST /api/v1/assistant/sandbox/restore`. A destination with different local files rejects the restore. After takeover, the previous Runtime cannot publish a newer version. Reset and retention cleanup clear the saved contents as well. Checkpoints stay private to the workspace.
 The workspace quota covers the entire snapshot, with at most 16,384 entries. Each file plus the manifest must fit in one RPC transfer (20 MiB by default). Directories, empty directories, file permissions and safe relative links to existing files or directories inside the tree are supported. Hard links, external symlinks, special files and unreadable inputs cause the checkpoint to fail while preserving the local tree and previous revision. Restored files are owned by the destination Runtime user.
 
+### Manage file versions of an assistant project
+Each complete version counts against the workspace quota, including unloaded files. The retention limit counts recent versions and branch tips. There is no separate aggregate byte cap for history. Identical files share storage. Allow space for multiple copies of changed content and for manifests. Listing or reading history requires a signed-in account with `workspace.update`. When `list` returns `atomic_checkout` as `false`, `switch`, `rollback` and `load` are unavailable.
+After enabling checkpoints and saving once, a workspace administrator can send JSON to `POST /api/v1/assistant/sandbox/versions` using a signed-in session. Start with `{"action":"list"}`. Read version IDs from `branches` and pass the latest `revision` as `expected_revision` on **every change**. Refresh the list on conflict. Checkout changes files only. It never runs earlier commands, resends messages or undoes external actions.
+| action | Other fields and effect |
+| --- | --- |
+| `retain` | Set `keep` to 1–16 recent versions. The default is 1. Branch tips are retained in addition. |
+| `fork`, `drop` | Fork a `version` under a new `branch`. Unchanged files are shared. Up to eight branches include `main`. Drop an inactive `branch` other than `main`. Reducing retention or dropping a branch reclaims content after its last reference disappears. |
+| `files`, `read` | List a `version` in pages of 100 entries. Pass `next_offset` as the next `offset`. Add a relative `path` to read just that regular file, up to 1 MiB, as `content_base64`. Both actions are read-only. |
+| `switch`, `rollback` | Switch to a named `branch`. Further checkpoints advance that branch alone. Roll back the current branch to a retained `version`. Both actions load the whole tree. |
+| `load` | Select up to 128 top-level files or directories in `roots`. An empty array loads the full project. On a fresh Runtime, use this before first access to take over just the selected roots. |
+`switch`, `rollback` and `load` require self-hosted Linux Docker or nsjail, local storage and a Runtime and filesystem supporting atomic directory exchange. Save pending edits and let the workspace sleep. A partial load includes existing `.home`, `inbox` and `outbox`. Select the targets of any included symlinks too. Saving preserves unloaded files. Move a new file out of the way if it collides with a hidden root. Reset or retention expiry clears all branches and history.
+After an interrupted checkout, check `checkout` in the list. Retry the pending action with the same arguments. Use `cancel` with the original revision only when the local tree still matches the original version. If the previous Runtime is lost, explicitly restore the last committed files on an empty Runtime at a higher placement generation using `/sandbox/restore`.
+
+### Managed OpenSandbox checkpoints
+Platform-managed OpenSandbox requires a dedicated ext4 pool, enabled assistant checkpoints, `managed_workspace_checkpoints` and `managed_turn_release`. The last turn releases compute. Saving and explicit restore require confirmed writer shutdown. The same RPC file size limits apply. In-place replacement is unavailable. Expiry and capacity eviction can discard unsaved edits.
+`GET /api/v1/assistant/sandbox` reports the slot capacity as `quota_bytes` and the maximum total file size per checkpoint as `checkpoint_quota_bytes`. The checkpoint limit is the smallest of the slot capacity, `box.admission.workspace_quota_mb` and any `box.workspace_limit_caps.workspace_quota_mb` cap. A project can fit in the slot and still exceed the checkpoint limit. If that happens, the previous checkpoint stays available. Reduce the total size and save again before the lease expires.
+Mount the file pool as configured. Box Runtime needs permission to read and restore private guest files. Run as UID 65534 or as root with permission to set ownership to `65534:65534` using `chown`.
+If saving a managed workspace fails, `checkpoint_status` becomes `unsaved`. Losing the original file lease changes it to `recovery_required` and blocks automatic opening. An administrator can explicitly restore the last successful version or reset the workspace after confirming that its files can be discarded.
+
+### Access project files without starting compute
+A signed-in account with `workspace.update` can send `{"action":"list"}` to `POST /api/v1/assistant/sandbox/versions`. Use the returned `actions`. Include the current `expected_revision` on each mutation. After an uncertain response, refresh and check the content before proceeding. In-session tools continue to work on the running directory.
+- `diff` compares `version` with the active tip and returns `revision`. To continue, pass `next_offset` as `offset` and the first page's `revision` as `expected_revision`. Restart from page one after a conflict. `search` takes `version`, a relative `path` and literal `text` and returns up to 100 matching UTF-8 line numbers.
+- `write` takes `path` and `content_base64`. `edit` takes `path`, unique `text` and `replacement`. Select an existing parent directory outside reserved input and output paths.
+- A local snapshot requires a sleeping, fully loaded project and atomic checkout for writes. Each file must fit 1 MiB and the RPC page and workspace budgets. When `checkout` reports a pending write, verify its path and digest and complete it only with the same bytes. Managed pools cannot edit in place.
+Each path component is limited to 255 UTF-8 bytes. For version management, use matching Core, SDK and Runtime versions. An older SDK can start Core, but version management requires an upgrade.
+With local assistant checkpoints on Linux, the Docker assistant runs with the non-root Runtime's UID and GID. Rootless Docker and user namespace mappings keep their existing identity.
+When reopening a legacy project, the Runtime can transfer root-owned directories and single-link regular files to that user in place. The temporary offline container uses the configured local image by ID. Preload the image with Python 3 and no declared volumes. The transfer preserves file modes and skips symlinks, hard links and other owners. Remove extra hard links before saving. If other ownership or permission issues remain, verify a checkpoint and restore it on a fresh Runtime.
+
 ## Workspace sandbox settings
-Select Docker, E2B or nsjail in **Settings → Workspace → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.
+Select Docker, E2B, OpenSandbox or nsjail in **Settings → Models & services → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.
 Connection checks and saving create no sandbox. Test run creates, executes in and deletes a temporary E2B sandbox, consuming capacity and potentially incurring charges. Disk usage is checked around commands rather than continuously enforced. Settings are available to members and API keys and are excluded from plugin and Runner Workspace tools. Administrative MCP clients can call them explicitly; HTTP and MCP share the Application API.
 In network mode, E2B supports a workspace disk limit. LangBot checks it before and after commands. If the Box exceeds the limit after a command, LangBot removes the Box and its working files may be lost.

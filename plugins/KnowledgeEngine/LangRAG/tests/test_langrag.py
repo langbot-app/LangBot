@@ -1,5 +1,12 @@
 import asyncio
+import hashlib
+import io
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from docx import Document
+import pymupdf as fitz
 
 from benchmarks.sdk_stubs import install_stubs
 
@@ -98,6 +105,18 @@ async def bound_engine(plugin):
     return engine
 
 
+def revision_context(previous, text):
+    context = ingest_context(text)
+    context.creation_settings.update(chunk_size=512, overlap=50)
+    context.file_object.metadata.document_id = "edit:new:doc1"
+    context.file_object.metadata.extra = {
+        "staged_index": True,
+        "return_markdown": True,
+        "previous_chunks": [[hashlib.sha256(chunk.encode()).hexdigest(), len(chunk)] for chunk in previous],
+    }
+    return context
+
+
 class RecordingIngestPlugin:
     def __init__(self):
         self.read_called = False
@@ -159,6 +178,176 @@ class RecordingRetrievePlugin:
 
 
 class LangRAGTests(unittest.IsolatedAsyncioTestCase):
+    async def test_illustration_only_document_is_searchable_by_filename(self):
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        context = ingest_context("![](kb-image:art_" + "b" * 32 + ")")
+        context.file_object.metadata.filename = "Night ferry map.md"
+        result = await engine.ingest(context)
+        self.assertEqual(result.chunks_created, 1)
+        self.assertEqual(plugin.upserts[0]["documents"], ["Night ferry map.md"])
+
+    async def test_image_payloads_never_reach_chunks_or_vectors(self):
+        for vector in (True, False):
+            plugin = ControllableStoragePlugin()
+            engine = await bound_engine(plugin)
+            source = ("Gate ![路线图](data:image/png;base64," + "ABCD" * 2000
+                      + ") ![地图](kb-image:art_" + "a" * 32 + ") [manual](guide.md)")
+            context = ingest_context(source)
+            context.file_object.metadata.filename = "pictures.md"
+            if not vector:
+                del context.creation_settings["embedding_model_uuid"]
+            context.file_object.metadata.extra = {"return_markdown": True}
+            result = await engine.ingest(context)
+            self.assertEqual(result.status, DocumentStatus.COMPLETED)
+            self.assertEqual(result.metadata["markdown"], source)
+            self.assertEqual(result.chunks_created, 1)
+            self.assertEqual(plugin.upserts[0]["documents"], ["Gate 路线图 地图 [manual](guide.md)"])
+            self.assertNotIn("ABCD", str(plugin.upserts[0]["metadata"]))
+            self.assertNotIn("kb-image:", str(plugin.upserts[0]["metadata"]))
+
+    async def test_ingest_distinguishes_truncated_documents_from_valid_empty_text(self):
+        doc = fitz.open()
+        doc.new_page(width=240, height=240)
+        pdf = io.BytesIO(doc.tobytes())
+        doc.close()
+        docx = io.BytesIO()
+        Document().save(docx)
+
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        context = ingest_context()
+        context.parsed_content = None
+        for name, content, valid in [
+            ("truncated.pdf", pdf.getvalue()[:12], False),
+            ("truncated.docx", docx.getvalue()[:12], False),
+            ("blank.pdf", pdf.getvalue(), True),
+            ("blank.docx", docx.getvalue(), True),
+            ("empty.md", b"", True),
+        ]:
+            for parse_only in (False, True):
+                with self.subTest(filename=name, parse_only=parse_only):
+                    context.file_object.metadata.filename = name
+                    context.file_object.metadata.extra = {"return_markdown": True, "parse_only": parse_only}
+                    plugin.get_knowledge_file_stream = AsyncMock(return_value=content)
+                    result = await engine.ingest(context)
+                    self.assertEqual(result.document_id, "doc1")
+                    self.assertEqual(result.chunks_created, 0)
+                    if valid:
+                        self.assertEqual(result.status, DocumentStatus.COMPLETED)
+                        self.assertEqual(result.metadata["markdown"], "")
+                    else:
+                        self.assertEqual(result.status, DocumentStatus.FAILED)
+                        self.assertIn("parse", result.error_message)
+        self.assertEqual(plugin.embeddings, 0)
+        self.assertFalse(plugin.upserts)
+
+    async def test_text_only_ingest_search_context_and_delete(self):
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        context = ingest_context("星港列车")
+        del context.creation_settings["embedding_model_uuid"]
+        result = await engine.ingest(context)
+        self.assertEqual(result.status, DocumentStatus.COMPLETED)
+        self.assertEqual(result.chunks_created, 1)
+        (batch,) = plugin.upserts
+        self.assertIsNone(batch["vectors"])
+        self.assertEqual(batch["documents"], ["星港列车"])
+        self.assertEqual(batch["metadata"][0]["file_id"], "doc1")
+
+        plugin.vector_search = AsyncMock(return_value=[
+            {"id": batch["ids"][0], "metadata": batch["metadata"][0], "distance": 0.0}
+        ])
+        plugin.vector_list = AsyncMock(return_value={"items": [
+            {"id": "doc1_1", "document": "末班车时间"}
+        ]})
+        response = await engine.retrieve(RetrievalContext(
+            query="星港", knowledge_base_id="kb1", creation_settings=context.creation_settings,
+            retrieval_settings={"search_type": "hybrid", "retrieval_preset": "balanced", "vector_weight": None},
+        ))
+        search = plugin.vector_search.await_args.kwargs
+        self.assertEqual(search["search_type"], SearchType.FULL_TEXT)
+        self.assertEqual(search["query_text"], "星港")
+        self.assertEqual(search["query_vector"], [])
+        self.assertIsNone(search["vector_weight"])
+        self.assertIn("星港列车", response.results[0].content[0]["text"])
+        self.assertEqual(response.results[0].metadata["context_after"], "末班车时间")
+        self.assertTrue(await engine.delete_document("kb1", "doc1"))
+        self.assertEqual(plugin.deletes, [{"collection_id": "kb1", "file_ids": ["doc1"]}])
+        self.assertEqual(plugin.embeddings, 0)
+        recent = (await plugin.telemetry.snapshot())["recent"]
+        self.assertEqual(recent["embedding"], [])
+        self.assertIn("text_upsert", recent["ingest"][0]["stage_durations_ms"])
+        self.assertEqual(recent["retrieval"][0]["search_type"], "full_text")
+        self.assertIn("full_text_search", response.metadata["stage_durations_ms"])
+        self.assertNotIn("vector_search", response.metadata["stage_durations_ms"])
+        self.assertNotIn("query_embedding", response.metadata["stage_durations_ms"])
+
+    async def test_text_only_rewrite_never_embeds(self):
+        plugin = ControllableStoragePlugin()
+        plugin.invoke_llm = AsyncMock(return_value=SimpleNamespace(content="timetable"))
+        engine = await bound_engine(plugin)
+        for rewrite in ("hyde", "multi_query", "step_back"):
+            with self.subTest(rewrite=rewrite):
+                plugin.vector_search = AsyncMock(return_value=[])
+                await engine.retrieve(RetrievalContext(
+                    query="last train", knowledge_base_id="kb1",
+                    creation_settings={"embedding_model_uuid": " "},
+                    retrieval_settings={
+                        "search_type": "vector",
+                        "query_rewrite": rewrite,
+                        "rewrite_llm_model_uuid": "llm1",
+                    },
+                ))
+                searches = [call.kwargs for call in plugin.vector_search.await_args_list]
+                self.assertIn("timetable", [search["query_text"] for search in searches])
+                for search in searches:
+                    self.assertEqual(search["search_type"], SearchType.FULL_TEXT)
+                    self.assertEqual(search["query_vector"], [])
+                self.assertEqual(plugin.embeddings, 0)
+
+    async def test_markdown_search_text_is_independent_of_editable_source(self):
+        source = "**加粗** 和 [链接](manual.md)\n\n|站点|时间|\n|---|---|\n|星港|22:35|\n"
+        for kind in ("legacy", "upload", "edit"):
+            with self.subTest(kind=kind):
+                plugin = ControllableStoragePlugin()
+                engine = await bound_engine(plugin)
+                context = ingest_context(source)
+                context.file_object.metadata.filename = "guide.md"
+                context.creation_settings.pop("embedding_model_uuid")
+                if kind != "edit":
+                    context.parsed_content = None
+                    plugin.get_knowledge_file_stream = AsyncMock(return_value=source.encode())
+                if kind == "upload":
+                    context.file_object.metadata.extra = {"return_markdown": True}
+                result = await engine.ingest(context)
+                self.assertEqual(result.status, DocumentStatus.COMPLETED)
+                self.assertEqual(result.metadata, {"markdown": source} if kind == "upload" else {})
+                self.assertEqual(plugin.upserts[0]["documents"], ["加粗 和 链接\n站点 | 时间\n--- | ---\n星港 | 22:35"])
+                self.assertEqual(plugin.embeddings, 0)
+
+    async def test_full_markdown_is_captured_before_chunking_and_can_be_read_without_indexing(self):
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        source = "# 手册\n\n" + "带 **格式** 的段落。\n\n" * 32
+        context = ingest_context(source)
+        context.file_object.metadata.extra = {"return_markdown": True}
+        result = await engine.ingest(context)
+        self.assertGreater(result.chunks_created, 1)
+        self.assertEqual(result.metadata["markdown"], source)
+
+        plugin.upserts.clear()
+        context.parsed_content = None
+        context.file_object.metadata.filename = "original.md"
+        context.file_object.metadata.extra["parse_only"] = True
+        async def read_original(_path):
+            return source.encode()
+        plugin.get_knowledge_file_stream = read_original
+        result = await engine.ingest(context)
+        self.assertEqual(result.metadata["markdown"], source)
+        self.assertEqual(result.chunks_created, 0)
+        self.assertFalse(plugin.upserts)
+
     async def test_ingest_uses_external_parse_result_without_reading_file(self):
         engine = LangRAG()
         plugin = RecordingIngestPlugin()
@@ -191,6 +380,7 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(plugin.read_called)
         self.assertEqual(result.chunks_created, 1)
         self.assertEqual(plugin.upserts[0]["documents"], ["external parser text"])
+        self.assertEqual(plugin.upserts[0]["vectors"], [[0.0]])
 
     async def test_context_window_uses_parent_child_id_scheme(self):
         engine = LangRAG()
@@ -221,6 +411,21 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(engine.plugin.requested_ids), {"doc1_p1_c0", "doc1_p3_c0"})
         self.assertEqual(results[0]["metadata"]["context_before"], "previous parent")
         self.assertEqual(results[0]["metadata"]["context_after"], "next parent")
+
+    async def test_reading_an_edited_document_uses_only_the_published_generation(self):
+        generation = "edit:" + "a" * 32 + ":doc1"
+        engine = LangRAG()
+        listing = AsyncMock(return_value={"items": [
+            {"id": "doc1_0", "document": "before editing"},
+            {"id": generation + "_0", "document": "current text"},
+            {"id": "edit:upload:doc1_2", "document": "old text"},
+        ]})
+        engine.plugin = SimpleNamespace(vector_list=listing)
+        meta = {"document_id": "doc1", "index_generation": generation, "chunk_index": 1}
+        await engine._expand_context([{"metadata": meta}], "kb1", 1)
+        self.assertEqual(listing.await_args.kwargs["filters"], {"file_id": "doc1", "chunk_index": {"$in": [0, 2]}})
+        self.assertEqual(meta["context_before"], "current text")
+        self.assertNotIn("context_after", meta)
 
     def test_neighbor_id_supports_all_index_types(self):
         self.assertEqual(
@@ -286,6 +491,30 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         recent = (await plugin.telemetry.snapshot())["recent"]["retrieval"][0]
         self.assertEqual(recent["trace_id"], response.metadata["trace_id"])
         self.assertEqual(recent["trace_spans"], response.metadata["trace_spans"])
+
+    async def test_synthetic_rerank_distances_are_nonnegative_and_ordered(self):
+        for mode, model_key in (("llm", "rerank_llm_model_uuid"), ("rerank_model", "rerank_model_uuid")):
+            with self.subTest(mode=mode):
+                engine = LangRAG()
+                plugin = RecordingRetrievePlugin()
+                plugin.invoke_llm = AsyncMock(return_value=SimpleNamespace(content="2,0"))
+                await attach_installation_state(plugin)
+                engine.plugin = plugin
+                response = await engine.retrieve(
+                    RetrievalContext(
+                        query="candidate",
+                        knowledge_base_id="kb1",
+                        creation_settings={"embedding_model_uuid": "emb1"},
+                        retrieval_settings={"top_k": 2, "rerank": mode, model_key: "ranker"},
+                    )
+                )
+
+                first, second = response.results
+                self.assertEqual([first.id, second.id], ["chunk-2", "chunk-0"])
+                # LocalAgent merges distances across knowledge bases before applying top_k.
+                # A negative synthetic distance would displace another base's zero-distance hit.
+                self.assertGreaterEqual(first.distance, 0.0, "negative synthetic rerank distance")
+                self.assertLess(first.distance, second.distance)
 
     async def test_retrieve_renders_context_window_into_content_text(self):
         engine = LangRAG()
@@ -360,7 +589,7 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
 
             async def vector_list(self, collection_id, filters=None, limit=20, offset=0):
                 self.list_calls.append(filters)
-                if self.fail_in_filter and isinstance(filters, dict) and "$and" in filters:
+                if self.fail_in_filter and "$in" in filters.get("chunk_index", {}):
                     raise RuntimeError("$in operator unsupported")
                 return {
                     "items": [
@@ -383,7 +612,7 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(len(plugin.list_calls), 1)
-        self.assertIn("$and", plugin.list_calls[0])
+        self.assertEqual(plugin.list_calls[0], {"file_id": "doc1", "chunk_index": {"$in": [0, 2]}})
         text = response.results[0].content[0]["text"]
         self.assertIn("[Previous Context]\nchunk zero from document", text)
         self.assertIn("[Following Context]\nchunk two from metadata", text)
@@ -405,6 +634,64 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fallback_plugin.list_calls[1], {"file_id": "doc1"})
         self.assertEqual(fallback_resp.results[0].metadata["context_before"], "chunk zero from document")
         self.assertEqual(fallback_resp.results[0].metadata["context_after"], "chunk two from metadata")
+
+    async def test_context_window_pages_past_children_of_the_previous_parent(self):
+        rows = [{"id": f"doc1_p0_c{i}", "document": "previous"} for i in range(41)]
+        rows.append({"id": "doc1_p2_c0", "document": "following"})
+        rows.extend({"id": f"doc1_p2_c{i}", "document": "extra"} for i in range(1, 30))
+
+        async def listing(*, collection_id, filters, limit, offset):
+            return {"items": rows[offset:offset + limit], "total": len(rows)}
+
+        engine = LangRAG()
+        engine.plugin = SimpleNamespace(vector_list=AsyncMock(side_effect=listing))
+        meta = {"document_id": "doc1", "index_type": "parent_child", "parent_index": 1}
+        await engine._expand_context([{"metadata": meta}], "kb1", 1)
+
+        self.assertEqual(meta["context_before"], "previous")
+        self.assertEqual(meta["context_after"], "following")
+        calls = engine.plugin.vector_list.await_args_list
+        self.assertEqual([call.kwargs["offset"] for call in calls], [0, 20, 40])
+        for call in calls:
+            self.assertEqual(call.kwargs["filters"], {"file_id": "doc1", "parent_index": {"$in": [0, 2]}})
+
+    async def test_context_window_pages_file_fallback_for_qa_with_unknown_total(self):
+        first = [{"id": f"doc1_{i}_qa{q}", "document": f"{i}-{q}"} for i in range(20) for q in range(5)]
+        listing = AsyncMock(side_effect=[
+            RuntimeError("$in operator unsupported"),
+            {"items": first, "total": -1},
+            {"items": [{"id": "doc1_20_qa0", "document": "following"}], "total": -1},
+        ])
+        engine = LangRAG()
+        engine.plugin = SimpleNamespace(vector_list=listing)
+        meta = {"document_id": "doc1", "index_type": "qa", "chunk_index": 19}
+        await engine._expand_context([{"metadata": meta}], "kb1", 1)
+
+        self.assertEqual(meta["context_before"], "18-0")
+        self.assertEqual(meta["context_after"], "following")
+        calls = listing.await_args_list
+        self.assertEqual([call.kwargs["offset"] for call in calls], [0, 0, 100])
+        for call in calls[1:]:
+            self.assertEqual(call.kwargs["filters"], {"file_id": "doc1"})
+
+    async def test_context_window_keeps_available_parent_when_next_is_missing(self):
+        page = [{"id": f"doc1_p0_c{i}", "document": "previous"} for i in range(20)]
+        for case, responses in (
+            ("last page", [{"items": page, "total": 20}]),
+            ("empty page", [page, []]),
+            ("repeated page", [page, page]),
+            ("page failure", [page, RuntimeError("listing failed")]),
+        ):
+            with self.subTest(case=case):
+                listing = AsyncMock(side_effect=responses)
+                engine = LangRAG()
+                engine.plugin = SimpleNamespace(vector_list=listing)
+                meta = {"document_id": "doc1", "index_type": "parent_child", "parent_index": 1}
+                await engine._expand_context([{"metadata": meta}], "kb1", 1)
+
+                self.assertEqual(meta["context_before"], "previous")
+                self.assertNotIn("context_after", meta)
+                self.assertEqual(listing.await_count, len(responses))
 
     async def test_retrieve_auto_search_uses_hybrid_and_falls_back_to_vector(self):
         engine = LangRAG()
@@ -512,7 +799,127 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("TARGET_TAIL_DETAIL", captured["prompt"])
 
 
+class LangRAGRevisionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_independent_paragraphs_embed_only_the_change_at_its_new_position(self):
+        first, repeated, tail = (letter * 300 + "\n\n" for letter in "abc")
+        old = [first, repeated, repeated, tail]
+        inserted = "x" * 300 + "\n\n"
+        for updated, ranges in (
+            ([first, repeated, inserted, repeated, tail], [[0, 0, 2], [2, 3, 2]]),
+            ([first, repeated, "x" + repeated[1:], tail], [[0, 0, 2], [3, 3, 1]]),
+        ):
+            with self.subTest(count=len(updated)):
+                plugin = ControllableStoragePlugin()
+                plugin.invoke_embedding = AsyncMock(return_value=[[0.5]])
+                engine = await bound_engine(plugin)
+                context = revision_context(old, "".join(updated))
+                with patch("components.knowledge_engine.chunker._split_recursive", side_effect=AssertionError):
+                    result = await engine.ingest(context)
+                self.assertEqual(result.status, DocumentStatus.COMPLETED)
+                self.assertEqual(result.chunks_created, len(updated))
+                self.assertEqual(result.metadata["markdown"], "".join(updated))
+                self.assertEqual(result.metadata["reused_chunks"], ranges)
+                plugin.invoke_embedding.assert_awaited_once_with("emb1", [updated[2]])
+                (batch,) = plugin.upserts
+                self.assertEqual(batch["ids"], ["edit:new:doc1_2"])
+                self.assertEqual(batch["vectors"], [[0.5]])
+                self.assertEqual(batch["documents"], [updated[2]])
+                self.assertEqual(batch["metadata"][0]["chunk_index"], 2)
+
+    async def test_no_writes_for_unchanged_text_and_repair_only_missing_vectors(self):
+        old = ["á" * 300 + "\n\n", "b" * 300 + "\n\n", "c" * 300]
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        context = revision_context(old, "".join(old))
+        result = await engine.ingest(context)
+        self.assertEqual(result.chunks_created, 3)
+        self.assertEqual(result.metadata["reused_chunks"], [[0, 0, 3]])
+        self.assertEqual(plugin.embeddings, 0)
+        self.assertEqual(plugin.upserts, [])
+
+        context.file_object.metadata.extra["previous_chunks"][1][0] = ""
+        result = await engine.ingest(context)
+        self.assertEqual(result.chunks_created, 3)
+        self.assertEqual(result.metadata["reused_chunks"], [[0, 0, 1], [2, 2, 1]])
+        self.assertEqual(plugin.embeddings, 1)
+        self.assertEqual(plugin.upserts[0]["documents"], [old[1]])
+
+    async def test_text_only_revision_reuses_a_moved_chunk_once(self):
+        a, b = (letter * 300 + "\n\n" for letter in "ab")
+        context = revision_context([a, b], b + a + b)
+        del context.creation_settings["embedding_model_uuid"]
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        result = await engine.ingest(context)
+        self.assertEqual(result.chunks_created, 3)
+        self.assertEqual(result.metadata["reused_chunks"], [[1, 0, 1], [0, 1, 1]])
+        self.assertEqual(plugin.embeddings, 0)
+        self.assertIsNone(plugin.upserts[0]["vectors"])
+        self.assertEqual(plugin.upserts[0]["ids"], ["edit:new:doc1_2"])
+
+    async def test_legacy_or_non_flat_ingestion_keeps_the_full_strategy(self):
+        for case in ("legacy", "unstaged", "sections", "parent_child", "qa"):
+            with self.subTest(case=case):
+                plugin = ControllableStoragePlugin()
+                engine = await bound_engine(plugin)
+                context = revision_context(["old"], "old")
+                if case == "legacy":
+                    del context.file_object.metadata.extra["previous_chunks"]
+                elif case == "unstaged":
+                    context.file_object.metadata.document_id = "doc1"
+                elif case == "sections":
+                    context.parsed_content.sections = [SimpleNamespace(content="old", heading="Intro")]
+                else:
+                    context.creation_settings.update(index_type=case, qa_llm_model_uuid="stub")
+                    plugin.invoke_llm = AsyncMock(return_value=SimpleNamespace(content='[{"q":"who","a":"me"}]'))
+                result = await engine.ingest(context)
+                self.assertEqual(result.status, DocumentStatus.COMPLETED)
+                self.assertNotIn("reused_chunks", result.metadata)
+                self.assertEqual(plugin.embeddings, 1)
+                self.assertEqual(len(plugin.upserts), 1)
+
+
 class LangRAGFenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_staged_batch_failure_does_not_fence_other_documents(self):
+        for embedded in (False, True):
+            plugin = ControllableStoragePlugin()
+            engine = await bound_engine(plugin)
+            plugin.vector_upsert = AsyncMock(side_effect=[None, RuntimeError("second batch failed"), None])
+            context = ingest_context("A paragraph to split into chunks.\n\n" * 300)
+            if not embedded:
+                context.creation_settings.pop("embedding_model_uuid")
+            context.file_object.metadata.document_id = "edit:upload:first"
+            context.file_object.metadata.extra = {"staged_index": True}
+            failed = await engine.ingest(context)
+            self.assertEqual(failed.status, DocumentStatus.FAILED)
+            self.assertEqual(plugin.vector_upsert.await_count, 2)
+            self.assertFalse(any(k.startswith(FENCE_KEY_PREFIX) for k in plugin.data))
+            self.assertEqual((await engine.ingest(ingest_context())).status, DocumentStatus.COMPLETED)
+
+    async def test_non_staged_batch_failure_still_fences_the_collection(self):
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        plugin.vector_upsert = AsyncMock(side_effect=RuntimeError("unknown outcome"))
+        context = ingest_context()
+        context.file_object.metadata.extra = {"staged_index": True}
+        self.assertEqual((await engine.ingest(context)).status, DocumentStatus.FAILED)
+        with self.assertRaisesRegex(RuntimeError, "fenced"):
+            await engine.ingest(ingest_context())
+
+    async def test_private_generations_can_be_retired_without_unlocking_legacy_writes(self):
+        plugin = ControllableStoragePlugin()
+        plugin.delete_release.set()
+        engine = await bound_engine(plugin)
+        await engine._state.fence(plugin, "kb1", "previous upload unknown")
+        restarted = await bound_engine(plugin)
+        context = ingest_context()
+        context.file_object.metadata.document_id = "edit:upload:new"
+        context.file_object.metadata.extra = {"staged_index": True}
+        self.assertEqual((await restarted.ingest(context)).status, DocumentStatus.COMPLETED)
+        self.assertTrue(await restarted.delete_document("kb1", "edit:upload:new"))
+        with self.assertRaisesRegex(RuntimeError, "fenced"):
+            await restarted.delete_document("kb1", "legacy")
+
     async def test_unreadable_fence_store_refuses_mutations_and_recovers(self):
         plugin = ControllableStoragePlugin()
         engine = await bound_engine(plugin)

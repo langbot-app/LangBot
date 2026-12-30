@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import typing
 
+from ....utils.bounded_executor import BlockingWorkCapacityError
 from .. import requester
+from .local_embedding import run_local_embedding
 
 REQUESTER_NAME: str = 'chroma-embedding'
 
 
-class ChromaEmbedding(requester.ProviderAPIRequester):
+class ChromaEmbedding(requester.LocalEmbeddingRequester):
     """Chroma built-in embedding requester.
 
     Uses chromadb's DefaultEmbeddingFunction (all-MiniLM-L6-v2).
@@ -18,15 +20,16 @@ class ChromaEmbedding(requester.ProviderAPIRequester):
         'base_url': '',
     }
 
-    _embedding_function = None
+    required_modules = ('chromadb', 'onnxruntime')
 
-    async def initialize(self):
+    @staticmethod
+    def _create_embedding_function():
         try:
             from chromadb.utils import embedding_functions
         except ImportError:
             raise ImportError('chromadb is not installed. Install it with: pip install chromadb')
 
-        self._embedding_function = embedding_functions.DefaultEmbeddingFunction()
+        return embedding_functions.DefaultEmbeddingFunction()
 
     async def invoke_llm(
         self,
@@ -50,11 +53,11 @@ class ChromaEmbedding(requester.ProviderAPIRequester):
             await self.initialize()
 
         try:
-            result = self._embedding_function(input_text)
-            # DefaultEmbeddingFunction returns list of ndarray, convert for JSON
-            if isinstance(result, list):
-                return [item.tolist() if hasattr(item, 'tolist') else item for item in result]
-            return result.tolist() if hasattr(result, 'tolist') else result
+            return await run_local_embedding(
+                self._embedding_function, input_text, model.execution_context.workspace_uuid
+            )
+        except BlockingWorkCapacityError:
+            raise
         except Exception as e:
             from .. import errors
 

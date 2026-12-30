@@ -410,7 +410,7 @@ class DefaultRunner(Runner):
 
         try:
             thread_id, _created = await self._ensure_thread_id(ctx, client, config["timeout"])
-            prompt = ctx.input.to_text() or "continue"
+            prompt = ctx.get_provider_input().text or "continue"
             if iter_remote_inputs is not None and ctx.input.attachments:
                 files = [
                     {"ref": item.ref, "path": await client.upload_input(thread_id, item, config["timeout"])}

@@ -4,10 +4,12 @@
 
 Ejecuta cualquier agente de programación compatible con Agent Client Protocol como LangBot Runner.
 
+Esta versión requiere `langbot-plugin>=0.7.37,<0.8`. Usa Core, Plugin Runtime y SDK de la misma copia del repositorio. El Runtime rechaza los paquetes incompatibles antes de cargar el Runner.
+
 ## Información del paquete
 
 - **Runner ID**: `plugin:langbot-team/ACPAgentRunner/default`
-- **Versión**: `0.1.4`
+- **Versión**: `0.1.24`
 - **Repositorio**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner)
 
 ## Capacidades principales

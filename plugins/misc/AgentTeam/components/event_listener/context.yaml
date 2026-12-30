@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: EventListener
+metadata:
+  name: team_context
+  label:
+    en_US: Team context
+    zh_Hans: 小队身份上下文
+    ja_JP: チームの役割
+spec: {}
+execution:
+  python:
+    path: context.py
+    attr: TeamContext

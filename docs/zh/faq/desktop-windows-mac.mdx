@@ -1,0 +1,25 @@
+---
+title: "Windows / macOS 能用 LangBot 吗？有桌面版吗？"
+description: "有，LangBot 已推出桌面版（LangBot Desktop Beta），提供 Windows x64 和 macOS（arm64 / x64）安装包；同时也支持一行命令、Docker Desktop 和 uvx 部署。"
+---
+
+有。LangBot 已经推出桌面版 **LangBot Desktop（目前为 Beta）**，提供 **Windows x64** 与 **macOS（arm64 / x64）** 安装包，你可以直接前往 [LangBot Desktop 下载页](https://langbot.app/zh/desktop) 下载安装，在电脑上开箱体验。
+
+## 桌面版与本地服务部署怎么选
+
+- **桌面版（LangBot Desktop Beta）**：适合个人在 Windows / macOS 电脑上直接安装使用，省去命令行和容器配置。
+- **想要服务器式部署或长期后台运行**：仍可使用以下传统部署方式，并在浏览器访问 `http://localhost:5300` 管理：
+  - **一行命令安装（`lbctl`）**：macOS / Linux 在终端、Windows 在 PowerShell 执行安装脚本，支持开机自启与后台管理。
+  - **Docker Desktop**：在 Windows 或 macOS 上通过官方 Docker Compose 启动。
+  - **Python 包 / 源码运行**：通过 `uvx langbot@latest` 或源码运行（注：可选组件 Valkey Search 不支持 Windows，SeekDB 嵌入式模式在 Apple Silicon 上需 macOS 15 及以上）。
+
+## 相关文档
+
+- [LangBot Desktop 下载页](https://langbot.app/zh/desktop)
+- [一行命令安装 LangBot](/zh/deploy/langbot/one-line)
+- [Docker 部署指南](/zh/deploy/langbot/docker)
+
+## 相关问题
+
+- [没有服务器或公网 IP 能用 LangBot 吗？](/zh/faq/no-server-public-ip)
+- [部署 LangBot 需要什么服务器配置？](/zh/faq/system-requirements)

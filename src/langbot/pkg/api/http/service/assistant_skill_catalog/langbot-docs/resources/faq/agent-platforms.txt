@@ -1,0 +1,23 @@
+# How do I connect Dify, n8n, Coze, or other agent platforms?
+
+> Select Dify, n8n, Coze, Langflow, Deerflow, WeKnora, Alibaba Cloud Bailian, or TBox as the runner in Chat settings and enter its API key and endpoint to connect to WeChat, QQ, Lark, Discord, and more.
+
+You can connect agents or automated workflows built on external platforms directly to LangBot, using LangBot's multi-platform adapters to serve users without rewriting chat bot integrations.
+
+## Supported Agent Platforms
+LangBot natively supports connecting to the following orchestration and agent platforms:
+- **Dify**, **n8n**, **Coze**, **Langflow**, **Deerflow**, **WeKnora**, as well as **Alibaba Cloud Bailian** and **TBox**.
+
+## How to Connect
+1. In your **Chat** configuration under **AI Capabilities**, switch the runner to your target platform (e.g., `Dify` or `n8n`; some runners can be installed from the Plugin Marketplace).
+2. Enter the API URL, API key, or Webhook parameters provided by that platform and save.
+3. Bind that Chat in your bot's Event Routes to invoke it directly from WeChat, Lark, DingTalk, Telegram, Discord, and other platforms.
+
+## Related Docs
+- Chat & Runners Overview
+- Connect Dify
+- Connect n8n
+
+## Related FAQs
+- Which chat platforms does LangBot support?
+- How do I set a persona and system prompt for my bot?

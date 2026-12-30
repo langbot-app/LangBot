@@ -16,14 +16,64 @@ from langbot_plugin.runtime.io.handler import (
     Handler,
 )
 from langbot_plugin.entities.io.context import ActionContext
-from langbot_plugin.entities.io.errors import ActionCallError
+from langbot_plugin.entities.io.errors import (
+    ActionCallError,
+    ActionCallTimeoutError,
+    ConnectionClosedError,
+)
 
 from .actions import LangBotToBoxAction
-from .workspace_storage import workspace_provider
-from .errors import BoxError, BoxRuntimeCompatibilityError, BoxRuntimeUnavailableError
+
+# Public request contract. Backend adapters stay private to the Runtime.
+from .file_operations import (
+    FILE_MUTATIONS,
+    FileRequest,
+    parse_request as parse_file_request,
+    READ_MAX_BYTES as FILE_READ_MAX_BYTES,
+)
+from .file_batches import (
+    Batch,
+    DeleteMatchingFiles,
+    DiscardSnapshot,
+    EnsureOutbox,
+    SnapshotFiles,
+    guest_spec,
+)
+from .file_rpc import checked_record, encode_request, operation_result
+from .protocol import (
+    BOX_PROTOCOL_VERSION,
+    CAP_FILE_CHUNK_256K,
+    CAP_FILE_CHUNK_BINARY,
+    CAP_MANAGED_TURN_RELEASE,
+    CAP_MANAGED_TURN_LEASE,
+    CAP_MANAGED_PROCESS_GENERATION,
+    CAP_MANAGED_PROCESS_RECEIPT,
+    CAP_CONDITIONAL_DELETE,
+    CAP_FILE_BATCH,
+    CAP_FILE_OPERATION,
+    CAP_RUN_OUTBOX,
+    MIN_BOX_PROTOCOL_VERSION,
+    NETWORK_WORKSPACE_REQUIREMENTS,
+    parse_init_negotiation,
+)
+from .workspace_storage import workspace_profiles, workspace_provider
+from .workspace_operations import (
+    FILE_LIMIT as WORKSPACE_FILE_LIMIT,
+    WorkspaceOperation,
+)
+from .error_codec import decode_box_error, legacy_error_type
+from .async_utils import wait_shielded_completion
+from .errors import (
+    BoxArtifactNotPreparedError,
+    BoxExecutionOutcomeUnknownError,
+    BoxError,
+    BoxRuntimeCompatibilityError,
+    BoxRuntimeUnavailableError,
+)
 from .models import (
     BoxArtifactDescriptor,
     BoxExecutionResult,
+    BoxFileOperationResult,
     BoxExecutionStatus,
     BoxManagedProcessInfo,
     BoxManagedProcessSpec,
@@ -34,16 +84,49 @@ from .models import (
 )
 
 
+__all__ = [
+    "ActionRPCBoxClient",
+    "workspace_profiles",
+    "WorkspaceOperation",
+    "WORKSPACE_FILE_LIMIT",
+    "BoxRuntimeClient",
+    "FileRequest",
+    "Batch",
+    "DeleteMatchingFiles",
+    "DiscardSnapshot",
+    "SnapshotFiles",
+    "FILE_MUTATIONS",
+    "FILE_READ_MAX_BYTES",
+    "parse_file_request",
+]
+
+
 class BoxRuntimeClient(abc.ABC):
     """Abstract interface that BoxService uses to talk to a Box Runtime."""
+
+    protocol_version: int = MIN_BOX_PROTOCOL_VERSION
+    capabilities: frozenset[str] = frozenset()
 
     @abc.abstractmethod
     async def initialize(self) -> None: ...
 
     @abc.abstractmethod
     async def execute(
-        self, spec: BoxSpec, action_context: ActionContext | None = None
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None = None,
+        *,
+        timeout: float | None = None,
     ) -> BoxExecutionResult: ...
+
+    @abc.abstractmethod
+    async def execute_file_operation(
+        self,
+        spec: BoxSpec,
+        request: FileRequest | Batch,
+        *,
+        action_context: ActionContext,
+    ) -> BoxFileOperationResult: ...
 
     @abc.abstractmethod
     async def shutdown(self) -> None: ...
@@ -74,6 +157,7 @@ class BoxRuntimeClient(abc.ABC):
         refresh: bool = False,
         e2b_config: E2BConnectionConfig | None = None,
         validate_e2b_template: bool = False,
+        workspace_uuid: str | None = None,
     ) -> list[dict]:
         raise NotImplementedError(
             "Workspace backend selection requires an updated Box Runtime"
@@ -89,6 +173,13 @@ class BoxRuntimeClient(abc.ABC):
         self, session_id: str, action_context: ActionContext | None = None
     ) -> None: ...
 
+    async def delete_session_generation(
+        self, session_id: str, generation: str, *, action_context: ActionContext
+    ) -> None:
+        raise BoxRuntimeCompatibilityError(
+            "Conditional session deletion is unavailable"
+        )
+
     @abc.abstractmethod
     async def create_session(
         self, spec: BoxSpec, action_context: ActionContext | None = None
@@ -100,6 +191,9 @@ class BoxRuntimeClient(abc.ABC):
         session_id: str,
         spec: BoxManagedProcessSpec,
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
+        require_process_absent: bool = False,
     ) -> BoxManagedProcessInfo: ...
 
     @abc.abstractmethod
@@ -108,6 +202,9 @@ class BoxRuntimeClient(abc.ABC):
         session_id: str,
         process_id: str = "default",
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> BoxManagedProcessInfo: ...
 
     @abc.abstractmethod
@@ -116,6 +213,9 @@ class BoxRuntimeClient(abc.ABC):
         session_id: str,
         process_id: str = "default",
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> None: ...
 
     @abc.abstractmethod
@@ -178,57 +278,50 @@ class BoxRuntimeClient(abc.ABC):
 
 
 def _translate_action_error(exc: Exception) -> BoxError:
-    """Convert an ActionCallError message back into the appropriate BoxError subclass."""
-    from .errors import (
-        BoxBackendUnavailableError,
-        BoxAdmissionError,
-        BoxArtifactNotPreparedError,
-        BoxManagedProcessConflictError,
-        BoxManagedProcessNotFoundError,
-        BoxCapacityExceededError,
-        BoxQueueFullError,
-        BoxQueueTimeoutError,
-        BoxReadinessError,
-        BoxSessionConflictError,
-        BoxSessionNotFoundError,
-        BoxValidationError,
-    )
-
-    msg = str(exc)
-    # Only this exact remote preflight failure permits replaying an exec.
-    if isinstance(exc, ActionCallError) and exc.message.startswith(
-        "BoxArtifactNotPreparedError:"
+    """Convert an ActionCallError or legacy prefix message back into a BoxError subclass."""
+    message = str(exc)
+    if (
+        isinstance(exc, ActionCallError)
+        and isinstance(exc.data, dict)
+        and "box_error" in exc.data
     ):
-        return BoxArtifactNotPreparedError(msg)
-    _ERROR_PREFIX_MAP: list[tuple[str, type[BoxError]]] = [
-        ("BoxQueueFullError:", BoxQueueFullError),
-        ("BoxQueueTimeoutError:", BoxQueueTimeoutError),
-        ("BoxAdmissionError:", BoxAdmissionError),
-        ("BoxReadinessError:", BoxReadinessError),
-        ("BoxCapacityExceededError:", BoxCapacityExceededError),
-        ("BoxValidationError:", BoxValidationError),
-        ("BoxSessionNotFoundError:", BoxSessionNotFoundError),
-        ("BoxSessionConflictError:", BoxSessionConflictError),
-        ("BoxManagedProcessNotFoundError:", BoxManagedProcessNotFoundError),
-        ("BoxManagedProcessConflictError:", BoxManagedProcessConflictError),
-        ("BoxBackendUnavailableError:", BoxBackendUnavailableError),
-        ("BoxCapacityExceededError:", BoxCapacityExceededError),
-    ]
-    for prefix, cls in _ERROR_PREFIX_MAP:
-        if prefix in msg:
-            return cls(msg)
-    return BoxError(msg)
+        return decode_box_error(exc.data["box_error"], message)
+    cls = legacy_error_type(message)
+    if cls is BoxArtifactNotPreparedError and not isinstance(exc, ActionCallError):
+        return BoxError(message)
+    return cls(message)
+
+
+_RPC_FLOOR_SEC = 300.0
+_STARTUP_BUDGET_SEC = 90.0
+_CLEANUP_BUDGET_SEC = 30.0
+
+
+def _exec_rpc_timeout(spec: BoxSpec, override: float | None) -> float:
+    if override is not None:
+        return override
+    return max(
+        _RPC_FLOOR_SEC,
+        float(spec.timeout_sec) + _STARTUP_BUDGET_SEC + _CLEANUP_BUDGET_SEC,
+    )
 
 
 class ActionRPCBoxClient(BoxRuntimeClient):
     """Client that talks to BoxRuntime via the action RPC protocol."""
 
+    supports_managed_process_generation = True
+    supports_managed_process_receipt = True
     supports_juicefs_workspace = True
+    supports_workspace_probes = True
 
     def __init__(self, logger: logging.Logger):
         self._logger = logger
         self._handler: Handler | None = None
-        self._managed_turn_release = False
+        self._reset_negotiation()
+
+    def _reset_negotiation(self) -> None:
+        self.protocol_version = MIN_BOX_PROTOCOL_VERSION
+        self.capabilities = frozenset()
 
     @property
     def handler(self) -> Handler:
@@ -238,7 +331,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
 
     def set_handler(self, handler: Handler | None) -> None:
         self._handler = handler
-        self._managed_turn_release = False
+        self._reset_negotiation()
 
     async def _call(
         self,
@@ -266,6 +359,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 cancel_peer_on_cancel=action
                 in {
                     LangBotToBoxAction.EXEC,
+                    LangBotToBoxAction.FILE_OPERATION,
                     LangBotToBoxAction.UPLOAD_FILE,
                     LangBotToBoxAction.DOWNLOAD_FILE,
                     LangBotToBoxAction.PREPARE_ARTIFACT,
@@ -278,8 +372,22 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     f"rpc_ms={(time.perf_counter() - rpc_started) * 1000:.3f}"
                 )
             return result
-        except BoxRuntimeUnavailableError:
+        except BoxError:
             raise
+        except (
+            ActionCallTimeoutError,
+            ConnectionClosedError,
+            OSError,
+            asyncio.TimeoutError,
+        ) as exc:
+            if action in {
+                LangBotToBoxAction.EXEC,
+                LangBotToBoxAction.FILE_OPERATION,
+                LangBotToBoxAction.CREATE_SESSION,
+                LangBotToBoxAction.START_MANAGED_PROCESS,
+            }:
+                raise BoxExecutionOutcomeUnknownError(str(exc)) from exc
+            raise _translate_action_error(exc) from exc
         except Exception as exc:
             raise _translate_action_error(exc) from exc
 
@@ -291,12 +399,16 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             raise BoxRuntimeUnavailableError(f"box runtime unavailable: {exc}") from exc
 
     async def execute(
-        self, spec: BoxSpec, action_context: ActionContext | None = None
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None = None,
+        *,
+        timeout: float | None = None,
     ) -> BoxExecutionResult:
         data = await self._call(
             LangBotToBoxAction.EXEC,
             spec.model_dump(mode="json"),
-            timeout=300.0,
+            timeout=_exec_rpc_timeout(spec, timeout),
             action_context=action_context,
         )
         return BoxExecutionResult(
@@ -308,6 +420,47 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             stderr=data.get("stderr", ""),
             duration_ms=data["duration_ms"],
         )
+
+    async def execute_file_operation(
+        self,
+        spec: BoxSpec,
+        request: FileRequest | Batch,
+        *,
+        action_context: ActionContext,
+    ) -> BoxFileOperationResult:
+        if isinstance(request, Batch) and (
+            CAP_FILE_BATCH not in self.capabilities
+            or isinstance(request, EnsureOutbox)
+            and CAP_RUN_OUTBOX not in self.capabilities
+        ):
+            # Select legacy EXEC before dispatch only. Never replay a failed
+            # batch against an older protocol or a replacement generation.
+            result = await self.execute(
+                guest_spec(spec, request), action_context=action_context
+            )
+            if result.session_id != spec.session_id:
+                raise BoxExecutionOutcomeUnknownError("Wrong Box file batch session")
+            return operation_result(request, result)
+        payload = encode_request(spec, request)
+        if CAP_FILE_OPERATION not in self.capabilities:
+            raise BoxRuntimeCompatibilityError("Typed file operations are unavailable")
+        data = await self._call(
+            LangBotToBoxAction.FILE_OPERATION,
+            payload,
+            timeout=_exec_rpc_timeout(spec, None),
+            action_context=action_context,
+        )
+        try:
+            result = BoxFileOperationResult.model_validate(data)
+            if result.session_id != spec.session_id:
+                raise ValueError("Wrong file operation session")
+        except ValueError as exc:
+            raise BoxExecutionOutcomeUnknownError(
+                "Invalid Box file operation response"
+            ) from exc
+        if result.ok:
+            result.file_result = checked_record(request, result.file_result)
+        return result
 
     async def _cleanup_file_transfer(self, file_key, action_context, *, local):
         async def cleanup():
@@ -323,21 +476,14 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 )
 
         task = asyncio.create_task(cleanup())
-        interrupted = False
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                interrupted = True
-            except Exception:
-                break
+        interrupted = await wait_shielded_completion(task)
         if not task.cancelled() and task.exception() is not None:
             self._logger.warning(
                 "Box file transfer cleanup failed",
                 exc_info=task.exception(),
             )
-        if interrupted:
-            raise asyncio.CancelledError
+        if interrupted is not None:
+            raise interrupted
 
     async def upload_file(
         self,
@@ -375,7 +521,9 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "size": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 },
-                timeout=120.0 if self._managed_turn_release else 60.0,
+                timeout=120.0
+                if CAP_MANAGED_TURN_RELEASE in self.capabilities
+                else 60.0,
                 action_context=action_context,
             )
         except Exception as exc:
@@ -410,7 +558,9 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "file_key": file_key,
                     **({"directory_archive": True} if directory_archive else {}),
                 },
-                timeout=120.0 if self._managed_turn_release else 60.0,
+                timeout=120.0
+                if CAP_MANAGED_TURN_RELEASE in self.capabilities
+                else 60.0,
                 action_context=action_context,
             )
             content = await self.handler.read_local_file(
@@ -510,8 +660,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         refresh: bool = False,
         e2b_config: E2BConnectionConfig | None = None,
         validate_e2b_template: bool = False,
+        workspace_uuid: str | None = None,
     ) -> list[dict]:
         payload = {"refresh": refresh}
+        if workspace_uuid:
+            payload["workspace_uuid"] = workspace_uuid
         if validate_e2b_template:
             payload.update(validate_e2b_template=True)
         if e2b_config is not None:
@@ -544,16 +697,64 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
+    async def delete_session_generation(
+        self, session_id: str, generation: str, *, action_context: ActionContext
+    ) -> None:
+        # A legacy DELETE_SESSION ignores extra fields. Never send it as fallback.
+        if CAP_CONDITIONAL_DELETE not in self.capabilities:
+            raise BoxRuntimeCompatibilityError(
+                "Conditional session deletion is unavailable"
+            )
+        await self._call(
+            LangBotToBoxAction.DELETE_SESSION_GENERATION,
+            {"session_id": session_id, "expected_session_generation": generation},
+            timeout=30.0,
+            action_context=action_context,
+        )
+
+    async def renew_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+        *,
+        managed_turn_lease_sec: int,
+    ) -> bool:
+        if CAP_MANAGED_TURN_LEASE not in self.capabilities:
+            raise BoxRuntimeCompatibilityError("Turn renewal is unavailable")
+        result = await self._call(
+            LangBotToBoxAction.RENEW_MANAGED_TURN,
+            {
+                "session_id": session_id,
+                "session_generation": generation,
+                "turn_id": turn_id,
+                "managed_turn_lease_sec": managed_turn_lease_sec,
+            },
+            timeout=10.0,
+            action_context=action_context,
+        )
+        return result["renewed"] is True
+
     async def retain_managed_turn(
         self,
         session_id: str,
         generation: str,
         turn_id: str,
         action_context: ActionContext,
+        *,
+        managed_turn_lease_sec: int | None = None,
     ) -> bool:
+        ttl = {}
+        if (
+            managed_turn_lease_sec is not None
+            and CAP_MANAGED_TURN_LEASE in self.capabilities
+        ):
+            ttl["managed_turn_lease_sec"] = managed_turn_lease_sec
         result = await self._call(
             LangBotToBoxAction.RETAIN_MANAGED_TURN,
             {
+                **ttl,
                 "session_id": session_id,
                 "session_generation": generation,
                 "turn_id": turn_id,
@@ -632,6 +833,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         last=True,
         abort=False,
         verify=False,
+        replace_digest=None,
     ):
         file_key = "ft1_" + uuid.uuid4().hex + uuid.uuid4().hex
         restore = archive is not None
@@ -662,6 +864,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "known": list(known),
                     "restore": restore,
                     **({"verify": True} if verify else {}),
+                    **(
+                        {"replace_digest": replace_digest}
+                        if replace_digest is not None
+                        else {}
+                    ),
                     "attempt": attempt,
                     "first": first,
                     "last": last,
@@ -684,6 +891,16 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 file_key, action_context, local=not restore
             )
 
+    async def managed_assistant_files(
+        self, action_context: ActionContext, *, reset=False
+    ) -> dict:
+        return await self._call(
+            LangBotToBoxAction.MANAGED_ASSISTANT_FILES,
+            {"reset": reset},
+            timeout=180.0,
+            action_context=action_context,
+        )
+
     async def get_durable_workspace(
         self, name: str, action_context: ActionContext | None = None
     ) -> dict:
@@ -695,33 +912,77 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
 
     async def create_session(
-        self, spec: BoxSpec, action_context: ActionContext | None = None
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None = None,
+        *,
+        managed_turn_lease_sec: int | None = None,
     ) -> dict:
         data = spec.model_dump(mode="json")
+        if spec.recover_from_generation is not None:
+            data["recover_from_generation"] = spec.recover_from_generation
         # Older peers reject unknown spec fields; only an opted-in create carries this ID.
-        if spec.managed_turn_id and self._managed_turn_release:
+        if spec.managed_turn_id and CAP_MANAGED_TURN_RELEASE in self.capabilities:
             data["managed_turn_id"] = spec.managed_turn_id
+            if (
+                managed_turn_lease_sec is not None
+                and CAP_MANAGED_TURN_LEASE in self.capabilities
+            ):
+                data["managed_turn_lease_sec"] = managed_turn_lease_sec
         if spec.durable_turn_id:
             data["durable_turn_id"] = spec.durable_turn_id
         return await self._call(
             LangBotToBoxAction.CREATE_SESSION,
             data,
-            # Backend session startup may run a full sandbox/container create
-            # path. The Docker backend itself allows up to 30s, so the RPC
-            # client must wait longer than the backend's own operation limit.
-            timeout=180.0,
+            # Cold image pulls and admission waits can outlast container startup.
+            timeout=_RPC_FLOOR_SEC,
             action_context=action_context,
         )
+
+    def _process_guard(
+        self,
+        generation: str | None,
+        process: str | None = None,
+        *,
+        require_process_absent: bool = False,
+    ) -> dict[str, str | bool]:
+        options: dict[str, str | bool] = {}
+        if process is not None or require_process_absent:
+            if not generation or CAP_MANAGED_PROCESS_RECEIPT not in self.capabilities:
+                raise BoxRuntimeCompatibilityError(
+                    "Managed process receipt unavailable"
+                )
+            if process is not None:
+                options["expected_process_generation"] = process
+            if require_process_absent:
+                options["require_process_absent"] = True
+        if generation is not None:
+            if CAP_MANAGED_PROCESS_GENERATION not in self.capabilities:
+                raise BoxRuntimeCompatibilityError(
+                    "Managed process session generation unavailable"
+                )
+            options["expected_session_generation"] = generation
+        return options
 
     async def start_managed_process(
         self,
         session_id: str,
         spec: BoxManagedProcessSpec,
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
+        require_process_absent: bool = False,
     ) -> BoxManagedProcessInfo:
         data = await self._call(
             LangBotToBoxAction.START_MANAGED_PROCESS,
-            {"session_id": session_id, "spec": spec.model_dump(mode="json")},
+            {
+                "session_id": session_id,
+                "spec": spec.model_dump(mode="json"),
+                **self._process_guard(
+                    expected_session_generation,
+                    require_process_absent=require_process_absent,
+                ),
+            },
             # Starting a managed process can involve a cold dependency bootstrap
             # (e.g. `uvx <pkg>` downloading the package + interpreter on first
             # run), which easily exceeds the default 15s action timeout and
@@ -737,12 +998,18 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         session_id: str,
         process_id: str = "default",
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> BoxManagedProcessInfo:
         data = await self._call(
             LangBotToBoxAction.GET_MANAGED_PROCESS,
             {
                 "session_id": session_id,
                 "process_id": process_id,
+                **self._process_guard(
+                    expected_session_generation, expected_process_generation
+                ),
             },
             action_context=action_context,
         )
@@ -753,12 +1020,18 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         session_id: str,
         process_id: str = "default",
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> None:
         await self._call(
             LangBotToBoxAction.STOP_MANAGED_PROCESS,
             {
                 "session_id": session_id,
                 "process_id": process_id,
+                **self._process_guard(
+                    expected_session_generation, expected_process_generation
+                ),
             },
             timeout=30.0,
             action_context=action_context,
@@ -790,7 +1063,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
 
     async def init(self, config: dict) -> None:
-        self._managed_turn_release = False
+        self._reset_negotiation()
         provider = workspace_provider(config)
         handler = self.handler
         prepare_chunks = getattr(handler, "_prepare_box_file_chunks", None)
@@ -803,13 +1076,14 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             is True
         )
         transport_keys = {
-            "file_chunk_256k",
+            CAP_FILE_CHUNK_256K,
             "file_chunk_max_bytes",
-            "file_chunk_binary",
+            CAP_FILE_CHUNK_BINARY,
         }
         payload = {
             key: value for key, value in config.items() if key not in transport_keys
         }
+        payload["protocol_version"] = BOX_PROTOCOL_VERSION
         if can_offer_chunks:
             supported_max_fn = getattr(
                 self.handler, "_supported_box_file_chunk_max_bytes", None
@@ -833,16 +1107,14 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 binary=supports_binary,
             )
             configure_chunks(False)
-            payload["file_chunk_256k"] = True
+            payload[CAP_FILE_CHUNK_256K] = True
             payload["file_chunk_max_bytes"] = offered_max
             if supports_binary:
-                payload["file_chunk_binary"] = True
+                payload[CAP_FILE_CHUNK_BINARY] = True
         result = await self._call(LangBotToBoxAction.INIT, payload)
+        version, capabilities = parse_init_negotiation(result)
         if can_offer_chunks:
-            large_ack = (
-                isinstance(result, dict) and result.get("file_chunk_256k") is True
-            )
-            if large_ack:
+            if CAP_FILE_CHUNK_256K in capabilities:
                 raw_max = result.get("file_chunk_max_bytes")
                 negotiated_max = (
                     raw_max
@@ -853,7 +1125,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     else BOX_FILE_CHUNK_LENGTH
                 )
                 negotiated_binary = (
-                    result.get("file_chunk_binary") is True and supports_binary
+                    CAP_FILE_CHUNK_BINARY in capabilities and supports_binary
                 )
                 configure_chunks(
                     True,
@@ -862,21 +1134,17 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 )
             else:
                 configure_chunks(False)
-        if (
-            not isinstance(result, dict)
-            or result.get("network_workspace") is not True
-            or result.get("directory_archive") is not True
-            or result.get("artifact_cache_preflight") is not True
-        ):
+        if not NETWORK_WORKSPACE_REQUIREMENTS.issubset(capabilities):
             raise BoxRuntimeCompatibilityError(
                 "Network workspaces require an updated Box Runtime"
             )
-        if provider.feature and result.get(provider.feature) is not True:
+        if provider.feature and provider.feature not in capabilities:
             raise BoxRuntimeCompatibilityError(
                 f"{provider.label} workspaces require an updated Box Runtime"
             )
         if self._handler is handler:
-            self._managed_turn_release = result.get("managed_turn_release") is True
+            self.protocol_version = version
+            self.capabilities = capabilities
 
     async def cleanup_run_files(
         self,
@@ -899,7 +1167,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     else {}
                 ),
             },
-            timeout=105.0 if self._managed_turn_release else 45.0,
+            timeout=105.0 if CAP_MANAGED_TURN_RELEASE in self.capabilities else 45.0,
             action_context=action_context,
         )
 

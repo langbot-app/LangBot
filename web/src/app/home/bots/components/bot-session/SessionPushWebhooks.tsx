@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 
+import { uiLocale } from '@/i18n/locale';
 type Hook = SessionPushWebhook;
 
 function errorMessage(cause: unknown, fallback: string): string {
@@ -50,7 +51,7 @@ function serverTime(value: string | null): string {
   if (!value) return '—';
   const hasZone = value.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(value);
   const date = new Date(hasZone ? value : value + 'Z');
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(uiLocale());
 }
 
 function parseKeywords(raw: string): string[] {

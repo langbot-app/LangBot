@@ -23,6 +23,8 @@ from langbot_plugin.api.agent_tools.coding_relay import (
 )
 from langbot_plugin.api.agent_tools.decorators import agent_tool
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
+from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
+from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs, LocalOutputToolsMixin
 from langbot_plugin.api.agent_tools.mcp_access import AgentRunMCPAccess
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
 from langbot_plugin.api.agent_tools.runtime_support import local_workspace, terminate_process_group
@@ -36,8 +38,6 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
-
-from pkg.scheduled_input import turn_input
 
 SESSION_STATE_KEY = "external.claude_code_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
@@ -271,10 +271,6 @@ def _remote_shell_command(
     return f"bash -lc {shlex.quote(chr(10).join(parts))}"
 
 
-def _input_text(ctx: RunnerContext) -> str:
-    return turn_input(ctx, ctx.input.to_text().strip())
-
-
 def _claude_question_tool_use(event: dict[str, typing.Any]) -> tuple[str, dict[str, typing.Any]] | None:
     message = event.get("message")
     if not isinstance(message, dict):
@@ -448,6 +444,10 @@ class ClaudeCodeExternalTools(AgentRunExternalTools):
         return {"status": "submitted", "answers": answers}
 
 
+class ClaudeLocalTools(LocalOutputToolsMixin, ClaudeCodeExternalTools):
+    """Add explicit file selection alongside Claude's existing question and asset tools."""
+
+
 class NativeClaudeCodeRunner(Runner):
     def _validate_config(self, ctx: RunnerContext) -> dict[str, typing.Any]:
         data = ctx.config or {}
@@ -532,8 +532,6 @@ class NativeClaudeCodeRunner(Runner):
         if outputs is None:
             tools = ClaudeCodeExternalTools(run_api, ctx, include_assets=config["langbot_assets_enabled"])
         else:
-            from pkg.local_files import ClaudeLocalTools
-
             tools = ClaudeLocalTools(run_api, ctx, include_assets=True)
             tools.outputs = outputs
         access = AgentRunMCPAccess(
@@ -553,22 +551,19 @@ class NativeClaudeCodeRunner(Runner):
         cleanup = contextlib.AsyncExitStack()
         try:
             config = self._validate_config(ctx)
-            prompt = _input_text(ctx)
+            prompt = ctx.input.to_text().strip()
             outputs = None
             if config["location"] == "local" and config["langbot_assets_enabled"]:
-                try:
-                    from pkg.local_files import prepare_files
-                except ModuleNotFoundError as exc:
-                    # The supported older SDK provides the original Claude tools.
-                    if exc.name not in {
-                        "langbot_plugin.api.agent_tools.local_inputs",
-                        "langbot_plugin.api.agent_tools.local_outputs",
-                    }:
-                        raise
-                else:
-                    attachments, outputs = await prepare_files(ctx, self, config, cleanup)
+                caps = ctx.context.available_apis
+                if ctx.input.attachments and (caps.input_attachment_chunks or caps.input_attachments):
+                    attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
                     prompt = "\n\n".join(part for part in (prompt, attachments) if part)
+                outputs = await cleanup.enter_async_context(
+                    LocalOutputs.for_run(ctx, config["workspace"], enabled=config["local_output_files"])
+                )
+                if outputs is not None:
                     config["_local_outputs"] = outputs
+            prompt = ctx.get_turn_input(prompt)
             if not prompt:
                 raise NativeCliError("input text is required", code="claude_code.empty_input")
             session_id, session_created = self._session_id(ctx, config)

@@ -1,0 +1,28 @@
+---
+title: "サーバーやパブリック IP がなくても使えますか？"
+description: "はい。サーバー不要の LangBot Cloud を使うか、ローカル PC 上で Telegram・Discord・Lark ロングコネクション・DingTalk Stream・個人向け WeChat などパブリック IP 不要のプラットフォームに接続できます。"
+---
+
+はい、クラウドサーバーやパブリック IP がなくても、運用方式とプラットフォームの選び方によって LangBot を利用できます。
+
+## 方法 1：LangBot Cloud を使う（最も手軽）
+
+[LangBot Cloud](https://cloud.langbot.app) を利用すれば、実行環境・ドメイン・HTTPS コールバック URL がすべて標準で用意されるため、サーバーやパブリック IP、SSL 証明書の準備は不要です。
+
+## 方法 2：ローカル PC 実行 + ロングコネクション / ポーリング対応プラットフォーム
+
+自分の Windows / macOS PC や社内ネットワーク上で LangBot を動かす場合、公開 Webhook が不要な次のプラットフォームをそのまま利用できます：
+
+- Telegram、Discord、Slack（Socket Mode）、Lark ロングコネクション、DingTalk Stream モード、WeCom スマートボット（ロングコネクション）、個人向け WeChat QR アシスタント、QQ OneBot クライアントなど。
+
+一方、WeChat 公式アカウントや WeCom 社内アプリのように公開 Webhook URL が必要なプラットフォームをセルフホストで使う場合は、公開エンドポイントやトンネリングが必要です。
+
+## 関連ドキュメント
+
+- [クイックスタートガイド](/ja/insight/guide)
+- [ボットとプラットフォーム概要](/ja/usage/platforms/readme)
+
+## 関連する質問
+
+- [LangBot Cloud とセルフホストの違いは何ですか？どちらを選ぶべきですか？](/ja/faq/cloud-vs-self-hosted)
+- [Windows / macOS で使えますか？デスクトップアプリはありますか？](/ja/faq/desktop-windows-mac)

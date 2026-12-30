@@ -33,3 +33,5 @@ The table summarises the platforms' official developer documentation as checked 
 | Web chat / WebSocket | Limited | Only reaches visitors whose chat page is open at that moment. | — |
 
 When a send fails, the run history of the scheduled task records why. Chat reminders may not arrive on limited platforms; the Agent tells the user when it sets one.
+
+For scheduled tasks, if the Agent has already sent the final answer to the target chat using `platform_send_message`, the scheduler skips the duplicate. It still delivers the answer if the send failed or went to another chat.

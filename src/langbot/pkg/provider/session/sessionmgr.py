@@ -51,6 +51,10 @@ def _query_session_key(query: pipeline_query.Query) -> tuple[SessionKey, Executi
     return key, execution_context
 
 
+class SessionCacheFullError(RuntimeError):
+    """No idle session can be evicted to admit a new session."""
+
+
 class SessionManager:
     """会话管理器"""
 
@@ -336,10 +340,10 @@ class SessionManager:
             )
         )
         if workspace_entries >= max_entries_per_workspace:
-            raise RuntimeError(f'Workspace session cache capacity reached ({max_entries_per_workspace})')
+            raise SessionCacheFullError(f'Workspace session cache capacity reached ({max_entries_per_workspace})')
         max_entries = self._positive_config_int('max_entries', 2000)
         if len(self._session_index) >= max_entries:
-            raise RuntimeError(f'Session cache capacity reached ({max_entries})')
+            raise SessionCacheFullError(f'Session cache capacity reached ({max_entries})')
 
         session_concurrency = self.ap.instance_config.data['concurrency']['session']
 

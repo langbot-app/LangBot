@@ -117,24 +117,73 @@ async def facts(service):
     return expected
 
 
+async def test_ingress_replay_merges_identity_without_rereading_the_event(service):
+    engine = service.ap.persistence_mgr.get_db_engine()
+    await ingress(service, 'same', 'Alice', 'initial', owner='old')
+    admission = {'type': 'admission', 'reason': 'filtered', 'policy_layer': 'bot', 'policy_item': 'rule'}
+    await service.record_policy_event(context(), 'same', admission)
+    queries = []
+
+    def observe(conn, cursor, sql, params, ctx, many):
+        stmt = getattr(ctx.compiled, 'statement', None)
+        if getattr(stmt, 'is_select', False) and EventLog.__table__ in stmt.get_final_froms():
+            queries.append(sql)
+
+    sa.event.listen(engine.sync_engine, 'before_cursor_execute', observe)
+    try:
+        await ingress(service, 'same', 'Bob', 'final', owner='new')
+    finally:
+        sa.event.remove(engine.sync_engine, 'before_cursor_execute', observe)
+    assert len(queries) <= 1
+    async with engine.connect() as conn:
+        record = (await conn.execute(sa.select(EventLog))).mappings().one()
+        assert (record['actor_id'], record['conversation_id']) == ('Alice', 'old')
+        metadata = json.loads(record['metadata_json'])
+        assert metadata['routes'][0]['target_uuid'] == 'final'
+        assert metadata['status'] == 'ignored' and metadata['policy_events'] == [admission]
+    assert await projection(service) == await facts(service)
+
+
 async def test_new_message_reuses_the_locked_summary_row(service):
+    await ingress(service, 'move', 'Alice', 'group')
     engine = service.ap.persistence_mgr.get_db_engine()
     summary = models.MonitoringSession.__table__
     reads = []
+    receipt_writes = []
+    updates = defaultdict(int)
 
     def observe_sql(connection, cursor, sql, parameters, execution, executemany):
         statement = getattr(execution.compiled, 'statement', None)
         if getattr(statement, 'is_select', False) and summary in statement.get_final_froms():
             reads.append(sql)
+        if (
+            getattr(statement, 'is_insert', False)
+            and statement.table.name == models.MonitoringSessionReceipt.__tablename__
+        ):
+            receipt_writes.append(sql)
+        if getattr(statement, 'is_update', False):
+            updates[statement.table.name] += 1
 
     sa.event.listen(engine.sync_engine, 'before_cursor_execute', observe_sql)
     try:
-        await message(service, 'Alice', 'p')
-        await message(service, 'Alice', 'p')
+        first = await message(service, 'Alice', 'p')
+        await message(service, 'Alice', 'p', event='before-ingress')
+        assert not reads
+        # Each message locks all of its event aliases together, then adds one receipt.
+        assert len(receipt_writes) == 4
+        assert updates[summary.name] == 2
+        assert updates[models.MonitoringSessionReceipt.__tablename__] == 0
+        await message(service, 'Alice', 'p', event='move')
     finally:
         sa.event.remove(engine.sync_engine, 'before_cursor_execute', observe_sql)
 
-    assert not reads
+    # The transfer also locks the previous owner. Retiring its last credit deletes it directly.
+    assert len(reads) == 1
+    assert updates[summary.name] == 3
+    assert updates[models.MonitoringSessionReceipt.__tablename__] == 1
+    # Both the legacy ID and the explicit event were covered before ingress.
+    await ingress(service, first, 'Alice', 'legacy')
+    await ingress(service, 'before-ingress', 'Alice', 'explicit')
     assert await projection(service) == await facts(service)
 
 
@@ -212,14 +261,14 @@ async def test_expiry_seals_the_selected_candidate_atomically(service, monkeypat
             )
         )
     if rollback:
-        original = SessionSummaryWriter._merge_base
+        original = SessionSummaryWriter._refresh
 
-        async def abort_after_seal(self, *args):
-            await original(self, *args)
+        async def abort_after_seal(self, *args, **kwargs):
+            await original(self, *args, **kwargs)
             raise RuntimeError('abort seal')
 
         with monkeypatch.context() as patch:
-            patch.setattr(SessionSummaryWriter, '_merge_base', abort_after_seal)
+            patch.setattr(SessionSummaryWriter, '_refresh', abort_after_seal)
             with pytest.raises(RuntimeError, match='abort seal'):
                 await service.cleanup_expired_records(
                     context(), retention_days=1, batch_size=1, max_batches_per_table=1
@@ -234,6 +283,39 @@ async def test_expiry_seals_the_selected_candidate_atomically(service, monkeypat
     identity = await message(service, 'Bob', 'B')
     await service.link_execution_message(context(), identity, 'run', 'bob-event')
     assert (await projection(service))['a', 'group'] == before['a', 'group']
+
+
+@pytest.mark.contract('summary_retention')
+@pytest.mark.contract('summary_snapshot')
+async def test_expiry_seals_the_best_snapshot_per_owner_and_keeps_other_receipts(service):
+    await ingress(service, 'z-old', 'Old', 'old')
+    await ingress(service, 'a-new', 'Alice', 'A')
+    await ingress(service, 'other-bot', 'Bob', 'B', bot='b')
+    before = await projection(service)
+    receipt = models.MonitoringSessionReceipt
+    engine = service.ap.persistence_mgr.get_db_engine()
+    expired = dt.datetime(2000, 1, 1)
+    async with engine.begin() as connection:
+        await connection.execute(sa.update(receipt).values(timestamp=expired))
+        await connection.execute(
+            sa.insert(receipt).values(
+                workspace_uuid='foreign', bot_id='a', source_key='event:a-new', role='event', timestamp=expired
+            )
+        )
+    await ingress(service, 'still-live', 'Carol', 'C')
+    keys = [('a', 'event:a-new'), ('a', 'event:z-old'), ('b', 'event:other-bot'), ('a', 'event:still-live')]
+    async with service._summary_session('workspace', write=True) as session:
+        writer = service._summary_writer()
+        assert await writer.expire_ingress(session, 'workspace', dt.datetime(2001, 1, 1), keys) == 3
+    async with engine.connect() as connection:
+        remaining = await connection.execute(sa.select(receipt.workspace_uuid, receipt.source_key))
+        assert set(remaining) == {('foreign', 'event:a-new'), ('workspace', 'event:still-live')}
+    # Moving the surviving candidate must restore the best expired event, not the last key scanned.
+    await message(service, 'Carol', 'C', event='still-live')
+    projected = await projection(service)
+    assert projected == await facts(service)
+    for owner in before:
+        assert projected[owner] == before[owner]
 
 
 @pytest.mark.contract('summary_fact_equivalence')
@@ -365,7 +447,9 @@ async def test_candidate_selection_work_does_not_grow_with_ingress_history(servi
         await handler(tick)
         try:
             async with service._summary_session('workspace') as session:
-                await SessionSummaryWriter('sqlite')._refresh(session, 'workspace', 'a', 'group')
+                writer = SessionSummaryWriter('sqlite')
+                rows = await writer._lock_summaries(session, 'workspace', {('a', 'group')})
+                await writer._refresh(session, rows['a', 'group'])
         finally:
             await handler(None)
         measurements.append(steps[0])
@@ -425,13 +509,14 @@ async def test_postgres_expiry_and_late_link_restore_the_same_snapshot(cloud_dat
             .values(timestamp=dt.datetime(2000, 1, 1))
         )
     sealed, release, attempted = (asyncio.Event() for _ in range(3))
-    original = SessionSummaryWriter._merge_base
+    original = SessionSummaryWriter._refresh
     cover_task = None
     cover_pid = None
 
-    async def pause_seal(self, session, workspace, bot_id, owner, snapshot):
-        await original(self, session, workspace, bot_id, owner, snapshot)
-        if bot_id == bot and snapshot['source_key'] == 'event:' + bot + 'Alice':
+    async def pause_seal(self, session, row, *args, **kwargs):
+        await original(self, session, row, *args, **kwargs)
+        snapshot = kwargs.get('immutable')
+        if row['bot_id'] == bot and snapshot and snapshot['source_key'] == 'event:' + bot + 'Alice':
             sealed.set()
             await asyncio.wait_for(release.wait(), 5)
 
@@ -442,7 +527,7 @@ async def test_postgres_expiry_and_late_link_restore_the_same_snapshot(cloud_dat
             cover_pid = connection.connection.driver_connection.get_server_pid()
             attempted.set()
 
-    monkeypatch.setattr(SessionSummaryWriter, '_merge_base', pause_seal)
+    monkeypatch.setattr(SessionSummaryWriter, '_refresh', pause_seal)
     engine = ap.persistence_mgr.get_db_engine()
     sa.event.listen(engine.sync_engine, 'before_cursor_execute', observe_sql)
     expiry_task = asyncio.create_task(monitoring.cleanup_expired_records(ctx, 1, batch_size=1, max_batches_per_table=1))
@@ -549,7 +634,9 @@ async def test_postgres_candidate_query_uses_a_bounded_index_scan(cloud_database
                 await connection.execute(sa.text('ANALYZE monitoring_session_receipts'))
             captured.clear()
             async with monitoring._summary_session(WORKSPACE_A) as session:
-                await monitoring._summary_writer()._refresh(session, WORKSPACE_A, bot, 'group')
+                writer = monitoring._summary_writer()
+                rows = await writer._lock_summaries(session, WORKSPACE_A, {(bot, 'group')})
+                await writer._refresh(session, rows[bot, 'group'])
             # The summary read also selects base_snapshot; only receipt candidate
             # queries have this selected column. A full candidate scan must fail.
             assert len(captured) == 1

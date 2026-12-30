@@ -26,6 +26,7 @@ from .models import (
     BoxSpec,
 )
 from .security import validate_sandbox_security
+from .start_recovery import FailedStartAttempt, StartProbeResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,6 +83,8 @@ class NsjailBackend(BaseSandboxBackend):
 
     execution_scoped_mounts = True
     name = "nsjail"
+    supports_durable_local_workspace = True
+    supports_workspace_checkpoints = True
     requires_workspace_mount = True
     strict_readiness_checks = (
         "cgroup_v2",
@@ -107,7 +110,24 @@ class NsjailBackend(BaseSandboxBackend):
         self._cgroup_v1_available = False
         self._cgroup_v1_parent = ""
 
-    def configure(self, config: dict) -> None:
+    @property
+    def resource_limits(self) -> dict[str, bool]:
+        delegated = self._cgroup_v2_available or self._cgroup_v1_available
+        return {
+            "cpus": delegated,
+            "memory_mb": delegated,
+            "pids_limit": delegated,
+            "workspace_quota_mb": True,
+        }
+
+    def durable_owner_namespace(self) -> str:
+        return "local-files"
+
+    @property
+    def supports_hard_resource_limits(self) -> bool:
+        return self._cgroup_v2_available or self._cgroup_v1_available
+
+    def validate_config(self, config: dict) -> None:
         parent = config.get("cgroup_v1_parent", "")
         if not isinstance(parent, str) or (
             parent
@@ -118,7 +138,10 @@ class NsjailBackend(BaseSandboxBackend):
             )
         ):
             raise ValueError("nsjail.cgroup_v1_parent must be a single directory name")
-        self._cgroup_v1_parent = parent
+
+    def configure(self, config: dict) -> None:
+        self.validate_config(config)
+        self._cgroup_v1_parent = config.get("cgroup_v1_parent", "")
         self._cgroup_v1_available = False
 
     def _probe_cgroup_v1(self) -> None:
@@ -378,14 +401,24 @@ class NsjailBackend(BaseSandboxBackend):
                 True,
             )
 
-    async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
-        validate_sandbox_security(spec)
+    async def probe_failed_start(self, attempt: FailedStartAttempt) -> StartProbeResult:
+        if attempt.session_dir:
+            try:
+                await asyncio.to_thread(os.lstat, attempt.session_dir)
+            except FileNotFoundError:
+                # No jail is spawned until exec on a published session.
+                return StartProbeResult.NEVER_STARTED
+        return StartProbeResult.UNKNOWN
 
+    async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
         now = dt.datetime.now(dt.timezone.utc)
         session_dir_name = (
             f"{self.instance_id}_{spec.session_id}_{uuid.uuid4().hex[:8]}"
         )
         session_dir = self._base_dir / session_dir_name
+        spec._start_session_dir = str(session_dir)
+        spec._start_backend_session_id = str(session_dir)
+        validate_sandbox_security(spec)
 
         # Per-session writable directories.
         root_dir = session_dir / "root"
@@ -929,9 +962,10 @@ class NsjailBackend(BaseSandboxBackend):
 
         timed_out = False
         try:
-            await asyncio.wait_for(process.wait(), timeout=timeout_sec)
+            return_code = await asyncio.wait_for(process.wait(), timeout=timeout_sec)
         except asyncio.TimeoutError:
             timed_out = True
+            return_code = -1
             # Let nsjail reap its children and remove their cgroups before exit.
             await self._terminate_process(process)
         except asyncio.CancelledError:
@@ -947,7 +981,7 @@ class NsjailBackend(BaseSandboxBackend):
         stderr_bytes, stderr_total = await stderr_task
 
         return _CommandResult(
-            return_code=process.returncode if not timed_out else -1,
+            return_code=return_code,
             stdout=self._clip_captured_bytes(stdout_bytes, stdout_total),
             stderr=self._clip_captured_bytes(stderr_bytes, stderr_total),
             timed_out=timed_out,

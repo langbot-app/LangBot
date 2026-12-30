@@ -21,6 +21,7 @@ export default {
   revoke: 'Revogar',
   dangerous: 'Perigosa',
   sendsMessages: 'Envia mensagens do bot',
+  sameAs: 'Equivale às operações do espaço de trabalho {{operations}}',
   requires: 'Requer {{permissions}}',
   review: 'Revisar',
   reviewLabel: 'Revisar permissões',
@@ -59,6 +60,11 @@ export default {
     bot_read: {
       label: 'Ler bots',
       description: 'Listar bots e ler os detalhes deles',
+    },
+    agent_context_query: {
+      label: 'Ler a consulta atual',
+      description:
+        'Lê a pergunta ou o resumo da tarefa, a identidade verificada da conversa e os IDs das bases autorizadas do plugin.',
     },
     agent_context: {
       label: 'Contexto do Agente',
@@ -99,10 +105,6 @@ export default {
       label: 'Armazenamento vetorial',
       description: 'Gravar, pesquisar e excluir vetores',
     },
-    knowledge_parser: {
-      label: 'Analisadores de documentos',
-      description: 'Listar e invocar analisadores de documentos',
-    },
     config_read: {
       label: 'Ler arquivos de configuração',
       description: 'Ler os arquivos de configuração enviados ao plugin',
@@ -118,6 +120,16 @@ export default {
     sandbox: {
       label: 'Sandbox',
       description: 'Obter um sandbox do Box e executar código nele',
+    },
+    schedule_plugin_tools: {
+      label: 'Ferramentas de plugins para tarefas agendadas',
+      description:
+        'Permite que agentes agendados usem as ferramentas selecionadas explicitamente dos plugins indicados. Cada ferramenta é executada com as permissões do plugin que a fornece.',
+    },
+    schedule_sandbox: {
+      label: 'Ferramentas de sandbox para tarefas agendadas',
+      description:
+        'Permite ao plugin agendar agentes para executar comandos ou manipular arquivos com ferramentas autorizadas em um sandbox isolado. O plugin não recebe acesso direto ao sandbox.',
     },
     plugin_read: {
       label: 'Ler plugins',

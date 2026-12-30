@@ -56,12 +56,46 @@ spec:
         zh_Hans: 使用卡片回复
         zh_Hant: 使用卡片回覆
       description:
-        en_US: Uses built-in A2UI cards for Markdown, streaming replies, and interactions. No card template is required. The app must have AICard.Instance.Write permission.
-        zh_Hans: 使用内置 A2UI 卡片提供 Markdown、流式回复和交互能力，无需配置卡片模板。应用必须开通 AICard.Instance.Write 权限。
-        zh_Hant: 使用內建 A2UI 卡片提供 Markdown、串流回覆和互動能力，無需設定卡片範本。應用必須開通 AICard.Instance.Write 權限。
+        en_US: Uses built-in A2UI cards for Markdown, streaming replies, and interactions. No card template is required; you can optionally set your own template for ordinary replies below. The app must have AICard.Instance.Write permission.
+        zh_Hans: 使用内置 A2UI 卡片提供 Markdown、流式回复和交互能力，无需配置卡片模板；也可以在下方为普通回复填写自建模板。应用必须开通 AICard.Instance.Write 权限。
+        zh_Hant: 使用內建 A2UI 卡片提供 Markdown、串流回覆和互動能力，無需設定卡片範本；也可以在下方為一般回覆填寫自建範本。應用必須開通 AICard.Instance.Write 權限。
       type: boolean
       required: false
       default: true
+    - name: reply_card_template_id
+      show_if:
+        field: markdown_card
+        operator: eq
+        value: true
+      label:
+        en_US: Custom Reply Card Template ID
+        zh_Hans: 自建回复卡片模板ID
+        zh_Hant: 自建回覆卡片範本ID
+      description:
+        en_US: Optional. Leave empty to use the built-in card. To use your own layout, publish a template in DingTalk Card Platform and paste its ID here; ordinary replies then use that template. Buttons, forms and other interactions always use the built-in card.
+        zh_Hans: 可选。留空使用内置卡片。如需自定义样式，在钉钉卡片平台发布模板后将 ID 填在这里，普通回复将使用该模板；按钮、表单等交互始终使用内置卡片。
+        zh_Hant: 可選。留空使用內建卡片。如需自訂樣式，在釘釘卡片平台發布範本後將 ID 填在這裡，一般回覆將使用該範本；按鈕、表單等互動始終使用內建卡片。
+      type: string
+      required: false
+      default: ""
+    - name: stream_card_template_download
+      show_if:
+        field: markdown_card
+        operator: eq
+        value: true
+      label:
+        en_US: Download Sample Reply Card Template
+        zh_Hans: 下载回复卡片示例模板
+        zh_Hant: 下載回覆卡片範例範本
+      description:
+        en_US: A starting point for your own template that shows reasoning and the answer separately. In the DingTalk AI card editor choose More > Import Card Template, adjust it, save and publish, then paste its ID above.
+        zh_Hans: 自建模板的起点，分开展示思考与正文。在钉钉 AI 卡片编辑器中选择「更多 → 导入卡片模板」，按需调整后保存并发布，再将 ID 填入上方。
+        zh_Hant: 自建範本的起點，分開展示思考與正文。在釘釘 AI 卡片編輯器中選擇「更多 → 匯入卡片範本」，按需調整後儲存並發布，再將 ID 填入上方。
+      type: download-link
+      required: false
+      default: ""
+      url: /api/v1/platform/adapters/dingtalk/stream-card-template
+      download_filename: dingtalk_stream_card.json
 
   supported_events:
     - message.received

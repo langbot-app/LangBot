@@ -13,13 +13,13 @@ description: "让 AI 在对话里干活。LangBot 是开源的多平台 AI 助�
 
 - **AI 对话与 Agent** —— 多轮对话、工具调用（Function Calling）、多模态（图片/语音/文件）、流式输出，开箱即用。
 - **工作流（Beta）** —— 在可视化画布上编排固定步骤：从消息、命令、定时、平台事件或 Webhook 开始，再分类、调用模型、Agent 或 API、存数据、回复。说一句需求，工作区助手会在画布上全自动搭好、自测并启用。详见[工作流](/zh/usage/workflows)。
-- **RAG 知识库** —— 内置知识库引擎（向量检索 + Rerank 重排序），让机器人基于你的私有知识作答；并支持通过插件扩展，可无缝接入 RAGFlow、Dify、FastGPT 等外部知识库服务。
+- **RAG 知识库** —— 内置知识库引擎（向量检索 + Rerank 重排序），让机器人基于你的私有知识作答；并支持通过插件扩展，可无缝接入 RAGFlow、Dify、FastGPT、WeKnora 等外部知识库服务。
 - **全平台覆盖** —— 一套代码同时接入 QQ、微信、企业微信、飞书、钉钉、Discord、Telegram、Slack、LINE、KOOK、Matrix 等平台。
 - **深度集成 Agent 平台** —— 原生对接 Dify、Coze、n8n、Langflow、Deerflow、阿里云百炼、蚂蚁百宝箱等编排与工作流平台。
 - **技能（Skills）与代码沙箱** —— 按需激活的指令包，配合安全隔离的代码执行沙箱，让 Agent 真正"动手做事"。
 - **MCP 协议** —— 作为客户端接入 Model Context Protocol 工具生态，支持 Stdio 与 HTTP 两种传输方式。
 - **Web 管理面板** —— 在浏览器里可视化配置、管理、监控机器人，无需手动编辑配置文件。
-- **生产级插件系统** —— 数百个社区插件，基于跨进程、事件驱动架构，安全且可热插拔。
+- **生产级插件系统** —— 社区插件基于跨进程、事件驱动架构，安全且可热插拔。
 - **多聊天与消息策略** —— 一个实例运行多个聊天和 Agent，不同机器人服务不同场景；机器人上的消息策略提供访问控制、限速、敏感词过滤，并配有全面监控。
 
 ## 即时通信平台支持性
@@ -47,6 +47,7 @@ LangBot 用统一的适配层覆盖全球主流即时通信平台，一次开发
 | Email（邮件） | ✅ | 以邮件作为对话通道 |
 | 网页机器人 | ✅ | 可嵌入网页的对话窗口 |
 | WhatsApp | ✅ | 接入 WhatsApp Business Cloud API（Meta 官方 API），社区维护 |
+| Zalo | ✅ | 接入 Zalo Bot API，支持机器人令牌或扫码连接私人机器人，社区维护 |
 
 🚧：正在开发中
 
@@ -71,6 +72,7 @@ LangBot 以 **LiteLLM 作为统一的模型请求后端**，因此除下表内�
 | [Mistral](https://mistral.ai/) | ✅ |  |
 | [Groq](https://groq.com/) | ✅ |  |
 | [OpenRouter](https://openrouter.ai/) | ✅ | 全球大模型聚合 |
+| [OpenCode Go](https://opencode.ai/docs/console/go) | ✅ | 订阅制模型套餐，填写个人 API Key（`oc_sk_…`） |
 | [Ollama](https://ollama.com/) | ✅ | 本地大模型运行平台 |
 | [LMStudio](https://lmstudio.ai/) | ✅ | 本地大模型运行平台 |
 | [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) | ✅ | 本地大模型（Apple Silicon） |
@@ -116,7 +118,7 @@ LangBot 把主流的 LLM 应用范式做成了开箱即用的能力，覆盖从"
 | 应用范式 | 状态 | 说明 |
 | --- | --- | --- |
 | Agent | ✅ | 内置 Agent，支持工具调用、多轮推理、多模态与流式输出 |
-| RAG（知识库） | ✅ | 内置知识库引擎（默认 Chroma 向量库 + Rerank 重排序），并可经插件接入 RAGFlow、Dify、FastGPT 等外部知识库 |
+| RAG（知识库） | ✅ | 内置知识库引擎（默认 Chroma 向量库 + Rerank 重排序），并可经插件接入 RAGFlow、Dify、FastGPT、WeKnora 等外部知识库 |
 | MCP | ✅ | 作为 MCP 客户端接入工具生态，支持 Stdio 与 HTTP |
 | 技能（Skills） | ✅ | 按需激活的指令包，匹配时才拉入上下文，零额外开销 |
 | 代码沙箱（Sandbox） | ✅ | 安全隔离的代码执行环境，支持 Docker / nsjail / E2B 后端 |
@@ -130,7 +132,7 @@ LangBot 为二次开发与企业集成提供了完整的扩展面。
 
 - **HTTP Service API**：通过基于 API Key 鉴权的 HTTP 接口访问 LangBot 的各类实体，便于与现有系统集成。
 - **Outgoing Webhook**：将 LangBot 内部事件实时推送到外部系统，构建事件驱动的自动化。
-- **生产级插件系统**：基于跨进程通信与异步技术实现，支持多种组件扩展，安全、稳定、可热插拔；数百个社区插件可在[扩展市场](https://space.langbot.app)一键安装。
+- **生产级插件系统**：基于跨进程通信与异步技术实现，支持多种组件扩展，安全、稳定、可热插拔；社区插件可在[扩展市场](https://space.langbot.app)一键安装。
 - **Web 管理面板**：可视化完成机器人、模型、聊天、知识库、插件的全部配置与监控。
 
 ## 部署方式
@@ -151,7 +153,7 @@ LangBot 支持从一行命令到 Kubernetes 集群的多种部署方式：
 
 ![LangBot 聊天 AI 配置：选择内置 Agent 运行器与主模型](/images/zh/insight/features/edit-pipeline.png)
 
-![LangBot 扩展市场：一键安装数百个社区插件与 MCP 工具](/images/zh/insight/features/plugin-market.png)
+![LangBot 扩展市场：一键安装社区插件与 MCP 工具](/images/zh/insight/features/plugin-market.png)
 
 ![LangBot 内置 Agent 调用代码沙箱：实时执行 Python 完成精确计算](/images/zh/insight/features/agent-sandbox.png)
 

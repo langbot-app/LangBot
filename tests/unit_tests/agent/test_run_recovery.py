@@ -364,7 +364,7 @@ async def test_recovery_does_not_deliver_same_input_to_two_active_runs(clean_age
 async def test_actual_localagent_and_sdk_do_not_replay_processed_followup(
     clean_agent_state, monkeypatch, leased, fail_followup
 ):
-    from langbot_plugin.api.entities.builtin.provider.message import Message
+    from langbot_plugin.api.entities.builtin.provider.message import LLMInvokeResult, Message
     from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
     from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 
@@ -402,9 +402,14 @@ async def test_actual_localagent_and_sdk_do_not_replay_processed_followup(
     proxy = RunnerAPIProxy(ctx, CoreActionBridge())
     # Pulling a lease is not completion. Let the real loop apply the input and
     # verify recovery after the model either succeeds or fails on that turn.
-    replies = [Message(role='assistant', content='first reply')]
-    replies.append(RuntimeError('provider unavailable') if fail_followup else Message(role='assistant', content='done'))
-    model = SimpleNamespace(invoke_llm=AsyncMock(side_effect=replies))
+    replies = [
+        LLMInvokeResult(message=Message(role='assistant', content='first reply')),
+        RuntimeError('provider unavailable')
+        if fail_followup
+        else LLMInvokeResult(message=Message(role='assistant', content='done')),
+    ]
+    invoke = AsyncMock(spec=RunnerAPIProxy.invoke_llm_with_usage, side_effect=replies)
+    model = SimpleNamespace(invoke_llm_with_usage=invoke)
     loop = AgentLoop(
         model_adapter=LangBotModelAdapter(model),
         tool_executor=LangBotToolExecutor(proxy, set()),
@@ -419,8 +424,8 @@ async def test_actual_localagent_and_sdk_do_not_replay_processed_followup(
         ),
     )
     events = [event async for event in loop.run()]
-    assert model.invoke_llm.await_count == 2
-    assert model.invoke_llm.await_args.kwargs['messages'][-1].content == 'apply this follow-up once'
+    assert invoke.await_count == 2
+    assert invoke.await_args.kwargs['messages'][-1].content == 'apply this follow-up once'
     assert events[-1].type == ('run_failed' if fail_followup else 'agent_end')
     session = await registry.unregister('run')
     await AgentRunJournal(h.ap).write_steering_dropped_audits(
@@ -698,8 +703,7 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
 
     ap.persistence_mgr.execute_async = execute_async
     ap.application_api = ApplicationAPI(ap)
-    connector.require_workspace_context = AsyncMock()
-    connector._setting_for_plugin = AsyncMock(return_value=(None, setting))
+    connector.runner_installations = AsyncMock(return_value=(setting, []))
     connector._binding_from_setting = lambda context, setting: binding
     connector._runtime_handler = lambda: h
 

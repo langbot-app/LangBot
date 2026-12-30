@@ -21,6 +21,9 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture
 async def jail(tmp_path):
     backend = NsjailBackend(logging.getLogger(__name__), base_dir=str(tmp_path))
+    if parent := os.environ.get("LANGBOT_NSJAIL_CGROUP_V1_PARENT"):
+        backend.configure({"cgroup_v1_parent": parent})
+        await backend.initialize()
     spec = BoxSpec(session_id="large-command", network="off", timeout_sec=10)
     session = await backend.start_session(spec)
     try:

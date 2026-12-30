@@ -20,7 +20,7 @@ from ....workspace.errors import WorkspaceNotFoundError
 from ....cloud.entitlements import EntitlementUnavailableError
 from ....core.errors import TaskCapacityError
 from ....rag.errors import KnowledgeIngestionInProgressError
-from ....plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError
+from ....plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError, PluginTombstonedError
 from ...application.contracts import ApplicationAPIException
 from ....provider.modelmgr.codex_errors import CodexProviderError
 from ....i18n import DEFAULT_LANGUAGE, language, language_scope, t, error_text
@@ -325,6 +325,9 @@ class RouterGroup(abc.ABC):
                         return self.http_status(e.status_code, e.error_code, str(e))
                     if isinstance(e, (WorkspaceNotFoundError, PluginNotInstalledError)):
                         return self.http_status(404, 'resource_not_found', 'Resource not found')
+                    if isinstance(e, PluginTombstonedError):
+                        # Restorable state the WebUI shows, not a server fault.
+                        return self.http_status(409, 'plugin_tombstoned', str(e))
                     if isinstance(e, MembershipPermissionError):
                         return self.http_status(403, e.code, str(e))
                     if isinstance(e, WorkspaceCollaborationError):

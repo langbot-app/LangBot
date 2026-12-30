@@ -20,6 +20,7 @@ COMMAND = re.compile(r'[a-z0-9-]+(?:\.[a-z0-9-]+){0,5}')
 ERROR = re.compile(r'[A-Za-z0-9_.]{0,64}')
 GROUPS: set[str] = set()
 SCHEMA = {
+    'web.search': ('provider',),
     **{name: tuple(dims) for name, dims in DIMENSIONS.items()},
     'alert.state': ('enabled', 'channel'),
     'alert.settings.update': ('enabled', 'channel'),
@@ -32,8 +33,9 @@ SCHEMA = {
     'kb.update': ('engine',),
     'kb.delete': ('engine',),
     'kb.file.upload': ('engine', 'ext', 'size'),
-    'kb.file.ingest': ('engine', 'parser', 'outcome', 'err', 'dur'),
+    'kb.file.ingest': ('engine', 'outcome', 'err', 'dur'),
     'kb.file.delete': ('engine',),
+    'kb.document.write': ('action', 'by', 'outcome'),
     'kb.retrieve': ('engine', 'origin', 'outcome', 'hit', 'dur'),
     'kb.migration.run': ('outcome',),
     'ugc.share.preview': ('type',),
@@ -76,22 +78,22 @@ WORKFLOW_TRIGGERS_OR_TEST = {name: name for name in (*WORKFLOW_TRIGGERS, 'test')
 # Step types of the workflow catalog (workflow/graph.py CATALOG).
 WORKFLOW_STEPS = (
     'start agent tool operation call llm classify extract knowledge random code history tts asr platform '
-    'condition remember set transform reply ask send http handoff loop delay table'
+    'condition remember set transform convert reply ask send http handoff loop delay table'
 ).split()
 # What a scheduled task does when it is due (schedule/schemas.py ActionSpec types).
 SCHEDULE_ACTIONS = ('agent', 'bot_message', 'conversation', 'workflow', 'plugin_handler', 'box_script')
 # Why a scheduled run did not complete: the codes the scheduler and its executors set.
 SCHEDULE_REASONS = (
     'agent_execution_failed agent_not_found agent_skipped blocking bot_disabled bot_not_found '
-    'bot_not_running bot_unavailable box_disabled box_error box_unavailable circuit_open '
-    'consumer_cancelled delivery_failed execution_binding_unavailable executor_error '
+    'bot_not_running bot_unavailable box_disabled box_error box_unavailable circuit_open claim_not_running '
+    'consumer_cancelled delivery_failed delivery_unknown execution_binding_unavailable executor_error '
     'executor_unavailable host_lease_expired host_shutdown invalid_action_spec invalid_box_request '
     'misfire_grace_exceeded needs_rebind no_route outbound_blocked output_delivery_failed '
     'partial_target_failure plugin_disabled plugin_uninstalled policy_restricted processor_not_found '
-    'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported '
-    'runtime_disconnected runtime_error script_failed session_banned stop stop_command '
-    'task_concurrency_limit task_not_active timeout user_archived user_cancelled '
-    'workflow_changed workflow_delivery_failed workflow_disabled workflow_failed workflow_invalid '
+    'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported runner_cancelled '
+    'runtime_disconnected runtime_error sandbox_scope_denied script_failed session_banned stale_placement stop stop_command '
+    'task_concurrency_limit task_files_unavailable task_not_active timeout user_archived user_cancelled '
+    'workflow_changed workflow_delivery_failed workflow_failed workflow_invalid '
     'workflow_message_start_required workflow_not_found workflow_receipt_unknown '
     'workflow_service_unavailable workflow_start_deleted workspace_concurrency_limit'
 ).split()
@@ -112,7 +114,6 @@ ENUMS = {
     'os': ('linux', 'darwin', 'windows', 'other'),
     'ext': ('pdf', 'docx', 'doc', 'md', 'txt', 'html', 'xlsx', 'csv', 'pptx', 'json', 'zip', 'other'),
     'size': ('<1M', '<10M', '<50M', '>=50M'),
-    'parser': ('builtin', 'plugin'),
     'outcome': ('ok', 'failed', 'cancelled'),
     'origin': ('pipeline', 'agent', 'workflow', 'plugin', 'webui_test', 'api'),
     'trigger': WORKFLOW_TRIGGERS,
@@ -128,6 +129,12 @@ ENUMS = {
 SPAN = ('<1s', '<10s', '<60s', '<5m', '>=5m')
 # Values of the workflow and assistant metrics; anything else becomes 'other'.
 METRIC_ENUMS = {
+    'web.search': {'provider': ('space', 'deepseek')},
+    'kb.document.write': {
+        'action': ('create', 'save', 'restore', 'edit'),
+        'by': ('webui', 'assistant', 'api', 'agent'),
+        'outcome': ('ok', 'conflict', 'failed'),
+    },
     'workflow.size': {'steps': ('<=3', '<=10', '<=30', '<=100', '>100'), 'dur': SPAN},
     'workflow.save': {
         'action': ('create', 'copy', 'update', 'restore', 'enable', 'disable', 'delete'),
@@ -393,9 +400,7 @@ def observe_runtime(metric):
                             dur=bucket(elapsed, (0.5, 2, 10), ('<500ms', '<2s', '<10s', '>=10s')),
                         )
                     elif metric == 'kb.file.ingest':
-                        parser = kwargs.get('parser_plugin_id', args[2] if len(args) > 2 else None)
                         dims.update(
-                            parser='plugin' if parser else 'builtin',
                             outcome=outcome,
                             err=error,
                             dur=bucket(elapsed, (10, 60, 300), ('<10s', '<60s', '<5m', '>=5m')),

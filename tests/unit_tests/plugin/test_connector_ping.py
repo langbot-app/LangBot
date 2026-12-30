@@ -9,6 +9,7 @@ import pytest
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.plugin import connector as connector_module
 from langbot.pkg.plugin.connector import PluginRuntimeConnector, PluginRuntimeNotConnectedError
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 from langbot_plugin.runtime.security import (
     PLUGIN_RUNTIME_CONTROL_TOKEN_ENV,
     PLUGIN_RUNTIME_CONTROL_TOKEN_HEADER,
@@ -71,6 +72,86 @@ async def test_stop_transport_tolerates_handler_callback_removing_attribute():
     await connector._stop_transport()
 
     assert not hasattr(connector, 'handler')
+
+
+def managed_runtime(monkeypatch):
+    connector = make_connector()
+    monkeypatch.setattr(connector_module, 'os', SimpleNamespace(name='posix'))
+    process = Mock(returncode=None, wait=AsyncMock(return_value=0))
+    conn = StdioConnection(asyncio.StreamReader(), Mock(), process)
+    connector.handler = SimpleNamespace(conn=conn, close=AsyncMock())
+    connector.ctrl = SimpleNamespace(connection=conn, process=process, close=AsyncMock())
+    return connector, conn, process
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('connected', [False, True])
+async def test_close_owned_runtime_before_stdin_even_during_registration(monkeypatch, connected):
+    connector, conn, process = managed_runtime(monkeypatch)
+    if connected:
+        connector._connected.set()
+    handler = connector.handler
+
+    async def exit_runtime():
+        assert connector._closing and not connector._connected.is_set()
+        process.terminate.assert_called_once_with()
+        assert conn.expecting_eof
+        handler.close.assert_not_awaited()
+        return 0
+
+    process.wait.side_effect = exit_runtime
+    await connector.aclose()
+    process.wait.assert_awaited_once()
+    handler.close.assert_awaited_once()
+    connector.ctrl.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('state', ['reconnect', 'replaced', 'foreign', 'exited', 'eof', 'windows', 'ws'])
+async def test_only_current_local_stdio_child_gets_shutdown_signal(monkeypatch, state):
+    connector, conn, process = managed_runtime(monkeypatch)
+    if state == 'replaced':
+        connector.ctrl.connection = object()
+    elif state == 'foreign':
+        connector.ctrl.process = Mock()
+    elif state == 'exited':
+        process.returncode = 1
+    elif state == 'eof':
+        conn.stdout.feed_eof()
+    elif state == 'windows':
+        connector_module.os.name = 'nt'
+    elif state == 'ws':
+        connector.handler.conn = connector.ctrl.connection = object()
+    if state == 'reconnect':
+        await connector._stop_transport()
+    else:
+        await connector.aclose()
+    process.terminate.assert_not_called()
+    assert not conn.expecting_eof
+    connector.ctrl.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['denied', 'failed', 'timeout', 'cancelled'])
+async def test_failed_runtime_shutdown_remains_visible_and_reaps_transport(monkeypatch, outcome):
+    connector, conn, process = managed_runtime(monkeypatch)
+    if outcome == 'denied':
+        process.terminate.side_effect = PermissionError()
+    elif outcome == 'failed':
+        process.wait.return_value = 1
+    elif outcome == 'timeout':
+        monkeypatch.setattr(connector_module, '_MANAGED_RUNTIME_SHUTDOWN_SECONDS', 0, raising=False)
+        process.wait.side_effect = asyncio.Event().wait
+    if outcome == 'cancelled':
+        process.wait.side_effect = asyncio.CancelledError
+        with pytest.raises(asyncio.CancelledError):
+            await connector.aclose()
+    else:
+        await connector.aclose()
+        connector.ap.logger.error.assert_called_once()
+    if outcome == 'denied':
+        assert not conn.expecting_eof
+    connector.ctrl.close.assert_awaited_once()
 
 
 @pytest.mark.asyncio

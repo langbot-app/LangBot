@@ -61,6 +61,7 @@ _ERR = {
 
 # Max accepted inbound body size (bytes).
 _MAX_BODY = 1 * 1024 * 1024
+_INLINE_SIGNED_JSON_BYTES = 4096
 
 # Idempotency dedup window (seconds) and cap.
 _IDEMPOTENCY_TTL = 600
@@ -291,7 +292,8 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         if body and len(body) > _MAX_BODY:
             return None, self._err('too_large', 'message too large')
 
-        if self.config.get('signature_required', True):
+        signed = self.config.get('signature_required', True)
+        if signed:
             ok, reason = signing.verify(
                 secret=self.config.get('inbound_secret', ''),
                 body=body,
@@ -303,8 +305,12 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
                 return None, self._err('bad_signature', f'invalid signature: {reason}')
 
         try:
-            data = await asyncio.to_thread(json.loads, body)
-        except (json.JSONDecodeError, ValueError):
+            # Small verified messages need no thread slot while other work is queued.
+            if signed and len(body) <= _INLINE_SIGNED_JSON_BYTES:
+                data = json.loads(body)
+            else:
+                data = await asyncio.to_thread(json.loads, body)
+        except (ValueError, RecursionError):
             return None, self._err('bad_request', 'body is not valid JSON')
         if not isinstance(data, dict):
             return None, self._err('bad_request', 'body must be a JSON object')

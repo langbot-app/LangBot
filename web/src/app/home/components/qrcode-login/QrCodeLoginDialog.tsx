@@ -6,6 +6,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from 'react-i18next';
 import {
   Loader2,
@@ -131,7 +132,21 @@ interface QrCodeLoginDialogProps {
   onSuccess: (credentials: Record<string, string>) => void;
 }
 
-type DialogState = 'connecting' | 'waiting' | 'expired' | 'success' | 'error';
+type DialogState =
+  | 'connecting'
+  | 'waiting'
+  // WeChat shows a number on the phone after the scan and waits for it here.
+  | 'verify'
+  | 'verifying'
+  | 'expired'
+  | 'success'
+  | 'error';
+
+// Machine-readable session errors that have a translated explanation.
+const ERROR_KEYS: Record<string, string> = {
+  verify_code_blocked: 'weixin.verifyCodeBlocked',
+  verify_code_required: 'weixin.verifyCodeRequired',
+};
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -149,6 +164,11 @@ export default function QrCodeLoginDialog({
   const [expireIn, setExpireIn] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMeta, setSuccessMeta] = useState('');
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyError, setVerifyError] = useState('');
+  const [verifySubmitting, setVerifySubmitting] = useState(false);
+  const stateRef = useRef<DialogState>('connecting');
+  stateRef.current = state;
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const checkExpiredRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -222,6 +242,9 @@ export default function QrCodeLoginDialog({
     setExpireIn(0);
     setErrorMessage('');
     setSuccessMeta('');
+    setVerifyCode('');
+    setVerifyError('');
+    setVerifySubmitting(false);
 
     const token = localStorage.getItem('token');
     const workspaceUuid = getActiveWorkspaceUuid();
@@ -366,11 +389,24 @@ export default function QrCodeLoginDialog({
               onSuccessRef.current(cfg.extractSuccess(rest));
               onOpenChangeRef.current(false);
             }, 1500);
+          } else if (status === 'need_verify_code') {
+            // Asked again after a submitted number: the number was wrong.
+            if (rest.verify_code_retry && stateRef.current === 'verifying') {
+              setVerifyCode('');
+              setVerifyError(tRef.current('weixin.verifyCodeWrong'));
+            }
+            if (stateRef.current !== 'verify') setState('verify');
+          } else if (status === 'verifying') {
+            if (stateRef.current === 'verify') setState('verifying');
           } else if (status === 'error') {
             sessionIdRef.current = null;
             cleanup();
             setState('error');
-            setErrorMessage(error || tRef.current(cfg.failedKey));
+            setErrorMessage(
+              (error && ERROR_KEYS[error] && tRef.current(ERROR_KEYS[error])) ||
+                error ||
+                tRef.current(cfg.failedKey),
+            );
           } else if (status === 'expired') {
             sessionIdRef.current = null;
             cleanup();
@@ -398,6 +434,43 @@ export default function QrCodeLoginDialog({
       cleanup();
     };
   }, [open, platform, startLogin, cleanup]);
+
+  const submitVerifyCode = async () => {
+    const code = verifyCode.trim();
+    const sessionId = sessionIdRef.current;
+    if (!code || !sessionId || verifySubmitting) return;
+    setVerifySubmitting(true);
+    setVerifyError('');
+    const workspaceUuid = sessionWorkspaceUuidRef.current;
+    try {
+      const res = await fetch(
+        `${baseUrlRef.current}${sessionApiBaseRef.current}/verify/${sessionId}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem('token')}`,
+            'Content-Type': 'application/json',
+            ...(workspaceUuid ? { 'X-Workspace-Id': workspaceUuid } : {}),
+          },
+          body: JSON.stringify({ verify_code: code }),
+        },
+      );
+      if (res.status === 400) {
+        setVerifyError(t('weixin.verifyCodeInvalid'));
+        return;
+      }
+      // 409: the login already moved on; the next poll shows where it is.
+      if (res.ok || res.status === 409) {
+        setState('verifying');
+        return;
+      }
+      setVerifyError(t(platformConfig.failedKey));
+    } catch {
+      setVerifyError(t(platformConfig.failedKey));
+    } finally {
+      setVerifySubmitting(false);
+    }
+  };
 
   const handleOpenChange = (newOpen: boolean) => {
     if (!newOpen) {
@@ -447,6 +520,66 @@ export default function QrCodeLoginDialog({
                   {t(platformConfig.waitingKey)} ({formatTime(expireIn)})
                 </p>
               )}
+            </div>
+          )}
+
+          {/* Verification code shown on the phone */}
+          {state === 'verify' && (
+            <form
+              className="flex w-full max-w-xs flex-col items-center space-y-3 py-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitVerifyCode();
+              }}
+            >
+              <p className="text-sm font-medium text-center">
+                {t('weixin.enterVerifyCode')}
+              </p>
+              <p className="text-xs text-muted-foreground text-center text-balance">
+                {t('weixin.verifyCodeHint')}
+              </p>
+              <Input
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={12}
+                value={verifyCode}
+                onChange={(e) =>
+                  setVerifyCode(e.target.value.replace(/\D/g, ''))
+                }
+                placeholder={t('weixin.verifyCodePlaceholder')}
+                className="text-center text-lg tracking-[0.3em]"
+                aria-invalid={!!verifyError}
+              />
+              {verifyError && (
+                <p className="text-xs text-red-600 text-center">
+                  {verifyError}
+                </p>
+              )}
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={!verifyCode.trim() || verifySubmitting}
+              >
+                {verifySubmitting && (
+                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                )}
+                {t('weixin.verifySubmit')}
+              </Button>
+              {expireIn > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {formatTime(expireIn)}
+                </p>
+              )}
+            </form>
+          )}
+
+          {state === 'verifying' && (
+            <div className="flex flex-col items-center space-y-3 py-8">
+              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">
+                {t('weixin.verifying')}
+              </p>
             </div>
           )}
 

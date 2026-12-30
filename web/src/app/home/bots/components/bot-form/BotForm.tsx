@@ -187,10 +187,19 @@ function detectConnectionMode(
     : 'persistent';
 }
 
+// Matches the VARCHAR(255) bots.name / bots.description columns.
+const BOT_TEXT_MAX_LENGTH = 255;
+
 const getFormSchema = (t: (key: string) => string) =>
   z.object({
-    name: z.string().min(1, { message: t('bots.botNameRequired') }),
-    description: z.string().optional(),
+    name: z
+      .string()
+      .min(1, { message: t('bots.botNameRequired') })
+      .max(BOT_TEXT_MAX_LENGTH, { message: t('bots.botTextTooLong') }),
+    description: z
+      .string()
+      .max(BOT_TEXT_MAX_LENGTH, { message: t('bots.botTextTooLong') })
+      .optional(),
     adapter: z.string().min(1, { message: t('bots.adapterRequired') }),
     adapter_config: z.record(z.string(), z.any()),
     enable: z.boolean().optional(),
@@ -261,6 +270,7 @@ function preserveEditorManagedConfig(
 }
 
 export interface BotFormHandle {
+  advanceRevision: (previous?: string, next?: string) => void;
   syncBasicInfo: (values: { name: string; description: string }) => void;
 }
 
@@ -307,6 +317,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
+  const revision = useRef<string | undefined>(undefined);
   const isInitializing = useRef(true);
 
   const [adapterNameToDynamicConfigMap, setAdapterNameToDynamicConfigMap] =
@@ -460,6 +471,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   }, [isDirty, onDirtyChange]);
 
   useImperativeHandle(ref, () => ({
+    advanceRevision(previous, next) {
+      if (revision.current === previous && next) revision.current = next;
+    },
     syncBasicInfo(values) {
       form.reset(
         {
@@ -639,6 +653,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         .getBot(botId)
         .then((res) => {
           const bot = res.bot;
+          revision.current = bot.config_revision;
           const runtimeValues = bot.adapter_runtime_values as
             Record<string, unknown> | undefined;
           resolve({
@@ -880,15 +895,18 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         : {}),
     };
     httpClient
-      .updateBot(initBotId, updateBot)
-      .then(() => {
+      .updateBot(initBotId, updateBot, revision.current)
+      .then((result) => {
+        revision.current = result?.revision ?? revision.current;
         // Reset dirty baseline to current values so isDirty becomes false
         form.reset({ ...form.getValues(), enable: true });
         onFormSubmit(form.getValues());
         toast.success(t('bots.saveSuccess'));
       })
       .catch((err) => {
-        showBotError(err, t('bots.saveError'), t);
+        if ((err as { code?: string })?.code === 'config_conflict')
+          toast.error(t('plugins.configConflict'));
+        else showBotError(err, t('bots.saveError'), t);
       })
       .finally(() => {
         setIsLoading(false);

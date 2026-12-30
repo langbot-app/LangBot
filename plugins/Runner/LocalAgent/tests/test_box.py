@@ -22,9 +22,11 @@ def context():
         delivery=SimpleContext(reply_target={}, automatic_reply=True),
         context=SimpleContext(available_apis=SimpleContext(box=True)),
         input=AgentInput(),
-        bind_box=AsyncMock(return_value=BoxBinding(box_id="box", inbox="/in/run-1", outbox="/out/run-1")),
+        bind_box=AsyncMock(),
+        open_box=AsyncMock(return_value=BoxBinding(box_id="box", inbox="/in/run-1", outbox="/out/run-1")),
         import_box_attachments=AsyncMock(return_value=[]),
-        export_box_files=AsyncMock(return_value=[]),
+        export_box_files=AsyncMock(),
+        export_selected_box_files=AsyncMock(return_value=[]),
         reply_files=AsyncMock(),
     )
 
@@ -72,11 +74,12 @@ async def test_zero_remaining_still_attempts_reuse_and_imports_explicitly():
     )
     box = LocalAgentBox(ctx, api)
     assert box.needed({"exec"})
-    await box.prepare()
-    api.acquire_box.assert_awaited_once_with("group_room")
-    ctx.bind_box.assert_awaited_once_with("box")
+    receipt = await box.prepare_attachments()
+    ctx.open_box.assert_awaited_once_with("group_room")
+    api.acquire_box.assert_not_awaited()
+    ctx.bind_box.assert_not_awaited()
     assert ctx.input.attachments[0].path == "/in/run-1/input.txt"
-    assert "/out/run-1/" in ctx.input.contents[-1].text
+    assert "/out/run-1/" in receipt["sandbox_instructions"]
     ctx.reply_files.assert_not_called()
 
 
@@ -96,14 +99,27 @@ async def test_attachment_import_failure_does_not_abort_preparation():
         acquire_box=AsyncMock(return_value=BoxSession(id="box", status="ready")),
     )
     box = LocalAgentBox(ctx, api)
-    await box.prepare()
-    assert box._prepared and box.binding is not None
+    receipt = await box.prepare_attachments()
+    assert box.binding is not None
     assert ctx.input.attachments[0].path is None
     # The original media stays in the model input and the model is told why.
     assert ctx.input.contents[0].type == "image_url"
-    assert "/out/run-1/" in ctx.input.contents[-2].text
-    assert "could not be copied into the sandbox" in ctx.input.contents[-1].text
-    assert "att-1" in ctx.input.contents[-1].text
+    assert "sandbox_attachments" not in receipt
+    assert "could not be copied into the sandbox" in receipt["sandbox_import_error"]
+    assert "att-1" in receipt["sandbox_import_error"]
+    await box.prepare()
+    ctx.import_box_attachments.assert_awaited_once()
+
+    ctx.import_box_attachments.side_effect = None
+    ctx.import_box_attachments.return_value = [
+        BoxFile(id="att-1", name="photo.png", type="Image", size=1, path="/in/retry.png")
+    ]
+    retry = await box.prepare_attachments()
+    assert "sandbox_import_error" not in retry
+    assert retry["sandbox_attachments"] == [{"ref": "att-1", "path": "/in/retry.png"}]
+    assert await box.prepare_attachments() == retry
+    assert ctx.import_box_attachments.await_count == 2
+    ctx.open_box.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -111,13 +127,13 @@ async def test_attachment_import_failure_does_not_abort_preparation():
 async def test_completion_returns_files_for_pipeline_or_explicitly_replies(automatic_reply):
     ctx = context()
     ctx.delivery.automatic_reply = automatic_reply
-    ctx.export_box_files.return_value = [BoxFile(id="file", name="a.txt", type="File", size=1)]
+    ctx.export_selected_box_files.return_value = [BoxFile(id="file", name="a.txt", type="File", size=1)]
     box = LocalAgentBox(ctx, None)
     box.prepare = AsyncMock()
-    box.binding = ctx.bind_box.return_value
+    box.binding = ctx.open_box.return_value
     assert (await box.export_files(["/workspace/a.txt"]))["status"] == "accepted"
     assert box.file_ids == (["file"] if automatic_reply else [])
-    ctx.export_box_files.assert_awaited_once_with(["/workspace/a.txt"])
+    ctx.export_selected_box_files.assert_awaited_once_with(["/workspace/a.txt"])
     if automatic_reply:
         ctx.reply_files.assert_not_called()
     else:

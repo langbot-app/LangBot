@@ -247,6 +247,8 @@ class MilvusVectorDatabase(VectorDatabase):
             entry = {
                 'id': vector_id,
                 'vector': embeddings_list[i],
+                # Milvus requires text even when the Host keeps the passage in SQL.
+                'text': '',
             }
             # Add metadata fields
             if metadatas and i < len(metadatas):
@@ -347,7 +349,9 @@ class MilvusVectorDatabase(VectorDatabase):
         await self.get_or_create_collection(collection)
 
         # Delete entities matching the file_id
-        await asyncio.to_thread(self.client.delete, collection_name=collection, filter=f'file_id == "{file_id}"')
+        await asyncio.to_thread(
+            self.client.delete, collection_name=collection, filter=f'file_id == {_milvus_literal(file_id)}'
+        )
         self.ap.logger.info(f"Deleted embeddings from Milvus collection '{collection}' with file_id: {file_id}")
 
     async def delete_by_filter(self, collection: str, filter: dict[str, Any]) -> int:

@@ -104,9 +104,9 @@ def box_evidence(db, run_id, case):
             result.get('backend') == check['backend'] and result.get('exit_code') == 0,
             'Wrong Box execution backend/outcome',
         )
-        if check['backend'] == 'docker':
+        if check['backend'] in ('docker', 'opensandbox'):
             hostname = BOX_HOST.findall(result.get('stdout') or '')
-            require(len(hostname) == 1, 'Docker execution lacks exactly one real sandbox hostname')
+            require(len(hostname) == 1, 'Container execution lacks exactly one real sandbox hostname')
             identity = hostname[0]
         else:
             identity = result.get('session_id')
@@ -392,7 +392,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument('--profile', required=True, type=Path)
-    parser.add_argument('--box-backend', choices=('docker', 'host'), default='docker')
+    parser.add_argument('--box-backend', choices=('docker', 'host', 'opensandbox'), default='docker')
     args = parser.parse_args()
     try:
         stock = Path(__file__).resolve().parents[1] / 'profiles' / 'endurance.json'

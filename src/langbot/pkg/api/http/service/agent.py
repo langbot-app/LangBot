@@ -23,6 +23,7 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.api.entities.builtin.provider import prompt as provider_prompt
 
 from ....core import app
+from ....agent.assignment import DelegationSpec
 from ....agent.runner.config_resolver import RunnerConfigResolver
 from ....agent.runner.config_schema import extract_prompt_config
 from ....agent.runner.errors import RunnerNotFoundError
@@ -45,8 +46,12 @@ from ....agent.runner.platform_tools import (
 from ....command import processor as command_processor
 from ....command import runs as command_runs
 from ....entity.persistence import agent as persistence_agent
+from ....entity.shared_sandbox import SharedSandbox
 from ....storage.artifacts import ArtifactError
+from ....agent.runner.run_inputs import InputGrant
 from ....workspace.errors import WorkspaceNotFoundError
+from ...authz import Permission, PermissionDeniedError, require_permission
+from ...context import PrincipalType
 from ...application.contracts import ApplicationAPIException
 from ...application.errors import error_from_exception
 from ...application.tool_grants import get_workspace_operations_catalog, validate_operation_preferences
@@ -159,6 +164,30 @@ class AgentService:
 
         return None
 
+    async def submit_event(self, caller: RequestContext, agent_uuid: str, request_id: str, payload: dict) -> dict:
+        """Host-only submission. The caller cannot supply the actor, binding or transport."""
+        if not isinstance(payload, dict) or payload.keys() - {'text', 'artifact_ids'}:
+            raise ValueError('Expected only text and optional artifact_ids')
+        return await self.ap.agent_run_orchestrator.handoffs.submit(
+            caller, request_id, agent_uuid, payload.get('text'), source='api', artifact_ids=payload.get('artifact_ids')
+        )
+
+    async def submit_delegation(
+        self, context: RequestContext, request_id: str, action_spec: DelegationSpec, timeout_seconds: int = 300
+    ) -> dict:
+        try:
+            return await self.ap.agent_run_orchestrator.handoffs.delegate(
+                context, request_id, action_spec, timeout_seconds=timeout_seconds
+            )
+        except PermissionError as exc:
+            raise PermissionDeniedError('agent.delegation.submit') from exc
+
+    async def delegation_receipt(self, context: RequestContext, request_id: str) -> dict:
+        return await self.ap.agent_run_orchestrator.handoffs.delegation_receipt(context, request_id)
+
+    async def cancel_delegation(self, context: RequestContext, request_id: str) -> dict:
+        return await self.ap.agent_run_orchestrator.handoffs.delegation_receipt(context, request_id, cancel=True)
+
     async def debug_agent(
         self,
         context: RequestContext,
@@ -173,7 +202,23 @@ class AgentService:
         delivers outputs to a real platform, and supports both message and
         non-message event envelopes.
         """
+        return await self.run_debug_event(context, agent_uuid, payload, on_result=on_result)
+
+    async def run_debug_event(
+        self,
+        context: RequestContext,
+        agent_uuid: str,
+        payload: dict[str, typing.Any],
+        *,
+        on_result: typing.Callable[[dict[str, typing.Any]], typing.Awaitable[None]] | None = None,
+        shared_sandbox: SharedSandbox | None = None,
+    ) -> dict[str, typing.Any]:
+        """Keep the host-only workflow handoff outside the agent.debug input contract."""
         agent = await self.get_agent(context, agent_uuid)
+        if shared_sandbox is not None:
+            shared_sandbox.require_workspace(context.workspace_uuid)
+            if not agent or agent.get('kind') != AGENT_KIND_AGENT:
+                raise ValueError('Agent not found')
         if agent is not None and agent.get('kind') == AGENT_KIND_COMMAND_PROCESSOR:
             result = await self._debug_command_processor(context, agent, payload)
             if on_result is not None:
@@ -207,30 +252,16 @@ class AgentService:
             raise ValueError('Agent has no configured runner')
 
         artifact_ids = payload.get('artifact_ids', [])
-        if (
-            not isinstance(artifact_ids, list)
-            or len(artifact_ids) > 20
-            or any(not isinstance(value, str) or not value for value in artifact_ids)
-            or len(set(artifact_ids)) != len(artifact_ids)
-        ):
-            raise ValueError('artifact_ids must contain at most 20 distinct Artifact IDs')
-        artifacts = []
-        for artifact_id in artifact_ids:
-            # Check the authenticated caller, never the synthetic event actor.
+        agent_input = AgentInput.model_validate(
+            {'text': text or event_type, 'contents': [{'type': 'text', 'text': text or event_type}]}
+        )
+        grant = None
+        # Only an absent or empty list skips selection. Validate all other values at the asset boundary.
+        if artifact_ids != []:
             try:
-                metadata = await self.ap.artifact_service.get(context, artifact_id)
+                grant = await InputGrant.prepare(self.ap.artifact_service, context, artifact_ids, agent_input)
             except (FileNotFoundError, ArtifactError) as exc:
                 raise ApplicationAPIException(error_from_exception(exc, operation_id='artifact.get')) from exc
-            artifacts.append(
-                {
-                    'ref': artifact_id,
-                    'type': 'image' if metadata['mime_type'].startswith('image/') else 'file',
-                    'source': 'artifact',
-                    'name': metadata['name'],
-                    'mime_type': metadata['mime_type'],
-                    'size': metadata['size'],
-                }
-            )
 
         conversation_id = str(payload.get('conversation_id') or f'debug:{agent_uuid}').strip()
         if not conversation_id or len(conversation_id) > 256:
@@ -279,19 +310,7 @@ class AgentService:
             conversation_id=conversation_id,
             actor=actor,
             subject=SubjectContext.model_validate(subject_payload),
-            input=AgentInput.model_validate(
-                {
-                    'text': text or event_type,
-                    'contents': [
-                        {'type': 'text', 'text': text or event_type},
-                        *(
-                            {'type': 'text', 'text': f'[attachment {item["ref"]}: {item["type"]} {item["name"]}]'}
-                            for item in artifacts
-                        ),
-                    ],
-                    'attachments': artifacts,
-                }
-            ),
+            input=agent_input,
             delivery=DeliveryContext(
                 surface='webui',
                 reply_target={
@@ -373,9 +392,6 @@ class AgentService:
         descriptor = await self.ap.runner_registry.get(execution_context, runner_id)
         prompt_config = extract_prompt_config(descriptor, runner_config, [])
         execution_query = build_execution_query(event, [], execution_context)
-        if artifact_ids:
-            object.__setattr__(execution_query, '_input_artifact_context', context)
-            object.__setattr__(execution_query, '_input_artifact_ids', frozenset(artifact_ids))
         execution_query.prompt = provider_prompt.Prompt(
             name='default',
             messages=[provider_message.Message(**message) for message in copy.deepcopy(prompt_config)],
@@ -433,8 +449,10 @@ class AgentService:
                     binding,
                     adapter_context={
                         '_query': execution_query,
+                        '_input_grant': grant,
                         '_execution_context': execution_context,
                         '_result_observer': observe_result,
+                        **({'_sandbox_scope': shared_sandbox} if shared_sandbox is not None else {}),
                     },
                 )
             ) as owned_stream:
@@ -524,6 +542,8 @@ class AgentService:
         if isinstance(config, dict) and 'allowed_workspace_operations' in config:
             new_ops = config['allowed_workspace_operations']
             config['allowed_workspace_operations'] = validate_operation_preferences(self.ap, context, [], new_ops)
+        if kind == AGENT_KIND_AGENT:
+            await self._validate_knowledge_editors(context, config)
         new_uuid = str(uuid.uuid4())
         values = {
             'workspace_uuid': workspace_uuid,
@@ -583,6 +603,13 @@ class AgentService:
 
         if 'config' in update_data and isinstance(update_data['config'], dict):
             new_config = update_data['config']
+            if existing_agent.kind == AGENT_KIND_AGENT:
+                await self._validate_knowledge_editors(context, new_config, old_config)
+            # An unrelated edit from a client without a catalog must not reset the tool policy.
+            if existing_agent.kind == AGENT_KIND_AGENT and not {'allowed_tools', 'excluded_tools'} & new_config.keys():
+                for key in ('allowed_tools', 'excluded_tools'):
+                    if key in old_config:
+                        new_config[key] = old_config[key]
             if 'allowed_skills' not in new_config and 'allowed_skills' in old_config:
                 new_config['allowed_skills'] = old_config['allowed_skills']
             if 'allowed_workspace_operations' in new_config:
@@ -594,6 +621,37 @@ class AgentService:
                 new_config['allowed_workspace_operations'] = old_ops
 
         await self._write_agent_update(context, agent_uuid, update_data)
+
+    async def _validate_knowledge_editors(self, context, config, old_config=None):
+        key = 'editable_knowledge_base_uuids'
+        old = old_config or {}
+        if key not in config and not old.get(key):
+            return
+        runner = RunnerConfigResolver.resolve_agent_id(config)
+        selected = config['runner_config'].get(runner, {}).get('knowledge-bases', [])
+        if not isinstance(selected, list):
+            selected = []
+        if key not in config:
+            # Older clients do not send this field. Never transfer a grant to a new Runner.
+            if runner == RunnerConfigResolver.resolve_agent_id(old):
+                config[key] = [kb for kb in old.get(key, []) if kb in selected]
+            else:
+                config[key] = []
+        grants = config[key]
+        if not isinstance(grants, list) or any(
+            not isinstance(kb, str) or not kb.strip() or kb not in selected for kb in grants
+        ):
+            raise ValueError('Editable knowledge bases must be selected on this Agent')
+        if not grants:
+            return
+        if not isinstance(context, RequestContext) or context.principal.principal_type not in {
+            PrincipalType.ACCOUNT,
+            PrincipalType.API_KEY,
+        }:
+            raise PermissionDeniedError('knowledge.document.edit')
+        require_permission(context, Permission.RESOURCE_MANAGE)
+        config[key] = list(dict.fromkeys(grants))
+        await self.ap.knowledge_service.validate_editable_bases(context, config[key])
 
     async def _write_agent_update(self, context: TenantContext, agent_uuid: str, update_data: dict) -> None:
         result = await self.ap.persistence_mgr.execute_async(
@@ -892,7 +950,7 @@ class AgentService:
         if processor is None or processor.get('kind') not in PROCESSOR_RUN_KINDS:
             raise ValueError('Processor not found')
         store = RunLedgerStore(self.ap.persistence_mgr.get_db_engine())
-        run = await store.get_run(run_id)
+        run = await store.get_public_run(run_id)
         binding_id = self._processor_run_binding_id(processor, processor_id)
         if (
             run is None

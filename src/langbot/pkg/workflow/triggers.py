@@ -8,6 +8,8 @@ import copy
 import re
 import secrets
 
+from ..schedule.parser import next_every_slot as next_every_slot
+
 COMMAND_NAME = re.compile(r'^[^\s/]{1,32}$')
 TARGET_TYPES = ('person', 'group')
 
@@ -65,7 +67,8 @@ def _cron_field(field, low, high):
     values = set()
     for part in field.split(','):
         step = 1
-        if '/' in part:
+        has_step = '/' in part
+        if has_step:
             part, raw_step = part.split('/', 1)
             step = int(raw_step)
             if step < 1:
@@ -75,7 +78,9 @@ def _cron_field(field, low, high):
         elif '-' in part:
             start, end = (int(value) for value in part.split('-', 1))
         else:
-            start = end = int(part)
+            start = int(part)
+            # 5/15 starts at 5 and repeats to the end of the field, as cron does.
+            end = high if has_step else start
         if not low <= start <= end <= high:
             raise ValueError('Cron value out of range')
         values.update(range(start, end + 1, step))
@@ -131,23 +136,6 @@ def every_as_cron(every):
         # minute-of-day % every == 0 <=> minute 0 of hours divisible by ``hours``.
         return f'0 */{hours} * * *'
     return None
-
-
-def next_every_slot(every, timezone_name, after=None):
-    """Next UTC instant whose local minute-of-day is a multiple of ``every``."""
-    from datetime import datetime, timedelta, timezone
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-    try:
-        zone = ZoneInfo(timezone_name or 'UTC')
-    except (ValueError, ZoneInfoNotFoundError):
-        zone = timezone.utc
-    local = (after or datetime.now(timezone.utc)).astimezone(zone).replace(second=0, microsecond=0)
-    minute = local.hour * 60 + local.minute
-    following = (minute // every + 1) * every
-    midnight = local.replace(hour=0, minute=0)
-    slot = midnight + timedelta(minutes=following) if following < 1440 else midnight + timedelta(days=1)
-    return slot.astimezone(timezone.utc)
 
 
 def parse_run_at(value):

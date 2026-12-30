@@ -1,11 +1,11 @@
 """Exercise the real SDK on loopback, including Cube's partial control replies."""
 
 import logging
-from types import SimpleNamespace
 
 from aiohttp import web
-from aiohttp.test_utils import TestServer as HTTPTestServer
 import pytest
+
+from tests.helpers.fake_e2b import FakeE2B
 
 from langbot_plugin.box import e2b_backend
 from langbot_plugin.box.errors import BoxError
@@ -17,73 +17,51 @@ async def provider(monkeypatch):
     for name in ("_e2b_available", "_AsyncSandbox", "_CommandResult"):
         monkeypatch.setattr(e2b_backend, name, None)
     monkeypatch.delenv("E2B_DEBUG", raising=False)
-    control = SimpleNamespace(
-        calls=[],
-        pause_status=204,
-        state="paused",
-        listed_id="original",
-        owner="receipt",
-        connected_id="original",
-        reject_extended_filter=False,
-    )
 
-    async def handle(request):
-        assert request.headers["X-API-Key"] == "fixture-key"
-        path = request.path.removeprefix("/v2")
-        control.calls.append((request.method, path))
-        if request.method == "GET" and request.path == "/v2/sandboxes":
-            assert request.query["metadata"] == "langbot-managed-owner=receipt"
-            if "pausing" in request.query["state"] and control.reject_extended_filter:
-                return web.Response(status=400)
-            return web.json_response(
-                [
-                    {
-                        "sandboxID": control.listed_id,
-                        "metadata": {"langbot-managed-owner": control.owner},
-                        "state": control.state,
-                    }
-                ]
-            )
-        if request.method == "POST" and path == "/sandboxes/original/pause":
-            if control.pause_status == 204:
-                return web.Response(status=204)
-            # Some compatible providers omit the SDK's required "code" field.
-            return web.json_response(
-                {"message": "fixture-key"}, status=control.pause_status
-            )
-        if request.method == "POST" and path in (
-            "/sandboxes",
-            "/sandboxes/original/connect",
-        ):
-            body = await request.json()
-            assert body["timeout"] == 87
-            creating = path == "/sandboxes"
-            if creating:
-                assert body["metadata"] == {"langbot-managed-owner": "receipt"}
-            if not creating and control.connected_id is None:
-                return web.json_response(
-                    {"code": 404, "message": "fixture-key"}, status=404
-                )
-            return web.json_response(
+    class PartialProvider(FakeE2B):
+        state = "paused"
+        listed_id = connected_id = "original"
+        owner = "receipt"
+        pause_status = 204
+
+        def listing(self, query):
+            assert query["metadata"] == "langbot-managed-owner=receipt"
+            return [
                 {
-                    "sandboxID": "original" if creating else control.connected_id,
-                    "templateID": "base",
-                    "clientID": "fixture",
-                    "envdVersion": "0.5.0",
-                },
-                status=201 if creating else 200,
-            )
-        return web.json_response({"code": 404, "message": "no route"}, status=404)
+                    "sandboxID": self.listed_id,
+                    "metadata": {"langbot-managed-owner": self.owner},
+                    "state": self.state,
+                }
+            ]
 
-    app = web.Application()
-    app.router.add_route("*", "/{path:.*}", handle)
-    async with HTTPTestServer(app, host="127.0.0.1") as server:
-        url = str(server.make_url("/"))
+        def apply(self, op, sid, body, query):
+            if op == "pause" and self.pause_status != 204:
+                # Some compatible providers omit the required "code" field.
+                return web.json_response(
+                    {"message": self.api_key}, status=self.pause_status
+                )
+            if op in ("create", "connect"):
+                assert body["timeout"] == 87
+                if op == "create":
+                    assert body["metadata"] == {"langbot-managed-owner": "receipt"}
+                elif self.connected_id is None:
+                    return self.error(404)
+            return super().apply(op, sid, body, query)
+
+        def detail(self, row):
+            return dict(
+                sandboxID=self.connected_id,
+                templateID="base",
+                clientID="fixture",
+                envdVersion="0.5.0",
+            )
+
+    control = PartialProvider()
+    control.next_id = "original"
+    async with control.serve() as options:
         backend = e2b_backend.E2BSandboxBackend(
             logging.getLogger(__name__),
-            connection_config=E2BConnectionConfig(
-                api_url=url, sandbox_url=url, api_key="fixture-key"
-            ),
+            connection_config=E2BConnectionConfig(**options),
         )
         await backend.initialize()
         session = await backend.start_managed_session(

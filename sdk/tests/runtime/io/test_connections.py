@@ -113,6 +113,49 @@ async def test_stdio_connection_sends_large_message_as_json_chunks():
     assert payloads[4] == {"type": "chunk_end"}
 
 
+async def test_stdio_slow_reader_pauses_writes_and_keeps_messages_ordered():
+    blocked, resume = asyncio.Event(), asyncio.Event()
+
+    class SlowWriter(FakeStreamWriter):
+        async def drain(self):
+            if len(self.writes) == 2:
+                blocked.set()
+                await resume.wait()
+
+    writer = SlowWriter()
+    connection = StdioConnection(FakeStreamReader([]), writer, chunk_size=4)
+    first = asyncio.create_task(connection.send("abcdefghi"))
+    await asyncio.wait_for(blocked.wait(), 2)
+    second = asyncio.create_task(connection.send("{}"))
+    try:
+        await asyncio.sleep(0)
+        assert len(writer.writes) == 2 and not second.done()
+    finally:
+        resume.set()
+        await asyncio.gather(first, second)
+    assert json.loads(writer.writes[-2]) == {"type": "chunk_end"}
+    assert writer.writes[-1] == b"{}\n"
+
+
+async def test_stdio_preserves_utf8_byte_offsets_across_fragments():
+    writer = FakeStreamWriter()
+    connection = StdioConnection(FakeStreamReader([]), writer, chunk_size=4)
+    message = "你😀end"
+    await connection.send(message)
+
+    frames = [json.loads(line) for line in writer.writes]
+    assert frames[0] == {"type": "chunk_start", "total_size": 10}
+    assert [frame["offset"] for frame in frames[1:-1]] == [0, 3, 7]
+    reader = FakeStreamReader(writer.writes.copy())
+    assert await StdioConnection(reader, writer).receive() == message
+
+    # Character offsets must still be rejected even if the final size matches.
+    frames[2]["offset"] = 1
+    reader = FakeStreamReader([json.dumps(frame).encode() + b"\n" for frame in frames])
+    with pytest.raises(ConnectionClosedError):
+        await StdioConnection(reader, writer).receive()
+
+
 async def test_stdio_only_first_send_can_bypass_blocking_executor(monkeypatch):
     writer = FakeStreamWriter()
     calls = []

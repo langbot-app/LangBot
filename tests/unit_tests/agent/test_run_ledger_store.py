@@ -12,7 +12,10 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import sessionmaker
 
+from langbot.pkg.agent.runner.event_log_store import EventLogStore
+from langbot.pkg.agent.runner.interaction_store import InteractionStore
 from langbot.pkg.agent.runner.run_ledger_store import INTERRUPTED_REASON, RunLedgerStore, _epoch_to_datetime
+from langbot.pkg.agent.runner.transcript_store import TranscriptStore
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.persistence.write_admission import enable_sqlite_write_queue
@@ -51,6 +54,23 @@ async def db_engine(tmp_path, request):
 @pytest.fixture
 def store(db_engine):
     return RunLedgerStore(db_engine)
+
+
+@pytest.mark.asyncio
+async def test_runner_stores_reuse_session_types_but_open_independent_sessions(db_engine):
+    for store_type in (RunLedgerStore, InteractionStore, EventLogStore, TranscriptStore):
+        first, second = store_type(db_engine), store_type(db_engine)
+        async with (
+            first._session_factory() as one,
+            first._session_factory() as another,
+            second._session_factory() as separate,
+        ):
+            assert type(one) is type(another) is type(separate)
+            assert len({one, another, separate}) == 3
+            for session in (one, another, separate):
+                assert isinstance(session, AsyncSession)
+                assert session.bind is db_engine
+                assert session.sync_session.expire_on_commit is False
 
 
 @pytest.mark.asyncio

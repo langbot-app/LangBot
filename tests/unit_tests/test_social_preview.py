@@ -16,7 +16,7 @@ class SocialPreviewTest(unittest.TestCase):
         self.assertIn(module.CLOUD_IMAGE, result)
         self.assertIn('summary_large_image', result)
         self.assertEqual(result.count('property="og:image"'), 1)
-        self.assertTrue((ROOT / 'web/public/social/cloud-v3.png').is_file())
+        self.assertTrue((ROOT / 'web/public/social/cloud-v4.png').is_file())
 
     def test_self_hosted_is_unchanged(self):
         html = '<head><title>LangBot</title></head>'

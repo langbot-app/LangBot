@@ -276,6 +276,19 @@ async def test_memory_can_be_forgotten_and_a_test_conversation_goes_on():
         ('email', 'a@b.com, c@d.cn', 'a@b.com'),
         ('url', '看 https://x.y/z?q=1，谢谢', 'https://x.y/z?q=1'),
         ('number', '共 12.5 元', '12.5'),
+        ('number', 'Total: 1,234.56 USD', '1,234.56'),
+        ('number', '-1,234,567 in all', '-1,234,567'),
+        ('number', '1,200, not more', '1,200'),
+        ('number', '1234,567', '1234'),
+        ('number', '1,2,3', '1'),
+        ('url', 'See https://x.y/z.', 'https://x.y/z'),
+        ('url', 'Really https://x.y/z?q=1?!', 'https://x.y/z?q=1'),
+        ('url', '(docs: https://x.y/z)', 'https://x.y/z'),
+        ('url', '[docs](https://x.y/z).', 'https://x.y/z'),
+        ('url', 'https://x.y/wiki/A_(b)_c.html', 'https://x.y/wiki/A_(b)_c.html'),
+        ('url', '[docs](https://x.y/a(b(c)d)e?a=1).', 'https://x.y/a(b(c)d)e?a=1'),
+        ('url', '(see https://x.y/a_(b(c)).)', 'https://x.y/a_(b(c))'),
+        ('url', 'https://x.y/a(b(c)d 1', 'https://x.y/a(b(c)d'),
         ('phone', '没有', ''),
     ],
 )
@@ -285,7 +298,16 @@ def test_finding_needs_no_model(kind, text, expected):
 
 def test_finding_all_and_custom_patterns():
     assert transform({'mode': 'find', 'kind': 'email', 'input': 'a@b.com c@d.cn', 'all': True}) == ['a@b.com', 'c@d.cn']
+    links = 'https://a.b/1, https://a.b/2; https://a.b/3.'
+    assert transform({'mode': 'find', 'kind': 'url', 'input': links, 'all': True}) == [
+        'https://a.b/1',
+        'https://a.b/2',
+        'https://a.b/3',
+    ]
     assert transform({'mode': 'find', 'kind': 'custom', 'pattern': r'\d{6}', 'input': 'no 123456'}) == '123456'
+    # What is found can be calculated with.
+    found = transform({'mode': 'find', 'kind': 'number', 'input': 'Total: 1,234.56 USD'})
+    assert transform({'mode': 'calc', 'input': found, 'by': 2, 'op': 'multiply'}) == 2469.12
     with pytest.raises(ValueError):
         transform({'mode': 'find', 'kind': 'custom', 'pattern': '(', 'input': 'x'})
 

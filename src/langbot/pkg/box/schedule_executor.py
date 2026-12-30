@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import re
 import shlex
@@ -12,13 +11,17 @@ from langbot_plugin.box.errors import (
     BoxBackendUnavailableError,
     BoxCapacityExceededError,
     BoxError,
+    BoxExecutionInterruptedError,
+    BoxExecutionOutcomeUnknownError,
     BoxReadinessError,
     BoxRuntimeUnavailableError,
+    BoxStalePlacementError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import BoxExecutionStatus
 
 from ..api.http.context import ExecutionContext
+from .binding import BoxScope
 from ..schedule.schemas import BoxScriptActionSpec
 from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExecutionResult
 
@@ -100,10 +103,12 @@ class BoxScriptScheduledExecutor:
         env: dict[str, str] = {}
         resolver = getattr(self.ap, 'secret_resolver', None) or getattr(self.ap, 'secret_service', None)
         resolve = getattr(resolver, 'resolve', None) if resolver is not None else None
+        if refs and not callable(resolve):
+            raise ValueError('secret resolver is unavailable')
         for index, reference in enumerate(refs):
             if not _SAFE_REF.fullmatch(reference):
                 raise ValueError('secret_refs contains an invalid reference')
-            value = resolve(reference) if callable(resolve) else reference
+            value = resolve(reference)
             value = await value if inspect.isawaitable(value) else value
             if value is None:
                 raise ValueError(f'secret reference is unavailable: {reference}')
@@ -156,8 +161,10 @@ class BoxScriptScheduledExecutor:
 
         try:
             env = await self._secret_env(spec.secret_refs)
+            execution = await self._execution_context(context.workspace_uuid)
+            scope = BoxScope.for_script(execution, context.task_uuid)
             payload: dict[str, Any] = {
-                'session_id': f'scheduled-{context.task_uuid}',
+                'session_id': scope.logical_id(),
                 'cmd': self._command(spec),
                 'timeout_sec': max(1, min(int(context.timeout_seconds), 3600)),
                 'workdir': '/workspace',
@@ -166,12 +173,8 @@ class BoxScriptScheduledExecutor:
             execute = getattr(box, 'execute_in_context', None)
             if not callable(execute):
                 raise BoxRuntimeUnavailableError('BoxService does not support internal execution')
-            result = execute(await self._execution_context(context.workspace_uuid), payload)
+            result = execute(execution, payload)
             result = await result if inspect.isawaitable(result) else result
-        except asyncio.TimeoutError:
-            return ScheduledExecutionResult.failure(
-                ErrorBucket.DELIVERY_UNKNOWN, reason='timeout', error_code='timeout'
-            )
         except (
             BoxCapacityExceededError,
             BoxBackendUnavailableError,
@@ -185,13 +188,26 @@ class BoxScriptScheduledExecutor:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.PERMANENT_INVALID, reason='invalid_box_request', error_message=str(exc)
             )
+        except BoxStalePlacementError as exc:
+            return ScheduledExecutionResult.failure(
+                ErrorBucket.PERMISSION_DENIED, reason='stale_placement', error_message=str(exc)
+            )
+        except (
+            BoxExecutionInterruptedError,
+            BoxExecutionOutcomeUnknownError,
+            TimeoutError,
+            ConnectionError,
+            OSError,
+        ) as exc:
+            return ScheduledExecutionResult.failure(
+                ErrorBucket.DELIVERY_UNKNOWN,
+                reason='timeout' if isinstance(exc, TimeoutError) else 'delivery_unknown',
+                error_code='timeout' if isinstance(exc, TimeoutError) else None,
+                error_message=str(exc),
+            )
         except BoxError as exc:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.TEMPORARY_UNAVAILABLE, reason='box_error', error_message=str(exc)
-            )
-        except (TimeoutError, ConnectionError, OSError) as exc:
-            return ScheduledExecutionResult.failure(
-                ErrorBucket.DELIVERY_UNKNOWN, reason='timeout', error_message=str(exc)
             )
         except Exception as exc:  # noqa: BLE001 - adapter classifies Box failures
             return ScheduledExecutionResult.failure(
@@ -211,7 +227,14 @@ class BoxScriptScheduledExecutor:
                 await self._deliver(context, policy, summary or ('Scheduled script failed.' if not ok else ''))
             except Exception as exc:  # noqa: BLE001 - delivery must be classified
                 bucket = getattr(exc, 'bucket', ErrorBucket.DELIVERY_UNKNOWN)
-                return ScheduledExecutionResult.failure(bucket, reason='output_delivery_failed', error_message=str(exc))
+                if bucket == ErrorBucket.TEMPORARY_UNAVAILABLE:
+                    bucket = ErrorBucket.DELIVERY_UNKNOWN
+                return ScheduledExecutionResult.failure(
+                    bucket,
+                    reason='output_delivery_failed',
+                    result_summary=summary,
+                    error_message=str(exc),
+                )
         if timed_out:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.DELIVERY_UNKNOWN, reason='timeout', result_summary=summary

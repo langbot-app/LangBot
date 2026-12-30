@@ -1,0 +1,34 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: agent_team_supplement_task
+  label:
+    en_US: Add task details
+    zh_Hans: 补充任务要求
+  description:
+    en_US: Add task details
+    zh_Hans: 补充任务要求
+spec:
+  parameters:
+    type: object
+    properties:
+      task:
+        type: string
+        description: Task number, such as AT-012.
+      text:
+        type: string
+        description: Details to append to the shared brief, up to 1500 characters.
+      request_id:
+        type: string
+        description: Unique short ID per user request (max 80 characters). Reuse unchanged on retries.
+    required:
+    - task
+    - text
+    - request_id
+    additionalProperties: false
+  llm_prompt: Append user-supplied context to an unstarted shared task only. Does not execute. For active tasks
+    use comments.
+execution:
+  python:
+    path: team.py
+    attr: SupplementTask

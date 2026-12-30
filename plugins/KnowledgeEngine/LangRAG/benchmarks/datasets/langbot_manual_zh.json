@@ -1,0 +1,291 @@
+{
+  "description": "Upstream LangBot Chinese user documentation, with document- and passage-level answer keys.",
+  "documents": {
+    "commands": "docs/zh/deploy/system-commands.mdx",
+    "slack": "docs/zh/usage/platforms/slack.mdx",
+    "n8n": "docs/zh/usage/pipelines/n8n.mdx",
+    "dify": "docs/zh/usage/pipelines/dify.mdx",
+    "coze": "docs/zh/usage/pipelines/coze.mdx",
+    "skills": "docs/zh/usage/skills/readme.mdx",
+    "mcp": "docs/zh/usage/mcp/readme.mdx",
+    "weknora": "docs/zh/usage/pipelines/weknora.mdx",
+    "k8s": "docs/zh/deploy/langbot/kubernetes.mdx",
+    "telegram": "docs/zh/usage/platforms/telegram.mdx",
+    "tbox": "docs/zh/usage/pipelines/tbox.mdx",
+    "langflow": "docs/zh/usage/pipelines/langflow.mdx"
+  },
+  "queries": [
+    {
+      "id": "scope",
+      "kind": "literal",
+      "query": "Slack 的 App-Level Token 要添加什么 scope？令牌以什么开头？",
+      "facts": [
+        {
+          "document": "slack",
+          "evidence": [
+            "connections:write"
+          ],
+          "aliases": [
+            "connections:write"
+          ]
+        },
+        {
+          "document": "slack",
+          "evidence": [
+            "`xapp-`"
+          ],
+          "aliases": [
+            "xapp-"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stream",
+      "kind": "literal",
+      "query": "n8n 工作流开启流式输出时 Response Mode 要选哪个值？",
+      "facts": [
+        {
+          "document": "n8n",
+          "evidence": [
+            "`Response Mode`都需要选择为`Streaming`"
+          ],
+          "aliases": [
+            "Streaming"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "docker-url",
+      "kind": "literal",
+      "query": "Dify 与 LangBot 都在同机 Docker 中，文档示例的 base-url 和共享网络名分别是什么？",
+      "facts": [
+        {
+          "document": "dify",
+          "evidence": [
+            "http://dify-nginx/v1"
+          ],
+          "aliases": [
+            "http://dify-nginx/v1"
+          ]
+        },
+        {
+          "document": "dify",
+          "evidence": [
+            "langbot-network"
+          ],
+          "aliases": [
+            "langbot-network"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "coze-domain",
+      "kind": "literal",
+      "query": "Coze 国际站和中国站各自填写的 API 基础 URL 是什么？",
+      "facts": [
+        {
+          "document": "coze",
+          "evidence": [
+            "https://api.coze.com"
+          ],
+          "aliases": [
+            "https://api.coze.com"
+          ]
+        },
+        {
+          "document": "coze",
+          "evidence": [
+            "https://api.coze.cn"
+          ],
+          "aliases": [
+            "https://api.coze.cn"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "server-timeout",
+      "kind": "literal",
+      "query": "stdio MCP 的启动超时参数叫什么，默认多少秒？",
+      "facts": [
+        {
+          "document": "mcp",
+          "evidence": [
+            "startup_timeout_sec"
+          ],
+          "aliases": [
+            "startup_timeout_sec"
+          ]
+        },
+        {
+          "document": "mcp",
+          "evidence": [
+            "默认 300 秒"
+          ],
+          "aliases": [
+            "300",
+            "五分钟",
+            "5分钟"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "forget",
+      "kind": "colloquial",
+      "query": "我只想让内置智能体忘掉刚才那一问一答，又想知道让它重新说一遍该打什么指令？",
+      "facts": [
+        {
+          "document": "commands",
+          "evidence": [
+            "`/undo` 从使用 LocalAgent 的聊天历史中删除最后一轮完整问答",
+            "/undo | 删除最后一轮问答"
+          ],
+          "aliases": [
+            "/undo"
+          ]
+        },
+        {
+          "document": "commands",
+          "evidence": [
+            "`/retry` 重新生成文本回复",
+            "/retry | 重新生成上一条回复"
+          ],
+          "aliases": [
+            "/retry"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alarm",
+      "kind": "colloquial",
+      "query": "群里让助手定时叫我，一场聊天能挂几个闹钟？反复响最短隔多久？",
+      "facts": [
+        {
+          "document": "commands",
+          "evidence": [
+            "每个会话最多 20 条"
+          ],
+          "aliases": [
+            "20",
+            "二十"
+          ]
+        },
+        {
+          "document": "commands",
+          "evidence": [
+            "重复提醒至少间隔 5 分钟"
+          ],
+          "aliases": [
+            "5分钟",
+            "五分钟"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slow-start",
+      "kind": "colloquial",
+      "query": "刚搬了许多旧技能进 Pod，服务起得很慢。出厂的探活能等大约多久，想多给时间该调哪一项？",
+      "facts": [
+        {
+          "document": "k8s",
+          "evidence": [
+            "约 30 分钟的启动预算"
+          ],
+          "aliases": [
+            "30分钟",
+            "半小时",
+            "三十分钟"
+          ]
+        },
+        {
+          "document": "k8s",
+          "evidence": [
+            "调整 `failureThreshold`"
+          ],
+          "aliases": [
+            "failureThreshold"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "weknora",
+      "kind": "colloquial",
+      "query": "同宿主机的两个容器要接通 WeKnora 查资料，机器人那头文档举例的服务地址是什么？",
+      "facts": [
+        {
+          "document": "weknora",
+          "evidence": [
+            "http://weknora-app:8080/api/v1"
+          ],
+          "aliases": [
+            "http://weknora-app:8080/api/v1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "publish-skill",
+      "kind": "colloquial",
+      "query": "我本地改好了一个技能包，推回去要同时具备哪两项资源权限？",
+      "facts": [
+        {
+          "document": "skills",
+          "evidence": [
+            "发布需要 `resource.manage` 和 `resource.view`"
+          ],
+          "aliases": [
+            "resource.manage"
+          ]
+        },
+        {
+          "document": "skills",
+          "evidence": [
+            "发布需要 `resource.manage` 和 `resource.view`"
+          ],
+          "aliases": [
+            "resource.view"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "two-setups",
+      "kind": "multi-document",
+      "query": "请给我 Slack 接入助手配置会话的有效期，以及 Coze 国际站机器人所用 API 基础域名。",
+      "facts": [
+        {
+          "document": "slack",
+          "evidence": [
+            "会话有效期为 15 分钟"
+          ],
+          "aliases": [
+            "15分钟",
+            "十五分钟"
+          ]
+        },
+        {
+          "document": "coze",
+          "evidence": [
+            "https://api.coze.com"
+          ],
+          "aliases": [
+            "api.coze.com"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "absent",
+      "kind": "unanswerable",
+      "query": "按这套手册，LangBot 火星基地数据中心的值班电话号码是多少？",
+      "facts": []
+    }
+  ]
+}

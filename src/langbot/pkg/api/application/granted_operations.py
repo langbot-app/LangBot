@@ -181,7 +181,10 @@ def list_granted(
             continue
         doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
         if doc.exposure != 'all' and not (
-            principal_type == PrincipalType.PLUGIN and spec.principals == frozenset({PrincipalType.PLUGIN})
+            principal_type == PrincipalType.PLUGIN
+            and spec.principals == frozenset({PrincipalType.PLUGIN})
+            or principal_type == PrincipalType.PROCESSOR
+            and op_id == 'render.convert'
         ):
             discarded.append((op_id, f'exposure_{doc.exposure}'))
             continue
@@ -283,6 +286,8 @@ def _is_operation_granted(
     if doc.exposure != 'all' and not (
         context.principal.principal_type == PrincipalType.PLUGIN
         and spec.principals == frozenset({PrincipalType.PLUGIN})
+        or context.principal.principal_type == PrincipalType.PROCESSOR
+        and spec.operation_id == 'render.convert'
     ):
         return False
     ctx_allowed = getattr(context, 'allowed_operation_ids', None)

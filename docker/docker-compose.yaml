@@ -44,15 +44,14 @@ services:
       - langbot_network
 
   # The Box sandbox runtime is optional. It is only started when you run
-  # ``docker compose --profile box up`` (or ``docker compose --profile all
-  # up``). With Box off, LangBot keeps skill management, activation, and
+  # the default, box, or all profile. With Box off, LangBot keeps skill management, activation, and
   # read-only resources available but disables execution tools and stdio MCP —
   # set ``box.enabled: false`` in ``data/config.yaml`` (or
   # ``BOX__ENABLED=false`` in the langbot service env below) to match.
   langbot_box:
     image: rockchin/langbot:latest
     container_name: langbot_box
-    profiles: ["box", "all"]
+    profiles: ["box", "default", "all"]
     volumes:
       # Keep the source and target path identical because langbot_box uses the
       # host Docker socket to create sandbox containers. Override
@@ -99,6 +98,15 @@ services:
     networks:
       - langbot_network
 
+  # The all profile adds HTML rendering to the default stack.
+  langbot_renderer:
+    image: rockchin/langbot-renderer:latest
+    profiles: ["renderer", "all"]
+    mem_limit: 1536m
+    restart: on-failure
+    networks:
+      - langbot_network
+
   langbot:
     image: rockchin/langbot:latest
     container_name: langbot
@@ -108,6 +116,8 @@ services:
     environment:
       - TZ=Asia/Shanghai
       # Optional. Leave unset on both OSS services, or match plugin Runtime.
+      # Without the renderer profile or all, Core treats rendering as unavailable.
+      - RENDER__URL=http://langbot_renderer:8080
       - LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN=${LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN:-}
       # When set, this must match langbot_box. If both ends leave it unset,
       # OSS permits the connection without token authentication. The token is

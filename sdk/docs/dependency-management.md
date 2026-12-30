@@ -14,11 +14,12 @@ Runtime:
    `data/plugin-runtime/environments/sha256/<environment-digest>`.
 5. Adds that tree to the matching worker's Python import path.
 
-The environment digest includes the artifact and requirements digests, Python
-ABI, Runtime version, installer schema, and Runtime profile. Therefore the same
-verified artifact can reuse one immutable dependency tree across installations
-without sharing writable plugin state. Concurrent preparation is serialized,
-and a failure leaves no ready or half-published tree.
+The digest covers the requirements bytes, worker ABI, installer schema and
+profile. The Runtime checks SDK compatibility on each prepare. It reads
+dependencies from `requirements.txt` only and does not install the plugin's
+`pyproject.toml`. Shared runtimes also bind the tree to the exact
+artifact. OSS release reuse is described below. Concurrent preparation within
+a Runtime is serialized, and a failed install does not publish a ready tree.
 
 Apply and reconcile report `state=failed` with
 `error_code=dependency_prepare_failed` and do not launch the worker when
@@ -31,10 +32,33 @@ configuration is owned by the Runtime process through
 
 ## OSS development profile
 
-The `oss_dev` profile runs pip directly with the Runtime interpreter and an
-allowlisted subprocess environment. Pip writes only to the environment staging
-target, and the worker continues to use the trusted Runtime interpreter while
-loading the published dependency tree through `PYTHONPATH`.
+The `oss_dev` profile runs pip with the Runtime interpreter and an allowlisted
+subprocess environment. Releases by the same author with the same plugin name,
+requirements bytes, Python marker environment, wheel ABI, installer and
+package source reuse one read-only tree. Windows prefers uv when available.
+A code-only upload can start offline. Each worker still runs the code from
+its own verified artifact.
+
+After a successful install or reuse, the Runtime records the selected scope
+under `environments/bindings/` by plugin identity and the stable artifact key.
+On replay it checks the original schema-3 tree or this binding before looking
+for a new resolution. Kernel updates, Python patch releases, installer upgrades
+and mirror changes leave an existing binding intact. A different Python ABI,
+installer schema or Runtime profile still requires a compatible tree.
+
+Changing the requirements creates a fresh target. Pip can reuse cacheable
+downloads from `data/plugin-runtime/pip-cache/` for the same plugin and
+resolver. Index metadata may still need to be fetched. A direct URL requirement
+keeps the environment artifact-specific. Pre-existing schema-3 trees also
+take precedence for their exact artifacts. Their markers lack package-source
+information, so the first new release using this cache may need one cold install.
+
+Tombstoning the last installation of an OSS plugin removes its binding records,
+tracked release trees and pip caches, including superseded scopes and downloads
+from unsuccessful installs. The Runtime detaches these directories before
+deleting them. It leaves untracked directories alone. For volumes used with
+pre-release builds, stop the Runtime and remove unused, untracked cache
+directories only after identifying the trees needed for offline restarts.
 
 Because `data/plugin-runtime` is the normal persistent Runtime volume, prepared
 dependencies survive container recreation. Dependencies from different plugin

@@ -14,7 +14,7 @@ const platform = load('platform');
 const types = load('types');
 const template = load('template');
 const { routeWires, roundedPath } = load('route');
-const { layout, withPositions, NODE_WIDTH } = load('layout');
+const { layout, normalize, withPositions, NODE_WIDTH } = load('layout');
 
 const start = (id, config) => ({ id, type: 'start', name: '', config });
 const step = (id, type, config) => ({ id, type, name: id, config });
@@ -49,6 +49,14 @@ function graph() {
     ],
   };
 }
+
+test('loading and laying out saved graphs preserve the sharing choice and keep old graphs unchanged', () => {
+  assert.equal('share_sandbox' in normalize(graph()), false);
+  for (const share_sandbox of [true, false]) {
+    const copy = structuredClone({ ...graph(), share_sandbox });
+    assert.equal(layout(normalize(copy)).share_sandbox, share_sandbox);
+  }
+});
 
 test('variable lines come from the references steps use', () => {
   const links = ports
@@ -179,6 +187,74 @@ test('layout places steps below their parents without overlaps', () => {
   });
   assert.deepEqual(extra.nodes.slice(0, -1), placed.nodes);
   assert.ok(Number.isFinite(extra.nodes.at(-1).position.x));
+});
+
+test('layout does not shift a large merge subtree over a sibling branch', () => {
+  const nodes = [
+    start('left', { type: 'message' }),
+    start('right', { type: 'message' }),
+    ...Array.from({ length: 13 }, (_, index) =>
+      step(`merge-${index}`, 'reply', { text: 'x' }),
+    ),
+    step('sibling', 'reply', { text: 'x' }),
+  ];
+  const edges = [
+    { from: 'left', to: 'merge-0' },
+    { from: 'right', to: 'merge-0' },
+    { from: 'left', to: 'sibling' },
+    ...Array.from({ length: 12 }, (_, index) => ({
+      from: `merge-${index}`,
+      to: `merge-${index + 1}`,
+    })),
+  ];
+  const placed = layout({ nodes, edges });
+  const x = Object.fromEntries(
+    placed.nodes.map((node) => [node.id, node.position.x]),
+  );
+  assert.ok(
+    Math.abs(x['merge-0'] - x.sibling) >= NODE_WIDTH,
+    'the merge subtree must remain clear of the sibling branch',
+  );
+});
+
+test('layout still centers a large merge when its subtree has clear space', () => {
+  const nodes = [
+    start('left', { type: 'message' }),
+    start('right', { type: 'message' }),
+    ...Array.from({ length: 13 }, (_, index) =>
+      step(`merge-${index}`, 'reply', { text: 'x' }),
+    ),
+  ];
+  const edges = [
+    { from: 'left', to: 'merge-0' },
+    { from: 'right', to: 'merge-0' },
+    ...Array.from({ length: 12 }, (_, index) => ({
+      from: `merge-${index}`,
+      to: `merge-${index + 1}`,
+    })),
+  ];
+  const placed = layout({ nodes, edges });
+  const x = Object.fromEntries(
+    placed.nodes.map((node) => [node.id, node.position.x]),
+  );
+  assert.equal(x['merge-0'], 160);
+});
+
+test('layout tightens gutters for large workflows', () => {
+  const nodes = [
+    start('root', { type: 'message' }),
+    ...Array.from({ length: 39 }, (_, index) =>
+      step(`branch-${index}`, 'reply', { text: 'x' }),
+    ),
+  ];
+  const edges = nodes.slice(1).map((node) => ({ from: 'root', to: node.id }));
+  const placed = layout({ nodes, edges });
+  const xs = placed.nodes
+    .slice(1)
+    .map((node) => node.position.x)
+    .sort((left, right) => left - right);
+  assert.ok(xs.length >= 2);
+  assert.equal(xs[1] - xs[0], NODE_WIDTH + 24);
 });
 
 /** Cards of a column, and a wire between two of them. */

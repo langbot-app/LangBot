@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import tempfile
 import unittest
@@ -7,32 +8,19 @@ from unittest.mock import patch
 
 from docx import Document
 from hypothesis import example, given, settings, strategies as st
-from PyPDF2 import PdfWriter
-from PyPDF2.generic import DecodedStreamObject, DictionaryObject, NameObject
+import pymupdf as fitz
 
-from components.knowledge_engine.chunker import chunk_text
+from components.knowledge_engine.chunker import changed_chunks, chunk_text
 from components.knowledge_engine.parser import FileParser
 
 
 class ParserTests(unittest.IsolatedAsyncioTestCase):
     async def test_binary_documents_in_memory(self):
-        writer = PdfWriter()
-        writer.add_blank_page(width=240, height=240)
-        page = writer.pages[0]
-        font = DictionaryObject(
-            {
-                NameObject(k): NameObject(v)
-                for k, v in [('/Type', '/Font'), ('/Subtype', '/Type1'), ('/BaseFont', '/Helvetica')]
-            }
-        )
-        page[NameObject('/Resources')] = DictionaryObject(
-            {NameObject('/Font'): DictionaryObject({NameObject('/F1'): font})}
-        )
-        stream = DecodedStreamObject()
-        stream.set_data(b'BT /F1 12 Tf 20 20 Td (Page one) Tj ET')
-        page[NameObject('/Contents')] = stream
-        pdf = io.BytesIO()
-        writer.write(pdf)
+        doc = fitz.open()
+        page = doc.new_page(width=240, height=240)
+        page.insert_text((10, 120), "Page one", fontsize=12)
+        pdf = io.BytesIO(doc.tobytes())
+        doc.close()
 
         document = Document()
         document.add_paragraph('第一段')
@@ -74,6 +62,10 @@ class ParserTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(name=name, encoding=encoding):
                     self.assertEqual(await parser.parse(source.encode(encoding), name), expected)
 
+    async def test_markdown_retains_source_formatting(self):
+        source = '# 星港\n\n**末班车** [时刻表](timetable.md)\n\n```txt\n22:35\n```'
+        self.assertEqual(await FileParser().parse(source.encode(), 'train.md'), source)
+
     async def test_empty_files_and_incomplete_markup(self):
         parser = FileParser()
         for suffix in ['txt', 'md', 'html', 'csv', 'unknown', 'epub']:
@@ -114,6 +106,34 @@ class TextRoundTripTests(unittest.TestCase):
 
 
 class ChunkTests(unittest.TestCase):
+    @given(documents, st.integers(1, 40), st.integers(0, 48))
+    @example("abc\n\ndef\n\nabc\n\n", 5, 4)
+    @example("a\n\nb\n\ncccccccccccccc", 6, 3)
+    @example("a\n\n\n\nb\n\n", 4, 3)
+    @example("", 1, 0)
+    def test_incremental_positions_reconstruct_the_full_split(self, source, size, overlap):
+        original = chunk_text(source, size, overlap)
+        previous = [[hashlib.sha256(text.encode()).hexdigest(), len(text)] for text in original]
+        offset = len(source) // 2
+        for edited in (source, source[:offset] + "X" + source[offset + 1:], source[offset:] + source[:offset]):
+            changed, reused = changed_chunks(edited, size, overlap, previous)
+            expected = chunk_text(edited, size, overlap)
+            actual = dict(changed)
+            seen = set()
+            end = 0
+            for old, new, count in reused:
+                self.assertGreaterEqual(new, end)
+                self.assertGreater(count, 0)
+                for i in range(count):
+                    self.assertNotIn(old + i, seen)
+                    self.assertNotIn(new + i, actual)
+                    seen.add(old + i)
+                    actual[new + i] = original[old + i]
+                end = new + count
+            self.assertEqual(actual, dict(enumerate(expected)))
+            if edited == source:
+                self.assertEqual(changed, [])
+
     @given(documents, st.integers(1, 40), st.integers(0, 48))
     @example('a bb ccc', 4, 3)
     @example('a bbbbb c', 3, 2)

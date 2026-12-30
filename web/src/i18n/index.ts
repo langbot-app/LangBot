@@ -12,6 +12,8 @@ import viVN from './locales/vi-VN';
 import esES from './locales/es-ES';
 import ruRU from './locales/ru-RU';
 import ptBR from './locales/pt-BR';
+import koKR from './locales/ko-KR';
+import { toSupportedLanguage } from './supported-language';
 
 i18n
   .use(LanguageDetector)
@@ -45,6 +47,9 @@ i18n
       'pt-BR': {
         translation: { ...ptBR, botSetup: botSetup['pt-BR'] },
       },
+      'ko-KR': {
+        translation: { ...koKR, botSetup: botSetup['ko-KR'] },
+      },
     },
     fallbackLng: 'zh-Hans',
     debug: process.env.NODE_ENV === 'development',
@@ -57,5 +62,19 @@ i18n
       caches: ['localStorage'],
     },
   });
+
+export { SUPPORTED_LANGUAGES, toSupportedLanguage } from './supported-language';
+
+// The detector reports the raw browser code (e.g. `zh-CN`) when nothing is
+// saved, while i18next renders a fallback bundle. Code that reads
+// i18n.language (plan copy, notices, plugin labels, currency) would then
+// disagree with the visible UI, so pin it to a bundled locale.
+function pinSupportedLanguage() {
+  const supported = toSupportedLanguage(i18n.language);
+  if (i18n.language !== supported) void i18n.changeLanguage(supported);
+}
+if (i18n.isInitialized) pinSupportedLanguage();
+else i18n.on('initialized', pinSupportedLanguage);
+i18n.on('languageChanged', pinSupportedLanguage);
 
 export default i18n;

@@ -114,6 +114,25 @@ def test_agent_level_empty_host_tool_policy_fails_closed():
     assert policy.allowed_tool_names == []
 
 
+@pytest.mark.parametrize(
+    'config, runner, expected',
+    [
+        ({}, {}, ['existing', 'new']),
+        ({}, {'enable-all-tools': False, 'tools': ['existing']}, ['existing']),
+        ({'excluded_tools': []}, {'enable-all-tools': False}, ['existing', 'new']),
+        ({'excluded_tools': ['existing']}, {}, ['new']),
+        ({'allowed_tools': ['existing']}, {}, ['existing']),
+        ({'allowed_tools': []}, {}, []),
+    ],
+)
+def test_agent_host_policy_keeps_explicit_choices_and_legacy_defaults(config, runner, expected):
+    policy = ResourcePolicyProjector.from_agent_config(config, runner, allowed_platform_tool_names=[])
+    tools = [{'name': 'existing'}, SimpleNamespace(name='new')]
+    assert ResourcePolicyProjector.extract_tool_names(ResourcePolicyProjector.filter_tools(tools, policy)) == expected
+    assert policy.allowed_workspace_operations == []
+    assert policy.allowed_platform_tool_names == []
+
+
 def test_filter_tools_supports_sdk_objects_and_dictionary_tools():
     policy = ResourcePolicyProjector.from_runner_config(
         {'enable-all-tools': False, 'tools': ['dict-tool', 'object-tool']},

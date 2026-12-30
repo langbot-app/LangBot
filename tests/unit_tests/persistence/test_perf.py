@@ -22,17 +22,17 @@ def observations(monkeypatch):
         events.append((name, operation, outcome))
 
     @contextmanager
-    def span(name):
+    def span(name, *, operation=None):
         try:
             yield
         except asyncio.CancelledError:
-            record(name, 1, outcome='cancelled')
+            record(name, 1, operation=operation, outcome='cancelled')
             raise
         except BaseException:
-            record(name, 1, outcome='error')
+            record(name, 1, operation=operation, outcome='error')
             raise
         else:
-            record(name, 1)
+            record(name, 1, operation=operation)
 
     monkeypatch.setattr(perf, 'enabled', lambda: True)
     monkeypatch.setattr(perf, 'start', lambda: 1)
@@ -107,6 +107,7 @@ async def test_writer_wait_cancelled_then_commit_succeeds(engine, observations):
     assert ('db.write_queue', None, 'cancelled') in observations
     assert await run_write_transaction(engine, lambda session: session.scalar(sa.text('SELECT 2'))) == 2
     assert observations.count(('db.commit', None, 'ok')) == 1
+    assert observations.count(('db.sql', 'pragma', 'ok')) == 3
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,25 @@
+---
+title: "LangBot 能主动发消息、定时推送吗？"
+description: "可以。支持通过定时任务（Cron/间隔）、聊天中的会话提醒、工作流发送节点以及推送链接（Push Links）主动发消息，具体发送权限受各聊天平台规则限制。"
+---
+
+可以。LangBot 支持多种主动发送与定时推送方式，适合每日简报、告警通知和会话提醒等场景。
+
+## 实现主动发消息的方式
+
+- **定时任务与工作流**：在**工作流**中添加「定时」起点（支持每天、每周、间隔或自定义 Cron），或在侧边栏「定时任务」中配置由 Agent / 机器人按计划向指定群或用户发消息。
+- **聊天会话提醒**：直接在聊天里对机器人说“5 分钟后提醒我……”“每天早上 7 点叫我”，支持一次性和周期提醒（可用 `/remind` 管理）。
+- **外部系统推送（Webhook / 推送链接）**：通过工作流 Webhook 起点、推送链接（Push Links）或 Service API，把 GitHub、监控告警等外部事件推送到群聊。
+
+需要注意的是，微信公众号、QQ 官方机器人、WhatsApp 等平台对主动消息有时间窗口或配额限制，具体规则可在「主动消息」文档中查看。
+
+## 相关文档
+
+- [各平台主动消息规则与限额](/zh/usage/platforms/proactive-messages)
+- [工作流（定时与 Webhook 触发）](/zh/usage/workflows)
+- [推送链接（Push Links）](/zh/usage/platforms/push-links)
+
+## 相关问题
+
+- [LangBot 工作流是什么？能做什么？](/zh/faq/workflows)
+- [LangBot 支持哪些聊天平台？](/zh/faq/supported-platforms)

@@ -39,19 +39,13 @@ async def test_scoped_heartbeat_counts_at_receiver(manager_pair, monkeypatch):  
     for ws, kind in ((WORKSPACE_A, 'agent'), (WORKSPACE_B, 'event_processor')):
         async with writer.tenant_uow(ws) as uow:
             await uow.execute(sa.insert(Agent).values(uuid=ws, workspace_uuid=ws, name='same', kind=kind))
-            await uow.execute(
-                sa.insert(Workflow).values(
-                    uuid=ws, workspace_uuid=ws, name='same', graph={}, is_enabled=ws == WORKSPACE_A
-                )
-            )
+            await uow.execute(sa.insert(Workflow).values(uuid=ws, workspace_uuid=ws, name='same', graph={}))
     received = await _deliver_heartbeats(monkeypatch, reader)
     for payload in received:
         features = payload['features']
-        observed = tuple(
-            features[key]
-            for key in ('agent_count', 'event_processor_count', 'workflow_count', 'workflow_enabled_count')
-        )
-        assert observed == ((1, 0, 1, 1) if payload['workspace_uuid'] == WORKSPACE_A else (0, 1, 1, 0))
+        observed = tuple(features[key] for key in ('agent_count', 'event_processor_count', 'workflow_count'))
+        assert observed == ((1, 0, 1) if payload['workspace_uuid'] == WORKSPACE_A else (0, 1, 1))
+        assert 'workflow_enabled_count' not in features
 
 
 async def _deliver_heartbeats(monkeypatch, persistence):
@@ -80,7 +74,16 @@ async def _deliver_heartbeats(monkeypatch, persistence):
     app.space_service = SimpleNamespace(get_valid_access_token=AsyncMock(side_effect=lambda owner: f'test-{owner}'))
     app.platform_mgr = SimpleNamespace(bots=[])
     app.pipeline_mgr = SimpleNamespace(pipelines=[a, b, b])
-    app.rag_mgr = SimpleNamespace(knowledge_bases={})
+    app.rag_mgr = SimpleNamespace(
+        knowledge_bases={
+            (binding.workspace_uuid, mode): SimpleNamespace(
+                execution_context=binding,
+                knowledge_base_entity=SimpleNamespace(retrieval_mode=mode),
+                get_knowledge_engine_plugin_id=lambda: 'author/engine',
+            )
+            for binding, mode in ((a, 'full_text'), (a, 'hybrid'), (b, 'vector'), (b, 'legacy'))
+        }
+    )
     app.tool_mgr = SimpleNamespace(mcp_tool_loader=SimpleNamespace(sessions={}))
     app.plugin_connector = SimpleNamespace(installation_count=lambda ws: 3 if ws == a.workspace_uuid else 0)
     app.skill_mgr = SimpleNamespace(iter_cached_skill_counts=lambda: iter([(WORKSPACE_B, 4)]))
@@ -113,6 +116,8 @@ async def _deliver_heartbeats(monkeypatch, persistence):
             features[key] for key in ('execution_generation', 'pipeline_count', 'plugin_count', 'skill_count')
         )
         assert observed == ((2, 1, 3, 0) if ws == WORKSPACE_A else (3, 2, 0, 4))
+        modes = ('kb_full_text_count', 'kb_vector_count', 'kb_hybrid_count', 'kb_legacy_count')
+        assert tuple(features[key] for key in modes) == ((1, 0, 1, 0) if ws == WORKSPACE_A else (0, 1, 0, 1))
     first, retry, other, last = (payload['features'].get('usage') for _, payload in received)
     assert first == retry and first['c'][0][2] == 1
     assert other['c'][0][2] == 2 and other['batch_id'] != first['batch_id']

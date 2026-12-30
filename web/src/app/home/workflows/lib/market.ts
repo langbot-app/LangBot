@@ -156,8 +156,10 @@ export function bindTemplate(
     }
     return { ...node, config } as WorkflowStep;
   });
+  // A marketplace author cannot opt the importing Workspace into shared execution.
+  const { share_sandbox: _removed, ...template } = graph;
   return {
-    graph: { ...graph, nodes, settings: graph.settings ?? [] },
+    graph: { ...template, nodes, settings: graph.settings ?? [] },
     unfilled: Array.from(new Set(unfilled)),
   };
 }

@@ -1,0 +1,18 @@
+# Which chat platforms does LangBot support?
+
+> LangBot supports personal WeChat, WeChat Official Account, WeCom, personal QQ (OneBot) and QQ Official Bot, Lark/Feishu, DingTalk, Discord, Telegram, Slack, LINE, and more.
+
+LangBot uses a unified message adapter architecture to support major domestic and global messaging platforms as well as an embeddable web chat widget.
+
+## Supported Chat Platforms
+- **Major China platforms**: Personal WeChat (QR assistant), WeChat Official Account, WeCom (internal app / smart bot / WeChat customer service), personal QQ (OneBot v11: NapCat / Lagrange / LiteLoaderQQNT), QQ Official Bot, Lark / Feishu, DingTalk, and KOOK.
+- **Global & general platforms**: Discord, Telegram, Slack, LINE, WhatsApp (Business Cloud API), Zalo Bot, Mattermost, Matrix, Satori protocol, Email, and an embeddable Web Page bot.
+Support for images, voice messages, files, streaming, and proactive messaging varies by platform; check the platform feature matrix before connecting.
+
+## Related Docs
+- Bots & Platforms Overview
+- Platform Feature Matrix
+
+## Related FAQs
+- Can LangBot connect to personal WeChat? How does it differ from Official Account and WeCom?
+- What is the difference between personal QQ (OneBot) and QQ Official Bot?

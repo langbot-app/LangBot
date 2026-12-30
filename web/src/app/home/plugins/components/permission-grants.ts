@@ -11,6 +11,8 @@ export type PluginPermissionItem = {
   opt_in?: boolean;
   domain?: string;
   summary?: string;
+  /** Workspace operations this plugin capability mirrors. */
+  same_as?: string[];
 };
 
 export type PluginPermissionState = {

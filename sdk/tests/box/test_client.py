@@ -128,12 +128,12 @@ def test_translate_action_error_falls_back_to_base():
     assert "totally unknown failure" in str(err)
 
 
-def test_translate_action_error_matches_prefix_anywhere_in_message():
-    # The implementation uses substring containment, not str.startswith.
+@pytest.mark.parametrize("prefix", ["ActionCallError: ", "guest stderr: ", "\n"])
+def test_embedded_guest_error_does_not_change_type(prefix):
     err = _translate_action_error(
-        Exception("ActionCallError: BoxSessionNotFoundError: no such session")
+        ActionCallError(f"{prefix}BoxSessionNotFoundError: no such session")
     )
-    assert type(err) is BoxSessionNotFoundError
+    assert type(err) is BoxError
 
 
 @pytest.mark.parametrize(
@@ -460,7 +460,7 @@ async def test_create_session_allows_queue_and_backend_startup_timeout(client, h
 
     await client.create_session(spec)
 
-    assert handler.call_action.call_args.kwargs["timeout"] == 180.0
+    assert handler.call_action.call_args.kwargs["timeout"] == 300.0
 
 
 @pytest.mark.anyio
@@ -633,6 +633,7 @@ async def test_init_sends_config(client, handler):
     assert args[1] == {
         "backend": "nsjail",
         "foo": 1,
+        "protocol_version": 2,
         "file_chunk_256k": True,
         "file_chunk_max_bytes": BOX_FILE_CHUNK_MAX_LENGTH,
     }
@@ -645,3 +646,170 @@ async def test_get_backends_preserves_probe_status_and_refresh(client, handler):
     assert await client.get_backends(refresh=True) == items
     assert handler.call_action.call_args.args[0] is LangBotToBoxAction.GET_BACKENDS
     assert handler.call_action.call_args.args[1] == {"refresh": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("override,expected", [(None, 720.0), (20.0, 20.0)])
+async def test_exec_timeout_budget_and_unknown_outcome(
+    client, handler, override, expected
+):
+    from langbot_plugin.box.errors import BoxExecutionOutcomeUnknownError
+
+    timeout = ActionCallTimeoutError("no reply")
+    handler.call_action.side_effect = timeout
+    with pytest.raises(BoxExecutionOutcomeUnknownError) as caught:
+        await client.execute(
+            BoxSpec(session_id="s", cmd="run", timeout_sec=600), timeout=override
+        )
+    assert caught.value.__cause__ is timeout
+    handler.call_action.assert_awaited_once()
+    assert handler.call_action.call_args.kwargs["timeout"] == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "action",
+    [
+        LangBotToBoxAction.CREATE_SESSION,
+        LangBotToBoxAction.START_MANAGED_PROCESS,
+    ],
+)
+async def test_start_timeout_does_not_permit_replay(client, handler, action):
+    from langbot_plugin.box.errors import BoxExecutionOutcomeUnknownError
+
+    handler.call_action.side_effect = ActionCallTimeoutError("late")
+    with pytest.raises(BoxExecutionOutcomeUnknownError):
+        await client._call(action, {})
+    handler.call_action.assert_awaited_once()
+
+
+async def test_process_receipts_are_never_sent_to_an_unaware_peer(client, handler):
+    from langbot_plugin.box.errors import BoxRuntimeCompatibilityError
+
+    guard = {
+        "expected_session_generation": "g1",
+        "expected_process_generation": "1" * 32,
+    }
+    client.capabilities = frozenset({"managed_process_generation"})
+    with pytest.raises(BoxRuntimeCompatibilityError):
+        await client.stop_managed_process("s1", **guard)
+    with pytest.raises(BoxRuntimeCompatibilityError):
+        await client.start_managed_process(
+            "s1",
+            BoxManagedProcessSpec(command="python"),
+            expected_session_generation="g1",
+            require_process_absent=True,
+        )
+    handler.call_action.assert_not_awaited()
+
+    client.capabilities = client.capabilities | {"managed_process_receipt"}
+    handler.call_action.return_value = _managed_process_payload(
+        process_generation="1" * 32
+    )
+    await client.start_managed_process(
+        "s1",
+        BoxManagedProcessSpec(command="python"),
+        expected_session_generation="g1",
+        require_process_absent=True,
+    )
+    assert handler.call_action.await_args.args[1]["require_process_absent"] is True
+    await client.get_managed_process("s1", **guard)
+    assert handler.call_action.await_args.args[1] == {
+        "session_id": "s1",
+        "process_id": "default",
+        **guard,
+    }
+    await client.stop_managed_process("s1", **guard)
+    assert handler.call_action.await_args.args[1] == {
+        "session_id": "s1",
+        "process_id": "default",
+        **guard,
+    }
+
+
+@pytest.mark.parametrize(
+    "outcome", ["ok", "truncated", "timeout", "different_session", "no_support"]
+)
+async def test_file_action_is_typed_and_mutations_are_never_replayed(
+    client, handler, outcome
+):
+    from langbot_plugin.box.errors import (
+        BoxExecutionOutcomeUnknownError,
+        BoxRuntimeCompatibilityError,
+    )
+    from langbot_plugin.box.file_operations import parse_request
+    from langbot_plugin.box.protocol import CAP_FILE_OPERATION
+
+    ctx = ActionContext(
+        instance_uuid="unit", workspace_uuid="workspace", placement_generation=1
+    )
+    spec = BoxSpec(session_id="files", expected_session_generation="g1")
+    request = parse_request(
+        {"op": "write", "path": "/workspace/新.txt", "content": "🌲", "mode": "append"}
+    )
+    if outcome == "no_support":
+        with pytest.raises(BoxRuntimeCompatibilityError):
+            await client.execute_file_operation(spec, request, action_context=ctx)
+        handler.call_action.assert_not_awaited()
+        return
+    client.capabilities = frozenset({CAP_FILE_OPERATION})
+    handler.call_action.return_value = {
+        "session_id": "other" if outcome == "different_session" else "files",
+        "backend_name": "host",
+        "status": "completed",
+        "exit_code": 0,
+        "duration_ms": 1,
+        "file_result": {"ok": True}
+        if outcome == "truncated"
+        else {"ok": True, "path": request.path},
+    }
+    if outcome == "timeout":
+        handler.call_action.side_effect = TimeoutError("lost response")
+    if outcome == "ok":
+        result = await client.execute_file_operation(spec, request, action_context=ctx)
+        assert result.file_result == {"ok": True, "path": request.path}
+    else:
+        with pytest.raises(BoxExecutionOutcomeUnknownError):
+            await client.execute_file_operation(spec, request, action_context=ctx)
+    handler.call_action.assert_awaited_once()
+    action, payload = handler.call_action.await_args.args
+    assert action == LangBotToBoxAction.FILE_OPERATION
+    assert set(payload) == {"session", "operation"}
+    assert payload["operation"] == request.model_dump(mode="json")
+    assert payload["session"]["expected_session_generation"] == "g1"
+    assert not {"cmd", "env", "workdir", "recover_from_generation"}.intersection(
+        payload["session"]
+    )
+    assert handler.call_action.await_args.kwargs["cancel_peer_on_cancel"] is True
+
+
+@pytest.mark.parametrize("op", ["write", "edit", "read"])
+def test_file_result_rejects_ambiguous_or_incomplete_guest_records(op):
+    from langbot_plugin.box.client import parse_file_request
+    from langbot_plugin.box.errors import BoxExecutionOutcomeUnknownError
+    from langbot_plugin.box.file_rpc import operation_result
+
+    options = {
+        "write": {"content": "a"},
+        "edit": {"old_string": "a", "new_string": "b"},
+        "read": {},
+    }
+    request = parse_file_request({"op": op, "path": "/workspace/f", **options[op]})
+    for stdout in (
+        '{"ok": true, "path":',
+        '{}\n{"ok":true,"path":"/workspace/f"}',
+        "x" * 1_048_577,
+    ):
+        result = BoxExecutionResult(
+            session_id="s",
+            backend_name="host",
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=0,
+            stdout=stdout,
+            duration_ms=1,
+        )
+        if op == "read":
+            assert not operation_result(request, result).file_result["ok"]
+        else:
+            with pytest.raises(BoxExecutionOutcomeUnknownError):
+                operation_result(request, result)

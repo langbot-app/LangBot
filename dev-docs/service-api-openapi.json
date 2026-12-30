@@ -35,6 +35,10 @@
     {
       "name": "Pipelines",
       "description": "Pipeline configuration management operations"
+    },
+    {
+      "name": "Knowledge Bases",
+      "description": "Knowledge base management"
     }
   ],
   "security": [
@@ -1972,6 +1976,150 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/bases/{kb_uuid}/files": {
+      "post": {
+        "tags": [
+          "Knowledge Bases"
+        ],
+        "summary": "Add a file to a knowledge base",
+        "description": "Associate an uploaded file with a knowledge base and begin parsing it. First upload the file through /api/v1/files/documents to obtain a file_id.",
+        "parameters": [
+          {
+            "name": "kb_uuid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file_id"
+                ],
+                "properties": {
+                  "file_id": {
+                    "type": "string",
+                    "description": "Uploaded file ID"
+                  },
+                  "convert_to_markdown": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "For PDF and DOCX in editable LangRAG knowledge bases, false keeps the original and indexes the document without creating an editable copy at import. Also applies to PDF and DOCX files inside uploaded ZIP archives."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "example": 0
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "integer"
+                        },
+                        "file_uuid": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/bases/{kb_uuid}/files/artifact": {
+      "post": {
+        "tags": [
+          "Knowledge Bases"
+        ],
+        "summary": "Add an Artifact to a knowledge base",
+        "description": "Index an existing owned Artifact without uploading it again. Requires resource.view and resource.manage. Upload ZIP archives through the document upload endpoint instead.",
+        "parameters": [
+          {
+            "name": "kb_uuid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "artifact_id"
+                ],
+                "properties": {
+                  "artifact_id": {
+                    "type": "string",
+                    "description": "ID of the existing Artifact"
+                  },
+                  "convert_to_markdown": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "For PDF and DOCX in editable LangRAG knowledge bases, false keeps the original and indexes the document without creating an editable copy at import."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "example": 0
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

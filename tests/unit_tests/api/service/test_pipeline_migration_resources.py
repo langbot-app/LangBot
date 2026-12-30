@@ -179,6 +179,86 @@ async def test_local_descriptor_migrates_through_detached_task(local, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('retry', ['still_missing', 'restored', 'planner_changed', 'before_prepare', 'during_prepare'])
+async def test_activation_retries_the_committed_resource_selection(local, monkeypatch, retry):
+    from langbot.pkg.pipeline.legacy_config_migration import plan_legacy_pipeline
+
+    env, descriptor, _, _ = local
+    monkeypatch.setattr(env.m, 'plan_legacy_pipeline', plan_legacy_pipeline)
+    attachment = {'server_uuid': 'mcp', 'uri': 'test://document', 'enabled': True}
+    section = {
+        'model': 'model',
+        'prompt': 'Summarize',
+        'knowledge-bases': ['removed', 'kb'],
+        'enable-all-tools': False,
+        'tools': ['scoped_tool', 'removed_tool'],
+        'mcp-resources': [attachment, {**attachment, 'server_uuid': 'removed'}],
+    }
+    source = {'ai': {'runner': {'runner': 'local-agent'}, 'local-agent': section}}
+    descriptor.plugin_version = plan_legacy_pipeline(source)['target_plugin']['version']
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.update(base.LegacyPipeline).where(base.LegacyPipeline.uuid == 'one').values(config=source)
+        )
+        await conn.execute(
+            sa.insert(base.PluginSetting).values(
+                workspace_uuid=WS, plugin_author='langbot-team', plugin_name='LocalAgent', enabled=True
+            )
+        )
+    env.ap.pipeline_mgr.publish_pipeline.side_effect = RuntimeError('offline')
+    first = await base.execute(env)
+    assert first.task_context.metadata['results'][0]['state'] == 'activation_pending'
+    saved, (snapshot,) = await base.rows(env)
+    assert snapshot['state'] == 'activation_pending' and snapshot['source_snapshot']['config'] == source
+    target = saved['one']['ai']['runner_config'][descriptor.id]
+    assert target['knowledge-bases'] == ['kb']
+    assert target['tools'] == ['scoped_tool']
+    assert target['mcp-resources'] == [attachment]
+
+    env.ap.pipeline_mgr.publish_pipeline.side_effect = None
+    if retry == 'planner_changed':
+
+        def changed_planner(config, extensions_preferences=None):
+            result = plan_legacy_pipeline(config, extensions_preferences)
+            if result['state'] == 'ready':
+                result['config']['ai']['runner']['expire-time'] = 60
+            return result
+
+        monkeypatch.setattr(env.m, 'plan_legacy_pipeline', changed_planner)
+        with pytest.raises(env.m.MigrationError, match='planner_changed'):
+            await env.svc.preview(context())
+        assert await base.rows(env) == (saved, [snapshot])
+        return
+    if retry == 'restored':
+        async with env.engine.begin() as conn:
+            await conn.execute(sa.insert(KnowledgeBase).values(uuid='removed', workspace_uuid=WS, name='Back'))
+    if retry in ('before_prepare', 'during_prepare'):
+
+        async def remove_kept_library(*args):
+            async with env.engine.begin() as conn:
+                await conn.execute(sa.delete(KnowledgeBase).where(KnowledgeBase.uuid == 'kb'))
+            return 'candidate'
+
+        if retry == 'before_prepare':
+            await remove_kept_library()
+        else:
+            env.ap.pipeline_mgr.prepare_pipeline.side_effect = remove_kept_library
+        task = await base.execute(env)
+        outcome = task.task_context.metadata['results'][0]
+        assert (outcome['state'], outcome['code']) == ('blocked', 'runner_resource_unavailable')
+        assert await base.rows(env) == (saved, [snapshot])
+        env.ap.pipeline_mgr.publish_pipeline.assert_called_once()
+        return
+
+    task = await base.execute(env)
+    assert task.task_context.metadata['results'][0]['state'] == 'migrated'
+    assert env.ap.pipeline_mgr.prepare_pipeline.await_args.args[1]['config'] == saved['one']
+    current, (active,) = await base.rows(env)
+    assert current == saved
+    assert active['uuid'] == snapshot['uuid'] and active['state'] == 'active'
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'template',
     [

@@ -65,7 +65,11 @@ import {
   type DataLink,
 } from '../lib/ports';
 import { fitCondition } from '../lib/types';
-import { CanvasContext, RoutesContext, type StepPreset } from './CanvasContext';
+import {
+  CanvasProvider,
+  RoutesContext,
+  type StepPreset,
+} from './CanvasContext';
 import { useEditor } from './EditorContext';
 import { DataEdge, SequenceEdge } from './FlowEdges';
 import FlowNode from './FlowNode';
@@ -81,14 +85,27 @@ const SHOW_ALL_KEY = 'langbot_workflow_lines_all';
 
 function toNodes(graph: WorkflowGraph, current: Node[]): Node[] {
   const known = new Map(current.map((node) => [node.id, node]));
-  return graph.nodes.map((step) => ({
-    ...known.get(step.id),
-    id: step.id,
-    type: 'step',
-    data: {},
-    position: step.position ?? { x: 0, y: 0 },
-    deletable: !(step.type === 'start' && startsOf(graph).length === 1),
-  }));
+  const onlyStart = startsOf(graph).length === 1;
+  return graph.nodes.map((step) => {
+    const position = step.position ?? { x: 0, y: 0 };
+    const deletable = !(step.type === 'start' && onlyStart);
+    const previous = known.get(step.id);
+    if (
+      previous &&
+      previous.position.x === position.x &&
+      previous.position.y === position.y &&
+      previous.deletable === deletable
+    )
+      return previous;
+    return {
+      ...previous,
+      id: step.id,
+      type: 'step',
+      data: previous?.data ?? {},
+      position,
+      deletable,
+    };
+  });
 }
 
 /** Lower than this there is no room for the toolbar. */
@@ -220,6 +237,7 @@ function Canvas() {
   const { t } = useTranslation();
   const {
     graph,
+    issues,
     setGraph,
     selected,
     select,
@@ -241,6 +259,7 @@ function Canvas() {
   const [nodes, setNodes] = useState<Node[]>(() => toNodes(graph, []));
   const [edgeId, setEdgeId] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tracedPort, setTracedPort] = useState<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
   // A pane below leaves too little height for the toolbar.
@@ -255,6 +274,33 @@ function Canvas() {
     position: { x: number; y: number };
     slot?: Slot;
   } | null>(null);
+
+  // A fresh handler would invalidate React Flow's memoized edge renderer on every port hover.
+  const onEdgeClick = useCallback(
+    (_: React.MouseEvent, edge: Edge) => setEdgeId(edge.id),
+    [],
+  );
+
+  const onEdgeMouseEnter = useCallback((_: React.MouseEvent, edge: Edge) => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      setHovered(edge.id);
+      hoverTimer.current = null;
+    }, 100);
+  }, []);
+
+  const onEdgeMouseLeave = useCallback(() => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+    setHovered(null);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    },
+    [],
+  );
 
   // React Flow owns measuring and dragging; the graph owns what is on the canvas.
   useEffect(() => {
@@ -400,16 +446,29 @@ function Canvas() {
     [select, setGraph, t],
   );
 
-  const colors = useMemo(
-    () =>
-      new Map(
-        graph.nodes.map((step) => [
-          step.id,
-          startColor(graph, upstreamStarts(graph, step.id)[0]?.id ?? ''),
-        ]),
-      ),
-    [graph],
-  );
+  const colors = useMemo(() => {
+    const byId = new Map(graph.nodes.map((step) => [step.id, step]));
+    const parents = new Map<string, string[]>();
+    for (const edge of graph.edges)
+      parents.set(edge.to, [...(parents.get(edge.to) ?? []), edge.from]);
+    const starts = new Map<string, Set<string>>();
+    const forNode = (id: string): Set<string> => {
+      const cached = starts.get(id);
+      if (cached) return cached;
+      const result = new Set<string>();
+      starts.set(id, result);
+      if (byId.get(id)?.type === 'start') result.add(id);
+      for (const parent of parents.get(id) ?? [])
+        for (const start of forNode(parent)) result.add(start);
+      return result;
+    };
+    return new Map(
+      graph.nodes.map((step) => [
+        step.id,
+        startColor(graph, [...forNode(step.id)][0] ?? ''),
+      ]),
+    );
+  }, [graph]);
 
   const cards = useMemo(
     () =>
@@ -430,8 +489,6 @@ function Canvas() {
   const context = useMemo(
     () => ({
       links,
-      focused,
-      showAll,
       addAt: (slot: Slot, type: WorkflowStepType, preset?: StepPreset) =>
         addAt(slot, type, undefined, preset),
       removeEdge: (slot: Slot) =>
@@ -439,20 +496,9 @@ function Canvas() {
       removeLink,
       colorOf: (id: string) => colors.get(id) ?? '#8b5cf6',
       netColor: (net: string) => netColor.get(net),
-      traced,
       trace: setTracedPort,
     }),
-    [
-      links,
-      focused,
-      showAll,
-      addAt,
-      setGraph,
-      removeLink,
-      colors,
-      netColor,
-      traced,
-    ],
+    [links, addAt, setGraph, removeLink, colors, netColor],
   );
 
   const isFlow = (handle?: string | null) =>
@@ -717,7 +763,13 @@ function Canvas() {
   };
 
   return (
-    <CanvasContext.Provider value={context}>
+    <CanvasProvider
+      value={context}
+      issues={issues}
+      focused={focused}
+      traced={traced}
+      showAll={showAll}
+    >
       <RoutesContext.Provider value={routes}>
         <div className="flex h-full min-h-0 flex-col">
           <div
@@ -817,9 +869,9 @@ function Canvas() {
                 }
                 setEdgeId(null);
               }}
-              onEdgeClick={(_, edge) => setEdgeId(edge.id)}
-              onEdgeMouseEnter={(_, edge) => setHovered(edge.id)}
-              onEdgeMouseLeave={() => setHovered(null)}
+              onEdgeClick={onEdgeClick}
+              onEdgeMouseEnter={onEdgeMouseEnter}
+              onEdgeMouseLeave={onEdgeMouseLeave}
               onPaneClick={() => {
                 select(null);
                 setEdgeId(null);
@@ -1042,7 +1094,7 @@ function Canvas() {
           </div>
         </div>
       </RoutesContext.Provider>
-    </CanvasContext.Provider>
+    </CanvasProvider>
   );
 }
 

@@ -14,6 +14,7 @@ from langbot.libs.dingtalk_api.api import DingTalkClient, is_stream_card_configu
 from langbot.libs.dingtalk_api.dingtalkevent import DingTalkEvent
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 import langbot_plugin.api.definition.abstract.platform.event_logger as abstract_platform_logger
+from langbot.pkg.i18n.adapters import localized_adapter
 from langbot.pkg.platform.adapters.dingtalk.api_impl import DingTalkAPIMixin
 from langbot.pkg.platform.adapters.dingtalk.event_converter import DingTalkEventConverter
 from langbot.pkg.platform.adapters.dingtalk.message_converter import DingTalkMessageConverter
@@ -130,6 +131,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
             robot_code=config.get('robot_code', ''),
             markdown_card=config.get('markdown_card', True),
             logger=logger,
+            card_template_id=str(config.get('reply_card_template_id') or ''),
         )
         super().__init__(
             config=config,
@@ -179,6 +181,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
     def get_interaction_capabilities(self) -> dict[str, typing.Any]:
         return interaction_delivery_capabilities()
 
+    @localized_adapter
     async def send_interaction(
         self,
         target_type: str,
@@ -199,6 +202,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
         handle.context['request'] = request.model_dump(mode='json')
         return handle
 
+    @localized_adapter
     async def update_interaction(
         self,
         handle: InteractionHandle,
@@ -302,23 +306,35 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
         card_instance, card_instance_id = self.card_instance_id_dict[message_id]
         if not content and bot_message.content:
             content = bot_message.content
+        last_texts = getattr(self, '_card_last_texts', None)
+        if last_texts is None:
+            self._card_last_texts = last_texts = {}
         if content:
             await self.bot.send_card_message(card_instance, card_instance_id, content, is_final)
-        if is_final and bot_message.tool_calls is None:
+            last_texts[message_id] = content
+        elif is_final and not bot_message.tool_calls:
+            # A final chunk without text (attachments only, or a run with no
+            # output) must still end the card's loading state.
+            await self.bot.send_card_message(card_instance, card_instance_id, last_texts.get(message_id, ''), True)
+        if is_final and not bot_message.tool_calls:
             self.card_instance_id_dict.pop(message_id)
             last_updates.pop(message_id, None)
+            last_texts.pop(message_id, None)
             await self._send_attachments(message, message_source.source_platform_object.incoming_message)
 
+    @localized_adapter
     async def create_message_card(self, message_id, event):
         while len(self.card_instance_id_dict) >= 1000:
             oldest_id = next(iter(self.card_instance_id_dict))
             self.card_instance_id_dict.pop(oldest_id, None)
             getattr(self, '_card_last_updates', {}).pop(oldest_id, None)
+            getattr(self, '_card_last_texts', {}).pop(oldest_id, None)
         incoming_message = event.source_platform_object.incoming_message
         card_instance, card_instance_id = await self.bot.create_and_card(incoming_message)
         self.card_instance_id_dict[message_id] = (card_instance, card_instance_id)
         return True
 
+    @localized_adapter
     async def create_message_card_for_target(self, message_id: str, target_type: str, target_id: str) -> bool:
         card_instance, card_instance_id = await self.bot.create_and_card_for_target(target_type, target_id)
         self.card_instance_id_dict[message_id] = (card_instance, card_instance_id)

@@ -129,6 +129,7 @@ POST /bots/{bot_uuid}/sync
         "data": { "session_id":"ticket-10293", "reply_to":"in_...", "message": [ ... ] } }
 ```
 Sync mode is **lossy** (you lose `sequence` and streaming boundaries) and blocks up to `callback_timeout × 4` seconds. Prefer the callback model for anything real-time or multi-part. Only one in-flight `/sync` per `session_id`.
+Each `/sync` input runs as a separate turn. Replies to other messages in the same session still go to the callback. Proactive sends without a source message can only be matched by session ID and type.
 
 ## Error codes
 ```json
@@ -174,7 +175,7 @@ python client.py push \
   --text "hello"
 ```
 Terminal 1 prints each reply part (`[part ]` / `[FINAL]`) with its sequence number — that's 1→M multi-reply with signature verification, live.
-A machine-readable contract is in the main repo at `docs/http-bot-openapi.json` (https://github.com/langbot-app/LangBot/blob/master/docs/http-bot-openapi.json).
+A machine-readable contract is in the main repo at `dev-docs/http-bot-openapi.json` (https://github.com/langbot-app/LangBot/blob/master/dev-docs/http-bot-openapi.json).
 
 ## Security checklist
 - Keep **Require Inbound Signature** on in production;

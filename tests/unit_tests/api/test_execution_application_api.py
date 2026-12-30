@@ -313,6 +313,39 @@ async def test_stream_isolates_context_from_consumer_and_closes_on_early_exit(ho
 
 
 @pytest.mark.asyncio
+async def test_stream_reuses_output_validator_without_sharing_results(host, monkeypatch):
+    from langbot.pkg.api.application import execution
+
+    adapters = Mock(wraps=execution.TypeAdapter)
+    monkeypatch.setattr(execution, 'TypeAdapter', adapters)
+    chunk = ActionResponse.success({'chunk': {'parts': ['first']}})
+
+    async def provider(data):
+        yield chunk
+        yield ActionResponse.success({'usage': {'total_tokens': 3}})
+        yield chunk
+        # A lax dict validator could silently coerce the bytes key to text.
+        yield ActionResponse.success({'chunk': {b'text': 'bad'}})
+
+    install_action(host, 'invoke_llm_stream', provider)
+    for _ in range(2):
+        stream = host.api.stream(
+            'execution.invoke_llm_stream',
+            ExecutionAPIContext(host.binding),
+            {'llm_model_uuid': 'model', 'messages': []},
+        )
+        async with contextlib.aclosing(stream):
+            first = await anext(stream)
+            first['chunk']['parts'].append('consumer change')
+            assert await anext(stream) == {'usage': {'total_tokens': 3}}
+            assert await anext(stream) == {'chunk': {'parts': ['first']}}
+            with pytest.raises(ApplicationAPIException) as exc:
+                await anext(stream)
+            assert exc.value.error.code == 'invalid_output'
+    assert adapters.call_count <= 1
+
+
+@pytest.mark.asyncio
 async def test_stream_reports_late_failure_and_cancels_provider(host):
     closed = asyncio.Event()
 
@@ -434,7 +467,7 @@ async def test_box_export_preserves_structured_failure(host, monkeypatch):
 @pytest.mark.parametrize(
     'action,code,status,message',
     [
-        ('export_box_files', 'invalid_output', 500, 'Invalid Box export error details'),
+        ('export_box_files', 'invalid_output', 500, 'Invalid execution error details'),
         ('steering_pull', 'application_error', 400, 'failed'),
     ],
 )
@@ -802,3 +835,43 @@ async def test_register_run_output_execution_requires_frozen_capability(host, mo
     result = await host.api.invoke('execution.register_run_output', run, payload)
     assert result['file']['id'] == 'local-handle'
     write.assert_awaited_once_with(host.ap, query, 'owned-run', 'result.txt', 'YWJj', 'text/plain', 'report')
+
+
+@pytest.mark.asyncio
+async def test_input_selection_crosses_the_execution_facade_without_inventing_fields(host, monkeypatch):
+    stub_run(monkeypatch, run_session(host))
+    context = ExecutionAPIContext(host.binding, 'run-a')
+    refs = ['att-2', 'att-1']
+    items = [{'ref': ref, 'size': 1, 'content': 'eA=='} for ref in refs]
+    read = AsyncMock(return_value=ActionResponse.success({'items': items}))
+    install_action(host, 'read_input_attachment', read)
+    op = 'execution.read_input_attachment'
+    for bad in (
+        {},
+        {'refs': []},
+        {'refs': [' ']},
+        {'refs': refs * 2},
+        {'refs': refs, 'ref': 'a'},
+        {'refs': refs, 'offset': None},
+        {'refs': refs, 'length': 4},
+        {'refs': list(map(str, range(21)))},
+    ):
+        with pytest.raises(ApplicationAPIException) as exc:
+            await host.api.invoke(op, context, bad)
+        assert exc.value.error.code == 'invalid_input'
+    read.assert_not_awaited()
+    response = await host.api.invoke(op, context, {'refs': refs})
+    assert [item['ref'] for item in response['items']] == refs
+    assert read.call_args.args[0] == {'refs': refs, 'run_id': 'run-a', 'caller_plugin_identity': 'author-a/plugin-a'}
+    read.return_value = ActionResponse.success(items[0])
+    assert (await host.api.invoke(op, context, {'ref': refs[0]}))['content'] == 'eA=='
+    assert 'refs' not in read.call_args.args[0]
+
+
+def test_batch_protocol_limits_fit_one_authorized_storage_read():
+    from langbot_plugin.api.entities.builtin.runner.input import MAX_INPUT_BATCH_BYTES, MAX_INPUT_BATCH_FILES
+    from langbot.pkg.storage.artifacts import MAX_ARTIFACT_BYTES, MAX_INPUT_FILES
+
+    # A Runner delivery counts positions. Repeated assets can have distinct refs.
+    assert 0 < MAX_INPUT_BATCH_FILES <= MAX_INPUT_FILES
+    assert 0 < MAX_INPUT_BATCH_BYTES <= MAX_ARTIFACT_BYTES

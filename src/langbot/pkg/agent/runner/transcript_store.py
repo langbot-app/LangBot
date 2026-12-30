@@ -8,8 +8,7 @@ import typing
 import uuid
 
 import sqlalchemy
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
 from ...persistence.dialect import reserve_write_lock, run_write_transaction
@@ -50,7 +49,7 @@ class TranscriptStore:
 
     def __init__(self, engine: AsyncEngine):
         self.engine = engine
-        self._session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def append_transcript(
         self,
@@ -68,6 +67,8 @@ class TranscriptStore:
         run_id: str | None = None,
         runner_id: str | None = None,
         metadata: dict[str, typing.Any] | None = None,
+        *,
+        session: AsyncSession | None = None,
     ) -> str:
         """Append a transcript item.
 
@@ -120,9 +121,12 @@ class TranscriptStore:
             await session.flush()
             item.seq = item.id or await self._get_next_seq(session, conversation_id)
 
-        await run_write_transaction(
-            self.engine, write, session_factory=self._session_factory, operation_name='transcript.append_transcript'
-        )
+        if session is not None:
+            await write(session)
+        else:
+            await run_write_transaction(
+                self.engine, write, session_factory=self._session_factory, operation_name='transcript.append_transcript'
+            )
         return transcript_id
 
     async def page_transcript(

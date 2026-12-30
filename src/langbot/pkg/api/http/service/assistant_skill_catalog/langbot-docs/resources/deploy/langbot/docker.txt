@@ -28,8 +28,9 @@ Save the file before starting. No other configuration changes are needed.
   On a server, use a firewall to restrict dashboard and runtime ports to trusted sources only.
 In the same terminal, run:
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+Use `--profile all` instead to include the HTML renderer.
 The first startup downloads the container images. On Windows / macOS, keep Docker Desktop running.
 The official Docker images come pre-equipped with minimal `ffmpeg` and `pilk` audio tools. Native voice transcoding (including SILK for WeChat) is supported out-of-the-box without extra host configuration.
 
@@ -41,9 +42,10 @@ Follow the on-screen initialization steps, then add a model and a bot.
 ## Beta releases (optional)
 To try a beta instead of the stable setup above, download the dev/4.11.x Compose file (https://raw.githubusercontent.com/langbot-app/LangBot/dev/4.11.x/docker/docker-compose.yaml) as `compose.yaml` in a separate writable directory. Manually change **every** `rockchin/langbot` image to `rockchin/langbot:beta`: Core (`langbot`), plugin runtime (`langbot_plugin_runtime`), and Box (`langbot_box`, when present). The `beta` tag is updated with every beta release. From that directory, start or update with:
 ```bash
-docker compose --profile all pull
-docker compose --profile all up -d
+docker compose --profile default pull
+docker compose --profile default up -d
 ```
+For an older beta Compose file, check `docker compose config --profiles`: if `default` is absent, use `--profile box` for the same services.
 
 ## Optional vector store images (optional)
 To keep downloads small, the default image only ships Chroma, Qdrant and pgvector support. To use SeekDB (including the "seekdb-built-in" embedding model), Milvus or Valkey Search, change only the `langbot` service in `docker-compose.yaml` to the image tag with the matching suffix; the plugin runtime and Box stay unchanged:

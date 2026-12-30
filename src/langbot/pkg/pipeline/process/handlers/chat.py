@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ....i18n import pipeline_notice
+from ....i18n import pipeline_notice, t
 
 import uuid
 import typing
@@ -20,12 +20,14 @@ from ....agent.runner import config_schema
 from ....agent.runner.errors import (
     RunnerExecutionError,
     RunnerNotFoundError,
+    RunnerNotSelectedError,
     RunnerNotAuthorizedError,
 )
 from ....utils import runner as runner_utils
 import langbot_plugin.api.entities.builtin.provider.session as provider_session
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
+import langbot_plugin.api.entities.builtin.platform.message as platform_message
 from ...pool import get_query_execution_context
 
 
@@ -128,6 +130,8 @@ class ChatMessageHandler(handler.MessageHandler):
             runner_id = RunnerConfigResolver.resolve_runner_id(query.pipeline_config) if query.pipeline_config else None
             run_results = None
             results = None
+            chunk_count = 0
+            early_card_id = None
             if runner_id:
                 monitoring_helper.mark_handled_by(query, monitoring_helper.runner_handler(runner_id))
             try:
@@ -162,7 +166,12 @@ class ChatMessageHandler(handler.MessageHandler):
 
                 # Create a single resp_message_id for the entire streaming response
                 resp_message_id = uuid.uuid4()
-                chunk_count = 0
+                # Open the streaming card before the Runner starts, so a slow first
+                # chunk shows a loading card instead of nothing.
+                if is_stream:
+                    await query.adapter.create_message_card(str(resp_message_id), query.message_event)
+                    is_create_card = True
+                    early_card_id = str(resp_message_id)
                 # Non-streaming: a result appended since the last downstream send.
                 pending_send = False
 
@@ -254,6 +263,9 @@ class ChatMessageHandler(handler.MessageHandler):
                     self.ap.logger.info(
                         f'Conversation({query.query_id}) Streaming completed: {chunk_count} chunks, {text_length} chars'
                     )
+                    if early_card_id is not None and chunk_count == 0:
+                        # The Runner produced nothing: end the loading card.
+                        await self._close_untouched_card(query, early_card_id)
 
                 # Keep a conversation object available for downstream legacy
                 # readers, but do not mirror Runner history into
@@ -291,6 +303,14 @@ class ChatMessageHandler(handler.MessageHandler):
                     user_notice = redact_text(
                         re.sub(r'(?i)\b(?:https?|wss?)://\S+', '[URL]', first_line)
                     ) or pipeline_notice(query, 'failure-hint', 'Request failed.')
+                elif isinstance(e, RunnerNotSelectedError):
+                    user_notice = pipeline_notice(
+                        query,
+                        'runner-not-found-hint',
+                        'This chat has no Runner selected, so it cannot reply yet. In LangBot, open this chat, '
+                        'choose a Runner in the AI tab and save.',
+                        runner=e.runner_id,
+                    )
                 elif isinstance(e, RunnerNotFoundError):
                     user_notice = pipeline_notice(
                         query,
@@ -303,6 +323,11 @@ class ChatMessageHandler(handler.MessageHandler):
                     user_notice = pipeline_notice(
                         query, 'runner-not-authorized-hint', 'Agent runner not authorized for this chat.'
                     )
+                elif isinstance(e, RunnerExecutionError) and e.error_code == 'runner.content_policy':
+                    user_notice = t(
+                        "The model provider's content review blocked this input. "
+                        'Rephrase it and try again, or start a new conversation with /new.'
+                    )
                 elif isinstance(e, RunnerExecutionError):
                     if e.retryable:
                         user_notice = pipeline_notice(
@@ -312,6 +337,14 @@ class ChatMessageHandler(handler.MessageHandler):
                         user_notice = pipeline_notice(query, 'failure-hint', 'Agent runner execution failed.')
                 else:
                     user_notice = pipeline_notice(query, 'failure-hint', 'Request failed.')
+
+                if early_card_id is not None and chunk_count == 0:
+                    if user_notice is None:
+                        await self._close_untouched_card(query, early_card_id)
+                    else:
+                        # Route the notice into the already visible card; the
+                        # notice sender finalizes the card it belongs to.
+                        query.resp_messages.append(self._empty_card_chunk(early_card_id))
 
                 yield entities.StageProcessResult(
                     result_type=entities.ResultType.INTERRUPT,
@@ -361,11 +394,37 @@ class ChatMessageHandler(handler.MessageHandler):
                     adapter_name = query.adapter.__class__.__name__ if hasattr(query, 'adapter') else None
                     if not locals().get('error_info') and adapter_name and 'WebSocket' not in adapter_name:
                         if self.ap.survey:
-                            await self.ap.survey.trigger_event('first_bot_response_success')
-                            # Counts toward the bot_response_success_100 milestone event
-                            await self.ap.survey.record_bot_response_success()
+                            workspace_uuid = get_query_execution_context(query).workspace_uuid
+                            await self.ap.survey.trigger_event(workspace_uuid, 'first_bot_response_success')
+                            # Counts toward the bot_response_success_<N> milestone events (20, 100)
+                            await self.ap.survey.record_bot_response_success(workspace_uuid)
                 except Exception as ex:
                     self.ap.logger.warning(f'Failed to trigger survey event: {ex}')
+
+    @staticmethod
+    def _empty_card_chunk(card_id: str) -> provider_message.MessageChunk:
+        return provider_message.MessageChunk(
+            role='assistant',
+            content='',
+            all_content='',
+            resp_message_id=card_id,
+            msg_sequence=1,
+            is_final=True,
+        )
+
+    async def _close_untouched_card(self, query: pipeline_query.Query, card_id: str) -> None:
+        """Finish a streaming card that never received Runner output."""
+        quote_origin = query.pipeline_config.get('output', {}).get('misc', {}).get('quote-origin', False)
+        try:
+            await query.adapter.reply_message_chunk(
+                message_source=query.message_event,
+                bot_message=self._empty_card_chunk(card_id),
+                message=platform_message.MessageChain([]),
+                quote_origin=quote_origin,
+                is_final=True,
+            )
+        except Exception as exc:
+            self.ap.logger.warning(f'Conversation({query.query_id}) failed to close the empty streaming card: {exc}')
 
     async def _ensure_conversation_for_history(
         self,

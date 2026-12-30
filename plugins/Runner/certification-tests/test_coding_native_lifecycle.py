@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from langbot_plugin.api.agent_tools import coding_relay as relay
@@ -38,6 +39,28 @@ def load_plugin(folder, relative=None):
         sys.modules.update(old)
 
 
+async def read_pids(marker: Path, count: int, timeout: float) -> list[int]:
+    """A child may create the file before flushing the line of process IDs."""
+    async with asyncio.timeout(timeout):
+        while True:
+            try:
+                line = marker.read_text()
+            except FileNotFoundError:
+                line = ""
+            if line.endswith("\n"):
+                ids = [int(value) for value in line.split()]
+                assert len(ids) == count and all(pid > 0 for pid in ids), "incomplete process list"
+                return ids
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_pid_reader_waits_for_the_complete_record():
+    marker = Mock(spec=Path)
+    marker.read_text.side_effect = [FileNotFoundError(), "", "123 4", "123 456\n"]
+    assert await read_pids(marker, 2, timeout=4) == [123, 456]
+
+
 def live(pid):
     if sys.platform == "darwin":
         # macOS has no procfs. Check the process state, including zombies.
@@ -58,7 +81,7 @@ async def test_native_cancel_awaits_child_and_grandchild_exit(folder, tmp_path):
     code = (
         "import os,subprocess,sys,time,signal; "
         "child=subprocess.Popen([sys.executable,'-c','import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)']); "
-        f"open({str(pids)!r},'w').write(str(os.getpid())+' '+str(child.pid)); "
+        f"from pathlib import Path; Path({str(pids)!r}).write_text(str(os.getpid())+' '+str(child.pid)+'\\n'); "
         "time.sleep(60)"
     )
     if folder == FOLDERS[0]:
@@ -81,10 +104,7 @@ async def test_native_cancel_awaits_child_and_grandchild_exit(folder, tmp_path):
     task = asyncio.create_task(run())
     ids = []
     try:
-        async with asyncio.timeout(4):
-            while not pids.exists():
-                await asyncio.sleep(0.01)
-        ids = list(map(int, pids.read_text().split()))
+        ids = await read_pids(pids, 2, timeout=4)
         assert all(live(pid) for pid in ids)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -155,7 +175,7 @@ async def test_bundled_daemon_ack_only_after_native_group_exit(folder, tmp_path)
         }[folder],
     )
     marker = tmp_path / "child"
-    code = "import os,time; open(" + repr(str(marker)) + ",'w').write(str(os.getpid())); time.sleep(60)"
+    code = f"import os,time; from pathlib import Path; Path({str(marker)!r}).write_text(str(os.getpid())+'\\n'); time.sleep(60)"
     config = dict(
         command=[sys.executable, "-c", code],
         args=[],
@@ -184,10 +204,7 @@ async def test_bundled_daemon_ack_only_after_native_group_exit(folder, tmp_path)
     task = asyncio.create_task(consume())
     pid = None
     try:
-        async with asyncio.timeout(5):
-            while not marker.exists():
-                await asyncio.sleep(0.01)
-        pid = int(marker.read_text())
+        [pid] = await read_pids(marker, 1, timeout=5)
         task.cancel()
         await asyncio.sleep(0)
         task.cancel()  # cancellation cannot interrupt the acknowledgement barrier

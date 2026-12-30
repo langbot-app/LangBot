@@ -267,7 +267,7 @@ async def test_query_lifecycle_persists_messages_session_and_llm_link(service, u
         duration_ms=25,
         message_id=message_id,
     )
-    await MonitoringHelper.record_query_success(service.ap, message_id, query)
+    await MonitoringHelper.finish_query(service.ap, query, message_id, 'success', save_variables=True)
     await MonitoringHelper.record_query_response(service.ap, query, **RESOURCE)
     rows, total = await _read(service, 'get_messages', context)
     assert total == 2

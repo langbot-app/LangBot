@@ -136,12 +136,13 @@ async def test_internal_parser_output_uses_same_utf8_budget(monkeypatch, strateg
     payload = sized_text(LIMIT + delta, '界')
     ctx.parsed_content = None
     # Explicit parser-output fixture: parsing itself necessarily precedes admission.
-    parse = AsyncMock(return_value=payload)
-    monkeypatch.setattr(module.FileParser, 'parse', parse)
+    parse_document = AsyncMock(return_value=ParseResult(text=payload, sections=[], metadata={}))
+    monkeypatch.setattr(module.FileParser, 'parse_document', parse_document)
 
     result = await engine.ingest(ctx)
 
-    parse.assert_awaited_once_with(b'fixture file', 'file.txt')
+    parse_document.assert_awaited_once()
+    assert parse_document.await_args.args[:2] == (b'fixture file', 'file.txt')
     engine.plugin.get_knowledge_file_stream.assert_awaited_once_with('unused')
     if delta > 0:
         assert_rejected(result, engine.plugin, select_strategy)

@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { installLangBotApiMocks } from './fixtures/langbot-api';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
 
 test('workflow quota does not consume pipeline quota or block unrelated resources', async ({
   page,
@@ -55,6 +58,7 @@ test('workflow quota does not consume pipeline quota or block unrelated resource
 });
 
 interface Graph {
+  share_sandbox?: boolean;
   nodes: { id: string; config: Record<string, unknown> }[];
   edges: { from: string; to: string }[];
 }
@@ -74,7 +78,6 @@ async function mockWorkflow(page: Page, graph: object) {
     uuid: 'workflow-1',
     name: 'Community helper',
     description: '',
-    is_enabled: true,
     timezone: 'UTC',
     graph,
   };
@@ -207,15 +210,32 @@ test('variables are lines that can be dragged, removed and undone', async ({
     .locator('[data-handleid="out:event.group.name"]');
   const drop = (id: string) =>
     page.getByTestId(`step-${id}`).locator('[data-handleid="in:text"]');
+  const inputNets = page
+    .getByTestId('in-welcome-text')
+    .locator('[title$=" connected data paths"]');
+  await expect(inputNets).toHaveCount(0);
   await dragTo(page, member, drop('welcome'));
   await expect(lines).toHaveCount(2);
+  await expect(inputNets).toHaveAttribute('title', '1 connected data paths');
   await page
     .getByTestId('variable-sources')
     .getByRole('button', { name: 'Remove this variable' })
     .click();
   await expect(lines).toHaveCount(1);
+  await expect(inputNets).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(lines).toHaveCount(2);
+  await expect(inputNets).toHaveAttribute('title', '1 connected data paths');
+  await page.getByTestId('step-join').hover({ position: { x: 25, y: 20 } });
+  await expect(page.getByTestId('step-welcome')).toHaveClass(/ring-violet-400/);
+  await expect(page.getByTestId('step-answer')).not.toHaveClass(
+    /ring-violet-400/,
+  );
+  await page.getByTestId('step-msg').hover({ position: { x: 25, y: 20 } });
+  await expect(page.getByTestId('step-answer')).toHaveClass(/ring-violet-400/);
+  await expect(page.getByTestId('step-welcome')).not.toHaveClass(
+    /ring-violet-400/,
+  );
   // A step of another flow cannot be used.
   await page.waitForTimeout(400);
   await dragTo(page, member, drop('answer'));
@@ -228,6 +248,50 @@ test('variables are lines that can be dragged, removed and undone', async ({
           .text,
     )
     .toBe('Welcome {{ join.event.group.name }}');
+});
+
+test('sequence-edge controls follow the selected connection', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const edge = (id: string) => page.getByTestId(`rf__edge-flow:${id}:`);
+  const clickEdge = async (id: string) => {
+    // Vertical paths can have zero-width boxes. Use a point on the curve.
+    const point = await edge(id)
+      .locator('path.react-flow__edge-path')
+      .evaluate((el) => {
+        const path = el as SVGPathElement;
+        const local = path.getPointAtLength(path.getTotalLength() / 3);
+        const { x, y } = local.matrixTransform(path.getScreenCTM()!);
+        return { x, y };
+      });
+    await page.mouse.click(point.x, point.y);
+    await page.mouse.move(10, 10);
+  };
+
+  await clickEdge('join');
+  await expect(edge('join')).toHaveClass(/\bselected\b/);
+  const controls = page.locator(
+    '.react-flow__edgelabel-renderer .pointer-events-auto',
+  );
+  await controls.getByTestId('add-step').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('step-picker')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('step-picker')).toHaveCount(0);
+
+  await clickEdge('msg');
+  await expect(edge('join')).not.toHaveClass(/\bselected\b/);
+  await expect(edge('msg')).toHaveClass(/\bselected\b/);
+  await controls.getByRole('button', { name: 'Remove connection' }).click();
+  await expect(edge('msg')).toHaveCount(0);
+  await expect(edge('join')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => calls.saved?.graph.edges)
+    .toEqual([{ from: 'join', to: 'welcome' }]);
 });
 
 test('each chosen event becomes a start, and flows can share a step', async ({
@@ -277,6 +341,110 @@ test('a test run starts from the chosen start', async ({ page }) => {
     start: 'join',
     event: { type: 'group.member_joined' },
   });
+});
+
+test('a test run waits at an ask step for buttons and forms', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await mockWorkflow(page, twoFlows());
+  const sent: Record<string, unknown>[] = [];
+  const ask = 'Which one?\n[Leave / Other]';
+  await page.route('**/api/v1/workflows/workflow-1/test', async (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    const answer = body.answer as Record<string, unknown> | undefined;
+    const base = { execution_uuid: 'run-1', steps: [], session_id: 's' };
+    const data = !answer
+      ? {
+          ...base,
+          status: 'waiting',
+          replies: [ask],
+          question: {
+            interaction_id: 'q1',
+            kind: 'choice',
+            title: 'Which one?',
+            actions: [
+              { id: 'a', label: 'Leave', style: 'primary' },
+              { id: 'b', label: 'Other' },
+            ],
+            fields: [],
+            expires_at: 0,
+          },
+        }
+      : answer.interaction_id === 'q1'
+        ? {
+            ...base,
+            status: 'waiting',
+            replies: [ask, 'Fill in'],
+            question: {
+              interaction_id: 'q2',
+              kind: 'form',
+              title: 'Fill in',
+              actions: [],
+              fields: [
+                { id: 'days', label: 'Days', type: 'number', required: true },
+                {
+                  id: 'urgent',
+                  label: 'Urgent',
+                  type: 'boolean',
+                  required: false,
+                },
+              ],
+              expires_at: 0,
+            },
+          }
+        : {
+            ...base,
+            status: 'completed',
+            replies: [ask, 'Fill in', '2 days'],
+            steps: [
+              {
+                seq: 1,
+                node_id: 'msg',
+                node_type: 'start',
+                node_name: 'msg',
+                status: 'completed',
+              },
+            ],
+          };
+    await route.fulfill({ json: { code: 0, data } });
+  });
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Test run', exact: true }).click();
+  await page.getByLabel('Type a message…').fill('hi');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const question = page.getByTestId('test-question');
+  await expect(question).toContainText('Waiting for your answer');
+  // A new message waits until the question is answered.
+  await page.getByLabel('Type a message…').fill('next');
+  await expect(
+    page.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeDisabled();
+  await question.getByRole('button', { name: 'Leave' }).click();
+  await expect(page.getByTestId('test-answer')).toHaveText('Leave');
+  expect(sent[0]).toMatchObject({ text: 'hi', interactive: true });
+  expect(sent[1]).toMatchObject({
+    answer: { interaction_id: 'q1', action_id: 'a' },
+  });
+  const submit = question.getByRole('button', { name: 'Submit' });
+  await expect(submit).toBeDisabled();
+  await question.getByLabel('Days').fill('2');
+  await question.getByLabel('Urgent').click();
+  await submit.click();
+  await expect(page.getByTestId('test-reply').last()).toHaveText('2 days');
+  await expect(question).toHaveCount(0);
+  await expect(page.getByTestId('test-answer')).toHaveText([
+    'Leave',
+    'Days: 2\nUrgent: ✓',
+  ]);
+  expect(sent[2]).toMatchObject({
+    answer: { interaction_id: 'q2', values: { days: '2', urgent: true } },
+  });
+  // Answered: the conversation goes on.
+  await expect(
+    page.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeEnabled();
 });
 
 test('each pane has one toggle and the canvas scales with the space left', async ({
@@ -345,15 +513,24 @@ test('each variable has its own colour and can be traced', async ({ page }) => {
     all.map((path) => getComputedStyle(path).stroke),
   );
   expect(new Set(strokes).size).toBe(2);
-  // Pointing at an output leaves only its line.
+  // Switching ports on the same card must switch the highlighted variable.
+  const lineFor = (key: string) =>
+    page.locator(
+      `.react-flow__edge-data[data-id^="data:msg:${key}:answer:"] path.react-flow__edge-path`,
+    );
   await page.getByTestId('out-msg-text').hover();
-  await expect
-    .poll(() =>
-      paths.evaluateAll((all) =>
-        all.map((path) => getComputedStyle(path).opacity).sort(),
-      ),
-    )
-    .toEqual(['0.1', '1']);
+  await expect(lineFor('text')).toHaveCSS('opacity', '1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '0.1');
+  await page.getByTestId('out-msg-sender_name').hover();
+  await expect(lineFor('text')).toHaveCSS('opacity', '0.1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '1');
+  // Leaving the port and enabling all variable lines restores both.
+  const allLines = page.getByRole('button', { name: 'All variable lines' });
+  await allLines.click();
+  await expect(allLines).toHaveAttribute('aria-pressed', 'true');
+  await expect(lineFor('text')).toHaveCSS('opacity', '1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '1');
+  await allLines.click();
   // Pointing at a line names it.
   const spot = await paths.first().evaluate((node) => {
     const path = node as SVGPathElement;
@@ -492,6 +669,87 @@ test('long text stays readable and the details pane can be widened', async ({
   await expect
     .poll(async () => (await panel.boundingBox())!.width)
     .toBeGreaterThan(before.width + 80);
+});
+
+test('workflow sandbox sharing is opt-in and survives saving and reopening', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const header = page.locator('header').first();
+  const open = header.getByRole('button', { name: 'Workflow settings' });
+  const save = header.getByRole('button', { name: 'Save', exact: true });
+  const settings = page.getByTestId('workflow-settings');
+  const toggle = settings.getByRole('switch', {
+    name: 'Share this run’s sandbox',
+  });
+  await open.click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await save.click();
+  await expect.poll(() => calls.saved?.graph.share_sandbox).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId('step-welcome')).toBeVisible();
+  await open.click();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await save.click();
+  await expect.poll(() => calls.saved?.graph.share_sandbox).toBeUndefined();
+});
+
+test('a workflow file cannot enable sandbox sharing on import', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const graph = {
+    nodes: [
+      step('msg', 'start', { type: 'message' }),
+      step('imported', 'reply', { text: 'Imported' }, 0, 300),
+    ],
+    edges: [{ from: 'msg', to: 'imported' }],
+    share_sandbox: true,
+  };
+  await page.locator('input[type=file][accept*="json"]').setInputFiles({
+    name: 'workflow.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ graph })),
+  });
+  await expect(page.getByTestId('step-imported')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => calls.saved?.graph.nodes.length).toBe(2);
+  expect(calls.saved?.graph).not.toHaveProperty('share_sandbox');
+});
+
+test('workflow editors without runtime permission cannot change sandbox sharing', async ({
+  page,
+}) => {
+  const workspace = makeWorkspaceEntry(
+    'workspace-playwright',
+    'Playwright Workspace',
+    'local',
+  );
+  workspace.permissions = workspace.permissions.filter(
+    (permission) => permission !== 'runtime.operate',
+  );
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [workspace],
+  });
+  await mockWorkflow(page, { ...twoFlows(), share_sandbox: true });
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  const toggle = page.getByRole('switch', { name: 'Share this run’s sandbox' });
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeDisabled();
 });
 
 test('the canvas gets all the room below one bar', async ({ page }) => {

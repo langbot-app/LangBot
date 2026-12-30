@@ -141,18 +141,36 @@ def _context(trace_id, run_id):
     return trace, secrets.token_hex(8), run, parent[1] if parent else None
 
 
-def _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None):
-    now = time.perf_counter_ns()
+def _clock_pair() -> tuple[int, int]:
+    return time.perf_counter_ns(), time.time_ns()
+
+
+def _emit(
+    ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None, *, clocks=None
+):
+    now, wall = clocks if clocks is not None else _clock_pair()
     end = now if finished_ns is None else finished_ns
     if not started_ns <= end <= now:
         return
+    _write_interval(
+        ctx,
+        name,
+        wall - (now - started_ns),
+        end - started_ns,
+        rpc_id,
+        operation,
+        outcome,
+    )
+
+
+def _write_interval(ctx, name, start_ns, duration_ns, rpc_id, operation, outcome):
     row = {
         "name": name,
         "trace_id": ctx[0],
         "span_id": ctx[1],
         "pid": os.getpid(),
-        "start_ns": time.time_ns() - (now - started_ns),
-        "duration_ns": end - started_ns,
+        "start_ns": start_ns,
+        "duration_ns": duration_ns,
         "outcome": outcome,
     }
     if _process in ("core", "runtime", "box", "plugin"):
@@ -166,6 +184,20 @@ def _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None):
     if operation:
         row["operation"] = operation
     _submit(row)
+
+
+def record_process(
+    name, start_wall_ns, *, duration_ns, operation=None, outcome="ok"
+) -> bool:
+    """Emit an absolute process interval independent of request context and sampling."""
+    if _directory and start_wall_ns and duration_ns >= 0:
+        with contextlib.suppress(Exception):
+            ctx = (secrets.token_hex(16), secrets.token_hex(8), None, None)
+            _write_interval(
+                ctx, name, start_wall_ns, duration_ns, None, operation, outcome
+            )
+            return True
+    return False
 
 
 def record(
@@ -185,6 +217,28 @@ def record(
             ctx = _context(trace_id, run_id)
             if ctx:
                 _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns)
+        except Exception:
+            pass
+
+
+def record_stages(stages, *, trace_id=None, run_id=None, rpc_id=None):
+    """Project completed (name, start, end) intervals using one clock pair."""
+    if not _directory:
+        return
+    clocks = None
+    for stage in stages:
+        try:
+            name, begin, end = stage
+            if not begin:
+                continue
+            ctx = _context(trace_id, run_id)
+            if not ctx:
+                continue
+            # A scheduling delay between clock reads can otherwise map
+            # one shared boundary to two different wall-clock timestamps.
+            if clocks is None:
+                clocks = _clock_pair()
+            _emit(ctx, name, begin, rpc_id, None, "ok", end, clocks=clocks)
         except Exception:
             pass
 

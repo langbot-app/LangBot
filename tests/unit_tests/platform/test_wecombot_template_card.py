@@ -519,6 +519,49 @@ async def test_webhook_stream_queues_cumulative_snapshots_for_followups():
     assert (chunk.content, chunk.is_final) == ('你好', True)
 
 
+@pytest.mark.asyncio
+async def test_webhook_idle_followup_keeps_the_last_stream_snapshot():
+    client = WecomBotClient('', '', '', object(), unified_mode=True)
+    session, _ = client.stream_sessions.create_or_get({'msgid': 'msg-1'})
+    client._encrypt_and_reply = AsyncMock(side_effect=lambda payload, nonce: payload)
+
+    async def poll(*, idle=False):
+        # Force a timeout only on an empty queue, without sleeping in the test.
+        client.stream_poll_timeout = 0 if idle else 0.5
+        payload = await client._handle_post_followup_response({'stream': {'id': session.stream_id}}, 'nonce')
+        return payload['stream']
+
+    assert await poll(idle=True) == {'id': session.stream_id, 'content': '', 'finish': False}
+    assert await client.push_stream_chunk('msg-1', 'Working')
+    first = await poll()
+    assert first == {'id': session.stream_id, 'content': 'Working', 'finish': False}
+    assert await poll(idle=True) == first
+
+    assert await client.push_stream_chunk('msg-1', 'Working on it')
+    assert (await poll())['content'] == 'Working on it'
+    assert (await poll(idle=True))['content'] == 'Working on it'
+
+    assert await client.push_stream_chunk('msg-1', 'Done', is_final=True)
+    final = await poll()
+    assert final == {'id': session.stream_id, 'content': 'Done', 'finish': True}
+    assert await poll(idle=True) == final
+
+
+@pytest.mark.asyncio
+async def test_webhook_idle_retry_replays_a_cached_final_answer():
+    client = WecomBotClient('', '', '', object(), unified_mode=True)
+    client._encrypt_and_reply = AsyncMock(side_effect=lambda payload, nonce: payload)
+    client.stream_poll_timeout = 0
+    # The answer arrives before the webhook stream is registered.
+    await client.set_message('msg-1', 'Done')
+    session, _ = client.stream_sessions.create_or_get({'msgid': 'msg-1'})
+    request = {'stream': {'id': session.stream_id}}
+
+    first = await client._handle_post_followup_response(request, 'nonce')
+    assert first['stream'] == {'id': session.stream_id, 'content': 'Done', 'finish': True}
+    assert await client._handle_post_followup_response(request, 'retry') == first
+
+
 def test_human_input_payload_keeps_action_select_stage_as_buttons():
     payload = build_human_input_template_card_payload(
         {

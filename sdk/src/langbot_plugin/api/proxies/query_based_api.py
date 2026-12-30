@@ -139,5 +139,39 @@ class QueryBasedAPIProxy(pydantic.BaseModel):
             )
         )["results"]
 
+    async def read_knowledge(
+        self,
+        kb_id: str,
+        *,
+        chunk_id: str | None = None,
+        document_id: str | None = None,
+        window: int | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
+        text_offset: int | None = None,
+    ) -> dict[str, Any]:
+        """Read ordered indexed passages in a KB assigned to this query's pipeline.
+
+        Pass a search result's chunk_id for up to three neighbors on each side,
+        or document_id with offset/limit for a page of up to ten source passages.
+        A clipped passage provides next_text_offset for a chunk read with window=0.
+        """
+        selection = {
+            "chunk_id": chunk_id,
+            "document_id": document_id,
+            "window": window,
+            "offset": offset,
+            "limit": limit,
+            "text_offset": text_offset,
+        }
+        return await self.plugin_runtime_handler.call_action(
+            PluginToRuntimeAction.READ_KNOWLEDGE_BASE,
+            {
+                **self._query_ref(),
+                "kb_id": kb_id,
+                **{k: v for k, v in selection.items() if v is not None},
+            },
+        )
+
     class Config:
         arbitrary_types_allowed = True

@@ -207,6 +207,7 @@ class BuildAppStage(stage.BootingStage):
         from ...persistence import bot_command_migration
 
         if deployment.multi_workspace_enabled:
+            ap.cloud_owner_languages = deployment.owner_language_provider
             directory_projection_service = DirectoryProjectionService(
                 ap,
                 deployment.directory_provider,
@@ -451,16 +452,23 @@ class BuildAppStage(stage.BootingStage):
         from ...workflow.schedule_executor import WorkflowScheduledExecutor
 
         conversation_executor = ConversationScheduledExecutor(ap)
+        member_sandbox = ap.schedule_service.resolve_member_sandbox
         ap.scheduler_mgr.registry.replace('conversation', conversation_executor)
         ap.scheduler_mgr.registry.replace(
-            'agent', AgentScheduledExecutor(ap, conversation_executor=conversation_executor)
+            'agent',
+            AgentScheduledExecutor(
+                ap,
+                conversation_executor=conversation_executor,
+                member_sandbox=member_sandbox,
+                bind_agent_run=schedule_repository.bind_agent_run,
+            ),
         )
         ap.scheduler_mgr.registry.replace(
             'box_script', BoxScriptScheduledExecutor(ap, delivery_service=ScheduleDeliveryService(ap))
         )
         ap.scheduler_mgr.registry.replace('bot_message', BotMessageScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('plugin_handler', PluginScheduledExecutor(ap))
-        ap.scheduler_mgr.registry.replace('workflow', WorkflowScheduledExecutor(ap))
+        ap.scheduler_mgr.registry.replace('workflow', WorkflowScheduledExecutor(ap, member_sandbox=member_sandbox))
 
         def schedule_alert(workspace_uuid: str, event: str, details: dict) -> None:
             if event == 'circuit_open' and getattr(ap, 'alert_service', None) is not None:

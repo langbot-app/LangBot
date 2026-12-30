@@ -118,3 +118,25 @@ async def test_query_based_proxy_pipeline_knowledge_helpers():
         },
         None,
     )
+
+
+@pytest.mark.asyncio
+async def test_read_knowledge_includes_query_identity_and_only_the_chosen_selector():
+    action = PluginToRuntimeAction.READ_KNOWLEDGE_BASE
+    page = {"document_id": "doc", "items": [], "next_offset": None}
+    handler = FakeHandler({action: page})
+    proxy = QueryBasedAPIProxy.model_construct(
+        query_id=8, query_uuid="query-uuid", plugin_runtime_handler=handler
+    )
+    assert (
+        await proxy.read_knowledge("kb", chunk_id="chunk", window=0, text_offset=4096)
+        == page
+    )
+    assert (
+        await proxy.read_knowledge("kb", document_id="doc", offset=5, limit=2) == page
+    )
+    base = {"query_id": 8, "query_uuid": "query-uuid", "kb_id": "kb"}
+    assert handler.calls == [
+        (action, {**base, "chunk_id": "chunk", "window": 0, "text_offset": 4096}, None),
+        (action, {**base, "document_id": "doc", "offset": 5, "limit": 2}, None),
+    ]

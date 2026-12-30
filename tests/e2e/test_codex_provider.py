@@ -15,16 +15,8 @@ import pytest
 pytestmark = pytest.mark.e2e
 
 
-def test_codex_provider_disconnected_journey(e2e_client):
-    credentials = {'user': 'codex-e2e@example.com', 'password': 'codex-local-test-password'}
-    initialized = e2e_client.post('/api/v1/user/init', json=credentials)
-    assert initialized.status_code == 200, initialized.text
-    authenticated = e2e_client.post('/api/v1/user/auth', json=credentials)
-    assert authenticated.status_code == 200, authenticated.text
-    headers = {'Authorization': f'Bearer {authenticated.json()["data"]["token"]}'}
-    bootstrap = e2e_client.get('/api/v1/workspaces/bootstrap', headers=headers)
-    assert bootstrap.status_code == 200, bootstrap.text
-    headers['X-Workspace-Id'] = bootstrap.json()['data']['workspaces'][0]['workspace']['uuid']
+def test_codex_provider_disconnected_journey(e2e_client, e2e_headers):
+    headers = e2e_headers
 
     requesters = e2e_client.get('/api/v1/provider/requesters?type=llm', headers=headers)
     assert requesters.status_code == 200, requesters.text

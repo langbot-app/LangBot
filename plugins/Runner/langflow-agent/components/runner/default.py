@@ -210,7 +210,7 @@ class DefaultRunner(Runner):
             timeout=config["timeout"],
         )
 
-        input_text = ctx.input.to_text()
+        input_text = ctx.get_provider_input().text
         session_id = self._get_session_id(ctx)
 
         is_stream = self._should_stream(ctx)

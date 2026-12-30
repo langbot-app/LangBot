@@ -90,7 +90,6 @@ async def test_workflow_service_reconciles_cron_and_interval_triggers():
         'uuid': 'wf-1',
         'name': 'Daily digest',
         'timezone': 'Asia/Shanghai',
-        'is_enabled': True,
         'triggers': [
             {
                 'type': 'schedule',
@@ -122,8 +121,8 @@ async def test_workflow_service_reconciles_cron_and_interval_triggers():
     assert by_key['start-every']['cron_expression'] == '*/15 * * * *'
     assert by_key['start-every']['timezone'] == 'Asia/Shanghai'
 
-    # Disabling archives projected tasks; re-enabling reactivates them cleanly.
-    await service._reconcile_schedules('ws-1', 'wf-1', {**workflow, 'is_enabled': False})
+    # Removing the workflow archives projected tasks; projecting again reactivates them cleanly.
+    await service._reconcile_schedules('ws-1', 'wf-1', None)
     assert await repo.list_tasks('ws-1') == []
     archived = await repo.list_tasks('ws-1', include_archived=True)
     assert all(row['status'] == 'archived' and row['archive_reason'] == 'workflow_start_deleted' for row in archived)
@@ -146,11 +145,10 @@ async def test_startup_projects_schedules_of_workflows_saved_before_the_schedule
         'ws-2': [SimpleNamespace(uuid='wf-3')],
     }
     workflows = {
-        'wf-1': {'name': 'A', 'is_enabled': True, 'triggers': [{'type': 'schedule', 'start': 's', 'every': 45}]},
-        'wf-2': {'name': 'B', 'is_enabled': True, 'triggers': [{'type': 'message', 'start': 'm'}]},
+        'wf-1': {'name': 'A', 'triggers': [{'type': 'schedule', 'start': 's', 'every': 45}]},
+        'wf-2': {'name': 'B', 'triggers': [{'type': 'message', 'start': 'm'}]},
         'wf-3': {
             'name': 'C',
-            'is_enabled': True,
             'triggers': [{'type': 'schedule', 'start': 's', 'cron': '0 8 * * *'}],
         },
     }
@@ -209,7 +207,7 @@ async def test_workflow_scheduled_executor_fans_out_bot_targets_and_isolates_fai
         run_triggered_workflow=run_triggered,
     )
     workflow_service = SimpleNamespace(
-        get_workflow=AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True}),
+        get_workflow=AsyncMock(return_value={'uuid': 'wf-1'}),
     )
     ap = SimpleNamespace(
         workflow_service=workflow_service,
@@ -242,7 +240,7 @@ async def test_workflow_scheduled_executor_fans_out_bot_targets_and_isolates_fai
 async def test_workflow_scheduled_executor_standalone_and_error_classification():
     execute_workflow = AsyncMock(return_value=('exec-9', SimpleNamespace(replies=[])))
     workflow_service = SimpleNamespace(
-        get_workflow=AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True}),
+        get_workflow=AsyncMock(return_value={'uuid': 'wf-1'}),
         execute_workflow=execute_workflow,
     )
     ap = SimpleNamespace(workflow_service=workflow_service, platform_mgr=SimpleNamespace(bots=[]))
@@ -258,13 +256,8 @@ async def test_workflow_scheduled_executor_standalone_and_error_classification()
     missing = await executor.execute(_ctx({'type': 'workflow', 'workflow_uuid': 'wf-404', 'start_step_id': 'start-1'}))
     assert missing.error_bucket == ErrorBucket.PERMANENT_INVALID
 
-    # Disabled workflow -> SKIPPED
-    workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': False})
-    disabled = await executor.execute(_ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'start_step_id': 'start-1'}))
-    assert disabled.error_bucket == ErrorBucket.SKIPPED
-
     # Unavailable bot -> TEMPORARY_UNAVAILABLE
-    workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True})
+    workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1'})
     no_bot = await executor.execute(
         _ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'start_step_id': 'start-1', 'bot_uuid': 'bot-missing'})
     )
@@ -290,7 +283,7 @@ async def test_once_schedule_start_runs_at_the_wall_time_of_the_workflow_zone():
     await service._reconcile_schedules(
         'ws-1',
         'wf-1',
-        {'name': 'Launch', 'timezone': 'Asia/Shanghai', 'is_enabled': True, 'triggers': [trigger]},
+        {'name': 'Launch', 'timezone': 'Asia/Shanghai', 'triggers': [trigger]},
     )
     (task,) = await repo.list_tasks('ws-1')
     assert task['schedule_type'] == 'once'
@@ -307,16 +300,46 @@ async def test_schedules_run_inside_a_tenant_scope_on_cloud(tmp_path):
     import sqlalchemy as sa
     from sqlalchemy.ext.asyncio import create_async_engine
 
+    from langbot.pkg.entity.persistence.schedule import ScheduledTask, ScheduledTaskRun
+    from langbot.pkg.entity.persistence.user import User
     from langbot.pkg.entity.persistence.workflow import Workflow
+    from langbot.pkg.entity.persistence.workspace import Workspace
     from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
     from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
     from langbot.pkg.schedule.engine import SchedulerEngine
 
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "cloud.db"}')
     async with engine.begin() as conn:
-        await conn.run_sync(lambda sync: Workflow.__table__.create(sync))
+        for table in (User, Workspace, Workflow, ScheduledTask, ScheduledTaskRun):
+            await conn.run_sync(lambda sync: table.__table__.create(sync))
+        await conn.execute(
+            sa.insert(Workspace).values(uuid='ws-1', instance_uuid='i', name='Workspace', slug='workspace')
+        )
         await conn.execute(
             sa.insert(Workflow).values(uuid='wf-1', workspace_uuid='ws-1', name='A', graph={'nodes': [], 'edges': []})
+        )
+        # Execute a persisted claim, just as a scheduler worker would after claiming a run.
+        await conn.execute(
+            sa.insert(ScheduledTask).values(
+                uuid='task-1',
+                workspace_uuid='ws-1',
+                owner_type='user',
+                name='Schedule',
+                schedule_type='once',
+                action_type='workflow',
+                action_spec_json={'workflow_uuid': 'wf-1'},
+            )
+        )
+        await conn.execute(
+            sa.insert(ScheduledTaskRun).values(
+                uuid='run-1',
+                workspace_uuid='ws-1',
+                task_uuid='task-1',
+                occurrence_key='test:1',
+                trigger_source='schedule',
+                scheduled_for=dt.datetime(2026, 1, 1),
+                status='running',
+            )
         )
     persistence = PersistenceManager(SimpleNamespace(), mode=PersistenceMode.CLOUD_RUNTIME)
     persistence.db = SimpleNamespace(get_engine=lambda: engine)
@@ -362,6 +385,7 @@ async def test_schedules_run_inside_a_tenant_scope_on_cloud(tmp_path):
         {'start_step_id': 'step'},
         {'input_text': '  '},
         {'input_text': None, 'expected_updated_at': 'x'},
+        {'input_text': None, 'sandbox_scope': 'card-1'},
     ],
 )
 async def test_isolated_message_does_not_accept_delivery_or_arbitrary_steps(extra):
@@ -382,7 +406,7 @@ async def test_workflow_message_validates_revision_start_and_returns_only_bounde
     data = {'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'Draft', 'expected_updated_at': 'v1'}
     node = {'type': 'start', 'id': 'start', 'config': {'type': 'message'}}
     graph = {'nodes': [node], 'edges': [], 'settings': [{'key': 'private', 'value': 'redact-me', 'type': 'secret'}]}
-    flow = {'uuid': 'wf-1', 'is_enabled': True, 'updated_at': 'v1', 'graph': graph}
+    flow = {'uuid': 'wf-1', 'updated_at': 'v1', 'graph': graph}
     runtime = WorkflowRuntime(SimpleNamespace(), replies=[MessageChain([Plain(text='redact-me' + 'y' * 4100)])])
     runtime.step_count = 1
     runtime.step_summaries = [{'name': 'redact-me', 'type': 'start', 'state': 'completed'}]
@@ -410,3 +434,141 @@ async def test_workflow_message_validates_revision_start_and_returns_only_bounde
     assert 'redact-me' not in failure.result_summary
     service.execute_workflow.side_effect = TimeoutError()
     assert (await executor.execute(_ctx(data))).error_bucket == ErrorBucket.DELIVERY_UNKNOWN
+
+
+@pytest.mark.parametrize('requested', [None, 'card-1'])
+async def test_scheduled_workflow_only_passes_host_resolved_sandbox_scope_to_agents(monkeypatch, requested):
+    from langbot.pkg.api.context import ExecutionContext
+    from langbot.pkg.workflow import schedule_executor
+    from langbot.pkg.workflow.agents import run_agent
+    from langbot.pkg.workflow.runtime import WorkflowRuntime
+
+    source = {'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'Draft', 'sandbox_scope': requested}
+    task = _ctx(source)
+    graph = {'nodes': [{'id': 'start', 'type': 'start', 'config': {'type': 'message'}}], 'edges': []}
+    service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value={'graph': graph}),
+        execution_context_for_workspace=AsyncMock(
+            return_value=ExecutionContext(instance_uuid='i', workspace_uuid='ws-1', placement_generation=1)
+        ),
+    )
+    calls = []
+
+    async def run(envelope, binding, *, adapter_context):
+        calls.append(adapter_context)
+        yield SimpleNamespace(content='answer')
+
+    async def execute(context, workflow_uuid, *, runtime=None, **kwargs):
+        runtime = runtime or WorkflowRuntime(context)
+        await run_agent(
+            app,
+            runtime,
+            {},
+            config={'runner': {'id': 'plugin:a/b/c'}, 'runner_config': {'plugin:a/b/c': {}}},
+            text='Draft',
+            deliver=False,
+            use_history=True,
+            step_id='agent',
+            processor_id='worker',
+        )
+        return 'execution-id', runtime
+
+    service.execute_workflow = AsyncMock(side_effect=execute)
+    app = SimpleNamespace(workflow_service=service, agent_run_orchestrator=SimpleNamespace(run=run))
+    resolver = AsyncMock(return_value=SimpleNamespace(owner='owner/board', sandbox_scope='host-resolved'))
+    monkeypatch.setattr(schedule_executor, 'resolve_schedule_plugin', resolver)
+    executor = WorkflowScheduledExecutor(app)
+    result = await executor.execute(task)
+    assert result.status == 'completed'
+    assert len(calls) == 1
+    assert 'host-resolved' not in result.result_summary
+    if requested is None:
+        resolver.assert_not_awaited()
+        assert '_sandbox_scope' not in calls[0]
+    else:
+        resolver.assert_awaited_once_with(app, task, requested)
+        assert calls[0]['_sandbox_scope'] == 'host-resolved'
+        resolver.side_effect = PermissionError('denied')
+        denied = await executor.execute(task)
+        assert denied.error_bucket == ErrorBucket.PERMISSION_DENIED
+        assert service.execute_workflow.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_message_schedule_only_receives_the_creating_members_resolved_group():
+    from dataclasses import replace
+
+    from langbot.pkg.api.context import ExecutionContext
+
+    action = {'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'Draft', 'sandbox_group': 'reports'}
+    task = replace(_ctx(action), agent_creator='schedule:member:alice')
+    graph = {'nodes': [{'id': 'start', 'type': 'start', 'config': {'type': 'message'}}], 'edges': []}
+    service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value={'graph': graph}),
+        execution_context_for_workspace=AsyncMock(
+            return_value=ExecutionContext(instance_uuid='i', workspace_uuid='ws-1', placement_generation=1)
+        ),
+        execute_workflow=AsyncMock(
+            return_value=('execution', SimpleNamespace(replies=[], step_count=0, step_summaries=[]))
+        ),
+    )
+    resolver = AsyncMock(return_value='scheduled-' + 'a' * 64)
+    executor = WorkflowScheduledExecutor(SimpleNamespace(workflow_service=service), member_sandbox=resolver)
+    assert (await executor.execute(task)).status == 'completed'
+    resolver.assert_awaited_once_with(task, 'reports')
+    assert service.execute_workflow.await_args.kwargs['runtime'].sandbox_scope == resolver.return_value
+    for invalid in (replace(task, trigger_depth=1), replace(task, agent_creator='schedule:plugin:alice'), _ctx(action)):
+        assert (await executor.execute(invalid)).error_bucket == ErrorBucket.PERMISSION_DENIED
+    assert resolver.await_count == 1
+    resolver.side_effect = PermissionError('membership removed')
+    assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
+    executor.member_sandbox = None
+    assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
+    assert service.execute_workflow.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_schedule_pinned_from_workflow_list_rejects_same_second_edits(monkeypatch):
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.api.http.service import workflow
+    from langbot.pkg.entity.persistence.base import Base
+    from langbot.pkg.entity.persistence.workflow import Workflow, WorkflowVersion
+    from langbot.pkg.persistence.mgr import PersistenceManager
+
+    instant = dt.datetime(2026, 6, 1, 12)
+    monkeypatch.setattr(workflow, '_utcnow', lambda: instant)
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    try:
+        async with engine.begin() as conn:
+            # Hold both clocks still, even on slow CI workers.
+            raw = await conn.get_raw_connection()
+            await raw.driver_connection.create_function('current_timestamp', 0, lambda: str(instant))
+            tables = [Workflow.__table__, WorkflowVersion.__table__]
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
+        manager = PersistenceManager(SimpleNamespace())
+        manager.db = SimpleNamespace(get_engine=lambda: engine)
+        app = SimpleNamespace(persistence_mgr=manager)
+        service = app.workflow_service = WorkflowService(app)
+        service._reconcile_schedules = AsyncMock()
+        service.execute_workflow = AsyncMock(side_effect=RuntimeError('unexpected execution'))
+        graph = {'nodes': [{'id': 'start', 'type': 'start', 'name': '', 'config': {'type': 'message'}}], 'edges': []}
+        await manager.execute_async(
+            sa.insert(Workflow).values(uuid='wf', workspace_uuid='ws-1', name='Old', graph=graph)
+        )
+        for name in ('Edited', 'Old'):
+            (listed,) = await service.get_workflows('ws-1')
+            action = {
+                'type': 'workflow',
+                'workflow_uuid': 'wf',
+                'input_text': 'Draft',
+                'expected_updated_at': listed['updated_at'],
+            }
+            await service.update_workflow('ws-1', 'wf', {'name': name})
+            response = await WorkflowScheduledExecutor(app).execute(_ctx(action))
+            assert response.status_reason == 'workflow_changed'
+            service.execute_workflow.assert_not_awaited()
+            assert (await service.get_workflow('ws-1', 'wf'))['updated_at'] > listed['updated_at']
+    finally:
+        await engine.dispose()

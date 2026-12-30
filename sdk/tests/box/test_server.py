@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -22,6 +23,7 @@ from aiohttp import WSCloseCode, web
 from langbot_plugin.box import server
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.errors import (
+    BoxFenceCapacityError,
     BoxArtifactNotPreparedError,
     BoxManagedProcessConflictError,
     BoxManagedProcessNotFoundError,
@@ -34,6 +36,7 @@ from langbot_plugin.box.models import (
     SandboxAdmissionGrant,
     SandboxAdmissionRevocation,
 )
+from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.server import (
     AiohttpWSConnection,
     BoxGenerationFence,
@@ -53,6 +56,7 @@ from langbot_plugin.box.security import (
     BOX_PLACEMENT_GENERATION_HEADER,
     BOX_WORKSPACE_HEADER,
 )
+from langbot_plugin.box.start_recovery import FailedStartAttempt
 from langbot_plugin.box.tenancy import (
     box_namespace,
     namespace_session_id,
@@ -62,6 +66,7 @@ from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.entities.io.actions.enums import CommonAction
 from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.entities.io.resp import ActionResponse
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
 
 _ACTION_CONTEXT = ActionContext(
@@ -149,6 +154,9 @@ def mock_runtime():
     runtime.get_sessions_for_workspace = mock.MagicMock(
         return_value=[{"session_id": "s1"}]
     )
+    runtime.session_ids_for_workspace.side_effect = lambda ctx: [
+        item["session_id"] for item in runtime.get_sessions_for_workspace(ctx)
+    ]
     runtime.delete_session = mock.AsyncMock()
     runtime.start_managed_process = mock.AsyncMock(
         return_value={"process_id": "default", "status": "running"}
@@ -328,8 +336,11 @@ async def test_tenant_action_fails_closed_without_workspace_context(
 ):
     handler = _new_handler(mock_connection, mock_runtime)
 
-    with pytest.raises(ValueError, match="trusted Workspace context"):
-        await _invoke(handler, LangBotToBoxAction.CREATE_SESSION, _spec_data())
+    response = await _invoke(handler, LangBotToBoxAction.CREATE_SESSION, _spec_data())
+    assert response.code == 1
+    assert response.message.startswith("ValueError:")
+    assert "trusted Workspace context" in response.message
+    assert response.data["box_error"]["code"] == "BoxError"
 
     mock_runtime.create_session.assert_not_awaited()
 
@@ -409,12 +420,15 @@ async def test_generation_advance_retires_old_sessions_and_rejects_rollback(
 
     assert namespace_session_id(second_context, "shared") != old_physical_id
     mock_runtime.delete_session.assert_awaited_once_with(old_physical_id)
-    with pytest.raises(PermissionError, match="Stale Box placement generation"):
-        await _invoke(
-            first_handler,
-            LangBotToBoxAction.GET_SESSIONS,
-            {},
-        )
+    response = await _invoke(
+        first_handler,
+        LangBotToBoxAction.GET_SESSIONS,
+        {},
+    )
+    assert response.code == 1
+    assert response.message.startswith("BoxStalePlacementError:")
+    assert "Stale Box placement generation" in response.message
+    assert response.data["box_error"]["code"] == "BoxStalePlacementError"
     # RPC-only Workspaces do not allocate relay Events. The Event is created
     # lazily only when a managed-process relay actually waits on the fence.
     assert generation_fence._stale_events == {}
@@ -430,7 +444,7 @@ def test_generation_fence_workspace_records_are_bounded():
     generation_fence.observe(_ACTION_CONTEXT)
     generation_fence.observe(advanced)
 
-    with pytest.raises(PermissionError, match="fence capacity reached"):
+    with pytest.raises(BoxFenceCapacityError, match="fence capacity reached"):
         generation_fence.observe(second_workspace)
 
 
@@ -575,10 +589,16 @@ async def test_unauthenticated_handler_rejects_init_and_exec(
     handler = _new_handler(mock_connection, mock_runtime, authenticated=False)
     handler.bind_action_context(_ACTION_CONTEXT)
 
-    with pytest.raises(PermissionError, match="host control authentication"):
-        await _invoke(handler, LangBotToBoxAction.INIT, {"backend": "local"})
-    with pytest.raises(PermissionError, match="host control authentication"):
-        await _invoke(handler, LangBotToBoxAction.EXEC, _spec_data())
+    response = await _invoke(handler, LangBotToBoxAction.INIT, {"backend": "local"})
+    assert response.code == 1
+    assert response.message.startswith("PermissionError:")
+    assert "host control authentication" in response.message
+    assert response.data["box_error"]["code"] == "BoxError"
+    response = await _invoke(handler, LangBotToBoxAction.EXEC, _spec_data())
+    assert response.code == 1
+    assert response.message.startswith("PermissionError:")
+    assert "host control authentication" in response.message
+    assert response.data["box_error"]["code"] == "BoxError"
 
     mock_runtime.init.assert_not_called()
     mock_runtime.execute.assert_not_awaited()
@@ -623,7 +643,40 @@ async def test_status(handler, mock_runtime):
     resp = await _invoke(handler, LangBotToBoxAction.STATUS, {})
     assert resp.code == 0
     assert resp.data["active_sessions"] == 0
-    mock_runtime.get_status.assert_awaited_once()
+    mock_runtime.get_status.assert_awaited_once_with(action_context=_ACTION_CONTEXT)
+
+
+async def test_status_scopes_failed_starts_to_workspace(mock_connection, tmp_path):
+    runtime = BoxRuntime(mock.Mock(), backends=[], data_dir=tmp_path)
+    ctx_a = _ACTION_CONTEXT.model_copy(update={"workspace_uuid": "ws-a"})
+    ctx_b = _ACTION_CONTEXT.model_copy(update={"workspace_uuid": "ws-b"})
+    attempt = FailedStartAttempt(
+        session_id="failed-a",
+        backend=mock.Mock(),
+        workspace_key=(ctx_a.instance_uuid, ctx_a.workspace_uuid),
+        owned_workspace=(str(tmp_path), 1, 1),
+        failed_at=time.monotonic() - 10,
+    )
+    runtime._failed_start_workspaces[attempt.session_id] = attempt
+
+    async def status(context):
+        handler = _new_handler(mock_connection, runtime)
+        handler.bind_action_context(context)
+        response = await _invoke(handler, LangBotToBoxAction.STATUS, {})
+        assert response.code == 0
+        return response.data
+
+    try:
+        first = await status(ctx_a)
+        second = await status(ctx_b)
+        assert first["failed_start_pending"] == 1
+        assert first["failed_start_oldest_age_sec"] >= 10
+        assert second["failed_start_pending"] == 0
+        assert second["failed_start_oldest_age_sec"] == 0.0
+        assert (await runtime.get_status())["failed_start_pending"] == 1
+    finally:
+        runtime._failed_start_workspaces.clear()
+        await runtime.shutdown()
 
 
 async def test_get_backend_info(handler, mock_runtime):
@@ -765,6 +818,7 @@ async def test_grant_enforced_session_lookup_namespaces_custom_id(
     response = await _invoke(
         handler, LangBotToBoxAction.GET_SESSION, {"session_id": "custom"}
     )
+    assert response.code == 0
     assert response.data["session_id"] == "custom"
     mock_runtime.get_session.assert_called_once_with(_physical_session_id("custom"))
 
@@ -914,12 +968,15 @@ async def test_host_control_rejects_grant_for_another_instance(handler, mock_run
         max_managed_processes=0,
     )
 
-    with pytest.raises(PermissionError, match="trusted instance"):
-        await _invoke(
-            handler,
-            LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT,
-            grant.model_dump(mode="json"),
-        )
+    response = await _invoke(
+        handler,
+        LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT,
+        grant.model_dump(mode="json"),
+    )
+    assert response.code == 1
+    assert response.message.startswith("PermissionError:")
+    assert "trusted instance" in response.message
+    assert response.data["box_error"]["code"] == "BoxError"
     mock_runtime.upsert_sandbox_admission_grant.assert_not_awaited()
 
 
@@ -950,11 +1007,62 @@ async def test_init(handler, mock_runtime):
     assert resp.code == 0
     assert resp.data == {
         "initialized": True,
+        "protocol_version": 1,
+        "capabilities": [
+            "artifact_cache_preflight",
+            "conditional_session_delete",
+            "directory_archive",
+            "durable_workspace_checkpoints",
+            "managed_e2b_pause_reconcile",
+            "managed_process_generation",
+            "managed_process_receipt",
+            "run_outbox",
+            "structured_box_error",
+            "timeout_retirement_recovery",
+            "typed_file_batches",
+            "typed_file_operations",
+        ],
+        "conditional_session_delete": True,
+        "managed_process_generation": True,
+        "managed_process_receipt": True,
+        "run_outbox": True,
+        "typed_file_batches": True,
+        "typed_file_operations": True,
         "network_workspace": False,
         "directory_archive": True,
         "artifact_cache_preflight": True,
     }
     mock_runtime.init.assert_called_once_with(config)
+
+
+@pytest.mark.parametrize("offer, expected", [(1, 1), (2, 2), (7, 2)])
+async def test_init_negotiates_version_without_forwarding_it(
+    handler, mock_runtime, offer, expected
+):
+    mock_runtime.network_workspace = True
+    mock_runtime.managed_turn_release = True
+    resp = await _invoke(
+        handler,
+        LangBotToBoxAction.INIT,
+        {"backend": "docker", "protocol_version": offer, "file_chunk_256k": True},
+    )
+    assert resp.code == 0
+    assert resp.data["protocol_version"] == expected
+    for name in ("network_workspace", "managed_turn_release", "file_chunk_256k"):
+        assert resp.data[name] is True
+        assert name in resp.data["capabilities"]
+    mock_runtime.init.assert_called_once_with({"backend": "docker"})
+    assert (await _invoke(handler, CommonAction.PING, {})).data == {"log_trace": True}
+
+
+@pytest.mark.parametrize("version", [True, False, None, 0, -1, "2", 2.0])
+async def test_init_rejects_invalid_version(handler, mock_runtime, version):
+    resp = await _invoke(
+        handler, LangBotToBoxAction.INIT, {"protocol_version": version}
+    )
+    assert resp.code != 0
+    assert "protocol_version" in resp.message
+    mock_runtime.init.assert_not_called()
 
 
 async def test_exec_preserves_preflight_error_for_the_wire_handler(
@@ -998,6 +1106,54 @@ async def test_shutdown(handler, mock_runtime):
     assert resp.code == 0
     assert resp.data == {}
     mock_runtime.shutdown.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "case", ["success", "unexpected", "unauthorized", "failed", "reinit", "retry"]
+)
+async def test_box_stdio_eof_after_shutdown(case, mock_runtime, caplog):
+    reader = asyncio.StreamReader()
+    conn = StdioConnection(reader, None)
+    handler = _new_handler(conn, mock_runtime, authenticated=case != "unauthorized")
+    if case != "unexpected":
+        if case == "failed":
+            mock_runtime.shutdown.side_effect = RuntimeError("cleanup failed")
+        result = await _invoke(handler, LangBotToBoxAction.SHUTDOWN, {})
+        assert (result.code == 0) == (case not in {"unauthorized", "failed"})
+        if case == "unauthorized":
+            mock_runtime.shutdown.assert_not_awaited()
+        if case == "reinit":
+            assert (await _invoke(handler, LangBotToBoxAction.INIT, {})).code == 0
+        if case == "retry":
+            mock_runtime.shutdown.side_effect = RuntimeError("retry failed")
+            assert (await _invoke(handler, LangBotToBoxAction.SHUTDOWN, {})).code != 0
+
+    reader.feed_eof()
+    with caplog.at_level("INFO"), pytest.raises(ConnectionClosedError):
+        await conn.receive()
+    assert caplog.records[-1].levelname == ("INFO" if case == "success" else "ERROR")
+
+
+async def test_box_late_shutdown_cannot_mark_reinitialized_stdio(mock_runtime):
+    conn = StdioConnection(asyncio.StreamReader(), None)
+    handler = _new_handler(conn, mock_runtime)
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def shutdown(**kwargs):
+        started.set()
+        await resume.wait()
+
+    mock_runtime.shutdown.side_effect = shutdown
+    task = asyncio.create_task(_invoke(handler, LangBotToBoxAction.SHUTDOWN, {}))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert not conn.expecting_eof
+        assert (await _invoke(handler, LangBotToBoxAction.INIT, {})).code == 0
+    finally:
+        resume.set()
+        result = await task
+    assert result.code == 0
+    assert not conn.expecting_eof
 
 
 # ── App factory ──────────────────────────────────────────────────────
@@ -1798,3 +1954,146 @@ async def test_action_failures_are_counted_on_the_runtime(mock_runtime):
     assert mock_runtime.event_counts.snapshot() == {
         "action_failed.box_exec.ValueError": 1
     }
+
+
+async def test_wraps_error_with_null_data(handler, monkeypatch):
+    error = ActionResponse.error("BoxValidationError: invalid", data=None)
+    # The factory normalizes None to {}, so simulate a handler returning null.
+    monkeypatch.setattr(error, "data", None)
+    handler.actions[LangBotToBoxAction.EXEC.value] = mock.AsyncMock(return_value=error)
+    handler._wrap_box_errors()
+
+    response = await _invoke(handler, LangBotToBoxAction.EXEC, {})
+    assert response is error
+    assert response.data["box_error"]["code"] == "BoxValidationError"
+
+
+async def test_exec_wraps_raised_and_returned_errors(handler, mock_runtime):
+    from langbot_plugin.box.errors import BoxSessionRetiredByTimeoutError
+
+    response = await _invoke(handler, LangBotToBoxAction.EXEC, {})
+    assert response.message.startswith("BoxValidationError:")
+    assert response.data["box_error"]["code"] == "BoxValidationError"
+    mock_runtime.execute.side_effect = BoxSessionRetiredByTimeoutError(
+        "gone", retired_generation="g1"
+    )
+    response = await _invoke(handler, LangBotToBoxAction.EXEC, _spec_data())
+    assert response.message == "BoxSessionRetiredByTimeoutError: gone"
+    assert response.data["box_error"]["details"] == {"retired_generation": "g1"}
+
+
+def test_all_box_actions_declare_admission_boundary():
+    # These reads have their own status policies. Transfer disposal must
+    # remain possible after an expired grant.
+    assert {action.value for action in LangBotToBoxAction} - (
+        BoxServerHandler._SANDBOX_ACTIONS | BoxServerHandler._HOST_CONTROL_ACTIONS
+    ) == {
+        LangBotToBoxAction.DELETE_FILE_TRANSFER.value,
+        LangBotToBoxAction.STATUS.value,
+        LangBotToBoxAction.GET_STORAGE_ANALYSIS.value,
+    }
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        LangBotToBoxAction.DELETE_SESSION_GENERATION,
+        LangBotToBoxAction.FILE_OPERATION,
+        LangBotToBoxAction.RENEW_MANAGED_TURN,
+    ],
+)
+async def test_admission_before_new_tenant_actions(handler, mock_runtime, action):
+    mock_runtime.admission_required = True
+    mock_runtime.require_sandbox_admission = mock.AsyncMock(
+        side_effect=BoxSessionNotFoundError("no grant")
+    )
+    handler._generation_fence.activate = mock.AsyncMock()
+    response = await _invoke(handler, action, {})
+    assert response.code != 0 and "no grant" in response.message
+    handler._generation_fence.activate.assert_not_awaited()
+
+
+async def test_typed_file_operation_requires_a_bound_session_and_no_command(
+    handler, mock_runtime
+):
+    import json
+
+    record = {
+        "ok": True,
+        "content": "中" * 680,
+        "truncated": False,
+        "truncated_by": None,
+        "start_line": 1,
+        "end_line": 1,
+        "next_offset": None,
+        "max_lines": 2000,
+        "max_bytes": 2048,
+    }
+    mock_runtime.execute_file_operation = mock.AsyncMock(
+        return_value=BoxExecutionResult(
+            session_id=_physical_session_id("s1"),
+            backend_name="host",
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=0,
+            stdout=json.dumps(record),
+            duration_ms=2,
+        )
+    )
+    session = {"session_id": "s1", "expected_session_generation": "g1"}
+    read = {"op": "read", "path": "/workspace/资料.txt"}
+    action = LangBotToBoxAction.FILE_OPERATION
+    payload = {"session": session, "operation": read}
+    for bad in [
+        _spec_data(expected_session_generation="g1"),
+        {**payload, "session": {"session_id": "s1"}},
+        {**payload, "session": {**session, "cmd": "echo hi"}},
+        {**payload, "session": {**session, "env": {"A": "B"}}},
+        {**payload, "operation": {**read, "script": "print(0)"}},
+        {**payload, "operation": {**read, "op": "exec"}},
+        {**payload, "cmd": "echo hi"},
+    ]:
+        invalid = await _invoke(handler, action, bad)
+        assert invalid.code != 0
+    mock_runtime.execute.assert_not_awaited()
+    mock_runtime.execute_file_operation.assert_not_awaited()
+    response = await _invoke(handler, action, payload)
+    assert response.code == 0
+    assert response.data["session_id"] == "s1"
+    spec, request = mock_runtime.execute_file_operation.await_args.args
+    assert spec.session_id == _physical_session_id("s1") and not spec.cmd
+    assert request.path == read["path"] and request.op == "read"
+    assert response.data["file_result"] == record and "stdout" not in response.data
+    mock_runtime.execute_file_operation.return_value.stdout = '{"ok": true, "content":'
+    incomplete = await _invoke(handler, action, payload)
+    assert not incomplete.data["file_result"]["ok"]
+
+
+async def test_process_receipt_reaches_stop_and_requires_its_session(
+    handler, mock_runtime
+):
+    action = LangBotToBoxAction.STOP_MANAGED_PROCESS
+    data = {
+        "session_id": "s1",
+        "process_id": "p3",
+        "expected_process_generation": "a" * 32,
+    }
+    for broken in [
+        data,
+        {
+            **data,
+            "expected_session_generation": "g1",
+            "expected_process_generation": "",
+        },
+    ]:
+        assert (await _invoke(handler, action, broken)).code != 0
+        mock_runtime.stop_managed_process.assert_not_called()
+    result = await _invoke(
+        handler, action, {**data, "expected_session_generation": "g1"}
+    )
+    assert result.code == 0
+    mock_runtime.stop_managed_process.assert_awaited_once_with(
+        _physical_session_id("s1"),
+        "p3",
+        expected_session_generation="g1",
+        expected_process_generation="a" * 32,
+    )

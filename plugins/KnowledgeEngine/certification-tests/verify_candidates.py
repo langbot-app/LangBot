@@ -22,7 +22,7 @@ from langbot_plugin.runtime.plugin.dependency_environment import PluginDependenc
 from langbot_plugin.runtime.plugin.worker_launcher import PluginWorkerLauncher
 from langbot_plugin.entities.io.context import PluginWorkerPolicy
 
-NAMES = ['LangRAG', 'LongTermMemory']
+NAMES = ['LangRAG', 'LongTermMemory', 'WeKnoraConnector']
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -82,8 +82,12 @@ async def verify(out):
         print(name, artifact.plugin_version, digest, flush=True)
         child_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1',
                      'PYTHONPATH': os.pathsep.join([str(dist.locate_file('')), str(env.site_packages_path)])}
-        result = subprocess.run([sys.executable, str(Path(__file__).with_name('sdk_rpc_probe.py')),
-                                 str(artifact.code_path), str(out), name, digest],
+        if name == 'WeKnoraConnector':
+            child_env['KE_PROBE_PLUGIN_NAME'] = name
+            probe = [str(Path(__file__).with_name('shared_subprocess_probe.py')), str(artifact.code_path)]
+        else:
+            probe = [str(Path(__file__).with_name('sdk_rpc_probe.py')), str(artifact.code_path), str(out), name, digest]
+        result = subprocess.run([sys.executable, *probe],
                                 cwd=artifact.code_path, env=child_env, text=True, capture_output=True, timeout=100)
         (out / (name + '-rpc.log')).write_text(result.stdout + result.stderr)
         assert result.returncode == 0, result.stdout + result.stderr

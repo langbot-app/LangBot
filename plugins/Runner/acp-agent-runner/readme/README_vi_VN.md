@@ -4,10 +4,12 @@
 
 Chạy tác nhân lập trình tương thích Agent Client Protocol dưới dạng LangBot Runner.
 
+Phiên bản này yêu cầu `langbot-plugin>=0.7.37,<0.8`. Hãy dùng Core, Plugin Runtime và SDK từ cùng một bản mã nguồn. Runtime từ chối gói không tương thích trước khi tải Runner.
+
 ## Thông tin gói
 
 - **Runner ID**: `plugin:langbot-team/ACPAgentRunner/default`
-- **Phiên bản**: `0.1.4`
+- **Phiên bản**: `0.1.24`
 - **Kho mã nguồn**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner)
 
 ## Khả năng chính

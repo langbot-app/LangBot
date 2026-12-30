@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import typing
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from langbot_plugin.api.entities.builtin.provider.message import (
@@ -57,7 +57,7 @@ class ToolCallRequest:
     def from_raw(cls, raw: typing.Any) -> "ToolCallRequest":
         if isinstance(raw, ToolCall):
             return cls(
-                id=raw.id,
+                id=raw.id or _new_tool_call_id(),
                 type=raw.type,
                 name=raw.function.name if raw.function else "",
                 arguments=raw.function.arguments if raw.function else "",
@@ -82,6 +82,19 @@ class ToolCallRequest:
             )
 
         return cls(id=_new_tool_call_id(), name="", arguments="")
+
+    @classmethod
+    def from_batch(cls, calls: list[ToolCall]) -> list["ToolCallRequest"]:
+        """Keep the first usable provider ID so every result has a unique match in this turn."""
+        requests = []
+        seen: set[str] = set()
+        for call in calls:
+            request = cls.from_raw(call)
+            if not request.id.strip() or request.id in seen:
+                request = replace(request, id=_new_tool_call_id())
+            seen.add(request.id)
+            requests.append(request)
+        return requests
 
     def to_tool_call(self) -> ToolCall:
         return ToolCall(
@@ -154,6 +167,10 @@ class AgentLoopHooks:
 
     async def recover_context_overflow(self, messages: list[Message], error: Exception) -> list[Message] | None:
         return None
+
+    async def recover_content_policy(self, error: Exception) -> bool:
+        """Drop context that may have caused a content-review refusal before one retry."""
+        return False
 
     async def before_tool_call(self, prepared: PreparedToolCall) -> PreparedToolCall:
         return prepared

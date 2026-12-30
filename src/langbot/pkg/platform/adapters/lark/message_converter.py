@@ -32,7 +32,7 @@ from langbot_plugin.api.entities.builtin.platform import message as platform_mes
 _LARK_MARKDOWN_IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
 _LARK_PARAGRAPH_PATTERN = re.compile(r'\n\s*\n')
 _LARK_MULTIPLE_NEWLINES_PATTERN = re.compile(r'\n{3,}')
-_LARK_MENTION_PATTERN = re.compile(r'@_user_\d+')
+_LARK_MENTION_PATTERN = re.compile(r'@_user_\d+|@_all(?![0-9A-Za-z_])')
 
 
 class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
@@ -409,7 +409,18 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             if match.start() > pos:
                 result.append({'tag': 'text', 'text': text[pos : match.start()], 'style': []})
             mention = mention_by_key.get(match.group(0))
-            if mention:
+            if match.group(0) == '@_all':
+                # Feishu keeps an @all as a bare @_all token and often omits it from
+                # `mentions`, so the text token is the only reliable signal.
+                result.append(
+                    {
+                        'tag': 'at',
+                        'user_id': 'all',
+                        'user_name': getattr(mention, 'name', ''),
+                        'style': [],
+                    }
+                )
+            elif mention:
                 identity = getattr(mention, 'id', None)
                 if isinstance(identity, dict):
                     identity = identity.get('open_id') or identity.get('user_id')

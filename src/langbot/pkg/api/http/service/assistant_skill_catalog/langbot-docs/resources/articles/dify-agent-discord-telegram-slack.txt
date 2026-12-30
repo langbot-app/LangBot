@@ -11,9 +11,11 @@ Want your Dify Agent to break free from the browser and chat directly in WeChat,
 **Dify** is one of the hottest AI app development platforms, offering visual Agent orchestration, 50+ built-in tools, and RAG knowledge bases. Together, they let you build a multi-platform AI assistant fast.
 
 ## Deploy LangBot
-Install with one command:
+One command installs and starts LangBot (macOS/Linux; Windows PowerShell: `irm https://langbot.app/install.ps1 | iex`):
 ```bash
 curl -fsSL https://langbot.app/install.sh | bash
+
+# Windows PowerShell: irm https://langbot.app/install.ps1 | iex
 ```
 Visit `http://127.0.0.1:5300` and register an admin account:
 

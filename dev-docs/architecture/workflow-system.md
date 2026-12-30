@@ -41,6 +41,8 @@ New step capabilities belong in this catalog, not in a step.
 
 Any step except starts and conditions may set `on_error: continue` and gets an `error` output; `flow.RETRYABLE` steps may set `retry`. Runs of one person in one chat are serialized per workflow (`WorkflowService.execute_workflow`), except nested and test runs.
 
+For synchronous `agent` and `call` steps targeting an Agent, Runner cancellation fails the step without retrying. The result observer captures `run.cancelled` before message normalization drops it. Once the stream closes, the workflow discards pending text and raises the same `RunnerExecutionError` with code `cancelled` that normalization raises for a cancellation-coded `run.failed`. The usual `on_error` policy applies. Live messages already delivered are unaffected.
+
 ## Event actions
 
 `platform` steps run event actions through `execute_platform_tool`, bound to the event like an Agent run. `check_event_action` rejects an action its event does not offer or has no target for, and validation reports `event_action_mismatch` when no start of the flow offers it. Replies to other events than messages are `event_reply`, so adapters' `reply_to_event` applies. `ask` is `request_interaction`: it uses `InteractionManager` with processor type `workflow`. In a test run actions return the simulated result in the same shape as a real one.

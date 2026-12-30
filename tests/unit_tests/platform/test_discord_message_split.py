@@ -112,6 +112,22 @@ def test_split_hard_cut_keeps_emoji_sequences_and_combining_marks():
     assert all(len(chunk) <= 2000 for chunk in chunks)
 
 
+def test_split_keeps_flag_when_hard_cut_would_split_it():
+    flag = '\U0001f1e8\U0001f1f3'
+    head = 'a' * 1999
+    tail = flag + ' is available'
+    assert split_discord_text(head + tail) == [head, tail]
+
+
+def test_split_keeps_pairing_in_a_run_of_regional_indicators():
+    first = '\U0001f1e8\U0001f1f3'
+    second = '\U0001f1ef\U0001f1f5'
+    for head_length in (1997, 1998):
+        head = 'a' * head_length + first
+        tail = second + '!'
+        assert split_discord_text(head + tail) == [head, tail]
+
+
 def test_split_closes_and_reopens_code_fences():
     code = '\n'.join(f'print({i})  # some code' for i in range(300))
     text = 'Here is the code:\n```python\n' + code + '\n```\nDone.'
@@ -127,6 +143,25 @@ def test_split_closes_and_reopens_code_fences():
     for chunk in chunks[:-1]:
         assert chunk.endswith('\n```')
     assert chunks[-1].endswith('```\nDone.')
+    body_lines = [line for chunk in chunks for line in chunk.split('\n') if line.startswith('print(')]
+    assert body_lines == code.split('\n')
+
+
+def test_split_one_line_code_block_does_not_open_a_fence():
+    text = '```pip install langbot```\n' + long_reply(4000)
+    chunks = split_discord_text(text)
+    # Plain text stays plain: no fence is closed or reopened around it.
+    assert '\n'.join(chunks) == text
+
+    code = '\n'.join(f'print({i})' for i in range(400))
+    text = '```pip install langbot```\n```python\n' + code + '\n```'
+    chunks = split_discord_text(text)
+    assert len(chunks) > 1
+    assert chunks[0].startswith('```pip install langbot```\n```python\n')
+    for chunk in chunks[1:]:
+        assert chunk.startswith('```python\nprint(')
+    for chunk in chunks[:-1]:
+        assert chunk.endswith('\n```')
     body_lines = [line for chunk in chunks for line in chunk.split('\n') if line.startswith('print(')]
     assert body_lines == code.split('\n')
 

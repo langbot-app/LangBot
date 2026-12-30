@@ -23,8 +23,70 @@ const edgeFrom = (slot: Slot, to: string): WorkflowEdge => ({
   ...(slot.branch ? { branch: slot.branch } : {}),
 });
 
+interface NodeIndex {
+  count: number;
+  byId: Map<string, WorkflowStep>;
+  starts: WorkflowStep[];
+}
+
+interface EdgeIndex {
+  count: number;
+  /** Positions in `graph.edges`, by the step each edge leaves or enters. */
+  out: Map<string, number[]>;
+  in: Map<string, number[]>;
+  walks: Map<string, Walk>;
+}
+
+interface Walk {
+  order: string[];
+  seen: Set<string>;
+}
+
+// Graphs are replaced, not changed, on every edit, so each array is indexed
+// once. The length check keeps an array that was changed in place correct.
+const nodeIndexes = new WeakMap<WorkflowStep[], NodeIndex>();
+const edgeIndexes = new WeakMap<WorkflowEdge[], EdgeIndex>();
+
+function nodeIndex(graph: WorkflowGraph): NodeIndex {
+  const known = nodeIndexes.get(graph.nodes);
+  if (known && known.count === graph.nodes.length) return known;
+  const byId = new Map<string, WorkflowStep>();
+  for (const node of graph.nodes)
+    if (!byId.has(node.id)) byId.set(node.id, node);
+  const index = {
+    count: graph.nodes.length,
+    byId,
+    starts: graph.nodes.filter((node) => node.type === 'start'),
+  };
+  nodeIndexes.set(graph.nodes, index);
+  return index;
+}
+
+function edgeIndex(graph: WorkflowGraph): EdgeIndex {
+  const known = edgeIndexes.get(graph.edges);
+  if (known && known.count === graph.edges.length) return known;
+  const index: EdgeIndex = {
+    count: graph.edges.length,
+    out: new Map(),
+    in: new Map(),
+    walks: new Map(),
+  };
+  graph.edges.forEach((edge, position) => {
+    for (const [map, key] of [
+      [index.out, edge.from],
+      [index.in, edge.to],
+    ] as const) {
+      const list = map.get(key);
+      if (list) list.push(position);
+      else map.set(key, [position]);
+    }
+  });
+  edgeIndexes.set(graph.edges, index);
+  return index;
+}
+
 export function stepById(graph: WorkflowGraph, id: string) {
-  return graph.nodes.find((node) => node.id === id);
+  return nodeIndex(graph).byId.get(id);
 }
 
 export function childAt(graph: WorkflowGraph, slot: Slot): string | undefined {
@@ -32,32 +94,57 @@ export function childAt(graph: WorkflowGraph, slot: Slot): string | undefined {
 }
 
 export function startsOf(graph: WorkflowGraph): WorkflowStep[] {
-  return graph.nodes.filter((node) => node.type === 'start');
+  return [...nodeIndex(graph).starts];
 }
 
 export const triggerOf = (step: WorkflowStep) =>
   step.config as unknown as WorkflowTrigger;
+
+/** Steps reachable from `id`, level by level, each level in edge order. */
+function cachedWalk(
+  graph: WorkflowGraph,
+  id: string,
+  direction: 'up' | 'down',
+): Walk {
+  const index = edgeIndex(graph);
+  const key = `${direction}:${id}`;
+  const known = index.walks.get(key);
+  if (known) return known;
+  const near = direction === 'up' ? index.in : index.out;
+  const seen = new Set<string>();
+  const order: string[] = [];
+  let queue = [id];
+  while (queue.length) {
+    const hits = queue.flatMap((item) => near.get(item) ?? []);
+    hits.sort((left, right) => left - right);
+    const next: string[] = [];
+    for (const position of hits) {
+      const edge = graph.edges[position];
+      const far = direction === 'up' ? edge.from : edge.to;
+      if (far !== id && !seen.has(far)) {
+        seen.add(far);
+        order.push(far);
+        next.push(far);
+      }
+    }
+    queue = next;
+  }
+  const result = { order, seen };
+  index.walks.set(key, result);
+  return result;
+}
 
 function walk(
   graph: WorkflowGraph,
   id: string,
   direction: 'up' | 'down',
 ): string[] {
-  const seen: string[] = [];
-  let queue = [id];
-  while (queue.length) {
-    const next: string[] = [];
-    for (const edge of graph.edges) {
-      const [near, far] =
-        direction === 'up' ? [edge.to, edge.from] : [edge.from, edge.to];
-      if (queue.includes(near) && far !== id && !seen.includes(far)) {
-        seen.push(far);
-        next.push(far);
-      }
-    }
-    queue = next;
-  }
-  return seen;
+  return [...cachedWalk(graph, id, direction).order];
+}
+
+/** Whether `to` can be reached by following connections from `from`. */
+function reaches(graph: WorkflowGraph, from: string, to: string) {
+  return cachedWalk(graph, from, 'down').seen.has(to);
 }
 
 /** Every step that may run before this one, starts first. */
@@ -84,8 +171,11 @@ export function upstreamStarts(
   graph: WorkflowGraph,
   id: string,
 ): WorkflowStep[] {
-  const up = new Set([id, ...walk(graph, id, 'up')]);
-  return startsOf(graph).filter((step) => up.has(step.id));
+  // Few steps are starts, so look down from each of them: those walks are
+  // shared by every step that asks.
+  return nodeIndex(graph).starts.filter(
+    (step) => step.id === id || reaches(graph, step.id, id),
+  );
 }
 
 export function newStepId(graph: WorkflowGraph, type: WorkflowStepType) {
@@ -105,7 +195,7 @@ export function canConnect(
   const target = stepById(graph, to);
   if (!source || !target || from === to) return false;
   if (target.type === 'start' || STEP_META[source.type]?.terminal) return false;
-  return !downstreamIds(graph, to).includes(from);
+  return !reaches(graph, to, from);
 }
 
 /** Connect a slot to a step; a slot leads to one step, so it replaces the old one. */

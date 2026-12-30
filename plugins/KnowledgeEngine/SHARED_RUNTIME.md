@@ -1,6 +1,6 @@
 # KnowledgeEngine shared-runtime source gate
 
-**All five KnowledgeEngine plugins declare shared placement** (`sharedRuntime: shared-runtime-v1` + `componentModel: stateless-v1`): LangRAG, LongTermMemory, DifyDatasetsConnector, FastGPTConnector and RAGFlowConnector. Placement and certification are separate: no signature, marketplace publication, Cloud admission, sandbox, real-provider execution, or production readiness is claimed here. The sections below record what is proven per plugin and what remains a release/certification gate; a gate that is not yet satisfied is listed as such rather than treated as a reason to stay dedicated.
+**All six KnowledgeEngine plugins declare shared placement** (`sharedRuntime: shared-runtime-v1` + `componentModel: stateless-v1`): LangRAG, LongTermMemory, DifyDatasetsConnector, FastGPTConnector, RAGFlowConnector and WeKnoraConnector. Placement and certification are separate: no signature, marketplace publication, Cloud admission, sandbox, real-provider execution, or production readiness is claimed here. The sections below record what is proven per plugin and what remains a release/certification gate; a gate that is not yet satisfied is listed as such rather than treated as a reason to stay dedicated.
 
 ## LangRAG evidence and limits
 
@@ -22,7 +22,7 @@ Dify, FastGPT, and RAGFlow now serialize mutations and fence ambiguous errors pe
 
 The Host may already persist `IngestionResult.document_id` and pass that upstream ID on delete, but this source alone cannot prove which deployed Host revision is used. Provider DELETE acknowledgements here are not yet verified with an authoritative upstream list/readback, and an upload timeout after remote commit leaves a durable pending intent requiring manual reconciliation. Config KB tombstones must not precede cleanup of outstanding mappings; the Host needs to retain the file row until verified upstream absence. For RAGFlow, an acknowledged upload followed by failed parse needs reconciliation rather than blind reupload. Existing connector fixture tests written for deleting arbitrary unrecorded IDs now fail by design; cancellation fixtures with deliberately detached Host commits no longer model the SDK-owned revocable action. Replacement fixture tests cover per-knowledge-base fencing and sibling isolation, fence persistence across a worker restart, fence clearing on knowledge-base deletion, ambiguous provider/transport failures, non-fencing of deterministic validation errors and pre-dispatch cancellation, refusal (and retry) when the persisted fence store cannot be read, deletion refusing a mapping recorded for another upstream target, and the revocation hook. For FastGPT and RAGFlow the fixture tests additionally cover the fence lifecycle: an unpersistable pre-dispatch fence aborting the mutation before any provider request without leaving a stale fence, a response that fails validation (an undecodable body) keeping the knowledge base fenced and refusing the next mutation, a cancellation that lands after the provider acknowledgement but before the Host mapping/tombstone write keeping the fence, an unknown GraphRAG outcome stopping the RAGFlow chain before RAPTOR, and a later successful operation never clearing an earlier unresolved operation's fence. Real upstream A/B ingestion, deletion absence and cancellation/revision proof remain release gates.
 
-The items above are **certification and release gates, not placement blockers**: an ambiguous upstream outcome needs the same manual reconciliation under dedicated placement, so they do not justify staying dedicated. All three connectors declare shared placement. No published certification is claimed for them yet.
+The items above are **certification and release gates, not placement blockers**: an ambiguous upstream outcome needs the same manual reconciliation under dedicated placement, so they do not justify staying dedicated. All four connectors declare shared placement. No published certification is claimed for them yet.
 
 The real-child two-binding probe `certification-tests/shared_subprocess_probe.py` now also takes a
 connector directory: one controller/plugin/component graph attaches two `InstallationBinding` Workspaces
@@ -31,6 +31,5 @@ create/ingest/retrieve/delete per binding against local Host and provider fixtur
 to ingest with its own document id and file bytes, to retrieve only hits carrying its own credentials, to keep
 its own `api_key` under the same Host storage key, and to delete using only its own recorded upstream id, with
 the provider call log partitioned per binding. `certification-tests/verify_candidates.py` now builds and
-exercises all five KnowledgeEngine archives, LongTermMemory included. These remain local fixtures: live
+exercises the LangRAG, LongTermMemory and WeKnoraConnector archives. These remain local fixtures: live
 provider acceptance is still a release gate.
-

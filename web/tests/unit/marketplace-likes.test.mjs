@@ -111,6 +111,7 @@ test('legacy marketplace search converts hot sorting while preserving filters', 
   }
   const { CloudServiceClient } = load('app/infra/http/CloudServiceClient.ts', {
     './BaseHttpClient': { BaseHttpClient },
+    '@/lib/space-link': load('lib/space-link.ts'),
     '@/app/infra/entities/plugin': {},
   });
   const result = await new CloudServiceClient().searchMarketplaceExtensions({

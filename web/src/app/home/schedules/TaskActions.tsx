@@ -22,6 +22,7 @@ import type {
   ScheduledTask,
   ScheduledTaskRun,
 } from '@/app/infra/entities/schedule';
+import { isSandboxEditLocked, isSandboxGroupLocked } from './helpers';
 
 export interface TaskOperations {
   trigger: (task: ScheduledTask) => Promise<void>;
@@ -54,6 +55,8 @@ export default function TaskActions({
   const stop = (event: React.SyntheticEvent) => event.stopPropagation();
   const archived = task.status === 'archived';
   const canRun = canManage && !archived && task.status !== 'needs_rebind';
+  const groupLocked = isSandboxGroupLocked(task);
+  const editLocked = isSandboxEditLocked(task);
 
   if (!canManage)
     return row ? (
@@ -95,6 +98,7 @@ export default function TaskActions({
         className={row ? 'size-8' : undefined}
         title={t('schedules.resume')}
         aria-label={t('schedules.resume')}
+        disabled={groupLocked}
         onClick={(event) => {
           stop(event);
           void operations.resume(task);
@@ -123,6 +127,7 @@ export default function TaskActions({
           className={row ? 'size-8' : undefined}
           title={t('schedules.trigger')}
           aria-label={t('schedules.trigger')}
+          disabled={groupLocked}
           onClick={() => void operations.trigger(task)}
         >
           <Zap className="size-4" />
@@ -134,6 +139,7 @@ export default function TaskActions({
         <Button
           variant="outline"
           size="sm"
+          disabled={editLocked}
           onClick={() => operations.edit(task)}
         >
           <Pencil className="size-4" />
@@ -154,7 +160,10 @@ export default function TaskActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onClick={stop}>
           {row && !archived && (
-            <DropdownMenuItem onSelect={() => operations.edit(task)}>
+            <DropdownMenuItem
+              disabled={editLocked}
+              onSelect={() => operations.edit(task)}
+            >
               <Pencil className="size-4" />
               {t('common.edit')}
             </DropdownMenuItem>

@@ -10,18 +10,18 @@ metadata:
     zh_Hans: {{ runner_description | yaml_string }}
 spec:
   usages: [agent]
-  capabilities:
-    knowledge_retrieval: true
+  capabilities: {}
   permissions:
-    knowledge_bases: [retrieve]
+    models: [invoke]
   config:
-    - name: knowledge-bases
-      type: knowledge-base-multi-selector
+    - name: model
+      type: llm-model-selector
       label:
-        en_US: Knowledge bases (optional)
-        zh_Hans: 知识库（可选）
-        ja_JP: ナレッジベース（任意）
-      default: []
+        en_US: Model
+        zh_Hans: 模型
+        ja_JP: モデル
+      required: true
+      default: ''
 execution:
   python:
     path: ./{{ runner_name }}.py

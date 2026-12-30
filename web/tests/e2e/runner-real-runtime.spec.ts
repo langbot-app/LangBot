@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openRunnerPage } from '../runner-onboarding';
 
 test.skip(
   !process.env.LANGBOT_RUNNER_PIPELINE_ID,
@@ -14,23 +15,7 @@ test('real backend and SDK: save, copy and execute with extensions off', async (
   const token = process.env.LANGBOT_RUNNER_TOKEN!;
   const runnerId = 'plugin:e2e/agent-runner-qa/default';
   const headers = { Authorization: `Bearer ${token}` };
-  await page.addInitScript(
-    ({ token }) => {
-      localStorage.setItem('token', token);
-      localStorage.setItem('userEmail', 'admin@langbot.test');
-      localStorage.setItem('langbot_language', 'en-US');
-      for (const key of [
-        'langbot_sidebar_guide_v1',
-        'langbot_pipeline_setup_guide_v1',
-      ]) {
-        localStorage.setItem(key, 'completed');
-      }
-    },
-    { token },
-  );
-  await page.goto(`/home/pipelines?id=${pipelineId}`, {
-    waitUntil: 'domcontentloaded',
-  });
+  await openRunnerPage(page, token, `/home/pipelines?id=${pipelineId}`);
   await page.getByRole('button', { name: 'Skip', exact: true }).click();
   await page
     .getByRole('dialog')

@@ -1,0 +1,18 @@
+# Can I use Claude Code or Codex inside chat apps?
+
+> Yes. Official Claude Code, Codex, and ACP runner plugins in the Marketplace let you connect coding agents to WeChat, Lark, DingTalk, Telegram, and other chat apps for remote collaboration.
+
+Yes. The LangBot Plugin Marketplace provides official **Claude Code**, **Codex**, and **ACP** runner plugins so you can bring terminal coding agents into your chat apps.
+
+## How to Use Coding Agents in Chat Apps
+- **Install the runner plugin**: Install the `Claude Code` or `Codex` runner from the Marketplace and select it in your Chat runner settings (the corresponding `claude` / `codex` CLI must be installed and configured in the environment where the plugin runs).
+- **Private desktop threads & session resume**: On a dedicated personal self-hosted machine, the Codex Agent runner supports private desktop mode, letting you search threads with `/sessions` and resume local project sessions with `/resume 1` (make sure to enable a private-chat allowlist).
+- **File delivery**: With matching SDK and Core versions, files generated in the sandbox or working directory can be sent back directly to the chat window.
+
+## Related Docs
+- Chat & Runners Overview
+- Sandbox (Box Runtime)
+
+## Related FAQs
+- How do I connect Dify, n8n, Coze, or other agent platforms?
+- How do I control who can use the bot (allowlist and denylist)?

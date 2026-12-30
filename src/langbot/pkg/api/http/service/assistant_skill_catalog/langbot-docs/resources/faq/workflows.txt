@@ -1,0 +1,18 @@
+# What are LangBot Workflows and what can they do?
+
+> LangBot Workflows (Beta) let you build multi-step automations on a visual canvas triggered by messages, commands, schedules, platform events, or Webhooks—or generate them with AI.
+
+LangBot Workflows are a visual, node-based processor alongside Chats and Agents. They let you automate structured tasks—such as welcome messages, daily briefings, intent routing, and API lookups—without writing a custom plugin.
+
+## Key Capabilities
+- **Five trigger types**: Start flows from incoming messages, `/commands`, schedules (daily, weekly, interval, cron), platform events (member join, message recall), or external Webhooks.
+- **Built-in steps**: Combine Agents, single LLM calls, intent classification, data extraction, Knowledge Base retrieval, branching logic, data tables, sandbox Python code, HTTP requests, loops, and reply/send actions.
+- **Build with AI**: Click **Build with AI** or ask the Workspace Assistant in plain language, and it drafts the workflow on the canvas, runs checks, and asks for your confirmation before saving.
+
+## Related Docs
+- Workflows Guide
+- Workspace Assistant
+
+## Related FAQs
+- Can LangBot send proactive or scheduled messages?
+- What is the LangBot Workspace Assistant?

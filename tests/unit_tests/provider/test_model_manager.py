@@ -138,6 +138,7 @@ async def test_model_manager_skips_legacy_space_sync_in_cloud_runtime(mock_app_f
     model_mgr.load_models_from_db = AsyncMock()
     await model_mgr.initialize()
 
+    model_mgr.load_models_from_db.assert_not_awaited()
     app.workspace_service.get_local_execution_binding.assert_not_awaited()
 
 

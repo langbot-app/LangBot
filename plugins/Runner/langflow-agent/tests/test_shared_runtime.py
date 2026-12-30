@@ -38,6 +38,31 @@ TENANT_B = {"base_url": "https://langflow-b.example.com", "api_key": "langflow-k
 SECRETS = (TENANT_A["api_key"], TENANT_B["api_key"])
 
 
+def test_stream_keeps_compact_sse_and_plain_json_events(monkeypatch):
+    import httpx
+    from pkg.langflow_client import AsyncLangflowClient
+
+    body = (
+        b'data:{"event":"token","data":{"chunk":"first"}}\r\n\r\n'
+        b'data: {"event":"token","data":{"chunk":"second"}}\n\n'
+        b'{"event":"end"}\n'
+    )
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client_class(transport=transport, **kwargs))
+
+    async def scenario():
+        client = AsyncLangflowClient(api_key="test", base_url="https://example.org")
+        events = [event async for event in client.run_flow("flow", "hello")]
+        assert events == [
+            {"event": "token", "data": {"chunk": "first"}},
+            {"event": "token", "data": {"chunk": "second"}},
+            {"event": "end"},
+        ]
+
+    asyncio.run(scenario())
+
+
 def _binding(installation: str, *, workspace: str = "workspace-1") -> InstallationBinding:
     return InstallationBinding(
         instance_uuid="instance-1",

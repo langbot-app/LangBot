@@ -21,7 +21,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import { backendClient } from '@/app/infra/http';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import type { Agent, Bot } from '@/app/infra/entities/api';
 import type { ScheduledTask } from '@/app/infra/entities/schedule';
 import {
@@ -66,6 +66,11 @@ export default function ScheduleEditor({
   onSaved: (task: ScheduledTask) => void;
 }) {
   const { t } = useTranslation();
+  const workspace = useCurrentWorkspace();
+  const canGroup =
+    !!workspace?.permissions.includes('resource.manage') &&
+    !!workspace?.permissions.includes('runtime.operate') &&
+    (!task || task.can_edit_sandbox_group === true);
   const [draft, setDraft] = useState<ScheduleDraft>(() => draftFromTask(task));
   const [agents, setAgents] = useState<Agent[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
@@ -117,12 +122,20 @@ export default function ScheduleEditor({
     try {
       const payload = buildSchedulePayload(draft, task || undefined);
       const saved = task
-        ? await backendClient.updateSchedule(task.uuid, payload)
+        ? await backendClient.updateSchedule(
+            task.uuid,
+            payload,
+            task.schedule_version,
+          )
         : await backendClient.createSchedule(payload);
       toast.success(task ? t('schedules.updated') : t('schedules.created'));
       onSaved(saved);
       onOpenChange(false);
     } catch (cause) {
+      if ((cause as { code?: string })?.code === 'config_conflict') {
+        toast.error(t('plugins.configConflict'));
+        return;
+      }
       toast.error(
         (cause as { msg?: string }).msg || t('schedules.operationFailed'),
       );
@@ -194,6 +207,7 @@ export default function ScheduleEditor({
                     set={set}
                     agents={agents}
                     bots={bots}
+                    canGroup={canGroup}
                   />
                 )}
               </Section>

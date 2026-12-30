@@ -13,6 +13,8 @@ import typing
 
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
+from ..entity.shared_sandbox import SharedSandbox
+
 if typing.TYPE_CHECKING:
     from ..api.http.context import ExecutionContext as WorkspaceExecutionContext
 
@@ -57,6 +59,8 @@ class WorkflowRuntime:
     """While waiting for a person, let their other messages run."""
     idle: typing.Callable[[], typing.Any] | None = None
     """While waiting for a person, the bot is free for other events."""
+    ask_tester: typing.Callable[[dict, float], typing.Awaitable[dict]] | None = None
+    """In an interactive test run, show a question to the tester and wait for the answer."""
     handoff: dict | None = None
     test: bool = False
     simulate: bool = False
@@ -81,6 +85,20 @@ class WorkflowRuntime:
     """Nesting depth of call_workflow invocations."""
     platform_session: dict | None = None
     """Host-frozen event context for platform and event actions, shaped like an Agent run session."""
+    sandbox_scope: str | SharedSandbox | None = dataclasses.field(default=None, repr=False)
+    """Trusted schedule scope or the live sandbox passed to this run by its parent."""
+
+    def prepare_sandbox(self, workspace_uuid: str, run_id: str, *, share: bool) -> SharedSandbox | None:
+        """Return only a sandbox this run owns and must release. Allocation stays lazy."""
+        if isinstance(self.sandbox_scope, str):
+            self.sandbox_scope = SharedSandbox(workspace_uuid, self.sandbox_scope)
+        elif self.sandbox_scope is not None and not self.run_id:
+            self.sandbox_scope.require_workspace(workspace_uuid)
+        else:
+            # A new top-level execution must never inherit an earlier turn's files.
+            self.sandbox_scope = SharedSandbox.for_workflow(workspace_uuid, run_id) if share else None
+            return self.sandbox_scope
+        return None
 
     async def reply(self, chain: platform_message.MessageChain, quote_origin: bool = False) -> str | None:
         if self.reply_sender is not None:

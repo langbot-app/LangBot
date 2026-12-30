@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { CertifiedPluginBadge } from '@/components/market/CertifiedPluginBadge';
 import { PluginMarketCardVO } from './PluginMarketCardVO';
 import { useRef, useState, useEffect } from 'react';
@@ -28,6 +29,7 @@ import {
   toggleMarketplaceExtensionLike,
 } from '../marketplace-likes';
 
+import { uiLocale } from '@/i18n/locale';
 export default function PluginMarketCardComponent({
   cardVO,
   onInstall,
@@ -49,7 +51,10 @@ export default function PluginMarketCardComponent({
   const [likeCount, setLikeCount] = useState(cardVO.likeCount);
   const [isLiking, setIsLiking] = useState(false);
 
-  const pluginDetailUrl = `https://space.langbot.app/market/${cardVO.author}/${cardVO.pluginName}`;
+  const pluginDetailUrl = spaceLink(
+    `https://space.langbot.app/market/${cardVO.author}/${cardVO.pluginName}`,
+    'plugin_card',
+  );
 
   const isDeprecated = (() => {
     if (!cardVO.components) return false;
@@ -390,7 +395,7 @@ export default function PluginMarketCardComponent({
                   <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
                 <div className="text-xs sm:text-sm font-medium whitespace-nowrap text-[#2563eb] dark:text-[#5b8def]">
-                  {cardVO.installCount?.toLocaleString() ?? '0'}
+                  {cardVO.installCount?.toLocaleString(uiLocale()) ?? '0'}
                 </div>
               </div>
             )}

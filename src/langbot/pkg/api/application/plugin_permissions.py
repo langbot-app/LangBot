@@ -6,9 +6,10 @@ import uuid
 from typing import Any
 
 import sqlalchemy
-from langbot_plugin.api.entities.permissions import PluginPermissions
+from langbot_plugin.api.entities.permissions import PluginPermissions, delegated_tool_sources
 
 from ...entity.persistence.plugin import PluginSetting
+from ...persistence.repositories.plugin_settings import installation_row
 from ...utils import constants
 from ..authz import Permission, has_permission, require_permission
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
@@ -17,7 +18,9 @@ from .operation_docs import DOMAINS, get_operation_doc
 from .plugin_capabilities import (
     CAPABILITY_PERMISSIONS,
     DANGEROUS_CAPABILITIES,
-    LEGACY_CAPABILITIES,
+    COMPATIBILITY_DEFAULT_GRANTS,
+    WORKSPACE_ALIAS_CAPABILITIES,
+    OPT_IN_CAPABILITIES,
     TOOL_SOURCE_CAPABILITIES,
 )
 from .tool_grants import validate_grant_change
@@ -50,11 +53,24 @@ async def warn_compatibility(ap, workspace_uuid: str, plugin_id: str) -> None:
     )
 
 
+def _parse_declaration(value) -> PluginPermissions:
+    """Standalone Core can still be paired with the last SDK that accepted Parser grants."""
+    parsed = PluginPermissions.model_validate(value)
+    return parsed.model_copy(
+        update={
+            'capabilities': [cap for cap in parsed.capabilities if cap != 'knowledge.parser'],
+            'workspace_operations': [
+                op for op in parsed.workspace_operations if op not in ('knowledge.parser.list', 'knowledge.parser.*')
+            ],
+        }
+    )
+
+
 def read_declaration(manifest: dict) -> dict | None:
     spec = manifest.get('spec', {})
     if 'permissions' not in spec:
         return None
-    return PluginPermissions.model_validate(spec['permissions']).model_dump()
+    return _parse_declaration(spec['permissions']).model_dump(exclude_none=True)
 
 
 def _catalog_only(declaration: dict | None) -> bool:
@@ -71,8 +87,8 @@ def _plugin_operation(operation: Operation, *, public_only: bool) -> bool:
 
 def expand_declaration(ap, declaration: dict | None) -> dict:
     if declaration is None:
-        return {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES)}
-    parsed = PluginPermissions.model_validate(declaration)
+        return {'workspace_operations': [], 'capabilities': sorted(COMPATIBILITY_DEFAULT_GRANTS)}
+    parsed = _parse_declaration(declaration)
     app_api = getattr(ap, 'application_api', None)
     if app_api is None:
         from .api import ApplicationAPI
@@ -89,7 +105,12 @@ def expand_declaration(ap, declaration: dict | None) -> dict:
     expanded = set()
     for pattern in parsed.workspace_operations:
         if pattern.endswith('.*') and '*' not in pattern[:-2]:
-            matching = [name for name in operations if name.startswith(pattern[:-1])]
+            # An existing domain wildcard must never acquire delegation authority.
+            matching = [
+                name
+                for name in operations
+                if name.startswith(pattern[:-1]) and not name.startswith('agent.delegation.')
+            ]
             if not matching:
                 fail('invalid_input', 'Unknown workspace operation domain', invalid_operations=[pattern])
             expanded.update(matching)
@@ -108,7 +129,7 @@ def effective_grants(ap, setting) -> dict:
     declaration = expand_declaration(ap, setting.permission_declaration)
     grants = setting.permission_grants
     if grants is None:
-        grants = {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES)}
+        grants = {'workspace_operations': [], 'capabilities': sorted(COMPATIBILITY_DEFAULT_GRANTS)}
     return {
         key: sorted(set(grants.get(key, ())) & set(declaration[key]))
         for key in ('workspace_operations', 'capabilities')
@@ -138,15 +159,39 @@ async def workspace_operation_grants(ap, context) -> dict[str, list[str]]:
     return grants
 
 
+async def load_schedule_installation(ap, workspace_uuid: str, installation_uuid: str) -> tuple[PluginSetting, dict]:
+    """Resolve current creator grants and only mutually opted-in tool sources."""
+    try:
+        setting = await load_installation(ap, workspace_uuid, installation_uuid)
+    except ApplicationAPIException as exc:
+        raise PermissionError('Schedule installation unavailable') from exc
+    grants = effective_grants(ap, setting)
+    if 'schedule.plugin_tools' in grants['capabilities'] and isinstance(setting.config, dict):
+        choices = delegated_tool_sources(setting.config.get('delegated_plugin_tools'))
+        if choices:
+            targets = await ap.persistence_mgr.execute_async(
+                sqlalchemy.select(
+                    PluginSetting.plugin_author, PluginSetting.plugin_name, PluginSetting.permission_declaration
+                ).where(
+                    PluginSetting.workspace_uuid == workspace_uuid,
+                    PluginSetting.enabled.is_(True),
+                    PluginSetting.tombstoned_at.is_(None),
+                    PluginSetting.installation_uuid != installation_uuid,
+                    PluginSetting.plugin_name.in_({owner.split('/')[1] for owner in choices.values()}),
+                )
+            )
+            grants['delegated_tools'] = {
+                tool: f'{author}/{name}'
+                for author, name, declaration in targets
+                for tool in (declaration or {}).get('scheduled_tools') or ()
+                if choices.get(tool) == f'{author}/{name}'
+            }
+    return setting, grants
+
+
 async def load_installation(ap, workspace_uuid: str, installation_uuid: str, *, enabled_only: bool = False):
     """Read current installation state. Only the enabled field is available in the narrow projection."""
-    result = await ap.persistence_mgr.execute_async(
-        sqlalchemy.select(PluginSetting.enabled if enabled_only else PluginSetting).where(
-            PluginSetting.workspace_uuid == workspace_uuid,
-            PluginSetting.installation_uuid == installation_uuid,
-        )
-    )
-    row = result.first()
+    row = await installation_row(ap.persistence_mgr, workspace_uuid, installation_uuid, enabled_only=enabled_only)
     if row is None:
         fail('not_found', 'Plugin installation not found')
     if isinstance(row[0], PluginSetting):
@@ -162,7 +207,10 @@ async def installation_context(ap, binding, *, run_id: str | None = None) -> Req
         fail('permission_denied', 'Plugin installation is not enabled')
     if setting.runtime_revision != binding.runtime_revision or setting.artifact_digest != binding.artifact_digest:
         fail('permission_denied', 'Plugin installation binding is stale')
-    grants = effective_grants(ap, setting)
+    return installation_request(ap, binding, binding.installation_uuid, effective_grants(ap, setting), run_id=run_id)
+
+
+def installation_request(ap, binding, installation_uuid, grants, *, run_id=None):
     permissions = {ap.application_api._operations[name].permission for name in grants['workspace_operations']}
     for capability in grants['capabilities']:
         permissions.update(CAPABILITY_PERMISSIONS[capability])
@@ -173,7 +221,7 @@ async def installation_context(ap, binding, *, run_id: str | None = None) -> Req
         auth_type='plugin',
         principal=PrincipalContext(
             principal_type=PrincipalType.PLUGIN,
-            installation_uuid=binding.installation_uuid,
+            installation_uuid=installation_uuid,
             run_id=run_id,
         ),
         workspace=WorkspaceContext(binding.workspace_uuid, None, None, frozenset(permissions)),
@@ -224,6 +272,34 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
     if action in BINARY_STORAGE_ACTIONS:
         capability = 'storage.workspace' if data.get('owner_type') == 'workspace' else 'storage.plugin'
     if action in {PluginToRuntimeAction.CALL_TOOL.value, PluginToRuntimeAction.GET_TOOL_DETAIL.value}:
+        if data.get('run_id'):
+            from ...agent.runner.knowledge_tools import LOOKUP, TOOL_NAME, frozen_tool
+            from ...agent.runner.session_registry import get_session_registry
+
+            if data.get('tool_name') in (TOOL_NAME, LOOKUP):
+                session = await get_session_registry().get(data['run_id'])
+                operation = 'call' if action == PluginToRuntimeAction.CALL_TOOL.value else 'detail'
+                if frozen_tool(session, operation, data['tool_name']):
+                    granted = effective_grants(ap, setting)['capabilities']
+                    if 'knowledge.read' not in granted:
+                        fail('permission_denied', 'Knowledge access is no longer granted')
+                    params = data.get('parameters')
+                    if (
+                        data['tool_name'] == LOOKUP
+                        and isinstance(params, dict)
+                        and params.get('action') == 'search'
+                        and 'models.invoke' not in granted
+                    ):
+                        ranker = session['authorization']['knowledge_config'].get('rerank-model')
+                        if (
+                            ranker
+                            and ranker != '__none__'
+                            and get_session_registry().is_resource_allowed(session, 'model', ranker, 'rerank')
+                        ):
+                            fail('permission_denied', 'Reranking is no longer granted')
+                    # The handler must validate the active run, caller and frozen source.
+                    data.pop('_permission_tool_source', None)
+                    return
         execution = ap.plugin_connector._runtime_handler()._execution_context(binding)
         catalog = await ap.tool_mgr.get_resolved_tool_catalog(execution, include_mcp_resource_tools=True)
         tool = next((item for item in catalog if item['name'] == data.get('tool_name')), None)
@@ -236,9 +312,7 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
                     return
                 capability = 'bot.message.send' if definition.api == 'send_message' else 'bot.platform_api'
                 if capability not in effective_grants(ap, setting)['capabilities']:
-                    fail(
-                        'permission_denied', 'Plugin capability has not been granted', denied_capabilities=[capability]
-                    )
+                    deny_capability(capability)
                 data['_permission_tool_source'] = {'source': 'platform', 'source_id': definition.name}
                 return
         if tool is None:
@@ -248,7 +322,17 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
     if capability is None:
         fail('permission_denied', 'Plugin action has no capability mapping')
     if capability not in effective_grants(ap, setting)['capabilities']:
-        fail('permission_denied', 'Plugin capability has not been granted', denied_capabilities=[capability])
+        deny_capability(capability)
+
+
+def deny_capability(capability: str):
+    # Name the capability: Runner failures only surface this message, and the
+    # user has to find it under Plugin permissions to grant it.
+    fail(
+        'permission_denied',
+        f'Plugin capability has not been granted: {capability}. Grant it under Plugin permissions on the Plugins page.',
+        denied_capabilities=[capability],
+    )
 
 
 def describe_permissions(ap, context, setting) -> dict:
@@ -277,10 +361,14 @@ def describe_permissions(ap, context, setting) -> dict:
                 domains.add(doc.domain)
             else:
                 label = None
+                if name in OPT_IN_CAPABILITIES:
+                    extra['opt_in'] = True
                 required = CAPABILITY_PERMISSIONS[name]
                 risk = (
                     'dangerous' if name in DANGEROUS_CAPABILITIES else 'write' if name == 'bot.message.send' else 'read'
                 )
+                if name in WORKSPACE_ALIAS_CAPABILITIES:
+                    extra = {'same_as': list(WORKSPACE_ALIAS_CAPABILITIES[name])}
             rows.append(
                 {
                     'id': name,
@@ -373,9 +461,22 @@ async def change_permissions(ap, context, setting, *, workspace_operations, capa
 
 async def auto_confirm_declared(ap, context, setting) -> dict:
     declaration = expand_declaration(ap, setting.permission_declaration)
+    previous = effective_grants(ap, setting)
+    declaration['capabilities'] = [
+        name
+        for name in declaration['capabilities']
+        if name not in OPT_IN_CAPABILITIES or name in previous['capabilities']
+    ]
     if _catalog_only(setting.permission_declaration):
         # Quick installs and upgrades retain the user's choices, including an empty selection.
-        declaration['workspace_operations'] = effective_grants(ap, setting)['workspace_operations']
+        declaration['workspace_operations'] = previous['workspace_operations']
+    else:
+        # Silent upgrades cannot opt an installation into background Agent execution.
+        declaration['workspace_operations'] = [
+            name
+            for name in declaration['workspace_operations']
+            if not name.startswith('agent.delegation.') or name in previous['workspace_operations']
+        ]
     validate_grant_change(
         ap,
         context,

@@ -204,6 +204,72 @@ class LoadLedgerTests(unittest.TestCase):
         self.assertIn('container_error', result)
         self.assertEqual(run.call_count, 2)
 
+    def test_verified_docker_commands_cannot_pass_with_an_empty_container_inventory(self):
+        cases = self.root / 'cases.json'
+        cases.write_text(json.dumps([{'name': 'box', 'args': ['pipeline', 'run'], 'expect': 'OK'}]))
+        output = self.root / 'empty'
+        argv = [
+            'traffic',
+            '--lbctl',
+            'unused',
+            '--config',
+            'unused',
+            '--cases',
+            str(cases),
+            '--output',
+            str(output),
+            '--duration',
+            '10',
+            '--workers',
+            '1',
+            '--max-requests',
+            '1',
+            '--cooldown',
+            '0',
+            '--box-data-root',
+            str(self.root / 'workspaces'),
+            '--ledger-db',
+            str(self.db),
+            '--workspace',
+            'ws',
+        ]
+        response = SimpleNamespace(returncode=0, stdout='{"data":{"reply":"OK","session_id":"test"}}', stderr='')
+        with (
+            patch.object(sys, 'argv', argv),
+            patch('tools.capabilities.traffic.sample_containers', return_value={'containers': []}),
+            patch('tools.capabilities.traffic.subprocess.run', return_value=response),
+            patch('tools.capabilities.traffic.completed_run', return_value={'run_id': 'ok'}),
+            patch('tools.capabilities.traffic.check_run', return_value={'box_exec': {'backend': 'docker'}}),
+            patch('tools.capabilities.traffic.reconcile_runs', return_value={'matched': True}),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            main()
+        self.assertEqual(caught.exception.code, 1)
+        summary = json.loads((output / 'summary.json').read_text())
+        self.assertEqual(summary['status'], {'ok': 1})
+        self.assertIn('running container evidence', summary['sampling_errors'][0])
+
+    def test_container_churn_recovers_on_multiline_eof(self):
+        eof_multi = SimpleNamespace(returncode=1, stdout='', stderr='EOF\nEOF\nEOF\nEOF\n')
+        success = SimpleNamespace(returncode=0, stdout='{"MemUsage":"1MiB / 1GiB","PIDs":"1"}\n', stderr='')
+        run = Mock(side_effect=[eof_multi, success])
+        result = sample_containers([], '/owned', run, Mock(side_effect=[['a', 'b', 'c', 'd', 'live'], ['live']]))
+        self.assertNotIn('container_error', result)
+        self.assertEqual(result['container_churn']['removed'], ['a', 'b', 'c', 'd'])
+        self.assertEqual(run.call_count, 2)
+
+        mixed_err = SimpleNamespace(returncode=1, stdout='', stderr='EOF\npermission denied\n')
+        run = Mock(return_value=mixed_err)
+        result = sample_containers([], '/owned', run, Mock(side_effect=[['a', 'live'], ['live']]))
+        self.assertIn('container_error', result)
+        self.assertEqual(run.call_count, 1)
+
+        run = Mock(return_value=eof_multi)
+        result = sample_containers([], '/owned', run, Mock(return_value=['live']))
+        self.assertIn('container_error', result)
+        self.assertEqual(run.call_count, 1)
+
     def test_slow_ledger_snapshot_does_not_inflate_response_latency(self):
         connect = sqlite3.connect
         clock = [0]

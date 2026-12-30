@@ -22,10 +22,11 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
+from langbot_plugin.utils import perf
 
-from pkg import perf
 from pkg.agent_core import AgentLoop, AgentLoopEvent, AgentLoopEventType
 from pkg.config import get_run_timeout_seconds
+from pkg.context_pipeline import InvalidScheduledTaskError
 from pkg.model_calling import is_deadline_exceeded_error
 from pkg.run_assembly import NO_AUTHORIZED_MODEL_MESSAGE, AgentRunAssembler, NoAuthorizedModelError
 
@@ -77,8 +78,7 @@ class RunInterruptChecker:
         self._check_lock = asyncio.Lock()
         self._watch_lock = asyncio.Lock()
         self._watcher: asyncio.Task | None = None
-        available_apis = getattr(getattr(ctx, "context", None), "available_apis", None)
-        self.available = bool(getattr(available_apis, "run_get", False)) and callable(getattr(api, "run_get", None))
+        self.available = ctx.context.available_apis.run_get
 
     async def is_cancelled(self, *, force: bool = False, coalesce: bool = False) -> bool:
         if self._cancelled.is_set():
@@ -222,6 +222,10 @@ class DefaultRunner(Runner):
                         yield result
                         if _is_terminal_result(result):
                             return
+            except InvalidScheduledTaskError as exc:
+                yield RunnerResult.run_failed(
+                    ctx.run_id, error=str(exc), code="runner.invalid_schedule", retryable=False
+                )
             except NoAuthorizedModelError as exc:
                 yield RunnerResult.run_failed(
                     ctx.run_id, error=str(exc) or NO_AUTHORIZED_MODEL_MESSAGE, code="runner.no_model"

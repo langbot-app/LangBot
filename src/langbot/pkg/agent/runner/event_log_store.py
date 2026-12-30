@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 import datetime
 import typing
 import uuid
 import time
 
 import sqlalchemy
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
-from ...persistence.dialect import json_text, run_write_transaction, upsert_insert
+from ...persistence.dialect import json_text, resolve_dialect_name, run_write_transaction, upsert_insert
 
 from ...entity.persistence.event_log import EventLog
 from ...entity.persistence.agent_run import AgentRun
@@ -36,6 +36,44 @@ def _datetime_to_epoch(value: datetime.datetime | None) -> int | None:
     return int(value.timestamp())
 
 
+def _ledger_conversation_ids(conversation_id: str) -> list[str]:
+    """Return the event-log conversation IDs a run's conversation may own.
+
+    Per-member group sessions (``groupmember_<n>_<group>_<sender>``) write
+    their message rows under the shared ``group_<group>`` ledger ID (see
+    ``AgentEventEnvelope.ledger_conversation_id``), while the run keeps the
+    member-scoped ID in its authorization.
+    """
+    from ...persistence.session_summary_contract import parse_group_member_id
+
+    member = parse_group_member_id(conversation_id)
+    if member:
+        return [conversation_id, f'group_{member[0]}']
+    return [conversation_id]
+
+
+@lru_cache(maxsize=4)
+def _event_upsert(dialect: str, enrich: bool):
+    """Reuse the two write shapes per backend. Identity and content are execution parameters."""
+    table = EventLog.__table__
+    insert = upsert_insert(dialect, table)
+    incoming = insert.excluded
+    updates = {
+        field: sqlalchemy.func.coalesce(table.c[field], incoming[field])
+        for field in ('run_id', 'runner_id', 'conversation_id', 'thread_id', 'actor_id', 'actor_name')
+    }
+    if enrich:
+        updates.update(input_json=incoming.input_json, input_summary=incoming.input_summary)
+    return insert.on_conflict_do_update(
+        index_elements=[table.c.event_id],
+        set_=updates,
+        where=sqlalchemy.and_(
+            table.c.workspace_id.is_not_distinct_from(incoming.workspace_id),
+            table.c.bot_id.is_not_distinct_from(incoming.bot_id),
+        ),
+    )
+
+
 class EventLogStore:
     """Store for EventLog records.
 
@@ -50,7 +88,7 @@ class EventLogStore:
 
     def __init__(self, engine: AsyncEngine):
         self.engine = engine
-        self._session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     def _steering_field(self, name: str, column=None):
         column = EventLog.metadata_json if column is None else column
@@ -147,37 +185,11 @@ class EventLogStore:
         return event_id
 
     async def _append_in_transaction(self, session, values, input_json):
-        result = await session.execute(
-            upsert_insert(self.engine, EventLog).values(**values).on_conflict_do_nothing(index_elements=['event_id'])
-        )
-        if result.rowcount:
-            return
-        existing = (
-            await session.execute(
-                sqlalchemy.select(EventLog).where(
-                    EventLog.event_id == values['event_id'],
-                )
-            )
-        ).scalar_one_or_none()
-        if existing is None or existing.workspace_id != values['workspace_id'] or existing.bot_id != values['bot_id']:
+        enrich = bool(input_json and ('contents' in input_json or 'attachments' in input_json))
+        statement = _event_upsert(resolve_dialect_name(self.engine), enrich)
+        result = await session.execute(statement, values)
+        if not result.rowcount:
             raise ValueError('An event ID cannot be reused across Workspaces or bots')
-        # Only fill missing identities; another subscriber cannot replace a claimed run.
-        updates = {
-            field: sqlalchemy.func.coalesce(getattr(EventLog, field), values[field])
-            for field in ('run_id', 'runner_id', 'conversation_id', 'thread_id', 'actor_id', 'actor_name')
-            if values[field] is not None
-        }
-        if input_json and ('contents' in input_json or 'attachments' in input_json):
-            updates.update(input_json=values['input_json'], input_summary=values['input_summary'])
-        if updates:
-            await session.execute(
-                sqlalchemy.update(EventLog)
-                .where(
-                    EventLog.event_id == values['event_id'],
-                    EventLog.workspace_id == values['workspace_id'],
-                )
-                .values(**updates)
-            )
 
     async def get_event(
         self,
@@ -206,8 +218,10 @@ class EventLogStore:
         bot_id: str | None = None,
         workspace_id: str | None = None,
         thread_id: str | None = None,
+        actor_id: str | None = None,
         limit: int = 100,
         binding_id: str | None = None,
+        source_conversation_id: str | None = None,
     ) -> list[dict[str, typing.Any]]:
         """List queued or leased steering source events for recovery.
 
@@ -215,23 +229,37 @@ class EventLogStore:
         reconstruct inputs that were pulled but never acknowledged.
         """
         limit = max(1, min(int(limit), 100))
+        # Some sources write the original session directly. Search both IDs in one ordered page.
+        ledger_ids = [conversation_id]
+        if source_conversation_id and source_conversation_id != conversation_id:
+            ledger_ids.append(source_conversation_id)
         async with self._session_factory() as session:
             query = (
                 sqlalchemy.select(EventLog)
                 .where(
                     EventLog.event_type == 'message.received',
-                    EventLog.conversation_id == conversation_id,
+                    EventLog.conversation_id.in_(ledger_ids),
                     EventLog.runner_id == runner_id,
                 )
                 .where(self._steering_field('status').in_(['queued', 'claimed']))
                 .where(self._steering_field('scope').is_distinct_from('run'))
             )
+            if actor_id is not None:
+                query = query.where(EventLog.actor_id == actor_id)
             if bot_id is not None:
                 query = query.where(EventLog.bot_id == bot_id)
-            if binding_id is not None:
-                query = query.where(
-                    EventLog.run_id.in_(sqlalchemy.select(AgentRun.run_id).where(AgentRun.binding_id == binding_id))
-                )
+            if binding_id is not None or source_conversation_id is not None:
+                source = sqlalchemy.select(AgentRun.run_id).where(AgentRun.run_id == EventLog.run_id)
+                if binding_id is not None:
+                    source = source.where(AgentRun.binding_id == binding_id)
+                if source_conversation_id is not None:
+                    # The same actor may have used both shared and per-member sessions in this
+                    # group. Check the original Runner identity before paging or reserving inputs.
+                    original = json_text(self.engine, AgentRun.authorization_json, 'conversation_id')
+                    source = source.where(
+                        sqlalchemy.func.coalesce(original, AgentRun.conversation_id) == source_conversation_id
+                    )
+                query = query.where(source.exists())
             if workspace_id is not None:
                 query = query.where(EventLog.workspace_id == workspace_id)
             if thread_id is None:
@@ -427,7 +455,7 @@ class EventLogStore:
             if run_id is not None:
                 query = query.where(self._steering_field('delivery_run_id') == run_id)
             if conversation_id is not None:
-                query = query.where(EventLog.conversation_id == conversation_id)
+                query = query.where(EventLog.conversation_id.in_(_ledger_conversation_ids(conversation_id)))
             if workspace_id is not None:
                 query = query.where(EventLog.workspace_id == workspace_id)
             result = await session.execute(query)

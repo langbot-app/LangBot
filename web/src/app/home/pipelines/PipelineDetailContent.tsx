@@ -108,16 +108,34 @@ export default function PipelineDetailContent({
     };
   }, [id, isCreateMode, loadAttempt]);
 
-  function handleFinish() {
+  function handleFinish(previous?: string, next?: string) {
+    if (next)
+      setPipelineDetails((current) =>
+        current && current.config_revision === previous
+          ? { ...current, config_revision: next }
+          : current,
+      );
     refreshPipelines();
   }
 
   async function saveBasicInfo(values: EntityBasicInfoValues) {
     try {
-      await httpClient.updatePipeline(id, values);
+      const result = await httpClient.updatePipeline(
+        id,
+        values,
+        pipelineDetails?.config_revision,
+      );
+      pipelineFormRef.current?.advanceRevision(
+        pipelineDetails?.config_revision,
+        result?.revision,
+      );
       setPipelineDetails((current) =>
         current
-          ? { ...current, ...values }
+          ? {
+              ...current,
+              ...values,
+              config_revision: result?.revision ?? current.config_revision,
+            }
           : ({ ...values, config: {} } as Pipeline),
       );
       pipelineFormRef.current?.syncBasicInfo(values);
@@ -128,7 +146,8 @@ export default function PipelineDetailContent({
         typeof error === 'object' && error && 'msg' in error
           ? String((error as { msg?: string }).msg || '')
           : '';
-      toast.error(t('pipelines.saveError') + message);
+      if ((error as { code?: string })?.code !== 'config_conflict')
+        toast.error(t('pipelines.saveError') + message);
       throw error;
     }
   }
@@ -224,7 +243,7 @@ export default function PipelineDetailContent({
         }
         banner={<UpgradeChecksBanner />}
         titleAction={
-          canManage ? (
+          canManage && pipelineDetails ? (
             <EntityTitleEditButton onClick={() => setBasicInfoOpen(true)} />
           ) : undefined
         }

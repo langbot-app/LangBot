@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import typing
 import inspect
 
@@ -16,6 +17,18 @@ from langbot_plugin.api.entities.builtin.command import context as command_conte
 from . import operators
 
 importutil.import_modules_in_pkg(operators)
+
+# The command name ends at its first whitespace, a newline or a tab included, as
+# the plugin command matcher reads it (str.split). Arguments keep the split on
+# single spaces, so "draw  cat" still has an empty argument.
+_COMMAND_NAME_END = re.compile(r'\r\n|\s')
+
+
+def _split_command_text(command_text: str) -> list[str]:
+    end = _COMMAND_NAME_END.search(command_text)
+    if end is None:
+        return [command_text]
+    return [command_text[: end.start()], *command_text[end.end() :].split(' ')]
 
 
 class CommandManager:
@@ -206,8 +219,8 @@ class CommandManager:
             full_command_text=full_command_text,
             command='',
             crt_command='',
-            params=command_text.split(' '),
-            crt_params=command_text.split(' '),
+            params=_split_command_text(command_text),
+            crt_params=_split_command_text(command_text),
             privilege=privilege,
         )
         if config and 'config' in command_context.ExecuteContext.model_fields:

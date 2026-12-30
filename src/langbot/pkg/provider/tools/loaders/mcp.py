@@ -41,6 +41,7 @@ from ....api.http.service.tenant import TenantContext, require_workspace_uuid
 from ....workspace.errors import WorkspaceError, WorkspaceInvariantError
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
+from ....entity.box_session_id import workspace_session_id
 from ....entity.persistence import mcp as persistence_mcp
 from .mcp_stdio import (
     BoxStdioSessionRuntime,
@@ -58,6 +59,7 @@ MCP_TOOL_LIST_RESOURCES = 'langbot_mcp_list_resources'
 MCP_TOOL_READ_RESOURCE = 'langbot_mcp_read_resource'
 
 MCP_RESOURCE_DISCOVERY_MAX_PAGES = 20
+MCP_TOOL_DISCOVERY_MAX_PAGES = 20
 MCP_RESOURCE_CACHE_TTL_SECONDS = 30
 MCP_RESOURCE_CACHE_MAX_ENTRIES = 32
 MCP_RESOURCE_PREVIEW_MAX_BYTES = 64 * 1024
@@ -1211,12 +1213,20 @@ class RuntimeMCPSession:
         except Exception:
             self.resource_capabilities = {}
 
-        tools = await self.session.list_tools()
-        await self._assert_execution_active()
+        tools = []
+        cursor: str | None = None
+        for _ in range(MCP_TOOL_DISCOVERY_MAX_PAGES):
+            await self._assert_execution_active()
+            tools_result = await self.session.list_tools(cursor)
+            await self._assert_execution_active()
+            tools.extend(tools_result.tools)
+            cursor = getattr(tools_result, 'nextCursor', None)
+            if not cursor:
+                break
 
         self.ap.logger.debug(f'Refresh MCP tools: {tools}')
 
-        for tool in tools.tools:
+        for tool in tools:
 
             async def func(*, _tool=tool, **kwargs):
                 return await self.invoke_mcp_tool(_tool.name, kwargs)
@@ -1440,6 +1450,10 @@ class RuntimeMCPSession:
                     if getattr(content, 'type', '') == 'text':
                         error_texts.append(content.text)
                 raise Exception('\n'.join(error_texts) if error_texts else 'Unknown error from MCP tool')
+
+            if not result.content and result.structuredContent is not None:
+                text = json.dumps(result.structuredContent, ensure_ascii=False)
+                return [provider_message.ContentElement.from_text(text)]
 
             result_contents: list[provider_message.ContentElement] = []
             for content in result.content:
@@ -1766,14 +1780,13 @@ class RuntimeMCPSession:
         if self.sandbox_backend == 'e2b' and e2b:
             profile['e2b_revision'] = e2b['revision']
         limits = getattr(self, 'sandbox_limits', None) or {}
-        limits_suffix = '-limits-' + limits['revision'] if limits.get('config') else ''
-        if limits_suffix:
+        if limits.get('config'):
             profile['limits'] = limits['revision']
         if profile == default_profile:
             return 'mcp-shared'
         digest = hashlib.sha256(json.dumps(profile, sort_keys=True).encode('utf-8')).hexdigest()[:12]
-        suffix = '-backend-' + self.sandbox_backend if self.sandbox_backend else ''
-        return f'mcp-shared-{digest}{limits_suffix}{suffix}'
+        # The MCP profile already includes the E2B settings revision in its digest.
+        return workspace_session_id(f'mcp-shared-{digest}', backend=self.sandbox_backend or None, limits=limits)
 
     def _build_box_session_payload(self, session_id: str) -> dict:
         return self._box_stdio_runtime.build_box_session_payload(session_id)
@@ -2715,7 +2728,9 @@ class MCPLoader(loader.ToolLoader):
         query: pipeline_query.Query,
         source_id: str | None = None,
     ) -> typing.Any:
-        sessions = getattr(query, '_sandbox_mcp_sessions', None)
+        from ....box.binding import run_context
+
+        sessions = run_context(query).mcp_sessions
         token = None
         if sessions is not None:
             context = _execution_context_from_query(query)

@@ -66,6 +66,9 @@ def bot(monkeypatch, tmp_path):
         state=NS(conversation=state),
         actor=NS(actor_type="user", actor_id="owner"),
         event=NS(source="host_adapter", event_type="message.received"),
+        get_turn_input=lambda text: text,
+        context=NS(available_apis=NS(steering_pull=False)),
+        session_control=None,
         runtime=NS(metadata={}),
         conversation=NS(
             session_id="person_owner", bot_id="bot", launcher_type="person", sender_id="owner", launcher_id="owner"
@@ -108,6 +111,12 @@ def bot(monkeypatch, tmp_path):
     )
     assert (home / "config.toml").read_text() == 'model = "unchanged"'
     assert not (tmp_path / ".langbot-codex-home").exists()
+
+
+async def test_desktop_commands_are_parsed_before_reference_data(bot):
+    bot.ctx.get_turn_input = lambda _: pytest.fail("rendered a desktop command")
+    await bot.send("/sessions")
+    assert not bot.calls("turn/start")
 
 
 async def test_search_resume_back_new_and_expiry(bot):

@@ -1,0 +1,103 @@
+apiVersion: v1
+kind: KnowledgeEngine
+metadata:
+  name: weknora-connector
+  label:
+    en_US: WeKnora Knowledge Base
+    zh_Hans: WeKnora 知识库
+    zh_Hant: WeKnora 知識庫
+    ja_JP: WeKnora ナレッジベース
+    th_TH: ฐานความรู้ WeKnora
+    vi_VN: Cơ sở tri thức WeKnora
+    es_ES: Base de conocimiento WeKnora
+    ru_RU: База знаний WeKnora
+  description:
+    en_US: Search, upload and remove documents in a WeKnora knowledge base.
+    zh_Hans: 在 WeKnora 知识库中检索、上传和删除文档。
+    zh_Hant: 在 WeKnora 知識庫中檢索、上傳及刪除文件。
+    ja_JP: WeKnora のナレッジベースで文書の検索、アップロード、削除ができます。
+    th_TH: ค้นหา อัปโหลด และลบเอกสารในฐานความรู้ WeKnora
+    vi_VN: Tìm kiếm, tải lên và xóa tài liệu trong cơ sở tri thức WeKnora.
+    es_ES: Busca, sube y elimina documentos en una base de conocimiento WeKnora.
+    ru_RU: Поиск, загрузка и удаление документов в базе знаний WeKnora.
+spec:
+  creation_schema:
+  - name: api_base_url
+    label:
+      en_US: API base URL
+      zh_Hans: API 基础地址
+      ja_JP: API ベース URL
+    description:
+      en_US: 'WeKnora API address; /api/v1 is added if missing. Between Docker containers use the service name, e.g. http://weknora-app:8080/api/v1'
+      zh_Hans: 'WeKnora 的 API 地址，未写 /api/v1 时会自动补上。Docker 容器之间请使用服务名，例如 http://weknora-app:8080/api/v1'
+      ja_JP: 'WeKnora の API アドレス。/api/v1 がなければ自動で付けます。Docker コンテナ間ではサービス名を使います（例：http://weknora-app:8080/api/v1）'
+    type: string
+    required: true
+    default: http://localhost:8080/api/v1
+  - name: api_key
+    label:
+      en_US: API key
+      zh_Hans: API 密钥
+      ja_JP: API キー
+    description:
+      en_US: 'Generate it in WeKnora under Settings → API Keys'
+      zh_Hans: '在 WeKnora 的「设置 → API 密钥」中生成'
+      ja_JP: 'WeKnora の「設定 → API キー」で生成します'
+    type: password
+    required: true
+  - name: knowledge_base_id
+    label:
+      en_US: WeKnora knowledge base ID
+      zh_Hans: WeKnora 知识库 ID
+      ja_JP: WeKnora ナレッジベース ID
+    description:
+      en_US: 'ID of an existing WeKnora knowledge base, e.g. kb-00000001; checked when you save'
+      zh_Hans: 'WeKnora 上已有知识库的 ID，例如 kb-00000001，保存时会校验'
+      ja_JP: '既存の WeKnora ナレッジベースの ID（例：kb-00000001）。保存時に確認します'
+    type: string
+    required: true
+  retrieval_schema:
+  - name: match_count
+    label:
+      en_US: Number of matches (1–30)
+      zh_Hans: 检索条数（1–30）
+      ja_JP: 取得件数（1–30）
+    type: integer
+    required: false
+    default: 5
+  - name: vector_threshold
+    label:
+      en_US: Minimum vector similarity
+      zh_Hans: 向量匹配阈值
+      ja_JP: ベクトル類似度のしきい値
+    type: float
+    required: false
+    default: 0.0
+  - name: keyword_threshold
+    label:
+      en_US: Minimum keyword score
+      zh_Hans: 关键词匹配阈值
+      ja_JP: キーワードスコアのしきい値
+    type: float
+    required: false
+    default: 0.0
+  - name: disable_keywords_match
+    label:
+      en_US: Disable keyword matching
+      zh_Hans: 关闭关键词匹配
+      ja_JP: キーワード検索をオフにする
+    type: boolean
+    required: false
+    default: false
+  - name: disable_vector_match
+    label:
+      en_US: Disable vector matching
+      zh_Hans: 关闭向量匹配
+      ja_JP: ベクトル検索をオフにする
+    type: boolean
+    required: false
+    default: false
+execution:
+  python:
+    path: engine.py
+    attr: WeKnoraConnector

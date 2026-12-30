@@ -20,7 +20,7 @@ from langbot.pkg.api.http.controller.groups.plugins import (
 from langbot.pkg.api.http.controller.groups.skills import SkillsRouterGroup
 from langbot.pkg.api.http.controller.groups.survey import SurveyRouterGroup
 from langbot.pkg.api.http.controller import group as group_module
-from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
+from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester, _StreamToolCalls
 
 
 CONTEXT = RequestContext(
@@ -69,20 +69,22 @@ def test_i18n_normalizes_aliases_and_preserves_scope_and_literal_custom_braces()
 
 def test_litellm_stream_tool_calls_synthesize_ids_only_for_named_calls():
     requester = LiteLLMRequester(Mock(), {})
-    state = {}
-    assert requester._normalize_stream_tool_calls(
-        [{'index': 0, 'function': {'name': 'lookup', 'arguments': '{"q":"fixture"}'}}], state
-    ) == [
+    state = _StreamToolCalls()
+    assert (
+        requester._normalize_stream_tool_calls(
+            [{'index': 0, 'function': {'name': 'lookup', 'arguments': '{"q":"fixture"}'}}], state
+        )
+        is None
+    )
+    assert requester._normalize_stream_tool_calls([{'index': 1, 'function': {'arguments': '{}'}}], state) is None
+    assert requester._normalize_stream_tool_calls(None, state, final=True) == [
         {
             'id': 'call_0',
             'type': 'function',
             'function': {'name': 'lookup', 'arguments': '{"q":"fixture"}'},
         }
     ]
-    assert requester._normalize_stream_tool_calls(
-        [{'index': 1, 'function': {'arguments': '{}'}}], state
-    ) is None
-    assert state[0]['id'] == 'call_0'
+    assert state.by_index[0].id == 'call_0'
 
 
 def test_controller_identity_helpers_keep_principal_and_proxy_boundaries():
@@ -174,3 +176,18 @@ async def test_survey_respond_requires_id_before_optional_service():
     payload = await response.get_json()
     assert payload['code'] == 1
     survey.submit_response.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_survey_respond_forwards_login_account():
+    survey = SimpleNamespace(submit_response=AsyncMock(return_value=True))
+    client, _ = await _client(SurveyRouterGroup, SimpleNamespace(survey=survey))
+    response = await client.post(
+        '/api/v1/survey/respond',
+        headers={'Authorization': 'Bearer fixture-token'},
+        json={'survey_id': 's1', 'answers': {'q': 'a'}},
+    )
+    assert (await response.get_json())['code'] == 0
+    survey.submit_response.assert_awaited_once_with(
+        'workspace-a', 's1', {'q': 'a'}, True, user_email='test-user@example.com'
+    )

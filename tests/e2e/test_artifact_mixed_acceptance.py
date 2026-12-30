@@ -279,6 +279,9 @@ def test_real_mixed_media_sessions_and_published_output(
     headers = soak._headers(token)
     runtime.ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
     observer = soak.StoreObserver(yaml.safe_load(runner_e2e_config_path.read_text()))
+    # Load the observer's GC dependencies before the two real runners enter
+    # their fixed hold windows. A cold import can outlast both run pins.
+    assert observer.gc() == 0
     workspace = observer.query("SELECT uuid FROM workspaces WHERE source='local'")[0]['uuid']
 
     def upload(media, principal=headers):

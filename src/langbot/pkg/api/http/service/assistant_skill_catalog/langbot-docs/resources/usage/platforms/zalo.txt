@@ -1,0 +1,64 @@
+# Zalo Bot
+
+> Create a Zalo bot in LangBot, configure authentication and message delivery, and verify event routing.
+
+The Zalo adapter is community maintained and is marked "Community maintained" on the adapter selection page. Report problems or send pull requests on GitHub (https://github.com/langbot-app/LangBot/issues).
+
+## Create a bot
+1. Open the LangBot WebUI and click **+** next to **Bots** in the sidebar.
+2. Enter a bot name, search for `Zalo` in the adapter list, and select **Zalo Bot**.
+3. Click **Submit** in the upper right to open the bot settings.
+
+## Configure bot credentials
+Use one of the following methods under **Adapter configuration**.
+
+### Regular bot (Bot Token)
+For an existing bot, enter its **Bot Token** directly. Zalo Official Account access tokens are unsupported.
+1. In Zalo, open **Zalo Bot Manager** and select **Tạo bot** (Create bot) from the chat menu to open **Zalo Bot Creator**.
+2. Enter a name starting with `Bot`, complete the required fields, and select **Tạo Bot**. See the Zalo bot creation guide (https://docs.zaloplatforms.com/docs/BOT/create_bot).
+3. Copy the **Bot Token** from the message sent to the Zalo account. Paste it into **Adapter configuration → Bot Token** in LangBot.
+
+#### Group access
+Group access is in limited testing (https://docs.zaloplatforms.com/docs/BOT/best-practices/build-bot-interaction-with-group). The Basic plan (https://bot.zaloplatforms.com/) lists a limit of three group chats. The bot profile must show **Mời Bot vào nhóm** (Invite bot to group), and the **group owner** must approve the invitation.
+
+### Private bot (QR code)
+A private bot accepts direct messages only from the account that scans the code. It cannot join groups.
+1. Click **Start** next to **Connect a private Zalo bot**.
+2. Scan the QR code in the Zalo mobile app and approve the request. The code expires after five minutes. Click the refresh icon to generate a new code.
+3. Return to LangBot and verify that **Bot Token** is populated.
+
+## Configure message delivery
+- For self-hosted deployments, select **Persistent connection** under **Adapter configuration → Connection method**. LangBot uses long polling without a public callback URL. Run only one polling instance per token.
+- For LangBot Cloud, keep the default settings. LangBot automatically registers a webhook when an HTTPS callback prefix is configured. Otherwise, it uses long polling.
+
+## Configure event routing
+1. Open **Event Routing → Routes** and expand a **Message received** (`message.received`) rule.
+2. Under **Conditions**, select direct or group messages. To restrict a group rule to mentions, require a mention of the bot.
+3. Under **Send to**, select the target processor. For a Chat, configure its model first.
+4. Click **Check route**, select **Message received**, and click **View match**.
+5. Verify that the result shows **Route matched** and check the **Target processor**.
+The route check uses sample data. It requires no Zalo account and sends no messages to Zalo.
+
+## Enable and verify the bot
+1. Click **Save and enable** in the upper right.
+2. Send the bot a direct message in Zalo and verify that it replies.
+3. If the bot does not reply, check the connection in the bot logs and review **Event Routing → Match records**.
+
+### Add a regular bot to a group
+1. Open **Zalo Bot Creator** and select the regular bot connected to LangBot.
+2. Under **Mời Bot vào nhóm** (Invite bot to group), share the invitation link in the target group. If this option is missing, the invitation flow is unavailable for this bot.
+3. The **group owner** opens the link in the group and selects **Xác nhận** (Confirm) in the **Thêm Bot vào Nhóm** (Add bot to group) dialog.
+4. After the bot joins, type `@`, select the bot from the list, send a message, and verify that the bot replies.
+Zalo delivers mentions and direct replies to the bot’s messages. If the LangBot route requires a mention, include the mention even when replying directly.
+
+## Configure a webhook (optional)
+1. Set up a reverse proxy and HTTPS. Forward `POST /bots/<bot_uuid>` to the LangBot API and preserve the `X-Bot-Api-Secret-Token` header and JSON body.
+2. In the `api` section of `data/config.yaml`, set `webhook_prefix` to the public HTTPS URL without `/bots/<bot_uuid>`.
+```yaml
+api:
+  webhook_prefix: "https://bot.example.com"
+```
+3. Restart LangBot and select **Webhook** under **Connection method**.
+4. Verify that **Webhook URL** uses the configured public domain.
+5. Click **Save and enable**. LangBot registers the callback URL and a secret with Zalo.
+A token cannot use long polling and a webhook simultaneously. Remove the existing webhook from the previous service before migrating.

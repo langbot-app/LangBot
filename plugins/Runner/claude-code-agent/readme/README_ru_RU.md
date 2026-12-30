@@ -4,10 +4,12 @@
 
 Запускает Claude Code CLI как LangBot Runner.
 
+Для этой версии нужен `langbot-plugin>=0.7.37,<0.8`. Используйте Core, Plugin Runtime и SDK из одной рабочей копии. При несовместимой версии SDK среда выполнения отклонит пакет до загрузки Runner.
+
 ## Информация о пакете
 
 - **Runner ID**: `plugin:langbot-team/ClaudeCodeAgent/default`
-- **Версия**: `0.1.3`
+- **Версия**: `0.1.17`
 - **Репозиторий**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent)
 
 ## Основные возможности

@@ -115,8 +115,13 @@ class SqlSessionSummaryReader:
         if filters.end_time is not None:
             conditions.append(model.last_activity <= filters.end_time)
         if filters.user_query and filters.user_query.strip():
-            pattern = f'%{filters.user_query.strip()}%'
-            conditions.append(sa.or_(model.user_id.ilike(pattern), model.user_name.ilike(pattern)))
+            needle = filters.user_query.strip()
+            conditions.append(
+                sa.or_(
+                    model.user_id.icontains(needle, autoescape=True),
+                    model.user_name.icontains(needle, autoescape=True),
+                )
+            )
         if filters.launcher_id and filters.launcher_id.strip():
             raw_launcher = filters.launcher_id.strip()
             normalized = raw_launcher

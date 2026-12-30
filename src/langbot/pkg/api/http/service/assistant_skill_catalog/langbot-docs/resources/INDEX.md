@@ -17,18 +17,20 @@ resources/
 
 ## Sections
 
-- `articles/` — 17 pages
-- `deploy/` — 14 pages
+- `articles/` — 21 pages
+- `deploy/` — 15 pages
 - `develop/` — 5 pages
 - `enterprise/` — 4 pages
+- `faq/` — 34 pages
 - `insight/` — 6 pages
-- `plugin/` — 29 pages
+- `plugin/` — 28 pages
 - `recipes/` — 141 pages
-- `usage/` — 40 pages
+- `usage/` — 43 pages
 - `workshop/` — 7 pages
 
 ## articles
 
+- `articles/community-bot-workflow-signups.txt` — Add sign-ups and a morning note to your community bot in one sentence
 - `articles/connect-deepseek-to-wechat.txt` — How to Connect DeepSeek R1 to WeChat, Discord & Telegram in 5 Minutes (FREE)
 - `articles/deploy-ai-bot-in-5-minutes.txt` — Deploy Your Own AI Bot to Discord, Telegram & WeChat in 5 Minutes
 - `articles/dify-agent-discord-telegram-slack.txt` — Finally Got My Dify Agent Working in Discord, Telegram and Slack
@@ -36,11 +38,14 @@ resources/
 - `articles/dify-langbot-rag-knowledge-base.txt` — LangBot 4.6.0 External Knowledge Base Tutorial: Integrating Dify with LangBot for RAG-powered Conversations
 - `articles/dify-langbot-support-triage.txt` — Route Support Questions in Discord and LINE with Dify and LangBot
 - `articles/dify-langbot-writing-assistant.txt` — A Dify Writing Assistant for Discord and Telegram with GPT-6 Astra and LangBot
+- `articles/dify-new-agent.txt` — Build your agent in Dify, put it in your team chat with LangBot
+- `articles/github-trending-2026-12.txt` — LangBot Reaches #1 on GitHub Trending
 - `articles/index.txt` — LangBot Articles
 - `articles/langbot-cloud-multi-user-workspaces.txt` — The new LangBot Cloud is here — and multi-user Workspaces are now in open source
 - `articles/langbot-plugin-system-deep-dive.txt` — Deep Dive into the LangBot Plugin System: Process Isolation, Event-Driven Hooks, and Component Architecture
 - `articles/langbot-v4100-sandbox-skills.txt` — LangBot v4.10.0: Agentic Sandbox & Skills — Letting Your Agent Work Like a Developer
 - `articles/langbot-v411-event-driven-agents.txt` — LangBot 4.11: Event-Driven Agents, Plugin Runners, and a Workspace Assistant
+- `articles/langbot-v412-workflows.txt` — LangBot 4.12 workflows build themselves from one sentence
 - `articles/langbot-v490-rag-plugin-architecture.txt` — LangBot v4.9.0: Full RAG Plugin Architecture — Knowledge Without Borders
 - `articles/langflow-drag-and-drop-ai-bot.txt` — How I Built a Multi-Platform AI Bot with Langflow's Drag-and-Drop Workflows
 - `articles/langtars-remote-pc-control-dify-n8n.txt` — LangTARS: Open-Source AI Agent for Remote PC Control — Works with Dify, n8n & 10+ Messaging Platforms
@@ -50,12 +55,13 @@ resources/
 ## deploy
 
 - `deploy/alerts.txt` — Alerts
-- `deploy/command.txt` — Command
+- `deploy/community-scripts.txt` — Community Deployment Scripts
 - `deploy/langbot/docker.txt` — Docker Deployment
 - `deploy/langbot/kubernetes.txt` — Kubernetes Deployment
 - `deploy/langbot/manual.txt` — Manual Deployment
 - `deploy/langbot/one-click/1panel.txt` — 1Panel Deployment
 - `deploy/langbot/one-click/bt.txt` — aaPanel Deployment
+- `deploy/langbot/one-click/fnos.txt` — fnOS Deployment
 - `deploy/langbot/one-line.txt` — One-Line Install (Recommended)
 - `deploy/langbot/package.txt` — Deploy with Package Manager
 - `deploy/lbctl.txt` — Manage LangBot with lbctl
@@ -78,6 +84,43 @@ resources/
 - `enterprise/procurement.txt` — Procurement and activation
 - `enterprise/service-scope.txt` — Service scope and response
 - `enterprise/submit-ticket.txt` — Submit a ticket
+
+## faq
+
+- `faq/access-control.txt` — How do I control who can use the bot (allowlist and denylist)?
+- `faq/agent-platforms.txt` — How do I connect Dify, n8n, Coze, or other agent platforms?
+- `faq/backup-migrate.txt` — How do I back up and migrate LangBot to a new server?
+- `faq/cloud-vs-self-hosted.txt` — What is the difference between LangBot Cloud and self-hosting?
+- `faq/coding-agents.txt` — Can I use Claude Code or Codex inside chat apps?
+- `faq/commercial-use.txt` — Can I use LangBot for commercial purposes?
+- `faq/context-memory.txt` — Does the bot remember conversation context? How do I reset it?
+- `faq/data-privacy.txt` — Where is LangBot data stored? Are chat logs private?
+- `faq/desktop-windows-mac.txt` — Does LangBot run on Windows or macOS? Is there a desktop app?
+- `faq/group-trigger.txt` — Do I have to @mention the bot in groups? How do triggers work?
+- `faq/image-voice-file.txt` — Can LangBot understand images, voice messages, and files?
+- `faq/index.txt` — Frequently Asked Questions (FAQ)
+- `faq/is-langbot-free.txt` — Is LangBot free? Open-source license and pricing
+- `faq/knowledge-base.txt` — How do I make the bot answer from company documents (Knowledge Base / RAG)?
+- `faq/mcp.txt` — Does LangBot support MCP (Model Context Protocol)?
+- `faq/multiple-bots.txt` — Can one LangBot instance connect multiple bots and platforms?
+- `faq/nas-panel-deploy.txt` — Can LangBot be deployed on NAS, 1Panel, Baota, or fnOS?
+- `faq/no-api-key.txt` — Can I use LangBot without my own LLM API key?
+- `faq/no-server-public-ip.txt` — Can I use LangBot without a server or public IP?
+- `faq/persona-prompt.txt` — How do I set a persona and system prompt for my bot?
+- `faq/personal-wechat.txt` — Can LangBot connect to personal WeChat? How does it differ from Official Account and WeCom?
+- `faq/plugins.txt` — What are LangBot plugins and how do I install them?
+- `faq/proactive-scheduled.txt` — Can LangBot send proactive or scheduled messages?
+- `faq/qq-personal-vs-official.txt` — What is the difference between personal QQ (OneBot) and QQ Official Bot?
+- `faq/reset-password.txt` — What should I do if I forget the LangBot admin password?
+- `faq/streaming-long-reply.txt` — Does LangBot support streaming? Will long replies be truncated?
+- `faq/supported-models.txt` — Which LLMs does LangBot support? Can I use DeepSeek, Qwen, or Ollama?
+- `faq/supported-platforms.txt` — Which chat platforms does LangBot support?
+- `faq/system-requirements.txt` — What server specs are required to deploy LangBot?
+- `faq/upgrade.txt` — How do I upgrade LangBot? Will upgrading lose data?
+- `faq/web-search.txt` — Can LangBot search the web?
+- `faq/what-is-langbot.txt` — What is LangBot and what can it do?
+- `faq/workflows.txt` — What are LangBot Workflows and what can they do?
+- `faq/workspace-assistant.txt` — What is the LangBot Workspace Assistant?
 
 ## insight
 
@@ -107,7 +150,6 @@ resources/
 - `plugin/dev/components/knowledge-engine.txt` — Component: Knowledge Engine
 - `plugin/dev/components/knowledge-retriever.txt` — Component: Knowledge Retriever
 - `plugin/dev/components/page.txt` — Component: Page
-- `plugin/dev/components/parser.txt` — Component: Parser
 - `plugin/dev/components/runner.txt` — Component: Runner
 - `plugin/dev/components/tool.txt` — Component: Tool
 - `plugin/dev/components/webhook.txt` — Component: Webhook
@@ -118,7 +160,7 @@ resources/
 - `plugin/dev/publish/market.txt` — Publish to Plugin Marketplace
 - `plugin/dev/style.txt` — Code Style Guide
 - `plugin/dev/tutor.txt` — Plugin Development Tutorial
-- `plugin/plugin-intro.txt` — LangBot Plugins
+- `plugin/plugin-intro.txt` — LangBot Plugins & Extensions
 
 ## recipes
 
@@ -272,6 +314,7 @@ resources/
 - `usage/pipelines/coze.txt` — Integrating Coze API
 - `usage/pipelines/deerflow.txt` — Using DeerFlow with LangBot
 - `usage/pipelines/dify.txt` — Using Dify with LangBot
+- `usage/pipelines/katonic.txt` — Using Katonic with LangBot
 - `usage/pipelines/langflow.txt` — Using Langflow with LangBot
 - `usage/pipelines/n8n.txt` — Using n8n with LangBot
 - `usage/pipelines/readme.txt` — Chat
@@ -300,6 +343,8 @@ resources/
 - `usage/platforms/wecom/wecomcs.txt` — WeCom Customer Service
 - `usage/platforms/whatsapp.txt` — WhatsApp
 - `usage/platforms/wxoa.txt` — WeChat Official Account
+- `usage/platforms/zalo.txt` — Zalo Bot
+- `usage/publish.txt` — Publish and share to LangBot Space
 - `usage/sandbox/config.txt` — Sandbox Configuration
 - `usage/sandbox/readme.txt` — Sandbox
 - `usage/sandbox/runtime-relationships.txt` — Runtimes and Extensions

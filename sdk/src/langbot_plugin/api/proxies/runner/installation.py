@@ -4,8 +4,8 @@
 active ``RunnerAPIProxy`` while a run is in progress. The methods below are not
 narrowed by the run's frozen resources: like outside a run, they are
 authorized by the installation's granted plugin capabilities (``bot.read``,
-``config.read``, ``plugin.read``, ``knowledge.read``, ``knowledge.vector`` and
-``knowledge.parser``). They delegate to the plain plugin API so the wire
+``config.read``, ``plugin.read``, ``knowledge.read`` and ``knowledge.vector``).
+They delegate to the plain plugin API so the wire
 payloads stay identical to non-run calls.
 """
 
@@ -44,18 +44,18 @@ class RunnerInstallationAPIMixin:
     async def vector_upsert(
         self,
         collection_id: str,
-        vectors: list[list[float]],
+        vectors: list[list[float]] | None,
         ids: list[str],
         metadata: list[dict[str, Any]] | None = None,
         documents: list[str] | None = None,
     ) -> None:
-        """Upsert vectors into a collection (``knowledge.vector``)."""
+        """Upsert chunks with optional embeddings into a collection (``knowledge.vector``)."""
         await self._api.vector_upsert(collection_id, vectors, ids, metadata, documents)
 
     async def vector_search(
         self,
         collection_id: str,
-        query_vector: list[float],
+        query_vector: list[float] | None = None,
         top_k: int = 5,
         filters: dict[str, Any] | None = None,
         search_type: str = "vector",
@@ -95,23 +95,3 @@ class RunnerInstallationAPIMixin:
     async def get_knowledge_file_stream(self, storage_path: str) -> bytes:
         """Read an uploaded knowledge file from Host storage (``knowledge.read``)."""
         return await self._api.get_knowledge_file_stream(storage_path)
-
-    # ================= Parsers =================
-
-    async def list_parsers(self, mime_type: str | None = None) -> list[dict[str, Any]]:
-        """List available Parser plugins (``knowledge.parser``)."""
-        return await self._api.list_parsers(mime_type)
-
-    async def invoke_parser(
-        self,
-        plugin_author: str,
-        plugin_name: str,
-        storage_path: str,
-        mime_type: str,
-        filename: str,
-        metadata: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Parse a stored file with a Parser plugin (``knowledge.parser``)."""
-        return await self._api.invoke_parser(
-            plugin_author, plugin_name, storage_path, mime_type, filename, metadata
-        )

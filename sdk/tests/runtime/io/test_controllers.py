@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from http import HTTPStatus
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -139,6 +140,57 @@ async def test_stdio_client_controller_can_transfer_process_lifetime_ownership(
 
     assert controller.process is process
     assert controller.connection is not None
+
+
+@pytest.mark.parametrize("during", ["pipe", "reap"])
+async def test_stdio_close_joins_reaping_through_cancellation(monkeypatch, during):
+    controller = stdio_client.StdioClientController("python", [], {})
+    process = FakeProcess()
+    process.returncode = None
+    controller.process = process
+    pipe = asyncio.Event()
+    reaping = asyncio.Event()
+    release = asyncio.Event()
+    stops = []
+
+    async def close_pipe():
+        pipe.set()
+        if during == "pipe":
+            await release.wait()
+
+    async def stop(child):
+        stops.append(child)
+        reaping.set()
+        await release.wait()
+        child.returncode = 0
+        return True
+
+    controller.connection = SimpleNamespace(close=close_pipe)
+    monkeypatch.setattr(stdio_client, "stop_process", stop)
+    owner = asyncio.create_task(controller.close())
+    joining = None
+    try:
+        await asyncio.wait_for((pipe if during == "pipe" else reaping).wait(), 2)
+        owner.cancel()
+        await asyncio.sleep(0)
+        joining = asyncio.create_task(controller.close())
+        owner.cancel()
+        await asyncio.sleep(0)
+        assert not owner.done()
+        assert not joining.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(owner, 2)
+        await asyncio.wait_for(joining, 2)
+        assert process.returncode == 0
+        assert controller.process is None
+        await controller.close()
+        assert stops == [process]
+    finally:
+        release.set()
+        await asyncio.gather(owner, return_exceptions=True)
+        if joining is not None:
+            await asyncio.gather(joining, return_exceptions=True)
 
 
 async def test_stdio_client_controller_rejects_missing_pipes(monkeypatch):
@@ -573,3 +625,87 @@ async def test_websocket_server_controller_wraps_new_connections():
     await controller.handle_connection(FakeWebSocket())
 
     assert isinstance(captured["connection"], WebSocketConnection)
+
+
+@pytest.mark.asyncio
+async def test_websocket_server_ignores_bare_tcp_probe():
+    # A Kubernetes tcpSocket readiness probe (connect, then close) used to log
+    # "opening handshake failed" with a traceback every five seconds.
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    records: list[logging.LogRecord] = []
+
+    class _Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    controller = ws_server.WebSocketServerController(port=port, host="127.0.0.1")
+    handler = _Collect(level=logging.WARNING)
+    ws_server.protocol_logger.addHandler(handler)
+    # Earlier suites may disable logging globally; the check must not pass vacuously.
+    previous_disable = logging.root.manager.disable
+    logging.disable(logging.NOTSET)
+    assert ws_server.protocol_logger.isEnabledFor(logging.ERROR)
+    server_task = asyncio.create_task(controller.run(MagicMock()))
+    try:
+        for _ in range(100):
+            try:
+                _, writer = await asyncio.open_connection("127.0.0.1", port)
+                break
+            except OSError:
+                await asyncio.sleep(0.02)
+        else:
+            raise AssertionError("server did not start")
+        writer.close()
+        await writer.wait_closed()
+        await asyncio.sleep(0.2)
+        assert [
+            r for r in records if r.getMessage() == "opening handshake failed"
+        ] == []
+    finally:
+        ws_server.protocol_logger.removeHandler(handler)
+        logging.disable(previous_disable)
+        server_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await server_task
+
+
+def _handshake_record(exc: BaseException) -> logging.LogRecord:
+    return logging.LogRecord(
+        ws_server.protocol_logger.name,
+        logging.ERROR,
+        __file__,
+        1,
+        "opening handshake failed",
+        None,
+        (type(exc), exc, None),
+    )
+
+
+def test_probe_filter_keeps_malformed_and_partial_handshakes():
+    import websockets
+
+    probe_filter = ws_server._BareTcpProbeFilter()
+
+    def invalid(cause: BaseException) -> BaseException:
+        exc = websockets.exceptions.InvalidMessage(
+            "did not receive a valid HTTP request"
+        )
+        exc.__cause__ = cause
+        return exc
+
+    bare = EOFError("connection closed while reading HTTP request line")
+    bare.__cause__ = EOFError("stream ends after 0 bytes, before end of line")
+    assert not probe_filter.filter(_handshake_record(invalid(bare)))
+
+    partial = EOFError("connection closed while reading HTTP request line")
+    partial.__cause__ = EOFError("stream ends after 7 bytes, before end of line")
+    assert probe_filter.filter(_handshake_record(invalid(partial)))
+    assert probe_filter.filter(
+        _handshake_record(invalid(ValueError("invalid HTTP request line")))
+    )
+    assert probe_filter.filter(_handshake_record(TimeoutError()))

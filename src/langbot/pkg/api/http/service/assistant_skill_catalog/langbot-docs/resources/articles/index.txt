@@ -5,6 +5,7 @@
 Product updates, engineering deep dives, tutorials, integrations, and announcements from the LangBot Blog.
 
 ## Product Updates
+- LangBot 4.12 workflows build themselves from one sentence — 2026-12-08
 - LangBot 4.11: Event-Driven Agents, Plugin Runners, and a Workspace Assistant — 2026-10-15
 - The new LangBot Cloud is here — and multi-user Workspaces are now in open source — 2026-08-25
 
@@ -14,6 +15,8 @@ Product updates, engineering deep dives, tutorials, integrations, and announceme
 - Deep Dive into the LangBot Plugin System: Process Isolation, Event-Driven Hooks, and Component Architecture — 2026-02-23
 
 ## Tutorials & Integrations
+- Add sign-ups and a morning note to your community bot in one sentence — 2026-12-08
+- Build your agent in Dify, put it in your team chat with LangBot — 2026-11-04
 - Turn GitHub Releases into Telegram Briefings with Dify and LangBot — 2026-09-16
 - Route Support Questions in Discord and LINE with Dify and LangBot — 2026-09-16
 - A Dify Writing Assistant for Discord and Telegram with GPT-6 Astra and LangBot — 2026-09-16
@@ -26,4 +29,5 @@ Product updates, engineering deep dives, tutorials, integrations, and announceme
 - LangBot 4.6.0 External Knowledge Base Tutorial: Integrating Dify with LangBot for RAG-powered Conversations — 2025-12-02
 
 ## Announcements
+- LangBot Reaches #1 on GitHub Trending — 2026-12-21
 - Introducing the LangBot Blog — 2026-02-17

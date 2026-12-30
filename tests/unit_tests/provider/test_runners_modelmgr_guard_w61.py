@@ -40,7 +40,8 @@ def test_token_manager_normalizes_deduplicates_and_rotates_with_wraparound():
     assert empty.using_token_index == 0
 
 
-def test_model_manager_cache_indexes_newest_generation_per_workspace():
+@pytest.mark.asyncio
+async def test_model_manager_cache_indexes_newest_generation_per_workspace():
     manager = ModelManager(SimpleNamespace())
     older = SimpleNamespace(model_entity=SimpleNamespace(uuid="model-a"))
     newer = SimpleNamespace(model_entity=SimpleNamespace(uuid="model-a"))
@@ -54,9 +55,9 @@ def test_model_manager_cache_indexes_newest_generation_per_workspace():
         other_workspace,
     )
 
-    assert manager.runtime_llm_models_for_workspace("workspace-a") == {"model-a": newer}
-    assert manager.runtime_llm_models_for_workspace("workspace-b") == {"model-a": other_workspace}
-    assert manager.runtime_llm_models_for_workspace("missing") == {}
+    assert await manager.runtime_llm_models_for_workspace("workspace-a") == {"model-a": newer}
+    assert await manager.runtime_llm_models_for_workspace("workspace-b") == {"model-a": other_workspace}
+    assert await manager.runtime_llm_models_for_workspace("missing") == {}
 
 
 def test_model_manager_scope_and_provider_manifest_boundaries():

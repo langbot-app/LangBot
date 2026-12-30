@@ -6,7 +6,14 @@ description: "在 LangBot 中使用 WeKnora，为 AI 消息机器人加入基于
 [WeKnora](https://weknora.weixin.qq.com/)（维娜拉）是腾讯开源的基于大语言模型（LLM）的文档理解与语义检索框架，专为结构复杂、内容异构的文档场景而打造。  
 框架采用模块化架构，融合多模态预处理、语义向量索引、智能召回与大模型生成推理，构建起高效、可控的文档问答流程。核心检索流程基于 RAG（Retrieval-Augmented Generation）机制，将上下文相关片段与语言模型结合，实现高质量的答案生成。
 
-LangBot 目前支持 WeKnora 的 `知识库问答（chat）` 和 `Agent 智能对话（agent）` 两种应用类型。
+LangBot 可以通过两个插件接入 WeKnora，按需选择：
+
+| 方式 | 插件 | 适用场景 |
+| --- | --- | --- |
+| 作为运行器 | `WeKnora Agent` | 由 WeKnora 的知识库问答（`chat`）或智能体（`agent`）直接生成回复，LangBot 负责收发消息 |
+| 作为知识库 | `WeKnora 知识库` | 继续使用 LangBot 的内置 Agent 和模型，只把 WeKnora 作为检索后端，可在 LangBot 里上传和删除文档 |
+
+两个插件都需要先在 LangBot 的 `插件` 页面从插件市场安装。
 
 ## 在 WeKnora 上获取 API Key
 
@@ -39,40 +46,55 @@ LangBot 目前支持 WeKnora 的 `知识库问答（chat）` 和 `Agent 智能�
 
 ![weknora](/images/zh/deploy/pipelines/weknora/weknora_other_information.png)
 
-此时你已经准备好了接入 WeKnora API 的必要信息，接下来请按照下文步骤在 LangBot 上完成配置。
+使用 `agent` 应用时需要这些信息；只把 WeKnora 作为知识库使用时可以跳过这一步。
 
-## 配置 LangBot
+## 方式一：作为运行器
 
 打开 LangBot WebUI 页面，添加一个新的聊天或在已有聊天中切换到 `AI 能力` 配置页面。
 
 ![weknora](/images/zh/deploy/pipelines/weknora/creat_langbot_pipeline.png)
 
-1. 在 `运行器` 中选择 `WeKnora API`。
+1. 在 `运行器` 中选择 `WeKnora`（由 `WeKnora Agent` 插件提供，未安装时请先到插件市场安装）。
 2. 在运行器的配置项中，填写：
-   - `API 基础 URL`：WeKnora 服务的 API 地址，默认 `http://localhost:8080/api/v1`。
+   - `基础 URL`：WeKnora 服务的 API 地址，默认 `http://localhost:8080/api/v1`，末尾没写 `/api/v1` 时插件会自动补上。
    - `API 密钥`：粘贴在 WeKnora 上生成的 API Key。
-   - `应用类型`：选择 `agent`（Agent 智能对话，支持工具调用、联网搜索、思维链）或 `chat`（知识库 RAG 问答）。
-   - `Agent ID`：内置 Agent 标识，常用值：
-     - `builtin-smart-reasoning`：智能推理 Agent（推荐用于 `agent` 模式）
-     - `builtin-quick-answer`：快速问答 Agent（推荐用于 `chat` 模式）
-   - `知识库 ID 列表`：填入需要检索的知识库 ID（形如 `kb-00000001`），可填写多个。
-   - `启用联网搜索`：仅在 `agent` 模式下生效，开启后允许 Agent 调用 Web 搜索工具。
-   - `超时时间（秒）`：请求超时时间，默认 `120`。
-   - `默认提示词`：当用户未发送文本内容时使用的默认问句。
+   - `应用类型`：选择 `agent`（Agent 智能对话，支持工具调用、联网搜索）或 `chat`（知识库 RAG 问答）。
+   - `智能体 ID`：可留空。留空时 `chat` 使用 `builtin-quick-answer`，`agent` 使用 `builtin-smart-reasoning`。
+   - `知识库 ID 列表`：填入需要检索的 WeKnora 知识库 ID（形如 `kb-00000001`），可填写多个。这里填的是 WeKnora 的 ID，不是 LangBot 知识库。
+   - `启用网络搜索`：仅在 `agent` 模式下显示，开启后允许 Agent 调用 Web 搜索工具。
+   - `回传本轮生成的文件`：默认开启，`agent` 模式下 WeKnora 生成的文件会发回会话。
+   - `高级设置`：开启后可修改 `超时时间`（默认 `120` 秒）和 `基础提示词`（用户只发送了文件、没有文字时使用的问句）。
 3. 点击 `保存` 完成配置。
 
-完成后，你即可在该聊天中调用 WeKnora 完成基于知识库的智能对话。
+完成后，该聊天收到的消息会交给 WeKnora 回答。用户发送的图片和文档（文档最多 5 个）会一并传给 WeKnora。
 
-## 输出处理
+<Info>
+使用 `agent` 应用时，如果开启了聊天 `输出处理` 中的 `track-function-calls`，WeKnora 每次调用工具都会向用户输出一条 `调用函数 xxx` 的消息。
+</Info>
 
-- 使用 `agent` 应用时，如果开启了 LangBot 聊天 `输出处理` 中的 `track-function-calls`，将会在 WeKnora 执行每个工具调用时，输出一个 `调用函数 xxx` 的消息给用户。
-- WeKnora 返回的 `thinking`（思维链）内容会以 `<think>` 标签包裹后发送，可在前端进行折叠展示。
-- WeKnora 返回的 `references`（知识库引用来源）会作为参考来源消息附在回答之后。
+## 方式二：作为 LangBot 知识库
+
+`WeKnora 知识库` 插件把一个已有的 WeKnora 知识库接入 LangBot 的[知识库](/zh/usage/knowledge/readme)。检索由 WeKnora 完成，回答仍由 LangBot 的内置 Agent 和您配置的模型生成，可以和其他知识库、工具、技能一起使用。
+
+1. 在插件市场安装 `WeKnora 知识库` 插件。
+2. 在 LangBot 的 `知识库` 页面点击 `创建知识库`，引擎选择 `WeKnora 知识库`，填写：
+   - `API 基础地址`：WeKnora 服务的 API 地址，默认 `http://localhost:8080/api/v1`，末尾没写 `/api/v1` 时插件会自动补上。
+   - `API 密钥`：在 WeKnora 上生成的 API Key。
+   - `WeKnora 知识库 ID`：要接入的 WeKnora 知识库 ID（形如 `kb-00000001`）。保存时 LangBot 会检查地址、密钥和知识库是否可用。
+3. 保存后，可以在知识库的 `文档` 页面上传文档，文档会存入对应的 WeKnora 知识库并由 WeKnora 解析。在 WeKnora 中直接上传的文档也能被检索到，但不会出现在 LangBot 的文档列表中，需要在 WeKnora 中管理。
+4. 在聊天的 `AI 能力` 页面选择 `内置 Agent` 作为运行器，并选中刚创建的知识库。
+
+<Info>
+- WeKnora 解析文档是异步的，上传后需要等 WeKnora 解析完成才能检索到新内容，进度可以在 WeKnora 的知识库页面查看。
+- 在 LangBot 中删除知识库只会解除关联，不会删除 WeKnora 上的知识库和文档；在 LangBot 中删除单个文档会同步删除 WeKnora 上对应的文档。
+- 检索设置中可以调整 `检索条数（1–30）`（默认 5）、`向量匹配阈值` 和 `关键词匹配阈值`，也可以 `关闭关键词匹配` 或 `关闭向量匹配`（不能同时关闭）。
+</Info>
 
 ## 常见问题
 
-- **保存失败或调用报错**：请确认 `API 密钥` 与 `API 基础 URL` 是否正确，URL 末尾需包含 `/api/v1`。
-- **未返回知识库内容**：请确认填写的 `知识库 ID` 是否正确，且该知识库下已成功上传并解析了文档。
-- **无法选择 `WeKnora API`**：请确认当前 LangBot 版本是否已支持该运行器；若尚未支持，请升级到包含 WeKnora 运行器的版本。
+- **保存失败或调用报错**：请确认 API 地址、API 密钥和知识库 ID 是否正确。LangBot 与 WeKnora 都在 Docker 中运行时，地址不能写 `localhost`，请使用容器互通地址，例如 `http://weknora-app:8080/api/v1`。
+- **未返回知识库内容**：请确认知识库 ID 是否正确，且该知识库下的文档已成功解析。
+- **检索报错 `Unsupported query shape`**：这是 WeKnora 0.9.1 在 ParadeDB 上关键词检索的已知问题，部分知识库会触发。插件会自动改用向量检索重试；如果该知识库只启用了关键词索引，请升级 WeKnora，或在 WeKnora 中为该知识库启用向量索引。
+- **找不到 `WeKnora` 运行器或 `WeKnora 知识库` 引擎**：请先到 `插件` 页面从插件市场安装对应插件。
 
 更多聊天通用配置说明，请参考[修改聊天配置](/zh/usage/pipelines/readme)。

@@ -8,6 +8,7 @@ from langbot_plugin.api.entities.builtin.runner.manifest import (
     I18nObject,
 )
 from langbot_plugin.api.entities.builtin.runner.trigger import AgentTrigger
+from langbot_plugin.api.entities.builtin.runner.turn_input import ProviderInput
 from langbot_plugin.api.entities.builtin.runner.input import (
     AgentInput,
     InputAttachment,
@@ -170,6 +171,7 @@ __all__ = [
     "AdapterContext",
     # Main context and result
     "RunnerContext",
+    "ProviderInput",
     "ActionRequestedPayload",
     "RunnerResult",
     "RunnerResultType",

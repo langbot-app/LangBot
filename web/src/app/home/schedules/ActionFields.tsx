@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
@@ -26,11 +27,13 @@ export default function ActionFields({
   set,
   agents,
   bots,
+  canGroup,
 }: {
   draft: ScheduleDraft;
   set: Set;
   agents: Agent[];
   bots: Bot[];
+  canGroup: boolean;
 }) {
   const { t } = useTranslation();
   const inChat = draft.action_type !== 'agent';
@@ -179,6 +182,21 @@ export default function ActionFields({
         </>
       )}
       {draft.action_type === 'agent' && agentPicker}
+      {draft.action_type === 'agent' && canGroup && (
+        <Field
+          label={t('schedules.sandboxGroup')}
+          htmlFor="schedule-sandbox-group"
+          hint={t('schedules.sandboxGroupHint')}
+        >
+          <Input
+            id="schedule-sandbox-group"
+            value={draft.sandbox_group}
+            onChange={(event) => set('sandbox_group', event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </Field>
+      )}
 
       {draft.action_type === 'bot_message' ? (
         <Field label={t('schedules.message')} htmlFor="schedule-message">

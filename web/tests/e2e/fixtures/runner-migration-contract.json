@@ -5593,7 +5593,8 @@
               "ru_RU": "Контекст групповых чатов",
               "th_TH": "บริบทแชทกลุ่ม",
               "vi_VN": "Ngữ cảnh trò chuyện nhóm",
-              "pt_BR": "Contexto de chats em grupo"
+              "pt_BR": "Contexto de chats em grupo",
+              "ko_KR": "그룹 채팅 컨텍스트"
             },
             "description": {
               "en_US": "How the conversation context is kept in group chats. \"Separate for each member\" gives every member their own conversation history, so members do not see each other's context. \"Shared by the group\" keeps one conversation for the whole group. Private chats are not affected.",
@@ -5604,7 +5605,8 @@
               "ru_RU": "Как хранится контекст беседы в групповых чатах. «Отдельно для каждого участника» — у каждого участника своя история диалога. «Общий для группы» — одна беседа на всю группу. Личные чаты не затрагиваются.",
               "th_TH": "วิธีเก็บบริบทการสนทนาในแชทกลุ่ม \"แยกตามสมาชิก\" ให้สมาชิกแต่ละคนมีประวัติการสนทนาของตัวเอง \"ใช้ร่วมกันทั้งกลุ่ม\" ใช้การสนทนาเดียวทั้งกลุ่ม ไม่มีผลกับแชทส่วนตัว",
               "vi_VN": "Cách lưu ngữ cảnh hội thoại trong trò chuyện nhóm. \"Riêng cho từng thành viên\" cho mỗi thành viên một lịch sử hội thoại riêng; \"Dùng chung cho cả nhóm\" dùng một cuộc hội thoại cho cả nhóm. Không ảnh hưởng đến trò chuyện riêng.",
-              "pt_BR": "Como o contexto da conversa é mantido em chats em grupo. \"Separado para cada membro\" dá a cada membro seu próprio histórico de conversa, então os membros não veem o contexto uns dos outros. \"Compartilhado pelo grupo\" mantém uma única conversa para o grupo todo. Chats privados não são afetados."
+              "pt_BR": "Como o contexto da conversa é mantido em chats em grupo. \"Separado para cada membro\" dá a cada membro seu próprio histórico de conversa, então os membros não veem o contexto uns dos outros. \"Compartilhado pelo grupo\" mantém uma única conversa para o grupo todo. Chats privados não são afetados.",
+              "ko_KR": "그룹 채팅에서 대화 컨텍스트를 유지하는 방식입니다. \"멤버별로 분리\"는 멤버마다 별도의 대화 기록을 사용하므로 서로의 컨텍스트를 볼 수 없습니다. \"그룹 전체 공유\"는 그룹 전체가 하나의 대화를 사용합니다. 개인 채팅에는 영향을 주지 않습니다."
             },
             "type": "select",
             "required": true,
@@ -5621,7 +5623,8 @@
                   "ru_RU": "Отдельно для каждого участника",
                   "th_TH": "แยกตามสมาชิก",
                   "vi_VN": "Riêng cho từng thành viên",
-                  "pt_BR": "Separado para cada membro"
+                  "pt_BR": "Separado para cada membro",
+                  "ko_KR": "멤버별로 분리"
                 }
               },
               {
@@ -5635,7 +5638,8 @@
                   "ru_RU": "Общий для группы",
                   "th_TH": "ใช้ร่วมกันทั้งกลุ่ม",
                   "vi_VN": "Dùng chung cho cả nhóm",
-                  "pt_BR": "Compartilhado pelo grupo"
+                  "pt_BR": "Compartilhado pelo grupo",
+                  "ko_KR": "그룹 전체 공유"
                 }
               }
             ]

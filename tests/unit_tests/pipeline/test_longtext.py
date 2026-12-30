@@ -13,7 +13,6 @@ from __future__ import annotations
 import pytest
 from unittest.mock import AsyncMock, Mock
 from importlib import import_module
-from types import SimpleNamespace
 
 from tests.factories import (
     FakeApp,
@@ -390,19 +389,11 @@ class TestLongTextProcessStageImageStrategy:
     """Tests for image strategy handling (requires PIL/font)."""
 
     @pytest.mark.asyncio
-    async def test_image_strategy_missing_font_fallback(self, monkeypatch):
-        """Missing font should fallback to forward strategy."""
+    async def test_image_strategy_preserves_reply_when_renderer_and_font_unavailable(self):
         get_longtext_module()
-        forward = import_module('langbot.pkg.pipeline.longtext.strategies.forward')
-        policy_runtime = import_module('langbot.pkg.message_policy.runtime')
-        monkeypatch.setattr(
-            policy_runtime, 'os', SimpleNamespace(name='posix', path=SimpleNamespace(exists=lambda _: False))
-        )
-
         query = text_query('hello')
-
-        # On non-Windows without font, should fallback to forward
-        policy = await bind_policy(FakeApp(), query, make_longtext_config(strategy='image'))
-
-        assert query.pipeline_config['output']['long-text-processing']['strategy'] == 'forward'
-        assert isinstance(policy.long_text_strategy, forward.ForwardComponentStrategy)
+        config = make_longtext_config(strategy='image', threshold=0)
+        config['output']['long-text-processing']['font-path'] = '/missing/test-font.ttf'
+        policy = await bind_policy(FakeApp(), query, config)
+        chain = platform_message.MessageChain([platform_message.Plain(text='hello')])
+        assert await policy.process_long_text(query, chain) is chain

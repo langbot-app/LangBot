@@ -5,6 +5,12 @@ Plugin de memoria a largo plazo para LangBot con un diseño de doble capa:
 - L1 perfil principal inyectado en el prompt del sistema
 - L2 memoria episódica recuperada mediante búsqueda vectorial e inyectada en el contexto
 
+## Agent Team
+
+En chats verificados se pueden consultar perfiles y episodios. Las tareas de Agent Team solo usan episodios del ámbito verificado por el Host. Concede `schedule.plugin_tools` a Agent Team y delega `remember` y `recall_memory` según sea necesario. Asocia la misma base de memoria a los miembros y selecciona sus herramientas de forma explícita. Para compartir memoria, actívala en cada tarjeta de confianza del mismo proyecto. Los entornos de ejecución pueden seguir separados.
+
+`auto_recall_enabled` está activado de forma predeterminada. La recuperación automática del agente requiere `agent.context`, `agent.context.query` y acceso a `recall_memory`. Se ejecuta como máximo una vez al inicio de cada ejecución. El límite de 1.200 bytes UTF-8 incluye el texto de protección y los separadores. Los registros que no quepan se omiten por completo. Al desactivarla, las herramientas autorizadas siguen disponibles.
+
 ## Qué hace
 
 - Expone una herramienta `remember` para escrituras de memoria episódica
@@ -169,13 +175,13 @@ Así que tanto L1 como L2 entran en el contexto del modelo antes de la generaci�
 - Para inspección y depuración, puede usar `!memory`, `!memory profile`, `!memory search`, `!memory list` y `!memory forget`
 - `!memory export` exporta solo los perfiles L1 del ámbito actual para respaldo o migración
 
-## Relación con AgenticRAG
+## Relación con LocalAgent
 
-Cuando AgenticRAG está habilitado junto con LongTermMemory:
+Cuando LocalAgent está habilitado junto con LongTermMemory:
 
 - LongTermMemory elimina su propia KB de memoria del preprocesamiento RAG ingenuo
 - la recuperación automática L2 sigue siendo manejada por el propio LongTermMemory
-- la misma KB de memoria se puede consultar explícitamente a través de la herramienta `query_knowledge` de AgenticRAG
+- la misma KB de memoria se puede consultar explícitamente a través de la herramienta `knowledge` de LocalAgent
 
 Esto evita la recuperación duplicada mientras se conservan ambas rutas:
 
@@ -421,13 +427,13 @@ Así que esto no es un fallo total, pero puede desperdiciar contexto y hacer que
 
 Elige el estado en la pestaña **Exportar** de la consola de memoria y exporta los episodios, o ejecuta `!memory export l2`. La exportación se limita al ámbito de la `user_key` actual.
 
-### Q9. ¿LongTermMemory y AgenticRAG duplicarán la recuperación cuando ambos estén habilitados?
+### Q9. ¿LongTermMemory y LocalAgent duplicarán la recuperación cuando ambos estén habilitados?
 
 No, esa duplicación es exactamente lo que evita el diseño actual:
 
 - LongTermMemory elimina su propio preprocesamiento RAG ingenuo
 - la recuperación automática L2 es manejada por LongTermMemory
-- la recuperación ad hoc más profunda aún puede realizarse a través de AgenticRAG
+- la recuperación ad hoc más profunda aún puede realizarse a través de LocalAgent
 
 ## Consola de Memoria
 

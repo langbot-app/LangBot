@@ -4,8 +4,25 @@ from __future__ import annotations
 
 import pydantic
 
+from langbot_plugin.api.entities.builtin.runner.box import BoxFile
+
 from langbot_plugin.api.entities.builtin.runner.interaction import InteractionSubmission
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+
+
+MAX_INPUT_BATCH_FILES = 20
+MAX_INPUT_BATCH_BYTES = 4 * 1024 * 1024
+
+
+def valid_input_batch(refs, fields=()) -> bool:
+    """Check one whole-file selection at either end of the existing read action."""
+    return (
+        isinstance(refs, list)
+        and 1 <= len(refs) <= MAX_INPUT_BATCH_FILES
+        and not any(key in fields for key in ("ref", "offset", "length"))
+        and all(isinstance(ref, str) and ref.strip() for ref in refs)
+        and len(set(refs)) == len(refs)
+    )
 
 
 class InputAttachment(pydantic.BaseModel):
@@ -116,6 +133,13 @@ class AgentInput(pydantic.BaseModel):
 
     interaction: InteractionSubmission | None = None
     """Host-validated interaction submission for the current event."""
+
+    def apply_box_imports(self, files: list[BoxFile]) -> None:
+        """Apply Host import receipts by input ref, leaving model content untouched."""
+        by_ref = {file.id: file for file in files}
+        for attachment in self.attachments:
+            if attachment.ref is not None and (file := by_ref.get(attachment.ref)):
+                attachment.path, attachment.size = file.path, file.size
 
     def to_text(self) -> str:
         """Extract plain text from input.

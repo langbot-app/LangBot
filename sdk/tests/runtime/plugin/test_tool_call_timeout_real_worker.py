@@ -34,7 +34,12 @@ SLEEP_TOOL = """import asyncio
 from langbot_plugin.api.definition.components.tool.tool import Tool
 class Probe(Tool):
     async def call(self, params):
-        await asyncio.sleep(float(params["seconds"]))
+        try:
+            await asyncio.sleep(float(params["seconds"]))
+        except asyncio.CancelledError:
+            with open("cancelled.txt", "a", encoding="utf-8") as marker:
+                marker.write(str(params["seconds"]) + "\\n")
+            raise
         return "slept " + str(params["seconds"])
 """
 
@@ -186,6 +191,7 @@ async def test_call_tool_timeout_seconds_governs_real_plugin_call(
         # Invalid values fall back to the Runtime default instead of failing.
         fallback = await call(0.2, 4, timeout_seconds="soon")
         assert fallback["code"] == 0, fallback
+        assert (root / "cancelled.txt").read_text().splitlines() == ["1.5", "0.8"]
     finally:
         if session is not None:
             await session.__aexit__(None, None, None)

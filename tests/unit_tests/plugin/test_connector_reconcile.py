@@ -27,7 +27,7 @@ from langbot.pkg.plugin.connector import (
     PluginInstallationDesiredState,
     PluginRuntimeConnector,
 )
-from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError
+from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError, PluginTombstonedError
 
 
 def connection_result_connector(execute_async: AsyncMock) -> PluginRuntimeConnector:
@@ -294,6 +294,21 @@ async def test_tombstoned_installation_is_not_registered_or_replayed():
     connector.handler.register_installation_binding.assert_not_called()
     connector.handler.reconcile_plugin_installations.assert_awaited_once_with((), timeout=300.0)
     assert setting.enabled
+
+
+@pytest.mark.asyncio
+async def test_tombstoned_installation_target_raises_typed_error():
+    # HTTP maps the typed error to 409; a bare ValueError surfaced as a 500.
+    setting = plugin_setting('01', 'a' * 64)
+    setting.tombstoned_at = datetime.datetime(2026, 12, 11)
+    connector = shared_connector([], {'workspace-a': [setting]})
+    context = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
+    connector._current_execution_context = AsyncMock(return_value=context)
+
+    with pytest.raises(PluginTombstonedError, match='unloaded due to inactivity'):
+        await connector._target_binding('author', 'plugin-01')
+    _, found = await connector._setting_for_plugin('author', 'plugin-01', require_enabled=False)
+    assert found is setting
 
 
 @pytest.mark.asyncio
@@ -1902,3 +1917,25 @@ async def test_failed_installation_is_not_applied_again_on_every_request(known_b
 
     assert connector.handler.apply_plugin_installation.await_count == (0 if known_before else 1)
     assert setting.installation_uuid in connector._installation_failures
+
+
+@pytest.mark.asyncio
+async def test_upgrade_leaves_general_parsers_on_disk_and_replays_other_plugins(monkeypatch):
+    binding = execution_binding('workspace-a')
+    old = plugin_setting('01', 'a' * 64)
+    old.plugin_author, old.plugin_name = 'langbot-team', 'GeneralParsers'
+    old.config = {'enable_vision': True, 'vision_llm_model_uuid': 'model'}
+    other = plugin_setting('02', 'b' * 64)
+    other.plugin_name = old.plugin_name
+    engine = plugin_setting('03', 'c' * 64)
+    engine.plugin_author, engine.plugin_name = 'langbot-team', 'LangRAG'
+    connector = shared_connector([[binding]], {})
+    del connector._load_workspace_settings
+    monkeypatch.setattr('langbot.pkg.plugin.connector.workspace_settings', AsyncMock(return_value=[old, other, engine]))
+    connector.handler = runtime_handler()
+    await connector._prepare_connected_runtime()
+    desired = connector.handler.reconcile_plugin_installations.await_args.args[0]
+    assert [d.binding.installation_uuid for d in desired] == [other.installation_uuid, engine.installation_uuid]
+    assert old.enabled and old.config['vision_llm_model_uuid'] == 'model'
+    await connector.activate_permission_installation(binding, old)
+    assert connector.handler.register_installation_binding.call_count == 2

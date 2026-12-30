@@ -15,12 +15,14 @@ from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.cli.run.handler import PluginRuntimeHandler
 from langbot_plugin.entities.io.actions.enums import (
     PluginToRuntimeAction,
     RuntimeToLangBotAction,
     RuntimeToPluginAction,
 )
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding
+from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 from langbot_plugin.runtime.io.handler import ActionResponse, Handler
 from langbot_plugin.runtime.io.handlers import plugin as plugin_handler_module
 from langbot_plugin.runtime.io.handlers.plugin import PluginConnectionHandler
@@ -231,6 +233,16 @@ async def test_input_content_forwarding_uses_trusted_identity_scope_and_cancella
 @pytest.mark.parametrize(
     "action,payload,response",
     [
+        (
+            PluginToRuntimeAction.READ_INPUT_ATTACHMENT,
+            {"refs": ["att-1", "att-2"]},
+            {
+                "items": [
+                    {"ref": ref, "size": 1, "content": "QQ=="}
+                    for ref in ["att-1", "att-2"]
+                ]
+            },
+        ),
         (
             PluginToRuntimeAction.EXPORT_BOX_FILES,
             {"paths": ["/out/report.txt"]},
@@ -689,25 +701,18 @@ async def test_plugin_handler_forwards_invoke_llm_with_validated_timeout():
             15.0,
         ),
         (
+            PluginToRuntimeAction.READ_KNOWLEDGE_BASE,
+            {"query_id": 5, "kb_id": "kb", "chunk_id": "c"},
+            PluginToRuntimeAction.READ_KNOWLEDGE_BASE,
+            {"query_id": 5, "kb_id": "kb", "chunk_id": "c"},
+            15.0,
+        ),
+        (
             PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE,
             {"query_id": 5, "query": "hello"},
             PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE,
             {"query_id": 5, "query": "hello"},
             120.0,
-        ),
-        (
-            PluginToRuntimeAction.LIST_PARSERS,
-            {},
-            PluginToRuntimeAction.LIST_PARSERS,
-            {},
-            30,
-        ),
-        (
-            PluginToRuntimeAction.INVOKE_PARSER,
-            {"parser": "pdf", "file_key": "file"},
-            PluginToRuntimeAction.INVOKE_PARSER,
-            {"parser": "pdf", "file_key": "file"},
-            300,
         ),
     ],
 )
@@ -843,6 +848,49 @@ async def test_plugin_handler_plugin_storage_actions_add_owner(action, expected_
             15.0,
         )
     ]
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        PluginToRuntimeAction.GET_PLUGIN_STORAGE_KEYS,
+        PluginToRuntimeAction.GET_PLUGIN_STORAGE,
+        PluginToRuntimeAction.SET_PLUGIN_STORAGE,
+        PluginToRuntimeAction.DELETE_PLUGIN_STORAGE,
+    ],
+)
+async def test_plugin_storage_rejects_requests_while_host_is_disconnected(
+    action, caplog
+):
+    handler, manager, control = _handler()
+    manager.plugins = [FakePluginContainer(runtime_handler=handler)]
+    handler.context.control_handler = None
+
+    async with ProtocolSession(handler) as session:
+        response = await session.request(action.value, {"key": "cache"})
+        assert response["code"] != 0
+        assert response["data"] == {"error_code": "plugin_storage_host_disconnected"}
+        assert "Runtime action" not in caplog.text
+
+        handler.context.control_handler = control
+        response = await session.request(action.value, {"key": "cache"})
+        assert response["code"] == 0
+        assert len(control.calls) == 1
+
+
+@pytest.mark.parametrize("runtime_closing", [True, False])
+async def test_plugin_storage_stops_forwarding_during_shutdown(runtime_closing):
+    handler, manager, control = _handler()
+    manager.plugins = [FakePluginContainer(runtime_handler=handler)]
+    handler.context.closing = runtime_closing
+    control._closed = not runtime_closing
+    async with ProtocolSession(handler) as session:
+        response = await session.request(
+            PluginToRuntimeAction.SET_PLUGIN_STORAGE.value, {}
+        )
+    assert response["code"] != 0
+    assert response["data"] == {"error_code": "plugin_storage_host_disconnected"}
+    assert not control.calls
 
 
 async def test_plugin_handler_workspace_storage_fails_without_runtime_binding():
@@ -1377,11 +1425,89 @@ async def test_plugin_handler_lists_commands():
     assert control.calls == [(PluginToRuntimeAction.LIST_COMMANDS, {}, 30)]
 
 
+@pytest.fixture
+async def dispatch_pair():
+    binding = _installation_binding()
+    runtime, manager, _ = _handler(runtime_profile="shared")
+    manager._current_control_binding = lambda: binding
+    runtime.set_shared_pool_bindings(binding.artifact_digest, [binding])
+    plugin = PluginRuntimeHandler(ProtocolConnection(), AsyncMock())
+    plugin._slot_containers[binding.installation_uuid] = SimpleNamespace(
+        binding=binding, plugin_config={}
+    )
+    runtime.conn.send = plugin.conn.incoming.put
+    plugin.conn.send = runtime.conn.incoming.put
+    async with ProtocolSession(runtime), ProtocolSession(plugin):
+        yield runtime, plugin
+
+
+async def test_closing_command_stream_releases_queue_and_cancels_plugin(dispatch_pair):
+    runtime, plugin = dispatch_pair
+    cancelled = asyncio.Event()
+
+    @plugin.action(RuntimeToPluginAction.EXECUTE_COMMAND)
+    async def command(data):
+        yield ActionResponse.success({"text": "started"})
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    stream = runtime.execute_command({})
+    assert await anext(stream) == {"text": "started"}
+    await stream.aclose()
+    assert not runtime.resp_queues
+    await asyncio.wait_for(cancelled.wait(), 2)
+
+
+@pytest.mark.parametrize("operation", ["emit_event", "call_tool", "execute_command"])
+async def test_plugin_timeout_cancels_handler_and_releases_slot(
+    monkeypatch, dispatch_pair, operation
+):
+    runtime, plugin = dispatch_pair
+    monkeypatch.setattr(plugin_handler_module, "LONG_RUNNING_OPERATION_TIMEOUT", 0.2)
+    outcomes = []
+    finished = asyncio.Event()
+
+    @plugin.action(RuntimeToPluginAction.EMIT_EVENT)
+    @plugin.action(RuntimeToPluginAction.CALL_TOOL)
+    async def slow_action(data):
+        try:
+            await asyncio.sleep(0.5)
+            outcomes.append("side effect")
+            return ActionResponse.success({})
+        except asyncio.CancelledError:
+            outcomes.append("cancelled")
+            raise
+        finally:
+            finished.set()
+
+    @plugin.action(RuntimeToPluginAction.EXECUTE_COMMAND)
+    async def command(data):
+        yield await slow_action(data)
+
+    with pytest.raises(ActionCallTimeoutError):
+        if operation == "call_tool":
+            await runtime.call_tool("slow", {}, {}, 1)
+        elif operation == "emit_event":
+            await runtime.emit_event({})
+        else:
+            await anext(runtime.execute_command({}))
+
+    await asyncio.wait_for(finished.wait(), 2)
+    assert outcomes == ["cancelled"]
+    assert not plugin._action_tasks
+    assert not plugin._action_tasks_by_seq
+    assert not runtime.resp_waiters
+    assert not runtime.resp_queues
+
+
 async def test_plugin_connection_handler_peer_call_helpers(monkeypatch):
     handler, _manager, _control = _handler()
     calls = []
 
-    async def fake_call_action(action, data, timeout=15.0):
+    async def fake_call_action(action, data, timeout=15.0, cancel_peer_on_cancel=False):
         calls.append((action, data, timeout))
         return {"action": action.value, "data": data}
 
@@ -1512,7 +1638,6 @@ async def test_plugin_connection_handler_execute_command_and_parse_document_help
     command_chunks = [
         chunk async for chunk in handler.execute_command({"command": "admin"})
     ]
-    parse_result = await handler.parse_document({"filename": "a.pdf"}, b"pdf")
 
     assert command_chunks == [
         {"command_response": {"text": "one"}},
@@ -1524,18 +1649,6 @@ async def test_plugin_connection_handler_execute_command_and_parse_document_help
         {"command_context": {"command": "admin"}},
         plugin_handler_module.LONG_RUNNING_OPERATION_TIMEOUT,
     )
-    assert parse_result == {
-        "parsed": {"context": {"filename": "a.pdf", "file_key": "file-key"}}
-    }
-    assert calls[-2:] == [
-        ("send_file", b"pdf", ""),
-        (
-            "call_action",
-            RuntimeToPluginAction.PARSE_DOCUMENT,
-            {"context": {"filename": "a.pdf", "file_key": "file-key"}},
-            300,
-        ),
-    ]
 
 
 async def test_reply_stream_forwarder_uses_trusted_plugin_identity():

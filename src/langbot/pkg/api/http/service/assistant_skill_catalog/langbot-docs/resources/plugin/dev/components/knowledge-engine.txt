@@ -89,7 +89,7 @@ Available capability constants:
 | Capability | Description |
 |-----------|-------------|
 | `DOC_INGESTION` | Supports document upload and processing. When declared, LangBot shows a "Documents" tab in the knowledge base details. If the plugin is used to bridge other knowledge base services or does not require users to upload documents, this capability declaration can be omitted. |
-| `DOC_PARSING` | Supports native document parsing (file-to-text extraction). When declared, users can choose to use the Knowledge Engine's built-in parsing when uploading documents, without needing an external Parser plugin. If not declared, an external Parser plugin must be installed to upload documents. |
+| `DOC_PARSING` | Supports native document parsing (file-to-text extraction) directly inside the Knowledge Engine. |
 Other retrieval behaviors (such as reranking, hybrid search, etc.) are controlled by the plugin's `retrieval_schema` and do not need capability flags.
 
 ## Plugin Handler
@@ -198,7 +198,7 @@ class IngestionContext(pydantic.BaseModel):
     knowledge_base_id: str         # Target knowledge base ID
     collection_id: str | None      # Vector collection ID (falls back to knowledge_base_id)
     creation_settings: dict        # Configuration from knowledge base creation
-    parsed_content: ParseResult | None  # Pre-parsed content from external Parser plugin (if any)
+    parsed_content: ParseResult | None  # Pre-parsed content (if pre-parsed by the host, e.g. Markdown edits)
 ```
 **FileObject** contains file metadata:
 ```python
@@ -286,13 +286,15 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 ```
 
 ### Vector Upsert
+For text-only LangRAG bases, pass `vectors=None`, chunk text in `documents`, and a `metadata.file_id` for each chunk. Search with `search_type="full_text"` and `query_text`. Vector-backed bases still require embeddings.
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict] | None = None,
+    documents: list[str] | None = None,
 ) -> None:
     """Upsert vectors to host's vector database
     Args:
@@ -316,9 +318,12 @@ await self.plugin.vector_upsert(
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict | None = None,
+    search_type: str = "vector",
+    query_text: str = "",
+    vector_weight: float | None = None,
 ) -> list[dict]:
     """Search similar vectors in host's vector database
     Args:

@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -266,7 +267,10 @@ export default function ShareToSpaceDialog({
     }
   };
 
-  const reviewURL = `${ctx?.space_web_url || 'https://space.langbot.app'}/profile?tab=myContent`;
+  const reviewURL = spaceLink(
+    `${ctx?.space_web_url || 'https://space.langbot.app'}/profile?tab=myContent`,
+    'share',
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -332,7 +336,10 @@ export default function ShareToSpaceDialog({
               <p>{t('spaceShare.needCreator')}</p>
               <Button asChild size="sm" variant="outline" className="mt-2">
                 <a
-                  href={`${ctx.space_web_url}/profile?tab=creator`}
+                  href={spaceLink(
+                    `${ctx.space_web_url}/profile?tab=creator`,
+                    'share',
+                  )}
                   target="_blank"
                   rel="noreferrer"
                 >

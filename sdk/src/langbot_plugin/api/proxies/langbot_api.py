@@ -727,20 +727,19 @@ class LangBotAPIProxy:
     async def vector_upsert(
         self,
         collection_id: str,
-        vectors: list[list[float]],
+        vectors: list[list[float]] | None,
         ids: list[str],
         metadata: list[dict[str, Any]] | None = None,
         documents: list[str] | None = None,
     ) -> None:
-        """Upsert vectors to Host's vector store.
+        """Upsert chunks into a Host knowledge base.
 
         Args:
             collection_id: Target collection ID.
-            vectors: List of vectors.
+            vectors: Embeddings, or None for a text-only knowledge base.
             ids: List of unique IDs for vectors.
             metadata: Optional list of metadata dicts corresponding to vectors.
-            documents: Optional raw text documents. Required for full-text
-                and hybrid search in backends that support them.
+            documents: Chunk texts, required for Host-indexed knowledge bases.
         """
         data: dict[str, Any] = {
             "collection_id": collection_id,
@@ -760,7 +759,7 @@ class LangBotAPIProxy:
     async def vector_search(
         self,
         collection_id: str,
-        query_vector: list[float],
+        query_vector: list[float] | None = None,
         top_k: int = 5,
         filters: dict[str, Any] | None = None,
         search_type: str = "vector",
@@ -771,7 +770,7 @@ class LangBotAPIProxy:
 
         Args:
             collection_id: Target collection ID.
-            query_vector: Query vector for similarity search.
+            query_vector: Omit for full_text search with query_text.
             top_k: Number of results to return.
             filters: Optional metadata filters.
             search_type: One of 'vector', 'full_text', 'hybrid'.
@@ -784,6 +783,12 @@ class LangBotAPIProxy:
             Some hosts may also include an optional score field, but distance
             is the stable field and lower values mean more similar results.
         """
+        if query_vector is None:
+            if search_type != "full_text":
+                raise ValueError(
+                    "A query vector is required for vector and hybrid search"
+                )
+            query_vector = []
         data = {
             "collection_id": collection_id,
             "query_vector": query_vector,
@@ -938,58 +943,3 @@ class LangBotAPIProxy:
                 timeout=30,
             )
         )["results"]
-
-    # ================= Parser Capability APIs =================
-
-    @run_scoped
-    async def list_parsers(self, mime_type: str | None = None) -> list[dict[str, Any]]:
-        """List available Parser plugins.
-
-        Args:
-            mime_type: Optional MIME type to filter parsers by.
-
-        Returns:
-            List of parser metadata dicts.
-        """
-        return (
-            await self.plugin_runtime_handler.call_action(
-                PluginToRuntimeAction.LIST_PARSERS,
-                {"mime_type": mime_type},
-            )
-        )["parsers"]
-
-    @run_scoped
-    async def invoke_parser(
-        self,
-        plugin_author: str,
-        plugin_name: str,
-        storage_path: str,
-        mime_type: str,
-        filename: str,
-        metadata: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Invoke a Parser plugin to parse a document.
-
-        Args:
-            plugin_author: Author of the parser plugin.
-            plugin_name: Name of the parser plugin.
-            storage_path: Path to the file in Host's storage system.
-            mime_type: MIME type of the file.
-            filename: Original filename.
-            metadata: Optional extra metadata.
-
-        Returns:
-            Parse result dict with text, sections, and metadata.
-        """
-        return await self.plugin_runtime_handler.call_action(
-            PluginToRuntimeAction.INVOKE_PARSER,
-            {
-                "plugin_author": plugin_author,
-                "plugin_name": plugin_name,
-                "storage_path": storage_path,
-                "mime_type": mime_type,
-                "filename": filename,
-                "metadata": metadata or {},
-            },
-            timeout=300,
-        )

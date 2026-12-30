@@ -9,6 +9,27 @@ LangBot 的运行配置位于 `data/config.yaml`。首次启动会从默认模�
 大多数自部署用户只需要关注公网地址、数据库/向量库、对象存储与 Box Runtime。未理解用途的容量和 Cloud 安全上限建议保持默认值。
 </Info>
 
+## 在界面中查找设置
+
+打开侧边栏底部的用户菜单。**工作区**包含语言、时区、助手会话记录和成员。**模型与服务**包含模型、服务和执行环境。**运行管理**包含告警、操作日志和可用的存储分析。具体入口取决于你的权限和部署方式。
+
+有审计查看权限时，可通过 `GET /api/v1/system/storage-analysis` 查看 `file_resources` 中的文件限额、资产、引用和内容对象。仅单工作区开源部署展示进程级输入缓存预留量。支持此功能的 Box Runtime 在 `processes` 的 Box 项中返回 `workspace_usage`，按保留方式列出已挂接目录的用量。这些统计可能重叠，请勿再加到磁盘总量中。
+
+清理预览会保留知识库正在处理或等待恢复的上传。使用持久化内容存储时，旧导入源不会列入自动清理。目录统计只计算符号链接自身，不读取链接目标。托管文件池缩小限额后，已保留的文件不会因修改限额立即删除。如果当前预留量已超出新限额，新增目录需要等待空间释放。
+
+选择**建议反馈**下方的**支持 LangBot**，打开**关于 LangBot**，查看版本、更新日志和支持项目的方式。
+
+工作区累计处理 500 和 1,000 个非调试事件时，同一浏览器会各显示一次 Star 提醒。在提醒或问卷提交成功页点击**更多支持方式**，也可以打开**关于 LangBot**。如果首次查看时已达到 1,000 次，只显示最近一次提醒。
+
+## 工作区语言和时区
+
+工作区语言用于系统提示、默认机器人消息和业务错误。工作区时区用于定时任务和 Agent 获取的当前时间。需要调整时，请在「设置 → 工作区」中修改。
+
+- 自托管和 Cloud 专属实例在首位所有者完成注册时，采用当时的界面语言和浏览器时区。
+- 多工作区 Cloud 在工作区首次启用时读取初始所有者的 LangBot 账号语言，并在该所有者首次登录时采用浏览器时区。
+
+未获取到语言或时区时分别使用英语和 UTC。切换个人界面语言、更换设备或转让工作区不会覆盖已保存的设置。升级不会更改已有工作区。
+
 ## 工作区沙箱覆盖
 
 工作区沙箱设置覆盖部署默认配置。使用配套的 Core 和 `lbctl`，先运行 `lbctl sandbox config reset --dry-run` 检查前置条件，再运行 `lbctl sandbox config reset --yes` 清除工作区保存的后端、E2B 连接及凭据和资源限制。后续任务继承部署默认配置，已有任务保留配置快照。
@@ -113,6 +134,7 @@ system:
         max_active_user_tasks: 256
         max_active_user_tasks_per_workspace: 8
     # 进程内会话缓存限制；这不是持久聊天记录。
+    # 缓存已满且所有会话都在使用时，新会话会排队等待。已缓存的会话仍可用空余并发位处理后续消息。
     session_retention:
         max_entries: 2000
         max_entries_per_workspace: 200
@@ -370,7 +392,7 @@ space:
 
 `cloud.directory` 是单个 LangBot Cloud 逻辑实例的**运行安全上限**，不是套餐权益：
 
-- `max_active_workspaces`：允许加载的活跃 Workspace 数量，Core 绝对上限为 `10000`。
+- `max_active_workspaces`：允许加载的活跃 Workspace 数量，Core 绝对上限为 `20000`。
 - `max_snapshot_workspaces` / `max_snapshot_memberships`：一次签名目录快照允许携带的 Workspace 与成员关系数量。
 - `max_response_bytes`：签名控制面响应在验证前允许缓冲的最大字节数，默认 `32 MiB`、绝对上限 `64 MiB`。
 
@@ -394,6 +416,7 @@ space:
 - `database.postgresql.url` 非空时优先于拆分的 `host`、`port`、`user`、`password`、`database` 字段，并可保留 TLS 与查询参数。
 - PostgreSQL 的 `pool_size`、`max_overflow`、连接池超时与回收参数共同限制连接资源；三个数据库超时字段只应用于 Cloud 运行时连接。
 - `database.cloud_migration.operator_dsn_env` 指定 Cloud 发布迁移读取的运维级 DSN 环境变量。运维角色必须与运行时角色分离，密码不要写入配置文件或命令行参数。
+- 仅使用 LangRAG 全文检索时，可以设置 `vdb.use: none` 禁用实例的向量存储。SQLite 使用 FTS5，PostgreSQL 使用 GIN 全文索引。已有向量知识库或其他插件需要向量存储时，请保留原后端。
 - `vdb.use` 选择向量后端。页面列出了 Qdrant、SeekDB、Milvus、pgvector 与 Valkey Search 的连接参数；只需要配置实际选中的后端。
 - SeekDB、Milvus 与 Valkey Search 是可选依赖，默认安装和默认镜像都不包含。选用 `vdb.use: seekdb` / `milvus` / `valkey_search` 时：一行命令安装（lbctl 原生部署）使用 `lbctl install --extra seekdb`（或 `milvus`、`valkey`），源码部署执行 `uv sync --extra seekdb`（或 `milvus`、`valkey`），包管理器部署使用 `uvx --from 'langbot[seekdb]@latest' langbot`（或 `[milvus]`、`[valkey]`）；Docker/Kubernetes 部署将 `langbot` 服务的镜像换成对应后缀的标签，如 `rockchin/langbot:latest-seekdb`、`latest-milvus`、`latest-valkey`。Chroma、Qdrant 与 pgvector 无需额外依赖。
 - `vdb.runtime_cache_limit` 限制进程内集合/索引句柄数量。
@@ -445,6 +468,8 @@ space:
 - `BOX__DEFAULT_MEMORY_MB` → `box.default_memory_mb`
 
 启动时，LangBot 会读取环境变量、应用对应配置，并写入 `data/config.yaml`。
+
+SQLite 的 `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` 支持 `split`（独立状态队列）、`artifact_ledger`（仅 Artifact 和 Ledger）、`true`（共享队列）和 `false`（关闭），不受原 YAML 值类型影响。要修改已保存的模式，请设置新的覆盖值，或移除环境变量后编辑 YAML；只移除环境变量会保留上次保存的模式。
 
 <Note>
 Docker 部署中，统一把 `BOX__*` 环境变量设置在 `langbot` 服务上。LangBot 会通过 INIT RPC 将 Box 配置传给 `langbot_box`；直接在 `langbot_box` 服务上设置 `LANGBOT_BOX_*` 或 `BOX__*` 不会被读取。

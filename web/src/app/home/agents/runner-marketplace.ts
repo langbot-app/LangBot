@@ -19,7 +19,7 @@ import type { I18nObject } from '@/app/infra/entities/common';
 export const RUNNER_COMPONENT_FILTER = 'Runner';
 export const COMMAND_COMPONENT_FILTER = 'Command';
 
-/** Catalog usage: Runner usages plus plugins that provide Command components. */
+/** Catalog usage: Runner usages and other plugin components with inline installation. */
 export type CatalogUsage = RunnerUsage | 'command';
 
 const RUNNER_CATALOG_PAGE_SIZE = 100;
@@ -160,9 +160,9 @@ export async function loadRunnerCatalog(
   usage: CatalogUsage,
 ): Promise<RunnerCatalog> {
   const cloudClient = await getCloudServiceClient();
+  const runnerUsage = usage === 'command' ? undefined : usage;
   const componentFilter =
     usage === 'command' ? COMMAND_COMPONENT_FILTER : RUNNER_COMPONENT_FILTER;
-  const runnerUsage = usage === 'command' ? undefined : usage;
   const [firstSearchResult, recommendationResult, installedResult] =
     await Promise.all([
       cloudClient.searchMarketplaceExtensions({
@@ -213,9 +213,9 @@ export async function loadRunnerCatalog(
 
   const marketplaceRunners = catalogPlugins
     .filter((plugin) =>
-      usage === 'command'
-        ? Boolean(plugin.components?.[COMMAND_COMPONENT_FILTER])
-        : supportsRunnerUsage(plugin, usage),
+      runnerUsage
+        ? supportsRunnerUsage(plugin, runnerUsage)
+        : Boolean(plugin.components?.[componentFilter]),
     )
     .sort((left, right) => {
       const leftOrder = recommendationOrder.get(marketplacePluginId(left));

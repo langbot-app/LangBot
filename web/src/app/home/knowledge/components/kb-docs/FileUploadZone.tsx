@@ -1,321 +1,433 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { CloudUpload } from 'lucide-react';
-import { Card, CardContent } from '@/components/ui/card';
+import { useEffect, useRef, useState } from 'react';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  CheckCircle2,
+  CircleAlert,
+  CloudUpload,
+  FilePlus2,
+  FileText,
+  LoaderCircle,
+  X,
+} from 'lucide-react';
+import CopyableId from '@/components/CopyableId';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import type { KnowledgeEngineInfo } from '@/app/infra/entities/api';
 import { Button } from '@/components/ui/button';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { ParserInfo } from '@/app/infra/entities/api';
-import { CustomApiError, I18nObject } from '@/app/infra/entities/common';
-import { extractI18nObject } from '@/i18n/I18nProvider';
+import type { CustomApiError } from '@/app/infra/entities/common';
+import { cn } from '@/lib/utils';
+import { langRAGCanParse, uploadFormats } from './upload-formats';
 
 interface FileUploadZoneProps {
   kbId: string;
-  ragEngineName?: I18nObject;
-  ragEngineCapabilities?: string[];
-  onUploadSuccess: () => void;
-  onUploadError: (error: string) => void;
+  workspaceUuid: string;
+  isLangRAG: boolean;
+  ragEngine?: KnowledgeEngineInfo;
+  onSubmitting: (busy: boolean) => void;
+  onUploadSuccess: (fileUuid: string | undefined, complete: boolean) => void;
+}
+
+interface UploadError {
+  title: string;
+  message: string;
+  code?: string | number;
+  requestId?: string;
+}
+
+interface Upload {
+  id: number;
+  status:
+    | 'checking'
+    | 'invalid'
+    | 'checkFailed'
+    | 'ready'
+    | 'uploading'
+    | 'failed'
+    | 'done';
+  error?: UploadError;
+  file: File;
+}
+
+function UploadAlert({ error }: { error: UploadError }) {
+  const { t } = useTranslation();
+  return (
+    <Alert className="border-destructive/25 bg-destructive/5 [overflow-wrap:anywhere] [&>svg]:text-destructive">
+      <CircleAlert className="text-destructive" aria-hidden="true" />
+      <AlertTitle className="line-clamp-none font-semibold">
+        {error.title}
+      </AlertTitle>
+      <AlertDescription className="min-w-0 gap-1">
+        <p className="max-h-32 overflow-y-auto whitespace-pre-wrap text-foreground/80">
+          {error.message}
+        </p>
+        {error.code === 'internal_error' && error.requestId && (
+          <p>{t('knowledge.documentsTab.reportError')}</p>
+        )}
+        {(error.code != null || error.requestId) && (
+          <dl className="mt-2 grid w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 border-t border-destructive/15 pt-2 text-xs">
+            {error.code != null && (
+              <>
+                <dt>{t('knowledge.documentsTab.errorCode')}</dt>
+                <dd className="select-all font-mono text-foreground/80">
+                  {error.code}
+                </dd>
+              </>
+            )}
+            {error.requestId && (
+              <>
+                <dt>{t('knowledge.documentsTab.requestId')}</dt>
+                <dd>
+                  <CopyableId
+                    className="flex [&>code]:bg-transparent [&>code]:px-0"
+                    value={error.requestId}
+                    label={t('knowledge.documentsTab.requestId')}
+                  />
+                </dd>
+              </>
+            )}
+          </dl>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
 }
 
 export default function FileUploadZone({
   kbId,
-  ragEngineName,
-  ragEngineCapabilities,
+  workspaceUuid,
+  isLangRAG,
+  ragEngine,
   onUploadSuccess,
-  onUploadError,
+  onSubmitting,
 }: FileUploadZoneProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [isDragOver, setIsDragOver] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
+  const [items, setItems] = useState<Upload[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const nextId = useRef(0);
+  const canParse = ragEngine?.capabilities?.includes('doc_parsing');
+  const active = useRef(true);
 
-  // Parser selection state
-  const [pendingFile, setPendingFile] = useState<File | null>(null);
-  const [availableParsers, setAvailableParsers] = useState<ParserInfo[]>([]);
-  const [selectedParser, setSelectedParser] = useState<string>('builtin');
-  const [loadingParsers, setLoadingParsers] = useState(false);
-
-  // Whether the Knowledge Engine natively supports document parsing.
-  // This is a coarse-grained capability check rather than per-MIME-type filtering.
-  // Fine-grained MIME type declaration (e.g. supported_parse_mime_types on the engine)
-  // would require changes across the SDK, backend, and frontend prop chain;
-  // using an engine-level capability flag keeps the change minimal.
-  const ragEngineCanParse =
-    ragEngineCapabilities?.includes('doc_parsing') ?? false;
-
-  // When a file is selected, check for available parsers
   useEffect(() => {
-    if (!pendingFile) return;
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
 
-    const mimeType = pendingFile.type || undefined;
-    setLoadingParsers(true);
-    httpClient
-      .listParsers(mimeType)
-      .then((resp) => {
-        const parsers = resp.parsers || [];
-        setAvailableParsers(parsers);
-        if (ragEngineCanParse) {
-          setSelectedParser('builtin');
-        } else if (parsers.length > 0) {
-          setSelectedParser(parsers[0].plugin_id);
-        } else {
-          setSelectedParser('');
-        }
-      })
-      .catch(() => {
-        setAvailableParsers([]);
-      })
-      .finally(() => {
-        setLoadingParsers(false);
-      });
-  }, [pendingFile, ragEngineCanParse]);
+  function update(id: number, change: Partial<Upload>) {
+    setItems((rows) =>
+      rows.map((row) => (row.id === id ? { ...row, ...change } : row)),
+    );
+  }
 
-  const doUpload = useCallback(
-    async (file: File, parserPluginId?: string) => {
-      setIsUploading(true);
-      const toastId = toast.loading(t('knowledge.documentsTab.uploadingFile'));
+  function failure(title: string, cause: unknown): UploadError {
+    const {
+      code,
+      msg,
+      request_id: requestId,
+    } = (cause ?? {}) as CustomApiError;
+    const message =
+      code === 'knowledge_image_too_large'
+        ? t('knowledge.documentsTab.imageLimit')
+        : code === -1 && msg === 'Network Error'
+          ? t('knowledge.documentsTab.networkError')
+          : msg || t('knowledge.documentsTab.uploadError');
+    return { title, message, code: code === -1 ? undefined : code, requestId };
+  }
 
+  // Check files in order to avoid loading a whole batch into memory at once.
+  async function prepare(rows: Upload[]) {
+    for (const { id, file } of rows) {
+      if (!active.current) return;
+      const title = t('knowledge.documentsTab.checkFailed');
       try {
-        // Step 1: Upload file to server
-        const uploadResult = await httpClient.uploadDocumentFile(file);
-
-        // Step 2: Associate file with knowledge base (with optional parser)
-        await httpClient.uploadKnowledgeBaseFile(
-          kbId,
-          uploadResult.file_id,
-          parserPluginId,
-        );
-
-        toast.success(t('knowledge.documentsTab.uploadSuccess'), {
-          id: toastId,
+        const message = !file.size
+          ? t('knowledge.documentsTab.emptyFile')
+          : file.size > 10 * 1024 * 1024
+            ? t('knowledge.documentsTab.fileSizeExceeded')
+            : /\.pdf$/i.test(file.name) &&
+                (await file.slice(0, 5).text()) !== '%PDF-'
+              ? t('knowledge.documentsTab.invalidPdf')
+              : isLangRAG && /\.doc$/i.test(file.name)
+                ? t('knowledge.documentsTab.convertDoc')
+                : !canParse || (isLangRAG && !(await langRAGCanParse(file)))
+                  ? t('knowledge.documentsTab.unsupportedFormat')
+                  : '';
+        if (message) {
+          update(id, { status: 'invalid', error: { title, message } });
+          continue;
+        }
+        update(id, {
+          status: 'ready',
+          error: undefined,
         });
-        onUploadSuccess();
-      } catch (error) {
-        console.error('File upload failed:', error);
-        const errorMessage =
-          t('knowledge.documentsTab.uploadError') +
-          (error as CustomApiError).msg;
-        toast.error(errorMessage, { id: toastId });
-        onUploadError(errorMessage);
-      } finally {
-        setIsUploading(false);
-        setPendingFile(null);
-        setAvailableParsers([]);
-        setSelectedParser('builtin');
+      } catch (cause) {
+        update(id, { status: 'checkFailed', error: failure(title, cause) });
       }
-    },
-    [kbId, onUploadSuccess, onUploadError, t],
-  );
-
-  const handleFileSelected = useCallback(
-    async (file: File) => {
-      if (isUploading) return;
-
-      // Check file size (10MB limit)
-      const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-      if (file.size > MAX_FILE_SIZE) {
-        toast.error(t('knowledge.documentsTab.fileSizeExceeded'));
-        return;
-      }
-
-      // Set loadingParsers=true BEFORE pendingFile so both state updates
-      // batch together in the same render. This prevents the auto-upload
-      // effect from firing before parser fetch completes.
-      setLoadingParsers(true);
-      setPendingFile(file);
-    },
-    [isUploading, t],
-  );
-
-  // Auto-upload if Knowledge Engine can parse and no external parsers available
-  useEffect(() => {
-    if (
-      pendingFile &&
-      !loadingParsers &&
-      ragEngineCanParse &&
-      availableParsers.length === 0
-    ) {
-      doUpload(pendingFile);
     }
-  }, [
-    pendingFile,
-    loadingParsers,
-    ragEngineCanParse,
-    availableParsers,
-    doUpload,
-  ]);
+  }
 
-  const handleConfirmUpload = useCallback(() => {
-    if (!pendingFile) return;
-    const parserPluginId =
-      selectedParser === 'builtin' ? undefined : selectedParser;
-    doUpload(pendingFile, parserPluginId);
-  }, [pendingFile, selectedParser, doUpload]);
+  const checking = items.some((item) => item.status === 'checking');
+  const busy = submitting || checking;
+  const batch = items.length > 1;
+  const ready = items.filter((item) => item.status === 'ready');
+  const submitted = items.filter((item) => item.status === 'done').length;
 
-  const handleCancelUpload = useCallback(() => {
-    setPendingFile(null);
-    setAvailableParsers([]);
-    setSelectedParser('builtin');
-  }, []);
+  function select(files: FileList | null) {
+    if (!files?.length || busy) return;
+    const rows = Array.from(files, (file): Upload => ({
+      id: nextId.current++,
+      file,
+      status: 'checking',
+    }));
+    setItems((current) =>
+      current.length === 1 && current[0].status === 'invalid'
+        ? rows
+        : [...current, ...rows],
+    );
+    void prepare(rows);
+  }
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(true);
-  }, []);
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-  }, []);
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      setIsDragOver(false);
-
-      const files = Array.from(e.dataTransfer.files);
-      if (files.length > 0) {
-        handleFileSelected(files[0]);
+  // Failed rows stay retryable; successful submissions are excluded from subsequent retries.
+  async function submit(rows: Upload[]) {
+    if (busy || !rows.length) return;
+    setSubmitting(true);
+    onSubmitting(true);
+    let count = 0;
+    let lastUuid: string | undefined;
+    try {
+      for (const { id, file } of rows) {
+        if (!active.current) break;
+        update(id, { status: 'uploading', error: undefined });
+        let title = t('knowledge.documentsTab.transferFailed');
+        try {
+          const { file_id } = await httpClient.uploadDocumentFile(file, {
+            workspaceUuid,
+          });
+          title = t('knowledge.documentsTab.importFailed');
+          const result = await httpClient.addKnowledgeBaseFile(
+            kbId,
+            file_id,
+            workspaceUuid,
+          );
+          lastUuid = result.file_uuid;
+          count++;
+          update(id, { status: 'done' });
+        } catch (cause) {
+          const error = failure(title, cause);
+          update(id, { status: 'failed', error });
+          if (!active.current)
+            toast.error(title, {
+              description: [
+                file.name,
+                error.message,
+                error.code,
+                error.requestId,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            });
+        }
       }
-    },
-    [handleFileSelected],
-  );
+    } finally {
+      setSubmitting(false);
+      onSubmitting(false);
+    }
+    if (count) {
+      toast.success(
+        batch
+          ? t('knowledge.documentsTab.batchSubmitted', { count })
+          : t('knowledge.documentsTab.uploadSuccess', {
+              name: rows[0].file.name,
+            }),
+      );
+      onUploadSuccess(
+        lastUuid,
+        active.current && submitted + count === items.length,
+      );
+    }
+  }
 
-  const handleFileSelect = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files;
-      if (files && files.length > 0) {
-        handleFileSelected(files[0]);
-      }
-      // Reset the input so the same file can be selected again
-      e.target.value = '';
-    },
-    [handleFileSelected],
-  );
-
-  // Show parser selection UI when there are choices to make, or when no parser is available
-  const showParserSelector =
-    pendingFile &&
-    !loadingParsers &&
-    (availableParsers.length > 0 || !ragEngineCanParse);
-
-  const noParserAvailable = !ragEngineCanParse && availableParsers.length === 0;
-
+  const formats = uploadFormats();
+  const separator = /^(zh|ja)/.test(i18n.language) ? '、' : ', ';
   return (
-    <Card className="mb-4">
-      <CardContent className="p-4">
-        {showParserSelector ? (
-          <div className="space-y-3">
-            <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
-              {pendingFile.name}
-            </p>
-            {noParserAvailable ? (
-              <div className="rounded-md bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 p-3">
-                <p className="text-sm text-yellow-800 dark:text-yellow-200">
-                  {t('knowledge.documentsTab.noParserAvailable')}
-                </p>
-                <Link
-                  to="/home/add-extension"
-                  className="text-sm text-primary hover:underline mt-1 inline-block"
-                >
-                  {t('knowledge.documentsTab.installParserHint')}
-                </Link>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <label className="text-sm text-gray-600 dark:text-gray-400">
-                  {t('knowledge.documentsTab.selectParser')}
-                </label>
-                <Select
-                  value={selectedParser}
-                  onValueChange={setSelectedParser}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ragEngineCanParse && (
-                      <SelectItem value="builtin">
-                        {ragEngineName
-                          ? extractI18nObject(ragEngineName)
-                          : t('knowledge.documentsTab.builtInParser')}
-                      </SelectItem>
-                    )}
-                    {availableParsers.map((parser) => (
-                      <SelectItem
-                        key={parser.plugin_id}
-                        value={parser.plugin_id}
-                      >
-                        {extractI18nObject(parser.name)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={handleCancelUpload}>
-                {t('knowledge.documentsTab.cancelUpload')}
-              </Button>
-              {!noParserAvailable && (
-                <Button size="sm" onClick={handleConfirmUpload}>
-                  {t('knowledge.documentsTab.confirmUpload')}
-                </Button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div
-            className={`
-              relative border-2 border-dashed rounded-lg p-4 text-center transition-colors
-              ${
-                isDragOver
-                  ? 'border-blue-500 bg-blue-50'
-                  : 'border-gray-300 hover:border-gray-400'
-              }
-              ${isUploading || loadingParsers ? 'opacity-50 pointer-events-none' : ''}
-            `}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-          >
-            <input
-              type="file"
-              id="file-upload"
-              className="hidden"
-              onChange={handleFileSelect}
-              accept=".pdf,.doc,.docx,.txt,.md,.html,.zip"
-              disabled={isUploading || loadingParsers}
-            />
-
-            <label htmlFor="file-upload" className="cursor-pointer block">
-              <div className="space-y-2">
-                <div className="mx-auto w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center">
-                  <CloudUpload className="w-5 h-5 text-gray-400" />
-                </div>
-
-                <div>
-                  <p className="text-base font-medium text-gray-900 dark:text-gray-100">
-                    {isUploading
-                      ? t('knowledge.documentsTab.uploading')
-                      : t('knowledge.documentsTab.dragAndDrop')}
-                  </p>
-                  <p className="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                    {t('knowledge.documentsTab.supportedFormats')}
-                  </p>
-                </div>
-              </div>
-            </label>
-          </div>
+    <div
+      className="@container min-w-0 space-y-4"
+      data-batch={batch || undefined}
+    >
+      <label
+        className={cn(
+          'relative flex items-center justify-center rounded-lg border border-dashed text-center transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+          items.length ? 'gap-2 p-2.5' : 'min-h-32 flex-col gap-1.5 px-4 py-5',
+          isDragOver
+            ? 'border-primary bg-primary/5'
+            : 'border-muted-foreground/40 bg-muted/20 hover:bg-muted/50',
+          busy && 'opacity-60',
         )}
-      </CardContent>
-    </Card>
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!busy) setIsDragOver(true);
+        }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setIsDragOver(false);
+          select(event.dataTransfer.files);
+        }}
+      >
+        {items.length ? (
+          <FilePlus2 className="size-4 text-muted-foreground" />
+        ) : (
+          <CloudUpload className="mb-1 size-6 text-muted-foreground" />
+        )}
+        <span className="text-sm font-medium">
+          {t(
+            items.length
+              ? 'knowledge.documentsTab.addFiles'
+              : 'knowledge.documentsTab.dragAndDrop',
+          )}
+        </span>
+        {!items.length && (
+          <span className="text-xs text-muted-foreground">
+            {t('knowledge.documentsTab.supportedFormats', {
+              formats: formats.join(separator),
+            })}
+          </span>
+        )}
+        <input
+          type="file"
+          multiple
+          id="file-upload"
+          disabled={busy}
+          className="absolute inset-0 size-full cursor-pointer opacity-0"
+          onChange={(event) => {
+            select(event.target.files);
+            event.target.value = '';
+          }}
+        />
+      </label>
+      {!!items.length && (
+        <>
+          <ul className="max-h-[min(50dvh,26rem)] divide-y overflow-y-auto overscroll-contain rounded-lg border">
+            {items.map((item) => {
+              const { id, file, status, error } = item;
+              const retry = status === 'failed' || status === 'checkFailed';
+              return (
+                <li
+                  key={id}
+                  aria-label={file.name}
+                  className="space-y-2 px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    {status === 'done' ? (
+                      <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
+                    ) : status === 'checking' || status === 'uploading' ? (
+                      <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" />
+                    ) : (
+                      <FileText className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <span
+                      className="min-w-0 flex-1 truncate text-sm font-medium"
+                      title={file.name}
+                    >
+                      {file.name}
+                    </span>
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {file.size >= 1048576
+                        ? (file.size / 1048576).toFixed(1) + ' MB'
+                        : Math.ceil(file.size / 1024) + ' KB'}
+                    </span>
+                    {status !== 'done' && (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="-mr-1 size-7 text-muted-foreground"
+                        aria-label={t('knowledge.documentsTab.removeFile', {
+                          name: file.name,
+                        })}
+                        disabled={busy}
+                        onClick={() =>
+                          setItems((rows) =>
+                            rows.filter((row) => row.id !== id),
+                          )
+                        }
+                      >
+                        <X />
+                      </Button>
+                    )}
+                  </div>
+                  {(status === 'checking' ||
+                    status === 'uploading' ||
+                    status === 'done') && (
+                    <div
+                      role="status"
+                      className="text-xs text-muted-foreground"
+                    >
+                      {t(
+                        status === 'checking'
+                          ? 'knowledge.documentsTab.checkingFile'
+                          : status === 'uploading'
+                            ? 'knowledge.documentsTab.uploadingFile'
+                            : 'knowledge.documentsTab.submitted',
+                      )}
+                    </div>
+                  )}
+                  {error && <UploadAlert error={error} />}
+                  {retry && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        if (status === 'checkFailed') {
+                          update(id, { status: 'checking', error: undefined });
+                          void prepare([item]);
+                        } else void submit([item]);
+                      }}
+                    >
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {batch && submitting && (
+              <span
+                role="status"
+                className="me-auto text-xs tabular-nums text-muted-foreground"
+              >
+                {t('knowledge.documentsTab.batchProgress', {
+                  done: submitted,
+                  total: items.length,
+                })}
+              </span>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => setItems([])}
+            >
+              {t('knowledge.documentsTab.cancelUpload')}
+            </Button>
+            {(ready.length > 0 || submitting) && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void submit(ready)}
+              >
+                {submitting && <LoaderCircle className="size-4 animate-spin" />}
+                {t('knowledge.documentsTab.confirmUpload')}
+                {batch && !submitting && ' (' + ready.length + ')'}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
   );
 }

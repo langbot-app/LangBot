@@ -3,10 +3,10 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: ClaudeCodeAgent
-  version: 0.1.17
+  version: 0.1.18
   compatibility:
     langbot:
-      min: "4.12.3"
+      min: "4.12.4"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent
   label:
     en_US: Claude Code Agent

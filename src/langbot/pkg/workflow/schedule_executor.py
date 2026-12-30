@@ -6,18 +6,21 @@ import inspect
 import json
 from typing import Any
 
+from ..agent.schedule_executor import resolve_schedule_plugin
 from ..schedule.reconciler import WorkflowScheduleReconciler
 from ..schedule.schemas import WorkflowActionSpec
-from ..schedule.spi import ErrorBucket, ScheduledExecutionResult
+from ..schedule.spi import ErrorBucket, MemberSandboxResolver, ScheduledExecutionResult
 from .entities import MessageContext
 from .receipts import WorkflowExecutionFailedError, hide, plain_text, secret_settings
+from .runtime import WorkflowRuntime
 
 
 class WorkflowScheduledExecutor:
     """Execute a workflow when triggered by ``SchedulerEngine``."""
 
-    def __init__(self, ap: Any):
+    def __init__(self, ap: Any, *, member_sandbox: MemberSandboxResolver | None = None):
         self.ap = ap
+        self.member_sandbox = member_sandbox
 
     async def _execution_context(self, workspace_uuid: str) -> Any:
         workflow_service = getattr(self.ap, 'workflow_service', None)
@@ -63,8 +66,6 @@ class WorkflowScheduledExecutor:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.PERMANENT_INVALID, reason='workflow_not_found', error_code='workflow_not_found'
             )
-        if not workflow.get('is_enabled', True):
-            return ScheduledExecutionResult.failure(ErrorBucket.SKIPPED, reason='workflow_disabled')
 
         slot = (
             context.scheduled_for.isoformat()
@@ -132,6 +133,18 @@ class WorkflowScheduledExecutor:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.PERMANENT_INVALID, reason='workflow_message_start_required'
             )
+        runtime = None
+        if spec.sandbox_scope or spec.sandbox_group:
+            try:
+                if spec.sandbox_group:
+                    if not context.is_member_task or self.member_sandbox is None:
+                        raise PermissionError('Member sandbox unavailable')
+                    scope = await self.member_sandbox(context, spec.sandbox_group)
+                else:
+                    scope = (await resolve_schedule_plugin(self.ap, context, spec.sandbox_scope)).sandbox_scope
+            except PermissionError:
+                return ScheduledExecutionResult.failure(ErrorBucket.PERMISSION_DENIED, reason='sandbox_scope_denied')
+            runtime = WorkflowRuntime(execution_context, sandbox_scope=scope)
         session = f'schedule:{context.task_uuid}'
         service = self.ap.workflow_service
         secrets = list(secret_settings(graph).values())
@@ -148,6 +161,7 @@ class WorkflowScheduledExecutor:
                     conversation_id=session,
                 ),
                 session_id=session,
+                runtime=runtime,
                 graph=graph,
                 start=starts[0],
             )

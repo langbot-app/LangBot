@@ -3,10 +3,10 @@ label:
   en_US: Reply
   zh_Hans: 回复
 stages:
-  - name: long-text-processing
+  - name: message-conversion
     label:
-      en_US: Long Text Processing
-      zh_Hans: 长文本处理
+      en_US: Message Conversion
+      zh_Hans: 消息转换
     config:
       - name: threshold
         label:
@@ -17,7 +17,7 @@ stages:
           zh_Hans: 超过此长度的文本将被处理
         type: integer
         required: true
-        default: 1000
+        default: 0
       - name: strategy
         label:
           en_US: Strategy
@@ -37,10 +37,17 @@ stages:
             label:
               en_US: Convert to Image
               zh_Hans: 转换为图片
+          - name: html
+            label: {en_US: HTML Template, zh_Hans: HTML 模板}
           - name: none
             label:
               en_US: None
               zh_Hans: 不处理
+      - name: template
+        label: {en_US: Template, zh_Hans: 模板}
+        type: string
+        required: false
+        default: ''
       - name: font-path
         label:
           en_US: Font Path

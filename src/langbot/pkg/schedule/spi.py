@@ -22,6 +22,17 @@ class ErrorBucket(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class SchedulePlugin:
+    """Host-resolved authority for a plugin-created assignment."""
+
+    owner: str
+    sandbox_scope: str | None = None
+    delegated_tools: dict[str, str] = field(default_factory=dict)
+    installation_uuid: str = ''
+    workspace_operations: frozenset[str] = field(default_factory=frozenset, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduledExecutionContext:
     workspace_uuid: str
     task_uuid: str
@@ -41,17 +52,30 @@ class ScheduledExecutionContext:
     agent_creator: str | None = None
 
     @property
-    def is_member_agent_task(self) -> bool:
+    def author(self) -> tuple[str, str]:
+        """Decode the host stamp only. A caller-supplied action never identifies its author."""
+        source, _, value = (self.agent_creator or '').partition(':')
+        kind, _, identity = value.partition(':')
+        return (kind, identity) if source == 'schedule' and identity else ('', '')
+
+    @property
+    def is_member_task(self) -> bool:
         return bool(
-            self.action_type == 'agent'
-            and (self.agent_creator or '').startswith('schedule:member:')
-            and self.agent_creator.removeprefix('schedule:member:')
+            self.action_type in {'agent', 'workflow'}
+            and self.author[0] == 'member'
             and self.task_uuid
             and self.run_uuid
             and self.occurrence_key
             and not self.trigger_depth
             and self.trigger_source in {'schedule', 'retry', 'manual'}
         )
+
+    @property
+    def is_member_agent_task(self) -> bool:
+        return self.action_type == 'agent' and self.is_member_task
+
+
+MemberSandboxResolver = Callable[[ScheduledExecutionContext, str], Awaitable[str]]
 
 
 @dataclass(slots=True)
@@ -221,6 +245,7 @@ __all__ = [
     'DefaultAdmissionChecker',
     'ErrorBucket',
     'ExecutorRegistry',
+    'MemberSandboxResolver',
     'RecursionGuard',
     'ScheduledActionExecutor',
     'ScheduledExecutionContext',

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import datetime
 import contextvars
 from types import SimpleNamespace
@@ -45,6 +47,7 @@ class _PersistenceManager:
 
         return TenantUnitOfWork(self.engine, workspace, active_transaction=self.active_transaction)
 
+    tenant_scope = contextlib.nullcontext
     tenant_write_uow = tenant_uow
 
     async def execute_async(self, *args, **kwargs):
@@ -102,7 +105,7 @@ async def service(tmp_path):
     await engine.dispose()
 
 
-async def _record_message(service, context, content):
+async def _record_message(service, context, content, **kwargs):
     return await service.record_message(
         context,
         bot_id='same-bot',
@@ -111,7 +114,103 @@ async def _record_message(service, context, content):
         pipeline_name='Same Pipeline',
         message_content=content,
         session_id='same-session',
+        **kwargs,
     )
+
+
+@pytest.fixture
+def queued_service(service):
+    from langbot.pkg.persistence.write_admission import enable_sqlite_write_queue
+
+    engine = service.ap.persistence_mgr.get_db_engine()
+    enable_sqlite_write_queue(engine, separate_status=True)
+    manager = PersistenceManager(service.ap)
+    manager.db = SimpleNamespace(get_engine=lambda: engine)
+    service.ap.persistence_mgr = manager
+    return service
+
+
+async def test_pending_registration_does_not_hold_the_message_writer(queued_service, monkeypatch):
+    from langbot.pkg.persistence.tenant_uow import CrossScopeTransactionError
+    from langbot.pkg.utils import execution_lease
+    from langbot.pkg.utils.inflight import inflight_hub
+
+    manager = queued_service.ap.persistence_mgr
+    register = execution_lease.register_execution_scope
+    started, release = asyncio.Event(), asyncio.Event()
+    registrations, notified = [], []
+
+    async def pause(engine, workspace):
+        registrations.append((workspace, manager.current_session()))
+        started.set()
+        await release.wait()
+        await register(engine, workspace)
+
+    monkeypatch.setattr(execution_lease, '_scope_written_at', {})
+    monkeypatch.setattr(execution_lease, '_scope_used_at', {})
+    monkeypatch.setattr(execution_lease, 'register_execution_scope', pause)
+    monkeypatch.setattr(inflight_hub, 'notify', notified.append)
+    ctx = _context(WORKSPACE_A)
+    pending = asyncio.create_task(_record_message(queued_service, ctx, 'waiting', status='pending'))
+    try:
+        async with asyncio.timeout(5):
+            await started.wait()
+            await _record_message(queued_service, _context(WORKSPACE_B), 'independent')
+        assert notified == [WORKSPACE_B]
+    finally:
+        release.set()
+        await pending
+    assert notified == [WORKSPACE_B, WORKSPACE_A]
+    async with manager.tenant_scope(WORKSPACE_B):
+        with pytest.raises(CrossScopeTransactionError):
+            await _record_message(queued_service, ctx, 'wrong scope', status='pending')
+    assert registrations == [(WORKSPACE_A, None)]
+
+
+async def test_persistent_media_message_and_summary_share_commit(queued_service, monkeypatch):
+    from langbot.pkg.entity.persistence.content import ContentObject
+    from langbot.pkg.entity.persistence.monitoring import MonitoringSession, MonitoringSessionReceipt
+    from langbot.pkg.persistence.session_summary_writer import SessionSummaryWriter
+    from langbot.pkg.storage.content import ContentStore
+    from langbot.pkg.storage.media import MediaCache
+    from langbot.pkg.utils.inflight import inflight_hub
+
+    app = queued_service.ap
+    app.storage_mgr = SimpleNamespace(persistent_content=True, content_store=ContentStore(app))
+    app.storage_mgr.media_cache = MediaCache(app, app.storage_mgr)
+    notified = []
+    monkeypatch.setattr(inflight_hub, 'notify', notified.append)
+    content = [{'type': 'Image', 'base64': 'data:image/png;base64,dGlueQ=='}]
+    original = SessionSummaryWriter.apply_once
+
+    async def fail_after_projection(self, session, change):
+        await original(self, session, change)
+        assert await session.scalar(sqlalchemy.select(ContentObject.value)) == b'tiny'
+        raise RuntimeError('rollback summary')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SessionSummaryWriter, 'apply_once', fail_after_projection)
+        with pytest.raises(RuntimeError, match='rollback summary'):
+            await _record_message(queued_service, _context(WORKSPACE_A), content)
+    assert not notified
+    async with app.persistence_mgr.get_db_engine().connect() as connection:
+        for table in (ContentObject, MonitoringMessage, MonitoringSession, MonitoringSessionReceipt):
+            assert await connection.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(table)) == 0
+
+    await _record_message(queued_service, _context(WORKSPACE_A), content)
+    assert notified == [WORKSPACE_A]
+    async with app.persistence_mgr.get_db_engine().connect() as connection:
+        assert await connection.scalar(sqlalchemy.select(ContentObject.value)) == b'tiny'
+        assert await connection.scalar(sqlalchemy.select(MonitoringSession.message_count)) == 1
+        body = await connection.scalar(sqlalchemy.select(MonitoringMessage.message_content))
+        assert '/api/v1/files/media/' in body and 'dGlueQ==' not in body
+
+
+@pytest.mark.parametrize('field', ['content', 'variables'])
+async def test_message_insert_retains_payload_validation(queued_service, field):
+    fields = {'content': 'ok', field: 'langbot-resource://' + WORKSPACE_A}
+    with pytest.raises(sqlalchemy.exc.StatementError, match='Internal resource references'):
+        await _record_message(queued_service, _context(WORKSPACE_A), **fields)
 
 
 async def test_monitoring_write_without_execution_context_fails_closed(service):
@@ -167,6 +266,37 @@ async def test_session_search_matches_user_id_or_name_within_workspace(service, 
         'session-id-match',
         'session-name-match',
     }
+
+
+@pytest.mark.parametrize('separator', ['_', '%', '\\', '/', '\\%', '/_'])
+async def test_session_search_treats_sender_punctuation_literally(service, separator):
+    context = _context(WORKSPACE_A)
+    match = f'prefix-Ab{separator}Cd-suffix'
+    near = f'Ab{separator[:-1]}XCd'
+    for identity, user_id, user_name in [
+        ('by-id', match, None),
+        ('by-name', 'guest', match),
+        ('different-id', near, 'Alice'),
+        ('different-name', 'other', near),
+        ('missing-character', 'AbCd', 'AbCd'),
+    ]:
+        await service.record_message(
+            context,
+            bot_id='same-bot',
+            bot_name='Same Bot',
+            pipeline_id='same-pipeline',
+            pipeline_name='Same Pipeline',
+            session_id=identity,
+            message_content='hello',
+            user_id=user_id,
+            user_name=user_name,
+        )
+
+    query = f'  aB{separator}cD  '
+    rows, total = await service.get_sessions(context, user_query=query)
+    assert total == 2
+    assert {row['session_id'] for row in rows} == {'by-id', 'by-name'}
+    assert await service.get_sessions(context, user_query=query, offset=2) == ([], 2)
 
 
 async def test_tool_call_inherits_context_from_connection_message_row(service):
@@ -422,6 +552,61 @@ async def test_cleanup_deletes_bounded_batches_without_exclusive_sqlite_maintena
         assert not any(statement.startswith(('VACUUM', 'PRAGMA WAL_CHECKPOINT')) for statement in statements)
     finally:
         await engine.dispose()
+
+
+async def test_cleanup_preserves_live_workflow_history_until_the_run_finishes(service):
+    from langbot.pkg.entity.persistence.workflow import WorkflowExecution as Run, WorkflowExecutionStep as Step
+
+    manager = service.ap.persistence_mgr
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    # A second Wait keeps the original execution live beyond the one-day cutoff.
+    for key, workspace, age, status in (
+        ('waiting', WORKSPACE_A, 48, 'running'),
+        ('old', WORKSPACE_A, 36, 'completed'),
+        ('recent', WORKSPACE_A, 1, 'completed'),
+        ('other', WORKSPACE_B, 40, 'failed'),
+    ):
+        started = now - datetime.timedelta(hours=age)
+        await manager.execute_async(
+            sqlalchemy.insert(Run).values(
+                uuid=key,
+                workspace_uuid=workspace,
+                workflow_uuid='wf',
+                trigger='message',
+                status=status,
+                session_id='room',
+                input_text='hello',
+                started_at=started,
+                last_wait_at=now - datetime.timedelta(hours=20) if key == 'waiting' else None,
+                finished_at=None if key == 'waiting' else started,
+            )
+        )
+        await manager.execute_async(
+            sqlalchemy.insert(Step).values(
+                execution_uuid=key,
+                workspace_uuid=workspace,
+                seq=1,
+                node_id='start',
+                node_type='start',
+                node_name='Start',
+                inputs='{}',
+                outputs='{}',
+                status='completed',
+                started_at=started,
+            )
+        )
+
+    async def clean_and_check(expected):
+        counts = await service.cleanup_expired_records(_context(WORKSPACE_A), 1, batch_size=1, max_batches_per_table=1)
+        assert counts['workflow_executions'] == counts['workflow_execution_steps'] == 1
+        for column in (Run.uuid, Step.execution_uuid):
+            assert set((await manager.execute_async(sqlalchemy.select(column))).scalars()) == expected
+
+    await clean_and_check({'waiting', 'recent', 'other'})
+    await manager.execute_async(
+        sqlalchemy.update(Run).where(Run.uuid == 'waiting').values(status='completed', finished_at=now)
+    )
+    await clean_and_check({'recent', 'other'})
 
 
 async def test_cloud_cleanup_uses_plan_retention_and_isolates_workspaces(service):

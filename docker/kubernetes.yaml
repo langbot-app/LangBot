@@ -425,6 +425,9 @@ spec:
         # The webhook ports 2280-2290 are available, but we only expose the start of the range
         # If you need all ports exposed, consider using a Service with multiple port definitions
         env:
+        # Optional service: kubectl apply -f kubernetes-renderer.yaml
+        - name: RENDER__URL
+          value: http://langbot-renderer:8080
         - name: TZ
           valueFrom:
             configMapKeyRef:

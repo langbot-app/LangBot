@@ -41,6 +41,20 @@ async def single_payload(ap):
     return payload
 
 
+def loaded_base(workspace, mode, engine='author/engine'):
+    return SimpleNamespace(
+        execution_context=SimpleNamespace(workspace_uuid=workspace),
+        knowledge_base_entity=SimpleNamespace(retrieval_mode=mode),
+        get_knowledge_engine_plugin_id=lambda: engine,
+    )
+
+
+def mode_counts(features):
+    return tuple(
+        features[key] for key in ('kb_full_text_count', 'kb_vector_count', 'kb_hybrid_count', 'kb_legacy_count')
+    )
+
+
 def make_app():
     ap = Application()
     ap.workspace_service = SimpleNamespace(
@@ -183,6 +197,53 @@ class TestBuildHeartbeatPayload:
         assert f['knowledge_base_count'] == 3
 
     @pytest.mark.asyncio
+    async def test_standalone_modes_use_loaded_bases_and_keep_database_total(self):
+        ap = make_app()
+        bases = {
+            i: loaded_base('workspace-a', mode)
+            for i, mode in enumerate(('full_text', 'full_text', 'vector', 'hybrid', 'legacy', 'private-mode'))
+        }
+        bases[2].get_knowledge_engine_plugin_id = Mock(side_effect=RuntimeError('engine unavailable'))
+        bases['other'] = loaded_base('workspace-b', 'vector', 'private/other')
+        ap.rag_mgr = SimpleNamespace(knowledge_bases=bases)
+        features = (await single_payload(ap))['features']
+        assert mode_counts(features) == (2, 1, 1, 1)
+        assert features['knowledge_base_count'] == 3
+        assert features['kb_engines'] == ['author/engine']
+        assert 'private-mode' not in json.dumps(features)
+
+    @pytest.mark.asyncio
+    async def test_empty_and_unavailable_knowledge_registries_are_distinct(self):
+        ap = make_app()
+        ap.rag_mgr = SimpleNamespace(knowledge_bases={})
+        assert mode_counts((await single_payload(ap))['features']) == (0, 0, 0, 0)
+        ap.rag_mgr = None
+        assert mode_counts((await single_payload(ap))['features']) == (-1, -1, -1, -1)
+
+    @pytest.mark.asyncio
+    async def test_cloud_discards_partial_knowledge_snapshot(self):
+        def interrupted():
+            yield loaded_base('workspace-a', 'hybrid')
+            raise RuntimeError('registry unavailable')
+
+        ap = make_app()
+        ap.persistence_mgr.mode = SimpleNamespace(value='cloud_runtime')
+        ap.workspace_service.list_active_execution_bindings.return_value = [
+            SimpleNamespace(workspace_uuid='workspace-a', placement_generation=1)
+        ]
+        ap.platform_mgr.bots = []
+        ap.pipeline_mgr = SimpleNamespace(pipelines=[])
+        ap.tool_mgr = SimpleNamespace(mcp_tool_loader=SimpleNamespace(sessions={}))
+        ap.plugin_connector.installation_count.return_value = 0
+        ap.skill_mgr.iter_cached_skill_counts.return_value = []
+        ap.rag_mgr = SimpleNamespace(knowledge_bases=SimpleNamespace(values=interrupted))
+        features = (await single_payload(ap))['features']
+        assert mode_counts(features) == (-1, -1, -1, -1)
+        assert features['knowledge_base_count'] == -1
+        assert features['kb_engines'] == []
+        assert features['pipeline_count'] == 0
+
+    @pytest.mark.asyncio
     async def test_payload_is_json_serializable(self):
         payload = await single_payload(make_app())
         json.dumps(payload)
@@ -225,8 +286,8 @@ class TestBuildHeartbeatPayload:
                 },
             ),
         )
-        kb_a = SimpleNamespace(execution_context=workspace_a, get_knowledge_engine_plugin_id=lambda: 'author/a')
-        kb_b = SimpleNamespace(execution_context=workspace_b, get_knowledge_engine_plugin_id=lambda: 'author/b')
+        kb_a = loaded_base('workspace-a', 'hybrid', 'author/a')
+        kb_b = loaded_base('workspace-b', 'legacy', 'author/b')
         bases = Mock()
         bases.values.return_value = [kb_a, kb_b]
         ap.rag_mgr = SimpleNamespace(knowledge_bases=bases)
@@ -266,6 +327,8 @@ class TestBuildHeartbeatPayload:
         assert by_workspace['workspace-a']['pipeline_count'] == 2
         assert by_workspace['workspace-a']['mcp_server_count'] == 2
         assert by_workspace['workspace-a']['knowledge_base_count'] == 1
+        assert mode_counts(by_workspace['workspace-a']) == (0, 0, 1, 0)
+        assert mode_counts(by_workspace['workspace-b']) == (0, 0, 0, 1)
         assert by_workspace['workspace-a']['kb_engines'] == ['author/a']
         assert by_workspace['workspace-b']['kb_engines'] == ['author/b']
         assert by_workspace['workspace-a']['bot_count'] == 2

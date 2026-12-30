@@ -8,17 +8,25 @@ import hashlib
 import io
 import json
 import zipfile
+from unittest.mock import AsyncMock
 
 import pytest
 
 from langbot_plugin.entities.io.actions.enums import RuntimeToPluginAction
-from langbot_plugin.entities.io.context import InstallationBinding, PluginWorkerPolicy
+from langbot_plugin.entities.io.context import (
+    InstallationBinding,
+    PluginWorkerPolicy,
+    RuntimeIdentity,
+)
 from langbot_plugin.runtime.context import RuntimeContext
 from langbot_plugin.runtime.io.handlers.plugin import PluginConnectionHandler
+from langbot_plugin.runtime.plugin import worker_launcher
 from langbot_plugin.runtime.plugin.artifact import PluginArtifactStore
 from langbot_plugin.runtime.plugin.dependency_environment import (
     PluginDependencyEnvironment,
+    PluginDependencyEnvironmentStore,
 )
+from langbot_plugin.runtime.plugin.mgr import PluginManager
 from langbot_plugin.runtime.plugin.worker_launcher import (
     PluginWorkerLauncher,
     PluginWorkerLaunchSpec,
@@ -103,8 +111,7 @@ def _binding_and_spec(tmp_path):
     return binding, spec
 
 
-@pytest.mark.asyncio
-async def test_dedicated_worker_initialize_config_and_background_host_call(tmp_path):
+def _launcher():
     launcher = PluginWorkerLauncher(
         nsjail_path="", cgroup_v2_available=False, platform="linux"
     )
@@ -119,6 +126,124 @@ async def test_dedicated_worker_initialize_config_and_background_host_call(tmp_p
         ),
         "oss_dev",
     )
+    return launcher
+
+
+@pytest.mark.asyncio
+async def test_offline_replay_preserves_running_worker_across_host_updates(
+    tmp_path, monkeypatch
+):
+    binding, _ = _binding_and_spec(tmp_path)
+    launcher = _launcher()
+    context = RuntimeContext()
+    context.bind_runtime(
+        RuntimeIdentity(instance_uuid=binding.instance_uuid, runtime_id="test"),
+        launcher.policy,
+    )
+    context.control_handler = AsyncMock()
+    context.control_handler.call_action.return_value = dict(
+        enabled=True, priority=1, plugin_config={}
+    )
+    manager = context.plugin_mgr = PluginManager(context)
+    manager.worker_launcher = launcher
+    manager.artifact_store = PluginArtifactStore(tmp_path / "plugin-runtime")
+    monkeypatch.setenv("LANGBOT_PLUGIN_PYPI_INDEX_URL", "https://mirror.invalid/simple")
+    try:
+        await manager.apply_plugin_installation(binding)
+        runtime = manager.installation_runtimes[binding]
+        await asyncio.wait_for(runtime.ready_event.wait(), 15)
+        process = runtime.plugin_handler.stdio_process
+        original = runtime.dependency_environment
+        offline = AsyncMock(side_effect=AssertionError("unexpected reinstall"))
+        monkeypatch.setattr(launcher, "_install_dependency_environment_direct", offline)
+        markers = worker_launcher.default_environment()
+        for change in (
+            "platform_release",
+            "platform_version",
+            "python_full_version",
+            "index",
+            "pip",
+        ):
+            with monkeypatch.context() as patch:
+                if change == "index":
+                    patch.setenv(
+                        "LANGBOT_PLUGIN_PYPI_INDEX_URL",
+                        "https://mirror.invalid/simple/",
+                    )
+                elif change == "pip":
+                    patch.setattr(
+                        launcher, "_direct_installer_identity", lambda: ("pip", "99.0")
+                    )
+                else:
+                    patch.setattr(
+                        worker_launcher,
+                        "default_environment",
+                        lambda: {**markers, change: "updated"},
+                    )
+                manager.dependency_environment_store = PluginDependencyEnvironmentStore(
+                    manager.artifact_store.base_path
+                )
+                result = await manager.apply_plugin_installation(binding)
+                offline.assert_not_awaited()
+                assert result["state"] == "running", change
+                assert runtime.dependency_environment == original
+                assert runtime.plugin_handler.stdio_process is process
+                assert process.returncode is None
+    finally:
+        await manager.shutdown_all_plugins()
+
+
+@pytest.mark.asyncio
+async def test_replace_worker_while_registration_is_pending(tmp_path, monkeypatch):
+    """Roll back a revision between opening its stdio transport and registration."""
+    binding, spec = _binding_and_spec(tmp_path)
+    context = RuntimeContext()
+    launcher = _launcher()
+    context.bind_runtime(
+        RuntimeIdentity(instance_uuid=binding.instance_uuid, runtime_id="test"),
+        launcher.policy,
+    )
+    manager = PluginManager(context)
+    context.plugin_mgr = manager
+    manager.worker_launcher = launcher
+    manager.artifact_store = PluginArtifactStore(tmp_path / "plugin-runtime")
+    monkeypatch.setattr(
+        launcher,
+        "prepare_dependency_environment",
+        AsyncMock(return_value=spec.dependency_environment),
+    )
+    connected = asyncio.get_running_loop().create_future()
+    add = manager.add_plugin_handler
+
+    async def record(handler):
+        connected.set_result(handler)
+        await add(handler)
+
+    monkeypatch.setattr(manager, "add_plugin_handler", record)
+    replacement = binding.model_copy(update={"runtime_revision": 2})
+    try:
+        await manager.apply_plugin_installation(binding)
+        worker = await asyncio.wait_for(connected, 10)
+        assert manager._pending_registrations
+        process = worker.stdio_process
+        assert process is not None and process.returncode is None
+        shutdown = AsyncMock(wraps=worker.shutdown_plugin)
+        monkeypatch.setattr(worker, "shutdown_plugin", shutdown)
+        await manager.apply_plugin_installation(replacement, enabled=False)
+        assert context.is_current_installation_binding(replacement)
+        assert binding not in manager.installation_runtimes
+        assert worker not in manager.plugin_handlers
+        assert not manager._pending_registrations
+        assert process.returncode is not None
+        assert not worker.log_buffer.get_logs(level="ERROR")
+        shutdown.assert_not_awaited()
+    finally:
+        await manager.shutdown_all_plugins()
+
+
+@pytest.mark.asyncio
+async def test_dedicated_worker_initialize_config_and_background_host_call(tmp_path):
+    launcher = _launcher()
     binding, spec = _binding_and_spec(tmp_path)
     controller = launcher.create_controller(spec)
     context = RuntimeContext()

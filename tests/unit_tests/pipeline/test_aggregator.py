@@ -266,6 +266,7 @@ class TestMessageAggregatorSessionId:
             launcher_type=provider_session.LauncherTypes.PERSON,
             launcher_id=45678,
             pipeline_uuid=None,
+            sender_id=45678,
         )
 
         assert session_id == (
@@ -293,6 +294,7 @@ class TestMessageAggregatorSessionId:
             launcher_type=provider_session.LauncherTypes.PERSON,
             launcher_id=123,
             pipeline_uuid=None,
+            sender_id=123,
         )
 
         group_id = agg._get_aggregation_key(
@@ -301,6 +303,7 @@ class TestMessageAggregatorSessionId:
             launcher_type=provider_session.LauncherTypes.GROUP,
             launcher_id=123,
             pipeline_uuid=None,
+            sender_id=123,
         )
 
         assert person_id != group_id
@@ -631,6 +634,7 @@ class TestMessageAggregatorAddMessage:
             provider_session.LauncherTypes.PERSON,
             12345,
             'test-pipeline',
+            sender_id=12345,
         )
         assert session_id not in agg.buffers or len(agg.buffers[session_id].messages) == 0
         app.query_pool.add_query.assert_awaited_once()
@@ -1159,3 +1163,22 @@ class TestMessageAggregatorRoute:
         app.query_pool.add_query.assert_not_awaited()
         await agg.flush_all()
         assert app.query_pool.add_query.await_args.kwargs['route_id'] == 'route-1'
+
+
+async def test_group_members_aggregate_independently_in_one_shared_chat():
+    app = make_aggregator_app()
+    enable_aggregation(app)
+    aggregator = get_aggregator_module().MessageAggregator(app)
+    context = execution_context(pipeline_uuid='p')
+
+    async def send(sender, text):
+        kwargs = scoped_message_kwargs(context, text=text)
+        kwargs.update(launcher_type=provider_session.LauncherTypes.GROUP, sender_id=sender)
+        await aggregator.add_message(**kwargs)
+
+    await asyncio.gather(send('A', 'one'), send('B', 'two'), send('A', 'three'))
+    await aggregator.flush_all()
+    assert [
+        (call.kwargs['launcher_id'], call.kwargs['sender_id'], str(call.kwargs['message_chain']))
+        for call in app.query_pool.add_query.await_args_list
+    ] == [(12345, 'A', 'one\nthree'), (12345, 'B', 'two')]

@@ -4,6 +4,7 @@ import { useCurrentWorkspace } from '@/app/infra/http';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import type { MessageQuota } from '@/app/infra/entities/workspace';
 
+import { uiLocale } from '@/i18n/locale';
 const REFRESH_EVENT = 'langbot:message-quota-refresh';
 const OPEN_PLANS_EVENT = 'langbot:open-cloud-plans';
 const POLL_INTERVAL_MS = 60_000;
@@ -101,7 +102,7 @@ export function quotaLevel(quota: MessageQuota): QuotaLevel {
 export function formatQuotaReset(t: TFunction, resetsAt: string): string {
   const reset = new Date(resetsAt);
   if (Number.isNaN(reset.getTime())) return '';
-  const time = reset.toLocaleTimeString([], {
+  const time = reset.toLocaleTimeString(uiLocale(), {
     hour: '2-digit',
     minute: '2-digit',
   });

@@ -64,6 +64,8 @@ class ChangeSelectionTests(unittest.TestCase):
 
     def test_representative_changes_select_and_omit_expected_boundaries(self):
         cases = [
+            ('src/langbot/pkg/render/service.py', {'core', 'permissions', 'plugin_identity'}, {'frontend'}),
+            ('renderer/Dockerfile', {'core', 'permissions', 'plugin_identity'}, {'frontend'}),
             ('src/langbot/pkg/command/runner_sessions.py', {'core', 'sdk', 'plugins', 'plugin_identity'}, {'frontend'}),
             (
                 'src/langbot/pkg/agent/runner/session_controls.py',
@@ -72,6 +74,12 @@ class ChangeSelectionTests(unittest.TestCase):
             ),
             ('docs/en/dev.mdx', {'docs'}, {'core', 'frontend', 'sdk', 'packaging', 'persistence'}),
             ('web/src/components/widget.tsx', {'frontend'}, {'core', 'sdk', 'persistence', 'packaging'}),
+            ('tests/daily/browser_models.py', {'frontend', 'core'}, {'sdk', 'box'}),
+            ('tests/daily/browser_cases.json', {'frontend', 'core'}, {'sdk', 'box'}),
+            ('tools/capabilities/browser_coverage.py', {'frontend', 'core'}, {'sdk', 'box'}),
+            ('tests/daily/test_browser_journeys.py', {'frontend', 'core'}, {'sdk', 'box'}),
+            ('src/langbot/pkg/provider/modelmgr/requester.py', {'frontend', 'core'}, {'sdk', 'box'}),
+            ('plugins/KnowledgeEngine/LangRAG/main.py', {'frontend', 'plugins'}, {'core', 'sdk'}),
             ('src/langbot/pkg/command/processor.py', {'core', 'plugin_identity', 'plugins'}, {'core_full', 'frontend'}),
             ('src/langbot/pkg/i18n/messages.py', {'core'}, {'core_full', 'frontend', 'sdk', 'persistence'}),
             (
@@ -112,6 +120,35 @@ class ChangeSelectionTests(unittest.TestCase):
                 self.assertEqual(changed, [path])
                 self.assertTrue(expected <= lanes, expected - lanes)
                 self.assertFalse(excluded & lanes, excluded & lanes)
+
+    def test_platform_and_runner_regressions_follow_individual_product_changes(self):
+        from fnmatch import fnmatchcase
+
+        import yaml
+
+        from tools.ci_core_tests import select_core_tests
+
+        for source, test in (
+            ('src/langbot/pkg/platform/sources/line.py', 'test_line_eba_adapter.py'),
+            ('src/langbot/pkg/platform/adapters/line/adapter.py', 'test_line_eba_adapter.py'),
+            ('src/langbot/pkg/platform/sources/telegram.py', 'test_telegram_eba_adapter.py'),
+            ('src/langbot/pkg/platform/adapters/telegram/interaction.py', 'test_telegram_eba_adapter.py'),
+            ('src/langbot/libs/openclaw_weixin_api/client.py', 'test_openclaw_weixin_client.py'),
+        ):
+            with self.subTest(source=source):
+                self.git('reset', '--hard', self.base)
+                self.write(source)
+                self.commit()
+                lanes, paths = self.run_selector()
+                self.assertIn('core', lanes)
+                unit, _ = select_core_tests(paths, 'core_full' in lanes, ROOT)
+                self.assertTrue(any(Path('tests/unit_tests/platform', test).is_relative_to(p) for p in unit))
+        workflow = yaml.safe_load((ROOT / '.github/workflows/plugins-runner-tests.yml').read_text())
+        filters = workflow[True]['pull_request']['paths']
+        for runner in ('dify', 'n8n', 'multica'):
+            path = f'plugins/Runner/{runner}-agent/components/runner/default.py'
+            matches = [p for p in filters if fnmatchcase(path, p.removeprefix('!'))]
+            self.assertTrue(matches and not matches[-1].startswith('!'), path)
 
     def test_large_diff_keeps_tail_and_checks_both_sides_of_rename(self):
         original = 'src/langbot/pkg/persistence/old.py'
@@ -221,6 +258,8 @@ class ChangeSelectionTests(unittest.TestCase):
             (['skills/skills/langbot-testing/fixtures/rag/parser-golden.html'], True),
             (['README.md', 'src/langbot/pkg/i18n/messages.py'], True),
             (['web/src/components/widget.tsx'], True),
+            (['web/src/app/home/components/entity-basic-info/EntityTitleEditButton.tsx'], False),
+            (['web/src/app/home/knowledge/page.tsx', 'src/langbot/pkg/i18n/messages.py'], True),
             (['plugins/Runner/LocalAgent/README.md'], True),
             (['tools/README.md'], True),
             (['.github/workflows/cla.yml'], True),
@@ -254,6 +293,8 @@ class ChangeSelectionTests(unittest.TestCase):
         self.assertEqual(paths, [])
         self.assertIn('compatibility', missing)
         self.assertIn('workflows', missing)
+        self.assertEqual(self.run_selector(), (missing, []))
+        self.assertTrue(self.smoke)
         self.assertEqual(self.run_selector('schedule')[0], missing)
         self.assertEqual(self.run_selector('workflow_dispatch')[0], missing)
 
@@ -261,6 +302,13 @@ class ChangeSelectionTests(unittest.TestCase):
         ci_tool_lanes = {'workflows', 'core_full', 'compatibility', 'packaging'}
         cases = [
             ('tools/base/observations.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
+            ('tools/runners/box_dst.py', {'core', 'box'}, {'core_full'}),
+            ('tools/capabilities/box/lifecycle_driver.py', {'core', 'box'}, {'core_full'}),
+            ('tools/cases/box/lifecycle_scenarios.py', {'core', 'box'}, {'core_full'}),
+            ('tools/tests/test_box_dst.py', {'core', 'box'}, {'core_full'}),
+            ('tools/base/deterministic_clock.py', {'core', 'box'}, {'core_full'}),
+            ('tools/base/deterministic_scheduler.py', {'core', 'box'}, {'core_full'}),
+            ('tests/manual/sqlite_write_admission.py', {'core', 'box'}, {'core_full'}),
             ('scripts/probes/cloud_runtime_soak.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
             ('scripts/probes/unmapped.py', {'core', 'core_full'}, set()),
             (
@@ -284,6 +332,8 @@ class ChangeSelectionTests(unittest.TestCase):
             ),
             ('tools/runners/mock_llm.py', {'core', 'box', 'packaging'}, {'compatibility', 'frontend', 'docs'}),
             ('tools/ci_core_tests.py', ci_tool_lanes, {'production_image'}),
+            ('tools/ci_startup.py', ci_tool_lanes, {'production_image'}),
+            ('tools/ci_core_shards.py', ci_tool_lanes, {'production_image'}),
             ('tools/verify_junit.py', ci_tool_lanes, {'production_image'}),
             ('tools/check_ci_telemetry.py', ci_tool_lanes, {'production_image'}),
             ('tools/tests/test_ci_selection.py', ci_tool_lanes, {'production_image'}),

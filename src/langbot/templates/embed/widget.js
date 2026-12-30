@@ -135,6 +135,23 @@
       poweredBy:
         'Desenvolvido com <a href="https://langbot.app" target="_blank" rel="noopener noreferrer">LangBot</a>',
     },
+    ko_KR: {
+      welcomeMessage: "메시지를 보내 대화를 시작하세요",
+      inputPlaceholder: "메시지를 입력하세요...",
+      openChat: "채팅 열기",
+      resetConversation: "대화 초기화",
+      minimize: "최소화",
+      uploadFile: "파일 업로드",
+      send: "보내기",
+      failedToConnect: "연결하지 못했습니다",
+      imageTooLarge: "이미지는 5MB 미만이어야 합니다",
+      onlyImages: "이미지 파일만 지원합니다",
+      botVerificationFailed: "봇 확인에 실패했습니다",
+      botVerificationNetworkError: "봇 확인 중 네트워크 오류가 발생했습니다",
+      botVerificationError: "봇 확인 중 오류가 발생했습니다",
+      poweredBy:
+        '<a href="https://langbot.app" target="_blank" rel="noopener noreferrer">LangBot</a> 제공',
+    },
     th_TH: {
       welcomeMessage: "ส่งข้อความเพื่อเริ่มการสนทนา",
       inputPlaceholder: "พิมพ์ข้อความ...",
@@ -944,15 +961,17 @@
       dislikeBtn.innerHTML = ICON_THUMB_DOWN;
 
       (function (id, lBtn, dBtn) {
-        lBtn.addEventListener("click", function () {
-          submitFeedback(id, 1);
+        function sync() {
           lBtn.classList.toggle("lb-active", state.feedbackState[id] === 1);
-          dBtn.classList.remove("lb-active");
+          dBtn.classList.toggle("lb-active", state.feedbackState[id] === 2);
+        }
+        lBtn.addEventListener("click", function () {
+          submitFeedback(id, 1, sync);
+          sync();
         });
         dBtn.addEventListener("click", function () {
-          submitFeedback(id, 2);
-          dBtn.classList.toggle("lb-active", state.feedbackState[id] === 2);
-          lBtn.classList.remove("lb-active");
+          submitFeedback(id, 2, sync);
+          sync();
         });
       })(msg.id, likeBtn, dislikeBtn);
 
@@ -994,7 +1013,7 @@
     return images;
   }
 
-  function submitFeedback(msgId, feedbackType) {
+  function submitFeedback(msgId, feedbackType, onRejected) {
     var prev = state.feedbackState[msgId];
     var actualType = prev === feedbackType ? 3 : feedbackType; // toggle = cancel
     state.feedbackState[msgId] = actualType === 3 ? 0 : actualType;
@@ -1003,11 +1022,25 @@
     if (state.sessionToken)
       headers["Authorization"] = "Bearer " + state.sessionToken;
 
+    // The visitor session lets Core attach the vote to this exact reply, so a
+    // changed or withdrawn vote updates one record instead of adding another.
     fetch(CONFIG.baseUrl + "/api/v1/embed/" + CONFIG.botUuid + "/feedback", {
       method: "POST",
       headers: headers,
-      body: JSON.stringify({ message_id: msgId, feedback_type: actualType }),
-    }).catch(function () {});
+      body: JSON.stringify({
+        session_id: state.sessionId,
+        session_type: CONFIG.sessionType,
+        message_id: msgId,
+        feedback_type: actualType,
+      }),
+    })
+      .then(function (response) {
+        // Core no longer retains this reply (for example after a restart).
+        if (response.status !== 404) return;
+        state.feedbackState[msgId] = prev;
+        if (onRejected) onRejected();
+      })
+      .catch(function () {});
   }
 
   function updateMessageEl(idx, msg) {

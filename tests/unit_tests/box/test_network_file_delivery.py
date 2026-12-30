@@ -26,7 +26,9 @@ from langbot.pkg.agent.runner.platform_tools import (
     resolve_platform_api_call,
 )
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.box.runner import RunBoxBinding, exported_message, mark_exported_files, prepare_input_files
+from langbot.pkg.box.binding import BoxRunContext, run_context
+from tests.utils.box import bind_run, make_binding
+from langbot.pkg.agent.runner.output_files import exported_message, outputs_for
 from langbot.pkg.platform.botmgr import RuntimeBot
 from langbot.pkg.platform.sources import http_bot_signing as signing
 from tests.unit_tests.box import test_network_file_transfer as network_tests
@@ -70,14 +72,15 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
             received.append(event)
             query = build_execution_query(event, [], context)
             object.__setattr__(query, '_execution_context', context)
-            prepare_input_files(query, event.input)
-            for field in ('_sandbox_backend', '_sandbox_e2b_config', '_sandbox_limits'):
-                object.__setattr__(query, field, getattr(box.query, field))
+            run_context(query).inputs.prepare(query, event.input)
+            source_run = run_context(box.query)
+            state = run_context(query)
+            state.backend, state.e2b_config, state.limits = source_run.backend, source_run.e2b_config, source_run.limits
             acquired = await box.runner.acquire(context, box.acquire_request, query)
-            assert acquired['id'] == box.query._box_binding.session_id
+            assert acquired['id'] == run_context(box.query).binding.session_id
             await box.runner.bind(context, query, 'http-delivery-run', acquired['id'])
             await seed_run(box.service.ap, context, 'http-delivery-run')
-            binding = query._box_binding
+            binding = run_context(query).binding
             imported = await box.runner.import_attachments(query, None)
             assert len(imported['items']) == 1
             source = imported['items'][0]
@@ -107,7 +110,7 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
                 async def _box_call(self, rpc_action, **data):
                     # Bridge dispatch only: use production handle and platform authorization.
                     assert rpc_action == PluginToRuntimeAction.CALL_PLATFORM_API
-                    current = self.query._box_binding
+                    current = outputs_for(self.query)
                     async with current.lock:
                         files = await exported_message(box.service.ap, self.query, data['file_ids'])
                         tool, params, rich = resolve_platform_api_call(
@@ -118,21 +121,21 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
                             data['context_tool'],
                         )
                         reply = await execute_platform_tool(app, context, session, tool, params, message_chain=rich)
-                        mark_exported_files(self.query, data['file_ids'])
+                        current.submitted.update(data['file_ids'])
                         return {'result': reply}
 
             other_query = copy.copy(query)
-            other_binding = RunBoxBinding('another-run', binding.session_id, binding.spec, 'another-run')
-            object.__setattr__(other_query, '_box_binding', other_binding)
+            other_binding = make_binding('another-run', binding.session_id, binding.spec, 'another-run')
+            object.__setattr__(other_query, '_box_run', bind_run(BoxRunContext(run_id='another-run'), other_binding))
             with pytest.raises(BoxValidationError, match='does not belong'):
                 await FileReplyAPI(other_query).reply_files(file_ids)
-            assert not other_binding.submitted and not binding.submitted
+            assert not run_context(other_query).outputs.submitted and not run_context(query).outputs.submitted
             api = FileReplyAPI(query)
             await api.reply_files(file_ids)
-            assert binding.submitted == set(file_ids)
+            assert run_context(query).outputs.submitted == set(file_ids)
             with pytest.raises(BoxValidationError, match='already been submitted'):
                 await api.reply_files(file_ids)
-            assert binding.submitted == set(file_ids)
+            assert run_context(query).outputs.submitted == set(file_ids)
         except Exception as error:
             listener_errors.append(error)
             live_adapter.sync_waiters['delivery-session'].done.set()

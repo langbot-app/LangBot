@@ -5,6 +5,12 @@ LangBot 的長期記憶插件，採用雙層設計：
 - L1 核心設定檔 (Core profile)：注入到系統提示詞中
 - L2 片段記憶 (Episodic memory)：透過向量搜尋檢索並注入到上下文
 
+## Agent Team
+
+已核實的聊天可讀取設定檔和片段記憶。Agent Team 派單只讀寫主機核實範圍內的片段記憶，不讀取個人設定檔。請授予 Agent Team `schedule.plugin_tools`，按需委託 `remember` 和 `recall_memory`。為各成員綁定同一記憶庫並明確選取工具。跨卡共享時，請在同一專案的每張可信卡上啟用記憶共享。沙箱可以保持獨立。
+
+`auto_recall_enabled` 預設開啟。Agent 自動召回需要 `agent.context`、`agent.context.query` 和 `recall_memory` 呼叫權限。每次執行開始時最多召回一次，含提示、邊界標記及分隔符共 1,200 個 UTF-8 位元組，放不下的記錄整筆略過。停用自動召回後仍可主動呼叫已授權的工具。
+
 ## 功能特性
 
 - 提供 `remember` 工具：用於寫入片段記憶
@@ -169,13 +175,13 @@ Milvus 和 pgvector 使用固定的列 schema，並會靜默捨棄它們不認�
 - 對於檢查和調試，可以使用 `!memory`、`!memory profile`、`!memory search`、`!memory list` 和 `!memory forget`
 - `!memory export` 僅匯出當前範圍的 L1 設定檔，用於備份或遷移
 
-## 與 AgenticRAG 的關係
+## 與 LocalAgent 的關係
 
-當 AgenticRAG 與 LongTermMemory 同時啟用時：
+當 LocalAgent 與 LongTermMemory 同時啟用時：
 
 - LongTermMemory 會從常規 RAG 預處理中移除自己的記憶知識庫
 - 自動 L2 回想仍由 LongTermMemory 自身處理
-- 同一個記憶知識庫仍可透過 AgenticRAG 的 `query_knowledge` 工具進行顯式查詢
+- 同一個記憶知識庫仍可透過 LocalAgent 的 `knowledge` 工具進行顯式查詢
 
 這避免了重複回想，同時保留了兩條路徑：
 
@@ -421,13 +427,13 @@ L2 排名不僅取決於向量相似度。它還應用了時間衰減，因此�
 
 在記憶控制台的「匯出」分頁選擇狀態並匯出片段記憶，或使用 `!memory export l2`。匯出範圍由目前的 `user_key` 決定。
 
-### Q9. 同時啟用 LongTermMemory 和 AgenticRAG 時會重複檢索嗎？
+### Q9. 同時啟用 LongTermMemory 和 LocalAgent 時會重複檢索嗎？
 
 不會，目前的設計正是為了避免這種重複：
 
 - LongTermMemory 移除自己的常規 RAG 預處理
 - 自動 L2 回想由 LongTermMemory 處理
-- 更深入的即時檢索仍可透過 AgenticRAG 進行
+- 更深入的即時檢索仍可透過 LocalAgent 進行
 
 ## 記憶控制台
 

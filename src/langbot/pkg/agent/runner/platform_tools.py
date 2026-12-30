@@ -539,8 +539,27 @@ def default_pipeline_platform_tools() -> list[str]:
 
 def resolve_agent_platform_tool_names(config: typing.Mapping[str, typing.Any], event_type: str) -> list[str]:
     """Resolve platform tools plus the event actions implied by this event."""
+    return _resolve_platform_tool_names(config, event_type, implicit_event_tools=True)
+
+
+def resolve_pipeline_platform_tool_names(config: typing.Mapping[str, typing.Any], event_type: str) -> list[str]:
+    """Resolve Chat actions without implicitly enabling explicit sends."""
+    return _resolve_platform_tool_names(config, event_type, implicit_event_tools=False)
+
+
+def _resolve_platform_tool_names(
+    config: typing.Mapping[str, typing.Any], event_type: str, *, implicit_event_tools: bool
+) -> list[str]:
     configured = [name for name in config.get('allowed_platform_tools', []) if isinstance(name, str)]
     reminders = config.get('allow_reminders', True) is not False
+    event_tools = set(configured)
+    # Interaction cards have a separate delivery/capability gate, including
+    # for older Chats without a saved platform tool list.
+    event_tools.add(PRESENT_INTERACTIVE_CARD_TOOL)
+    # Opting into arbitrary-target sends also permits the narrower
+    # current-conversation reply used by the SDK reply_stream API.
+    if 'platform_send_message' in event_tools:
+        event_tools.add('event_reply')
     selected = [
         name
         for name in configured
@@ -551,7 +570,7 @@ def resolve_agent_platform_tool_names(config: typing.Mapping[str, typing.Any], e
         for definition in PLATFORM_TOOL_DEFINITIONS
         if definition.scope == 'event'
         and _event_matches(event_type, definition.event_patterns)
-        and (reminders or definition.api != REMINDER_API)
+        and (reminders if definition.api == REMINDER_API else implicit_event_tools or definition.name in event_tools)
     )
     return selected
 
@@ -1194,4 +1213,5 @@ __all__ = [
     'freeze_platform_context',
     'platform_tool_catalog',
     'resolve_agent_platform_tool_names',
+    'resolve_pipeline_platform_tool_names',
 ]

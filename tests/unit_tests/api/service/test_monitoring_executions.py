@@ -6,6 +6,7 @@ summary, and single-execution traces.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 from types import SimpleNamespace
 
@@ -293,6 +294,7 @@ class FakePersistenceManager:
 
         return TenantUnitOfWork(self._engine, workspace_uuid)
 
+    tenant_scope = contextlib.nullcontext
     tenant_write_uow = tenant_uow
 
     async def execute_async(self, statement):
@@ -749,6 +751,24 @@ async def test_conversation_pages_identities_from_covering_index_before_payloads
                     [(WORKSPACE, 'bot-1')] * 5 + [(WORKSPACE, 'other-bot'), ('other-workspace', 'bot-1')]
                 )
             ],
+        )
+        await connection.execute(
+            sa.insert(message).values(
+                id='private-row',
+                workspace_uuid=WORKSPACE,
+                bot_id='bot-1',
+                bot_name='Bot',
+                pipeline_id='pipeline',
+                pipeline_name='Pipeline',
+                session_id='session-1',
+                timestamp=_dt(13),
+                role='user',
+                message_content='private',
+                variables='{}',
+                status='success',
+                level='info',
+                run_id='eba_private',
+            )
         )
     statements = []
 
@@ -1887,7 +1907,11 @@ async def test_webhook_deliveries_and_proactive_sends_are_executions(engine, ser
     assert 'send-webhook' not in rows and 'send-foreign' not in rows
     assert rows['send-proactive']['proactive_send'] is True
     hook = rows['webhook:ok']
-    assert (hook['title'], hook['input_preview'], hook['duration_ms']) == ('plugin.webhook.received', 'POST orders/x', 31)
+    assert (hook['title'], hook['input_preview'], hook['duration_ms']) == (
+        'plugin.webhook.received',
+        'POST orders/x',
+        31,
+    )
     assert hook['webhook']['response_status'] == 202 and hook['handled_by'] == 'plugin:qa/Hooks'
     assert rows['webhook:bad']['status'] == 'failed'
 
@@ -1924,3 +1948,67 @@ async def test_plugin_webhook_delivery_list_is_scoped_filtered_and_counted(engin
     assert [item['id'] for item in failed['items']] == ['webhook:bad']
     assert (await service.list_plugin_webhook_deliveries('other', plugin='qa/Hooks'))['items'] == []
     assert (await service.list_plugin_webhook_deliveries(WORKSPACE, plugin='qa/Other'))['total'] == 0
+
+
+@pytest.mark.parametrize('private', ['eba_private', 'pvt_private'])
+async def test_private_runs_stay_out_of_monitoring_and_related_history(engine, service, private):
+    from langbot.pkg.api.http.service.monitoring_execution_details import ExecutionNotFound
+    from langbot.pkg.entity.persistence.event_log import EventLog
+    from langbot.pkg.entity.persistence.transcript import Transcript
+
+    visible = 'ebaxpublic'
+    async with AsyncSession(engine) as session:
+        for key in (private, visible):
+            session.add(
+                persistence_agent_run.AgentRun(
+                    run_id=key,
+                    event_id=key,
+                    workspace_id=WORKSPACE,
+                    conversation_id='common',
+                    runner_id='runner',
+                    status='completed',
+                    created_at=_dt(9),
+                    metadata_json='{"ingress_event_id":"ebaxpublic"}',
+                )
+            )
+            session.add(
+                EventLog(
+                    event_id=key,
+                    run_id=key,
+                    event_type='message.received',
+                    source='api',
+                    workspace_id=WORKSPACE,
+                    input_json='{"text":"' + key + '"}',
+                    created_at=_dt(9),
+                )
+            )
+        session.add(
+            persistence_agent_run.AgentRunEvent(
+                run_id=private,
+                sequence=1,
+                type='message.completed',
+                data_json='{"content":"sensitive"}',
+            )
+        )
+        session.add(
+            Transcript(
+                transcript_id='unlinked',
+                event_id=private,
+                workspace_id=WORKSPACE,
+                conversation_id='common',
+                role='user',
+                content='sensitive',
+                seq=1,
+            )
+        )
+        await session.commit()
+    for source in ('agent', 'auto', 'event'):
+        with pytest.raises(ExecutionNotFound):
+            await service.get_execution_detail(WORKSPACE, source, private)
+    page = await service.get_executions(WORKSPACE)
+    assert page['total'] == 1 and page['items'][0]['id'] == visible
+    snapshot = await service.get_inflight_snapshot(WORKSPACE, previous=[{'source': 'agent', 'id': private}])
+    detail = await service.get_execution_detail(WORKSPACE, 'agent', visible)
+    assert visible in str(detail['pages']['inputs']['items'])
+    for result in (page, snapshot, detail):
+        assert private not in str(result) and 'sensitive' not in str(result)

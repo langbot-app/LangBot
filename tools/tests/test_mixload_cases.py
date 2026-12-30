@@ -58,6 +58,10 @@ class MixloadCaseTests(unittest.TestCase):
     def test_mock_preserves_real_tool_feedback_and_backend_identity_docker(self):
         self._test_mock_preserves_real_tool_feedback_and_backend_identity('docker')
 
+    def test_opensandbox_preserves_container_identity_and_file_feedback(self):
+        self._test_mixload_uses_distinct_vision_runner_and_preserves_stock_profile('opensandbox')
+        self._test_mock_preserves_real_tool_feedback_and_backend_identity('opensandbox')
+
     def test_box_workloads_are_recorded_and_keep_the_oracle(self):
         scenarios = read('fixtures/mock_llm_scenarios.json')
         for workload, marker in (
@@ -89,7 +93,7 @@ class MixloadCaseTests(unittest.TestCase):
         assert steps[-1]['content'] == 'LANGBOT_BOX_OK'
         assert all(step['expect_tool_output'] == 'LANGBOT_BOX_SENTINEL' for step in steps[1:])
         calls = [step['tool_calls'][0]['arguments']['command'] for step in steps[:-1]]
-        assert all(('$(hostname)' in command) == (backend == 'docker') for command in calls)
+        assert all(('$(hostname)' in command) == (backend in ('opensandbox', 'docker')) for command in calls)
         assert all('/tmp/' not in command and 'mixload-box-probe.txt' in command for command in calls)
         assert ' > ' in calls[0] and ' > ' not in calls[1]
 

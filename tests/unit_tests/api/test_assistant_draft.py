@@ -342,7 +342,7 @@ class Workflows:
         data = payload['workflow_data']
         uuid = payload.get('workflow_uuid') or f'w-{len(self.saved) + 1}'
         graph = {'nodes': [node('start', 'start')], 'edges': []}
-        self.saved[uuid] = {'graph': graph, 'is_enabled': True, **self.saved.get(uuid, {}), **data, 'uuid': uuid}
+        self.saved[uuid] = {'graph': graph, **self.saved.get(uuid, {}), **data, 'uuid': uuid}
         return {'workflow': self.saved[uuid], 'issues': []}
 
 
@@ -389,12 +389,11 @@ async def test_a_new_workflow_is_created_opened_and_shown_as_being_built(assista
     assert tool['result'] == {
         'uuid': 'w-1',
         'name': 'Welcome',
-        'is_enabled': False,
         'opened': True,
         'url': '/home/workflows?id=w-1',
     }
     # Not confirmed, but a change: lists follow it.
-    assert tool['write'] and workflows.saved['w-1']['is_enabled'] is False
+    assert tool['write'] and 'is_enabled' not in workflows.saved['w-1']
 
 
 async def test_a_workflow_left_empty_is_used_again(assistant):

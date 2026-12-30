@@ -1,7 +1,35 @@
+import asyncio
 import importlib
 import importlib.resources
 import os
 import typing
+from concurrent.futures import ThreadPoolExecutor
+
+from langbot_plugin.runtime.bounded_executor import run_blocking_with_backpressure
+
+from . import bounded_executor
+
+T = typing.TypeVar('T')
+
+
+async def import_off_loop(
+    load: typing.Callable[..., T], *args: typing.Any, executor: ThreadPoolExecutor | None = None
+) -> T:
+    """Expose the Core loop to SDKs such as lark_oapi that capture it on import."""
+    loop = asyncio.get_running_loop()
+
+    def run() -> T:
+        asyncio.set_event_loop(loop)
+        try:
+            return load(*args)
+        finally:
+            asyncio.set_event_loop(None)
+
+    if executor is not None:
+        return await loop.run_in_executor(executor, run)
+    # Explicit SDK requests (e.g. Feishu registration) may wait for capacity.
+    with bounded_executor.blocking_work_scope('system:platform-import'):
+        return await run_blocking_with_backpressure(run)
 
 
 def import_modules_in_pkg(pkg: typing.Any) -> None:

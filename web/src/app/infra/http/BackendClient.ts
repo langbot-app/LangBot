@@ -59,6 +59,7 @@ import type {
   CodexDevicePoll,
 } from '@/app/infra/entities/codex';
 import {
+  type VectorIndexStatus,
   ApiRespProviderRequesters,
   ApiRespProviderRequester,
   ApiRespProviderLLMModels,
@@ -97,6 +98,9 @@ import {
   ApiRespKnowledgeBase,
   KnowledgeBase,
   ApiRespKnowledgeBaseFiles,
+  KnowledgeFileChunk,
+  KnowledgeDocument,
+  KnowledgeDocumentVersion,
   ApiRespKnowledgeBaseRetrieve,
   ApiRespProviderEmbeddingModels,
   ApiRespProviderEmbeddingModel,
@@ -123,7 +127,6 @@ import {
   ApiRespScannedProviderModels,
   ModelProvider,
   ApiRespKnowledgeEngines,
-  ApiRespParsers,
   RagMigrationStatusResp,
   ApiRespTools,
   ApiRespToolDetail,
@@ -139,6 +142,10 @@ import {
   ApiRespWorkflowExecution,
   ApiRespWorkflowTest,
   AssistantRecordSettings,
+  SearchServiceProvider,
+  SearchServiceSettings,
+  RenderServiceProvider,
+  RenderServiceSettings,
   AssistantSandboxState,
   CreateWorkflowRequest,
   UpdateWorkflowRequest,
@@ -199,6 +206,21 @@ import type {
   ScheduledTaskRun,
 } from '@/app/infra/entities/schedule';
 
+function browserTimezone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
+function editorHeaders(revision?: string | number) {
+  return {
+    headers:
+      revision == null ? {} : { 'X-LangBot-Config-Revision': String(revision) },
+  };
+}
+
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
@@ -229,8 +251,13 @@ export class BackendClient extends BaseHttpClient {
   public updateSchedule(
     uuid: string,
     payload: Record<string, unknown>,
+    revision?: number,
   ): Promise<ScheduledTask> {
-    return this.put(`/api/v1/schedules/${encodeURIComponent(uuid)}`, payload);
+    return this.put(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}`,
+      payload,
+      editorHeaders(revision),
+    );
   }
 
   public deleteSchedule(uuid: string): Promise<{ deleted: boolean }> {
@@ -317,8 +344,10 @@ export class BackendClient extends BaseHttpClient {
   public testWorkspaceSandbox(
     e2b?: E2BConfigInput,
     e2bSource?: E2BSourceMode,
+    backend?: 'opensandbox',
   ): Promise<WorkspaceSandboxSettings> {
     return this.post('/api/v1/workspaces/current/sandbox/test', {
+      ...(backend ? { backend } : {}),
       ...(e2b ? { e2b } : {}),
       ...(e2bSource ? { e2b_source: e2bSource } : {}),
     });
@@ -395,9 +424,14 @@ export class BackendClient extends BaseHttpClient {
   public updateModelProvider(
     uuid: string,
     provider: Partial<ModelProvider>,
-  ): Promise<object> {
+    revision?: string,
+  ): Promise<{ revision?: string }> {
     return notifyAfterModelConfigurationChange(
-      this.put<object>(`/api/v1/provider/providers/${uuid}`, provider),
+      this.put<{ revision?: string }>(
+        `/api/v1/provider/providers/${uuid}`,
+        provider,
+        editorHeaders(revision),
+      ),
     );
   }
 
@@ -779,6 +813,8 @@ export class BackendClient extends BaseHttpClient {
       revision: number;
       text?: string;
       approved?: boolean;
+      /** Required with approved when a pending call is dangerous. */
+      confirm_dangerous?: boolean;
       choices?: Record<string, string>;
       continue_run?: boolean;
       model_uuid?: string;
@@ -873,8 +909,11 @@ export class BackendClient extends BaseHttpClient {
   public updatePipeline(
     uuid: string,
     pipeline: Partial<Pipeline>,
-  ): Promise<object> {
-    return this.put(`/api/v1/pipelines/${uuid}`, pipeline);
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/pipelines/${uuid}`, pipeline, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public deletePipeline(uuid: string): Promise<object> {
@@ -886,6 +925,7 @@ export class BackendClient extends BaseHttpClient {
   }
 
   public getPipelineExtensions(uuid: string): Promise<{
+    revision?: string;
     available_platform_tools?: AgentPlatformTool[];
     allowed_platform_tools?: string[];
     allow_reminders?: boolean;
@@ -936,7 +976,8 @@ export class BackendClient extends BaseHttpClient {
     workspace_operations?: string[],
     allowed_platform_tools?: string[],
     allow_reminders?: boolean,
-  ): Promise<object> {
+    revision?: string,
+  ): Promise<{ revision?: string }> {
     const payload: Record<string, unknown> = {
       bound_plugins,
       bound_mcp_servers,
@@ -960,16 +1001,20 @@ export class BackendClient extends BaseHttpClient {
     if (allow_reminders !== undefined) {
       payload.allow_reminders = allow_reminders;
     }
-    return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload);
+    return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   // ============ WebSocket Chat API ============
   public getWebSocketHistoryMessages(
     pipelineId: string,
     sessionType: string,
+    sessionId?: string,
   ): Promise<ApiRespWebChatMessages> {
     return this.get(
       `/api/v1/pipelines/${pipelineId}/ws/messages/${sessionType}`,
+      sessionId ? { session_id: sessionId } : undefined,
     );
   }
 
@@ -986,8 +1031,13 @@ export class BackendClient extends BaseHttpClient {
   public resetWebSocketSession(
     pipelineId: string,
     sessionType: string,
+    sessionId?: string,
   ): Promise<{ message: string }> {
-    return this.post(`/api/v1/pipelines/${pipelineId}/ws/reset/${sessionType}`);
+    return this.post(
+      `/api/v1/pipelines/${pipelineId}/ws/reset/${sessionType}`,
+      undefined,
+      sessionId ? { params: { session_id: sessionId } } : undefined,
+    );
   }
 
   public getWebSocketConnections(pipelineId: string): Promise<{
@@ -1082,8 +1132,14 @@ export class BackendClient extends BaseHttpClient {
     return this.post('/api/v1/platform/bots', bot);
   }
 
-  public updateBot(uuid: string, bot: Partial<Bot>): Promise<object> {
-    return this.put(`/api/v1/platform/bots/${uuid}`, bot);
+  public updateBot(
+    uuid: string,
+    bot: Partial<Bot>,
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/platform/bots/${uuid}`, bot, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public callBotPlatformApi<T = Record<string, unknown>>(
@@ -1305,18 +1361,14 @@ export class BackendClient extends BaseHttpClient {
   }
 
   // ============ File management API ============
-  public uploadDocumentFile(file: File): Promise<{ file_id: string }> {
+  public uploadDocumentFile(
+    file: File,
+    config?: RequestConfig,
+  ): Promise<{ file_id: string }> {
     const formData = new FormData();
     formData.append('file', file);
 
-    return this.request<{ file_id: string }>({
-      method: 'post',
-      url: '/api/v1/files/documents',
-      data: formData,
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    return this.postFile('/api/v1/files/documents', formData, config);
   }
 
   // ============ Knowledge Base API ============
@@ -1328,39 +1380,230 @@ export class BackendClient extends BaseHttpClient {
     return this.get(`/api/v1/knowledge/bases/${uuid}`);
   }
 
+  public getKnowledgeVectorIndex(
+    uuid: string,
+    config?: RequestConfig,
+  ): Promise<VectorIndexStatus> {
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/vector-index`,
+      undefined,
+      config,
+    );
+  }
+
+  public setKnowledgeVectorIndex(
+    uuid: string,
+    enabled: boolean,
+    model?: string,
+    config?: RequestConfig,
+  ): Promise<VectorIndexStatus> {
+    return this.put(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/vector-index`,
+      {
+        enabled,
+        ...(enabled && model ? { embedding_model_uuid: model } : {}),
+      },
+      config,
+    );
+  }
+
   public createKnowledgeBase(base: KnowledgeBase): Promise<{ uuid: string }> {
     return this.post('/api/v1/knowledge/bases', base);
   }
 
   public updateKnowledgeBase(
     uuid: string,
-    base: KnowledgeBase,
-  ): Promise<{ uuid: string }> {
-    return this.put(`/api/v1/knowledge/bases/${uuid}`, base);
+    base: Partial<KnowledgeBase>,
+    revision?: string,
+  ): Promise<{ uuid: string; revision?: string }> {
+    return this.put(
+      `/api/v1/knowledge/bases/${uuid}`,
+      base,
+      editorHeaders(revision),
+    );
   }
 
-  public uploadKnowledgeBaseFile(
+  public uploadKnowledgeImage(
+    kbId: string,
+    file: File,
+    workspaceUuid: string,
+  ): Promise<{ id: string }> {
+    return this.post(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/images`,
+      file,
+      {
+        workspaceUuid,
+        headers: { 'Content-Type': 'application/octet-stream' },
+        params: { filename: file.name },
+      },
+    );
+  }
+
+  public async getKnowledgeImage(
+    kbId: string,
+    artifactId: string,
+    fileId: string | undefined,
+    config: RequestConfig,
+  ): Promise<Blob> {
+    const response = await this.downloadFile(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/images/${encodeURIComponent(artifactId)}`,
+      { ...config, params: { file_id: fileId } },
+    );
+    return response.data;
+  }
+
+  public addKnowledgeBaseFile(
     uuid: string,
-    file_id: string,
-    parserPluginId?: string,
-  ): Promise<object> {
-    return this.post(`/api/v1/knowledge/bases/${uuid}/files`, {
-      file_id,
-      parser_plugin_id: parserPluginId,
-    });
+    fileId: string,
+    workspaceUuid: string,
+  ): Promise<{ task_id: number; file_uuid?: string }> {
+    return this.post(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
+      { file_id: fileId },
+      { workspaceUuid },
+    );
   }
 
   public getKnowledgeBaseFiles(
     uuid: string,
+    config?: RequestConfig,
   ): Promise<ApiRespKnowledgeBaseFiles> {
-    return this.get(`/api/v1/knowledge/bases/${uuid}/files`);
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
+      undefined,
+      config,
+    );
+  }
+
+  public createKnowledgeDocument(
+    kbId: string,
+    name: string,
+    markdown: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.post(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/documents`,
+      { name, markdown },
+      config,
+    );
+  }
+
+  private knowledgeFilePath(kbId: string, fileId: string) {
+    return `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}`;
+  }
+
+  public getKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/document`,
+      undefined,
+      config,
+    );
+  }
+
+  public saveKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    expectedVersion: number,
+    markdown: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.put(
+      `${this.knowledgeFilePath(kbId, fileId)}/document`,
+      { expected_version: expectedVersion, markdown },
+      config,
+    );
+  }
+
+  public listKnowledgeDocumentVersions(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<{ versions: KnowledgeDocumentVersion[] }> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions`,
+      undefined,
+      config,
+    );
+  }
+
+  public getKnowledgeDocumentVersion(
+    kbId: string,
+    fileId: string,
+    version: number,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocumentVersion & { markdown: string }> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions/${version}`,
+      undefined,
+      config,
+    );
+  }
+
+  public restoreKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    version: number,
+    expectedVersion: number,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.post(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions/${version}/restore`,
+      { expected_version: expectedVersion },
+      config,
+    );
+  }
+
+  public async getKnowledgeFileOriginal(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<Blob> {
+    const response = await this.downloadFile(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}/original`,
+      config,
+    );
+    return response.data;
+  }
+
+  public getKnowledgeFileChunks(
+    kbId: string,
+    fileId: string,
+    offset: number,
+    config: RequestConfig,
+  ): Promise<{ items: KnowledgeFileChunk[]; total: number }> {
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}/chunks`,
+      { offset, limit: 20 },
+      config,
+    );
+  }
+
+  public renameKnowledgeBaseFile(
+    kbId: string,
+    fileId: string,
+    fileName: string,
+    config: RequestConfig,
+  ): Promise<{ display_name: string }> {
+    return this.patch(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}`,
+      { file_name: fileName },
+      config,
+    );
   }
 
   public deleteKnowledgeBaseFile(
     uuid: string,
     file_id: string,
+    config?: RequestConfig,
   ): Promise<object> {
-    return this.delete(`/api/v1/knowledge/bases/${uuid}/files/${file_id}`);
+    return this.delete(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files/${encodeURIComponent(file_id)}`,
+      config,
+    );
   }
 
   public deleteKnowledgeBase(uuid: string): Promise<object> {
@@ -1381,12 +1624,6 @@ export class BackendClient extends BaseHttpClient {
   // ============ Knowledge Engines API ============
   public getKnowledgeEngines(): Promise<ApiRespKnowledgeEngines> {
     return this.get('/api/v1/knowledge/engines');
-  }
-
-  // ============ Parsers API ============
-  public listParsers(mimeType?: string): Promise<ApiRespParsers> {
-    const params = mimeType ? `?mime_type=${encodeURIComponent(mimeType)}` : '';
-    return this.get(`/api/v1/knowledge/parsers${params}`);
   }
 
   // ============ Extensions API ============
@@ -1510,8 +1747,11 @@ export class BackendClient extends BaseHttpClient {
     author: string,
     name: string,
     config: object,
-  ): Promise<object> {
-    return this.put(`/api/v1/plugins/${author}/${name}/config`, config);
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/plugins/${author}/${name}/config`, config, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public uploadPluginConfigFile(file: File): Promise<{ file_key: string }> {
@@ -1637,9 +1877,12 @@ export class BackendClient extends BaseHttpClient {
   public getAuthenticatedPluginIconURL(
     author: string,
     name: string,
+    workspaceUuid?: string,
   ): Promise<string> {
     return this.getAuthenticatedObjectURL(
       `/api/v1/plugins/${author}/${name}/authenticated-icon`,
+      false,
+      workspaceUuid,
     );
   }
 
@@ -2336,7 +2579,7 @@ export class BackendClient extends BaseHttpClient {
   public initUser(user: string, password: string): Promise<object> {
     return this.post(
       '/api/v1/user/init',
-      { user, password },
+      { user, password, timezone: browserTimezone() },
       { skipWorkspace: true },
     );
   }
@@ -2929,6 +3172,7 @@ export class BackendClient extends BaseHttpClient {
         redirect_uri: redirectUri,
         workspace_uuid: workspaceUuid,
         launch_assertion: launchAssertion,
+        timezone: browserTimezone(),
       },
       { skipWorkspace: true } as RequestConfig,
     );
@@ -3316,23 +3560,26 @@ export class BackendClient extends BaseHttpClient {
     return this.get('/api/v1/survey/pending');
   }
 
-  public submitSurveyResponse(
+  public async submitSurveyResponse(
     surveyId: string,
     answers: Record<string, unknown>,
     completed: boolean = true,
-  ): Promise<object> {
-    return this.post('/api/v1/survey/respond', {
+  ): Promise<void> {
+    // The survey endpoint can return a nonzero application code with HTTP 200.
+    const { data } = await this.instance.post('/api/v1/survey/respond', {
       survey_id: surveyId,
       answers,
       completed,
     });
+    if (data.code !== 0)
+      throw new Error(data.msg || 'Survey submission failed');
   }
 
   public dismissSurvey(surveyId: string): Promise<object> {
     return this.post('/api/v1/survey/dismiss', { survey_id: surveyId });
   }
 
-  public submitFeedback(data: {
+  public async submitFeedback(data: {
     content: string;
     attachments?: Array<{
       name: string;
@@ -3340,7 +3587,15 @@ export class BackendClient extends BaseHttpClient {
       data_url: string;
     }>;
   }): Promise<object> {
-    return this.post('/api/v1/survey/feedback', data);
+    // A rejected submission can still have HTTP 200. Keep the editor open
+    // until Core confirms that the feedback was delivered.
+    const { data: result } = await this.instance.post(
+      '/api/v1/survey/feedback',
+      data,
+    );
+    if (result.code !== 0)
+      throw new Error(result.msg || 'Feedback submission failed');
+    return result.data;
   }
 
   public getWorkflows(): Promise<ApiRespWorkflows> {
@@ -3357,8 +3612,13 @@ export class BackendClient extends BaseHttpClient {
   public updateWorkflow(
     uuid: string,
     workflow: UpdateWorkflowRequest,
+    revision?: string,
   ): Promise<ApiRespWorkflow> {
-    return this.put(`/api/v1/workflows/${uuid}`, workflow);
+    return this.put(
+      `/api/v1/workflows/${uuid}`,
+      workflow,
+      editorHeaders(revision),
+    );
   }
   public deleteWorkflow(uuid: string): Promise<object> {
     return this.delete(`/api/v1/workflows/${uuid}`);
@@ -3371,6 +3631,49 @@ export class BackendClient extends BaseHttpClient {
     input: WorkflowTestRequest,
   ): Promise<ApiRespWorkflowTest> {
     return this.post(`/api/v1/workflows/${uuid}/test`, input);
+  }
+  public getSearchServiceSettings(): Promise<SearchServiceSettings> {
+    return this.get('/api/v1/workspaces/current/services/search');
+  }
+  /** Leave `apiKey` undefined (or `***`) to keep the saved key. */
+  public setSearchServiceSettings(
+    provider: SearchServiceProvider,
+    apiKey?: string,
+  ): Promise<SearchServiceSettings> {
+    return this.put('/api/v1/workspaces/current/services/search', {
+      services: {
+        search:
+          apiKey === undefined ? { provider } : { provider, api_key: apiKey },
+      },
+    });
+  }
+  /** Runs one real, uncached search with the saved provider. */
+  public testSearchService(): Promise<{ ok: boolean }> {
+    return this.post('/api/v1/workspaces/current/services/search/test', {});
+  }
+  public getRenderServiceSettings(): Promise<RenderServiceSettings> {
+    return this.get('/api/v1/workspaces/current/services/render');
+  }
+  /** Leave `token` undefined (or `***`) to keep the saved token; changing the URL clears it. */
+  public setRenderServiceSettings(
+    provider: RenderServiceProvider,
+    url: string,
+    token?: string,
+  ): Promise<RenderServiceSettings> {
+    return this.put('/api/v1/workspaces/current/services/render', {
+      services: {
+        render:
+          token === undefined ? { provider, url } : { provider, url, token },
+      },
+    });
+  }
+  /** The built-in templates: `card` for Markdown text, `html` for raw HTML input. */
+  public getRenderTemplates(): Promise<{ card: string; html: string }> {
+    return this.get('/api/v1/workspaces/current/services/render/templates');
+  }
+  /** Space renders one small image (0.1 credits); a custom renderer is probed at /healthz. */
+  public testRenderService(): Promise<{ ok: boolean }> {
+    return this.post('/api/v1/workspaces/current/services/render/test', {});
   }
   public getAssistantRecordSettings(): Promise<AssistantRecordSettings> {
     return this.get('/api/v1/assistant/records/settings');
@@ -3439,8 +3742,13 @@ export class BackendClient extends BaseHttpClient {
   public restoreWorkflowVersion(
     uuid: string,
     version: number,
+    revision?: string,
   ): Promise<ApiRespWorkflow> {
-    return this.post(`/api/v1/workflows/${uuid}/versions/${version}/restore`);
+    return this.post(
+      `/api/v1/workflows/${uuid}/versions/${version}/restore`,
+      undefined,
+      editorHeaders(revision),
+    );
   }
   public getDataTables(): Promise<{ tables: DataTable[] }> {
     return this.get('/api/v1/workflows/_/tables');

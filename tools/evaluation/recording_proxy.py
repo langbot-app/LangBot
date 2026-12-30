@@ -8,11 +8,13 @@ until its contents have been reviewed for publication.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,17 +28,33 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def stream_events(text: str) -> Iterator[str]:
+    """Read complete SSE data events, preserving Unicode inside JSON strings."""
+    data = []
+    for line in io.StringIO(text.removeprefix('\ufeff'), newline=None):
+        line = line.removesuffix('\n')
+        if not line:
+            if data:
+                yield '\n'.join(data)
+                data.clear()
+        elif line == 'data' or line.startswith('data:'):
+            data.append(line.partition(':')[2].removeprefix(' '))
+
+
 def _response_details(raw: bytes, *, stream: bool) -> dict[str, Any]:
     text = raw.decode('utf-8', errors='replace')
     usage: dict[str, Any] = {}
     content: list[str] = []
+    stream_done = None
     if stream:
+        stream_done = False
         values = []
-        for line in text.splitlines():
-            if not line.startswith('data:'):
-                continue
+        for event in stream_events(text):
+            if event == '[DONE]':
+                stream_done = True
+                break
             try:
-                values.append(json.loads(line[5:].strip()))
+                values.append(json.loads(event))
             except json.JSONDecodeError:
                 continue
     else:
@@ -58,7 +76,7 @@ def _response_details(raw: bytes, *, stream: bool) -> dict[str, Any]:
                 continue
             if isinstance(message.get('content'), str):
                 content.append(message['content'])
-    return {'response_body_utf8': text, 'content': ''.join(content), 'usage': usage}
+    return {'response_body_utf8': text, 'content': ''.join(content), 'usage': usage, 'stream_done': stream_done}
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -229,15 +247,16 @@ class RecordingHandler(BaseHTTPRequestHandler):
                     headers_sent = True
                     self.wfile.write(recorded)
                 outcome = 'ok' if 200 <= status < 300 else 'upstream_error'
-                if is_stream and status == 200 and b'data: [DONE]' not in recorded:
-                    outcome = 'incomplete_stream'
-                    error_type = 'StreamIncomplete'
         except Exception as exc:
             error_type = type(exc).__name__
             if not headers_sent:
                 self._json(502, {'error': 'upstream_failure', 'request_id': request_id})
         finally:
             self.close_connection = True
+            details = _response_details(bytes(recorded), stream=is_stream)
+            if is_stream and outcome == 'ok' and not details['stream_done']:
+                outcome = 'incomplete_stream'
+                error_type = 'StreamIncomplete'
             self.server.append_record(
                 {
                     'event': 'request_complete',
@@ -248,9 +267,8 @@ class RecordingHandler(BaseHTTPRequestHandler):
                     'outcome': outcome,
                     'error_type': error_type,
                     'stream': is_stream,
-                    'stream_done': b'data: [DONE]' in recorded if is_stream else None,
                     'response_bytes': len(recorded),
-                    **_response_details(bytes(recorded), stream=is_stream),
+                    **details,
                 }
             )
 

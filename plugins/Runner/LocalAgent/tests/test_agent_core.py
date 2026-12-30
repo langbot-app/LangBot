@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -69,10 +70,10 @@ async def test_multimodal_tool_content_reaches_model_without_entering_history(st
             assert messages[-2].role == "tool" and payload not in messages[-2].content
             return Message(role="assistant", content="The image has been inspected")
 
-        async def invoke_llm(self, *args, **kwargs):
+        async def invoke_llm_with_usage(self, *args, **kwargs):
             return self.response(kwargs["messages"])
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             response = self.response(kwargs["messages"])
 
             async def stream():
@@ -100,6 +101,288 @@ async def test_multimodal_tool_content_reaches_model_without_entering_history(st
         if event.message is not None:
             assert payload not in event.message.model_dump_json()
         assert payload not in json.dumps(event.result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "window, overflow, fits", [(13, False, False), (14, False, True), (18, True, False), (20, True, True)]
+)
+async def test_multimodal_tool_batch_stays_with_its_request_during_compaction(streaming, window, overflow, fits):
+    payload = "data:image/png;base64,aW1hZ2U="
+    names = ("save_note", "read_input_attachment_content")
+    calls = []
+
+    class Counter:
+        async def count(self, messages):
+            # The instruction, assistant and two receipts cost one each. The image costs ten.
+            return sum(10 if isinstance(m.content, list) else 1 for m in messages)
+
+    async def call_tool(tool_name, parameters):
+        if tool_name == "save_note":
+            return "done"
+        return [{"type": "text", "text": "inspection"}, {"type": "image_base64", "image_base64": payload}]
+
+    async def invoke(*, messages, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            return Message(
+                role="assistant",
+                content="",
+                tool_calls=[
+                    ToolCall(id=key, type="function", function=FunctionCall(name=name, arguments="{}"))
+                    for key, name in zip(("a", "b"), names, strict=True)
+                ],
+            )
+        if overflow and len(calls) == 2:
+            raise ModelCallError("context length exceeded", code="context_overflow")
+        return Message(role="assistant", content="OK")
+
+    async def stream(**kwargs):
+        reply = await invoke(**kwargs)
+        yield MessageChunk(role="assistant", content=reply.content, tool_calls=reply.tool_calls, is_final=True)
+
+    api = SimpleNamespace(
+        invoke_llm_with_usage=invoke, invoke_llm_stream_events=stream, call_tool=AsyncMock(side_effect=call_tool)
+    )
+    budget = ContextBudget(window_tokens=window, reserve_tokens=0, summary_tokens=0)
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, set(names)),
+        model_ids=["model-1"],
+        messages=[
+            Message(role="user", content="old"),
+            Message(role="assistant", content="previous reply"),
+            Message(role="user", content="save and inspect"),
+        ],
+        tools=[],
+        streaming=streaming,
+        max_tool_iterations=2,
+        hooks=LangBotContextHooks(ContextCompactor(budget, token_counter=Counter())),
+    )
+
+    events = await _collect_events(loop)
+
+    assert api.call_tool.await_count == 2
+    assert events[-1].type == (AgentLoopEventType.AGENT_END if fits else AgentLoopEventType.RUN_FAILED)
+    assert len(calls) == 1 + int(overflow) + int(fits)
+    if not fits:
+        assert ("context length exceeded" if overflow else "cannot fit the complete tool follow-up") in events[-1].error
+    for request in calls[1:]:
+        user, assistant, save, read, media = request[-5:]
+        assert user.content == "save and inspect"
+        assert [call.id for call in assistant.tool_calls] == ["a", "b"]
+        assert (save.tool_call_id, save.content) == ("a", "done")
+        assert read.tool_call_id == "b" and "inspection" in read.content
+        assert media.content[0].image_base64 == payload
+    assert payload not in json.dumps([m.model_dump() for m in loop.messages])
+
+
+async def _run_steered_batches(
+    streaming,
+    window,
+    overflow,
+    media_batch,
+    *,
+    instruction="inspect picture and save once",
+    follow_up="check the date too",
+    save_tokens=1,
+):
+    payload = "data:image/png;base64,aW1hZ2U="
+    requests = []
+
+    class Counter:
+        async def count(self, messages):
+            costs = {"saved": save_tokens}
+            return sum(10 if isinstance(m.content, list) else costs.get(m.content, 1) for m in messages)
+
+    def call(key, name):
+        return ToolCall(id=key, type="function", function=FunctionCall(name=name, arguments="{}"))
+
+    save_call = call("a", "save_note")
+    read_call = call("b", "read_input_attachment_content")
+    date_call = call("c", "get_date")
+    if media_batch == 3:
+        batches = [[save_call], [date_call], [read_call]]
+    elif media_batch == 2:
+        batches = [[save_call], [read_call, date_call]]
+    else:
+        batches = [[save_call, read_call], [date_call]]
+
+    async def invoke(*, messages, **kwargs):
+        requests.append(messages)
+        if len(requests) <= len(batches):
+            return Message(role="assistant", content="", tool_calls=batches[len(requests) - 1])
+        if overflow and len(requests) == len(batches) + 1:
+            raise ModelCallError("context length exceeded", code="context_overflow")
+        return Message(role="assistant", content="OK")
+
+    async def stream(**kwargs):
+        reply = await invoke(**kwargs)
+        yield MessageChunk(role="assistant", content=reply.content, tool_calls=reply.tool_calls, is_final=True)
+
+    results = {
+        "save_note": "saved",
+        "read_input_attachment_content": "inspection",
+        "get_date": "Friday",
+    }
+    if media_batch:
+        results["read_input_attachment_content"] = [
+            {"type": "text", "text": "inspection"},
+            {"type": "image_base64", "image_base64": payload},
+        ]
+    steering = [{"items": [{"input": {"text": follow_up}}]}] + [{"items": []}] * len(batches)
+    if media_batch is None:
+        steering[1] = {"items": [{"input": {"text": "answer briefly"}}]}
+    api = SimpleNamespace(
+        ctx=_steering_context(),
+        steering_pull=AsyncMock(side_effect=steering),
+        invoke_llm_with_usage=invoke,
+        invoke_llm_stream_events=stream,
+        call_tool=AsyncMock(side_effect=lambda tool_name, parameters: results[tool_name]),
+    )
+    budget = ContextBudget(window_tokens=window, reserve_tokens=0, summary_tokens=0)
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, set(results)),
+        model_ids=["model-1"],
+        messages=[
+            # A previous request may have ended with a terminating tool.
+            Message(role="user", content="old"),
+            Message(role="assistant", content="", tool_calls=[call("old", "get_date")]),
+            Message(role="tool", tool_call_id="old", content="Thursday"),
+            Message(role="user", content=instruction),
+        ],
+        tools=[],
+        streaming=streaming,
+        max_tool_iterations=len(batches),
+        hooks=LangBotContextHooks(ContextCompactor(budget, token_counter=Counter()), LangBotSteeringPuller(api)),
+    )
+
+    events = await _collect_events(loop)
+
+    assert api.call_tool.await_count == 3
+    return events[-1], requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "window, overflow, media_batch, fits",
+    [
+        (15, False, 1, False),
+        (17, False, 1, True),
+        (21, True, 1, False),
+        (23, True, 1, True),
+        (15, False, 2, False),
+        (17, False, 2, True),
+        (15, False, 3, False),
+        (16, False, 3, False),
+        (17, False, 3, False),
+        (18, False, 3, True),
+        (23, True, 3, False),
+        (24, True, 3, True),
+        (5, False, None, True),
+    ],
+)
+async def test_steering_between_tool_batches_keeps_the_media_source(streaming, window, overflow, media_batch, fits):
+    end, requests = await _run_steered_batches(streaming, window, overflow, media_batch)
+    assert end.type == (AgentLoopEventType.AGENT_END if fits else AgentLoopEventType.RUN_FAILED)
+    assert len(requests) == (3 if media_batch == 3 else 2) + int(overflow) + int(fits)
+    if media_batch == 3:
+        # The plain-text date lookup still has the first batch before reading the image.
+        user, _, saved, steering, _, date = requests[2][-6:]
+        assert user.content == "inspect picture and save once"
+        assert saved.content == "saved"
+        assert steering.content == "check the date too"
+        assert date.content == "Friday"
+    if not fits:
+        if overflow:
+            assert "context length exceeded" in end.error
+        elif media_batch == 3 and window == 17:
+            assert "cannot fit the complete tool follow-up" in end.error
+        else:
+            assert "cannot fit all current tool results" in end.error
+    elif media_batch is None:
+        # With no persistent media the first batch can become history.
+        steering, second, date, latest = requests[-1][-4:]
+        assert latest.content == "answer briefly"
+        assert steering.content == "check the date too"
+        assert [c.id for c in second.tool_calls] == ["c"]
+        assert (date.tool_call_id, date.content) == ("c", "Friday")
+    else:
+        if media_batch == 3:
+            user, first, save, steering, second, date, third, read, media = requests[-1]
+            assert [c.id for c in third.tool_calls] == ["b"]
+        elif media_batch == 1:
+            user, first, save, read, steering, second, date, media = requests[-1]
+        else:
+            user, first, save, steering, second, read, date, media = requests[-1]
+        assert user.content == "inspect picture and save once"
+        assert [c.id for c in first.tool_calls] == (["a", "b"] if media_batch == 1 else ["a"])
+        assert (save.tool_call_id, save.content) == ("a", "saved")
+        assert read.tool_call_id == "b" and "inspection" in read.content
+        assert steering.content == "check the date too"
+        assert [c.id for c in second.tool_calls] == (["b", "c"] if media_batch == 2 else ["c"])
+        assert (date.tool_call_id, date.content) == ("c", "Friday")
+        assert media.content[0].image_base64 == "data:image/png;base64,aW1hZ2U="
+
+
+@pytest.mark.asyncio
+async def test_first_media_after_text_compaction_only_protects_retained_batches():
+    # The large text receipt fits with the steering input, but the date lookup
+    # evicts the save batch before the first attachment is requested.
+    end, requests = await _run_steered_batches(
+        streaming=False,
+        window=15,
+        overflow=False,
+        media_batch=3,
+        instruction="save once",
+        follow_up="check the date and inspect the picture",
+        save_tokens=12,
+    )
+    assert end.type == AgentLoopEventType.AGENT_END
+    assert len(requests) == 4
+    assert requests[1][-2].content == "saved"
+    assert [m.content for m in requests[2]] == ["check the date and inspect the picture", "", "Friday"]
+    assert requests[3][:3] == requests[2]
+    assert requests[3][-2].tool_call_id == "b"
+    assert requests[3][-1].content[0].image_base64 == "data:image/png;base64,aW1hZ2U="
+
+
+@pytest.mark.asyncio
+async def test_pending_media_keeps_consecutive_tool_batches_but_not_a_previous_turn():
+    from pkg.context_pipeline import ContextTokenCounterRequiredError
+
+    class Counter:
+        async def count(self, messages):
+            return len(messages)
+
+    current = [Message(role="user", content="save and inspect")]
+    for key, name in (("a", "save_note"), ("b", "read_input_attachment_content")):
+        call = ToolCall(id=key, type="function", function=FunctionCall(name=name, arguments="{}"))
+        current.append(Message(role="assistant", content="", tool_calls=[call]))
+        current.append(Message(role="tool", tool_call_id=key, content="done"))
+    current.append(Message(role="user", content="check the date too"))
+    current.append(Message(role="user", content=[ContentElement.from_image_base64("aW1hZ2U=")]))
+    messages = [Message(role="assistant", content="previous reply"), *current]
+
+    def compactor(window):
+        budget = ContextBudget(window_tokens=window, reserve_tokens=0, summary_tokens=0)
+        return ContextCompactor(budget, token_counter=Counter())
+
+    # The second call produced the image, with steering after its receipt.
+    fitted = await compactor(7).compact_messages_async(messages, protected_tool_batches=1)
+    assert fitted.messages == current
+    # An empty response before steering is removed by provider sanitization.
+    with_empty_reply = [*messages[:-2], Message(role="assistant", content=""), *messages[-2:]]
+    fitted = await compactor(7).compact_messages_async(with_empty_reply, protected_tool_batches=1)
+    assert fitted.messages == current
+    with pytest.raises(ContextTokenCounterRequiredError, match="tool"):
+        await compactor(4).compact_messages_async(messages, protected_tool_batches=1)
+    # A new image from a user can follow an already completed exchange in history.
+    fresh = await compactor(1).compact_messages_async(messages)
+    assert fresh.messages == [current[-1]]
 
 
 async def _collect_events(loop: AgentLoop):
@@ -230,12 +513,20 @@ async def test_budget_cannot_keep_one_copy_of_a_twice_read_image_and_restore_the
     assert "Attachment content was removed by context budgeting" in events[-1].error
 
 
+def _steering_context(*, enabled=True):
+    caps = SimpleNamespace(steering_pull=enabled, steering_ack=False)
+    return SimpleNamespace(context=SimpleNamespace(available_apis=caps))
+
+
 @pytest.mark.asyncio
 async def test_steering_puller_accepts_sdk_result_models():
     """Host steering_pull returns SDK DTOs, not plain dicts."""
 
     class SteeringAPI:
-        async def steering_pull(self, mode="all"):
+        ctx = _steering_context()
+
+        async def steering_pull(self, mode="all", claim=False):
+            assert not claim
             assert mode == "all"
             return SteeringPullResult.model_validate(
                 {
@@ -270,9 +561,10 @@ async def test_steering_puller_treats_permission_denied_as_authoritative():
     """The public proxy authorization gate is authoritative for steering."""
 
     class SteeringAPI:
-        run_id = "run-1"
+        ctx = _steering_context()
 
-        async def steering_pull(self, mode="all"):
+        async def steering_pull(self, mode="all", claim=False):
+            assert not claim
             raise PermissionDeniedError("steering_pull is not available locally")
 
     messages = await LangBotSteeringPuller(SteeringAPI()).pull_messages(mode="all")
@@ -281,15 +573,10 @@ async def test_steering_puller_treats_permission_denied_as_authoritative():
 
 
 @pytest.mark.asyncio
-async def test_steering_puller_noops_when_sdk_method_missing():
-    """Older SDK proxies without steering_pull degrade to no-op."""
-
-    class SteeringAPI:
-        run_id = "run-1"
-
-    messages = await LangBotSteeringPuller(SteeringAPI()).pull_messages(mode="all")
-
-    assert messages == []
+async def test_steering_puller_skips_without_host_grant():
+    api = SimpleNamespace(ctx=_steering_context(enabled=False), steering_pull=AsyncMock())
+    assert await LangBotSteeringPuller(api).pull_messages(mode="all") == []
+    api.steering_pull.assert_not_awaited()
 
 
 def test_tool_call_request_generates_uuid_ids_for_raw_calls_without_id():
@@ -297,6 +584,68 @@ def test_tool_call_request_generates_uuid_ids_for_raw_calls_without_id():
 
     assert request.id.startswith("call_")
     assert request.id != ToolCallRequest.from_raw({"function": {"name": "search", "arguments": "{}"}}).id
+
+
+@pytest.mark.parametrize("serialized", [False, True], ids=["sdk", "dict"])
+def test_single_call_normalization_assigns_distinct_ids_for_empty_provider_ids(serialized):
+    # Normalize one call at a time so batch deduplication cannot mask a missing ID.
+    calls = [
+        ToolCall(id="", type="function", function=FunctionCall(name=name, arguments="{}"))
+        for name in ("search", "lookup")
+    ]
+    requests = [ToolCallRequest.from_raw(call.model_dump() if serialized else call) for call in calls]
+    ids = [request.id for request in requests]
+    assert all(ids) and len(set(ids)) == len(calls), "single tool calls need distinct nonempty IDs"
+    assert [request.to_tool_call().id for request in requests] == ids
+    assert all(call.id == "" for call in calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", ["", [ContentElement.from_text("Checking")]])
+@pytest.mark.parametrize("ids", [("", "known", ""), ("  ", "known", "\t"), ("repeat", "known", "repeat")])
+async def test_non_streaming_tool_results_keep_their_call_ids(content, ids):
+    reply = Message(
+        role="assistant",
+        content=content,
+        tool_calls=[
+            ToolCall(id=call_id, type="function", function=FunctionCall(name=name, arguments="{}"))
+            for call_id, name in zip(ids, ("alpha", "beta", "gamma"), strict=True)
+        ],
+    )
+    api = SimpleNamespace(
+        invoke_llm_with_usage=AsyncMock(side_effect=[reply, Message(role="assistant", content="Done")]),
+        call_tool=AsyncMock(side_effect=lambda tool_name, parameters: f"{tool_name}-result"),
+    )
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, {"alpha", "beta", "gamma"}),
+        model_ids=["model-1"],
+        messages=[Message(role="user", content="Check all three")],
+        tools=[],
+        streaming=False,
+        max_tool_iterations=2,
+        hooks=LangBotContextHooks(
+            ContextCompactor(ContextBudget(window_tokens=4096), token_counter=_ZeroTokenCounter())
+        ),
+    )
+
+    events = await _collect_events(loop)
+
+    assert events[-1].type == AgentLoopEventType.AGENT_END
+    assert api.call_tool.await_count == 3
+    follow_up = api.invoke_llm_with_usage.await_args_list[1].kwargs["messages"]
+    calls = next(message.tool_calls for message in follow_up if message.tool_calls)
+    assert [call.function.name for call in calls] == ["alpha", "beta", "gamma"]
+    assert calls[1].id == "known"
+    if ids[0].strip():
+        assert calls[0].id == ids[0]
+    assert all(call.id.strip() for call in calls) and len({call.id for call in calls}) == 3
+    assert [call.id for call in reply.tool_calls] == list(ids)
+    assert [(m.tool_call_id, m.content) for m in follow_up if m.role == "tool"] == [
+        (calls[0].id, "alpha-result"),
+        ("known", "beta-result"),
+        (calls[2].id, "gamma-result"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -308,7 +657,7 @@ async def test_streaming_loop_emits_turn_message_and_tool_events():
             self.call_tool = AsyncMock(return_value={"value": "tool-result"})
             self.stream_calls = 0
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             self.stream_calls += 1
 
             async def stream():
@@ -439,7 +788,7 @@ async def test_streaming_model_empty_final_chunk_falls_back():
         def __init__(self):
             self.model_ids: list[str] = []
 
-        def invoke_llm_stream(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
+        def invoke_llm_stream_events(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
             self.model_ids.append(llm_model_uuid)
 
             async def stream():
@@ -497,7 +846,7 @@ async def test_streaming_model_empty_normal_stop_commits_and_preserves_usage():
 @pytest.mark.asyncio
 async def test_streaming_model_all_empty_final_chunks_fail():
     class StreamingAPI:
-        def invoke_llm_stream(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
+        def invoke_llm_stream_events(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
             async def stream():
                 yield MessageChunk(role="assistant", content="", is_final=True)
 
@@ -571,6 +920,7 @@ async def test_streaming_loop_pulls_steering_after_tool_batch():
             return {"value": "done"}
 
     api = ToolAPI()
+    api.ctx = _steering_context()
     api.steering_pull = AsyncMock(side_effect=[{"items": [{"input": {"text": "steering follow-up"}}]}, {"items": []}])
 
     class NoopTokenCounter:
@@ -616,7 +966,7 @@ async def test_streaming_tool_follow_up_strips_thinking_from_model_context():
             self.call_tool = AsyncMock(return_value={"value": "tool-result"})
             self.stream_calls: list[list[Message]] = []
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             self.stream_calls.append([message.model_copy(deep=True) for message in kwargs["messages"]])
 
             async def stream():
@@ -1538,3 +1888,148 @@ async def test_non_streaming_empty_first_answer_falls_back_then_fails():
     assert events[-1].type == AgentLoopEventType.RUN_FAILED
     assert events[-1].code == "runner.empty_response"
     assert events[-1].usage["model_calls"] == 2
+
+
+class _ZeroTokenCounter:
+    async def count(self, messages: list[Message]) -> int:
+        return 0
+
+
+def _content_policy_loop(model_adapter, history: list[Message], current: list[Message]) -> AgentLoop:
+    from pkg.context_pipeline import ContextFrame
+
+    frame = ContextFrame(
+        prompt=[Message(role="system", content="You are a helpful assistant.")],
+        history=history,
+        current=current,
+    )
+    return AgentLoop(
+        model_adapter=model_adapter,
+        tool_executor=LangBotToolExecutor(AsyncMock(), set()),
+        model_ids=["model-1"],
+        messages=frame.to_messages(),
+        tools=[],
+        streaming=False,
+        max_tool_iterations=10,
+        hooks=LangBotContextHooks(
+            ContextCompactor(ContextBudget(window_tokens=0, reserve_tokens=0), token_counter=_ZeroTokenCounter()),
+            initial_frame=frame,
+        ),
+    )
+
+
+class _AuditingModelAdapter:
+    """Refuses every request whose messages contain the flagged text."""
+
+    def __init__(self, flagged: str):
+        self.flagged = flagged
+        self.calls: list[list[Message]] = []
+
+    async def invoke_turn(self, *, model_ids, messages, tools):
+        self.calls.append([message.model_copy(deep=True) for message in messages])
+        if any(message.content == self.flagged for message in messages):
+            raise ModelCallError("Model request failed: blocked", retryable=False, code="content_policy")
+        return ModelTurnResult(
+            message=Message(role="assistant", content="Answer"),
+            tool_calls=[],
+            committed_model_id="model-1",
+            visible_content="Answer",
+        )
+
+    async def invoke_committed_turn(self, *, committed_model_id, messages, tools):
+        raise AssertionError("committed turn should not be used")
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_retries_without_unanswered_history_messages():
+    adapter = _AuditingModelAdapter("flagged earlier input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[
+            Message(role="user", content="hello"),
+            Message(role="assistant", content="hi"),
+            Message(role="user", content="flagged earlier input"),
+            Message(role="user", content="another unanswered input"),
+        ],
+        current=[Message(role="user", content="why is it unavailable")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert AgentLoopEventType.RUN_FAILED not in [event.type for event in events]
+    assert len(adapter.calls) == 2
+    assert [message.content for message in adapter.calls[1]] == [
+        "You are a helpful assistant.",
+        "hello",
+        "hi",
+        "why is it unavailable",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_of_current_input_fails_after_bounded_retries():
+    adapter = _AuditingModelAdapter("flagged current input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[Message(role="assistant", content="hi"), Message(role="user", content="unanswered")],
+        current=[Message(role="user", content="flagged current input")],
+    )
+
+    events = await _collect_events(loop)
+
+    # Full history, then without the unanswered message, then prompt plus current input only.
+    assert [len(call) for call in adapter.calls] == [4, 3, 2]
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.content_policy"
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_anywhere_in_history_retries_with_current_input_only():
+    adapter = _AuditingModelAdapter("flagged answered input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[
+            Message(role="user", content="flagged answered input"),
+            Message(role="assistant", content="hi"),
+        ],
+        current=[Message(role="user", content="next question")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert AgentLoopEventType.RUN_FAILED not in [event.type for event in events]
+    assert [message.content for message in adapter.calls[-1]] == ["You are a helpful assistant.", "next question"]
+    assert len(adapter.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_without_history_does_not_retry():
+    adapter = _AuditingModelAdapter("flagged current input")
+    loop = _content_policy_loop(adapter, history=[], current=[Message(role="user", content="flagged current input")])
+
+    events = await _collect_events(loop)
+
+    assert len(adapter.calls) == 1
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.content_policy"
+
+
+@pytest.mark.asyncio
+async def test_other_model_errors_keep_unanswered_history():
+    class FailingAdapter(_AuditingModelAdapter):
+        async def invoke_turn(self, *, model_ids, messages, tools):
+            self.calls.append(list(messages))
+            raise ModelCallError("Model request failed: bad request", retryable=False)
+
+    adapter = FailingAdapter("unused")
+    loop = _content_policy_loop(
+        adapter,
+        history=[Message(role="assistant", content="hi"), Message(role="user", content="unanswered")],
+        current=[Message(role="user", content="now")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert len(adapter.calls) == 1
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.llm_error"

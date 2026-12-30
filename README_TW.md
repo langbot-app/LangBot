@@ -1,16 +1,21 @@
-<p align="center">
-<a href="https://langbot.app">
-<img width="130" src="res/logo-blue.png" alt="LangBot"/>
-</a>
+<h1 align="center">
+  <a href="https://langbot.app/#gh-light-mode-only"><img src="res/brand/readme-light-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+  <a href="https://langbot.app/#gh-dark-mode-only"><img src="res/brand/readme-dark-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+</h1>
 
 <div align="center">
 
-<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
+<p><strong>讓 AI 在對話裡幹活</strong></p>
 
-<h3>讓 AI 在對話裡幹活</h3>
-<h4>把 AI 助手接進微信、QQ、飛書、釘釘、Slack、Discord 等聊天軟體，幫你照看社群、分擔團隊雜事、回答客戶問題。開源，可以自己部署，也可以直接線上使用。</h4>
+<p>把 AI 助手接進微信、QQ、飛書、釘釘、Slack、Discord 等聊天軟體，幫你照看社群、分擔團隊雜事、回答客戶問題。開源，可以自己部署，也可以直接線上使用。</p>
 
-[English](README.md) / [简体中文](README_CN.md) / 繁體中文 / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md)
+<a href="https://langbot.app">官網</a> ｜
+<a href="https://langbot.app/docs/zh/insight/guide">文件</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_tw_cloud">線上使用</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_tw_market">擴充市場</a> ｜
+<a href="https://langbot.app/zh/roadmap">路線圖</a>
+
+[English](README.md) / [简体中文](README_CN.md) / 繁體中文 / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md) / [العربية](README_AR.md) / [ไทย](README_TH.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -19,15 +24,9 @@
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
-<a href="https://langbot.app">官網</a> ｜
-<a href="https://langbot.app/docs/zh/insight/guide">文件</a> ｜
-<a href="https://cloud.langbot.app">線上使用</a> ｜
-<a href="https://space.langbot.app/market">擴充市場</a> ｜
-<a href="https://langbot.app/zh/roadmap">路線圖</a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 </div>
-
-</p>
 
 ---
 
@@ -50,9 +49,9 @@
 
 ### 線上使用（推薦）
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Use LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tw_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tw_cloud)
 
 不用寫程式，也不用自己買伺服器。免費版可以直接使用 LangBot Models，不需要自己準備模型 API Key，QQ 等平台掃碼就能綁定。
 
@@ -87,15 +86,17 @@ irm https://langbot.app/install.ps1 | iex
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+若需要 HTML 算圖服務，請改用 `--profile all`。
 
 ### 更多部署方式
 
-[![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/zh-CN/templates/ZKTBDH)
+[![Deploy on Sealos](https://cdn.jsdelivr.net/gh/labring-actions/templates@main/Deploy-on-Sealos.svg)](https://sealos.cn/products/app-store/langbot?utm_source=partner-langbot&utm_medium=referral&utm_campaign=202612-langbot-template&utm_content=readme-badge)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-其他方式見文件： [Docker](https://langbot.app/docs/zh/deploy/langbot/docker) · [手動部署](https://langbot.app/docs/zh/deploy/langbot/manual) · [寶塔面板](https://langbot.app/docs/zh/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/zh/deploy/langbot/kubernetes)
+其他方式見文件： [Docker](https://langbot.app/docs/zh/deploy/langbot/docker) · [手動部署](https://langbot.app/docs/zh/deploy/langbot/manual) · [寶塔面板](https://langbot.app/docs/zh/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/zh/deploy/langbot/kubernetes) · [飛牛 fnOS](https://langbot.app/docs/zh/deploy/langbot/one-click/fnos)
 
 ---
 
@@ -132,6 +133,7 @@ docker compose --profile all up -d
 - **Mattermost**
 - **Satori**
 - **WhatsApp**（Business Cloud API）
+- **Zalo**（Zalo Bot API）
 
 各平台具體支援的訊息類型和互動細節，見[完整平台說明](https://langbot.app/docs/zh/insight/platform-features)。
 
@@ -151,7 +153,7 @@ LangBot 可以接入 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通�
 - **接上你已經在用的 AI**：模型可以直接選，Dify、Coze、n8n 裡搭好的應用也能接進來；把文件匯入知識庫後，機器人就能依照你的資料回答。
 - **固定的活交給工作流**：在工作區裡說一句需求，工作區助手會在畫布上把流程搭好並試跑，你確認後再啟用。
 
-對話能力支援多輪上下文、工具呼叫、收發圖片和檔案、串流輸出，以及隔離的程式碼沙箱。所有機器人、處理器（聊天 / Agent / 工作流）和知識庫都在 Web 管理後台操作，不用手寫設定檔，也可以多人協作管理。需要更多能力時，可以從[擴充市場](https://space.langbot.app/market)安裝外掛、MCP 工具和 Skills，或者自己開發外掛。詳細說明見[特性文件](https://langbot.app/docs/zh/insight/features)。
+對話能力支援多輪上下文、工具呼叫、收發圖片和檔案、串流輸出，以及隔離的程式碼沙箱。所有機器人、處理器（聊天 / Agent / 工作流）和知識庫都在 Web 管理後台操作，不用手寫設定檔，也可以多人協作管理。需要更多能力時，可以從[擴充市場](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tw_market)安裝外掛、MCP 工具和 Skills，或者自己開發外掛。詳細說明見[特性文件](https://langbot.app/docs/zh/insight/features)。
 
 ### 用在正式業務
 
@@ -178,7 +180,7 @@ LangBot 可以接入 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通�
 - **倉庫內 `skills/`**：[`skills/`](skills/) 目錄存放了外掛開發、核心開發、端對端測試、部署以及操作 MCP Server 的指南。
 - **`AGENTS.md`**：倉庫根目錄提供 [`AGENTS.md`](AGENTS.md)，說明程式碼結構和開發約定。
 - **`llms.txt`**：官網發布了給 AI 助手的指引檔案（`https://langbot.app/llms.txt`）。
-- **LangBot Space MCP Server**：[LangBot Space](https://space.langbot.app) 提供 MCP Server，使用 Personal Access Token 驗證，方便搜尋和查看擴充市場裡的外掛、MCP 和 Skills。
+- **LangBot Space MCP Server**：[LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tw_space) 提供 MCP Server，使用 Personal Access Token 驗證，方便搜尋和查看擴充市場裡的外掛、MCP 和 Skills。
 
 ---
 
@@ -201,3 +203,12 @@ LangBot 可以接入 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通�
 </a>
 
 [文件原始碼](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## 贊助
+
+如果 LangBot 對你有幫助，歡迎贊助專案，支持 LangBot 的持續開發與維護：
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [愛發電](https://ifdian.net/a/langbot)

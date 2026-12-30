@@ -28,6 +28,7 @@ import {
   SettingsGroup,
 } from '../settings-dialog/panel-layout';
 
+import { uiLocale } from '@/i18n/locale';
 interface StorageSection {
   key: string;
   path: string;
@@ -169,7 +170,9 @@ export default function StorageAnalysisPanel({
         <div className="text-sm text-muted-foreground">
           {analysis
             ? t('storageAnalysis.generatedAt', {
-                time: new Date(analysis.generated_at).toLocaleString(),
+                time: new Date(analysis.generated_at).toLocaleString(
+                  uiLocale(),
+                ),
               })
             : t('storageAnalysis.loading')}
         </div>

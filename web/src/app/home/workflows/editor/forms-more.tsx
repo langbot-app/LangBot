@@ -17,6 +17,7 @@ import {
 } from './fields';
 import { Advanced, PairRow, str, type FormProps } from './forms';
 import TemplateField from './TemplateField';
+import RenderTemplateEditor from '@/app/home/components/render/RenderTemplateEditor';
 
 const num = (value: unknown, fallback = '') =>
   typeof value === 'number' ? String(value) : fallback;
@@ -435,5 +436,71 @@ export function Attachments({ step, config, set }: FormProps) {
         />
       </Field>
     </Advanced>
+  );
+}
+
+/** Renders text (as a Markdown card) or HTML into images for a later reply. */
+export function ConvertForm({ step, config, set }: FormProps) {
+  const { t } = useTranslation();
+  const error = useFieldError(step.id);
+  const mode = str(config.mode) || 'text_image';
+  return (
+    <>
+      <Field label={t('workflows.convert.mode')}>
+        <OptionSelect
+          value={mode}
+          ariaLabel={t('workflows.convert.mode')}
+          onChange={(value) => set({ mode: value, template: '' })}
+          options={['text_image', 'html'].map((value) => ({
+            value,
+            label: t(`workflows.convert.modes.${value}`),
+          }))}
+        />
+      </Field>
+      <Field
+        label={t(
+          mode === 'html'
+            ? 'workflows.convert.inputHtml'
+            : 'workflows.convert.inputText',
+        )}
+        error={error('input')}
+      >
+        <TemplateField
+          stepId={step.id}
+          multiline
+          value={str(config.input)}
+          onChange={(value) => set({ input: value })}
+        />
+      </Field>
+      <p className="text-xs text-muted-foreground">
+        {t('workflows.convert.hint')}
+      </p>
+      <Advanced>
+        <RenderTemplateEditor
+          kind={mode === 'html' ? 'html' : 'card'}
+          value={str(config.template)}
+          onChange={(template) => set({ template: template || undefined })}
+        />
+        <Field
+          label={t('workflows.convert.width')}
+          hint={t('workflows.convert.widthHint')}
+        >
+          <Input
+            type="number"
+            min={1}
+            max={2000}
+            value={num(config.width)}
+            placeholder="800"
+            onChange={(event) =>
+              set({
+                width: event.target.value
+                  ? Number(event.target.value)
+                  : undefined,
+              })
+            }
+          />
+        </Field>
+      </Advanced>
+    </>
   );
 }

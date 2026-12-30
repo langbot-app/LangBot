@@ -194,11 +194,8 @@ class DefaultRunner(Runner):
         if source not in ("sender", "legacy-session"):
             raise N8nConfigError("user-id-source is invalid", code="n8n.config_invalid")
         if source == "legacy-session":
-            conversation = ctx.conversation
-            if conversation and conversation.launcher_type in ("group", "person"):
-                launcher_id = conversation.launcher_id
-                if isinstance(launcher_id, str) and launcher_id:
-                    return scoped_identity(self, ctx, f"{conversation.launcher_type}_{launcher_id}")
+            if session := ctx.get_provider_input().legacy_session_id:
+                return scoped_identity(self, ctx, session)
             raise N8nConfigError("user-id-source requires trusted Host identity", code="n8n.identity_unavailable")
         actor = ctx.actor
         if actor and actor.actor_id:
@@ -316,7 +313,7 @@ class DefaultRunner(Runner):
 
         client.read_files = outputs is not None
         # Get text input
-        user_message = ctx.input.to_text()
+        user_message = ctx.get_provider_input().text
 
         # Get or create runner-owned external IDs. Do not expose LangBot-local
         # conversation/session ids as workflow identifiers.
@@ -353,13 +350,16 @@ class DefaultRunner(Runner):
 
         try:
             if config["input_files_enabled"] and iter_remote_inputs is not None:
+                # This Webhook consumes all requested files before sending a single payload.
+                caps = getattr(getattr(ctx, "context", None), "available_apis", None)
+                options = {"batch": True} if getattr(caps, "input_attachment_batches", False) else {}
                 binary = {
                     item.ref: {
                         "data": base64.b64encode(item.content).decode("ascii"),
                         "fileName": item.name,
                         "mimeType": item.mime_type,
                     }
-                    async for item in iter_remote_inputs(ctx)
+                    async for item in iter_remote_inputs(ctx, **options)
                 }
                 if binary:
                     if "binary" in payload:

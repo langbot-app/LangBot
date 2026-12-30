@@ -165,6 +165,8 @@ This log records implementation choices made while delivering the Workspace arch
 
 ### Long-lived WebSockets continuously revalidate authority
 
+Dashboard clients can pass one canonical UUID4 `session_id` per dialog on connect, history, and reset. The server scopes this identifier by the authenticated account inside the Workspace and Pipeline, separately from public widget sessions. Omission selects the shared legacy dialog.
+
 - Decision: Dashboard WebSockets re-authenticate the Account, Membership, permission, resource ownership, instance, Workspace, and execution generation for every inbound message, not only during the initial frame. A changed role, removed Membership, or fenced execution binding takes effect without waiting for reconnect.
 - Public embed boundary: The embed connection re-resolves its Bot before every message and rejects a Bot that was disabled, deleted, moved, or rebound. The public connection may identify a Bot, but it cannot make the initial Bot object an indefinite authorization capability.
 - Reason: Authorization and resource state can change while a socket remains open. Connection-time validation alone leaves a revocation gap.
@@ -303,3 +305,7 @@ This log records implementation choices made while delivering the Workspace arch
   while still preventing legitimate registration growth or a malformed control-plane
   response from causing an unbounded startup allocation, database connection storm, or
   CPU spike.
+
+### Web page bot reply feedback
+
+The browser adapter keeps the stream choice and unique inbound ID on the individual turn. A widget can submit its UUID4 `session_id`, `session_type`, reply `message_id` and `feedback_type` (1 like, 2 dislike, 3 cancel). Core resolves the retained assistant reply in the scoped bot and visitor history. Its inbound ID distinguishes reused bubble numbers after reset. Its monitoring reference stays server-side. Unknown or expired replies return HTTP 404. Older widgets omitting the session retain independent feedback records.

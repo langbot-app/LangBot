@@ -11,7 +11,7 @@
 English / [简体中文](README_CN.md)
 
 [Documentation](https://langbot.app/docs/zh/plugin/dev/tutor) ·
-[Plugin Market](https://space.langbot.app) ·
+[Plugin Market](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=sdk_readme_space) ·
 [LangBot](https://github.com/langbot-app/LangBot)
 
 </div>
@@ -56,7 +56,7 @@ lbp --help
 | Command | Purpose |
 | --- | --- |
 | `lbp init <name>` | Scaffold a new plugin project |
-| `lbp comp <Type>` | Generate a component (Command / Tool / EventListener / KnowledgeEngine / Parser / Page / Webhook) |
+| `lbp comp <Type>` | Generate a component (Command / Tool / EventListener / KnowledgeEngine / Page / Webhook) |
 | `lbp run` | Run / remote-debug a plugin against a running LangBot |
 | `lbp build` | Package the plugin into a distributable zip |
 | `lbp publish` | Publish to the LangBot Plugin Market |
@@ -74,7 +74,6 @@ Plugins extend LangBot through six component types, scaffolded with
 - **Tool** — LLM-callable functions for AI agents
 - **EventListener** — handlers for message-pipeline events
 - **KnowledgeEngine** — custom knowledge-base retrieval for RAG
-- **Parser** — custom message / content parsing
 - **Page** — custom web page embedded in the LangBot admin panel
 - **Webhook** — public HTTP URL that receives pushes from external systems
 

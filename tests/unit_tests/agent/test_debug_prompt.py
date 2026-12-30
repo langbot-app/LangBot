@@ -126,7 +126,11 @@ class PromptPullConnector:
             finally:
                 handler._current_action_context.reset(token)
 
-        prompt = await RunnerAPIProxy(ctx, SimpleNamespace(call_action=call_action)).get_prompt()
+        api = RunnerAPIProxy(ctx, SimpleNamespace(call_action=call_action))
+        prompt = await api.get_prompt()
+        # Another model/tool iteration must read the same snapshot, without re-running providers.
+        if ctx.context.turn_references:
+            assert await api.get_prompt() == prompt
         self.observations.append((ctx, query, prompt))
         yield {'type': 'run.completed', 'data': {'finish_reason': 'stop'}}
 
@@ -276,6 +280,27 @@ async def test_debug_prompt_pull_uses_stored_selected_runner_config(harness, fie
     assert (await ap.agent_service.get_agent(context, agent_id))['config'] == config
 
 
+async def test_text_and_structured_runners_consume_the_same_per_turn_extension_once(harness, monkeypatch):
+    from langbot.pkg.agent.runner import context_extensions
+
+    ap = harness
+    install_descriptor(ap)
+    context = request_context()
+    agent, _ = await create_agent(ap, context, {'prompt': STORED_PROMPT})
+    collect = AsyncMock(side_effect=[[{'role': 'system', 'content': 'turn-one'}] * 2, []])
+    monkeypatch.setattr(context_extensions, 'collect_context', collect)
+    for index in (1, 2):
+        await ap.agent_service.debug_agent(context, agent, {'text': f'question-{index}', 'conversation_id': 'same'})
+        ctx, _, pulled = ap.plugin_connector.observations[-1]
+        assert ctx.context.query_text == f'question-{index}'
+        rendered = ctx.get_turn_input()
+        assert 'STORED_MARKER' not in rendered
+        assert rendered.count('turn-one') == str(pulled).count('turn-one') == (1 if index == 1 else 0)
+        assert rendered.count(f'question-{index}') == 1
+        assert collect.await_count == index
+        assert collect.await_args.kwargs['query_text'] == ''
+
+
 async def test_debug_prompt_is_scoped_to_workspace_and_agent(harness):
     ap = harness
     for workspace, field in [('workspace-a', 'prompt'), ('workspace-b', 'instructions')]:
@@ -344,3 +369,206 @@ async def test_non_debug_query_keeps_effective_prompt_instead_of_static_config(h
         assert pulled == [message.model_dump(mode='json') for message in original.messages]
     else:
         assert pulled == [Message(**message).model_dump(mode='json') for message in DEFAULT_PROMPT]
+
+
+@pytest.mark.parametrize('scheduled', [False, True], ids=['message', 'assignment'])
+async def test_declared_provider_reaches_generic_runner_once_and_only_with_consent(harness, scheduled):
+    """Use a provider unknown to both the Host and the Runner. No model is involved."""
+    from contextlib import nullcontext
+    from langbot.pkg.agent.schedule_executor import AgentScheduledExecutor
+    from langbot.pkg.api.application.plugin_permissions import load_schedule_installation, read_declaration
+    from langbot.pkg.api.application.contracts import Input, Operation
+    from langbot.pkg.api.authz import Permission
+    from langbot.pkg.schedule.schemas import AgentActionSpec
+    from langbot.pkg.schedule.spi import ScheduledExecutionContext
+
+    ap = harness
+    descriptor = install_descriptor(ap)
+    descriptor.capabilities.tool_calling = descriptor.capabilities.knowledge_retrieval = True
+    descriptor.permissions.tools = ['call']
+    descriptor.permissions.knowledge_bases = ['retrieve']
+    descriptor.config_schema.append({'name': 'docs', 'type': 'knowledge-base-multi-selector'})
+    ap.application_api = SimpleNamespace(
+        _operations={
+            'schedule.create': Operation('schedule.create', Permission.RESOURCE_MANAGE, AsyncMock(), Input, dict)
+        }
+    )
+    owner = 'example/Timeline'
+    execution = ExecutionContext.from_request(request_context(), bot_uuid=None if scheduled else 'bot')
+    caps = ['agent.context', 'agent.context.query', 'knowledge.read']
+    provider = PluginSetting(
+        workspace_uuid='workspace-a',
+        plugin_author='example',
+        plugin_name='Timeline',
+        installation_uuid='timeline',
+        enabled=True,
+        permission_grants={'capabilities': caps},
+        permission_declaration=read_declaration(
+            {
+                'spec': {
+                    'permissions': {
+                        'capabilities': caps,
+                        'agent_context': {
+                            'required_tool': 'find_entry',
+                            'scope': 'chat_and_schedule',
+                            'managed_knowledge': True,
+                        },
+                        'scheduled_tools': ['find_entry'],
+                    }
+                }
+            }
+        ),
+    )
+    conn = ap.plugin_connector
+    conn._runtime_available = lambda: True
+    conn.runner_installations = AsyncMock(return_value=(None, [provider]))
+    conn._binding_from_setting = lambda ctx, setting: setting
+    requests = []
+
+    async def emit(payload, include_plugins):
+        assert include_plugins == [owner]
+        event = payload['event']
+        requests.append(event.copy())
+        if event['query_text']:
+            event['context_text'] = 'TIMELINE_EVIDENCE'
+        return {'event_context': payload}
+
+    conn._runtime_handler = lambda: SimpleNamespace(installation_scope=lambda _: nullcontext(), emit_event=emit)
+    ap.tool_mgr = SimpleNamespace(
+        get_resolved_tool_catalog=AsyncMock(
+            return_value=[{'name': 'find_entry', 'source': 'plugin', 'source_id': owner}]
+        )
+    )
+
+    async def get_kb(ctx, key):
+        return SimpleNamespace(
+            get_name=lambda: key,
+            knowledge_base_entity=SimpleNamespace(
+                knowledge_engine_plugin_id=owner if key == 'timeline' else 'another/Docs'
+            ),
+        )
+
+    ap.rag_mgr = SimpleNamespace(get_knowledge_base_by_uuid=get_kb)
+    agent = {
+        'runner_id': RUNNER_ID,
+        'config': {
+            'allowed_tools': ['find_entry'],
+            'runner_config': {'prompt': STORED_PROMPT, 'docs': ['timeline', 'docs']},
+        },
+    }
+    binding = AgentScheduledExecutor._binding(agent, 'agent', ['find_entry'])
+    adapter = {'_execution_context': execution}
+    if scheduled:
+        delegated = {
+            'workspace_operations': ['schedule.create'],
+            'capabilities': ['schedule.sandbox', 'schedule.plugin_tools'],
+        }
+        async with ap.persistence_mgr.engine.begin() as db:
+            await db.execute(
+                PluginSetting.__table__.insert().values(
+                    workspace_uuid='workspace-a',
+                    plugin_author='tasks',
+                    plugin_name='Board',
+                    installation_uuid='board',
+                    enabled=True,
+                    permission_declaration=delegated,
+                    permission_grants=delegated,
+                    config={'delegated_plugin_tools': ['example/Timeline:find_entry']},
+                )
+            )
+            await db.execute(
+                PluginSetting.__table__.insert().values(
+                    workspace_uuid='workspace-a',
+                    plugin_author='example',
+                    plugin_name='Timeline',
+                    installation_uuid='timeline',
+                    enabled=True,
+                    permission_declaration=provider.permission_declaration,
+                    permission_grants=provider.permission_grants,
+                )
+            )
+        executor = AgentScheduledExecutor(
+            ap, delivery_service=SimpleNamespace(_execution_context=AsyncMock(return_value=execution))
+        )
+        spec = AgentActionSpec(
+            type='agent',
+            agent_uuid='agent',
+            prompt_template='TASK_BODY secret handoff',
+            retrieval_query='current goal',
+            sandbox_scope='case',
+            requested_tools=['find_entry'],
+            requested_tool_sources={'find_entry': owner},
+        )
+        task = ScheduledExecutionContext(
+            workspace_uuid='workspace-a',
+            task_uuid='task',
+            run_uuid='run',
+            occurrence_key='one',
+            trigger_source='schedule',
+            scheduled_for=None,
+            action_type='agent',
+            action_spec=spec.model_dump(),
+            agent_creator='schedule:plugin:board',
+        )
+        creator = await executor._pin_plugin_tools(task, binding, scope='case')
+        assert creator.delegated_tools == {'find_entry': owner}
+        adapter.update(_isolated_schedule=task, _schedule_plugin=creator, _sandbox_scope=creator.sandbox_scope)
+        event = executor._event(task, spec)
+    else:
+        adapter['_delivery_adapter'] = object()
+        event = AgentEventEnvelope(
+            event_id='event',
+            event_type='message.received',
+            source='platform',
+            workspace_id='workspace-a',
+            bot_id='bot',
+            conversation_id='group_room',
+            input={'text': 'current goal'},
+            delivery={'surface': 'im', 'reply_target': {'target_type': 'group', 'target_id': 'room'}},
+            actor={'actor_type': 'user', 'actor_id': 'speaker'},
+        )
+
+    for index, allowed in enumerate((True, False), 1):
+        if not allowed:
+            provider.permission_grants = {'capabilities': ['agent.context', 'knowledge.read']}
+        async for _ in ap.agent_run_orchestrator.run(event, binding, adapter_context=adapter):
+            pass
+        assert len(requests) == len(conn.observations) == index
+        ctx, _, prompt = conn.observations[-1]
+        assert ctx.config['docs'] == ['docs']
+        assert [t.tool_name for t in ctx.resources.tools if 'call' in t.operations] == ['find_entry']
+        assert {kb.kb_id for kb in ctx.resources.knowledge_bases} == {'docs', 'timeline'}
+        request = requests[-1]
+        assert request['knowledge_base_ids'] == (['timeline'] if allowed else [])
+        assert request['query_text'] == ('current goal' if allowed else '')
+        assert request['sender_id'] == ('speaker' if allowed and not scheduled else '')
+        if scheduled:
+            from langbot.pkg.provider.tools.loaders.plugin import PluginToolLoader
+
+            query = conn.observations[-1][1]
+            conn.call_tool = AsyncMock(return_value='ok')
+            loader = PluginToolLoader(ap)
+            assert await loader.invoke_tool('find_entry', {}, query, source_id=owner) == 'ok'
+            session = conn.call_tool.await_args.kwargs['session']
+            assert session.project_scope_id.startswith('project-') and len(session.project_scope_id) == 72
+            assert session.knowledge_base_ids == ['timeline']
+            assert request['project_scope_id'] == (session.project_scope_id if allowed else '')
+            await loader.invoke_tool('other', {}, query, source_id=owner)
+            assert not conn.call_tool.await_args.kwargs['session'].project_scope_id
+            assert not query.session.knowledge_base_ids
+        else:
+            assert not request['project_scope_id']
+        assert 'secret handoff' not in str(request)
+        text = ctx.get_turn_input()
+        assert text.count('TIMELINE_EVIDENCE') == str(prompt).count('TIMELINE_EVIDENCE') == int(allowed)
+        assert text.count('TASK_BODY' if scheduled else 'current goal') == 1
+        assert 'STORED_MARKER' not in text
+    if scheduled:
+        async with ap.persistence_mgr.engine.begin() as db:
+            await db.execute(
+                PluginSetting.__table__.update()
+                .where(PluginSetting.installation_uuid == 'timeline')
+                .values(enabled=False)
+            )
+        _, grants = await load_schedule_installation(ap, 'workspace-a', 'board')
+        assert not grants['delegated_tools']

@@ -355,6 +355,78 @@ def test_dify_sse_nonobject_or_invalid_json_is_safe(monkeypatch, payload, caplog
         assert "fixture-private" not in str(error.value) + caplog.text
 
 
+@pytest.mark.parametrize("sentinel", [False, True], ids=["eof", "done"])
+@pytest.mark.parametrize(
+    ("app_type", "events", "completed", "finals"),
+    [
+        ("chat", [{"event": "message", "answer": "draft"}], False, []),
+        ("agent", [{"event": "agent_message", "answer": "draft"}], False, []),
+        ("chatflow", [{"event": "message", "answer": "direct"}, {"event": "message_end"}], True, ["direct"]),
+        (
+            "chatflow",
+            [{"event": "workflow_started"}, {"event": "message", "answer": "draft"}],
+            False,
+            [],
+        ),
+        (
+            "chatflow",
+            [{"event": "workflow_started"}, {"event": "message", "answer": "answer"}, {"event": "message_end"}],
+            False,
+            ["answer"],
+        ),
+        (
+            "chatflow",
+            [
+                {"event": "workflow_started"},
+                {"event": "message", "answer": "answer"},
+                {"event": "message_end"},
+                {"event": "workflow_finished", "data": {}},
+            ],
+            True,
+            ["answer"],
+        ),
+        ("workflow", [{"event": "text_chunk", "data": {"text": "draft"}}], False, []),
+        (
+            "workflow",
+            [{"event": "node_finished", "data": {"node_type": "answer", "outputs": {"answer": "answer"}}}],
+            False,
+            ["answer"],
+        ),
+        (
+            "workflow",
+            [
+                {"event": "node_finished", "data": {"node_type": "answer", "outputs": {"answer": "first"}}},
+                {"event": "node_finished", "data": {"node_type": "answer", "outputs": {"answer": "second"}}},
+                {"event": "workflow_finished", "data": {"outputs": {}}},
+            ],
+            True,
+            ["first", "second"],
+        ),
+    ],
+)
+def test_dify_eof_requires_a_run_terminal_event(monkeypatch, app_type, events, completed, finals, sentinel):
+    with load_runner("dify-agent") as (_, runner):
+        payload = b"".join(
+            b"data: " + json.dumps({"conversation_id": "provider-room", **event}).encode() + b"\n\n" for event in events
+        )
+        if sentinel:
+            payload += b"data: [DONE]\n\n"
+        requests = http_fixture(
+            monkeypatch, client_module("dify-agent"), payload, headers={"Content-Type": "text/event-stream"}
+        )
+        results = collect(runner.run(ctx({"api-key": "fixture", "app-type": app_type})))
+        assert len(requests) == 1
+        assert (
+            contents([r for r in results if kind(r) == "message.delta" and r.data["chunk"].get("is_final")]) == finals
+        )
+        if completed:
+            assert kind(results[-1]) == "run.completed"
+        else:
+            assert kind(results[-1]) == "run.failed"
+            assert results[-1].data["code"] == "dify.response_invalid"
+            assert not any(kind(result) in {"run.completed", "state.updated"} for result in results)
+
+
 def test_dify_native_stream_emits_before_message_end():
     with load_runner("dify-agent") as (m, runner):
         reached_end = False
@@ -472,27 +544,3 @@ def test_dify_downloaded_file_keeps_native_upload_budget(monkeypatch):
         context.input.contents = [ContentElement.from_file_url("https://example.invalid/file", "file")]
         with pytest.raises(m.DifyAPIError, match="limit"):
             asyncio.run(runner._upload_input_files(context, m.AsyncDifyClient("fixture"), "user"))
-
-
-def test_host_deduplicated_image_reference_uploads_inline_image_once():
-    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
-    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
-
-    with load_runner("dify-agent") as (m, runner):
-        client = object.__new__(m.AsyncDifyClient)
-        uploads = []
-
-        async def upload(*args):
-            uploads.append(args)
-            return {"id": "provider-upload"}
-
-        client.upload_file = upload
-        context = ctx()
-        context.input.contents = [ContentElement.from_image_base64("data:image/png;base64,aW1hZ2U=")]
-        # The Host strips inline image payloads already present in contents and keeps only the ref.
-        context.input.attachments = [InputAttachment(type="image", source="base64", content=None, ref="attachment-0")]
-        asyncio.run(runner._upload_input_files(context, client, "user"))
-        assert len(uploads) == 1
-        assert b"image" in uploads[0]
-        # Dify derives the image format from the uploaded file name's extension.
-        assert uploads[0][0] == "image.png"

@@ -1,6 +1,7 @@
 import re
 import time
 import asyncio
+from langbot.libs.webhook_tasks import WebhookTasks
 from quart import request
 import httpx
 from quart import Quart
@@ -180,6 +181,7 @@ class QQOfficialClient:
         self.logger = logger
         self._msg_seq_counter = 0
         self._token_refresh_task: Optional[asyncio.Task] = None
+        self.webhook_tasks = WebhookTasks()
         self._http_clients: dict[float | None, httpx.AsyncClient] = {}
 
     @asynccontextmanager
@@ -202,6 +204,7 @@ class QQOfficialClient:
             self._token_refresh_task.cancel()
             await asyncio.gather(self._token_refresh_task, return_exceptions=True)
         self._token_refresh_task = None
+        await self.webhook_tasks.close()
         clients = list(self._http_clients.values())
         self._http_clients.clear()
         if clients:
@@ -300,7 +303,8 @@ class QQOfficialClient:
                 message_data = await self.get_message(payload)
                 if message_data:
                     event = QQOfficialEvent.from_payload(message_data)
-                    await self._handle_message(event)
+                    if not self.webhook_tasks.submit(self._handle_message, event, self.logger):
+                        return {'error': 'webhook capacity reached'}, 503
 
             return {'code': 0, 'message': 'success'}
 

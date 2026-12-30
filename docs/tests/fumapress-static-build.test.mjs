@@ -4,14 +4,14 @@ import path from "node:path";
 import test from "node:test";
 import { flexsearchStaticClient } from "fumadocs-core/search/client/flexsearch-static";
 import { collectMdxDocuments } from "../scripts/prepare-fumapress.mjs";
-import { zhOnlyArticleRoutes } from "./article-routes.mjs";
+import { zhOnlyArticleRoutes, zhOnlyBlogArticleRoutes } from "./article-routes.mjs";
 import { LANGS, PLATFORMS, SOURCES } from "../scripts/recipes-data.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-articles-manifest.json"), "utf8"));
 // The fixed documentation baseline excludes synchronized Blog pages.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
-const expectedDocuments = 348 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 454 + articleManifest.articles.length + recipeDocuments;
 
 const publicRoot = path.join(root, "dist/public");
 
@@ -207,6 +207,24 @@ test("canonical sitemap preserves legacy routes and includes current documents",
   // Mintlify accidentally indexed this repository maintenance note; preserve
   // its URL as a redirect without treating it as public documentation.
   legacy.delete("/scripts/README-blog-articles");
+  // The one-line Command page was merged into System commands; its URL is kept
+  // as a redirect (docs.json) instead of a sitemap entry.
+  for (const locale of ["en", "zh", "ja"]) legacy.delete(`/${locale}/deploy/command`);
+  // Retired parser routes now redirect to the matching knowledge engine documentation.
+  const redirects = JSON.parse(await readFile(path.join(root, "docs.json"), "utf8")).redirects;
+  for (const route of [
+    "/en/api-reference/parsers/list-available-parsers",
+    "/ja/api-reference/parsers/获取可用解析器列表",
+    "/zh/api-reference/解析器/获取可用解析器列表",
+    ...LANGS.map((locale) => `/${locale}/plugin/dev/components/parser`),
+  ]) {
+    const redirect = redirects.find(({ source }) => source === route);
+    assert.ok(redirect?.permanent && legacy.has(redirect.destination), route);
+    legacy.delete(route);
+  }
+  legacy.add("/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base");
+  legacy.add("/zh/api-reference/知识库/将已有资产存入知识库");
+  legacy.add("/ja/api-reference/knowledge-bases/既存のアーティファクトをナレッジベースに追加");
   // New guides added after migration extend, rather than replace, the legacy routes.
   for (const locale of ["en", "zh", "ja"]) {
     legacy.add(`/${locale}/usage/platforms/mattermost`);
@@ -229,6 +247,7 @@ const locales = ["en", "zh", "ja"];
 const hreflangByLocale = { en: "en", zh: "zh-CN", ja: "ja" };
 const zhOnlyRoutes = [
   ...zhOnlyArticleRoutes,
+  "deploy/langbot/one-click/sealos",
   "develop/adapter/discord/README",
   "develop/adapter/discord/api_reference",
   "develop/adapter/discord/design",
@@ -243,7 +262,7 @@ const zhOnlyRoutes = [
   "usage/platforms/wechat/wechatpad",
   "workshop/shengsuanyun-integration",
   "workshop/tokenpony-integration",
-];
+].concat(zhOnlyBlogArticleRoutes).sort();
 
 function routeFromHtml(file) {
   const relative = path.relative(publicRoot, path.dirname(file)).split(path.sep).join("/");
@@ -372,7 +391,7 @@ test("the Chinese quick-start navigation keeps the incumbent troubleshooting pag
   assert.doesNotMatch(sidebar, /href="\/docs\/zh\/develop\/adapter\/discord\/troubleshooting"/);
 });
 
-test("the exact 17 zh-only sources publish no fallback en or ja routes", async () => {
+test("the exact zh-only sources publish no fallback en or ja routes", async () => {
   const documents = await collectMdxDocuments(root);
   const byLocale = Object.fromEntries(locales.map((locale) => [
     locale,
@@ -510,6 +529,19 @@ test("localized static search shards fit Cloudflare Pages and return localized r
     const results = await client.search("LangBot");
     assert.ok(results.length, `${locale}: expected LangBot search results`);
     for (const { url } of results) assert.match(url, new RegExp(`^/${locale}/`));
+    // Users paste error text from logs; troubleshooting entries deep in the
+    // page must still be reachable from search.
+    for (const error of [
+      "No API key is configured for this model provider",
+      "Insufficient credits to start cloud sandbox",
+      "not allow to access from your ip",
+    ]) {
+      const hits = await client.search(error);
+      assert.ok(
+        hits.some(({ url }) => url.startsWith(`/${locale}/insight/troubleshooting`)),
+        `${locale}: "${error}" should find the troubleshooting page`,
+      );
+    }
   }
   assert.deepEqual(requested, locales);
 });
@@ -530,7 +562,7 @@ test("beta deployment instructions render in all six localized deployment pages"
         for (const literal of ["compose.yaml", "rockchin/langbot:beta", "langbot", "langbot_plugin_runtime", "langbot_box"]) {
           assert.ok(article.includes(`<code>${literal}</code>`), `${locale}/${page}: ${literal}`);
         }
-        assert.ok(commands.includes("docker compose --profile all pull\ndocker compose --profile all up -d"));
+        assert.ok(commands.includes("docker compose --profile default pull\ndocker compose --profile default up -d"));
       } else {
         assert.ok(commands.includes("uvx langbot@latest"));
         assert.ok(commands.includes("uvx --prerelease=allow --refresh langbot==4.11.0b3"));

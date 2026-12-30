@@ -290,10 +290,8 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
             pass
     except Exception:
         pass
-    await try_call(api.invoke_parser('author', 'plugin', 'storage/path', 'text/plain', 'doc.txt'))
     await try_call(api.invoke_rerank('rerank-1', 'query', ['doc']))
     await try_call(api.list_knowledge_bases())
-    await try_call(api.list_parsers())
     await try_call(api.retrieve_knowledge('kb-1', 'query'))
     await try_call(api.send_message('bot-1', 'person', 'target-1', msg_chain))
     await try_call(api.vector_delete('col-1'))
@@ -309,6 +307,8 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
     await try_call(query_proxy.create_new_conversation())
     await try_call(query_proxy.list_pipeline_knowledge_bases())
     await try_call(query_proxy.retrieve_knowledge('kb-1', 'query'))
+    if hasattr(query_proxy, 'read_knowledge'):
+        await try_call(query_proxy.read_knowledge('kb-1', chunk_id='chunk-1'))
     await try_call(query_proxy.reply(msg_chain))
 
     # RunnerAdminAPIProxy
@@ -364,6 +364,7 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
 
     # Box operations in 0.7.19
     for box_act, payload in [
+        (PluginToRuntimeAction.OPEN_BOX, {'reuse_key': 'r-1', 'run_id': 'run-123'}),
         (PluginToRuntimeAction.BIND_BOX, {'box_id': 'b-1', 'run_id': 'run-123'}),
         (PluginToRuntimeAction.IMPORT_BOX_ATTACHMENTS, {'attachment_ids': ['att-1'], 'run_id': 'run-123'}),
         (PluginToRuntimeAction.EXPORT_BOX_FILES, {'paths': ['/p'], 'run_id': 'run-123'}),
@@ -401,7 +402,7 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
 def test_action_audit_and_catalog_completeness(test_host):
     """Audit that all business actions map to ExecutionAPI and transport controls stay internal."""
     operations = test_host.api.operations()
-    expected_count = 84 if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT') else 83
+    expected_count = 84
     assert len(operations) == expected_count
     assert len(test_host.api.catalog()) == expected_count
 

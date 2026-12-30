@@ -491,10 +491,46 @@ async def test_plugin_tombstones_remain_tenant_scoped(manager_pair):
     async with other.tenant_uow(WORKSPACE_A) as uow:
         assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() is not None
         assert await active_at(uow, WORKSPACE_A) == timestamp
+
+    async def sweep_from_other_core(*args):
+        scanner = SimpleNamespace(**vars(app))
+        scanner.persistence_mgr = other
+        assert await tombstone.sweep_one(scanner, execution, dry_run=False) == 0
+
+    app.plugin_connector._wait_for_installed_plugin_ready.side_effect = sweep_from_other_core
     await tombstone.restore(app, execution)
+    app.plugin_connector._wait_for_installed_plugin_ready.assert_awaited_once()
     assert await tombstone.sweep_one(app, execution, dry_run=True) == 0
     async with other.tenant_uow(WORKSPACE_A) as uow:
         assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() is None
+
+
+@pytest.mark.contract('multi_instance_isolation')
+async def test_sweep_preserves_a_guard_renewed_by_another_core(manager_pair):
+    from langbot.pkg.persistence.plugin_idle import RESTORING_PREFIX, sweep_blocked, update_restore_guard
+    from langbot.pkg.persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
+
+    scanner, owner, _ = manager_pair
+    now = dt.datetime.now(dt.UTC).replace(tzinfo=None)
+    old, renewed = now - dt.timedelta(hours=1), now + dt.timedelta(hours=1)
+    key = RESTORING_PREFIX + 'in-flight'
+    async with owner.tenant_uow(WORKSPACE_A) as uow:
+        await upsert_workspace_metadata(uow, WORKSPACE_A, key, old.isoformat())
+
+    async with scanner.tenant_uow(WORKSPACE_A) as scan:
+
+        async def interleave(statement):
+            # The scan saw an expired guard. Renew it before the cleanup write.
+            if statement.is_delete:
+                async with owner.tenant_uow(WORKSPACE_A) as uow:
+                    await update_restore_guard(uow, WORKSPACE_A, key, expires=renewed)
+            return await scan.execute(statement)
+
+        assert await sweep_blocked(
+            SimpleNamespace(execute=interleave), WORKSPACE_A, last_active=old, now=now, dry_run=False
+        )
+    async with owner.tenant_uow(WORKSPACE_A) as uow:
+        assert await get_workspace_metadata(uow, WORKSPACE_A, key) == renewed.isoformat()
 
 
 @pytest.mark.contract('multi_instance_isolation')

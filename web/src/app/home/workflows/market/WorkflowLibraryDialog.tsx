@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, Loader2, Search } from 'lucide-react';
@@ -127,7 +128,7 @@ export function MarketWorkflowPreview({
         </div>
       )}
       <a
-        href={space + templatePath(item)}
+        href={spaceLink(space + templatePath(item), 'workflow_library')}
         target="_blank"
         rel="noopener noreferrer"
         className="inline-flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground"

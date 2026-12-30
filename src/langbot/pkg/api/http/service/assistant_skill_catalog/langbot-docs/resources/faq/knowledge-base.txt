@@ -1,0 +1,19 @@
+# How do I make the bot answer from company documents (Knowledge Base / RAG)?
+
+> Create a built-in LangRAG Knowledge Base (full-text, vector, or hybrid search with optional Rerank), upload PDF, Word, Markdown, or TXT files, and bind it to your Chat or Agent.
+
+LangBot includes a native RAG (Retrieval-Augmented Generation) knowledge base engine so your bot can answer questions grounded in your company manuals and docs without custom code.
+
+## Setting Up Document Q&A
+1. **Create a Knowledge Base**: Go to **Knowledge Base** and select the built-in **LangRAG** engine (supports full-text search out of the box, or vector/hybrid search with an embedding model and optional Rerank model).
+2. **Upload documents**: Import PDF, `.docx`, Markdown, or TXT files—or create and edit Markdown pages directly in the WebUI.
+3. **Bind to a Chat or Agent**: Select the knowledge base in your Chat or Agent configuration so the bot retrieves relevant passages automatically.
+If you already host knowledge bases on **RAGFlow**, **Dify**, **FastGPT**, or **WeKnora**, you can connect them via Marketplace connector plugins.
+
+## Related Docs
+- Knowledge Base (RAG) Guide
+- Model Configuration: Embedding & Rerank
+
+## Related FAQs
+- Can LangBot understand images, voice messages, and files?
+- How do I connect Dify, n8n, Coze, or other agent platforms?

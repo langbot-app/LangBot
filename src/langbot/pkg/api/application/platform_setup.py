@@ -22,6 +22,10 @@ class Session(Input):
     session_id: str = Field(min_length=1)
 
 
+class WeixinVerify(Session):
+    verify_code: str = Field(min_length=1, max_length=12)
+
+
 class SlackStart(Input):
     bot_uuid: str = Field(min_length=1)
     access_token: str = Field(min_length=1)
@@ -62,6 +66,7 @@ class SessionStatus(TypedDict):
     token: NotRequired[str | None]
     base_url: NotRequired[str | None]
     account_id: NotRequired[str | None]
+    verify_code_retry: NotRequired[bool]
     authorize_url: NotRequired[str | None]
     config: NotRequired[dict[str, Any]]
 
@@ -122,6 +127,17 @@ def operations() -> list[Operation]:
                     side_effect=True,
                 )
             )
+    result.append(
+        Operation(
+            'platform.setup.weixin.verify',
+            Permission.RESOURCE_MANAGE,
+            _credential_operation('weixin_verify'),
+            WeixinVerify,
+            dict,
+            # Submits the phone's verification code to a pending WeChat login.
+            side_effect=True,
+        )
+    )
     result.extend(
         (
             Operation(

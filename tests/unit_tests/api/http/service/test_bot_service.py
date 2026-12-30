@@ -7,6 +7,7 @@ from sqlalchemy.sql.dml import Update
 
 from langbot.pkg.api.application.contracts import ApplicationAPIException
 from langbot.pkg.api.http.service.bot import BotService
+from langbot.pkg.api.http.service.config_revision import ConfigConflict
 from langbot.pkg.entity.persistence.bot import Bot
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
@@ -149,5 +150,17 @@ async def test_update_bot_copies_input_before_filtering_legacy_routing_fields():
         'use_pipeline_uuid': 'pipeline-1',
         'pipeline_routing_rules': [{'type': 'launcher_type'}],
     }
-    # legacy routing fields are stripped; only name is persisted
+    # Legacy routing fields are stripped. Unconditional writes still invalidate open forms.
+    assert len(persistence_mgr.update_values.pop('config_revision')) == 32
     assert persistence_mgr.update_values == {'name': 'Test Bot'}
+
+
+async def test_stale_bot_form_does_not_apply_runtime_changes():
+    execute = AsyncMock(return_value=SimpleNamespace(rowcount=0))
+    runtime = AsyncMock()
+    service = BotService(SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=execute), platform_mgr=runtime))
+    with pytest.raises(ConfigConflict):
+        await service.update_bot(WORKSPACE_UUID, 'bot-1', {'name': 'stale'}, expected_revision='old')
+    statement = execute.await_args.args[0]
+    assert 'old' in statement.whereclause.compile().params.values()
+    runtime.get_bot_by_uuid.assert_not_awaited()

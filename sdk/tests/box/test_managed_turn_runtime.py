@@ -21,13 +21,20 @@ from langbot_plugin.box.models import (
     BoxExecutionResult,
     BoxExecutionStatus,
     BoxSpec,
+    E2BConnectionConfig,
     SandboxAdmissionRevocation,
 )
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.tenancy import namespace_session_id
 
+from . import test_opensandbox_capacity
+from .test_opensandbox_capacity import wait_until
+
 from .test_admission import _context, _grant
-from .test_managed_e2b_recovery import _LOG, _Provider, _stop
+from .test_managed_e2b_recovery import _LOG, _Provider, _cloud_config, _stop
+
+platform_cloud = test_opensandbox_capacity.cloud
+account = test_opensandbox_capacity.account
 
 FIRST = "a" * 32
 SECOND = "b" * 32
@@ -40,14 +47,10 @@ async def cloud(tmp_path, monkeypatch, request):
     provider = _Provider(monkeypatch)
     backend = E2BSandboxBackend(_LOG)
     runtime = BoxRuntime(_LOG, backends=[backend], data_dir=tmp_path, max_sessions=1)
-    config = {
-        "backend": "e2b",
-        "admission": {"required": True, "required_backend": "e2b"},
-        "e2b": {
-            "api_key": "platform-test-key",
-            "api_url": "https://provider.example.invalid",
-        },
-    }
+    config = _cloud_config()
+    runtime.get_readiness = AsyncMock(
+        return_value={"mode": "grant_enforced", "ready": True}
+    )
     delay = getattr(request, "param", 0)
     if delay is not None:
         config["managed_turn_idle_sec"] = delay
@@ -55,7 +58,13 @@ async def cloud(tmp_path, monkeypatch, request):
     await runtime.initialize()
     ctx = _context()
     sid = namespace_session_id(ctx, "global")
-    spec = BoxSpec(session_id=sid, backend="e2b", managed_turn_id=FIRST)
+    spec = BoxSpec(
+        session_id=sid,
+        backend="e2b",
+        managed_turn_id=FIRST,
+        credential_source="workspace",
+        e2b_config=E2BConnectionConfig(api_key="workspace-test-key"),
+    )
     files = {}
 
     async def pause(info):
@@ -92,7 +101,7 @@ async def cloud(tmp_path, monkeypatch, request):
         ("download_file", download),
         ("exec", execute),
     ):
-        monkeypatch.setattr(backend, name, AsyncMock(side_effect=method))
+        monkeypatch.setattr(E2BSandboxBackend, name, AsyncMock(side_effect=method))
     try:
         await runtime.upsert_sandbox_admission_grant(_grant(ctx))
         yield SimpleNamespace(
@@ -165,6 +174,7 @@ async def test_holders_and_generation_fence_share_a_single_global_session(cloud)
     cloud.pause.assert_not_awaited()
     assert await _finish(cloud, generation, SECOND)
     await _wait_paused(cloud)
+    assert cloud.runtime.peek_usage_records() == []
     cloud.pause.assert_awaited_once()
     assert len(cloud.provider.created) == 1
     (item,) = cloud.runtime.get_sessions_for_workspace(cloud.ctx)
@@ -224,7 +234,8 @@ async def test_paused_inspection_and_retain_are_passive_file_access_resumes_once
     assert await _finish(cloud, generation)
     await _wait_paused(cloud)
     assert await _retain(cloud, generation)
-    await runtime.get_storage_analysis(ctx)
+    usage = (await runtime.get_storage_analysis(ctx))["workspace_usage"]
+    assert usage["temporary"]["unmeasured_sessions"] == 1
     await runtime.get_status()
     cloud.execute.assert_not_awaited()
     cloud.resume.assert_not_awaited()
@@ -540,3 +551,113 @@ async def test_expired_idle_ttl_destroys_an_already_paused_session_without_recon
     )
     cloud.resume.assert_not_awaited()
     assert (await cloud.runtime.get_status())["active_sessions"] == 0
+
+
+async def test_platform_final_hold_pauses_billing_and_retains_units(platform_cloud):
+    cloud = platform_cloud
+    row = await cloud.acquire()
+    sid, generation = row["session_id"], row["session_generation"]
+    assert await cloud.runtime.retain_managed_turn(
+        sid, generation, SECOND, cloud.contexts[0]
+    )
+    await cloud.finish(row)
+    assert cloud.runtime._occupied_session_slots() == 1
+    assert await cloud.runtime.finish_managed_turn(
+        sid, generation, SECOND, cloud.contexts[0]
+    )
+    await wait_until(lambda: sid in cloud.runtime._paused_session_ids)
+    assert cloud.runtime._units_used() == 2
+    (record,) = cloud.runtime.peek_usage_records()
+    assert (
+        record["session_generation"] == generation
+        and record["backend"] == "opensandbox"
+    )
+    resumed = await cloud.acquire(managed_turn_id=NEXT)
+    assert resumed["session_generation"] == generation and len(cloud.opened) == 1
+
+
+@pytest.mark.parametrize("cancel_retry", [False, True])
+async def test_pending_retry_does_not_double_count_workspace_or_global_slots(
+    cloud, monkeypatch, cancel_retry
+):
+    from langbot_plugin.box.e2b_recovery import E2BCreateUnconfirmed
+
+    runtime = cloud.runtime
+    runtime.max_sessions = 2
+    runtime.queue_timeout = 2
+    recovery = runtime._managed_recovery
+    monkeypatch.setattr(recovery, "retry", lambda: None)
+    peer = _context(workspace="peer")
+    await runtime.upsert_sandbox_admission_grant(_grant(peer))
+    with monkeypatch.context() as patches:
+        patches.setattr(
+            E2BSandboxBackend,
+            "start_managed_session",
+            AsyncMock(side_effect=E2BCreateUnconfirmed("lost reply")),
+        )
+        creating = asyncio.create_task(runtime.create_session(cloud.spec, cloud.ctx))
+        try:
+            await wait_until(lambda: recovery.pending_count == 1)
+            (owner,) = recovery._pending
+            assert runtime._occupied_session_slots() == 1
+            assert (await runtime.get_capacity(cloud.ctx))["used"] == 1
+            assert (await runtime.get_capacity(peer))["remaining"] == 1
+            patches.undo()
+            await runtime.create_session(
+                cloud.spec.model_copy(
+                    update={"session_id": namespace_session_id(peer, "global")}
+                ),
+                peer,
+            )
+            if not cancel_retry:
+                await recovery.forget(owner)
+                # The retry still owns its reservation between provider calls.
+                assert runtime._occupied_session_slots() == 2
+                assert (await runtime.get_capacity(cloud.ctx))["used"] == 1
+                await asyncio.wait_for(creating, timeout=3)
+        finally:
+            creating.cancel()
+            await asyncio.gather(creating, return_exceptions=True)
+    assert runtime._occupied_session_slots() == 2
+    assert (await runtime.get_capacity(cloud.ctx))["used"] == 1
+    if cancel_retry:
+        assert creating.cancelled() and recovery.pending_count == 1
+        await recovery.forget(owner)
+        assert runtime._occupied_session_slots() == 1
+    else:
+        assert recovery.pending_count == 0
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "probe_error"])
+async def test_last_hold_released_during_aborted_probe_pauses_compute(
+    cloud, monkeypatch, outcome
+):
+    generation = await _open(cloud)
+    rt = cloud.runtime
+    session = rt._sessions[cloud.sid]
+    session.liveness_checked_at = None
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def probe(info):
+        entered.set()
+        await finish.wait()
+        raise BoxError("probe interrupted")
+
+    monkeypatch.setattr(session.backend, "is_session_alive", probe)
+    next_acquire = cloud.spec.model_copy(update={"managed_turn_id": NEXT})
+    task = asyncio.create_task(rt.create_session(next_acquire, cloud.ctx))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        assert await _finish(cloud, generation)
+        cloud.pause.assert_not_awaited()
+        if outcome == "cancel":
+            task.cancel()
+        finish.set()
+        with pytest.raises(asyncio.CancelledError if outcome == "cancel" else BoxError):
+            await task
+        assert not session.lease_count
+        await _wait_paused(cloud)
+        assert rt.get_session(cloud.sid)["session_generation"] == generation
+    finally:
+        finish.set()
+        await asyncio.gather(task, return_exceptions=True)

@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import dataclasses
 import json
+import time
+import typing
 import uuid
 from datetime import datetime, timezone
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
@@ -13,6 +18,30 @@ from ....workflow.receipts import plain_text
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.triggers import derive_triggers, parse_command_args, upgrade_graph
 from .workflow import WorkflowExecutionFailedError, keep_secrets
+
+MAX_WAITING_TESTS = 20
+"""Interactive test runs one Workspace may keep waiting for an answer at once."""
+
+
+@dataclasses.dataclass
+class _TestRun:
+    """A test run that may stop at an "ask" step until the tester answers in the test panel."""
+
+    workspace: str
+    workflow_uuid: str
+    session_id: str
+    runtime: WorkflowRuntime
+    signals: asyncio.Queue = dataclasses.field(default_factory=asyncio.Queue)
+    task: asyncio.Task | None = None
+    question: dict | None = None
+    future: asyncio.Future | None = None
+    answers: list = dataclasses.field(default_factory=list)
+    """(number of replies before it, text) of every answer, to keep the conversation in order."""
+    respond: typing.Any = None
+
+
+_waiting: dict[str, _TestRun] = {}
+"""Interactive test runs waiting for an answer, by the id of their question."""
 
 
 async def run_workflow(
@@ -31,8 +60,12 @@ async def run_workflow(
     history: list | None = None,
     session_id: str | None = None,
     simulate: bool = True,
+    interactive: bool = False,
+    answer: dict | None = None,
 ) -> dict:
     require_permission(context, Permission.RUNTIME_OPERATE)
+    if answer is not None:
+        return await _answer(context, workflow_uuid, answer)
     if graph is not None:
         require_permission(context, Permission.RESOURCE_MANAGE)
         if not isinstance(graph, dict):
@@ -93,6 +126,10 @@ async def run_workflow(
             },
         }
     runtime.platform_session = _mock_session(platform_context)
+    run = None
+    if interactive:
+        run = _TestRun(execution_context.workspace_uuid, workflow_uuid, session_id, runtime)
+        runtime.ask_tester = _tester(run)
 
     def caller(parent):
         async def run(kind, target, text, deliver):
@@ -106,13 +143,19 @@ async def run_workflow(
                     raise ValueError(result.get('error') or 'The chat did not answer')
                 answers = [MessageChain([Plain(text=item['content'])]) for item in result['replies']]
             elif kind == 'agent':
-                result = await ap.agent_service.debug_agent(
-                    context, target, {'text': text, 'conversation_id': session_id}
-                )
+                inputs = {'text': text, 'conversation_id': session_id}
+                if parent.sandbox_scope is None:
+                    result = await ap.agent_service.debug_agent(context, target, inputs)
+                else:
+                    result = await ap.agent_service.run_debug_event(
+                        context, target, inputs, shared_sandbox=parent.sandbox_scope
+                    )
                 answers = [MessageChain([Plain(text=result['final_text'])])] if result['final_text'] else []
             elif kind == 'workflow':
                 child = WorkflowRuntime(execution_context, depth=parent.depth + 1, test=True, simulate=parent.simulate)
+                child.sandbox_scope = parent.sandbox_scope
                 child.platform_session = parent.platform_session
+                child.ask_tester = parent.ask_tester
                 child.call = caller(child)
                 child.dispatch = dispatcher(child, text)
                 await ap.workflow_service.execute_workflow(
@@ -159,45 +202,165 @@ async def run_workflow(
         command, args = _command_args(declared, message, start)
         start = command or start
     target = (chosen or {}).get('targets') or []
-    error = None
-    try:
-        execution_uuid, runtime = await ap.workflow_service.execute_workflow(
-            execution_context,
-            workflow_uuid,
-            trigger_type='test',
-            graph=graph,
-            trigger_data={
-                'message': message,
-                **({'args': args} if args is not None else {}),
-                **({'event': event_data} if event_data is not None else {}),
-                **({'payload': payload} if payload is not None else {}),
-                **({'target': target[0]} if target else {}),
-            },
-            start=start,
-            message_context=message_context,
-            session_id=session_id,
-            user_id='manual',
-            runtime=runtime,
-        )
-        status = 'completed'
-    except WorkflowExecutionFailedError as exc:
-        execution_uuid, status, error = exc.execution_id, 'failed', exc.message
-    execution = await ap.workflow_service.get_execution(context, workflow_uuid, execution_uuid)
-    return {
-        'execution_uuid': execution_uuid,
-        'status': status,
-        'error': error,
-        'steps': execution['steps'],
-        'handoff': execution.get('handoff'),
-        'replies': [plain_text(chain) for chain in runtime.replies],
-        'session_id': session_id,
-        'history': [
-            *history,
-            *([{'role': 'user', 'text': message, 'time': _now()}] if message.strip() else []),
-            *({'role': 'bot', 'text': plain_text(chain), 'time': _now()} for chain in runtime.replies),
-        ][-200:],
-        'memory': {scope: values for scope, values in (runtime.memory or {}).items() if scope != 'run' and values},
-    }
+
+    async def execute():
+        try:
+            execution_uuid, _ = await ap.workflow_service.execute_workflow(
+                execution_context,
+                workflow_uuid,
+                trigger_type='test',
+                graph=graph,
+                trigger_data={
+                    'message': message,
+                    **({'args': args} if args is not None else {}),
+                    **({'event': event_data} if event_data is not None else {}),
+                    **({'payload': payload} if payload is not None else {}),
+                    **({'target': target[0]} if target else {}),
+                },
+                start=start,
+                message_context=message_context,
+                session_id=session_id,
+                user_id='manual',
+                runtime=runtime,
+            )
+            return execution_uuid, 'completed', None
+        except WorkflowExecutionFailedError as exc:
+            return exc.execution_id, 'failed', exc.message
+
+    async def respond(execution_uuid, status, error, question=None):
+        execution = (
+            await ap.workflow_service.get_execution(context, workflow_uuid, execution_uuid)
+            if status != 'waiting'
+            else None
+        ) or {}
+        answers = run.answers if run is not None else []
+        said, shown = [], 0
+        for before, text in [*answers, (len(runtime.replies), None)]:
+            said.extend(
+                {'role': 'bot', 'text': plain_text(chain), 'time': _now()} for chain in runtime.replies[shown:before]
+            )
+            if text is not None:
+                said.append({'role': 'user', 'text': text, 'time': _now()})
+            shown = before
+        return {
+            'execution_uuid': execution_uuid,
+            'status': status,
+            'error': error,
+            'steps': execution.get('steps') or [],
+            'handoff': execution.get('handoff'),
+            'replies': [plain_text(chain) for chain in runtime.replies],
+            'question': question,
+            'session_id': session_id,
+            'history': [
+                *history,
+                *([{'role': 'user', 'text': message, 'time': _now()}] if message.strip() else []),
+                *said,
+            ][-200:],
+            'memory': {scope: values for scope, values in (runtime.memory or {}).items() if scope != 'run' and values},
+        }
+
+    if run is None:
+        return await respond(*await execute())
+
+    async def detached():
+        # The run outlives this request, so it binds the Workspace in its own task.
+        tenant_scope = getattr(ap.persistence_mgr, 'tenant_scope', None)
+        async with tenant_scope(run.workspace) if callable(tenant_scope) else contextlib.nullcontext():
+            return await execute()
+
+    run.respond = respond
+    run.task = asyncio.create_task(detached())
+    run.task.add_done_callback(lambda _: run.signals.put_nowait('done'))
+    return await _settle(run)
+
+
+def _tester(run: _TestRun):
+    async def ask(request, seconds):
+        workspace = run.workspace
+        if sum(other.workspace == workspace for other in _waiting.values()) >= MAX_WAITING_TESTS:
+            raise ValueError('Too many test runs are waiting for an answer')
+        run.question = {**request, 'expires_at': int(time.time() + seconds)}
+        run.future = asyncio.get_running_loop().create_future()
+        _waiting[request['interaction_id']] = run
+        run.signals.put_nowait('waiting')
+        try:
+            return await asyncio.wait_for(run.future, seconds)
+        except asyncio.TimeoutError:
+            return {'answered': False, 'action_id': None, 'values': {}}
+        finally:
+            _waiting.pop(request['interaction_id'], None)
+            run.question = run.future = None
+
+    return ask
+
+
+async def _settle(run: _TestRun) -> dict:
+    """Wait until the run asks the tester something or ends."""
+    if await run.signals.get() == 'waiting':
+        return await run.respond(run.runtime.run_id, 'waiting', None, run.question)
+    return await run.respond(*run.task.result())
+
+
+async def _answer(context, workflow_uuid, answer) -> dict:
+    """Give an interactive test run the tester's answer and go on to its next question or its end."""
+    if not isinstance(answer, dict) or not isinstance(answer.get('interaction_id'), str):
+        raise ValueError('answer.interaction_id is required')
+    run = _waiting.get(answer['interaction_id'])
+    workspace = ExecutionContext.from_request(context).workspace_uuid
+    if run is None or run.workspace != workspace or run.workflow_uuid != workflow_uuid or run.future is None:
+        raise ValueError('This question is no longer waiting for an answer')
+    if answer.get('cancel') is True:
+        run.task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await run.task
+        return {'execution_uuid': run.runtime.run_id, 'status': 'cancelled', 'session_id': run.session_id}
+    question = run.question
+    if question['kind'] == 'choice':
+        chosen = next((item for item in question['actions'] if item['id'] == answer.get('action_id')), None)
+        if chosen is None:
+            raise ValueError('Choose one of the buttons')
+        result, said = {'answered': True, 'action_id': chosen['id'], 'values': {}}, chosen['label']
+    else:
+        values, said = _form_values(question['fields'], answer.get('values')), []
+        for field in question['fields']:
+            if field['id'] in values:
+                said.append(f'{field["label"]}: {values[field["id"]]}')
+        result, said = {'answered': True, 'action_id': None, 'values': values}, '\n'.join(said) or '-'
+    run.answers.append((len(run.runtime.replies), said))
+    run.future.set_result(result)
+    return await _settle(run)
+
+
+def _form_values(fields, values) -> dict:
+    """Check a filled test form like a platform form: required fields, numbers and options."""
+    if not isinstance(values, dict):
+        raise ValueError('answer.values must be an object')
+    known = {field['id'] for field in fields}
+    if unknown := set(values) - known:
+        raise ValueError(f'Unknown form field: {sorted(unknown)[0]}')
+    filled = {}
+    for field in fields:
+        value = values.get(field['id'])
+        if value is None or value == '':
+            if field.get('required'):
+                raise ValueError(f'{field["label"]} is required')
+            continue
+        if field['type'] == 'number':
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                raise ValueError(f'{field["label"]} must be a number') from None
+            value = int(value) if value.is_integer() else value
+        elif field['type'] == 'boolean':
+            if not isinstance(value, bool):
+                raise ValueError(f'{field["label"]} must be true or false')
+        elif field['type'] == 'select':
+            if value not in {option['value'] for option in field.get('options') or []}:
+                raise ValueError(f'{field["label"]} must be one of its options')
+        else:
+            value = str(value)[:10000]
+        filled[field['id']] = value
+    return filled
 
 
 def _now():

@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import sqlalchemy
 
 from ....core import app
+from ....entity.errors.platform import SessionBusyError
 from ....persistence.dialect import time_bucket, upsert_insert
 from ....entity.persistence import agent as persistence_agent
 from ....entity.persistence import monitoring as persistence_monitoring
@@ -26,6 +27,7 @@ from ..context import ExecutionContext
 from .tenant import TenantContext, require_workspace_uuid
 from .monitoring_execution_details import ExecutionDetailsMixin, pipeline_handling as _pipeline_handling
 from ....persistence.session_summary_contract import (
+    build_monitoring_session_id,
     parse_group_member_id,
     shares_group_context,
     SessionListFilter,
@@ -170,7 +172,7 @@ def _workspace_transaction(method):
                 result = await method(self, context, *args, **kwargs)
         else:
             result = await method(self, context, *args, **kwargs)
-        if method.__name__ in {'record_message', 'update_message_status'}:
+        if method.__name__ == 'update_message_status':
             from ....utils.inflight import inflight_hub
 
             inflight_hub.notify(workspace_uuid)
@@ -504,7 +506,20 @@ class MonitoringService(ExecutionDetailsMixin):
             async def delete_batch() -> tuple[int, int]:
                 key_columns = list(model_cls.__table__.primary_key.columns)
                 conditions = [model_cls.workspace_uuid == workspace_uuid, ts_column < cutoff]
-                if model_cls is persistence_monitoring.MonitoringSession:
+                # A workflow may wait more than once. Let workflow recovery
+                # mark abandoned runs failed before expiring their history.
+                run = persistence_workflow.WorkflowExecution
+                if model_cls is run:
+                    conditions.append(run.status != 'running')
+                elif model_cls is persistence_workflow.WorkflowExecutionStep:
+                    conditions.append(
+                        ~sqlalchemy.exists().where(
+                            run.workspace_uuid == workspace_uuid,
+                            run.uuid == model_cls.execution_uuid,
+                            run.status == 'running',
+                        )
+                    )
+                elif model_cls is persistence_monitoring.MonitoringSession:
                     receipt = persistence_monitoring.MonitoringSessionReceipt
                     conditions.append(
                         ~sqlalchemy.exists().where(
@@ -696,7 +711,6 @@ class MonitoringService(ExecutionDetailsMixin):
             payload = await self.ap.storage_mgr.media_cache.externalize_chain_dump(payload)
         return json.dumps(MediaCache.redact_inline_images(payload), ensure_ascii=False)
 
-    @_workspace_transaction
     async def record_message(
         self,
         context: ExecutionContext,
@@ -719,33 +733,31 @@ class MonitoringService(ExecutionDetailsMixin):
         parent_message_id: str | None = None,
         handled_by: str | None = None,
     ) -> str:
-        """Record a message"""
+        """Commit the message, retained media and summary together."""
+        from ....telemetry import trace
+        from ....utils.execution_lease import host_execution_lease, register_execution_scope
+        from ....utils.inflight import inflight_hub
+
         workspace_uuid = self._require_write_context(context)
         if status == 'pending':
-            from ....utils.execution_lease import register_execution_scope
-
-            # Register before this Workspace transaction writes anything: the scope
-            # uses its own short transaction (SQLite allows one writer at a time).
-            await register_execution_scope(self.ap.persistence_mgr.get_db_engine(), workspace_uuid)
-        from ....telemetry import trace
+            # Validate the Workspace before registering a lease, without holding
+            # a writer slot or a pool connection during that independent commit.
+            manager = self.ap.persistence_mgr
+            async with manager.tenant_scope(workspace_uuid):
+                await register_execution_scope(manager.get_db_engine(), workspace_uuid)
 
         trace_state = trace.current()
         event_id = event_id or (trace_state.event_id if trace_state else None)
         run_id = run_id or trace.current_run() or None
         message_id = str(uuid.uuid4())
-        message_content = await self._externalize_message_content(message_content)
-        from ....utils.execution_lease import host_execution_lease
 
         message_data = {
-            **(host_execution_lease() if status == 'pending' else {}),
             'id': message_id,
             'workspace_uuid': workspace_uuid,
-            'timestamp': datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
             'bot_id': bot_id,
             'bot_name': bot_name,
             'pipeline_id': pipeline_id,
             'pipeline_name': pipeline_name,
-            'message_content': message_content,
             'session_id': session_id,
             'status': status,
             'level': level,
@@ -761,13 +773,18 @@ class MonitoringService(ExecutionDetailsMixin):
             'handled_by': handled_by,
         }
 
-        async with self._summary_write_session(workspace_uuid) as session:
-            await session.execute(sqlalchemy.insert(persistence_monitoring.MonitoringMessage).values(message_data))
+        async with self._summary_write_session(workspace_uuid, 'monitoring.record_message') as session:
+            message_data['message_content'] = await self._externalize_message_content(message_content)
+            message_data['timestamp'] = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+            if status == 'pending':
+                message_data.update(host_execution_lease())
+            await session.execute(sqlalchemy.insert(persistence_monitoring.MonitoringMessage.__table__), message_data)
             await self._summary_writer().apply_once(
                 session,
                 message_summary_change(workspace_uuid, message_data),
             )
 
+        inflight_hub.notify(workspace_uuid)
         return message_id
 
     @_workspace_transaction
@@ -1236,6 +1253,7 @@ class MonitoringService(ExecutionDetailsMixin):
         AgentRun = persistence_agent_run.AgentRun
         conditions = [
             AgentRun.workspace_id == workspace_uuid,
+            persistence_agent_run.public_run_id(AgentRun.run_id),
             ~sqlalchemy.exists(
                 sqlalchemy.select(persistence_monitoring.MonitoringMessage.id).where(
                     persistence_monitoring.MonitoringMessage.workspace_uuid == workspace_uuid,
@@ -1277,6 +1295,7 @@ class MonitoringService(ExecutionDetailsMixin):
         MonitoringMessage = persistence_monitoring.MonitoringMessage
         conditions = [
             MonitoringMessage.workspace_uuid == workspace_uuid,
+            persistence_agent_run.public_run_id(MonitoringMessage.run_id),
             # Assistant replies are outputs of a query, not an execution of their
             # own, except a plugin's proactive send, which nothing triggered.
             sqlalchemy.or_(
@@ -2092,6 +2111,8 @@ class MonitoringService(ExecutionDetailsMixin):
                 statement = self._execution_statement(model, summary_only=True).where(
                     scope == workspace, column.in_(missing)
                 )
+                if kind != 'workflow':
+                    statement = statement.where(persistence_agent_run.public_run_id(model.run_id))
                 if kind == 'pipeline':
                     statement = statement.where(self._inflight_pipeline_condition())
                 records = await self._execution_rows(workspace, statement, summary_only=True)
@@ -2742,6 +2763,52 @@ class MonitoringService(ExecutionDetailsMixin):
             ).scalar_one_or_none()
             if shares_group_context(config):
                 conversation = group_conversation
+        await self._require_idle_sessions(
+            workspace,
+            bot_id,
+            runs=[group_conversation],
+            messages=[session_id, conversation, *member_conversations],
+            interactions=[conversation, group_conversation],
+        )
+        for target in (conversation, *member_conversations):
+            await reset_runner_context(self.ap.persistence_mgr, workspace, bot_id, target)
+        return {'reset': True, 'session_id': session_id}
+
+    @_workspace_transaction
+    async def reset_debug_chat_context(
+        self, context: TenantContext, pipeline_uuid: str, session_type: str, dialog: str
+    ) -> None:
+        """Reset only the authenticated tab's stored context, even after monitoring retention."""
+        from ....agent.runner.context_reset import reset_runner_context
+        from ....entity.persistence.runner_state import RunnerState
+        from ....entity.persistence.transcript import Transcript
+
+        workspace = require_workspace_uuid(context)
+        bot_id = constants.WEBSOCKET_PROXY_BOT_UUID
+        # Match WebSocketAdapter._inbound_event. A group dialog has one synthetic
+        # sender and can have used either context mode over its lifetime.
+        sender = f'websocket_{pipeline_uuid}:{dialog}'
+        if session_type == 'group':
+            group = f'websocketgroup_{pipeline_uuid}:{dialog}'
+            targets = [build_monitoring_session_id('group', group), build_monitoring_session_id('group', group, sender)]
+        else:
+            targets = [build_monitoring_session_id('person', sender)]
+        await self._require_idle_sessions(workspace, bot_id, runs=targets, messages=targets, interactions=targets)
+
+        def stored(model, target):
+            return sqlalchemy.exists().where(
+                model.workspace_id == workspace, model.bot_id == bot_id, model.conversation_id == target
+            )
+
+        # Resetting a new or unused tab must not allocate persistent state.
+        for target in targets:
+            history = stored(Transcript, target)
+            state = stored(RunnerState, target).where(RunnerState.scope == 'conversation')
+            if (await self.ap.persistence_mgr.execute_async(sqlalchemy.select(history | state))).scalar_one():
+                await reset_runner_context(self.ap.persistence_mgr, workspace, bot_id, target)
+
+    async def _require_idle_sessions(self, workspace, bot_id, *, runs, messages, interactions):
+        execute = self.ap.persistence_mgr.execute_async
         run = persistence_agent_run.AgentRun
         busy = (
             await execute(
@@ -2749,7 +2816,7 @@ class MonitoringService(ExecutionDetailsMixin):
                 .where(
                     run.workspace_id == workspace,
                     run.bot_id == bot_id,
-                    run.conversation_id == group_conversation,
+                    run.conversation_id.in_(runs),
                     run.status.in_(['created', 'queued', 'claimed', 'running']),
                 )
                 .limit(1)
@@ -2762,7 +2829,7 @@ class MonitoringService(ExecutionDetailsMixin):
                 .where(
                     message.workspace_uuid == workspace,
                     message.bot_id == bot_id,
-                    message.session_id.in_([session_id, conversation, *member_conversations]),
+                    message.session_id.in_(messages),
                     message.status == 'pending',
                 )
                 .limit(1)
@@ -2775,7 +2842,7 @@ class MonitoringService(ExecutionDetailsMixin):
                 .where(
                     interaction.workspace_id == workspace,
                     interaction.bot_id == bot_id,
-                    interaction.conversation_id.in_([conversation, group_conversation]),
+                    interaction.conversation_id.in_(interactions),
                     interaction.status.in_(['pending', 'submitted']),
                     sqlalchemy.or_(
                         interaction.expires_at.is_(None), interaction.expires_at > datetime.datetime.utcnow()
@@ -2785,10 +2852,7 @@ class MonitoringService(ExecutionDetailsMixin):
             )
         ).first()
         if busy or pending or waiting:
-            raise RuntimeError('Session is processing a task; wait until it finishes')
-        for target in (conversation, *member_conversations):
-            await reset_runner_context(self.ap.persistence_mgr, workspace, bot_id, target)
-        return {'reset': True, 'session_id': session_id}
+            raise SessionBusyError('Session is processing a task; wait until it finishes')
 
     async def get_session_candidates(
         self,

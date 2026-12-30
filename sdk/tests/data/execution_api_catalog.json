@@ -2293,14 +2293,21 @@
           "type": "array"
         },
         "vectors": {
-          "items": {
-            "items": {
-              "type": "number"
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
             },
-            "type": "array"
-          },
-          "title": "Vectors",
-          "type": "array"
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Vectors"
         },
         "documents": {
           "anyOf": [
@@ -2653,121 +2660,6 @@
     }
   },
   {
-    "id": "execution.list_parsers",
-    "version": "1",
-    "scope": "plugin",
-    "authorization": "installation_binding_and_existing_host_capabilities",
-    "side_effect": false,
-    "streaming": false,
-    "input_schema": {
-      "additionalProperties": false,
-      "properties": {
-        "mime_type": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Mime Type"
-        }
-      },
-      "title": "ExecutionParsersInput",
-      "type": "object"
-    },
-    "output_schema": {
-      "$defs": {
-        "JsonValue": {}
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "properties": {
-        "parsers": {
-          "items": {
-            "$ref": "#/$defs/JsonValue"
-          },
-          "title": "Parsers",
-          "type": "array"
-        }
-      },
-      "required": [
-        "parsers"
-      ],
-      "title": "ExecutionParsersOutput",
-      "type": "object"
-    }
-  },
-  {
-    "id": "execution.invoke_parser",
-    "version": "1",
-    "scope": "plugin",
-    "authorization": "installation_binding_and_existing_host_capabilities",
-    "side_effect": true,
-    "streaming": false,
-    "input_schema": {
-      "$defs": {
-        "JsonValue": {}
-      },
-      "additionalProperties": false,
-      "properties": {
-        "plugin_author": {
-          "minLength": 1,
-          "title": "Plugin Author",
-          "type": "string"
-        },
-        "plugin_name": {
-          "minLength": 1,
-          "title": "Plugin Name",
-          "type": "string"
-        },
-        "storage_path": {
-          "minLength": 1,
-          "title": "Storage Path",
-          "type": "string"
-        },
-        "filename": {
-          "default": "",
-          "title": "Filename",
-          "type": "string"
-        },
-        "mime_type": {
-          "default": "application/octet-stream",
-          "title": "Mime Type",
-          "type": "string"
-        },
-        "metadata": {
-          "additionalProperties": {
-            "$ref": "#/$defs/JsonValue"
-          },
-          "default": {},
-          "title": "Metadata",
-          "type": "object"
-        }
-      },
-      "required": [
-        "plugin_author",
-        "plugin_name",
-        "storage_path"
-      ],
-      "title": "ExecutionParserInput",
-      "type": "object"
-    },
-    "output_schema": {
-      "$defs": {
-        "JsonValue": {}
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "title": "JSONOutput",
-      "type": "object"
-    }
-  },
-  {
     "id": "execution.list_knowledge_bases",
     "version": "1",
     "scope": "plugin",
@@ -3040,6 +2932,153 @@
         "results"
       ],
       "title": "ExecutionResultsOutput",
+      "type": "object"
+    }
+  },
+  {
+    "id": "execution.read_knowledge_base",
+    "version": "1",
+    "scope": "plugin_or_run",
+    "authorization": "installation_binding_and_existing_host_capabilities",
+    "side_effect": false,
+    "streaming": false,
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "query_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query Id"
+        },
+        "query_uuid": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query Uuid"
+        },
+        "kb_id": {
+          "minLength": 1,
+          "title": "Kb Id",
+          "type": "string"
+        },
+        "chunk_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Id"
+        },
+        "document_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Id"
+        },
+        "window": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Window",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 5,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "text_offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Text Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kb_id"
+      ],
+      "title": "ReadKnowledgePassages",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "type": "object"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Offset"
+        }
+      },
+      "required": [
+        "document_id",
+        "items",
+        "next_offset"
+      ],
+      "title": "ExecutionKnowledgePassages",
       "type": "object"
     }
   },
@@ -3902,6 +3941,64 @@
     }
   },
   {
+    "id": "execution.open_box",
+    "version": "1",
+    "scope": "run",
+    "authorization": "installation_binding_and_existing_host_capabilities",
+    "side_effect": true,
+    "streaming": false,
+    "input_schema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": false,
+      "properties": {
+        "reuse_key": {
+          "minLength": 1,
+          "title": "Reuse Key",
+          "type": "string"
+        },
+        "options": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "default": {},
+          "title": "Options",
+          "type": "object"
+        }
+      },
+      "required": [
+        "reuse_key"
+      ],
+      "title": "ExecutionOpenBoxInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "properties": {
+        "box_id": {
+          "title": "Box Id",
+          "type": "string"
+        },
+        "outbox": {
+          "title": "Outbox",
+          "type": "string"
+        }
+      },
+      "required": [
+        "box_id",
+        "outbox"
+      ],
+      "title": "ExecutionOpenBoxOutput",
+      "type": "object"
+    }
+  },
+  {
     "id": "execution.bind_box",
     "version": "1",
     "scope": "run",
@@ -4011,69 +4108,159 @@
       "additionalProperties": false,
       "properties": {
         "ref": {
-          "minLength": 1,
-          "title": "Ref",
-          "type": "string"
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref"
+        },
+        "refs": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 20,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refs"
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Offset"
+        },
+        "length": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Length"
         }
       },
-      "required": [
-        "ref"
-      ],
       "title": "ExecutionReadInputAttachmentInput",
       "type": "object"
     },
     "output_schema": {
       "$defs": {
+        "ExecutionInputAttachmentOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "ref": {
+              "title": "Ref",
+              "type": "string"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Name"
+            },
+            "mime_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Mime Type"
+            },
+            "size": {
+              "title": "Size",
+              "type": "integer"
+            },
+            "content": {
+              "title": "Content",
+              "type": "string"
+            },
+            "offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Offset"
+            }
+          },
+          "required": [
+            "ref",
+            "size",
+            "content"
+          ],
+          "title": "ExecutionInputAttachmentOutput",
+          "type": "object"
+        },
+        "ExecutionInputAttachmentsOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/$defs/ExecutionInputAttachmentOutput"
+              },
+              "title": "Items",
+              "type": "array"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "title": "ExecutionInputAttachmentsOutput",
+          "type": "object"
+        },
         "JsonValue": {}
       },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "properties": {
-        "ref": {
-          "title": "Ref",
-          "type": "string"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExecutionInputAttachmentOutput"
         },
-        "name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Name"
-        },
-        "mime_type": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Mime Type"
-        },
-        "size": {
-          "title": "Size",
-          "type": "integer"
-        },
-        "content": {
-          "title": "Content",
-          "type": "string"
+        {
+          "$ref": "#/$defs/ExecutionInputAttachmentsOutput"
         }
-      },
-      "required": [
-        "ref",
-        "size",
-        "content"
-      ],
-      "title": "ExecutionInputAttachmentOutput",
-      "type": "object"
+      ]
     }
   },
   {

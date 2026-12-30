@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 import json
 
 import pytest
@@ -133,3 +134,29 @@ def test_kubernetes_control_links_use_the_same_secret(link):
     # from the structured wiring check: comments cannot satisfy it.
     assert f'create secret generic {secret_name}' in text
     assert '--from-literal=token="$(openssl rand -hex 32)"' in text
+
+
+@pytest.mark.parametrize(
+    'section, invalid',
+    [('agent_workspaces', {'max_directories': True}), ('workspace_storage', {'provider': 'unknown'})],
+)
+def test_box_config_keeps_validation_at_the_deployment_boundary(section, invalid):
+    from langbot_plugin.box.errors import BoxValidationError
+
+    from langbot.pkg.box.config import get_box_config, get_raw_box_config
+    from langbot.pkg.box.connector import _get_box_config
+
+    box = {section: invalid, 'local': {'image': 'test'}}
+    ap = SimpleNamespace(instance_config=SimpleNamespace(data={'box': box}))
+    assert _get_box_config is get_box_config
+    assert get_raw_box_config(ap)['local'] == {'image': 'test'}
+    with pytest.raises(BoxValidationError, match=section):
+        get_box_config(ap)
+
+
+def test_box_config_defaults_without_instance_config():
+    from langbot.pkg.box.config import get_assistant_retention_days, get_box_config, get_raw_box_config
+
+    ap = SimpleNamespace()
+    assert get_raw_box_config(ap) == get_box_config(ap) == {}
+    assert get_assistant_retention_days(ap, default=7) == 7

@@ -28,6 +28,7 @@ import type { WorkflowVersion } from '@/app/infra/entities/api';
 /** Saved versions of a workflow; restoring one keeps the replaced state as a version too. */
 export default function VersionsDialog({
   workflowId,
+  revision,
   open,
   onOpenChange,
   dirty,
@@ -35,6 +36,7 @@ export default function VersionsDialog({
   onRestored,
 }: {
   workflowId: string;
+  revision?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Unsaved edits would be replaced by the restored version. */
@@ -69,13 +71,21 @@ export default function VersionsDialog({
   const restore = async () => {
     if (!restoring) return;
     try {
-      await backendClient.restoreWorkflowVersion(workflowId, restoring.version);
+      await backendClient.restoreWorkflowVersion(
+        workflowId,
+        restoring.version,
+        revision,
+      );
       toast.success(
         t('workflows.versions.restored', { version: restoring.version }),
       );
       onOpenChange(false);
       onRestored();
     } catch (error) {
+      if ((error as { code?: string })?.code === 'config_conflict') {
+        toast.error(t('common.settingsChanged'));
+        return;
+      }
       toast.error(
         (error as { msg?: string })?.msg || t('common.operationFailed'),
       );

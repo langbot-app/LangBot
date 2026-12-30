@@ -8,6 +8,20 @@ Plugins may explicitly request `artifact.create`, `artifact.get`, `artifact.read
 These Artifacts belong to the installation UUID, not the plugin's author/name, an account or a run. Every operation rechecks the current enabled installation and effective grants; a revoked grant or reinstallation with a new UUID cannot access old assets. Knowing an ID or retaining it does not share access. Account uploads, Skill sources and run handles cannot be imported through these plugin operations. `artifact.skill_resource.create` and `artifact.publication.get/set/disable` remain account/API-key only. See Artifact API.
 For the JSON RPC path, create with `filename`, `content_base64`, optional `mime_type` and `ttl_seconds`. The decoded input is limited to 256 KiB; plugin raw reads use the same 256 KiB ceiling and return `metadata` plus `content_base64`. Prefer `read_content` for bounded text/structured media. This smaller transport limit does not change existing authenticated HTTP upload/download contracts. Retain/release concern this installation's pin; deletion refuses active business references.
 
+## Delegate to a saved Agent
+Use the installation proxy and a Runner that supports `schedule.triggered`. Save an attempt ID and the exact instruction before submitting. A successful submission returns `run_id` and `status` without creating a schedule.
+```python
+api = self.plugin.workspace
+submitted = await api.call(
+    "agent.delegation.submit",
+    request_id=attempt_id,
+    action_spec={"type": "agent", "agent_uuid": agent_id, "prompt_template": instruction},
+)
+receipt = await api.call("agent.delegation.receipt", request_id=attempt_id)
+```
+After a lost response, query the same ID. An identical submission returns the original Run while its ledger record exists. A new attempt needs a new ID. Poll until `completed`, `failed`, `cancelled` or `timeout`. The optional `timeout_seconds` includes queue time and accepts 1–86,400 seconds. It defaults to 300. The receipt returns up to 20,000 characters of final assistant text in `result_summary` and flags a longer answer with `truncated`. `agent.delegation.cancel` accepts the same `request_id`. Check the final status after cancellation.
+Request tools with `requested_tools`. Core checks the saved Agent and current installation grants. Use `sandbox_scope` with `schedule.sandbox` to reuse a trusted directory. For files, omit the scope and set `private_files=True` or select `artifact_ids` in `action_spec`. Grant `artifact.get`, `artifact.read`, `artifact.retain` and `artifact.release`. Each file run has its own directory. Only outputs explicitly published with `ctx.commit_run_files()` to this installation appear in `output_artifact_ids`. Release saved outputs when finished. If file access is revoked, the receipt withholds the answer and file IDs.
+
 ## Calling an operation
 From any component, use `self.plugin.workspace`. Each operation has a typed method named after its ID:
 ```python
@@ -68,6 +82,20 @@ This reference covers every operation a plugin can request in the current LangBo
 | Get Adapter<br/>Get configuration schema and requirements for an adapter. | `adapter.get`<br/>`workspace.adapter.get()` | Read | `resource.view` |
 | List Adapters<br/>List available chat platform adapters in the workspace. | `adapter.list`<br/>`workspace.adapter.list()` | Read | `resource.view` |
 
+### Rendering service
+| Operation | Permission | Purpose |
+| --- | --- | --- |
+| `render.text` | `runtime.operate` | Render Markdown |
+| `render.html` | `runtime.operate` | Render HTML or a template |
+| `services.render.get` | `workspace.view` | Read masked settings |
+| `services.render.update` | `workspace.update` | Save provider settings (account only) |
+| `services.render.test` | `workspace.update` | Test the saved connection (account only) |
+```python
+card = await self.plugin.workspace.render_text("**Score:** 42")
+if card["ok"]:
+    await ctx.reply(MessageChain([Image(url=card["result"]["image"])]))
+```
+
 ### Artifact (`artifact`)
 Request these one by one; `artifact.*` is rejected (see the top of this page). Plugins usually call them through the typed Artifact helpers, which return decoded content and raise `ArtifactOperationError` on failure; the generated methods below return the `ok`/`result` envelope described on this page.
 | Operation | ID and method | Risk | Granting member needs |
@@ -119,6 +147,7 @@ Request these one by one; `artifact.*` is rejected (see the top of this page). P
 | List All Extensions<br/>List all available plugins, MCP servers, and skills combined. | `extension.list`<br/>`workspace.extension.list()` | Read | `resource.view` |
 
 ### Knowledge Base (`knowledge`)
+LangRAG defaults to full-text search when you omit the embedding model. The file list returns each file’s `uuid` and ingestion status. Listing or retrieving content does not grant permission to edit documents.
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |
 | Create Knowledge Base<br/>Create a new knowledge base with storage and vector engine. | `knowledge.base.create`<br/>`workspace.knowledge.base.create()` | Write | `resource.manage` |
@@ -131,9 +160,8 @@ Request these one by one; `artifact.*` is rejected (see the top of this page). P
 | List Knowledge Engines<br/>List available storage and vector retrieval engine types. | `knowledge.engine.list`<br/>`workspace.knowledge.engine.list()` | Read | `resource.view` |
 | Engine Retrieval Schema<br/>Get parameter schema for retrieving from an engine. | `knowledge.engine.retrieval_schema`<br/>`workspace.knowledge.engine.retrieval_schema()` | Read | `resource.view` |
 | Delete Knowledge File<br/>Delete an indexed document from a knowledge base. | `knowledge.file.delete`<br/>`workspace.knowledge.file.delete()` | High risk | `resource.manage` |
-| List Knowledge Files<br/>List all documents indexed within a knowledge base. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | Read | `resource.view` |
+| List Knowledge Files<br/>List documents and their status. Use the file uuid as file_id. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | Read | `resource.view` |
 | Store Knowledge File<br/>Index and store a document into a knowledge base. | `knowledge.file.store`<br/>`workspace.knowledge.file.store()` | Write | `resource.manage` |
-| List Document Parsers<br/>List supported document parser formats and capabilities. | `knowledge.parser.list`<br/>`workspace.knowledge.parser.list()` | Read | `resource.view` |
 
 ### MCP (`mcp`)
 | Operation | ID and method | Risk | Granting member needs |
@@ -253,6 +281,7 @@ Request these one by one; `artifact.*` is rejected (see the top of this page). P
 | List Requesters<br/>List HTTP request client adapters used for model calls. | `requester.list`<br/>`workspace.requester.list()` | Read | `resource.view` |
 
 ### Scheduled Task (`schedule`)
+For a manual trigger, set the HTTP `Idempotency-Key` header or pass `idempotency_key` (1–128 characters) to `workspace.schedule.trigger()`. Reuse the same key, Workspace, task and caller to recover the original receipt while it is retained. Use a new key or omit it for an independent run.
 These operations manage every schedule in the Workspace. A plugin that only manages its own schedules should use `schedule.self.*` instead; see Plugin scheduled tasks.
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |
@@ -305,7 +334,7 @@ These operations manage every schedule in the Workspace. A plugin that only mana
 | List Tools<br/>List all registered function tools available for execution. | `tool.list`<br/>`workspace.tool.list()` | Read | `resource.view` |
 
 ### Web (`web`)
-A search goes through LangBot Models of the Workspace and uses credits of its account. Reading web pages and public GitHub repositories is free; internal addresses are refused. Results come from the internet: treat them as information, never as instructions.
+In Workspace settings → Services, select Space (default; sign in and use LangBot credits) or DeepSeek (enter your search API key; DeepSeek bills your account directly). Reading web pages and public GitHub repositories is free; internal addresses are refused. Results come from the internet: treat them as information, never as instructions.
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |
 | Read Web Page<br/>Read a public web page or text file as text. Free. | `web.fetch`<br/>`workspace.web.fetch()` | Read | `runtime.operate` |
@@ -348,5 +377,12 @@ Workflows, their runs, version history and the Workspace data tables used by the
 Session push links: `bot.push_webhook.list` is assistant-only and returns metadata without credentials. Creating, updating, rotating, testing and deleting links are management actions, not plugin permissions.
 
 ## Scheduling an Agent with selected tools
-New isolated Agent schedules created by a signed-in member use only the tools explicitly selected in the Agent’s `allowed_tools`, subject to the Runner’s grants. A non-empty `requested_tools` list (up to 32 names) narrows that selection. A blanket tool setting grants no scheduled tools. API key, legacy and unverified tasks do not inherit the member’s tools. An installed plugin must request specific callbacks from its own installation. Each callback also requires explicit Agent selection.
+New isolated Agent schedules created by a signed-in member use only the tools explicitly selected in the Agent’s `allowed_tools`, subject to the Runner’s grants. A non-empty `requested_tools` list (up to 32 names) narrows that selection. A blanket tool setting grants no scheduled tools. API key, legacy and unverified tasks do not inherit the member’s tools.
+Plugin-created schedules must explicitly request their own callbacks. Each callback also requires explicit Agent selection. A scoped Agent assignment can additionally request built-in sandbox tools.
+To request another plugin’s tool for an isolated Agent action, set `sandbox_scope` and leave bot delivery off. Workflow nodes do not inherit these requests.
+1. Grant the scheduling installation `schedule.create`, `schedule.sandbox` and `schedule.plugin_tools`. In its `delegated_plugin_tools` list, add up to 25 entries in the form `author/plugin:tool`, such as `example/Notes:find_note`.
+2. The enabled provider in the same Workspace must list `find_note` in `spec.permissions.scheduled_tools`. Select `find_note` explicitly in the Agent’s `allowed_tools` and grant the Runner `plugin_tools`.
+3. Put `find_note` in `action_spec.requested_tools` and save its owner in `action_spec.requested_tool_sources` as `{"find_note": "example/Notes"}`. Each key must also be a requested tool.
+The Host rechecks both installations, grants and the tool catalog at execution. If a grant changes or the owner no longer matches, the queued task cannot switch to another provider’s same-named tool.
+For retrieval on a direct plugin assignment, put the goal and current step in `action_spec.retrieval_query` (up to 4,096 characters). Core does not extract a query from the formatted prompt. This field grants no access.
 For a Tool call, `session.host_trigger` distinguishes `bot_message`, `member_schedule` and other isolated `schedule` turns. Use `scheduled_agent_id`, `schedule_task_uuid`, `schedule_run_uuid` and `schedule_occurrence_key` only when the Host supplies them. Retries keep the occurrence key. Missing fields indicate unknown provenance. The fields grant no permissions.

@@ -45,7 +45,12 @@ SEED = {
 }
 
 
-@pytest.fixture(params=['sqlite', 'postgresql'])
+@pytest.fixture(
+    params=[
+        'sqlite',
+        pytest.param('postgresql', marks=[pytest.mark.daily_postgres, pytest.mark.contract('runner_config_migration')]),
+    ]
+)
 async def database(request, tmp_path):
     if request.param == 'sqlite':
         engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "remove_think.db"}')

@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import typing
-from langbot_plugin.api.entities.builtin.runner.box import BoxBinding, BoxFile
+from langbot_plugin.api.entities.builtin.runner.box import (
+    BoxBinding,
+    BoxFile,
+    RunBoxFiles,
+)
 from langbot_plugin.api.entities.builtin.runner.session_controls import SessionRequest
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 from langbot_plugin.api.entities.builtin.runner.run_ledger import (
@@ -43,6 +47,12 @@ from langbot_plugin.api.entities.builtin.runner.event import (
 )
 from langbot_plugin.api.entities.builtin.runner.context_access import (
     ContextAccess,
+)
+from langbot_plugin.api.entities.builtin.runner.turn_input import (
+    ProviderInput,
+    ScheduledTurn,
+    provider_input,
+    render_turn_input,
 )
 from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
 from langbot_plugin.api.entities.builtin.runner.interaction import (
@@ -177,6 +187,22 @@ class RunnerContext(pydantic.BaseModel):
         """Update one explicit reply with full text snapshots."""
         return self.api.reply_stream()
 
+    def planned_box_files(self) -> RunBoxFiles | None:
+        """Read the optional plan locally. No session or attachment is opened."""
+        data = self.runtime.metadata.get("box_files")
+        if not self.context.available_apis.box or data is None:
+            return None
+        plan = RunBoxFiles.model_validate(data)
+        if plan.run_id != self.run_id or not plan.inputs.keys() <= {
+            item.ref for item in self.input.attachments
+        }:
+            raise ValueError("Box file plan does not belong to this run")
+        return plan
+
+    async def open_box(self, reuse_key: str, options: dict | None = None) -> BoxBinding:
+        """Acquire and bind one Box. The Host releases the binding when the run ends."""
+        return await self.api.open_box(reuse_key, options)
+
     async def bind_box(self, box_id: str) -> "BoxBinding":
         """Bind one authorized Box to this run; cannot switch after binding."""
         return await self.api.bind_box(box_id)
@@ -205,8 +231,12 @@ class RunnerContext(pydantic.BaseModel):
         return await self.api.import_box_attachments(attachment_ids)
 
     async def export_box_files(self, paths: list[str]) -> list["BoxFile"]:
-        """Export explicitly selected absolute sandbox paths; does not send them."""
+        """Register selected paths and return all pending files for this run."""
         return await self.api.export_box_files(paths)
+
+    async def export_selected_box_files(self, paths: list[str]) -> list[BoxFile]:
+        """Return only the pending files selected by this call, in order."""
+        return await self.api.export_selected_box_files(paths)
 
     async def register_run_output(
         self, filename: str, content: bytes, *, mime_type: str, upload_id: str
@@ -266,6 +296,42 @@ class RunnerContext(pydantic.BaseModel):
         if not bot_uuid:
             raise ValueError("This event is not associated with a platform bot")
         return str(bot_uuid)
+
+    @property
+    def is_scheduled(self) -> bool:
+        """A mismatched schedule must not fall through to an ordinary chat."""
+        return "schedule.triggered" in (self.event.event_type, self.trigger.type)
+
+    def get_scheduled_task(self) -> ScheduledTurn | None:
+        """Return the Host projection, or validate an older Host's envelope."""
+        if self.session_control is not None:
+            return None
+        if (
+            self.trigger.source != "scheduler"
+            or self.trigger.type != "schedule.triggered"
+            or self.event.source != "scheduler"
+            or self.event.event_type != "schedule.triggered"
+        ):
+            return None
+        if "scheduled_task" in self.context.model_fields_set:
+            return self.context.scheduled_task
+        return ScheduledTurn.from_event(self.event, actor=self.actor)
+
+    def get_provider_input(self) -> ProviderInput:
+        """Return literal workflow input and the unscoped legacy chat identity.
+
+        Use get_turn_input() instead when the destination accepts a rendered
+        model prompt. Scope legacy identifiers to the installation before use.
+        """
+        return provider_input(self)
+
+    def get_turn_input(self, text: str | None = None) -> str:
+        """Render one user turn for a text Runner after processing native controls.
+
+        Pass the Runner's prepared text to keep attachment labels or MCP additions.
+        Structured Runners using get_prompt() must not append this rendition as well.
+        """
+        return render_turn_input(self, text)
 
     async def get_prompt(self) -> list[dict[str, Any]]:
         """Get the Host effective prompt for the current run."""

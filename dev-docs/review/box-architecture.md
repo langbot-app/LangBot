@@ -7,6 +7,12 @@
 
 ---
 
+## Box 策略归属与协议协商
+
+Core 通过 `pkg/box/config.py` 读取实例配置，通过 `settings.py` 管理工作区设置。Core 将权益投影为准入授权，决定保留期限、文件传输上限和执行轮次归属。Runtime 负责后端生命周期，执行物理容量、进程和文件系统限制。Runtime 声明支持某项能力，不会自动授予工作区使用权限。
+
+双方在 INIT 中取各自支持的最高协议版本的较小值，缺少版本字段时按 v1 处理。Runtime 在 `capabilities` 中声明能力，同时保留旧版布尔字段。Core 通过 SDK 合并两者，按实际确认的能力启用功能。PING 仅沿用原有心跳响应。
+
 ## Cloud 命令超时与资源排查
 
 Core 在 `BoxService._managed_policy_payload` 中用 `box.admission.max_timeout_sec`（默认 120 秒）补齐或限制单次命令的超时。工作区沿用 `limits.timeout_sec`，只有准入后端声明支持且预设未锁定时才能修改。保存时校验策略、预设上限和 `box.workspace_limit_caps.timeout_sec` 的最小值。执行时重新取单次请求、工作区和上述上限的最小值。Box Runtime 的 `_normalize_admitted_spec` 再次执行准入限制，E2B 收到最终的 `spec.timeout_sec`。工作区助手入口另有 60 秒默认值和 120 秒上限。RPC 等待时间和会话空闲回收时间独立计算。
@@ -17,13 +23,11 @@ Core 在 `BoxService._managed_policy_payload` 中用 `box.admission.max_timeout_
 
 对同一沙箱和作用域比较 CPU 使用秒数、限流周期数和内存限制失败次数的增量。内存当前值与上限的单位都是字节。计数回退时重新建立基线。采集异常标为 `scrape_error`，缺失值和采样间隔内结束的命令都无法据此判断资源用量。退出码 137 或内存限制失败次数增加都不足以单独确认 OOM，需要结合节点或客户机的进程终止记录。
 
-### 平台 E2B 的暂停、恢复与回收
+### 平台沙箱与自有 E2B
 
-准入续期只表示工作区仍有使用权限。普通平台 E2B 会话即使标记为持久会话，Box 也会按最后使用时间执行空闲回收。未指定空闲时限时，Box 采用运行时默认值，服务商的超时再增加一次最长命令耗时和一次清理周期（默认 300 + 120 + 30 秒，最多 86400 秒）。服务商可能从连接开始计时，而 Box 在命令完成后更新使用时间。显式空闲时限、自有 E2B 和持久工作区保留原策略。
+`required_backend` 指定平台沙箱；只有 OpenSandbox 注册了平台计量能力。`workspace_backends` 默认为空。开放 E2B 后，Core 和 Runtime 都校验工作区提供的两个 HTTPS 端点；Runtime 在探测、准入和创建后端连接前执行 `workspace_e2b_allowed_hosts` 策略。自有 E2B 使用零个平台单位，仍占工作区会话名额，不写入平台 usage outbox。切换为平台算力需要在工作区设置中明确保存。
 
-恢复时用 `box_e2b_resume` 的 `sandbox_ref`、`session_ref`、`idle_sec`、`provider_timeout_sec` 和 `resume_ms` 与节点日志对照。连接返回 SandboxNotFound、按所有权列举未找到且详情也明确返回 SandboxNotFound 时，才记录 `confirmed_missing`。仅新申请可在完成旧会话清理和准入复查后重新创建。已绑定的代次、文件操作、命令不会自动换沙箱。列举冲突、无法核对、超时等保留原会话，不开启新计费窗口。
-
-Cubelet 默认只导出宿主机指标。若需对照沙箱内部的资源使用，在节点空闲时备份 Cubelet 配置，将资源指标插件的 `export_scopes` 改为 `["all"]` 并重启 Cubelet。检查依赖服务和原有节点指标，再用运行中的同一沙箱核对两个作用域。内部指标依赖支持 StatsContainer 的 cube-agent 和 cgroup v2。缺少内部指标时，宿主机的写时复制内存用量不能作为调整用户内存规格的依据。
+托管会话发起暂停时先进入 `pause_unknown`（保留容量与计量窗口）。确认暂停后进入 `paused`，释放计算槽位并在有 `SessionMeter` 时按最后确认运行时间结算。若 E2B 暂停回执不明，则保留槽位直至下次恢复时校验并重连；OpenSandbox 暂停未确认则直接清理退役。删除返回 `False` 时，只有详情明确返回实例不存在才视为已删除；托管会话还需通过所有权列表复核才能清除恢复记录。
 
 ## 持久助手工作区的存储选择
 
@@ -41,7 +45,11 @@ Box 读取标准入站事件的 `MessageReceivedEvent.thread_id`。若 Runner �
 
 归还回合时仍有命令、传输或存储统计占用会话，Runtime 会保留会话。下一轮申请时，确认原回合已结束且占用已解除后，先关闭旧会话，再分配新代次。卷状态查询与卸载互斥，可与沙盒命令并行。活动卷和休眠卷均拒绝过旧的部署代次。
 
-本地持久目录在 Docker 启动前记录容器名。若启动结果不明，清理也未得到确认，Runtime 保留槽位，目录旁的 `.docker-start` 记录会阻止重启或更换会话 ID 后再次启动。自动 JuiceFS 首次开通失败时，仅回滚能确认由当前操作创建且尚未发布的标记和空目录。进程中断或回滚失败留下的归属不明目录仍需管理员核实。
+本地持久目录在 Docker 启动前记录容器名。若启动结果不明，清理也未得到确认，Runtime 保留槽位，目录旁的 `.docker-start` 记录会阻止重启或更换会话 ID 后再次启动。即使关闭空闲回收，Runtime 也会退避重试探测。确认未启动或已停止后，清理临时目录或仅移除持久目录的启动标记，清理成功才释放槽位。状态中的 `failed_start_pending` 和 `failed_start_oldest_age_sec` 分别表示待确认数和最长等待秒数。
+
+文件传输租约和执行计数随会话实例隔离。代际围栏保留每个工作区的最新代际，到达容量上限时拒绝新工作区并记录拒绝次数，已有工作区仍可推进代际。
+
+自动 JuiceFS 首次开通失败时，仅回滚能确认由当前操作创建且尚未发布的标记和空目录。进程中断或回滚失败留下的归属不明目录仍需管理员核实。
 
 普通 Runner 默认沿用临时目录。开启 `box.agent_workspaces.enabled` 后，Host 为机器人绑定的私聊 Agent 从可信会话作用域、发送者、Agent 和实际安装标识派生目录名。Runner 不能指定目录。每一轮均需重新申请并绑定，Host 核对安装、目录及会话代次，先收回本轮文件授权，再归还回合。Runtime 对同一目录的不同回合互斥，重试同一回合不重复计数。工作区元数据记录目录上限和最近申请时间。清理先短事务认领，再请求 Runtime 仅删除休眠目录。未确认的删除保留名额，等待维护任务重新核对。
 
@@ -287,6 +295,18 @@ Session 生命周期:
 
 固定大小基准在两个独立 Docker Runtime 上写入 8 个不同的 8 MiB 文件，分别记录首次保存、冷恢复、相同树恢复和单文件改写后的增量保存。准备 `python:3.12-alpine` 后，从仓库根目录运行 `uv run pytest -q -s tests/e2e/bench_workspace_checkpoint.py`。可用 `RESULTS` 指定 JSONL 路径。计时不含沙箱创建，读取量是进程读取并计算摘要的字节数，物理磁盘读量受系统缓存影响。
 
+#### 助手文件版本、分支与按需加载
+
+管理入口是 `POST /api/v1/assistant/sandbox/versions`，参数和恢复步骤见[助手项目版本](../../docs/zh/usage/sandbox/readme.mdx#管理助手项目的文件版本)。`assistant.sandbox.versions` 限有 `workspace.update` 权限的账号使用，按危险写操作审计，`exposure=none`。它不进入插件 SDK 目录、助手或 LocalAgent 的模型工具、工作流、MCP 或通用 CLI 操作目录。WebUI 仍只管理原有沙盒设置和重置。文件切换不接触事件、工具调用记录、进程或消息投递队列。
+
+Core 的 `box/checkpoints.py` 保留原有单头格式，未配置历史时仍只保存最近一次成功提交。`box/checkpoint_history.py` 将原有清单视为初始主分支。启用历史后，当前清单仍在同一条 WorkspaceMetadata 中，非当前版本才独立存清单。分支只持有版本号，文件内容沿用私有 ContentStore 的去重对象。管理操作以 `revision` 做条件更新，文件版本 ID 独立于管理变更和写入者迁移。最近保留的版本以及全部分支头构成回收根。更新头、归档旧清单、释放无引用对象在同一租户事务中完成，S3 删除由 ContentStore 在提交后安排。重置和到期清理同时清除全部历史。
+
+Runtime 返回的 `atomic_checkout` 仅允许本地 Linux 目录走条件交换。先在睡眠状态核验原树、持久化待确认的目标，再通过原检查点协议传输缺失内容。Runtime 持有原工作区的所有者锁，检查当前清单摘要、复用内容相同的本地文件、校验暂存树并执行 `renameat2(RENAME_EXCHANGE)`。文件系统拒绝交换时保留原目录。交换后回执丢失或数据库提交失败，下一次同目标请求可通过清单确认已安装的文件。确认前拒绝执行、保存和定期回收。只能在原树未变时取消。旧节点失效后，更高部署代次的空节点可显式接管上次成功提交。回退旧版前先结束待确认操作，加载完整工作区，备份需保留的历史，并确认旧版只能维护单头。
+
+大项目可直接分页浏览清单和按路径读取单个对象。按需恢复以顶层条目为单位，保存时保留未加载条目并核对完整项目的链接、条目数与字节配额。新建文件与未加载路径冲突会使提交失败。全量恢复仍需完整文件，首次捕获和原地切换仍有目录扫描及本地复制成本。现有测试通过两个独立 Docker Runtime、SQLite 和真实 RPC 验证分支隔离、失去响应后的重试、部分恢复与回写，测试入口为 `LANGBOT_TEST_WORKSPACE_CHECKPOINT=1 uv run --no-sync pytest tests/unit_tests/box/test_workspace_checkpoints.py`。
+
+**后端取舍**。本次复用已有 ContentStore 与 Box 挂载和授权流程，无需新增服务。[Ephemeral-AI-Lab 的 LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs) 在 [v2 架构说明](https://layerfs.ai/docs/introduction/) 中提供按打开文件取数、可写分支和共享历史。挂载工作区依赖守护进程与 FUSE 或本地 NFS，存储使用独立 SQLite 或 PostgreSQL，回收需要安排压缩。若大量并行分支使目录扫描或本地复制成为瓶颈，再用相同项目对比首读延迟、存储增量、故障恢复及回收成本。接入前需验证工作区隔离、放置代次、挂载权限、关闭后写入围栏及与现有检查点的双向迁移。尚未对 LayerFS 做实机基准。
+
 ### 3.2 Backend 系统
 
 #### CLISandboxBackend (`box/backend.py`, 411 行)
@@ -351,13 +371,14 @@ start_managed_process(session, spec):
 
 stdio 模式同样会在 5410 启动 aiohttp，专门承担 managed process attach；Action RPC 走 stdin/stdout。
 
-### 3.4 Client (`box/client.py`, 377 行)
+### 3.4 Client (`box/client.py`)
 
 `ActionRPCBoxClient` 封装 `Handler.call_action()` 调用：
 
 - 方法对应 exec / session / managed-process / status / shutdown 等通用 RPC action，不暴露 Skill CRUD
-- 错误还原: `_translate_action_error()` 通过字符串前缀匹配还原 SDK 侧异常类型
-- `execute()` timeout = 300s，其他默认 15s
+- Box action 抛出的异常和显式错误响应都保留 `ClassName: message`，并在 `data.box_error` 中发送 `v=1`、`code`（异常类名）、`phase` 和按错误码筛选的 `details`。阶段可取 `preflight`、`execution`、`cleanup`、`transport`、`unknown`。客户端遇到未知版本、未知错误码或无效结构时返回 `BoxError`。仅当字段不存在时，才匹配旧 Runtime 消息开头的完整类名前缀。
+- `execute()` 默认等待 `max(300, spec.timeout_sec + 90 + 30)` 秒，分别为启动和清理预留 90 秒和 30 秒。显式 `timeout` 优先。`create_session()` 预留 300 秒供冷启动使用。
+- 执行、创建会话或启动托管进程时，RPC 超时或断连后不能直接重放。调度器将执行结果不明归为 `DELIVERY_UNKNOWN`。只有明确的 `BoxArtifactNotPreparedError` 允许补齐制品后重试，结构化错误还须满足 `phase=preflight`。
 - `BoxRuntimeClient` 是 ABC，供后续可能的非 RPC 实现复用
 
 包级别 `__init__.py` 显式导出：`BoxRuntimeClient`、`ActionRPCBoxClient`（commit `df9c722`）。
@@ -424,7 +445,7 @@ GitHub 安装路径由 Core HTTP 层下载归档，再交给 SkillRepository。S
 
 **已知缺陷**: 根路径 `/` 未拦截，用户 home 目录未拦截，是 denylist 而非 allowlist 策略。详见 [SaaS 阻塞项 S5](./box-issues.md)。
 
-### 3.9 Errors (`box/errors.py`, 33 行)
+### 3.9 Errors (`box/errors.py`, `box/error_codec.py`)
 
 | 异常类型 | 含义 |
 |----------|------|
@@ -434,6 +455,10 @@ GitHub 安装路径由 Core HTTP 层下载归档，再交给 SkillRepository。S
 | `BoxRuntimeUnavailableError` | Runtime 服务不可用 |
 | `BoxSessionConflictError` | session 已存在但 spec 不兼容 |
 | `BoxSessionNotFoundError` | session 不存在 |
+| `BoxSessionRetiredByTimeoutError` | 超时后回收的会话，兼容会话不存在，可携带 `details.retired_generation` |
+| `BoxExecutionOutcomeUnknownError` | Runtime 可能已开始执行，结果未知 |
+| `BoxStalePlacementError` | 放置代次过期，兼容 `PermissionError` |
+| `BoxFenceCapacityError` | 代次记录已满，兼容 `BoxCapacityExceededError` 和 `PermissionError` |
 | `BoxManagedProcessConflictError` | session 已有同名 process |
 | `BoxManagedProcessNotFoundError` | process 不存在 |
 

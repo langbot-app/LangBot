@@ -1,0 +1,19 @@
+# Can one LangBot instance connect multiple bots and platforms?
+
+> Yes. One LangBot instance can run multiple bots across different chat platforms simultaneously, sharing or binding separate Chats, Agents, and Message Policies.
+
+Yes. A single LangBot instance can connect multiple bots and multiple chat platforms simultaneously—you do not need to deploy a separate instance for each platform.
+
+## How Multi-Bot & Multi-Route Collaboration Works
+- **Multiple platforms online together**: Create multiple bots in one workspace, such as connecting a WeCom Customer Service bot, a Lark group bot, and a Telegram Bot at the same time.
+- **Flexible AI processor binding**: Multiple bots can share the same Chat or Agent, or use **Event Routes** to assign different models, knowledge bases, or workflows to different bots—or even different group chats under the same bot.
+- **Independent Message Policies**: Each bot has its own access control, group triggers, rate limits, and output policy, which can also be overridden per route.
+*(Note: The LangBot Cloud free tier includes 1 bot; upgrade your plan or self-host the open-source edition to create more bots.)*
+
+## Related Docs
+- Bots & Event Routes
+- Chat Configuration
+
+## Related FAQs
+- Which chat platforms does LangBot support?
+- How do I control who can use the bot (allowlist and denylist)?

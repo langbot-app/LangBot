@@ -9,6 +9,7 @@ import {
   openCloudPlans,
 } from '@/app/home/components/workspace-quota/useDailyMessageQuota';
 
+import { uiLocale } from '@/i18n/locale';
 export const DAILY_QUOTA_ERROR_CODE = 'daily_message_quota_exceeded';
 
 export function isDailyQuotaError(
@@ -51,7 +52,7 @@ export function DailyQuotaExceededCard({
           <p className="text-sm text-muted-foreground">
             {quota
               ? t('dailyMessageQuota.errorBody', {
-                  limit: quota.limit.toLocaleString(),
+                  limit: quota.limit.toLocaleString(uiLocale()),
                   time: formatQuotaReset(t, quota.resets_at),
                 })
               : error.message}
@@ -63,8 +64,8 @@ export function DailyQuotaExceededCard({
               </div>
               <span className="text-xs tabular-nums text-destructive">
                 {t('dailyMessageQuota.usage', {
-                  used: quota.used.toLocaleString(),
-                  limit: quota.limit.toLocaleString(),
+                  used: quota.used.toLocaleString(uiLocale()),
+                  limit: quota.limit.toLocaleString(uiLocale()),
                 })}
               </span>
             </div>

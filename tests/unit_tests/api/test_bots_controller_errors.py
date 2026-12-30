@@ -109,6 +109,7 @@ async def test_runtime_error_redacts_persisted_secrets_on_partial_update():
         sess_mgr=SimpleNamespace(session_list=[]),
         platform_mgr=SimpleNamespace(
             remove_bot=AsyncMock(),
+            prepare_adapter=AsyncMock(),
             load_bot=AsyncMock(side_effect=ValueError('Invalid app_secret: persisted-secret-value')),
         ),
     )

@@ -30,8 +30,8 @@ _BOX_WORKLOADS = frozenset({'noop', 'cpu', 'io', 'overlap'})
 
 
 def _validate_backend(box_backend):
-    if box_backend not in ('docker', 'host'):
-        raise ValueError('mixed Box fixtures require an explicitly selected docker or host backend')
+    if box_backend not in ('docker', 'host', 'opensandbox'):
+        raise ValueError('mixed Box fixtures require an explicitly selected docker, opensandbox or host backend')
 
 
 def extend_mixload_profile(profile, *, box_backend, enable_memory=False):
@@ -175,9 +175,9 @@ def configure_mock_scenarios(scenarios, *, box_backend, box_workload='overlap'):
 
     # File writes stay relative to the selected Box workdir. The first command
     # writes/reads, the second reads only, and both must produce the sentinel.
-    # Docker can additionally report the real container hostname. For host,
+    # Isolated containers report their real hostname. For host,
     # the external oracle uses the real persisted Box result session ID.
-    prefix = 'printf \'LB_BOX_HOST=%s\\n\' "$(hostname)"; ' if box_backend == 'docker' else ''
+    prefix = 'printf \'LB_BOX_HOST=%s\\n\' "$(hostname)"; ' if box_backend != 'host' else ''
     if box_workload == 'noop':
         commands = (
             f'{prefix}printf %s {_MOCK_SENTINEL} > {_BOX_FILE} && cat {_BOX_FILE}',

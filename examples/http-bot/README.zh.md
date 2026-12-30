@@ -7,7 +7,7 @@
 1→M 的多段回复。
 
 完整指南:[docs.langbot.app —— HTTP Bot](https://langbot.app/docs/zh/usage/platforms/http-bot)。
-机器可读的接口契约:[`docs/http-bot-openapi.json`](../../docs/http-bot-openapi.json)。
+机器可读的接口契约:[`dev-docs/http-bot-openapi.json`](../../dev-docs/http-bot-openapi.json)。
 
 ## 文件清单
 

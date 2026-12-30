@@ -340,8 +340,16 @@ def upgrade() -> None:
     if conn.dialect.name != 'postgresql':
         return
 
-    op.execute(sa.text('CREATE EXTENSION IF NOT EXISTS vector'))
     columns = _columns(conn, _VECTOR_TABLE)
+    # A fresh OSS database can run without the extension. Always migrate existing vectors.
+    config = op.get_context().config
+    if not columns and config is not None and config.attributes.get('skip_pgvector'):
+        if _LEGACY_TABLE in sa.inspect(conn).get_table_names():
+            raise RuntimeError(f'Interrupted pgvector migration left {_LEGACY_TABLE!r} behind')
+        # Distinguish a deliberately deferred install from a missing or damaged vector table.
+        op.execute("INSERT INTO metadata (key, value) VALUES ('oss_pgvector_deferred', '0013_tenant_pgvector')")
+        return
+    op.execute(sa.text('CREATE EXTENSION IF NOT EXISTS vector'))
     if columns:
         scoped_columns = {
             'workspace_uuid',
@@ -370,6 +378,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
+    if conn.dialect.name == 'postgresql' and sa.inspect(conn).has_table('metadata'):
+        op.execute("DELETE FROM metadata WHERE key = 'oss_pgvector_deferred'")
     if conn.dialect.name == 'postgresql' and _VECTOR_TABLE in sa.inspect(conn).get_table_names():
         _drop_all_policies(conn)
         op.drop_table(_VECTOR_TABLE)

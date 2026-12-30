@@ -102,9 +102,10 @@ async def test_engine_uses_parser_for_cron_cursor_and_skips_misfires():
         await late_scheduler.on_task_changed(late_task)
         late_clock.advance(1)
         await asyncio.gather(*await late_scheduler.tick_once())
-        late_run = await repository.list_tasks(WORKSPACE)
+        late_run = await repository.get_task(WORKSPACE, late_task.uuid)
         assert len(calls) == 1
-        assert any(item.last_run_status == 'misfired' for item in late_run)
+        assert late_run.last_run_status == 'misfired'
+        assert late_run.schedule_version == late_task.schedule_version + 1
     finally:
         await engine.dispose()
 
@@ -205,19 +206,22 @@ async def test_skipped_claim_does_not_consume_remaining_runs():
             next_run_at=dt.datetime(2026, 1, 2, 9),
         )
         assert run.status == 'skipped'
-        assert (await repository.get_task(WORKSPACE, task.uuid)).remaining_runs == 2
+        after_skip = await repository.get_task(WORKSPACE, task.uuid)
+        assert after_skip.remaining_runs == 2
+        assert after_skip.schedule_version == task.schedule_version + 1
     finally:
         await engine.dispose()
 
 
-async def test_temporary_failure_schedules_bounded_retry_without_moving_primary_cursor():
+@pytest.mark.parametrize('retry_succeeds', [True, False])
+async def test_temporary_failure_schedules_bounded_retry_without_moving_primary_cursor(retry_succeeds):
     engine, repository = await _repository()
     attempts = []
     registry = ExecutorRegistry()
 
     async def execute(context):
         attempts.append((context.attempt, context.trigger_source))
-        if context.attempt == 1:
+        if context.attempt == 1 or not retry_succeeds:
             return ScheduledExecutionResult.failure(ErrorBucket.TEMPORARY_UNAVAILABLE)
         return ScheduledExecutionResult.success()
 
@@ -235,9 +239,18 @@ async def test_temporary_failure_schedules_bounded_retry_without_moving_primary_
             next_run_at=dt.datetime(2026, 1, 2, 9),
         )
         await scheduler.execute_run(run, task)
-        await asyncio.sleep(0.2)
+        # Zero backoff dispatches a worker before execute_run returns. Join its
+        # completion write before inspecting attempts and the next occurrence.
+        await asyncio.wait_for(asyncio.gather(*scheduler._in_flight), timeout=10)
         assert attempts == [(1, 'schedule'), (2, 'retry')]
-        assert (await repository.get_task(WORKSPACE, task.uuid)).next_run_at == dt.datetime(2026, 1, 2, 9)
+        runs = await repository.list_runs(WORKSPACE, task.uuid)
+        assert sorted((row.attempt, row.status) for row in runs) == [
+            (1, 'failed'),
+            (2, 'completed' if retry_succeeds else 'failed'),
+        ]
+        stored = await repository.get_task(WORKSPACE, task.uuid)
+        assert stored.next_run_at == dt.datetime(2026, 1, 2, 9)
+        assert stored.remaining_runs == 1
     finally:
         await scheduler.shutdown() if 'scheduler' in locals() else None
         await engine.dispose()

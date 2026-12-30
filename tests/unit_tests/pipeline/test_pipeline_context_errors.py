@@ -269,7 +269,7 @@ async def test_command_settings_missing_bot_and_failing_fallback_use_defaults():
 async def test_aggregator_delayed_flush_handles_cancel_and_stale_workspace(monkeypatch):
     app = FakeApp()
     aggregator = aggregator_module.MessageAggregator(app)
-    key = aggregator._get_aggregation_key(context(), 'bot-1', text_query().launcher_type, 7, None)
+    key = aggregator._get_aggregation_key(context(), 'bot-1', text_query().launcher_type, 7, None, sender_id=7)
 
     monkeypatch.setattr(aggregator_module.asyncio, 'sleep', AsyncMock(side_effect=asyncio.CancelledError))
     await aggregator._delayed_flush(key, 0, context())

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: EventListener
+metadata:
+  name: xmas
+  label:
+    en_US: Christmas hat listener
+    zh_Hans: 圣诞帽监听器
+spec:
+execution:
+  python:
+    path: xmas.py
+    attr: XmasHatListener

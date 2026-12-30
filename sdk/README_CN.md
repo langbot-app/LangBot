@@ -11,7 +11,7 @@
 [English](README.md) / 简体中文
 
 [文档](https://langbot.app/docs/zh/plugin/dev/tutor) ·
-[插件市场](https://space.langbot.app) ·
+[插件市场](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=sdk_readme_cn_space) ·
 [LangBot](https://github.com/langbot-app/LangBot)
 
 </div>
@@ -52,7 +52,7 @@ lbp --help
 | 命令 | 作用 |
 | --- | --- |
 | `lbp init <name>` | 初始化一个插件项目 |
-| `lbp comp <Type>` | 生成组件（Command / Tool / EventListener / KnowledgeEngine / Parser / Page） |
+| `lbp comp <Type>` | 生成组件（Command / Tool / EventListener / KnowledgeEngine / Page） |
 | `lbp run` | 针对运行中的 LangBot 运行 / 远程调试插件 |
 | `lbp build` | 将插件打包为可分发的 zip |
 | `lbp publish` | 发布到 LangBot 插件市场 |
@@ -69,7 +69,6 @@ lbp --help
 - **Tool** —— 供 AI Agent 调用的 LLM 工具函数
 - **EventListener** —— 消息流水线事件的处理器
 - **KnowledgeEngine** —— 用于 RAG 的自定义知识库检索
-- **Parser** —— 自定义消息 / 内容解析
 - **Page** —— 嵌入 LangBot 管理面板的自定义网页
 
 ## ExecutionAPI 操作一览与作用域说明

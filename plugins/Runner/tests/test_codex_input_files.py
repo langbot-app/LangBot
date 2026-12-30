@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import os
 import stat
@@ -12,18 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from langbot_plugin.api.agent_tools import local_inputs as files
 
-ROOT = Path(__file__).resolve().parents[1] / "codex-agent"
-
-
-def _load(name):
-    spec = importlib.util.spec_from_file_location(f"codex_{name}", ROOT / "pkg" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-files = _load("input_files")
 MIB = 1024 * 1024
 
 
@@ -83,14 +72,6 @@ def test_empty_file_and_older_host_fallback(tmp_path):
     assert api.calls == [("att-1", None)]
     entry = _deliver(_ctx(_attachment(), chunks=False, whole=False), api, tmp_path)[0]
     assert "cannot transfer" in entry["unavailable"] and "path" not in entry
-
-
-def test_older_sdk_without_the_chunk_method_falls_back(tmp_path):
-    api = SimpleNamespace(read_input_attachment=_API(b"old").read_input_attachment)
-    ctx = _ctx(_attachment())
-    assert Path(_deliver(ctx, api, tmp_path)[0]["path"]).read_bytes() == b"old"
-    del ctx.context.available_apis.input_attachment_chunks
-    assert _deliver(ctx, _API(b"x"), tmp_path)[0]["size"] == 1
 
 
 @pytest.mark.parametrize(
@@ -186,17 +167,16 @@ def test_message_without_attachments_is_unchanged(tmp_path):
 
 @pytest.mark.asyncio
 async def test_shared_input_reader_can_select_only_protocol_attachments(tmp_path):
-    shared = pytest.importorskip("langbot_plugin.api.agent_tools.local_inputs")
     document, image = _attachment("att-1", "sheet.xlsx"), _attachment("att-2", "chart.png")
     ctx, api = _ctx(document, image), _API(b"original")
     config = {"location": "local", "workspace": str(tmp_path)}
-    (entry,) = await shared.local_attachment_entries(ctx, lambda: api, config, attachments=[document])
+    (entry,) = await files.local_attachment_entries(ctx, lambda: api, config, attachments=[document])
     assert Path(entry["path"]).read_bytes() == b"original" and entry["name"] == "sheet.xlsx"
     assert api.calls == [("att-1", 0)]
     assert ctx.input.attachments == [document, image]
 
 
-def test_repeated_attachment_keeps_the_first_file_on_older_sdk(tmp_path):
+def test_repeated_attachment_keeps_the_first_file(tmp_path):
     item = _attachment()
     api = _API(b"original")
     first, duplicate = _deliver(_ctx(item, item), api, tmp_path)

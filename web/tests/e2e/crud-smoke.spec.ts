@@ -348,27 +348,47 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page).toHaveURL(/\/home\/knowledge\?id=knowledge-1$/);
     await page.reload();
+    const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
     await expect(
-      page.getByRole('heading', { name: /Support Knowledge/ }),
+      breadcrumb.getByText('Support Knowledge', { exact: true }),
     ).toBeVisible();
-    await expect(page.locator('input[name="name"]')).toHaveCount(0);
-    const engineSettings = page.locator('[data-slot="card"]').filter({
-      has: page.getByText('Engine Settings', { exact: true }),
-    });
-    await expect(engineSettings.getByRole('combobox')).toBeVisible();
+    // This engine collects settings on the draft before initialization.
+    await expect(page.locator('input[name="name"]')).toHaveValue(
+      'Support Knowledge',
+    );
+    const engineCard = page.locator('[data-guide="knowledge-engine"]');
+    await expect(
+      engineCard.locator('[data-guide="knowledge-engine-name"]'),
+    ).toHaveText('Minimal Knowledge Engine');
 
-    await page.getByRole('button', { name: 'Edit basic information' }).click();
-    const kbInfoDialog = page.getByRole('dialog');
-    await kbInfoDialog.getByLabel('Name').fill('Support Knowledge Updated');
-    await kbInfoDialog
-      .getByLabel('Description')
+    await page.locator('input[name="name"]').fill('Support Knowledge Updated');
+    await page
+      .locator('input[name="description"]')
       .fill('Updated source material for support answers.');
-    await kbInfoDialog.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: 'Icon' }).click();
+    await page.getByRole('button', { name: '🚀', exact: true }).click();
+    await save(page);
     await expect(
-      page.getByRole('heading', { name: /Support Knowledge Updated/ }),
+      breadcrumb.getByText('Support Knowledge Updated', { exact: true }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: /^Delete$/ }).click();
+    await page.reload();
+    await expect(page.getByPlaceholder('Enter query text...')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Delete/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Knowledge base settings',
+    });
+    await expect(dialog.locator('input[name="name"]')).toHaveValue(
+      'Support Knowledge Updated',
+    );
+    await expect(dialog.locator('input[name="description"]')).toHaveValue(
+      'Updated source material for support answers.',
+    );
+    await expect(dialog.getByRole('button', { name: 'Icon' })).toHaveText('🚀');
+    await dialog
+      .getByRole('button', { name: 'Delete this knowledge base' })
+      .click();
     await confirmDelete(page, '/api/v1/knowledge/bases/knowledge-1');
 
     await expect(page).toHaveURL(/\/home\/knowledge$/);
@@ -379,6 +399,33 @@ test.describe('frontend CRUD smoke flows', () => {
     await expect(
       page.getByText('Support Knowledge Updated', { exact: true }),
     ).toHaveCount(0);
+  });
+
+  test('keeps same-named MCP and Skill links unique after sidebar reordering', async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, {
+      authenticated: true,
+      mcpServers: [{ name: 'demo' }],
+      skills: [{ name: 'demo', display_name: 'demo' }],
+      storage: { sidebar_sections: JSON.stringify({ plugins: true }) },
+    });
+    await page.goto('/home/mcp?id=new');
+    const sidebar = page.locator('[data-slot="sidebar"]');
+    const mcp = sidebar.locator('a[href="/home/mcp?id=demo"]');
+    const skill = sidebar.locator('a[href="/home/skills?id=demo"]');
+    await expect(mcp).toBeVisible();
+    await expect(skill).toBeVisible();
+
+    await page.locator('input[name="name"]').fill('alpha');
+    await page
+      .locator('input[name="url"]')
+      .fill('https://mcp.example.test/sse');
+    await submit(page);
+
+    await expect(sidebar.locator('a[href="/home/mcp?id=alpha"]')).toBeVisible();
+    await expect(mcp).toHaveCount(1);
+    await expect(skill).toHaveCount(1);
   });
 
   test('creates, edits, and deletes an MCP server', async ({ page }) => {

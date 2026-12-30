@@ -64,20 +64,17 @@ class VersionManager:
         Compares the first three segments (major.minor.patch) only.
         Returns False if the major version differs (breaking change boundary).
         """
-        if not new_tag or not old_tag or new_tag == old_tag:
-            return False
 
-        new_parts = new_tag.split('.')
-        old_parts = old_tag.split('.')
+        def release(tag: str):
+            if not isinstance(tag, str):
+                return None
+            parts = tag.removeprefix('v').split('.', 3)[:3]
+            if len(parts) != 3 or not all(part.isdecimal() for part in parts):
+                return None
+            return tuple(map(int, parts))
 
-        # Different major version — not considered an upgrade
-        if new_parts[0] != old_parts[0]:
-            return False
-
-        if len(new_parts) < 4:
-            return True
-
-        return '.'.join(new_parts[:3]) != '.'.join(old_parts[:3])
+        new, old = release(new_tag), release(old_tag)
+        return new is not None and old is not None and new[0] == old[0] and new > old
 
     async def show_version_update(self) -> typing.Tuple[str, int]:
         try:

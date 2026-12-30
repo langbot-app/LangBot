@@ -80,7 +80,6 @@ try {
     ["agent-runner", "langbot-agent-runner", ["-m", "pytest", "tests", "-q"]],
     ["control-plane", "langbot-agent-control-plane", ["-m", "pytest", "tests", "-q"]],
     ["longterm-memory", "langbot-longterm-memory", ["-m", "pytest", "tests", "-q"]],
-    ["parser", "langbot-parser", ["-m", "pytest", "tests", "-q"]],
     ["rag", "langbot-rag", ["-m", "pytest", "tests", "-q"]],
     ["skill-authoring", "langbot-skill-authoring", ["-m", "pytest", "tests", "-q"]],
     ["local-agent", "langbot-local-agent", ["-m", "pytest", "tests", "-q"]],

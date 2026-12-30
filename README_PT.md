@@ -1,16 +1,21 @@
-<p align="center">
-<a href="https://langbot.app">
-<img width="130" src="res/logo-blue.png" alt="LangBot"/>
-</a>
+<h1 align="center">
+  <a href="https://langbot.app/#gh-light-mode-only"><img src="res/brand/readme-light-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+  <a href="https://langbot.app/#gh-dark-mode-only"><img src="res/brand/readme-dark-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+</h1>
 
 <div align="center">
 
-<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
+<p><strong>Agentes de IA que trabalham nos seus chats</strong></p>
 
-<h3>Agentes de IA que trabalham nos seus chats</h3>
-<h4>Leve assistentes de IA para Slack, Discord, Telegram, WeChat, QQ, Lark e outros apps de chat para cuidar da sua comunidade, tirar o trabalho rotineiro da sua equipe e responder às perguntas dos clientes. Código aberto: hospede você mesmo ou use online.</h4>
+<p>Leve assistentes de IA para Slack, Discord, Telegram, WeChat, QQ, Lark e outros apps de chat para cuidar da sua comunidade, tirar o trabalho rotineiro da sua equipe e responder às perguntas dos clientes. Código aberto: hospede você mesmo ou use online.</p>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / Português
+<a href="https://langbot.app">Site</a> ｜
+<a href="https://langbot.app/docs/en/insight/guide">Documentação</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_pt_cloud">Usar online</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_pt_market">Loja de extensões</a> ｜
+<a href="https://langbot.app/en/roadmap">Roadmap</a>
+
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / Português / [हिन्दी](README_HI.md) / [العربية](README_AR.md) / [ไทย](README_TH.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -18,15 +23,9 @@
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
-<a href="https://langbot.app">Site</a> ｜
-<a href="https://langbot.app/docs/en/insight/guide">Documentação</a> ｜
-<a href="https://cloud.langbot.app">Usar online</a> ｜
-<a href="https://space.langbot.app/market">Loja de extensões</a> ｜
-<a href="https://langbot.app/en/roadmap">Roadmap</a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 </div>
-
-</p>
 
 ---
 
@@ -49,9 +48,9 @@ Começar leva três passos: escolha um app de chat, escolha uma IA e envie uma m
 
 ### LangBot Cloud (recomendado)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Use LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_pt_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_pt_cloud)
 
 Sem escrever código e sem alugar servidor. O plano gratuito inclui o LangBot Models, então você não precisa de uma chave de API própria, e plataformas como o QQ se conectam com a leitura de um QR code.
 
@@ -86,15 +85,17 @@ Isso instala o [lbctl](https://github.com/langbot-app/langbot-cli), a CLI do Lan
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+Para incluir o serviço de renderização de HTML, use `--profile all`.
 
 ### Mais formas de implantar
 
-[![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
+[![Deploy on Sealos](https://cdn.jsdelivr.net/gh/labring-actions/templates@main/Deploy-on-Sealos.svg)](https://sealos.io/products/app-store/langbot)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-Veja na documentação: [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manual](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+Veja na documentação: [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manual](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes) · [fnOS](https://langbot.app/docs/en/deploy/langbot/one-click/fnos)
 
 ---
 
@@ -131,6 +132,7 @@ Estes adaptadores são mantidos pela comunidade e ficam fora da cobertura de tes
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Para detalhes de cada plataforma, como streaming e suporte a mídia, veja [Recursos por plataforma](https://langbot.app/docs/en/insight/platform-features).
 
@@ -150,7 +152,7 @@ A lista completa de provedores está na [documentação](https://langbot.app/doc
 - **Funciona com a IA que você já tem**: Escolha um modelo, conecte um aplicativo do Dify, Coze ou n8n que já existe ou carregue seus documentos em uma base de conhecimento.
 - **Fluxos de trabalho para tarefas repetitivas**: Diga ao assistente do espaço de trabalho o que você quer automatizar: ele monta o fluxo no canvas, executa um teste e o ativa depois da sua confirmação.
 
-As conversas têm contexto de vários turnos, chamadas de ferramentas, imagens e arquivos, respostas em streaming e um sandbox de código isolado. Bots, processadores (Chat / Agente / Fluxo de trabalho) e bases de conhecimento são gerenciados no painel web, sem editar arquivos de configuração à mão, e você pode convidar colegas para colaborar. Para adicionar mais recursos, instale plugins, servidores MCP e Skills pela [loja de extensões](https://space.langbot.app/market) ou escreva o seu próprio plugin. Mais detalhes em [Recursos](https://langbot.app/docs/en/insight/features).
+As conversas têm contexto de vários turnos, chamadas de ferramentas, imagens e arquivos, respostas em streaming e um sandbox de código isolado. Bots, processadores (Chat / Agente / Fluxo de trabalho) e bases de conhecimento são gerenciados no painel web, sem editar arquivos de configuração à mão, e você pode convidar colegas para colaborar. Para adicionar mais recursos, instale plugins, servidores MCP e Skills pela [loja de extensões](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_pt_market) ou escreva o seu próprio plugin. Mais detalhes em [Recursos](https://langbot.app/docs/en/insight/features).
 
 ### Feito para a operação de empresas e equipes
 
@@ -177,7 +179,7 @@ O repositório e as ferramentas também oferecem interfaces estruturadas para ag
 - **`skills/` no repositório**: O diretório [`skills/`](skills/) cobre desenvolvimento de plugins, desenvolvimento do núcleo, testes de ponta a ponta, implantação e uso de MCP.
 - **`AGENTS.md`**: Incluído no repositório ([`AGENTS.md`](AGENTS.md)), com notas de arquitetura e convenções de desenvolvimento.
 - **`llms.txt`**: Instruções para agentes de IA em `https://langbot.app/llms.txt`.
-- **Servidor MCP do LangBot Space**: O [LangBot Space](https://space.langbot.app) oferece um servidor MCP (autenticado com um Personal Access Token) para que agentes pesquisem e consultem plugins, servidores MCP e Skills da loja de extensões.
+- **Servidor MCP do LangBot Space**: O [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_pt_space) oferece um servidor MCP (autenticado com um Personal Access Token) para que agentes pesquisem e consultem plugins, servidores MCP e Skills da loja de extensões.
 
 ---
 
@@ -198,3 +200,12 @@ Obrigado a todos os [contribuidores](https://github.com/langbot-app/LangBot/grap
 </a>
 
 [Código-fonte da documentação](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## Patrocínio
+
+Se o LangBot é útil para você, considere patrocinar o projeto. Seu apoio ajuda a financiar o desenvolvimento e a manutenção contínuos:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)

@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 import tomllib
 import typing
 import uuid
@@ -26,8 +27,12 @@ from langbot_plugin.api.agent_tools.coding_relay import (
     get_agent_runtime_daemon_hub,
 )
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
+from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
+from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs, LocalOutputTools
 from langbot_plugin.api.agent_tools.mcp_access import AgentRunMCPAccess
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
+from langbot_plugin.api.agent_tools.runtime_support import local_workspace, session_guard, terminate_process_group
+from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.runner import (
     InteractionAction,
@@ -39,24 +44,16 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerResult,
 )
 
-# Older supported SDKs still use the original Codex attachment reader.
-try:
-    from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
-except ModuleNotFoundError as exc:
-    if exc.name != "langbot_plugin.api.agent_tools.local_inputs":
-        raise
-    from pkg.input_files import deliver_attachments
-from langbot_plugin.api.agent_tools.runtime_support import local_workspace, session_guard, terminate_process_group
-from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
-
 from pkg import desktop
-from pkg.scheduled_input import turn_input
 
 SESSION_STATE_KEY = "external.codex_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
 DEFAULT_TIMEOUT_SECONDS = 1800.0
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 CODEX_STDIO_LIMIT_BYTES = 16 * 1024 * 1024
+# Both the delta and the cumulative snapshot go into a 1 MiB SDK frame.
+# Leave room for the envelope even at 12 JSON bytes per Unicode character.
+MAX_COALESCED_CHARS = 32 * 1024
 logger = logging.getLogger(__name__)
 
 APPROVAL_METHOD_CATEGORIES = {
@@ -325,11 +322,27 @@ def _per_run_home_name(home_key: str) -> str:
     return f"{_safe_home_name(home_key)}-{uuid.uuid4().hex[:12]}"
 
 
+def _user_home() -> Path:
+    try:
+        return Path.home()
+    except RuntimeError:
+        if sys.platform != "win32":
+            raise
+    # Plugin Runtimes up to SDK 0.7.38 start Windows workers without USERPROFILE,
+    # so ask Windows for the profile folder, as the Codex CLI itself does.
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(260)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 0x28, None, 0, buffer) != 0 or not buffer.value:  # CSIDL_PROFILE
+        raise RuntimeError("Could not determine the Windows user folder. Set CODEX_HOME in the Runner's env-json.")
+    return Path(buffer.value)
+
+
 def _shared_codex_home(env: dict[str, str]) -> Path:
     configured = env.get("CODEX_HOME") or os.environ.get("CODEX_HOME")
     if configured:
         return Path(configured).expanduser()
-    return Path.home() / ".codex"
+    return _user_home() / ".codex"
 
 
 def _pending_session_tool_calls(shared_home: Path, session_id: str) -> set[str]:
@@ -528,10 +541,6 @@ def _remote_shell_command(
     lines.extend(_remote_codex_home_lines(home_key, read_mcp_from_stdin=read_mcp_from_stdin))
     lines.append(f"exec {shlex.join(argv)}")
     return f"bash -lc {shlex.quote(chr(10).join(lines))}"
-
-
-def _input_text(ctx: RunnerContext) -> str:
-    return turn_input(ctx, ctx.input.to_text().strip())
 
 
 def _interaction_from_questions(
@@ -862,8 +871,6 @@ class NativeCodexRunner(Runner):
         api = self.get_run_api(ctx)
         tools = {}
         if outputs := config.get("_local_outputs"):
-            from langbot_plugin.api.agent_tools.local_outputs import LocalOutputTools
-
             tools["tools"] = LocalOutputTools(api, ctx, outputs)
         access = AgentRunMCPAccess(
             api,
@@ -903,11 +910,11 @@ class NativeCodexRunner(Runner):
 
     async def _reject_pending(self, ctx, terminal):
         """Older hosts can still enqueue steering during a desktop turn. Never replay it."""
-        caps = getattr(getattr(ctx, "context", None), "available_apis", None)
-        if not getattr(caps, "steering_pull", False):
+        caps = ctx.context.available_apis
+        if not caps.steering_pull:
             return
         api = self.get_run_api(ctx)
-        claim = getattr(caps, "steering_ack", False) is True
+        claim = caps.steering_ack
         for _ in range(100):
             batch = (
                 await api.steering_pull(mode="all", limit=1, claim=True)
@@ -966,9 +973,10 @@ class NativeCodexRunner(Runner):
         outputs = None
         try:
             config = self._validate_config(ctx)
-            if getattr(ctx, "session_control", None) is not None:
-                raise desktop.DesktopError("Session controls require a compatible plugin SDK.")
-            prompt = _input_text(ctx)
+            if ctx.session_control is not None:
+                raise desktop.DesktopError("Session controls must use manage_session.")
+            prompt = ctx.input.to_text().strip()
+            command = None
             if config["desktop_owners"]:
                 desktop.authorize(
                     ctx, config["desktop_owners"], config, os.getenv("LANGBOT_PLUGIN_RUNTIME_PROFILE") == "shared"
@@ -978,11 +986,13 @@ class NativeCodexRunner(Runner):
                     raise desktop.DesktopError("Use the enabled session commands shown in /help.")
                 if command and (ctx.input.attachments or ctx.runtime.metadata.get("recovery")):
                     raise desktop.DesktopError("Send commands as a separate text message.")
-                if not command:
-                    attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
-                    prompt = "\n\n".join(part for part in (prompt, attachments) if part)
-                    if not prompt:
-                        raise NativeCliError("input text is required", code="codex.empty_input")
+            if not command:
+                attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
+                prompt = "\n\n".join(part for part in (prompt, attachments) if part)
+                prompt = ctx.get_turn_input(prompt)
+                if not prompt:
+                    raise NativeCliError("input text is required", code="codex.empty_input")
+            if config["desktop_owners"]:
                 async with contextlib.aclosing(self._desktop_events(ctx, config, command, prompt)) as events:
                     async for result in events:
                         if result.type in ("run.completed", "run.failed"):
@@ -990,12 +1000,7 @@ class NativeCodexRunner(Runner):
                                 yield notice
                         yield result
                 return
-            attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
-            prompt = "\n\n".join(part for part in (prompt, attachments) if part)
-            if not prompt:
-                raise NativeCliError("input text is required", code="codex.empty_input")
-
-            caps = getattr(getattr(ctx, "context", None), "available_apis", None)
+            caps = ctx.context.available_apis
             if (
                 config["location"] == "local"
                 and config["local_output_files"]
@@ -1003,17 +1008,11 @@ class NativeCodexRunner(Runner):
                 and not any(
                     isinstance(item, dict) and item.get("name") == "langbot_agent" for item in config["mcp_servers"]
                 )
-                and getattr(caps, "run_outputs", False)
+                and caps.run_outputs
             ):
-                try:
-                    from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs
-                except ModuleNotFoundError as exc:
-                    if exc.name != "langbot_plugin.api.agent_tools.local_outputs":
-                        raise
-                else:
-                    outputs = await cleanup.enter_async_context(LocalOutputs.for_run(ctx, config["workspace"]))
-                    if outputs is not None:
-                        config["_local_outputs"] = outputs
+                outputs = await cleanup.enter_async_context(LocalOutputs.for_run(ctx, config["workspace"]))
+                if outputs is not None:
+                    config["_local_outputs"] = outputs
 
             def run_turn(turn_prompt: str, resume_session_id: str) -> typing.AsyncGenerator[RunnerResult, None]:
                 if config["location"] == "daemon":
@@ -1359,7 +1358,10 @@ class _CodexAppServerClient:
         self.streaming = streaming
         self.next_id = 0
         self.pending: dict[int, asyncio.Future[typing.Any]] = {}
-        self.events: asyncio.Queue[dict[str, typing.Any]] = asyncio.Queue()
+        self.events: asyncio.Queue[tuple[list[str], bool]] = asyncio.Queue()
+        self._pending_commentary: list[str] | None = None
+        self._progress_chars = 0
+        self._sent_text = ""
         self.turn_done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self.thread_id = ""
         self.turn_started = False
@@ -1558,6 +1560,7 @@ class _CodexAppServerClient:
         future.set_result(raw.get("result"))
 
     async def handle_server_request(self, raw: dict[str, typing.Any]) -> None:
+        self._pending_commentary = None
         request_id = raw.get("id")
         method = str(raw.get("method") or "")
         if method == "item/permissions/requestApproval":
@@ -1645,6 +1648,7 @@ class _CodexAppServerClient:
         await self.handle_raw_notification(method, params)
 
     async def handle_legacy_event(self, msg: dict[str, typing.Any]) -> None:
+        self._pending_commentary = None
         msg_type = str(msg.get("type") or "")
         if msg_type == "task_started":
             self.turn_started = True
@@ -1658,6 +1662,15 @@ class _CodexAppServerClient:
             self.finish_turn(error="turn was aborted")
 
     async def handle_raw_notification(self, method: str, params: dict[str, typing.Any]) -> None:
+        # Only adjacent commentary may share a frame. Tool and turn boundaries
+        # close the batch, while token notifications carry no new snapshot.
+        item = params.get("item")
+        if method != "item/agentMessage/delta" and not (
+            isinstance(item, dict)
+            and item.get("type") == "agentMessage"
+            and (method == "item/started" or (method == "item/completed" and item.get("phase") == "commentary"))
+        ):
+            self._pending_commentary = None
         if method == "turn/started":
             self.turn_started = True
             return
@@ -1701,11 +1714,11 @@ class _CodexAppServerClient:
             text = item.get("text")
             is_final = item.get("phase") == "final_answer"
             if isinstance(text, str) and text:
-                await self.emit_text(text, is_final=is_final)
+                await self.emit_text(text, is_final=is_final, commentary=item.get("phase") == "commentary")
             if is_final and self.turn_started:
                 self.finish_turn()
 
-    async def emit_text(self, text: str, *, is_final: bool = False) -> None:
+    async def emit_text(self, text: str, *, is_final: bool = False, commentary: bool = False) -> None:
         if is_final and self.final_chunk_emitted:
             return
         duplicate = bool(self.final_parts and self.final_parts[-1] == text)
@@ -1719,24 +1732,36 @@ class _CodexAppServerClient:
             self.final_parts.append(text)
         if not self.streaming:
             return
-        all_content = "".join(self.final_parts)
+        # Keep the first update immediate. Never block stdout on the consumer:
+        # the same reader also handles RPC replies and approval requests.
+        self._progress_chars += len(text)
+        can_merge = commentary and len(self.final_parts) > 1 and self._progress_chars <= MAX_COALESCED_CHARS
+        if can_merge and self._pending_commentary is not None:
+            self._pending_commentary.append(text)
+            return
+        batch = [text]
+        self._pending_commentary = batch if can_merge else None
+        if is_final:
+            self.final_chunk_emitted = True
+        await self.events.put((batch, is_final))
+
+    def _message_delta(self, event: tuple[list[str], bool]) -> dict[str, typing.Any]:
+        batch, is_final = event
+        if batch is self._pending_commentary:
+            self._pending_commentary = None
+        # Materialize only delivered snapshots, never mutate a yielded chunk.
+        text = "".join(batch)
+        self._sent_text = text if is_final else self._sent_text + text
         self.sequence += 1
         chunk = {
             "role": "assistant",
             "content": text,
-            "all_content": all_content,
+            "all_content": self._sent_text,
             "msg_sequence": self.sequence,
         }
         if is_final:
             chunk["is_final"] = True
-            self.final_chunk_emitted = True
-        await self.events.put(
-            {
-                "type": "message.delta",
-                "sequence": self.sequence,
-                "data": {"chunk": chunk},
-            }
-        )
+        return {"type": "message.delta", "sequence": self.sequence, "data": {"chunk": chunk}}
 
     def finish_turn(self, error: str = "") -> None:
         if error and not self.final_error:
@@ -1751,13 +1776,13 @@ class _CodexAppServerClient:
         while True:
             if self.turn_done.done():
                 while not self.events.empty():
-                    yield await self.events.get()
+                    yield self._message_delta(await self.events.get())
                 await self.turn_done
                 return
             get_task = asyncio.create_task(self.events.get())
             done, _ = await asyncio.wait({get_task, self.turn_done}, return_when=asyncio.FIRST_COMPLETED)
             if get_task in done:
-                yield get_task.result()
+                yield self._message_delta(get_task.result())
             else:
                 get_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -1768,7 +1793,7 @@ def serialize_codex_session(function):
     @functools.wraps(function)
     async def wrapped(*args, **kwargs):
         env = kwargs.get("env") or {}
-        home = Path(env.get("CODEX_HOME") or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        home = Path(env.get("CODEX_HOME") or os.environ.get("CODEX_HOME") or _user_home() / ".codex")
         # Per-run homes link to the installation's common sessions directory.
         async with session_guard(str((home / "sessions").resolve()), kwargs.get("resume_session_id") or ""):
             async with contextlib.aclosing(function(*args, **kwargs)) as stream:

@@ -16,6 +16,8 @@ class WorkflowsRouterGroup(group.RouterGroup):
         try:
             return self.success(data=await self.ap.application_api.execute(operation, context, payload))
         except ApplicationAPIException as exc:
+            if exc.error.code == 'config_conflict':
+                return self.http_status(409, exc.error.code, exc.error.message)
             return self.http_status(exc.error.status_code, -1, exc.error.message)
 
     @staticmethod
@@ -47,7 +49,7 @@ class WorkflowsRouterGroup(group.RouterGroup):
 
             async def run():
                 workflow = await self.ap.workflow_service.get_workflow(bot.execution_context, workflow_uuid)
-                if not workflow or not workflow.get('is_enabled', True):
+                if not workflow:
                     return None
                 trigger = next(
                     (
@@ -132,10 +134,14 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
+            data = await quart.request.json
+            expected = quart.request.headers.get('X-LangBot-Config-Revision')
+            if expected is not None and isinstance(data, dict):
+                data = {**data, 'config_revision': expected}
             return await self._execute(
                 request_context,
                 'workflow.update',
-                {'workflow_uuid': workflow_uuid, 'workflow_data': await quart.request.json, 'include_secret': True},
+                {'workflow_uuid': workflow_uuid, 'workflow_data': data, 'include_secret': True},
             )
 
         @self.route(
@@ -204,7 +210,19 @@ class WorkflowsRouterGroup(group.RouterGroup):
             payload = await quart.request.json
             if not isinstance(payload, dict):
                 return self.http_status(400, -1, 'The request body must be a JSON object')
-            keys = ('session_type', 'graph', 'triggers', 'event', 'start', 'payload', 'memory', 'history', 'session_id')
+            keys = (
+                'session_type',
+                'graph',
+                'triggers',
+                'event',
+                'start',
+                'payload',
+                'memory',
+                'history',
+                'session_id',
+                'interactive',
+                'answer',
+            )
             return await self._execute(
                 request_context,
                 'workflow.test',
@@ -245,7 +263,13 @@ class WorkflowsRouterGroup(group.RouterGroup):
         )
         async def _(workflow_uuid: str, version: int, request_context: RequestContext) -> str:
             return await self._execute(
-                request_context, 'workflow.version.restore', {'workflow_uuid': workflow_uuid, 'version': version}
+                request_context,
+                'workflow.version.restore',
+                {
+                    'workflow_uuid': workflow_uuid,
+                    'version': version,
+                    'expected_revision': quart.request.headers.get('X-LangBot-Config-Revision'),
+                },
             )
 
         async def body() -> dict | None:

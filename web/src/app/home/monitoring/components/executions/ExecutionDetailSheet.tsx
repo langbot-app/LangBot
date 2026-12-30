@@ -55,6 +55,7 @@ import PolicyTimeline from './PolicyTimeline';
 import WebhookRequestView from './WebhookRequestView';
 import type { WebhookRequestPreview } from '@/app/infra/entities/api/monitoring-executions';
 
+import { uiLocale } from '@/i18n/locale';
 export type ExecutionSelection = Pick<ExecutionRow, 'id'> & {
   source: ExecutionRow['source'] | 'auto';
   /** The workflow of a workflow run, whose own page shows the run. */
@@ -399,7 +400,9 @@ export default function ExecutionDetailSheet({
                 <span>{formatRunDuration(item.duration)}</span>
               )}
               {typeof item.total_tokens === 'number' && (
-                <span>{item.total_tokens.toLocaleString()} Token</span>
+                <span>
+                  {item.total_tokens.toLocaleString(uiLocale())} Token
+                </span>
               )}
             </div>
             <Value value={item.error_message} />
@@ -842,7 +845,8 @@ export default function ExecutionDetailSheet({
                     ],
                     [
                       t('monitoring.llmCalls.totalTokens'),
-                      record.usage?.total_tokens?.toLocaleString() ?? '—',
+                      record.usage?.total_tokens?.toLocaleString(uiLocale()) ??
+                        '—',
                     ],
                     [
                       t('monitoring.unified.deliveries'),

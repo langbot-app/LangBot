@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from uuid import UUID
 
-from pydantic import Field, create_model
+from pydantic import Field, create_model, model_validator
 
 from ..authz import Permission, require_permission
 from ..context import PrincipalType
@@ -28,6 +28,8 @@ def _pipeline_result(arguments, result):
     from ...message_policy.schema import ignored_config_keys
 
     ignored = ignored_config_keys(arguments['pipeline_data'].get('config'))
+    if 'pipeline_uuid' in arguments and arguments.get('expected_revision') is not None:
+        return {'revision': result, **({'ignored_keys': ignored} if ignored else {})}
     if not ignored:
         return result
     return {'ignored_keys': ignored} if 'pipeline_uuid' in arguments else {'uuid': result, 'ignored_keys': ignored}
@@ -48,6 +50,9 @@ _PROVIDER_RESOURCE = replace(_PROVIDER, adapt_result=_require_resource)
 _MANAGED = _ServicePolicy(secret_permission=Permission.RESOURCE_MANAGE)
 _MANAGED_RESOURCE = replace(_MANAGED, adapt_result=_require_resource)
 _MEMBER = _ServicePolicy(principals=frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY}))
+_MEMBER_RESOURCE = replace(_MEMBER, adapt_result=_require_resource)
+_DOCUMENT_EDITOR = _ServicePolicy(principals=_MEMBER.principals | {PrincipalType.PROCESSOR})
+_DOCUMENT_READER = replace(_DOCUMENT_EDITOR, adapt_result=_require_resource)
 _PLUGIN = _ServicePolicy(principals=frozenset({PrincipalType.PLUGIN}), authorization_order='permission_first')
 _PLUGIN_RESOURCE = replace(_PLUGIN, adapt_result=_require_resource)
 
@@ -582,6 +587,36 @@ _BINDINGS = (
         False,
     ),
     ('agent.list', 'agent_service', 'agent', 'AgentService', 'get_agents', 'RESOURCE_VIEW', False),
+    (
+        'agent.delegation.submit',
+        'agent_service',
+        'agent',
+        'AgentService',
+        'submit_delegation',
+        'RUNTIME_OPERATE',
+        True,
+        _PLUGIN,
+    ),
+    (
+        'agent.delegation.receipt',
+        'agent_service',
+        'agent',
+        'AgentService',
+        'delegation_receipt',
+        'RESOURCE_VIEW',
+        False,
+        _PLUGIN,
+    ),
+    (
+        'agent.delegation.cancel',
+        'agent_service',
+        'agent',
+        'AgentService',
+        'cancel_delegation',
+        'RUNTIME_OPERATE',
+        True,
+        _PLUGIN,
+    ),
     ('agent.get', 'agent_service', 'agent', 'AgentService', 'get_agent', 'RESOURCE_VIEW', False, _RESOURCE),
     ('agent.create', 'agent_service', 'agent', 'AgentService', 'create_agent', 'RESOURCE_MANAGE', True),
     ('agent.update', 'agent_service', 'agent', 'AgentService', 'update_agent', 'RESOURCE_MANAGE', True),
@@ -702,6 +737,116 @@ _BINDINGS = (
         False,
     ),
     (
+        'knowledge.vector_index.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'get_vector_index',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER_RESOURCE,
+    ),
+    (
+        'knowledge.vector_index.set',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'set_vector_index',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.image.create',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'create_document_image',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.image.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document_image',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER_RESOURCE,
+    ),
+    (
+        'knowledge.document.create',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'create_document',
+        'RESOURCE_MANAGE',
+        True,
+        _DOCUMENT_EDITOR,
+    ),
+    (
+        'knowledge.document.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document',
+        'RESOURCE_VIEW',
+        False,
+        _DOCUMENT_READER,
+    ),
+    (
+        'knowledge.document.save',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'save_document',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.edit',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'edit_document',
+        'RESOURCE_MANAGE',
+        True,
+        _DOCUMENT_EDITOR,
+    ),
+    (
+        'knowledge.document.versions',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_document_versions',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.version',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document_version',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.restore',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'restore_document_version',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
         'knowledge.file.list',
         'knowledge_service',
         'knowledge',
@@ -709,6 +854,36 @@ _BINDINGS = (
         'get_files_by_knowledge_base',
         'RESOURCE_VIEW',
         False,
+    ),
+    (
+        'knowledge.file.rename',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'rename_file',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.file.original',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_file_original',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.file.chunks',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_file_chunks',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
     ),
     (
         'knowledge.file.store_artifact',
@@ -762,15 +937,6 @@ _BINDINGS = (
         'knowledge',
         'KnowledgeService',
         'get_engine_retrieval_schema',
-        'RESOURCE_VIEW',
-        False,
-    ),
-    (
-        'knowledge.parser.list',
-        'knowledge_service',
-        'knowledge',
-        'KnowledgeService',
-        'list_parsers',
         'RESOURCE_VIEW',
         False,
     ),
@@ -1125,6 +1291,7 @@ _LIST_OPS_BY_ENTITY = {
     'bot': 'bot.list',
     'agent': 'agent.list',
     'model': 'model.llm.list',
+    'embedding_model': 'model.embedding.list',
     'provider': 'provider.list',
     'server': 'mcp.server.list',
     'kb': 'knowledge.base.list',
@@ -1139,6 +1306,13 @@ _LIST_OPS_BY_ENTITY = {
 
 
 def _field_description(name: str, operation_id: str) -> str | None:
+    if name == 'expected_revision':
+        field = {'schedule.update': 'schedule_version', 'pipeline.extensions.update': 'revision'}.get(
+            operation_id, 'config_revision'
+        )
+        return f'Pass the {field} from the original read as a string to reject stale edits.'
+    if name == 'convert_to_markdown':
+        return 'Create editable Markdown for Word and PDF uploads in editable LangRAG bases. False keeps the original and indexes it without creating a revision.'
     if name == 'run_uuid' and operation_id == 'schedule.run_cancel':
         return 'UUID of the scheduled run; get it from schedule.runs'
     if name == 'include_secret':
@@ -1182,6 +1356,17 @@ def _field_description(name: str, operation_id: str) -> str | None:
     return None
 
 
+class _KnowledgeUploadInput(Input):
+    # Old clients included this field even when no parser was selected.
+    # Keep it out of discovery and never pass it to a service or plugin.
+    @model_validator(mode='before')
+    @classmethod
+    def ignore_removed_parser(cls, value):
+        if isinstance(value, dict) and 'parser_plugin_id' in value:
+            return {key: item for key, item in value.items() if key != 'parser_plugin_id'}
+        return value
+
+
 def _contract(operation_id, method):
     signature = inspect.signature(method)
     hints = typing.get_type_hints(method)
@@ -1208,7 +1393,14 @@ def _contract(operation_id, method):
                     'adapter_config': {'type': 'object'},
                 },
             }
-        if name in {'limit', 'max_count', 'max_entries'}:
+        if operation_id == 'agent.delegation.submit' and name == 'timeout_seconds':
+            constraints = {'ge': 1, 'le': 86400, 'strict': True}
+        elif operation_id.startswith('knowledge.document.') and name in {'version', 'expected_version'}:
+            # MCP builds a separate argument model from field metadata, outside Input's strict config.
+            constraints = {'ge': 1, 'strict': True}
+        elif operation_id == 'knowledge.file.chunks' and name == 'limit':
+            constraints = {'ge': 1, 'le': 100}
+        elif name in {'limit', 'max_count', 'max_entries'}:
             constraints = {'ge': 1, 'le': 100_000 if '.export.' in operation_id else 1000}
         elif name in {'offset', 'from_index', 'after_sequence', 'before_id'}:
             constraints = {'ge': 0}
@@ -1219,7 +1411,8 @@ def _contract(operation_id, method):
             constraints['description'] = desc
         fields[name] = (annotation, Field(default=default, **constraints))
     model_name = ''.join(part.title() for part in operation_id.split('.')) + 'Input'
-    model = create_model(model_name, __base__=Input, **fields)
+    base = _KnowledgeUploadInput if operation_id in {'knowledge.file.store', 'knowledge.file.store_artifact'} else Input
+    model = create_model(model_name, __base__=base, **fields)
     output = _OUTPUT_TYPES.get(method.__name__, hints.get('return', inspect.Parameter.empty))
     if output is inspect.Parameter.empty:
         raise TypeError(f'Missing application output type: {operation_id}')
@@ -1284,7 +1477,7 @@ class WorkflowGetInput(WorkflowInput):
 
 
 class WorkflowCreateInput(Input):
-    workflow_data: dict = Field(description='name, description, emoji, graph, timezone and is_enabled; all optional')
+    workflow_data: dict = Field(description='name, description, emoji, graph and timezone; all optional')
     include_secret: bool = False
 
 
@@ -1314,6 +1507,15 @@ class WorkflowTestInput(WorkflowGetInput):
     history: list | None = None
     session_id: str | None = None
     simulate: bool = Field(default=True, description='Simulate tools, writes and requests other than GET')
+    interactive: bool = Field(
+        default=False,
+        description='Stop at ask steps with status waiting and a question, instead of taking the first choice',
+    )
+    answer: dict | None = Field(
+        default=None,
+        description='Answer the question of a waiting test: interaction_id plus action_id (choice), '
+        'values (form) or cancel: true; the run goes on to its next question or end',
+    )
 
 
 def _workflow_result(context, payload, data):
@@ -1367,6 +1569,12 @@ class WorkflowVersionInput(WorkflowInput):
     version: int = Field(ge=1, description='Version number; get it from workflow.version.list')
 
 
+class WorkflowRestoreInput(WorkflowVersionInput):
+    expected_revision: str | None = Field(
+        default=None, description='Current config_revision from workflow.get when the restore was requested'
+    )
+
+
 async def _workflow_versions(ap, context, payload):
     if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
         raise WorkspaceNotFoundError('Workflow not found')
@@ -1386,7 +1594,8 @@ async def _workflow_version_get(ap, context, payload):
 async def _workflow_version_restore(ap, context, payload):
     if await ap.workflow_service.get_version(context, payload.workflow_uuid, payload.version) is None:
         raise WorkspaceNotFoundError('Version not found')
-    await ap.workflow_service.restore_version(context, payload.workflow_uuid, payload.version)
+    options = {'expected_revision': payload.expected_revision} if payload.expected_revision is not None else {}
+    await ap.workflow_service.restore_version(context, payload.workflow_uuid, payload.version, **options)
     return _workflow_result(
         context,
         WorkflowGetInput(workflow_uuid=payload.workflow_uuid),
@@ -1863,7 +2072,7 @@ def _special_operations():
             'workflow.version.restore',
             Permission.RESOURCE_MANAGE,
             _workflow_version_restore,
-            WorkflowVersionInput,
+            WorkflowRestoreInput,
             dict,
             True,
         ),

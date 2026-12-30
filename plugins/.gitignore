@@ -3,5 +3,3 @@
 .claude/
 .idea/
 claude/
-!misc/AgenticRAG/.vscode/
-!misc/AgenticRAG/.vscode/launch.json

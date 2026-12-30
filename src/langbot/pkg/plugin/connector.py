@@ -22,17 +22,21 @@ import httpx
 import sqlalchemy
 from urllib.parse import urljoin, urlparse
 from langbot_plugin.api.entities.builtin.pipeline.query import provider_session
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
 from ..core import app
 from ..telemetry import usage
 from . import handler
 from . import runtime_ops
+from .dashboard_media import DashboardMedia
 from langbot import __version__
 from .compatibility import compatibility, incompatible_package, compatible_release
 from .errors import (
+    PluginConfigConflict,
     PluginRuntimeNotConnectedError,
     PluginInstallationFailedError,
     PluginNotInstalledError,
+    PluginTombstonedError,
     MarketplacePluginVersionNotFoundError,
 )
 from .archive import inspect_plugin_archive_metadata
@@ -49,6 +53,7 @@ from .github import (
     validate_github_plugin_install_info,
     validate_github_release_asset_url,
 )
+from ..persistence.repositories.plugin_settings import workspace_settings
 from ..utils import bounded_executor, constants, httpclient, platform
 from ..utils.managed_runtime import ManagedRuntimeConnector
 from langbot_plugin.runtime.io.controllers.stdio import (
@@ -115,6 +120,7 @@ _GITHUB_ASSET_HOSTS = frozenset(
 )
 _HTTP_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DEFAULT_CONNECT_TIMEOUT_SECONDS = 180.0
+_MANAGED_RUNTIME_SHUTDOWN_SECONDS = 2.0
 _HEARTBEAT_INTERVAL_SEC = 20.0
 _HEARTBEAT_FAILURE_THRESHOLD = 3
 _RECONNECT_MAX_DELAY_SEC = 60.0
@@ -171,7 +177,7 @@ def _inline_media_fingerprint(node: dict, key: str) -> str:
 
 
 def _shed_oversized_inline_media(
-    payload: Any, budget: int = _EVENT_INLINE_MEDIA_BUDGET_BYTES
+    payload: Any, budget: int = _EVENT_INLINE_MEDIA_BUDGET_BYTES, *, deferred=None
 ) -> dict[tuple[str, str], list[str]]:
     """Clear inline media from an event payload that would not fit one Runtime frame.
 
@@ -181,30 +187,44 @@ def _shed_oversized_inline_media(
     payloads are cleared first until the rest fits; components keep their
     url/name/size so plugins can still tell what was sent.
 
+    Deferred Host uploads share this budget. Remove their IDs from the
+    per-dispatch admission map before any content is fetched.
     Returns the cleared payloads, in payload order, keyed by component
     fingerprint so ``_restore_inline_media`` can put them back on the returned
     event. Components that look alike but carry different bytes (two photos with
     no id or url) stay separate entries.
     """
-    # Copies of one component (the chain appears twice) are cleared together,
-    # so every view of the event agrees on what was shed.
-    groups: dict[tuple[str, str, str], list[tuple[int, dict]]] = {}
+    # A deferred dashboard file participates before reading bytes. Each
+    # serialized view costs space, even when it points to the same upload.
+    deferred = {} if deferred is None else deferred
+    groups = {}
+    sizes = {}
     total = 0
     for position, (node, key) in enumerate(_iter_inline_media(payload)):
-        if node[key]:
-            groups.setdefault((key, _inline_media_fingerprint(node, key), node[key]), []).append((position, node))
-            total += len(node[key])
+        value = deferred.get(id(node)) if key == 'base64' else None
+        if value is None:
+            value = node[key]
+            if not value:
+                continue
+            size = len(value)
+        else:
+            size = len(f'data:{value.mime_type};base64,') + 4 * ((value.size + 2) // 3)
+        group = key, _inline_media_fingerprint(node, key), value
+        groups.setdefault(group, []).append((position, node))
+        sizes[group] = sizes.get(group, 0) + size
+        total += size
 
-    def group_size(item: tuple[tuple[str, str, str], list[tuple[int, dict]]]) -> int:
-        (_, _, value), nodes = item
-        return len(value) * len(nodes)
-
-    shed: list[tuple[int, tuple[str, str], str]] = []
-    for (key, fingerprint, value), nodes in sorted(groups.items(), key=group_size, reverse=True):
+    shed = []
+    for group in sorted(groups, key=sizes.get, reverse=True):
         if total <= budget:
             break
-        total -= len(value) * len(nodes)
-        for position, node in nodes:
+        total -= sizes[group]
+        key, fingerprint, value = group
+        for position, node in groups[group]:
+            if key == 'base64' and deferred.pop(id(node), None) is not None:
+                # Dashboard grants use a separate exact position check.
+                # Preserve an empty slot in the ordinary byte restore queue.
+                value = ''
             shed.append((position, (key, fingerprint), value))
             node[key] = ''
     cleared: dict[tuple[str, str], list[str]] = {}
@@ -591,7 +611,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 )
             )
             setting = result.scalar_one_or_none()
-            if setting is None:
+            if setting is None or persistence_plugin.is_retired_parser(setting):
                 return None
             execution = await self.ap.workspace_service.get_execution_binding(workspace_uuid)
             binding = self._binding_from_setting(execution, setting)
@@ -854,21 +874,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self,
         execution_context: ExecutionContext,
     ) -> list[persistence_plugin.PluginSetting]:
-        statement = (
-            sqlalchemy.select(*persistence_plugin.PluginSetting.__table__.c)
-            .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
-            .order_by(
-                persistence_plugin.PluginSetting.priority.desc(),
-                persistence_plugin.PluginSetting.created_at.asc(),
-            )
-        )
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-        if callable(tenant_uow):
-            async with tenant_uow(execution_context.workspace_uuid) as uow:
-                result = await uow.execute(statement)
-                return [persistence_plugin.PluginSetting(**dict(row)) for row in result.mappings().all()]
-        result = await self.ap.persistence_mgr.execute_async(statement)
-        return [persistence_plugin.PluginSetting(**dict(row)) for row in result.mappings().all()]
+        settings = await workspace_settings(self.ap.persistence_mgr, execution_context.workspace_uuid)
+        return [setting for setting in settings if not persistence_plugin.is_retired_parser(setting)]
 
     async def _load_workspace_desired_states(
         self,
@@ -1589,6 +1596,29 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         finally:
             self._reconnect_task = None
 
+    async def _stop_managed_runtime(self) -> None:
+        # The local Runtime handles SIGTERM by shutting down its plugins and
+        # closing its control connection. Closing stdin first races that hook.
+        conn = getattr(getattr(self, 'handler', None), 'conn', None)
+        ctrl = getattr(self, 'ctrl', None)
+        if os.name != 'posix' or not isinstance(conn, StdioConnection) or getattr(ctrl, 'connection', None) is not conn:
+            return
+        process = conn.process
+        if process is None or getattr(ctrl, 'process', None) is not process or process.returncode is not None:
+            return
+        if conn.expecting_eof or conn.stdout.at_eof():
+            return
+        try:
+            process.terminate()
+            conn.expecting_eof = True
+            async with asyncio.timeout(_MANAGED_RUNTIME_SHUTDOWN_SECONDS):
+                code = await process.wait()
+        except OSError as exc:
+            self.ap.logger.error(f'Plugin Runtime shutdown failed ({type(exc).__name__})')
+        else:
+            if code != 0:
+                self.ap.logger.error(f'Plugin Runtime exited with code {code} during shutdown')
+
     async def _stop_transport(self) -> None:
         self._connected.clear()
         self._invalidate_workspace_caches()
@@ -1635,8 +1665,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             self.heartbeat_task.cancel()
             await asyncio.gather(self.heartbeat_task, return_exceptions=True)
             self.heartbeat_task = None
-        await self._stop_transport()
-        await self.runtime_ops_reporter.stop()
+        self._connected.clear()
+        try:
+            await self._stop_managed_runtime()
+        finally:
+            await self._stop_transport()
+            await self.runtime_ops_reporter.stop()
 
     @staticmethod
     def _runtime_port_from_url(url: str, *, default: int) -> int:
@@ -1846,7 +1880,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             or self.handler is not handler
         ):
             return None
-        settings = [persistence_plugin.PluginSetting(**row) for row in rows]
+        settings = [
+            persistence_plugin.PluginSetting(**row)
+            for row in rows
+            if (row['plugin_author'], row['plugin_name']) != persistence_plugin.GENERAL_PARSERS
+        ]
         active = [setting for setting in settings if setting.tombstoned_at is None]
         known = self._workspace_installations.get(execution.workspace_uuid)
         if {setting.installation_uuid for setting in active} != known:
@@ -1889,17 +1927,27 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 settings = None
         if settings is None:
             settings = await self._load_workspace_settings(execution_context)
+        return execution_context, self._select_setting(settings, plugin_author, plugin_name, require_enabled)
+
+    async def runner_installations(self, context: ExecutionContext, author: str, name: str):
+        """Share the Runner's fresh grant read with automatic retrieval and context providers."""
+        execution = await self.require_workspace_context(context)
+        settings = await self._load_workspace_settings(execution)
+        return self._select_setting(settings, author, name, True), settings
+
+    @staticmethod
+    def _select_setting(settings, plugin_author: str, plugin_name: str, require_enabled: bool):
         for setting in settings:
             if setting.plugin_author == plugin_author and setting.plugin_name == plugin_name:
                 if require_enabled and getattr(setting, 'tombstoned_at', None):
-                    raise ValueError(
+                    raise PluginTombstonedError(
                         f'Plugin {plugin_author}/{plugin_name} was unloaded due to inactivity. Reinstall it in the workspace.'
                     )
                 if require_enabled and not setting.enabled:
                     from ..api.application.plugin_permissions import fail
 
                     fail('permission_denied', f'Plugin {plugin_author}/{plugin_name} is disabled')
-                return execution_context, setting
+                return setting
         raise PluginNotInstalledError(f'Plugin {plugin_author}/{plugin_name} is not installed in this Workspace')
 
     async def _target_binding(
@@ -2865,6 +2913,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if plugin_name and plugin_name != manifest_name:
             raise ValueError('Plugin package name does not match the requested plugin')
         plugin_author, plugin_name = manifest_author, manifest_name
+        if (plugin_author, plugin_name) == persistence_plugin.GENERAL_PARSERS:
+            raise ValueError('GeneralParsers is now built into LangRAG')
         manifest, _, _ = await asyncio.to_thread(
             inspect_plugin_archive_metadata,
             file_bytes,
@@ -3051,10 +3101,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
         binding = self._binding_from_setting(execution_context, setting)
         self._invalidate_workspace_caches(execution_context.workspace_uuid)
-        schedule_repository = getattr(getattr(self.ap, 'scheduler_mgr', None), 'repository', None)
-        archive_plugin_tasks = getattr(schedule_repository, 'archive_plugin_tasks', None)
-        if callable(archive_plugin_tasks):
-            await archive_plugin_tasks(execution_context.workspace_uuid, binding.installation_uuid)
         is_legacy_oss = self.runtime_profile == 'oss_dev' and (
             not isinstance(setting.install_info, dict)
             or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER
@@ -3065,37 +3111,37 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 async for _ in runtime_handler.delete_plugin(plugin_author, plugin_name):
                     pass
 
-        async def delete(execute):
-            await execute(
-                sqlalchemy.delete(persistence_plugin.PluginSetting)
-                .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
-                .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
-                .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
-            )
-            await self._delete_artifact_if_unreferenced(
-                execution_context,
-                setting.artifact_digest,
-                execute=execute,
-            )
-            if delete_data:
-                await execute(
-                    sqlalchemy.delete(persistence_bstorage.BinaryStorage)
-                    .where(persistence_bstorage.BinaryStorage.workspace_uuid == execution_context.workspace_uuid)
-                    .where(persistence_bstorage.BinaryStorage.owner_type == 'plugin')
-                    .where(persistence_bstorage.BinaryStorage.owner == f'{plugin_author}/{plugin_name}')
-                )
-
         async with self._state_lock:
             await runtime_handler.remove_plugin_installation(binding)
+            async with self.ap.persistence_mgr.tenant_uow(binding.workspace_uuid) as uow:
+                # Never let a slow removal delete a new installation with the same name.
+                model = persistence_plugin.PluginSetting
+                removed = await uow.execute(
+                    sqlalchemy.delete(model)
+                    .where(
+                        model.workspace_uuid == binding.workspace_uuid,
+                        model.plugin_author == plugin_author,
+                        model.plugin_name == plugin_name,
+                        model.installation_uuid == binding.installation_uuid,
+                        model.runtime_revision == binding.runtime_revision,
+                        model.artifact_digest == binding.artifact_digest,
+                    )
+                    .returning(model.installation_uuid)
+                )
+                if removed.scalar_one_or_none() is None:
+                    raise RuntimeError('Plugin installation changed during removal')
+                await self.ap.schedule_service.archive_plugin_tasks(uow, execution_context, binding.installation_uuid)
+                await self._delete_artifact_if_unreferenced(
+                    execution_context, binding.artifact_digest, execute=uow.execute
+                )
+                if delete_data:
+                    await uow.execute(
+                        sqlalchemy.delete(persistence_bstorage.BinaryStorage)
+                        .where(persistence_bstorage.BinaryStorage.workspace_uuid == execution_context.workspace_uuid)
+                        .where(persistence_bstorage.BinaryStorage.owner_type == 'plugin')
+                        .where(persistence_bstorage.BinaryStorage.owner == f'{plugin_author}/{plugin_name}')
+                    )
             runtime_handler.unregister_installation_binding(binding)
-
-            tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-            if callable(tenant_uow):
-                async with tenant_uow(execution_context.workspace_uuid) as uow:
-                    await delete(uow.execute)
-            else:
-                await delete(self.ap.persistence_mgr.execute_async)
-
             self._known_desired_states.pop(binding.installation_uuid, None)
             workspace_installations = self._workspace_installations.get(binding.workspace_uuid)
             if workspace_installations is not None:
@@ -3279,12 +3325,24 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         runtime_handler = self._runtime_handler()
         with runtime_handler.installation_scope(binding):
             info = await runtime_handler.get_plugin_info(author, plugin_name)
-        if info is not None:
-            from ..api.application.plugin_permissions import permission_status
+        if info is None:
+            # A configuration write starts a new worker asynchronously. Its
+            # container can be absent even though the installation still exists.
+            # Re-read the scoped row so an overlapping uninstall stays missing.
+            try:
+                _, setting = await self._setting_for_plugin(author, plugin_name)
+            except PluginNotInstalledError:
+                return None
+            if not (setting.install_info or {}).get('_manifest'):
+                return None
+            info = self._pending_plugin_info(setting)
+            if setting.enabled and not getattr(setting, 'tombstoned_at', None):
+                info.update(enabled=True, status='unmounted')
+        from ..api.application.plugin_permissions import permission_status
 
-            info['permission_status'] = permission_status(self.ap, setting)
-            self._apply_setting_install_source(info, setting)
-            info['compatibility'] = compatibility(info['manifest']['manifest'])
+        info['permission_status'] = permission_status(self.ap, setting)
+        self._apply_setting_install_source(info, setting)
+        info['compatibility'] = compatibility(info['manifest']['manifest'])
         return info
 
     @staticmethod
@@ -3335,7 +3393,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         }
 
     async def activate_permission_installation(self, context, setting) -> None:
-        if getattr(setting, 'tombstoned_at', None):
+        if getattr(setting, 'tombstoned_at', None) or persistence_plugin.is_retired_parser(setting):
             return
         execution = await self.require_workspace_context(context)
         if (
@@ -3368,62 +3426,78 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             self._invalidate_workspace_caches(execution.workspace_uuid)
         await self._refresh_runner_registry()
 
-    async def set_plugin_config(self, plugin_author: str, plugin_name: str, config: dict[str, Any]) -> dict[str, Any]:
+    async def set_plugin_config(
+        self, plugin_author: str, plugin_name: str, config: dict[str, Any], *, expected_revision: str | None = None
+    ) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
+        if expected_revision is not None and expected_revision != persistence_plugin.config_revision(
+            setting.installation_uuid, setting.runtime_revision
+        ):
+            raise PluginConfigConflict('Plugin configuration changed concurrently')
         install_info = setting.install_info if isinstance(setting.install_info, dict) else {}
         config = coerce_plugin_config(config, install_info.get('_manifest'))
         next_revision = setting.runtime_revision + 1
+        receipt = (
+            {'revision': persistence_plugin.config_revision(setting.installation_uuid, next_revision)}
+            if expected_revision is not None
+            else {}
+        )
         statement = (
             sqlalchemy.update(persistence_plugin.PluginSetting)
             .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
             .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
             .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
+            .where(persistence_plugin.PluginSetting.installation_uuid == setting.installation_uuid)
             .where(persistence_plugin.PluginSetting.runtime_revision == setting.runtime_revision)
             .values(config=config, runtime_revision=next_revision)
         )
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-        if callable(tenant_uow):
-            async with tenant_uow(execution_context.workspace_uuid) as uow:
-                result = await uow.execute(statement)
-        else:
-            result = await self.ap.persistence_mgr.execute_async(statement)
-        if result.rowcount != 1:
-            raise RuntimeError('Plugin configuration changed concurrently')
-        self._invalidate_workspace_caches(execution_context.workspace_uuid)
-        if getattr(setting, 'tombstoned_at', None):
-            return {}
-        binding = InstallationBinding(
-            instance_uuid=execution_context.instance_uuid,
-            workspace_uuid=execution_context.workspace_uuid,
-            placement_generation=execution_context.placement_generation,
-            installation_uuid=setting.installation_uuid,
-            runtime_revision=next_revision,
-            artifact_digest=setting.artifact_digest,
-        )
-        runtime_handler.register_installation_binding(
-            binding,
-            plugin_author=plugin_author,
-            plugin_name=plugin_name,
-        )
-        desired = PluginInstallationDesiredState(
-            binding=binding,
-            enabled=setting.enabled,
-            execution_mode=self._execution_mode_from_setting(setting),
-        )
-        is_legacy_oss = self.runtime_profile == 'oss_dev' and (
-            not isinstance(setting.install_info, dict)
-            or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER
-        )
-        if is_legacy_oss:
-            bridge = self._legacy_oss_bridge_binding(execution_context)
-            with runtime_handler.installation_scope(bridge):
-                await runtime_handler.set_plugin_config(plugin_author, plugin_name, config)
-        else:
-            await self._apply_desired_state(desired)
-        self._known_desired_states[binding.installation_uuid] = desired
-        self._invalidate_workspace_caches(execution_context.workspace_uuid)
-        return {}
+        # Workspace sync reads the durable snapshot and registers its bindings
+        # under this gate. Do not let it publish a stale binding across a save.
+        # Keep the SQL revision predicate for other Core instances.
+        async with self._state_lock:
+            tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
+            if callable(tenant_uow):
+                async with tenant_uow(execution_context.workspace_uuid) as uow:
+                    result = await uow.execute(statement)
+            else:
+                result = await self.ap.persistence_mgr.execute_async(statement)
+            if result.rowcount != 1:
+                raise PluginConfigConflict('Plugin configuration changed concurrently')
+            self._invalidate_workspace_caches(execution_context.workspace_uuid)
+            if getattr(setting, 'tombstoned_at', None):
+                return receipt
+            binding = InstallationBinding(
+                instance_uuid=execution_context.instance_uuid,
+                workspace_uuid=execution_context.workspace_uuid,
+                placement_generation=execution_context.placement_generation,
+                installation_uuid=setting.installation_uuid,
+                runtime_revision=next_revision,
+                artifact_digest=setting.artifact_digest,
+            )
+            runtime_handler.register_installation_binding(
+                binding,
+                plugin_author=plugin_author,
+                plugin_name=plugin_name,
+            )
+            desired = PluginInstallationDesiredState(
+                binding=binding,
+                enabled=setting.enabled,
+                execution_mode=self._execution_mode_from_setting(setting),
+            )
+            is_legacy_oss = self.runtime_profile == 'oss_dev' and (
+                not isinstance(setting.install_info, dict)
+                or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER
+            )
+            if is_legacy_oss:
+                bridge = self._legacy_oss_bridge_binding(execution_context)
+                with runtime_handler.installation_scope(bridge):
+                    await runtime_handler.set_plugin_config(plugin_author, plugin_name, config)
+            else:
+                await self._apply_desired_state(desired)
+            self._known_desired_states[binding.installation_uuid] = desired
+            self._invalidate_workspace_caches(execution_context.workspace_uuid)
+        return receipt
 
     async def get_plugin_icon(self, plugin_author: str, plugin_name: str) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()
@@ -3835,13 +3909,22 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             bindings if len(bindings) > 1 and getattr(runtime_handler, 'supports_event_batch', False) is True else None
         )
         batch_args = {'installation_bindings': batch} if batch is not None else {}
+        media = (
+            DashboardMedia(self.ap, _execution_context)
+            if query is not None and hasattr(event, 'message_chain')
+            else None
+        )
         for binding in bindings:
             event_payload = event_ctx.model_dump(serialize_as_any=False)
-            cleared = _shed_oversized_inline_media(event_payload)
+            views = media.event_views(event_ctx.event, event_payload['event']) if media else ()
+            deferred = {id(node): upload for entries in views for _, _, node, upload in entries}
+            cleared = _shed_oversized_inline_media(event_payload, _EVENT_INLINE_MEDIA_BUDGET_BYTES, deferred=deferred)
+            if media:
+                originals = await media.materialize(views, deferred)
             if cleared:
                 self.ap.logger.warning(
                     f'Event {event_ctx.event_name} carried more inline media than one Runtime message allows; '
-                    f'cleared {len(cleared)} inline payload(s) before dispatch to plugins'
+                    f'cleared {sum(map(len, cleared.values()))} inline payload(s) before dispatch to plugins'
                 )
             if query is not None:
                 # Opt in to ``origin_query_uuid`` on plugin actions issued while
@@ -3857,6 +3940,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             if cleared:
                 _restore_inline_media(result['event_context'], cleared)
             event_ctx = context.EventContext.model_validate(result['event_context'])
+            if media is not None:
+                media.restore(event_ctx.event, result['event_context']['event'], originals)
             emitted_plugins.extend(result.get('emitted_plugins', []))
             response_sources.extend(result.get('response_sources', []))
             if batch is not None or event_ctx.is_prevented_postorder():
@@ -4018,8 +4103,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 'if installation failed, check the installation task and runtime logs, then retry.'
             ) from None
         if getattr(setting, 'tombstoned_at', None):
-            from .errors import PluginTombstonedError
-
             raise PluginTombstonedError(
                 'The Runner plugin was unloaded due to inactivity. Open Plugins in the workspace to reinstall it.'
             )
@@ -4269,28 +4352,3 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     seen.add(key)
                     engines.append(engine)
         return engines
-
-    async def list_parsers(self) -> list[dict[str, Any]]:
-        """List all available parsers from plugins."""
-        if not self.is_enable_plugin or not self._runtime_available():
-            return []
-        runtime_handler = self._runtime_handler()
-        parsers: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for binding in await self._operation_bindings():
-            with runtime_handler.installation_scope(binding):
-                scoped = await runtime_handler.list_parsers()
-            for parser in scoped:
-                key = (str(parser.get('plugin_id', '')), str(parser.get('name', '')))
-                if key not in seen:
-                    seen.add(key)
-                    parsers.append(parser)
-        return parsers
-
-    async def call_parser(self, plugin_id: str, context_data: dict[str, Any], file_bytes: bytes) -> dict[str, Any]:
-        """Call plugin to parse a document."""
-        plugin_author, plugin_name = self._parse_plugin_id(plugin_id)
-        runtime_handler = self._runtime_handler()
-        binding = await self._target_binding(plugin_author, plugin_name)
-        with runtime_handler.installation_scope(binding):
-            return await runtime_handler.parse_document(plugin_author, plugin_name, context_data, file_bytes)

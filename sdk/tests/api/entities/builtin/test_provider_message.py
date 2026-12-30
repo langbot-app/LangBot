@@ -128,6 +128,12 @@ def test_message_without_content_returns_none_and_tool_call_readable_string():
     assert Message(role="assistant").readable_str() == "Unknown message"
 
 
+@pytest.mark.parametrize("message_type", [Message, MessageChunk])
+def test_empty_tool_calls_have_the_same_preview_as_no_tool_calls(message_type):
+    empty = message_type(role="assistant", content=None, tool_calls=[])
+    assert empty.readable_str() == message_type(role="assistant").readable_str()
+
+
 def test_message_chunk_matches_message_content_conversion():
     chunk = MessageChunk(
         role="assistant",

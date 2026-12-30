@@ -1,0 +1,66 @@
+name: Agent Team journeys
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  team:
+    name: Installed Agent Team dispatch and project memory
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LANGBOT_PERMISSION_E2E: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --dev --frozen
+      - run: docker pull python:3.12-alpine
+      - name: Exercise the board and delegated memory through isolated Core instances
+        id: journeys
+        run: |
+          printf 'Agent Team at `%s` with the in-tree SDK and offline Docker Boxes.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "The LongTermMemory test is required. PowerContext needs a separate server and remains untested here." >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-sync pytest tests/manual/agent_team_memory.py tests/manual/agent_team_board.py \
+            --required-suite agent_team_journey -q -rs --tb=short -o xfail_strict=true --junitxml=.qa/team/results.xml
+      - name: Require both journeys with no skips
+        if: always() && steps.journeys.outcome != 'skipped'
+        run: python tools/verify_junit.py .qa/team/results.xml
+      - name: Check Core, Plugin Runtime and Box logs for both instances
+        if: always() && steps.journeys.outcome != 'skipped'
+        run: |
+          dirs=(.qa/permissions/permissions-e2e-*)
+          status=0
+          for dir in "${dirs[@]}"; do
+            test -s "$dir/core.stdout.log" && test -s "$dir/core.stderr.log" || status=1
+            uv run --no-sync python -m tools.runners.log_scan \
+              --input "$dir/core.stdout.log" "$dir/core.stderr.log" \
+              --service-map core.stdout.log=core,core.stderr.log=core \
+              --allowlist tools/log_scan_allowlist.yaml \
+              --expected-anomalies "$dir/expected-log-anomalies.json" \
+              --output "$dir" || status=1
+          done
+          test "${#dirs[@]}" -eq 2
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-team-journeys
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .qa/team/results.xml
+            .qa/permissions/permissions-e2e-*/instance-metadata.json
+            .qa/permissions/permissions-e2e-*/expected-log-anomalies.json
+            .qa/permissions/permissions-e2e-*/log-anomalies.*
+            .qa/permissions/permissions-e2e-*/memory-receipts.jsonl

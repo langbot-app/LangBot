@@ -458,6 +458,46 @@ class TestInvokeLLMStreamUsage:
         assert ''.join(chunk.content or '' for chunk in collected) == 'Use  as an XML-like example.'
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('reasoning_field', ['reasoning_content', 'thinking_blocks'])
+    async def test_stream_reopens_think_block_for_reasoning_after_content(self, reasoning_field):
+        """Interleaved reasoning must not leak into the visible answer."""
+        import langbot_plugin.api.entities.builtin.provider.message as provider_message
+
+        mock_ap = Mock()
+        mock_ap.tool_mgr.generate_tools_for_openai = AsyncMock(return_value=None)
+        requester = litellmchat.LiteLLMRequester(ap=mock_ap, config={})
+        model = MockRuntimeModel('claude-sonnet-4-5', 'test-api-key')
+
+        def reasoning_chunk(text):
+            chunk = self._make_chunk()
+            value = text if reasoning_field == 'reasoning_content' else [{'type': 'thinking', 'thinking': text}]
+            chunk.choices[0].delta.model_dump.return_value[reasoning_field] = value
+            return chunk
+
+        async def stream():
+            yield reasoning_chunk('first')
+            yield self._make_chunk(content='Let me check.')
+            yield reasoning_chunk('second')
+            yield reasoning_chunk(' thought')
+            yield self._make_chunk(content='Done.')
+            yield reasoning_chunk('third')
+            yield self._make_chunk(finish_reason='stop')
+
+        with patch.object(litellmchat, 'acompletion', new=AsyncMock(side_effect=lambda **kw: stream())):
+            collected = [
+                chunk
+                async for chunk in requester.invoke_llm_stream(
+                    query=None,
+                    model=model,
+                    messages=[provider_message.Message(role='user', content='Hi')],
+                )
+            ]
+
+        assert ''.join(chunk.content or '' for chunk in collected) == (
+            '<think>\nfirst\n</think>\nLet me check.<think>\nsecond thought\n</think>\nDone.<think>\nthird\n</think>\n'
+        )
+
+    @pytest.mark.asyncio
     async def test_stream_tool_call_delta_missing_id_and_name(self):
         """LiteLLM may stream tool-call argument deltas with id/name set to None."""
         import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
@@ -529,6 +569,112 @@ class TestInvokeLLMStreamUsage:
         assert tool_chunks[1].tool_calls[0].function.name == 'qa_plugin_echo'
         assert tool_chunks[1].tool_calls[0].function.arguments == '{"text":'
         assert tool_chunks[2].tool_calls[0].function.arguments == '"plugin-tool-ok"}'
+
+    async def _stream_tools(self, *chunks):
+        app = Mock()
+        app.tool_mgr.generate_tools_for_openai = AsyncMock(return_value=None)
+        requester = litellmchat.LiteLLMRequester(ap=app, config={})
+
+        async def provider():
+            for chunk in chunks:
+                yield chunk
+
+        with patch.object(litellmchat, 'acompletion', new=AsyncMock(return_value=provider())):
+            return [
+                chunk async for chunk in requester.invoke_llm_stream(query=None, model=MockRuntimeModel(), messages=[])
+            ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('late_name', [None, 'echo'], ids=['name-on-first-delta-only', 'repeated-name'])
+    @pytest.mark.parametrize('first, last', [('{"text":"北', '京"}'), ('', '{"text":"北京"}')])
+    async def test_stream_adopts_late_tool_id(self, first, last, late_name):
+        chunks = await self._stream_tools(
+            self._make_chunk(
+                content='checking',
+                tool_calls=[
+                    {
+                        'index': 0,
+                        'function': {'name': 'echo', 'arguments': first},
+                        'provider_specific_fields': {'thought_signature': 'sig'},
+                    }
+                ],
+            ),
+            self._make_chunk(
+                tool_calls=[
+                    {
+                        'index': 0,
+                        'id': 'provider-id',
+                        'function': {'name': late_name, 'arguments': last},
+                        'provider_specific_fields': {'extra': 'value'},
+                    }
+                ]
+            ),
+            self._make_chunk(finish_reason='tool_calls'),
+        )
+
+        assert chunks[0].content == 'checking'
+        assert not chunks[0].tool_calls
+        (call,) = chunks[1].tool_calls
+        assert call.id == 'provider-id'
+        assert call.function.name == 'echo'
+        assert call.function.arguments == '{"text":"北京"}'
+        assert call.provider_specific_fields == {'thought_signature': 'sig', 'extra': 'value'}
+        assert chunks[-1].is_final and not chunks[-1].tool_calls
+
+    @pytest.mark.asyncio
+    async def test_stream_interleaved_tools_keep_order_and_distinct_ids(self):
+        chunks = await self._stream_tools(
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'name': 'one', 'arguments': '{"a":'}}]),
+            self._make_chunk(tool_calls=[{'index': 1, 'id': 'call_0', 'function': {'name': 'two', 'arguments': '{}'}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'arguments': '1}'}}], finish_reason='length'),
+        )
+
+        calls = [call for chunk in chunks for call in chunk.tool_calls or []]
+        assert [(call.function.name, call.function.arguments) for call in calls] == [('one', '{"a":1}'), ('two', '{}')]
+        assert calls[0].id and calls[0].id != calls[1].id
+        assert calls[1].id == 'call_0'
+        assert chunks[-1].is_final and chunks[-1].provider_specific_fields['finish_reason'] == 'length'
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('name', ['one', 'two'])
+    async def test_stream_distinct_tools_reusing_index(self, name):
+        chunks = await self._stream_tools(
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'name': name, 'arguments': '{}'}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'id': 'call_2', 'function': {'name': 'two', 'arguments': ''}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'arguments': '{"x":'}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'id': 'third', 'function': {'name': 'two', 'arguments': '{}'}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'id': 'call_2', 'function': {'arguments': '1}'}}]),
+            self._make_chunk(finish_reason='tool_calls'),
+        )
+
+        calls = [call for chunk in chunks for call in chunk.tool_calls or []]
+        assert [(call.id, call.function.name, call.function.arguments) for call in calls] == [
+            ('call_0', name, '{}'),
+            ('call_2', 'two', '{"x":1}'),
+            ('third', 'two', '{}'),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_stream_late_id_after_complete_arguments_is_not_an_empty_call(self):
+        chunks = await self._stream_tools(
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'name': 'echo', 'arguments': '{"x":1}'}}]),
+            self._make_chunk(
+                tool_calls=[{'index': 0, 'id': 'last', 'function': {'name': 'echo', 'arguments': ''}}],
+                finish_reason='tool_calls',
+            ),
+        )
+        (chunk,) = chunks
+        (call,) = chunk.tool_calls
+        assert chunk.is_final and call.id == 'last' and call.function.arguments == '{"x":1}'
+
+    @pytest.mark.asyncio
+    async def test_stream_idless_tool_at_eof_does_not_imply_success(self):
+        chunks = await self._stream_tools(
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'name': 'one', 'arguments': '{}'}}]),
+        )
+        (chunk,) = chunks
+        assert chunk.tool_calls[0].id == 'call_0'
+        assert not chunk.is_final
 
     @pytest.mark.asyncio
     async def test_stream_tool_call_without_id_is_not_dropped(self):
@@ -1064,6 +1210,23 @@ class TestInvokeEmbedding:
 
 class TestInvokeRerank:
     """Test invoke_rerank method"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('provider', ['cohere', 'openai'])
+    async def test_rerank_does_not_assign_unindexed_scores_to_document_zero(self, provider):
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(), config={'custom_llm_provider': provider, 'base_url': 'https://gateway.example.com/v1'}
+        )
+        rows = [{'relevance_score': 1.0}, {'index': 1, 'relevance_score': 0.7}]
+        client = AsyncMock()
+        client.__aenter__.return_value.post.return_value = Mock(json=Mock(return_value={'results': rows}))
+        with (
+            patch('httpx.AsyncClient', return_value=client),
+            patch.object(litellmchat, 'arerank', new_callable=AsyncMock, return_value=Mock(results=rows)),
+        ):
+            results = await requester.invoke_rerank(model=MockRuntimeRerankModel(), query='q', documents=['a', 'b'])
+
+        assert results == [{'index': 1, 'relevance_score': 0.7}]
 
     @pytest.mark.asyncio
     async def test_invoke_rerank_basic(self):
@@ -1633,3 +1796,80 @@ class TestStreamingThinkFilter:
         assert state.feed('ng>') == '<thing>'
         assert state.feed(' <') == ' '
         assert state.flush() == '<'
+
+
+class TestGeminiNativeRouting:
+    """The Gemini preset stores the OpenAI-compatible root; native calls must not use it."""
+
+    @pytest.mark.parametrize(
+        ('base_url', 'expected'),
+        [
+            (
+                'https://generativelanguage.googleapis.com/v1beta/openai',
+                'https://generativelanguage.googleapis.com/v1beta',
+            ),
+            (
+                'https://generativelanguage.googleapis.com/v1beta/openai/',
+                'https://generativelanguage.googleapis.com/v1beta',
+            ),
+            ('https://generativelanguage.googleapis.com/v1beta', 'https://generativelanguage.googleapis.com/v1beta'),
+            ('https://generativelanguage.googleapis.com/v1beta/', 'https://generativelanguage.googleapis.com/v1beta'),
+            ('https://generativelanguage.googleapis.com', 'https://generativelanguage.googleapis.com/v1beta'),
+            ('https://gemini-proxy.example.com/google/v1beta', 'https://gemini-proxy.example.com/google/v1beta'),
+        ],
+    )
+    def test_common_args_use_native_gemini_root(self, base_url, expected):
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(), config={'base_url': base_url, 'custom_llm_provider': 'gemini'}
+        )
+        assert requester._build_common_args({})['api_base'] == expected
+
+    def test_other_providers_keep_openai_suffix(self):
+        base_url = 'https://generativelanguage.googleapis.com/v1beta/openai/'
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(), config={'base_url': base_url, 'custom_llm_provider': 'openai'}
+        )
+        assert requester._build_common_args({})['api_base'] == base_url
+
+    def test_gemini_model_name_drops_models_prefix(self):
+        requester = litellmchat.LiteLLMRequester(ap=Mock(), config={'custom_llm_provider': 'gemini'})
+        assert requester._build_litellm_model_name('models/gemini-2.5-flash') == 'gemini/gemini-2.5-flash'
+        assert requester._build_litellm_model_name('gemini-2.5-flash') == 'gemini/gemini-2.5-flash'
+
+    def test_openai_model_name_keeps_models_prefix(self):
+        requester = litellmchat.LiteLLMRequester(ap=Mock(), config={'custom_llm_provider': 'openai'})
+        assert requester._build_litellm_model_name('models/gemini-2.5-flash') == 'openai/models/gemini-2.5-flash'
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'base_url',
+        [
+            'https://generativelanguage.googleapis.com/v1beta/openai',
+            'https://generativelanguage.googleapis.com/v1beta',
+            'https://generativelanguage.googleapis.com',
+        ],
+    )
+    async def test_scan_uses_openai_compatible_list_and_bare_ids(self, base_url):
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(),
+            config={
+                'base_url': base_url,
+                'requester_name': 'gemini-chat-completions',
+                'custom_llm_provider': 'gemini',
+            },
+        )
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {'data': [{'id': 'models/gemini-2.5-flash', 'object': 'model'}]}
+        mock_client = Mock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+
+        with patch('httpx.AsyncClient') as client:
+            client.return_value.__aenter__ = AsyncMock(return_value=mock_client)
+            result = await requester.scan_models(api_key='test-key')
+
+        mock_client.get.assert_awaited_once_with(
+            'https://generativelanguage.googleapis.com/v1beta/openai/models',
+            headers={'Authorization': 'Bearer test-key'},
+        )
+        assert [model['id'] for model in result['models']] == ['gemini-2.5-flash']

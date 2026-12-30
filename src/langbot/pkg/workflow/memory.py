@@ -23,7 +23,9 @@ def expiry(value, now=None):
         end = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     else:
         try:
-            end = now + timedelta(hours=float(value))
+            # Hours measure elapsed time, even when the workflow clock changes.
+            start = now.astimezone(timezone.utc) if now.tzinfo is not None else now
+            end = start + timedelta(hours=float(value))
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError('The expiry must be a number of hours') from exc
     return end.astimezone(timezone.utc).replace(tzinfo=None)
@@ -36,16 +38,24 @@ def apply_items(values, items):
         path = key.split('.')
         if not all(path):
             raise ValueError('Memory keys must be non-empty')
+        op = item.get('op', 'set')
         parent = values
         for segment in path[:-1]:
-            parent = parent.setdefault(segment, {})
+            if op == 'delete':
+                # Deleting a key that is not there must not create its parents.
+                if segment not in parent:
+                    parent = None
+                    break
+                parent = parent[segment]
+            else:
+                parent = parent.setdefault(segment, {})
             if not isinstance(parent, dict):
                 raise ValueError(f'Memory key {key} is not a map')
         leaf = path[-1]
         value = item.get('value', '')
-        op = item.get('op', 'set')
         if op == 'delete':
-            parent.pop(leaf, None)
+            if parent is not None:
+                parent.pop(leaf, None)
             changed[key] = None
             continue
         if op == 'increment':
@@ -139,7 +149,10 @@ class RunMemory:
                 .filter_by(**identity)
                 .where(WorkflowMemory.key.in_(roots), WorkflowMemory.expires_at <= utcnow())
             )
-            for root in roots:
+            # A root that only sees deletes gets no placeholder row, so deleting
+            # under a key that was never stored stores nothing.
+            write_roots = sorted({item['key'].split('.')[0] for item in items if item.get('op', 'set') != 'delete'})
+            for root in write_roots:
                 await transaction.execute(
                     upsert_insert(self.manager, WorkflowMemory)
                     .values(**identity, key=root, value='{}')

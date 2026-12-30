@@ -21,7 +21,9 @@ def main():
     if output.is_relative_to(root):
         parser.error('choose an output outside the checkout')
     output.mkdir(parents=True, exist_ok=False)
-    ignore = shutil.ignore_patterns('__pycache__', '*.pyc')
+    ignore = shutil.ignore_patterns(
+        '__pycache__', '*.pyc', '.venv*', '.pytest_cache', '.ruff_cache', '.env', '.env.local'
+    )
     shutil.copytree(root / 'plugins/Runner/LocalAgent', output / 'LocalAgent', symlinks=True, ignore=ignore)
     deps = output / 'deps'
     shutil.copytree(root / 'sdk/src/langbot_plugin', deps / 'langbot_plugin', symlinks=True, ignore=ignore)

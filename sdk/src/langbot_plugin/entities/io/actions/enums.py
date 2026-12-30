@@ -38,6 +38,7 @@ class PluginToRuntimeAction(ActionType):
     GET_BOX_STATUS = "get_box_status"
     LIST_BOXES = "list_boxes"
     ACQUIRE_BOX = "acquire_box"
+    OPEN_BOX = "open_box"
     BIND_BOX = "bind_box"
     IMPORT_BOX_ATTACHMENTS = "import_box_attachments"
     READ_INPUT_ATTACHMENT = "read_input_attachment"
@@ -89,9 +90,6 @@ class PluginToRuntimeAction(ActionType):
     # a separate compatibility cleanup.
     GET_KNOWLEDEGE_FILE_STREAM = "get_knowledge_file_stream"
 
-    LIST_PARSERS = "list_parsers"
-    INVOKE_PARSER = "invoke_parser"
-
     """Knowledge Base APIs (global, unrestricted)"""
     LIST_KNOWLEDGE_BASES = "list_knowledge_bases"
     RETRIEVE_KNOWLEDGE = "retrieve_knowledge"
@@ -99,6 +97,7 @@ class PluginToRuntimeAction(ActionType):
     """Knowledge Base Query APIs (query-based, pipeline-scoped)"""
     LIST_PIPELINE_KNOWLEDGE_BASES = "list_pipeline_knowledge_bases"
     RETRIEVE_KNOWLEDGE_BASE = "retrieve_knowledge_base"
+    READ_KNOWLEDGE_BASE = "read_knowledge_base"
 
     """Agent History/Event APIs (run-scoped, requires run_id authorization)"""
     GET_PROMPT = "get_prompt"
@@ -174,8 +173,6 @@ class RuntimeToPluginAction(ActionType):
     ON_KB_DELETE = "on_kb_delete"
     GET_RAG_CAPABILITIES = "get_rag_capabilities"
 
-    PARSE_DOCUMENT = "parse_document"
-
     PAGE_API = "page_api"
 
     # Public plugin webhook ingress (Webhook component).
@@ -225,10 +222,6 @@ class LangBotToRuntimeAction(ActionType):
     RAG_ON_KB_DELETE = "rag_on_kb_delete"
     GET_RAG_CREATION_SETTINGS_SCHEMA = "get_rag_creation_settings_schema"
     GET_RAG_RETRIEVAL_SETTINGS_SCHEMA = "get_rag_retrieval_settings_schema"
-
-    # Parser actions (LangBot -> Runtime -> Plugin)
-    LIST_PARSERS = "list_parsers"
-    PARSE_DOCUMENT = "parse_document"
 
     # Debug info
     GET_DEBUG_INFO = "get_debug_info"

@@ -8,6 +8,7 @@ export interface I18nObject {
   es_ES?: string;
   ru_RU?: string;
   pt_BR?: string;
+  ko_KR?: string;
 }
 
 export interface ComponentManifest {
@@ -26,5 +27,7 @@ export interface ComponentManifest {
 }
 
 export interface CustomApiError {
+  code?: string | number;
   msg?: string;
+  request_id?: string;
 }

@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
 
 from langbot.pkg.api.http.service.provider import ModelProviderService
+from langbot.pkg.api.http.service.config_revision import ConfigConflict
 from langbot.pkg.entity.persistence.model import (
     ModelProvider,
     LLMModel,
@@ -279,7 +280,7 @@ class TestModelProviderServiceCreateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.provider_dict = {}
 
         # Mock load_provider to return runtime provider
@@ -349,7 +350,7 @@ class TestModelProviderServiceCreateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.provider_dict = {}
 
         runtime_provider = Mock()
@@ -381,12 +382,27 @@ class TestModelProviderServiceCreateProvider:
 class TestModelProviderServiceUpdateProvider:
     """Tests for update_provider method."""
 
+    async def test_stale_provider_write_does_not_reload_or_accept_client_revision(self):
+        execute = AsyncMock(return_value=SimpleNamespace(rowcount=0))
+        ap = SimpleNamespace(
+            persistence_mgr=SimpleNamespace(execute_async=execute),
+            model_mgr=SimpleNamespace(reload_provider=AsyncMock()),
+        )
+        with pytest.raises(ConfigConflict):
+            await ModelProviderService(ap).update_provider(
+                WORKSPACE_UUID, 'id', {'name': 'Draft', 'config_revision': 'forged'}, expected_revision='seen'
+            )
+        stmt = execute.await_args.args[0]
+        assert 'seen' in stmt.whereclause.compile().params.values()
+        assert 'forged' not in stmt.compile().params.values()
+        ap.model_mgr.reload_provider.assert_not_awaited()
+
     async def test_update_provider_removes_uuid_from_data(self):
         """Removes uuid from update data before persisting."""
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.reload_provider = AsyncMock()
 
         ap.persistence_mgr.execute_async = AsyncMock()
@@ -440,7 +456,7 @@ class TestModelProviderServiceUpdateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.reload_provider = AsyncMock()
 
         ap.persistence_mgr.execute_async = AsyncMock()
@@ -605,7 +621,7 @@ class TestModelProviderServiceFindOrCreateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.provider_dict = {}
 
         runtime_provider = Mock()
@@ -639,7 +655,7 @@ class TestModelProviderServiceFindOrCreateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.provider_dict = {}
 
         runtime_provider = Mock()
@@ -679,7 +695,7 @@ class TestModelProviderServiceUpdateSpaceModelProviderApiKeys:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.reload_provider = AsyncMock()
 
         ap.persistence_mgr.execute_async = AsyncMock()
@@ -729,7 +745,7 @@ class TestModelProviderServiceScanProviderModels:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.llm_model_service = SimpleNamespace()
         ap.embedding_models_service = SimpleNamespace()
 
@@ -785,7 +801,7 @@ class TestModelProviderServiceScanProviderModels:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.llm_model_service = SimpleNamespace()
         ap.embedding_models_service = SimpleNamespace()
 
@@ -837,7 +853,7 @@ class TestModelProviderServiceScanProviderModels:
         """Rerank scan results use the rerank service when computing already_added."""
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.llm_model_service = SimpleNamespace()
         ap.embedding_models_service = SimpleNamespace()
         ap.rerank_models_service = SimpleNamespace()
@@ -876,7 +892,7 @@ class TestModelProviderServiceScanProviderModels:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
 
         provider = _create_mock_provider(provider_uuid='no-scan-uuid')
 
@@ -911,7 +927,7 @@ class TestModelProviderServiceScanProviderModels:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.llm_model_service = SimpleNamespace()
         ap.embedding_models_service = SimpleNamespace()
 

@@ -23,6 +23,11 @@ from langbot_plugin.utils import perf
 _MAX_PENDING_TIMINGS = 64
 
 
+def _consume_result(task: asyncio.Future) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
 class _ReceiveTiming:
     """Track the first frame of each message without retaining any frame data."""
 
@@ -129,9 +134,27 @@ class WebSocketConnection(io_connection.Connection):
                     message,
                     self.chunk_size,
                 )
-                await self.websocket.send(chunks)
+                await self._send_fragments_uncancelled(chunks)
             except WebSocketClosed:
                 raise ConnectionClosedError("Connection closed during send")
+
+    async def _send_fragments_uncancelled(self, chunks: list[str]) -> None:
+        """Send a fragmented message to completion even if the caller is cancelled.
+
+        websockets only fails the connection on ``Exception`` while a
+        fragmented message is half-sent. A cancellation (for example an
+        action cancelled by ``__cancel_action``) leaves the protocol waiting
+        for a continuation frame, and every later send on this connection
+        raises ``ProtocolError: expected a continuation frame``.
+        """
+        send = asyncio.ensure_future(self.websocket.send(chunks))
+        try:
+            await asyncio.shield(send)
+        except asyncio.CancelledError:
+            # Keep later senders behind the lock until the message is whole.
+            send.add_done_callback(_consume_result)
+            await asyncio.wait({send})
+            raise
 
     async def send_bytes(self, message: bytes) -> None:
         """Send one bounded binary WebSocket frame directly."""

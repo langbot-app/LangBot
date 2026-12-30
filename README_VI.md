@@ -1,16 +1,21 @@
-<p align="center">
-<a href="https://langbot.app">
-<img width="130" src="res/logo-blue.png" alt="LangBot"/>
-</a>
+<h1 align="center">
+  <a href="https://langbot.app/#gh-light-mode-only"><img src="res/brand/readme-light-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+  <a href="https://langbot.app/#gh-dark-mode-only"><img src="res/brand/readme-dark-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+</h1>
 
 <div align="center">
 
-<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
+<p><strong>AI agent làm việc ngay trong khung chat</strong></p>
 
-<h3>AI agent làm việc ngay trong khung chat</h3>
-<h4>Đưa trợ lý AI vào Slack, Discord, Telegram, WeChat, QQ, Lark và các ứng dụng chat khác để chăm sóc cộng đồng, gánh bớt việc lặt vặt cho nhóm và trả lời câu hỏi của khách hàng. Mã nguồn mở: tự cài đặt hoặc dùng trực tuyến.</h4>
+<p>Đưa trợ lý AI vào Slack, Discord, Telegram, WeChat, QQ, Lark và các ứng dụng chat khác để chăm sóc cộng đồng, gánh bớt việc lặt vặt cho nhóm và trả lời câu hỏi của khách hàng. Mã nguồn mở: tự cài đặt hoặc dùng trực tuyến.</p>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / Tiếng Việt / [Türkçe](README_TR.md) / [Português](README_PT.md)
+<a href="https://langbot.app">Trang chủ</a> ｜
+<a href="https://langbot.app/docs/en/insight/guide">Tài liệu</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_vi_cloud">Dùng trực tuyến</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_vi_market">Chợ tiện ích</a> ｜
+<a href="https://langbot.app/en/roadmap">Lộ trình</a>
+
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / Tiếng Việt / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md) / [العربية](README_AR.md) / [ไทย](README_TH.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -18,15 +23,9 @@
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
-<a href="https://langbot.app">Trang chủ</a> ｜
-<a href="https://langbot.app/docs/en/insight/guide">Tài liệu</a> ｜
-<a href="https://cloud.langbot.app">Dùng trực tuyến</a> ｜
-<a href="https://space.langbot.app/market">Chợ tiện ích</a> ｜
-<a href="https://langbot.app/en/roadmap">Lộ trình</a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 </div>
-
-</p>
 
 ---
 
@@ -49,9 +48,9 @@ Chỉ cần ba bước: chọn một ứng dụng chat, chọn một AI và gử
 
 ### LangBot Cloud (khuyên dùng)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Use LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_vi_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_vi_cloud)
 
 Không cần viết code hay thuê máy chủ. Gói miễn phí có sẵn LangBot Models nên bạn không cần khóa API riêng, và các nền tảng như QQ chỉ cần quét mã QR để kết nối.
 
@@ -86,15 +85,17 @@ Lệnh này cài [lbctl](https://github.com/langbot-app/langbot-cli), công cụ
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+Để chạy thêm dịch vụ kết xuất HTML, hãy dùng `--profile all`.
 
 ### Cách triển khai khác
 
-[![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
+[![Deploy on Sealos](https://cdn.jsdelivr.net/gh/labring-actions/templates@main/Deploy-on-Sealos.svg)](https://sealos.io/products/app-store/langbot)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-Xem tài liệu: [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Thủ công](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+Xem tài liệu: [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Thủ công](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes) · [fnOS](https://langbot.app/docs/en/deploy/langbot/one-click/fnos)
 
 ---
 
@@ -131,6 +132,7 @@ Các adapter sau do cộng đồng duy trì và không nằm trong phạm vi ki�
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Chi tiết theo từng nền tảng xem tại [Tính năng theo nền tảng](https://langbot.app/docs/en/insight/platform-features).
 
@@ -150,7 +152,7 @@ Danh sách đầy đủ các nhà cung cấp có trong [tài liệu](https://lan
 - **Dùng AI bạn đã có**: Chọn một mô hình, nối ứng dụng Dify, Coze hoặc n8n sẵn có, hoặc đưa tài liệu của bạn vào cơ sở tri thức.
 - **Workflow cho việc lặp lại**: Nói với trợ lý không gian làm việc điều bạn muốn tự động hóa: nó dựng luồng trên canvas, chạy thử và bật lên sau khi bạn xác nhận.
 
-Hội thoại hỗ trợ ngữ cảnh nhiều lượt, gọi công cụ, hình ảnh và tệp, phản hồi dạng streaming và sandbox chạy code tách biệt. Bot, bộ xử lý (Chat / Agent / Workflow) và cơ sở tri thức đều quản lý trên bảng điều khiển web, không phải tự viết tệp cấu hình, và bạn có thể mời đồng nghiệp cùng quản lý. Muốn thêm tính năng, hãy cài plugin, máy chủ MCP và Skills từ [chợ tiện ích](https://space.langbot.app/market), hoặc tự viết plugin. Xem thêm tại [Tính năng](https://langbot.app/docs/en/insight/features).
+Hội thoại hỗ trợ ngữ cảnh nhiều lượt, gọi công cụ, hình ảnh và tệp, phản hồi dạng streaming và sandbox chạy code tách biệt. Bot, bộ xử lý (Chat / Agent / Workflow) và cơ sở tri thức đều quản lý trên bảng điều khiển web, không phải tự viết tệp cấu hình, và bạn có thể mời đồng nghiệp cùng quản lý. Muốn thêm tính năng, hãy cài plugin, máy chủ MCP và Skills từ [chợ tiện ích](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_vi_market), hoặc tự viết plugin. Xem thêm tại [Tính năng](https://langbot.app/docs/en/insight/features).
 
 ### Cho công việc kinh doanh và vận hành nhóm
 
@@ -177,7 +179,7 @@ Kho mã và bộ công cụ cũng có sẵn giao diện cho agent:
 - **`skills/` trong kho mã**: Thư mục [`skills/`](skills/) hướng dẫn phát triển plugin và lõi, kiểm thử đầu cuối, triển khai và sử dụng MCP.
 - **`AGENTS.md`**: Có sẵn trong kho mã ([`AGENTS.md`](AGENTS.md)), ghi chú về kiến trúc và quy ước phát triển.
 - **`llms.txt`**: Hướng dẫn cho AI agent tại `https://langbot.app/llms.txt`.
-- **Máy chủ MCP của LangBot Space**: [LangBot Space](https://space.langbot.app) cung cấp máy chủ MCP (xác thực bằng Personal Access Token) để tìm và xem plugin, máy chủ MCP và Skills trên chợ tiện ích.
+- **Máy chủ MCP của LangBot Space**: [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_vi_space) cung cấp máy chủ MCP (xác thực bằng Personal Access Token) để tìm và xem plugin, máy chủ MCP và Skills trên chợ tiện ích.
 
 ---
 
@@ -198,3 +200,12 @@ Cảm ơn tất cả [người đóng góp](https://github.com/langbot-app/LangB
 </a>
 
 [Mã nguồn tài liệu](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## Tài trợ
+
+Nếu LangBot hữu ích với bạn, hãy cân nhắc tài trợ cho dự án. Sự ủng hộ của bạn giúp duy trì việc phát triển và bảo trì lâu dài:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)

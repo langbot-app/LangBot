@@ -910,3 +910,123 @@ async def test_dingtalk_reply_sends_voice_as_attachment_not_text():
     assert content == 'hello'
     adapter.bot.send_attachment.assert_awaited_once()
     assert adapter.bot.send_attachment.await_args.args[0] is voice
+
+
+@pytest.mark.asyncio
+async def test_dingtalk_final_chunk_without_text_finishes_the_card():
+    adapter = make_adapter()
+    event = await DingTalkEventConverter.target2yiri(dingtalk_event(), 'robot-code')
+
+    # A run with no output: the empty final chunk must still end the loading card.
+    assert await adapter.create_message_card('empty-id', event) is True
+    empty = SimpleNamespace(resp_message_id='empty-id', content='', tool_calls=None)
+    await adapter.reply_message_chunk(event, empty, platform_message.MessageChain([]), is_final=True)
+    assert adapter.bot.send_card_message.await_args.args[2:] == ('', True)
+    assert 'empty-id' not in adapter.card_instance_id_dict
+
+    # A text-less final after streamed text keeps the streamed text.
+    adapter.bot.send_card_message.reset_mock()
+    assert await adapter.create_message_card('text-id', event) is True
+    partial = SimpleNamespace(resp_message_id='text-id', content='partial', tool_calls=None)
+    await adapter.reply_message_chunk(
+        event, partial, platform_message.MessageChain([platform_message.Plain(text='partial')]), is_final=False
+    )
+    final = SimpleNamespace(resp_message_id='text-id', content='', tool_calls=None)
+    await adapter.reply_message_chunk(event, final, platform_message.MessageChain([]), is_final=True)
+    assert [call.args[2:] for call in adapter.bot.send_card_message.await_args_list] == [
+        ('partial', False),
+        ('partial', True),
+    ]
+    assert 'text-id' not in adapter.card_instance_id_dict
+    assert 'text-id' not in adapter._card_last_updates
+    assert 'text-id' not in adapter._card_last_texts, 'completed card retained its text'
+
+
+def test_dingtalk_adapter_passes_custom_reply_template_to_client():
+    captured = {}
+
+    class CapturingClient(DummyDingTalkClient):
+        def __init__(self, *args, **kwargs):
+            captured.update(kwargs)
+            super().__init__(*args, **kwargs)
+
+    config = {
+        'client_id': 'client-id',
+        'client_secret': 'client-secret',
+        'reply_card_template_id': ' tpl.schema ',
+        'card_template_id': 'old.schema',
+    }
+    with patch('langbot.pkg.platform.adapters.dingtalk.adapter.DingTalkClient', CapturingClient):
+        DingTalkAdapter(config, DummyLogger())
+    # The pre-4.11.5 key is ignored: an upgrade must not switch a bot off the built-in card.
+    assert captured['card_template_id'].strip() == 'tpl.schema'
+
+    fields = {item['name']: item for item in manifest()['spec']['config']}
+    assert fields['reply_card_template_id']['default'] == ''
+    assert fields['reply_card_template_id']['required'] is False
+    assert fields['stream_card_template_download']['url'] == '/api/v1/platform/adapters/dingtalk/stream-card-template'
+
+
+@pytest.mark.asyncio
+async def test_dingtalk_interaction_card_footer_follows_the_workspace_language():
+    adapter = make_adapter()
+    params = {
+        'request': {'title': 'Confirm', 'actions': [{'id': 'ok', 'label': 'OK'}]},
+        'callback_token': 'token',
+        'reply_target': {'target_type': 'person', 'target_id': 'user-1'},
+    }
+
+    def footer(call):
+        for message in call.kwargs['a2ui_messages']:
+            for item in message.get('updateComponents', {}).get('components', []):
+                if item['id'] == 'langbot-generated':
+                    return item['text']
+
+    with (
+        patch('langbot.pkg.i18n.adapters._owner', return_value=(object(), 'workspace-1')),
+        patch('langbot.pkg.i18n.adapters.get_workspace_language', AsyncMock(return_value='zh_Hans')),
+    ):
+        handle = await _send_interaction(adapter, params)
+        await _update_interaction(
+            adapter, {'update_target': handle, 'request': params['request'], 'submission': {'action_id': 'ok'}}
+        )
+
+    assert footer(adapter.bot.create_and_deliver_ai_card.await_args) == '内容由 AI 生成'
+    assert footer(adapter.bot.update_ai_card.await_args) == '内容由 AI 生成'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('tool_calls', [None, []])
+async def test_stream_attachment_only_completion(tool_calls):
+    adapter = make_adapter()
+    adapter.bot.send_attachment = AsyncMock()
+    source = await DingTalkEventConverter.target2yiri(dingtalk_event(), 'LangBot')
+    await adapter.create_message_card('reply', source)
+    file = platform_message.File(name='report.txt', base64='b2s=')
+    chain = platform_message.MessageChain([file])
+    chunk = SimpleNamespace(resp_message_id='reply', content=None, tool_calls=tool_calls)
+
+    await adapter.reply_message_chunk(source, chunk, chain, is_final=True)
+
+    adapter.bot.send_attachment.assert_awaited_once_with(file, source.source_platform_object.incoming_message)
+    assert 'reply' not in adapter.card_instance_id_dict
+    assert 'reply' not in adapter._card_last_updates
+
+
+@pytest.mark.asyncio
+async def test_stream_tool_call_keeps_card_for_text_reply():
+    adapter = make_adapter()
+    adapter.bot.send_attachment = AsyncMock()
+    source = await DingTalkEventConverter.target2yiri(dingtalk_event(), 'LangBot')
+    await adapter.create_message_card('reply', source)
+    chunk = SimpleNamespace(resp_message_id='reply', content=None, tool_calls=[{'id': 'call'}])
+    files = platform_message.MessageChain([platform_message.File(name='report.txt', base64='b2s=')])
+    await adapter.reply_message_chunk(source, chunk, files, is_final=True)
+    adapter.bot.send_attachment.assert_not_awaited()
+    assert 'reply' in adapter.card_instance_id_dict
+
+    chunk.tool_calls = None
+    text = platform_message.MessageChain([platform_message.Plain(text='done')])
+    await adapter.reply_message_chunk(source, chunk, text, is_final=True)
+    adapter.bot.send_card_message.assert_awaited_once_with('card', 'card-id', 'done', True)
+    assert 'reply' not in adapter.card_instance_id_dict

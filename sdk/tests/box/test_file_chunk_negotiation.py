@@ -125,6 +125,7 @@ async def test_client_requires_an_exact_capability_ack(wire_handler, monkeypatch
     assert config == {"backend": "docker"}
     assert call.await_args.args[1] == {
         "backend": "docker",
+        "protocol_version": 2,
         "file_chunk_256k": True,
         "file_chunk_max_bytes": BOX_FILE_CHUNK_MAX_LENGTH,
     }
@@ -156,7 +157,10 @@ async def test_custom_handler_without_chunk_capability_does_not_offer_it():
     client.set_handler(handler)
     config = {"backend": "docker", "file_chunk_256k": True}
     await client.init(config)
-    assert handler.call_action.await_args.args[1] == {"backend": "docker"}
+    assert handler.call_action.await_args.args[1] == {
+        "backend": "docker",
+        "protocol_version": 2,
+    }
     assert config["file_chunk_256k"] is True
 
 
@@ -178,17 +182,16 @@ async def test_server_requires_exact_offer_and_strips_transport_config(
 
 
 @pytest.mark.asyncio
-async def test_old_client_and_new_server_keep_the_original_init_response(box_handler):
+async def test_old_client_and_new_server_keep_legacy_chunks(box_handler):
     handler, runtime = box_handler
     response = await handler.actions[LangBotToBoxAction.INIT.value](
         {"backend": "docker"}
     )
-    assert response.data == {
-        "initialized": True,
-        "network_workspace": True,
-        "directory_archive": True,
-        "artifact_cache_preflight": True,
-    }
+    assert response.data["protocol_version"] == 1
+    assert _BASE_INIT_ACK.items() <= response.data.items()
+    for feature in ("file_chunk_256k", "file_chunk_binary", "file_chunk_max_bytes"):
+        assert feature not in response.data
+        assert feature not in response.data["capabilities"]
     assert (
         handler._file_chunk_length
         == handler._file_chunk_receive_limit
@@ -202,14 +205,20 @@ async def test_init_failure_or_unauthenticated_control_cannot_enable_large_chunk
 ):
     handler, runtime = box_handler
     handler._host_control_authenticated = False
-    with pytest.raises(PermissionError):
-        await handler.actions[LangBotToBoxAction.INIT.value]({"file_chunk_256k": True})
+    response = await handler.actions[LangBotToBoxAction.INIT.value](
+        {"file_chunk_256k": True}
+    )
+    assert response.code == 1
+    assert response.message.startswith("PermissionError:")
     runtime.init.assert_not_called()
     assert handler._file_chunk_receive_limit == FILE_CHUNK_LENGTH
     handler._host_control_authenticated = True
     runtime.init.side_effect = ValueError("Invalid runtime configuration")
-    with pytest.raises(ValueError, match="Invalid runtime configuration"):
-        await handler.actions[LangBotToBoxAction.INIT.value]({"file_chunk_256k": True})
+    response = await handler.actions[LangBotToBoxAction.INIT.value](
+        {"file_chunk_256k": True}
+    )
+    assert response.code == 1
+    assert response.message.startswith("ValueError: Invalid runtime configuration")
     assert (
         handler._file_chunk_length
         == handler._file_chunk_receive_limit

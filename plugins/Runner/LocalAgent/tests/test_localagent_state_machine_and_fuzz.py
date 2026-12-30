@@ -233,7 +233,8 @@ async def test_steering_during_tool_and_final_pull_reaches_next_turn_once(monkey
         await release_tool.wait()
         return "ok"
 
-    async def pull(*, mode):
+    async def pull(*, mode, claim):
+        assert not claim
         assert mode == "all"
         if len(user_turns) == 2:
             in_final_pull.set()
@@ -273,7 +274,7 @@ async def test_box_waiter_recovers_cancelled_attachment_stage(monkeypatch, tmp_p
     box = LocalAgentBox(ctx, api)
     started, closed = asyncio.Event(), asyncio.Event()
 
-    async def stage():
+    async def stage(refs):
         if not started.is_set():
             started.set()
             try:
@@ -294,8 +295,9 @@ async def test_box_waiter_recovers_cancelled_attachment_stage(monkeypatch, tmp_p
     assert waiter.result()["output"] == "done"
     assert ctx.import_box_attachments.await_count == 2
     assert ctx.input.attachments[0].path == (None if stage_error else "/in/sample")
-    assert (original in ctx.input.contents) == stage_error
-    assert any("source expired" in item.text for item in ctx.input.contents if item.type == "text") == stage_error
+    ctx.open_box.assert_awaited_once()
+    assert ctx.input.contents == [original]
+    assert ("source expired" in waiter.result().get("sandbox_import_error", "")) == stage_error
     api.call_tool.assert_awaited_once()
     assert list(tmp_path.iterdir()) == []
 
@@ -353,3 +355,79 @@ async def test_fragmented_stream_dispatches_only_complete_arguments(monkeypatch,
         (name, json.loads(arguments[name])["text"]) for name in sorted(arguments)
     ]
     assert api.call_tool.await_count == 2
+
+
+@pytest.mark.parametrize("progress", ["", "Checking"], ids=["tool-only", "with-progress"])
+async def test_stream_adopts_late_id_on_next_turn(monkeypatch, progress):
+    runner, ctx, api = setup_runner(monkeypatch)
+    turns = []
+
+    async def stream(**kwargs):
+        turns.append(kwargs["messages"])
+        if len(turns) == 1:
+            for call_id, part in [("", '{"text":"北'), ("provider-id", '京"}')]:
+                call = ToolCallRequest(id=call_id, name="echo", arguments=part)
+                yield MessageChunk(
+                    role="assistant",
+                    content="" if call_id else progress,
+                    tool_calls=[call.to_tool_call()],
+                    is_final=bool(call_id),
+                )
+        else:
+            yield MessageChunk(role="assistant", content="done", is_final=True)
+
+    api.invoke_llm_stream = stream
+    api.call_tool.side_effect = lambda *, tool_name, parameters: parameters["text"]
+    results = await collect(runner.run(ctx))
+    assert results[-1].type == "run.completed"
+    assert api.call_tool.await_count == 1 and len(turns) == 2
+    calls = [call.id for msg in turns[1] for call in msg.tool_calls or []]
+    assert calls == ["provider-id"], "final tool call lost the provider ID"
+    assert [(msg.tool_call_id, msg.content) for msg in turns[1] if msg.role == "tool"] == [("provider-id", "北京")]
+    # Progress can reach the host before the provider ID and arguments are complete.
+    chunks = [r.data["chunk"] for r in results if r.type == "message.delta"]
+    partial = [chunk for chunk in chunks if not chunk["is_final"]]
+    assert [chunk["content"] for chunk in partial] == ([progress] if progress else [])
+    assert not any(chunk.get("tool_calls") for chunk in partial), "progress exposed incomplete tool arguments"
+
+
+async def test_stream_final_delta_matches_completed_assistant_when_role_is_blank(monkeypatch):
+    runner, ctx, api = setup_runner(monkeypatch)
+
+    async def stream(**kwargs):
+        yield MessageChunk(role="", content="done", is_final=True)
+
+    api.invoke_llm_stream = stream
+    results = await collect(runner.run(ctx))
+
+    assert results[-1].type == "run.completed"
+    (delta,) = [r.data["chunk"] for r in results if r.type == "message.delta"]
+    (completed,) = [r.data["message"] for r in results if r.type == "message.completed"]
+    # The Host pairs a terminal delta with the completed message by role and content.
+    assert delta["is_final"] and delta["content"] == completed["content"] == "done"
+    assert delta["role"] == completed["role"] == "assistant", "terminal delta lost the assistant role"
+
+
+async def test_stream_function_type_matches_next_turn_when_provider_type_is_blank(monkeypatch):
+    runner, ctx, api = setup_runner(monkeypatch)
+    turns = []
+
+    async def stream(**kwargs):
+        turns.append(kwargs["messages"])
+        if len(turns) == 1:
+            call = ToolCallRequest(id="call-1", name="echo", arguments='{"text":"ok"}', type="")
+            yield MessageChunk(role="assistant", content="Checking", tool_calls=[call.to_tool_call()], is_final=True)
+        else:
+            yield MessageChunk(role="assistant", content="done", is_final=True)
+
+    api.invoke_llm_stream = stream
+    api.call_tool.side_effect = lambda *, tool_name, parameters: parameters["text"]
+    results = await collect(runner.run(ctx))
+
+    assert results[-1].type == "run.completed"
+    assert len(turns) == 2 and api.call_tool.await_count == 1
+    (delta,) = [r.data["chunk"] for r in results if r.type == "message.delta" and r.data["chunk"].get("tool_calls")]
+    (call,) = delta["tool_calls"]
+    (next_call,) = [tc for msg in turns[1] for tc in msg.tool_calls or []]
+    assert call["id"] == next_call.id == "call-1"
+    assert call["type"] == next_call.type == "function", "streamed function call lost its type"

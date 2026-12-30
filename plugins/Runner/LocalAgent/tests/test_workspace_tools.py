@@ -375,17 +375,14 @@ async def test_tool_name_conflict_resolution(caplog):
 
 
 # ==============================================================================
-# 8. SDK 不支持时，自动降级为原有行为
+# 8. 本轮没有授权工作区操作时不挂载工作区工具
 # ==============================================================================
 
 
 @pytest.mark.asyncio
-async def test_sdk_unsupported_graceful_degradation():
+async def test_no_workspace_grants_produce_no_workspace_tools():
     ctx = _make_ctx(workspace_ops=None)
-    # API has no workspace attribute at all
-    api_without_workspace = Mock(spec=[])
-
-    mgr = await WorkspaceToolsManager.discover(api_without_workspace, ctx)
+    mgr = await WorkspaceToolsManager.discover(Mock(), ctx)
     assert mgr.mode is None
     assert len(mgr.tools) == 0
     assert mgr.build_system_message() is None
@@ -539,28 +536,6 @@ async def test_reserved_argument_conflict_check():
     assert "reserved parameter" in res["error"]["message"]
 
 
-@pytest.mark.asyncio
-async def test_sdk_0719_graceful_degradation_without_workspace_attr():
-    """Verify that when running on 0.7.19 where resources has no workspace_operations
-    and api has no workspace attribute, discovery gracefully returns mode=None and 0 tools."""
-    api_0719 = Mock(spec=["call_tool", "get_allowed_tools"])
-    ctx_0719 = make_context(
-        run_id="run-0719",
-        input_text="hello",
-        resources=AgentResources(
-            models=[ModelResource(model_id="primary", model_name="Primary")],
-            tools=[],
-        ),
-    )
-    if hasattr(ctx_0719.resources, "workspace_operations"):
-        delattr(ctx_0719.resources, "workspace_operations")
-
-    mgr = await WorkspaceToolsManager.discover(api_0719, ctx_0719)
-    assert mgr.mode is None
-    assert len(mgr.tools) == 0
-    assert mgr.build_system_message() is None
-
-
 # ==============================================================================
 # 13. 端到端本地运行记录：直接模式与渐进模式（真实 Core Catalog 元数据）
 # ==============================================================================
@@ -630,9 +605,7 @@ async def test_e2e_direct_mode_agent_run():
             return turn_1_msg
         return turn_2_msg
 
-    api.invoke_llm = AsyncMock(side_effect=mock_invoke)
-    if hasattr(api, "invoke_llm_with_usage"):
-        delattr(api, "invoke_llm_with_usage")
+    api.invoke_llm_with_usage = AsyncMock(side_effect=mock_invoke)
 
     runner = DefaultRunner()
     runner.get_run_api = lambda _c: api
@@ -768,9 +741,7 @@ async def test_e2e_progressive_mode_agent_run():
         turn_idx += 1
         return turns[idx]
 
-    api.invoke_llm = AsyncMock(side_effect=mock_invoke)
-    if hasattr(api, "invoke_llm_with_usage"):
-        delattr(api, "invoke_llm_with_usage")
+    api.invoke_llm_with_usage = AsyncMock(side_effect=mock_invoke)
 
     runner = DefaultRunner()
     runner.get_run_api = lambda _c: api

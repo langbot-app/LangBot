@@ -29,6 +29,7 @@ stages:
           th_TH: บริบทแชทกลุ่ม
           vi_VN: Ngữ cảnh trò chuyện nhóm
           pt_BR: Contexto de chats em grupo
+          ko_KR: 그룹 채팅 컨텍스트
         description:
           en_US: >-
             How the conversation context is kept in group chats. "Separate for
@@ -68,6 +69,10 @@ stages:
             então os membros não veem o contexto uns dos outros. "Compartilhado
             pelo grupo" mantém uma única conversa para o grupo todo. Chats
             privados não são afetados.
+          ko_KR: >-
+            그룹 채팅에서 대화 컨텍스트를 유지하는 방식입니다. "멤버별로 분리"는 멤버마다
+            별도의 대화 기록을 사용하므로 서로의 컨텍스트를 볼 수 없습니다. "그룹 전체 공유"는
+            그룹 전체가 하나의 대화를 사용합니다. 개인 채팅에는 영향을 주지 않습니다.
         type: select
         required: true
         default: member
@@ -83,6 +88,7 @@ stages:
               th_TH: แยกตามสมาชิก
               vi_VN: Riêng cho từng thành viên
               pt_BR: Separado para cada membro
+              ko_KR: 멤버별로 분리
           - name: group
             label:
               en_US: Shared by the group
@@ -94,6 +100,7 @@ stages:
               th_TH: ใช้ร่วมกันทั้งกลุ่ม
               vi_VN: Dùng chung cho cả nhóm
               pt_BR: Compartilhado pelo grupo
+              ko_KR: 그룹 전체 공유
       - name: expire-time
         label:
           en_US: Conversation expire time (seconds)

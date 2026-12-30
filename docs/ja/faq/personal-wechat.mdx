@@ -1,0 +1,23 @@
+---
+title: "個人向け WeChat に接続できますか？公式アカウントや WeCom との違いは？"
+description: "はい。QR コードでログインする個人向け WeChat アシスタント（OpenClaw）のほか、公式の WeChat 公式アカウントおよび WeCom（社内アプリ・スマートボット・顧客サービス）に対応しています。"
+---
+
+はい。LangBot は個人向け WeChat だけでなく、WeChat エコシステムの公式チャネル（WeChat 公式アカウント・WeCom）にも対応しています。
+
+## 3 つの WeChat 接続方式の違い
+
+- **個人向け WeChat（OpenClaw QR アシスタント）**：LangBot WebUI で個人向け WeChat ボットを選び、スマホ版 WeChat（**バージョン 8.0.69 以上が必須**）で QR コードをスキャンして認証します。1 対 1 チャットとストリーミング出力に対応します。個人アシスタント形態のため、WeChat 公式の自動化制限に注意し規約を守ってご利用ください。
+- **WeChat 公式アカウント**：公式 API を通じて外部フォロワーとの対話に対応します。48 時間以内のカスタマーサービス返信をサポートし、公開 Webhook（または LangBot Cloud）が必要です。
+- **WeCom（社内アプリ / スマートボット / WeChat 顧客サービス）**：WeCom 公式 API を使用し、安定性とコンプライアンスに優れています。**WeCom スマートボット**はロングコネクション（パブリック IP 不要）とストリーミング出力に対応し、**WeChat 顧客サービス**は社外顧客対応に適しています。
+
+## 関連ドキュメント
+
+- [個人向け WeChat（OpenClaw）ガイド](/ja/usage/platforms/wechat/weixin)
+- [WeChat 公式アカウント](/ja/usage/platforms/wxoa)
+- [WeCom 連携ガイド](/ja/usage/platforms/wecom/wecom)
+
+## 関連する質問
+
+- [QQ 個人アカウント（OneBot）と QQ 公式ボットの違いは何ですか？](/ja/faq/qq-personal-vs-official)
+- [サーバーやパブリック IP がなくても使えますか？](/ja/faq/no-server-public-ip)

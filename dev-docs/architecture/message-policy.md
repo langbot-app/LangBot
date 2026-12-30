@@ -28,6 +28,14 @@ Chat Runner failures follow `output.misc.exception-handling`. `show-error` retur
 - Drops are recorded with `failure_code: "message_policy"` and a reason such as `route:r1: safety.rate-limit` (`drop_reason`); monitoring shows them as ignored with the reason, and the route dry-run (`POST /api/v1/platform/bots/<uuid>/event-routes/dry-run`) previews them.
 - Route filter fields have one source of truth, `RuntimeBot.route_filter_fields(event_pattern)` in `platform/botmgr.py`: the SDK event model fields of the events the pattern matches (union for `*` / `group.*`) plus the virtual fields `_augment_event_data` adds (`ROUTE_VIRTUAL_FIELDS`: `message_text`, `message_element_types`, `is_at_bot`, `chat_type`). `unknown_filter_fields` checks the first part of each filter path. `bot.create` / `bot.update` / `bot.routes.bind` reject an unknown field unless the stored route with that id has identical filters (legacy data stays writable). The dry-run builds `message_chain` from `message_text` before augmenting, evaluates with `strict_fields=True` and reports `failure_code: "unknown_filter_field"`; runtime routing is unchanged (an unknown field never matches an `eq`). `operation_docs.ROUTE_FILTER_GUIDE` documents the fields and operators; `tests/unit_tests/api/test_route_filter_docs.py` keeps it in step.
 
+## Access control and topic sessions
+
+`check_access` compares `group_<id>` / `person_<id>` with the launcher id. Telegram forum topics, private-chat topics, and linked channel comment threads (`topic_thread_id` in `src/langbot/pkg/platform/telegram_topics.py`) keep `{chat_id}#{message_thread_id}` as that id so replies and per-topic context stay in the thread. A reply in an ordinary supergroup also carries `message_thread_id` (the root message of the reply thread) but is not a topic or identifiable channel comment, so it stays on the group session and is not sent with `message_thread_id`.
+
+A rule for the bare chat id matches the chat and every `#<thread>` sub-session of it when the suffix is a positive ASCII integer. A rule that includes `#<thread>` matches only that thread. Custom session ids that merely contain `#` (for example HTTP Bot `tenant#orders`) are not expanded. A policy is one mode, so both entries are the same kind of hit: whitelist allows on any match, blacklist blocks on any match. Listing a topic next to its chat does not exempt that topic from a blacklist or exclude other topics from a whitelist.
+
+`group_*` and `person_*` are unchanged. `*_<id>` still matches that sender in any chat, and also a launcher whose id or topic base id is `<id>`. It does not treat the thread id as an identity. Lark thread launcher ids use `{group_id}_{thread_id}` and are not expanded. Rate-limit keys still use the full launcher id. The session monitor still stores per-topic ids; `sessionGroupId` returns null for a whole-group id that contains `#`.
+
 ## Message lifecycle (`message.received`)
 
 ```text

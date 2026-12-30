@@ -23,6 +23,12 @@ except ImportError:  # The separately published SDK may predate local spans.
         return contextlib.nullcontext()
 
 
+try:
+    from langbot_plugin.utils.perf import record_process
+except ImportError:  # Request tracing predates process intervals.
+    record_process = None
+
+
 def sample_ready_delay():
     """Measure one event loop turn without delaying the caller or starting a polling task."""
     began = start()
@@ -47,4 +53,4 @@ def timed(name):
     return decorate
 
 
-__all__ = ['enabled', 'record', 'sample_ready_delay', 'span', 'start', 'timed']
+__all__ = ['enabled', 'record', 'record_process', 'sample_ready_delay', 'span', 'start', 'timed']

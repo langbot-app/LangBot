@@ -106,7 +106,7 @@ class SimpleRag(KnowledgeEngine):
 | 能力 | 说明 |
 |------|------|
 | `DOC_INGESTION` | 支持文档上传和处理。声明此能力后，LangBot 将在知识库详情中显示"文档"标签页；若该插件是用于桥接其他的知识库服务或不需要用户上传文档，则可不提供该能力声明。 |
-| `DOC_PARSING` | 支持原生文档解析（文件到文本的提取）。声明此能力后，用户上传文档时可以选择使用 RAG 引擎内置的解析能力，而不需要外部 [Parser 插件](./parser)。若未声明此能力，则必须安装外部 Parser 插件才能上传文档。 |
+| `DOC_PARSING` | 支持在知识库引擎内部直接完成原生文档解析（文件到文本的提取）。 |
 
 <Info>
 其他检索行为（如重排序、混合搜索等）由插件的 `retrieval_schema` 控制，不需要能力标志。
@@ -246,7 +246,7 @@ class IngestionContext(pydantic.BaseModel):
     knowledge_base_id: str         # 目标知识库 ID
     collection_id: str | None      # 向量集合 ID（默认回退到 knowledge_base_id）
     creation_settings: dict        # 知识库创建时的配置参数
-    parsed_content: ParseResult | None  # 外部 Parser 插件的预解析内容（若有）
+    parsed_content: ParseResult | None  # 宿主预先解析的内容（例如 Markdown 编辑）
 ```
 
 **FileObject** 包含文件元信息：
@@ -359,13 +359,16 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 ### 向量写入
 
+LangRAG 纯全文库使用同一接口。写入时传 `vectors=None`、分块正文 `documents` 和每块的 `metadata.file_id`。检索时传 `search_type="full_text"` 和 `query_text` 即可。向量库仍需提供向量。
+
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict] | None = None,
+    documents: list[str] | None = None,
 ) -> None:
     """将向量写入宿主的向量数据库
 
@@ -391,9 +394,12 @@ await self.plugin.vector_upsert(
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict | None = None,
+    search_type: str = "vector",
+    query_text: str = "",
+    vector_weight: float | None = None,
 ) -> list[dict]:
     """在宿主的向量数据库中搜索相似向量
 

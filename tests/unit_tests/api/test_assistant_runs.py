@@ -20,6 +20,7 @@ from langbot.pkg.api.http.service import assistant_pages
 from langbot.pkg.api.http.service.assistant import AssistantError, AssistantService, _now
 from langbot.pkg.api.http.service.assistant_tools import validate_call
 from langbot.pkg.entity.persistence.assistant import AssistantConversation
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 
 from tests.unit_tests.api.test_management_assistant import context, proposal, setup_plan
 
@@ -31,6 +32,7 @@ async def assistant(tmp_path):
     sa.Table('users', metadata, sa.Column('uuid', sa.String, primary_key=True))
     sa.Table('workspaces', metadata, sa.Column('uuid', sa.String, primary_key=True))
     AssistantConversation.__table__.to_metadata(metadata)
+    WorkspaceMetadata.__table__.to_metadata(metadata)
     async with engine.begin() as connection:
         await connection.run_sync(metadata.create_all)
     active = contextvars.ContextVar('active', default=None)

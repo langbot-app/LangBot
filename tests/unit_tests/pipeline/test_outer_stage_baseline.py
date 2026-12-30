@@ -317,11 +317,11 @@ def _reply_chain(query, *components):
         ({'threshold': 5, 'strategy': 'none', 'font-path': ''}, 'x' * 50, False),
         ({'threshold': 5, 'strategy': 'forward', 'font-path': ''}, 'x' * 50, True),
         ({'threshold': 50, 'strategy': 'forward', 'font-path': ''}, 'x' * 50, False),
-        # A missing font downgrades the image strategy to a forward message.
-        ({'threshold': 5, 'strategy': 'image', 'font-path': '/nonexistent/font.ttf'}, 'x' * 50, True),
+        ({'threshold': 5, 'strategy': 'image', 'font-path': '/nonexistent/font.ttf'}, '本周排行' * 12, False),
     ],
 )
-async def test_long_text_processing(app, sample_query, long_text, reply, forwarded):
+async def test_long_text_processing(app, sample_query, long_text, reply, forwarded, monkeypatch):
+    monkeypatch.setattr('langbot.pkg.render.service.font_candidates', lambda path: [path])
     _reply_chain(sample_query, reply)
     sample_query.adapter.bot_account_id = harness.BOT_ACCOUNT_ID
     config = harness.legacy_config({'output.long-text-processing': long_text})

@@ -19,6 +19,17 @@ The workflow uploads the derived files in `mixed/run/perf/`. Keep raw spans on t
 `rpc.receive_queue` covers the interval from the first WebSocket frame arriving at the receiver
 to the reader taking that frame. It excludes idle time before arrival and decoding afterwards.
 It is available for traced WebSocket messages with a valid trace or Run association.
+`rpc.decode` includes waiting for the decoder. For accepted requests,
+`rpc.dispatch_wait` measures the time from scheduling the action to the first
+turn of its task. `rpc.request_validate` then covers the request model and
+inbound context checks, including any executor wait. `rpc.server` starts after
+these checks. Join the receiver's spans by process, Run, direction, RPC hash
+and time window. Exclude truncated calls from whole-trip breakdowns and
+report timeouts and pairing coverage separately.
+`rpc.encode` includes executor waits or the inline path's scheduling yield.
+The nested `rpc.encode_inline` measures just the serialization of a bounded
+Core reply. Match its parent to count inline replies. Do not add its time to
+the enclosing encode span.
 `loop.ready_sample` measures how long a callback enqueued at the start of a ledger read waits
 for an event-loop turn. This is a scheduling sample. It overlaps the read and cannot be added
 to SQL time or used to estimate total suspension time.
@@ -26,6 +37,24 @@ to SQL time or used to estimate total suspension time.
 * `summary.md` and `summary.json` group measurements by phase and scenario. Failed requests and requests
   without a Run are separate, overlapping counts. Each successful, timed Run with any in-window span
   counts as matched. Check first-delta coverage, role coverage and loss markers before comparing timings.
+  Each `phases[].gc` compares LocalAgent cancellation checks that overlap a Core full collection with
+  those outside one. Compare **timeouts per check** and check P99 in the two groups. A long check is
+  more likely to overlap a pause, so overlap alone cannot establish the cause of a timeout.
+  The phase spans the first dispatch through the last response of the successful, timed Runs.
+  It counts each Core `gc.pause` (`gen2` or `maintenance`) once, even across concurrent requests.
+  A check counts once even across several pauses. Touching endpoints do not overlap.
+  Each timeout is paired to its parent `agent.cancel_poll` within the same Run. Its check ends
+  when the timeout is recorded, excluding subsequent RPC cancellation and cleanup.
+  Only checks fully covered by `gc.coverage` from one Core process enter the two groups.
+  With partial coverage, phase totals are unknown and the groups use only covered checks.
+  Missing coverage, lost records and missing checks can leave both groups unknown (`null`).
+  Check the uncovered request, check and timeout counts and the number of Runs without any observed
+  checks before comparing results. GC coverage does not change HTTP outcomes or first-delta completeness.
+  The Core health snapshot also exposes per-generation counts, reclaimed objects and elapsed
+  time in `resources.gc.process.gen0`, `gen1` and `gen2` even without tracing. These counters include
+  explicit collections. The original top-level GC counters still describe Core maintenance alone.
+  The trace records a maintenance collection once, as `maintenance`. Other generation 2 collections
+  include both interpreter-triggered and externally requested GC.
 * `runs.jsonl` stores each operation as `[calls, covered_ms]` for each successful request with a Run.
   `first_delta_ms` measures dispatch through Core receipt of the first `message.delta`. It is null unless
   Core preparation precedes invocation and that invocation contains LocalAgent assembly followed by
@@ -585,7 +614,7 @@ under `gate/suite/`.
 
 Use [`profiles/smoke.json`](../profiles/smoke.json) for a finite
 functional check on an existing Core. It prepares 35 resources through `lbctl`,
-ingests HTML and plain-text fixtures through GeneralParsers, then executes 28
+ingests HTML and plain-text fixtures through LangRAG, then executes 28
 cases / 43 requests. Reports group the verdicts by stage:
 
 | Stage | Cases and independent checks |
@@ -610,8 +639,8 @@ must read both local files. Keep fixture paths valid relative to the copied
 profile. Do not share the mock with other traffic during this run: fallback
 checks compare requests appended during each case.
 
-Set `plugins: []` to reuse installed plugins; LocalAgent, LangRAG and
-GeneralParsers must still be enabled and initialized. The embedding endpoint
+Set `plugins: []` to reuse installed plugins; LocalAgent and LangRAG
+must still be enabled and initialized. The embedding endpoint
 must serve the configured model (`all-MiniLM-L6-v2` by default). Generation is
 deterministic mock traffic; Core, plugins, Box, document parsing and retrieval
 execute normally.
@@ -661,7 +690,7 @@ uses the in-tree SDK, plugins built from the same checkout, `lbctl` built from
 the selected CLI ref (default `main`), a Docker Box and mock generation/embedding.
 It needs no model credentials
 or access to a developer's running environment.
-The SDK CLI builds LocalAgent, LangRAG and GeneralParsers into `.lbpkg` archives.
+The SDK CLI builds LocalAgent and LangRAG into `.lbpkg` archives.
 `plugins/manifest.json` records selection mode, plugin versions, archive hashes
 and exact installation/readiness readback. Build logs are preserved alongside it.
 The published route remains available when `--plugins` is omitted; see
@@ -705,7 +734,7 @@ inspect its retained ownership journal before cleanup. CI tears down its own
 service processes and owned sandboxes afterward.
 
 The workflow always creates its two checks on PRs and cancels superseded runs.
-A PR that only changes files the stack never reads (`docs/`, `dev-docs/`, root
+A focused WebUI-only PR or a PR that only changes files the stack never reads (`docs/`, `dev-docs/`, root
 Markdown, `res/`, `desktop/`, `examples/`, most of `skills/`) skips `Regression tools`
 and `Core runtime smoke`; `affects_smoke` in
 `.github/actions/classify-test-changes/classify.py` holds the list. `Core smoke (60s)`
@@ -720,6 +749,388 @@ For the optional JSON-configurable transaction mix used for local smoke,
 pressure and soak tests, see [Configurable mixload](mixload.md). It does
 not change the stock Daily job described below.
 
+### WebUI PR selection
+
+Preview a proposal from the repository root. Supply **all** changed paths, including
+both sides of renames. The first command prints the plan and the second suggests
+commands to reproduce the selected checks.
+
+```sh
+python3 -m tools.ci_web plan --paths web/src/app/home/components/entity-basic-info/EntityTitleEditButton.tsx
+python3 tools/ci_core_tests.py suggest --paths web/src/app/home/knowledge/page.tsx
+```
+
+[Frontend Tests](../../.github/workflows/frontend-tests.yml) reads the complete Git diff.
+For a WebUI-only PR, [the map](../ci_web_areas.py) combines test files for every
+affected area with home smoke and locale checks. Edits to individual browser
+or unit test files include those files. Lint, translation checks and type
+checking still cover the frontend. Inspect the job summary for the selection.
+Every selected Playwright file must have one nonempty passing JUnit suite.
+Frontend Tests owns the Scheduled Tasks and Workflow specs on WebUI-only PRs.
+Changes to their backend inputs still trigger the independent specialist suites.
+
+The same plan selects installed browser groups for changes to agents, bots,
+pipelines, knowledge, models, workflows and schedules. Each selected group keeps the
+startup check, case inventory, restart receipts and log checks. A focused PR
+without installed groups needs no Core worker. The Core smoke verdict still
+checks intentional skips.
+
+Shared UI primitives, routing, configuration, missing files, unmapped WebUI
+paths and mixed WebUI changes fall back to full frontend checks. Empty or
+unavailable diffs, manual runs and Daily keep full coverage. When adding a
+feature, list its consumers and required installed groups in the map and
+extend [selection tests](../tests/test_ci_web.py). Keep shared code unmapped.
+
+## Daily user journeys and real-clock stability
+
+Scheduled Daily runs these checks alongside the existing pressure lanes. They add
+no PR workers. A manual full Daily includes the journey and Agent Team jobs.
+Select `include_long_soak` to add the separate 70-minute soak to a manual full run.
+The workload-only and OpenSandbox-only modes keep their narrower scope.
+
+| Evidence | What must happen |
+| --- | --- |
+| [Public journeys](../../tests/daily/test_public_journeys.py) | Chromium revokes one of two integrations against Core. Reload the active list and verify both status records through the API. Copy a pipeline with a non-default prefix, edit the copy, restore it and verify the original throughout. Compare private, shared group and per-member sessions over both synchronous and callback delivery. Match signed callbacks to accepted IDs and verify the public history of both bots. Shared history can use a group context while monitoring retains each sender. |
+| [PostgreSQL](../../.github/workflows/test-migrations.yml) | Exercise media writes against ORM and released schemas, both configuration migrations and URL updates. Hold a real row lock, interrupt the refresh, verify the old URL is visible, then retry. SQLite-only writer tests remain on SQLite. |
+| [Valkey](../../tests/integration/vector/test_valkey_search.py) | Exercise vector, text and hybrid queries, filters, pagination and deletion on an isolated Docker network. Only a failed GHCR pull can fall back to public ECR, using the same pinned bundle digest. Missing Search, server errors or skipped tests fail the job. |
+| [External Runners](../../.github/workflows/external-runner-protocol.yml) | For Dify, Coze and n8n compare fresh and prior turns in private and shared groups, plus per-member isolation. Verify the simulated provider request and the final recipient and content. Track Core greenlet switches while collecting branch evidence. |
+| [Daily journeys](../../.github/workflows/daily-journeys.yml) | Two schedulers act on a shared SQLite task. Match provider receipts to recovery, cancellation, lost acknowledgement and a safe retry. Exercise retry boundaries, cancellation, pause, exhausted attempts and an edited target. Migrate populated revision 0066 data and check the first turn and scoped state. Exercise Telegram through both adapters with a local Bot API peer. Replace a document in an installed LangRAG pipeline and check both a reversed ranking and malformed-reranker fallback against the updated answer and recorded input. |
+| Historical regressions | On scheduled runs the [JUnit check](../../scripts/gates/check_regression_history.py) requires the mapped cases for 16 reports in the existing Core, browser, Runner, LocalAgent and external protocol jobs. Each case must occur once and pass. This checks execution. Separate negative controls below measure detection. |
+| [Agent Team](../../.github/workflows/daily-agent-team.yml) | Check dispatch, repeat delivery, notification counts, all four combinations of task/project memory and sandbox scopes, queued revocation and subsequent restoration. The required backend is LongTermMemory. The optional PowerContext exercise needs its own service. |
+| Artifact lifecycle | Use 900 real seconds of lifecycle faults with accelerated expiry on SQLite and the host fixture. Require all fault scenarios, the expected terminal state, reason and completion timestamp, a stable resource window and no retained content at final cleanup. The opt-in four-hour accelerated job remains separate. |
+| [Real-clock soak](../../.github/workflows/long-soak.yml) | Run chat, Box, retrieval and media for 70 minutes on SQLite with Docker. Compare elapsed time with the requested duration and require the dispatch floor overall and for each request family. Check accepted requests, ledger closeout, service health and resource drift separately. P95 limits apply only when configured to gate. Use the direct manual workflow to select PostgreSQL or a different supported duration. |
+
+Read each result at its boundary. Browser tests that intercept requests establish UI
+behavior. The public suite uses built assets, real HTTP and a packaged echo Runner.
+It checks receipt identity within a turn and observes the callback queue through history
+publication and a short quiet window. A delayed duplicate outside that window remains
+possible. Recovery tests use a simulated transport, two schedulers and SQLite.
+Database assertions and process probes are separate evidence. The registry under
+`tools/contracts` covers the regression harness only. Do not divide its passing
+checks by a route or product feature count.
+
+The scheduled send checks count attempted and accepted deliveries independently.
+A connection refusal, connect timeout or explicit service-unavailable rejection
+can retry under the existing policy. A read timeout, connection reset, broken
+pipe or ambiguous server or gateway response must leave delivery unknown.
+An adapter can supply a more specific `ScheduleDeliveryError`. No recovery
+loop may turn an uncertain send into a second automatic delivery.
+The receiver is a test double. This does not characterize retries inside an
+adapter, proxy or third-party messaging service.
+
+The Telegram peer and scripted embedding, reranking and answer providers check the
+integration path. Live IM acceptance and real model quality require separate evidence.
+Keep the existing [public evaluation](../evaluation/README.md) and opt-in
+`tools.runners.regression_live` modes separate from uncredentialed replay.
+
+For focused Linux runs, use the environment and dependency preparation from the
+linked workflows. The Daily directory is excluded from recursive discovery. Pass
+the explicit files below from the repository root.
+
+```sh
+# Build web and install Chromium as in run-tests.yml before the public suite.
+uv run --no-sync pytest --required-suite daily_public tests/daily/test_public_journeys.py
+# Point TEST_POSTGRES_URL at a disposable PostgreSQL instance.
+uv run --no-sync pytest --required-suite daily_postgres \
+  tests/unit_tests/persistence/test_resource_urls.py \
+  tests/unit_tests/persistence/test_bot_message_policy_migration.py \
+  tests/unit_tests/persistence/test_remove_think_runner_only_migration.py \
+  tests/integration/persistence/test_media_reference_postgres.py tests/daily/test_postgres_refresh.py
+uv run --no-sync pytest --required-suite daily_journey \
+  tests/daily/test_async_recovery.py tests/daily/test_upgrade_journey.py \
+  tests/daily/test_platform_delivery.py tests/daily/test_rag_quality.py \
+  tests/e2e/test_knowledge_customer_journey.py
+uv run --no-sync pytest --required-suite historical_escapes tests/daily/test_historical_escapes.py
+```
+
+The seven controls reproduce five issue families (#3517, #3728, #2850 on
+three Runners, #2720 and #2890) in a private source copy. The same case must
+pass before and after, and must fail for the expected reason under the historical
+change. An outdated source anchor or collection error fails the control. Update
+the anchor only after checking the original symptom. The per-control receipts
+are stored under `replay/` in the Daily journey artifact.
+
+Read `daily-verdict.json` for the candidate SHA, UTC completion time, selected
+groups and outcomes. A checkout failure may leave no business verdict.
+`BASELINE_ONLY` and `INCOMPLETE` do not establish a relative performance pass.
+Use the per-backend comparison artifacts to investigate mixed outcomes.
+
+### Daily semantic checks
+
+The [Daily journeys job](../../.github/workflows/daily-journeys.yml) runs
+[generated scenarios](../../tests/daily/semantic/) alongside recovery checks on
+the existing worker. Each property gets up to 40 generated examples and can
+also pin boundary inputs. The required suite rejects missing contracts, skips
+and expected failures. Ordinary directory discovery excludes these tests.
+
+| Area | Outcomes checked against independent expectations |
+| --- | --- |
+| Knowledge | Ranked sources and partial failures within the model message budget, duplicate passages after reranking and lossless continuation with two cursors |
+| Retrieval | Winning metadata for repeated chunk IDs, partial rerank results and page-by-page context from the current index generation |
+| Tools | Structured MCP results through the next model request, call IDs after out-of-order completions, partial failures and termination of a batch |
+| [Agent handoffs](../../tests/daily/semantic/test_handoffs.py) | Submission replay and conflicts, expired claims, cancellation versus delayed results, restart from durable events |
+| [Plugin delegation](../../tests/daily/semantic/test_delegated_runs.py) | AgentTeam submit retries across restarts, final replies through tool events and independent outcomes for simultaneous assignments |
+| [Handoff files](../../tests/daily/semantic/test_artifact_handoffs.py) | Runner attachment order and bytes after submission retry, shared schedule and queue references through cancellation, and cleanup after worker loss |
+| [Streams](../../tests/daily/semantic/test_streams.py) | Chunked and complete answers agree, tool rounds keep separate histories and usage snapshots, an interrupted stream stays incomplete |
+| [Chat history](../../tests/daily/semantic/test_conversations.py) | Busy and repeated resets, model history and search visibility across tabs and workspaces, text retry on interleaved threads |
+| [Concurrent edits](../../tests/daily/semantic/test_revisions.py) | Stale workflow and schedule changes, rollback and retry, dispatch after commit, [knowledge initialization racing with a newer save](../../tests/daily/semantic/test_knowledge_revisions.py) |
+| [Model providers](../../tests/daily/semantic/test_provider_lifecycle.py) | Default model references, stale edits across model families, rollback and cache eviction after a batch deletion |
+| [Model dispatch](../../tests/daily/semantic/test_model_dispatch.py) | Provider edits, model moves and rollback through Workflow requests, usage records, embeddings and reranking |
+| [Model import histories](../../tests/daily/semantic/test_catalog_sequences.py) | After each create, edit, delete, rollback, retry, endpoint change or restart, compare an independent catalog with stored rows, visible IDs, workflow requests and usage attribution |
+| [Index recovery](../../tests/daily/semantic/test_index_restart.py) | Reload after interrupted ingestion or a lost deletion reply, stale generations, and stable passage IDs across incremental edits |
+| [Library lifecycle](../../tests/daily/semantic/test_library_lifecycle.py) | Retrieval settings across warm Core instances, vector rebuilds after partial failures and late results after same-name recreation |
+| [Workspace search](../../tests/daily/semantic/test_search_settings.py) | Workspace provider changes between assistant rounds, connection probes with a warm or cold cache and recovery after unsuccessful responses |
+| [Document search](../../tests/daily/semantic/test_knowledge_documents.py) | Markdown edits, conflicting publications, timeouts and rollback through LangRAG and SQLite FTS5, including Agent citations after renames |
+| [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
+| [Pipeline upgrades](../../tests/daily/semantic/test_pipeline_cutover.py) | Query routing, plugin bindings and session invalidation after chat upgrades, activation retry after pruning missing resources and recovery of partially migrated batches |
+| [Bot routing](../../tests/daily/semantic/test_bot_routing.py) | Draft and saved route precedence, matching across message parts, quota previews and policy reloads |
+| [Workspace Chats](../../tests/daily/semantic/test_workspace_chats.py) | Same-name Chats in separate workspaces, concurrent binding edits, live Query policies and retirement after the last bot moves |
+| [Workflow data](../../tests/daily/semantic/test_data_flow.py) | Item positions, missing and typed answers, import failures, branch priority and delivered text |
+| [Run recovery](../../tests/daily/semantic/test_run_lifecycle.py) | Completed tool results across event pages and which interrupted questions can be asked again |
+| [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
+| [Session metamorphic checks](../../tests/daily/semantic/test_session_relations.py) | Compare a conversation with its per-member partition, the live summaries with a resumed backfill, and the history before and after redelivery. A distinct message on a reused event must still add one credit. |
+| [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
+| [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
+| Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
+| [Interrupted workflows](../../tests/daily/semantic/test_interrupted_workflows.py) | History cleanup during waits, local and elapsed memory expiry after a delay, interleaved messages and cancellation in a shared chat |
+| [Scheduled workflows](../../tests/daily/semantic/test_scheduled_workflows.py) | Local intervals after midnight, pause and restore, delivery to edited targets, version pins and receipts matched to persisted executions |
+| [Task receipts](../../tests/daily/semantic/test_task_publication.py) | Keyed redelivery on separate connections, competing run links and published file contents after restart |
+| Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
+| Schedules | Local clock changes and repeated times, missed intervals, remaining runs and delivery records |
+
+The model import state machine chooses enabled actions from its reference
+catalog and the last retryable change. Each generated history has at most
+10 steps. Restart closes the model manager and SQLite engine and opens new
+ones on the same file. The workflow calls a local recording requester.
+Hypothesis reports adjacent actions as events and shrinks failing histories.
+Replay the same commit and seed with the command below, or run just
+`tests/daily/semantic/test_catalog_sequences.py` without the full-suite flag.
+
+The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
+providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find
+`semantic-seed.txt` and `semantic.xml` in the Daily user journeys artifact.
+To reproduce at the same commit with Python 3.12 and the locked dependencies,
+substitute the recorded seed below.
+
+```sh
+uv sync --dev --frozen
+HYPOTHESIS_PROFILE=nightly uv run --no-sync pytest tests/daily/semantic \
+  --required-suite daily_semantic --hypothesis-seed=4096 \
+  --hypothesis-show-statistics --tb=short -q -rs
+```
+
+Inspect Hypothesis's minimized input in the failing test. Preserve a confirmed
+counterexample as an explicit `@example` or a focused regression in the owning
+suite. Give new properties a `contract` marker and register it under
+`daily_semantic` in [required_suites.py](../../tests/utils/required_suites.py).
+
+### Installed browser acceptance
+
+The [PR browser worker](../../.github/workflows/run-tests.yml) reuses the startup
+build for `browser_pr` or the groups selected [above](#webui-pr-selection).
+The [Daily browser job](../../.github/workflows/daily-journeys.yml)
+runs all groups in `daily_browser`. Each worker builds Web once.
+Each feature gets a fresh SQLite workspace, Core process, installed SDK Runtime
+and packaged QA Runner. Chromium uses the application's HTTP and WebSocket
+interfaces. The tests do not intercept requests or replace Core. Most journeys
+start from an authenticated fixture. The sign-in and invitation cases exercise
+the account forms themselves.
+
+| Feature | Runs on | What the result proves |
+| --- | --- | --- |
+| [Models](../../web/tests/daily/models.spec.ts) | PR, Daily | LocalAgent sends the expected previous turn after reload and Core restart. Two tabs keep distinct histories. Reset keeps the neighboring tab's context. A 503 retry sends the same prompt twice and persists one answer. |
+| [Knowledge](../../web/tests/daily/knowledge.spec.ts) | PR, Daily | Create and edit local providers and models. Check the selected model on the wire, delete it and verify isolation. Upload ZIP and Word files, repair a partial batch, compare a retained original with its revised index, and check retrieval, restore, deletion and competing writes. |
+| [Dispatch](../../web/tests/daily/dispatch.spec.ts) | PR, Daily | Import a workflow from a loopback Space catalogue and run its bound model. Check copy isolation, version restore and deletion. Edit tables and rows, reload and check retained values. Append a prompt while preserving the model. Compare schedules with signed deliveries and execute a graph from a second HTTP Bot. |
+| [Console](../../web/tests/daily/console.spec.ts) | Daily | Redeem a desktop launch code in a clean browser. Start on the recovery page with a saved URL and retry offline and online. Check login, independent copies, draft isolation, interrupted writes and reconnection after restart. |
+| [Workspace](../../web/tests/daily/workspace.spec.ts) | Daily | A revoked invitation stays closed after restart. A viewer registers in a second browser. Role changes affect the editor and an authorized edit is visible to the owner. |
+| [Chat media](../../web/tests/daily/media.spec.ts) | Daily | Compare the chosen bytes to the installed Runner's digest and read history with the dialog ID observed on the WebSocket. Check tab and account isolation, attachment removal and a pending image across restart. |
+| [Generated sequences](../../web/tests/daily/sequences.spec.ts) | Daily | Interleave two editors and two chat sessions. Compare drafts, names, saved configuration, exact history and replies against a separate model. Track copies across cancellation, deletion and Core restart. |
+| [Surveys](../../web/tests/daily/survey.spec.ts) | Daily | A loopback Space peer rejects the first response, verifies the retry and captures feedback. Verify the first and twentieth Bot replies, then dismiss the second survey and restart. |
+| [Bots](../../web/tests/daily/bot.spec.ts) | Daily | Verify delivery after changing a binding and restarting, blocking and unblocking a conversation, event deduplication, admin commands and monitoring records for concurrent chats. |
+| [Extensions](../../web/tests/daily/extensions.spec.ts) | Daily | Check agent settings, selective Skill ZIP import and published files. Verify local MCP tools, resource cache, UTF-8 preview limits, binary handling, enablement, deletion and plugin grants. |
+| [Plugin pages](../../web/tests/daily/pluginpages.spec.ts) | Daily | Preview an SDK-built FAQ package, install and approve it in the UI. Edit and delete entries through its iframe, restart Core, and compare search and dashboard data. |
+| [Concurrent plugin editors](../../web/tests/daily/editors.spec.ts) | Daily | Have two accounts save the same plugin configuration from stale and simultaneous forms. Check the 409 response, retained draft, explicit reload and retry, and the winning value via webhook before and after restart. Clients that omit `X-LangBot-Config-Revision` retain legacy unconditional saves. |
+| [Concurrent bot and pipeline editors](../../web/tests/daily/editors.spec.ts) | Daily | Verify that an old description cannot undo a rename, stale routes and runner drafts cannot change live replies, and an old skill toggle cannot restore a disabled plugin preference. Tool preferences use a separate revision from the main form. |
+| [Concurrent resource editors](../../web/tests/daily/editors.spec.ts) | Daily | Two accounts edit the same model provider, knowledge base, workflow or schedule. Two tabs race on the same ID. Verify one winner, a retained draft, a reload and retry, and no extra history. Also lose an acknowledged response, pause and delete a task, recreate its name and confirm a restore against an outdated workflow. |
+| [Workspace assistant](../../web/tests/daily/assistant.spec.ts) | Daily | Verify the model input after a restart or model change, switch conversations, save an approval mode, export and retract feedback, and check unsent drafts and disabled sandbox status. |
+| [Knowledge migration](../../web/tests/daily/migration.spec.ts) and [dismissal](../../web/tests/daily/dismissal.spec.ts) | Daily | Use separate local databases for the two decisions. Closing the prompt defers it. Import two archives with different retrieval settings, reject a stale second submission and verify IDs after restart. Dismissal leaves the current library alone. |
+| [Idle plugin recovery](../../web/tests/daily/restore.spec.ts) | Daily | Dismiss an idle notice, restore one installation then the rest. Verify installation IDs, stored configuration, a real local delivery, FAQ data and a read-only upload preview. |
+| [Sharing previews](../../web/tests/daily/sharing.spec.ts) | Daily | Search a local prompt catalogue, cancel or save changes, then verify the model input after restart. Compare sharing previews to saved workflows and unsaved drafts. No publishing endpoint is provided. |
+| [Local registration](../../web/tests/daily/registration.spec.ts) | Daily | Create the first owner from the UI on an empty instance. Check password changes, recovery, and continuity of workspace identity across restart. |
+| [Passkeys](../../web/tests/daily/accounts.spec.ts) and [authenticators](../../web/tests/daily/authenticator.spec.ts) | Daily | Enroll a Chromium virtual authenticator on localhost. Rename, use and delete its passkey. Check authenticator app setup, cancellation, code regeneration and guided enrollment for a second disposable member. |
+| [First Space login](../../web/tests/daily/spaceinit.spec.ts) and [connected sharing](../../web/tests/daily/connected.spec.ts) | Daily | Initialize or bind an account through local consent. Check both sign-in methods after restart. Inspect the local review inbox for a prompt, Skill, workflow, MCP tool description and plugin release. |
+| [Provider devices](../../web/tests/daily/devices.spec.ts) | Daily | Cancel a pending request, connect, restart, reconnect and disconnect. Check the saved provider identity and count the exchanges received by the in-memory issuer. |
+| [Discovery](../../web/tests/daily/discovery.spec.ts) and [Chat migration](../../web/tests/daily/chatmigration.spec.ts) | Daily | Check model status, wizard ranking and tool selection. After migrating one legacy Chat, compare the preserved instructions and model to the request received by the local model. |
+| [Repository and marketplace installs](../../web/tests/daily/catalog.spec.ts) | Daily | Inspect local release metadata, cancel a preview, select a Skill, install a specific release and check permissions and retained configuration after an upgrade. |
+| [Platform settings](../../web/tests/daily/platform.spec.ts) and [command registration](../../web/tests/daily/commands.spec.ts) | Daily | Review upgrade actions, rotate a push webhook and refresh a read-only menu. Retry a rejected Telegram registration, check the selected command and locales, then verify deduplication after restart. |
+| [Sandbox controls](../../web/tests/daily/sandbox.spec.ts) | Daily | Check workspace probe errors, saved limits, the session list and the assistant switch. Cancel cleanup before confirming removal of a disposable sleeping directory. |
+
+The [browser route contracts](../../tests/daily/browser_routes.json) list
+the successful requests required for selected features. Use the Core method
+and route template, including parameter names. The receipt check requires a
+2xx browser response in that feature. Requests from fixture setup or a
+different group cannot satisfy the contract. Keep the UI and persisted-state
+assertions alongside these observations when a route changes.
+
+These Daily groups use installed Core and Runtime with local service fixtures.
+The Space receiver is on loopback. Isolated test processes supply in-memory
+GitHub, device, Telegram and MCP protocol responses. The MCP client still
+initializes and lists tools. The Box fixture exercises SDK control messages
+and local files with simulated compute and provider probes. No live account,
+public submission, external model or cloud sandbox is needed. Keep enrollment
+data, raw traffic, logs and browser diagnostics on the worker. Upload only the
+sanitized case and coverage files listed in the workflow.
+
+The [daily message quota tests](../../web/tests/e2e/workspace-quota-contract.spec.ts)
+use simulated workspace responses in the frontend suite. They check the warning
+threshold, UTC reset and absence of polling for a local workspace. A cloud
+projection is required to exercise the request from the installed UI, so these
+checks do not contribute to installed browser coverage.
+
+The model editor also uses a private HTTP provider for embedding, rerank, ASR
+and TTS probes. The fixture checks the model names and request counts, including
+a rejected probe and its correction. The ASR and TTS checks cover request
+handling only. Knowledge checks which revisions reach the embedding endpoint
+during index creation, removal of a vector index, file retention, rename, image
+bytes and deletion. A disposable SQLite fixture recreates legacy passages
+without originals and checks page boundaries and file switching.
+Dispatch compares an interrupted schedule with its workflow
+execution and opens older runs through both pagination and a bookmarked URL.
+
+Console checks registration redirects, password recovery navigation, OAuth
+cancellation and missing parameters, plus wizard draft recovery. Workspace checks
+invitation correction, member removal, time-zone inheritance, retention changes,
+operation log settings and alerts with every delivery channel disabled. A local
+renderer records health checks to distinguish the saved address from a draft.
+The execution environment check refreshes the disabled Box state without
+provisioning a sandbox.
+Bots verifies context reset with the next model request, monitoring history,
+neighboring conversations and push notifications received on loopback.
+Extensions also tests draft and saved MCP connections and agent deletion.
+FAQ data survives a restart. Reinstalling the plugin requires fresh approval and
+creates a new installation with its own entries.
+
+Daily also exercises Chat copy and deletion, independent drafts, Skill selection
+and wizard delivery through an installed HTTP Bot. Console first cancels a
+wizard exit, then skips setup in the browser. It also resumes a saved draft.
+Extensions checks Agent creation,
+execution details, command routing, log refresh and local sharing previews
+without publishing. A packaged Webhook plugin verifies saved settings,
+attachment removal and delivery filters against actual loopback requests.
+
+Use `python tools/ci_core_tests.py suggest --paths <file>` to find focused
+replays. [WebUI PR selection](#webui-pr-selection) controls CI independently.
+When adding
+Daily-only coverage, register the group in the Daily manifest and required
+contracts. Keep the PR group list explicit so adding a group does not silently
+increase the work for unrelated PRs.
+
+The separate [startup check](../../web/tests/e2e/runner-real-runtime.spec.ts)
+saves, copies and executes a pipeline on PR and Daily. The [public browser check](../../web/tests/daily/public-journeys.spec.ts)
+verifies API key revocation on Daily. Count each Playwright title once, even when
+a pytest wrapper or a focused workflow runs it again.
+
+Run only on a disposable Linux checkout with development dependencies,
+Chromium and a built Web application. Use a fresh output directory for each
+run. The browser job shows the exact setup and log checks.
+
+```sh
+out=$(mktemp -d)
+export LANGBOT_BROWSER_RESULTS="$out/results"
+export LANGBOT_LEGACY_PLUGIN_ROOT="$PWD/plugins"
+uv run --no-sync pytest tests/daily/test_browser_journeys.py --required-suite daily_browser \
+  --basetemp="$out/work" --junitxml="$out/journeys.xml" --tb=short -q
+python tools/verify_junit.py "$out/journeys.xml"
+uv run --no-sync python -m scripts.gates.check_browser_journeys "$out/results" --coverage "$out/browser-coverage.json"
+uv run --no-sync python -m tools.runners.log_scan \
+  --input "$out/work/test_browser_*/core/*.log" "$out/work/test_browser_*/core/previous-*/*.log" \
+  --expected-anomalies "$out/expected-log-anomalies.jsonl" \
+  --allowlist tools/log_scan_allowlist.yaml --output "$out/log-scan"
+```
+
+For targeted diagnosis, select a feature directly, for example
+`pytest 'tests/daily/test_browser_journeys.py::test_browser_roundtrip[bot]'`.
+For the PR subset use `--required-suite browser_pr` and verify its results with
+`uv run --no-sync python -m scripts.gates.check_browser_journeys "$out/results" --pr --coverage "$out/browser-coverage.json"`.
+Keep model traffic on the loopback [mock_llm](../../tests/utils/mock_llm.py)
+fixture. Add the scenario in the feature's Python setup and use
+[browser_support](../../tests/daily/browser_support.py) to register its provider.
+Check a browser outcome and an independent record such as the next model input,
+an HTTP delivery or a fresh read after reload. Check extra requests as well as
+missing ones. For a new PR feature, update `PR_BROWSER_FEATURES` in
+[`required_suites.py`](../../tests/utils/required_suites.py) and its contract test.
+
+Keep the [case manifest](../../tests/daily/browser_cases.json) aligned with
+intentional test additions. A missing, duplicate, skipped or failing browser
+case fails its group. A successful browser report alone cannot satisfy a
+failed receiver or model assertion. Only the per-feature JSON receipts are
+uploaded with the static route index. Keep raw browser reports, test data and account state private.
+
+The disabled search probe asserts the exact 503 and application error before
+recording an expected access log. The alerts exercise requires a failed QA
+Runner turn and unchanged notification settings. Only these requests declare
+run-local log expectations, one occurrence per fingerprint within the request
+window. Other failures still block the job.
+
+The knowledge migration and plugin recovery fixtures populate only their
+own disposable SQLite databases. They recreate the state left by an older
+installation or a completed idle sweep. The tests exercise recovery in the
+current product. They do not run a previous release or the idle sweeper.
+The prompt catalogue, execution model and plugin callback are local peers.
+All four features are Daily-only. Use `python tools/ci_core_tests.py suggest
+--paths web/tests/daily/knowledge-migration.ts` to find both migration checks.
+
+#### Replaying generated browser actions
+
+The Daily browser job uses the GitHub run ID as the default sequence seed.
+The local default is `20261229`. To replay, use the same revision and Python
+3.12 environment as the original run. Read the seed and the ordered operations
+from `results/sequences.json`, including the partial list on failure.
+
+```sh
+out=$(mktemp -d)
+LANGBOT_BROWSER_RESULTS="$out/results" LANGBOT_BROWSER_SEED=52367933405 \
+  uv run --no-sync pytest 'tests/daily/test_browser_journeys.py::test_browser_roundtrip[sequences]' \
+  --basetemp="$out/work" -q --tb=short
+```
+
+The [generator](../../tests/daily/browser_sequences.py) preserves prerequisites
+such as sending before resetting and never deleting the original chat.
+The gate checks 37 ordered actions across three Playwright titles. The seed
+reproduces operation order. Browser timing, generated IDs and scheduling can
+vary. Keep specific failures as deterministic regression cases as well.
+
+#### Finding untested paths
+
+The PR and Daily summaries count main-frame visits and observed HTTP responses.
+Their artifacts include `browser-coverage.json` and the per-feature receipts under
+`results/`. Compare runs with the same suite and source route inventory.
+
+1. Look at `unvisited_pages`, `unobserved_routes` and `non_2xx_only`. Check whether
+   the UI actually calls an endpoint. Some routes are service-only.
+2. Follow `pages` and `http` back to the feature and test title. A redirect, a
+   background read or a 2xx response alone does not verify a business outcome.
+   Check the assertion and choose a missing action, failure or recovery path.
+3. Add that case to the group and manifest. Check its result independently and
+   compare the new receipt with the previous one. The percentage has no threshold.
+   Missing or malformed evidence fails the group.
+
+The observer uses static page paths in `web/src/router.tsx` except the root
+redirect and the shared [HTTP inventory](../capabilities/coverage.py) under
+`/api/v1/`. It records only template names, status codes and unmatched counts.
+Fixture requests, API readbacks, WebSockets and external sites are excluded.
+The standalone Runner and public checks are outside this index. The separate
+[business contract report](#business-behavior-coverage) requires named assertions
+and does not credit browser traffic as a passed contract.
+
+A restart replaces Core, retaining its data directory and the separate
+Runtime. Each replacement must produce a new PID and a fresh Runner reply.
+Every normal restart requires exit code zero within its existing grace period.
+Only the console's explicit crash exercise expects a forced termination.
+It holds Core down until a save has failed. These cases leave the host and
+Runtime running. They do not establish whole-host recovery, paid model quality,
+or live messaging-platform compatibility.
+
 ## Daily mixed workload, contracts, and faults
 
 The `Daily Endurance` workflow runs at 19:23 UTC (03:23 Asia/Shanghai). The
@@ -730,7 +1141,7 @@ deployment. Manual dispatch can select an individual lane or all three.
 The mixed mode uses the existing `endurance` profile and harness:
 
 - Three signed HTTP Bots route chat, Box-tool and RAG traffic to separate Pipelines.
-  LocalAgent, LangRAG and GeneralParsers are built from this checkout and installed
+  LocalAgent and LangRAG are built from this checkout and installed
   once. Three independent loopback generation servers back distinct Providers;
   embedding uses its own Provider and the main mock endpoint, and is not counted
   as an additional generation backend.
@@ -1005,8 +1416,12 @@ This profile checks more than reply text:
   counts are checked separately because sandbox processes are not children of
   the Box service. If a discovered container disappears before stats collection,
   the sampler refreshes the set and retries once, retaining the first error and
-  membership change. Unchanged-set errors, failed recovery, missing samples and
-  budget excesses fail.
+  membership change. When several streams end together, every error line
+  must be EOF, stdout must be empty and at least that many containers must
+  have disappeared. Retry failures, missing samples and budget overruns still
+  fail the run. Docker CI discovers mounts under
+  the Box data directory's `workspaces/` subtree. A phase with verified Box
+  commands must observe running containers.
 
 The supplied limits are initial QA budgets, not product SLOs or proof of a leak.
 Fixed groups prevent deliberate session growth from being mistaken for leakage;
@@ -1039,6 +1454,17 @@ load; the contract does not establish those external conditions automatically.
 The default comparison allows at most 20% P95 growth and 10% successful-throughput
 loss, requires 30 requests per case in both runs, and rejects invalid metrics or
 incomplete ledger closeout. Set tolerances from repeated controls on your host.
+
+For unpinned scheduled Daily runs, a change limited to versions of the
+same plugins or SHA-256 digests of the same oracle files starts a new
+series after both runs pass all per-phase evidence checks, including
+positive dispatch throughput in the second half of sustained load. The report
+records `BASELINE_ONLY` with `passed: false` and no relative metrics. The job
+can complete and supply the next scheduled reference. Manual comparisons,
+pinned baselines, changes to other workload fields and missing evidence
+remain strict. Comparable pairs still enforce the regression thresholds.
+When the reference predates OpenSandbox, the current OpenSandbox jobs must
+still pass before this Daily can become a reference.
 
 Keep this longer test outside the one-minute merge gate while its budgets and
 repeatability are being evaluated. The same profile can be selected by the

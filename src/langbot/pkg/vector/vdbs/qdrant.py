@@ -260,9 +260,10 @@ class QdrantVectorDatabase(VectorDatabase):
         return collected, total
 
     async def delete_collection(self, collection: str):
-        try:
-            await self.client.delete_collection(collection)
-            self._collections.discard(collection)
-            self.ap.logger.info(f"Qdrant collection '{collection}' deleted.")
-        except Exception:
-            self.ap.logger.warning(f"Qdrant collection '{collection}' not found.")
+        # A timeout can leave deletion unconfirmed. Recheck existence on the next write.
+        self._collections.discard(collection)
+        if not await self.client.collection_exists(collection):
+            return
+        if not await self.client.delete_collection(collection):
+            raise RuntimeError(f"Qdrant did not confirm deletion of collection '{collection}'")
+        self.ap.logger.info(f"Qdrant collection '{collection}' deleted.")

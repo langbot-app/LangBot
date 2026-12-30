@@ -14,6 +14,7 @@ on:
       - 'uv.lock'
       - 'scripts/build/generate_plugin_workspace_api.py'
       - 'scripts/build/check_sdk_release_pin.py'
+      - 'scripts/gates/check_agent_mutations.py'
       - 'Dockerfile'
       - 'packaging/**'
       - '.github/workflows/**'
@@ -55,7 +56,13 @@ jobs:
           uv run --project ../../sdk --python 3.12 python -m pytest -q
           tests/test_codex_local_outputs.py tests/test_acp_local_outputs.py tests/test_claude_local_outputs.py
       - if: needs.scope.outputs.sdk_suite == 'true'
-        run: uv run --python 3.12 pytest -q tests/unit_tests/provider/test_tool_manager_native.py -k host_executes
+        run: uv run --python 3.12 pytest -q tests/unit_tests/provider/test_tool_manager_native.py -k host_executes --junitxml=windows-host.xml
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'pull_request' && needs.scope.outputs.sdk_suite == 'true'
+        with:
+          name: daily-windows-host
+          path: windows-host.xml
+          if-no-files-found: error
 
   scope:
     runs-on: ubuntu-latest
@@ -161,6 +168,8 @@ jobs:
       - id: install
         name: Install SDK development environment
         run: uv sync --python 3.12
+      - name: Prove SDK tests reject duplicate delivery
+        run: uv run --no-sync python ../scripts/gates/check_agent_mutations.py duplicate
       - name: Ruff check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync ruff check src tests --output-format=concise

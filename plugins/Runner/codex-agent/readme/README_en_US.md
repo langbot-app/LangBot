@@ -8,10 +8,12 @@ Run Codex CLI as a LangBot Runner.
 
 For a Host scheduler event (`schedule.triggered`), the Runner sends the task and its author as user-level turn data. The event grants no additional tools or permissions. Internal assignments ask for the deliverable only. When the scheduler allows a silent reply, the model may return `[NO_REPLY]`. Review the execution account and workspace before scheduling unattended work. Local thread management requires an authorized private chat and rejects scheduled events.
 
+This build requires `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the SDK from this checkout. The Runtime rejects incompatible packages before loading the Runner. References arrive as untrusted data in the current user turn. An external client may retain them in its conversation history. Use a separate session for participants who must not share history.
+
 ## Package information
 
 - **Runner ID**: `plugin:langbot-team/CodexAgent/default`
-- **Version**: `0.1.9`
+- **Version**: `0.1.25`
 - **Repository**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent)
 
 ## Capabilities
@@ -91,7 +93,7 @@ matching retry; a different command or file change requires a new approval.
 
 ## Shared-worker candidate / daemon upgrade
 
-This version requires `langbot-plugin>=0.7.35,<0.8` and remains dedicated; no shared-worker eligibility is claimed.
+Run this plugin in a dedicated worker.
 It is a candidate, not a certificate or proof of vendor execution. Local,
 remote-SSH and daemon modes remain available. Native children use the worker's
 nsjail/cgroup policy, not the separate Box managed-process quota.

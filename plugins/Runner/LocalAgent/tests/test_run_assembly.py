@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from langbot_plugin.api.entities.builtin.runner.input import InputAttachment, InputAttachmentData
+from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
 from langbot_plugin.api.entities.builtin.runner.resources import AgentResources, ModelResource, ToolResource
-from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 
 from pkg.agent_core import LangBotContextHooks, LangBotToolExecutor, ToolCallRequest
 from pkg.messages import build_platform_tools_system_message
@@ -19,13 +17,22 @@ from tests.test_runner import FakeRunnerAPIProxy, make_context
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("granted,has_attachment", [(False, True), (True, False), (True, True)])
-async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_sdk_contract(granted, has_attachment):
-    """Released SDKs exercise their raw API; the coordinated SDK must preserve structured media."""
-    api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")])
+@pytest.mark.parametrize("box_enabled", [False, True])
+async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_sdk_contract(
+    granted, has_attachment, box_enabled
+):
+    """The SDK must preserve structured media and keep payloads out of the ledger."""
+    tools = [ToolResource(tool_name="exec")]
+    api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")], tools=tools)
+    api.get_box_status = AsyncMock(side_effect=AssertionError("unexpected Box contact"))
+    api.open_box = AsyncMock()
+    api.import_box_attachments = AsyncMock()
     ctx = make_context(
-        config={"model": {"primary": "model-primary"}, "box-enabled": False},
-        resources=AgentResources(models=[ModelResource(model_id="model-primary")]),
+        config={"model": {"primary": "model-primary"}, "box-enabled": box_enabled},
+        resources=AgentResources(models=[ModelResource(model_id="model-primary")], tools=tools),
     )
+    ctx._api = api
+    ctx.context.available_apis.box = True
     ctx.context.available_apis.input_attachments = granted
     ctx.input.attachments = [InputAttachment(ref="att-1", type="image")] if has_attachment else []
     payload = "data:image/png;base64,cHJpdmF0ZQ=="
@@ -35,18 +42,12 @@ async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_
             {"type": "image_base64", "image_base64": payload},
         ]
     )
-    api.read_input_attachment = AsyncMock(
-        return_value=InputAttachmentData(
-            ref="att-1",
-            name="legacy.txt",
-            mime_type="text/plain",
-            data=b"legacy-input",
-        )
-    )
+    api.read_input_attachment = AsyncMock()
     api._results = asyncio.Queue()
     api._run_id = "input-run"
     assembly = await AgentRunAssembler(api, ctx).assemble()
     names = {tool.name for tool in assembly.tools}
+    assert ("prepare_box_attachments" in names) is (box_enabled and has_attachment)
     assert ("langbot_read_input_attachment" in names) is (granted and has_attachment)
     if not (granted and has_attachment):
         api.read_input_attachment.assert_not_awaited()
@@ -61,18 +62,10 @@ async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_
         )
     )
     outcome = await assembly.tool_executor.execute(prepared)
-    if not hasattr(RunnerAPIProxy, "read_input_attachment_content"):
-        assert outcome.error is None and outcome.model_only_messages == []
-        assert outcome.result == {
-            "ref": "att-1",
-            "name": "legacy.txt",
-            "mime_type": "text/plain",
-            "size": len(b"legacy-input"),
-            "content_base64": base64.b64encode(b"legacy-input").decode(),
-        }
-        api.read_input_attachment.assert_awaited_once_with("att-1")
-        api.read_input_attachment_content.assert_not_awaited()
-        return
+    api.get_box_status.assert_not_awaited()
+    api.open_box.assert_not_awaited()
+    api.import_box_attachments.assert_not_awaited()
+    api.read_input_attachment.assert_not_awaited()
     assert outcome.error is None and outcome.model_only_messages[0].content[0].image_base64 == payload
     api.read_input_attachment_content.assert_awaited_once_with(
         ref="att-1",
@@ -104,7 +97,7 @@ async def test_run_file_reader_uses_structured_media_only_with_box_grant(granted
     api._results = asyncio.Queue()
     api._run_id = ctx.run_id
     assembly = await AgentRunAssembler(api, ctx).assemble()
-    available = granted and enabled and hasattr(RunnerAPIProxy, "read_run_file")
+    available = granted and enabled
     assert ("langbot_read_run_file" in {tool.name for tool in assembly.tools}) is available
     if not available:
         api.read_run_file.assert_not_awaited()

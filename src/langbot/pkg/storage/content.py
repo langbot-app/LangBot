@@ -11,9 +11,16 @@ from types import SimpleNamespace
 import sqlalchemy as sa
 
 from ..entity.persistence.content import ContentAlias, ContentObject
-from ..persistence.dialect import lock_rows_for_write, reserve_write_lock, upsert_insert
+from ..persistence.dialect import reserve_write_lock, upsert_insert
+from ..persistence.sqlite_artifact_blob import supports_incremental_blob
 from ..persistence.tenant_uow import PersistenceScopeKind, TenantScopeRequiredError
+from .artifact_references import KNOWLEDGE_IMAGE, consume_aliases
+from .artifacts_upload import PreparedArtifactUpload
+from .scope import require_active_scope
 from .provider import HARD_MAX_STORAGE_OBJECT_BYTES, normalize_read_limit
+
+
+_IMAGE_PUBLISH_ATTEMPTS = 3
 
 
 class ContentIntegrityError(ValueError):
@@ -27,7 +34,7 @@ class ContentStore:
         self._provider_lock = asyncio.Lock()
         self._cleanup_tasks = set()
 
-    def _delete_after_transaction(self, provider, key, *, committed):
+    def delete_after_transaction(self, provider, key, *, committed):
         gate = self.ap.persistence_mgr.create_after_commit_gate()
         if gate is None:
             raise RuntimeError('Content cleanup requires an active transaction')
@@ -51,6 +58,11 @@ class ContentStore:
     def _config(self):
         return self.ap.instance_config.data.get('storage', {}).get('content', {}) or {}
 
+    def supports_streamed_artifacts(self) -> bool:
+        return self._config().get('backend', 'database') == 'database' and supports_incremental_blob(
+            self.ap.persistence_mgr.get_db_engine()
+        )
+
     @staticmethod
     async def _save_complete(provider, key, value):
         operation = asyncio.create_task(provider.save(key, value))
@@ -70,16 +82,7 @@ class ContentStore:
             raise
 
     async def _validate(self, context):
-        from .mgr import StorageMgr
-
-        await StorageMgr._require_active_execution_scope(self, context)
-
-    # Reuse the existing trusted scope validation without weakening its types.
-    @staticmethod
-    def _require_execution_scope(context):
-        from .mgr import StorageMgr
-
-        return StorageMgr._require_execution_scope(context)
+        await require_active_scope(self.ap, context)
 
     async def _s3(self, name, locator=None):
         config = (self._config().get('backends') or {}).get(name)
@@ -113,22 +116,40 @@ class ContentStore:
             return await self._put(uow, context.workspace_uuid, owner_type, owner, key, value)
 
     async def _put(self, uow, workspace, owner_type, owner, key, value, *, public_key=None):
-        if not isinstance(value, bytes) or len(value) > HARD_MAX_STORAGE_OBJECT_BYTES:
+        if not isinstance(value, (bytes, PreparedArtifactUpload)) or len(value) > HARD_MAX_STORAGE_OBJECT_BYTES:
             raise ValueError('Content must be bytes within the storage size limit')
         if not isinstance(owner_type, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', owner_type):
             raise ValueError('Invalid content owner type')
         if not isinstance(owner, str) or not owner or len(owner) > 255 or not isinstance(key, str) or not key:
             raise ValueError('Content owner and key are required')
-        digest = hashlib.sha256(value).hexdigest()
+        digest = value.digest if isinstance(value, PreparedArtifactUpload) else hashlib.sha256(value).hexdigest()
         identity = json.dumps([workspace, owner_type, owner, key, digest, public_key], separators=(',', ':'))
         ref = 'ct1_' + hashlib.sha256(identity.encode()).hexdigest()
-        existing = (
-            await uow.execute(
-                sa.select(ContentObject.ref).where(ContentObject.workspace_uuid == workspace, ContentObject.ref == ref)
+        if isinstance(value, PreparedArtifactUpload):
+            if (
+                owner_type != 'artifact'
+                or key != owner
+                or public_key is not None
+                or not self.supports_streamed_artifacts()
+            ):
+                raise ValueError('A prepared upload requires private SQLite Artifact storage')
+            await uow.insert_sqlite_artifact_content(
+                ref=ref, artifact_id=owner, stream=value.stream, size=value.size, digest=digest
             )
-        ).scalar_one_or_none()
-        if existing is not None:
             return ref
+        # Artifact IDs are minted per creation. An existence probe cannot
+        # save a write for a new asset. The upsert remains the final arbiter.
+        if owner_type != 'artifact':
+            lookup = sa.select(ContentObject.ref).where(
+                ContentObject.workspace_uuid == workspace, ContentObject.ref == ref
+            )
+            if owner_type == KNOWLEDGE_IMAGE:
+                # Protect the key against GC's FOR UPDATE, deletion and retirement while
+                # allowing other publishers and foreign key checks to share the row.
+                await reserve_write_lock(uow, self.ap.persistence_mgr, ContentObject, ContentObject.ref == '')
+                lookup = lookup.with_for_update(read=True, key_share=True)
+            if (await uow.execute(lookup)).scalar_one_or_none() is not None:
+                return ref
         backend = self._config().get('backend', 'database')
         locator = None
         if backend != 'database':
@@ -138,7 +159,7 @@ class ContentStore:
 
             # shortcut: process crashes can leave UUID uploads; reclaim only aged keys absent from committed locators.
             object_key = f'content/{workspace}/{uuid.uuid4().hex}'
-            self._delete_after_transaction(provider, object_key, committed=False)
+            self.delete_after_transaction(provider, object_key, committed=False)
             await self._save_complete(provider, object_key, value)
             locator = {**location, 'key': object_key}
         values = dict(
@@ -155,15 +176,20 @@ class ContentStore:
             locator=locator,
             value=value if backend == 'database' else None,
         )
-        # The same immutable bytes may be published concurrently by two Core instances.
-        inserted = await uow.execute(
-            upsert_insert(self.ap.persistence_mgr, ContentObject)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=['ref'])
-        )
-        if locator is not None and inserted.rowcount == 0:
-            self._delete_after_transaction(provider, object_key, committed=True)
-        return ref
+        # Concurrent publishers can collide on either ref or (workspace_uuid, ref).
+        # Both identify the same immutable content, so let either constraint arbitrate.
+        insert = upsert_insert(self.ap.persistence_mgr, ContentObject).values(**values).on_conflict_do_nothing()
+        for _ in range(_IMAGE_PUBLISH_ATTEMPTS):
+            if (await uow.execute(insert)).rowcount != 0:
+                return ref
+            # DO NOTHING did not lock the winning row. Hold it through the Artifact insert,
+            # or publish our own bytes again if GC already removed or retired that row.
+            if owner_type == KNOWLEDGE_IMAGE and (await uow.execute(lookup)).scalar_one_or_none() is None:
+                continue
+            if locator is not None:
+                self.delete_after_transaction(provider, object_key, committed=True)
+            return ref
+        raise RuntimeError('Knowledge image content disappeared repeatedly during publication')
 
     @staticmethod
     def _validate_ref(ref):
@@ -232,7 +258,7 @@ class ContentStore:
             )
             if row['backend'] != 'database':
                 provider, _ = await self._s3(row['backend'], row['locator'])
-                self._delete_after_transaction(provider, row['locator']['key'], committed=True)
+                self.delete_after_transaction(provider, row['locator']['key'], committed=True)
 
     async def save_alias(self, context, object_key, *, owner_type, owner, value):
         await self._validate(context)
@@ -256,72 +282,16 @@ class ContentStore:
             ).scalar_one_or_none()
 
     async def delete_alias(self, context, object_key):
-        await self._validate(context)
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            # Legacy upload aliases are independent retention holders. Removing an
-            # alias must not delete bytes still held by a principal or knowledge file.
-            from ..entity.persistence.artifact import Artifact, ArtifactReference
-            from .artifacts import DEFAULT_TTL_SECONDS, _now
-            import datetime as dt
+        await self.delete_aliases(context, [object_key])
 
-            # Reserve writer serialization before discovering pins so concurrent
-            # retainers cannot race with alias removal.
-            await reserve_write_lock(
-                uow,
-                self.ap.persistence_mgr,
-                Artifact,
-                Artifact.workspace_uuid == context.workspace_uuid,
-                Artifact.id == '',
-            )
-            pins = (
-                (
-                    await uow.execute(
-                        sa.select(ArtifactReference.artifact_id).where(
-                            ArtifactReference.workspace_uuid == context.workspace_uuid,
-                            ArtifactReference.holder_type == 'legacy_alias',
-                            ArtifactReference.holder_id == object_key,
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            for artifact_id in sorted(pins):
-                await lock_rows_for_write(
-                    uow,
-                    Artifact,
-                    Artifact.workspace_uuid == context.workspace_uuid,
-                    Artifact.id == artifact_id,
-                )
-                await uow.execute(
-                    sa.delete(ArtifactReference).where(
-                        ArtifactReference.workspace_uuid == context.workspace_uuid,
-                        ArtifactReference.artifact_id == artifact_id,
-                        ArtifactReference.holder_type == 'legacy_alias',
-                        ArtifactReference.holder_id == object_key,
-                    )
-                )
-                durable = sa.exists(
-                    sa.select(ArtifactReference.artifact_id).where(
-                        ArtifactReference.workspace_uuid == context.workspace_uuid,
-                        ArtifactReference.artifact_id == artifact_id,
-                        ArtifactReference.holder_type.not_in(['read_lease', 'run_input']),
-                    )
-                )
-                await uow.execute(
-                    sa.update(Artifact)
-                    .where(
-                        Artifact.workspace_uuid == context.workspace_uuid,
-                        Artifact.id == artifact_id,
-                        sa.not_(durable),
-                    )
-                    .values(expires_at=_now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS))
-                )
-            await uow.execute(
-                sa.delete(ContentAlias).where(
-                    ContentAlias.workspace_uuid == context.workspace_uuid, ContentAlias.key == object_key
-                )
-            )
+    async def delete_aliases(self, context, object_keys):
+        """Remove caller-authorized handles, leaving all other holders intact."""
+        if isinstance(object_keys, str):
+            raise ValueError('Expected a collection of storage keys')
+        targets = dict.fromkeys(object_keys)
+        if targets:
+            await self._validate(context)
+            await consume_aliases(self.ap.persistence_mgr, context.workspace_uuid, targets)
 
     async def save_public_media(self, key, value):
         self._media_key(key)

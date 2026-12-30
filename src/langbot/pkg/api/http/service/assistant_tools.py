@@ -192,7 +192,7 @@ TOOLS = {
     ),
     'web_search': (
         SearchInput,
-        'Search the web. Each search costs the user credits: use it when the answer is not in the Workspace or the '
+        'Search the web. Use the Workspace provider (Space credits or the configured DeepSeek account): use it when the answer is not in the Workspace or the '
         'conversation, with few, well chosen queries.',
         False,
         Permission.RUNTIME_OPERATE,
@@ -245,7 +245,7 @@ TOOLS = {
     ),
     'start_workflow': (
         StartWorkflow,
-        'Begin a new workflow: creates an empty one, turned off, and opens it for the user, who then watches it being '
+        'Begin a new workflow: creates an empty one and opens it for the user, who then watches it being '
         'built. Needs no confirmation; save_workflow with its uuid does. Not for changing a workflow, and not when an '
         'empty workflow is open already.',
         False,
@@ -261,7 +261,7 @@ TOOLS = {
     ),
     'save_workflow': (
         SaveWorkflow,
-        'Create or change a workflow from a draft. The user sees the steps and confirms. New ones are saved turned off.',
+        'Create or change a workflow from a draft. The user sees the steps and confirms.',
         True,
         None,
     ),
@@ -414,12 +414,7 @@ def _revision(stored):
 def untouched(workflow) -> bool:
     """A workflow nobody has put anything into yet."""
     graph = (workflow or {}).get('graph') or {}
-    return (
-        workflow is not None
-        and not workflow.get('is_enabled')
-        and len(graph.get('nodes') or []) <= 1
-        and not graph.get('edges')
-    )
+    return workflow is not None and len(graph.get('nodes') or []) <= 1 and not graph.get('edges')
 
 
 async def start_workflow(ap, context, args: dict, earlier: list[str]) -> dict:
@@ -433,9 +428,7 @@ async def start_workflow(ap, context, args: dict, earlier: list[str]) -> dict:
                 )
                 break
         else:
-            saved = await ap.application_api.execute(
-                'workflow.create', context, {'workflow_data': {**data, 'is_enabled': False}}
-            )
+            saved = await ap.application_api.execute('workflow.create', context, {'workflow_data': data})
     except (ValueError, ApplicationAPIException) as exc:
         # A limit of the Workspace, for example.
         return {'error': str(exc)}
@@ -458,7 +451,7 @@ async def review_call(ap, context, name: str, arguments: dict) -> tuple[dict, di
         **workflow_builder.preview(graph, None if untouched(stored) else stored),
         'name': args.get('name') or stored['name'],
         'updates': stored is not None and not untouched(stored),
-        'is_enabled': bool(stored and stored.get('is_enabled')),
+        'in_use': bool(stored) and await ap.workflow_service.in_use(context, stored),
         'base': _revision(stored),
     }
     return {**arguments, 'preview': shown}, None
@@ -475,9 +468,7 @@ async def _save_workflow(ap, context, args):
         **{key: args[key] for key in ('name', 'description', 'timezone') if args.get(key) is not None},
     }
     if stored is None:
-        saved = await ap.application_api.execute(
-            'workflow.create', context, {'workflow_data': {**data, 'is_enabled': False}}
-        )
+        saved = await ap.application_api.execute('workflow.create', context, {'workflow_data': data})
     else:
         saved = await ap.application_api.execute(
             'workflow.update', context, {'workflow_uuid': stored['uuid'], 'workflow_data': data}
@@ -486,7 +477,6 @@ async def _save_workflow(ap, context, args):
     return {
         'uuid': workflow['uuid'],
         'name': workflow['name'],
-        'is_enabled': workflow['is_enabled'],
         'url': f'/home/workflows?id={workflow["uuid"]}',
         'warnings': [item for item in issues if item['severity'] != 'error'],
         'secrets_to_fill_in': [

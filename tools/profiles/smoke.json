@@ -21,10 +21,6 @@
     {
       "source": "local",
       "file": "${plugin_dir}/LangRAG.zip"
-    },
-    {
-      "source": "local",
-      "file": "${plugin_dir}/GeneralParsers.zip"
     }
   ],
   "resources": [
@@ -316,8 +312,7 @@
       },
       "documents": [
         {
-          "file": "../../skills/skills/langbot-testing/fixtures/rag/parser-golden.html",
-          "parser_plugin_id": "langbot-team/GeneralParsers"
+          "file": "../../skills/skills/langbot-testing/fixtures/rag/parser-golden.html"
         }
       ]
     },
@@ -342,8 +337,7 @@
       },
       "documents": [
         {
-          "file": "../fixtures/smoke-isolation.txt",
-          "parser_plugin_id": "langbot-team/GeneralParsers"
+          "file": "../fixtures/smoke-isolation.txt"
         }
       ]
     },
@@ -1470,8 +1464,7 @@
     "groups_per_case": 2,
     "required_plugins": [
       "langbot-team/LocalAgent",
-      "langbot-team/LangRAG",
-      "langbot-team/GeneralParsers"
+      "langbot-team/LangRAG"
     ],
     "mock_records": "${mock_records}"
   },

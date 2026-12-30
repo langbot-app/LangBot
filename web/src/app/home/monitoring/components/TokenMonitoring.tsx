@@ -35,6 +35,7 @@ import { TabState } from './TabState';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { getErrorMessage } from '../utils';
 
+import { uiLocale } from '@/i18n/locale';
 interface TokenSummary {
   total_calls: number;
   success_calls: number;
@@ -90,7 +91,7 @@ interface TokenMonitoringProps {
 function formatNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  return n.toLocaleString(uiLocale());
 }
 
 const TOOLTIP_STYLE: React.CSSProperties = {

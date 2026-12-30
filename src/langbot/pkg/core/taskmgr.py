@@ -150,6 +150,7 @@ class TaskWrapper:
         self.label = label if label != '' else name
         self.task.set_name(name)
         self.scopes = scopes
+        self._shutdown_cancel_depth = 0
         self.instance_uuid = instance_uuid
         self.workspace_uuid = workspace_uuid
         self.placement_generation = placement_generation
@@ -271,7 +272,14 @@ class TaskWrapper:
         return projection
 
     def cancel(self):
-        self.task.cancel()
+        # A query belongs to both APPLICATION and PLATFORM. Repeated shutdown
+        # cancellation can interrupt its database cleanup. A nonzero count on
+        # entry alone might be a previous cancellation handled by the task.
+        stopping = getattr(self.ap, 'stopping', False) is True
+        if stopping and self._shutdown_cancel_depth and self.task.cancelling() >= self._shutdown_cancel_depth:
+            return
+        if self.task.cancel() and stopping:
+            self._shutdown_cancel_depth = self.task.cancelling()
 
 
 class AsyncTaskManager:
@@ -447,13 +455,13 @@ class AsyncTaskManager:
     def cancel_by_scope(self, scope: core_entities.LifecycleControlScope):
         for wrapper in self.tasks:
             if not wrapper.task.done() and scope in wrapper.scopes:
-                wrapper.task.cancel()
+                wrapper.cancel()
 
     def cancel_task(self, task_id: int):
         for wrapper in self.tasks:
             if wrapper.id == task_id:
                 if not wrapper.task.done():
-                    wrapper.task.cancel()
+                    wrapper.cancel()
                 return
 
     def _prune_completed_tasks(self):

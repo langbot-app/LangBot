@@ -1,15 +1,18 @@
 """SDK 0.7.4 real child, WebSocket RPC, two slots and one component graph.
 
 LangRAG/LongTermMemory: local Host vector/storage fixture only; no Cloud/sandbox
-claim.
+claim. Connectors: local Host storage/file fixture plus a loopback HTTP provider
+fixture; no upstream/Cloud/sandbox claim.
 """
 import asyncio
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import sys
 
+from aiohttp import web
 import websockets
 from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
 from langbot_plugin.cli.utils.page_components import discover_plugin_components
@@ -21,8 +24,11 @@ from langbot_plugin.entities.io.actions.enums import RuntimeToPluginAction as R,
 from langbot_plugin.entities.io.context import InstallationBinding
 
 CODE = Path(sys.argv[1]).resolve()
+PLUGIN_NAME = os.environ.get('KE_PROBE_PLUGIN_NAME', CODE.name)
 os.chdir(CODE)
 sys.path.insert(0, str(CODE))
+
+CONNECTOR = 'WeKnoraConnector'
 
 def binding(label):
     return InstallationBinding(instance_uuid='fixture-instance', workspace_uuid='workspace-'+label,
@@ -62,6 +68,39 @@ async def parent():
     stores = {label: {} for label in 'AB'}
     vectors = {label: {} for label in 'AB'}
     actions = []
+    provider_calls = []
+    file_keys = {}
+
+    async def provider(request):
+        marker = request.headers['X-API-Key']
+        body = await request.read()
+        provider_calls.append((request.method, request.path, marker, body))
+        target = '/api/v1/knowledge-bases/' + marker
+        doc = 'remote-doc-' + marker
+        if request.path == target:
+            data = {'id': marker}
+        elif request.path == target + '/knowledge/file':
+            assert b'name="fileName"' in body and b'private-' + marker.encode() in body
+            data = {'id': doc, 'parse_status': 'pending'}
+        elif request.path == target + '/hybrid-search':
+            data = [{'id': 'chunk', 'content': 'private-'+marker, 'knowledge_id': doc}]
+        elif request.path == '/api/v1/knowledge/' + doc and request.method == 'DELETE':
+            data = {'task_id': 'delete'}
+        else:
+            return web.Response(status=404)
+        return web.json_response({'success': True, 'data': data})
+
+    # The loopback provider fixture is only needed by the connector branch.
+    provider_runner = None
+    base_url = ''
+    if PLUGIN_NAME == CONNECTOR:
+        app = web.Application()
+        app.router.add_route('*', '/{path:.*}', provider)
+        provider_runner = web.AppRunner(app)
+        await provider_runner.setup()
+        site = web.TCPSite(provider_runner, '127.0.0.1', 0)
+        await site.start()
+        base_url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
 
     connected = asyncio.get_running_loop().create_future()
     async def accept(ws):
@@ -85,6 +124,12 @@ async def parent():
             l = label(); actions.append((l, 'set'))
             stores[l][data['key']] = data['value_base64']
             return ActionResponse.success({})
+        @handler.action(P.GET_KNOWLEDEGE_FILE_STREAM)
+        async def file_stream(data):
+            # Per-binding fixture file: a binding must never read its sibling's bytes.
+            l = label(); actions.append((l, 'file'))
+            assert data['storage_path'] == 'fixture-file', data
+            return ActionResponse.success({'file_key': file_keys[l]})
         @handler.action(P.INVOKE_EMBEDDING)
         async def embed(data):
             l = label(); actions.append((l, 'embed'))
@@ -109,13 +154,17 @@ async def parent():
     async with websockets.serve(accept, '127.0.0.1', 0) as server:
         url = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
         proc = await asyncio.create_subprocess_exec(sys.executable, __file__, str(CODE), '--child', url,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             env={**os.environ, 'LANGBOT_PLUGIN_FILE_STORAGE_DIR': '/tmp/ke-shared-probe-child-files'})
         try:
             host = await asyncio.wait_for(connected, 15)
             async def call(label, action, data):
                 return await host.call_action(action, data, action_context=binding(label), timeout=20)
             def settings(label):
+                if PLUGIN_NAME == CONNECTOR:
+                    # Connectors declare no plugin config; the per-installation
+                    # settings still differ between the two bindings.
+                    return {'enabled': True, 'priority': 0 if label == 'A' else 1, 'plugin_config': {}}
                 return {'enabled': True, 'priority': 0, 'plugin_config': {
                     'max_profile_traits': 1 if label == 'A' else 4,
                     'max_profile_preferences': 1 if label == 'A' else 4}}
@@ -123,7 +172,10 @@ async def parent():
                 await call(label, R.ATTACH_PLUGIN_SLOT, {'plugin_settings': settings(label)})
             a = await call('A', R.GET_PLUGIN_SLOT_CONTAINER, {})
             b = await call('B', R.GET_PLUGIN_SLOT_CONTAINER, {})
-            assert a['plugin_config'] != b['plugin_config']
+            if PLUGIN_NAME == CONNECTOR:
+                assert a['priority'] != b['priority'], (a['priority'], b['priority'])
+            else:
+                assert a['plugin_config'] != b['plugin_config']
             if CODE.name == 'LangRAG':
                 for label in 'AB':
                     result = await call(label, R.INGEST_DOCUMENT, {'context': {
@@ -143,6 +195,52 @@ async def parent():
                     page = await call(label, R.PAGE_API, {'page_id': 'observability', 'endpoint': '/snapshot',
                         'method': 'GET', 'body': {}})
                     assert page['data']['counters']['ingest.total'] == 1, page
+            elif PLUGIN_NAME == CONNECTOR:
+                def connector_config(label):
+                    return {'api_base_url': base_url, 'api_key': label,
+                        'knowledge_base_id': label}
+                for label in 'AB':
+                    # Host notification for the same knowledge-base ID on each binding.
+                    await call(label, R.ON_KB_CREATE, {'kb_id': 'same-kb', 'config': connector_config(label)})
+                    file_keys[label] = await host.send_file(b'private-' + label.encode(), '', action_context=binding(label))
+                for label in 'AB':
+                    result = await call(label, R.INGEST_DOCUMENT, {'context': {
+                        'knowledge_base_id': 'same-kb', 'creation_settings': connector_config(label),
+                        'file_object': {'metadata': {'filename': 'doc.txt', 'document_id': 'same-doc',
+                            'knowledge_base_id': 'same-kb', 'file_size': 12, 'mime_type': 'text/plain'},
+                            'storage_path': 'fixture-file'}}})
+                    # The provider acknowledged a per-binding upstream document.
+                    assert result['status'] == 'processing', result
+                    assert result['document_id'] == 'remote-doc-'+label, result
+                for label in 'AB':
+                    result = await call(label, R.RETRIEVE_KNOWLEDGE, {'retriever_name': '', 'retrieval_context': {
+                        'query': 'fixture query', 'knowledge_base_id': 'same-kb',
+                        'creation_settings': connector_config(label), 'retrieval_settings': {'top_k': 2}}})
+                    assert result['total_found'] == 1, result
+                    other = 'B' if label == 'A' else 'A'
+                    assert 'private-'+label in str(result), result
+                    assert 'private-'+other not in str(result), result
+                # Same Host storage key per binding, distinct durable per-binding value.
+                for label in 'AB':
+                    other = 'B' if label == 'A' else 'A'
+                    key = 'ke.config.v1.' + hashlib.sha256(b'same-kb').hexdigest()
+                    assert json.loads(base64.b64decode(stores[label][key]))['api_key'] == label
+                    assert all('"'+other+'"' not in base64.b64decode(value).decode()
+                        for value in stores[label].values()), stores[label]
+                for label in 'AB':
+                    # Delete resolves the stored per-binding credentials, not the sibling's.
+                    result = await call(label, R.DELETE_DOCUMENT, {'kb_id': 'same-kb', 'document_id': 'same-doc'})
+                    assert result['success'] is True, result
+                for label in 'AB':
+                    other = 'B' if label == 'A' else 'A'
+                    own = [c for c in provider_calls if c[2] == label]
+                    assert own, 'no provider call carried binding '+label+' credentials'
+                    assert any(c[0] == 'DELETE' for c in own), own
+                    assert 'remote-doc-'+label in str(own) and 'remote-doc-'+other not in str(own), own
+                    assert 'private-'+label in str([c[3] for c in own])
+                    assert 'private-'+other not in str([c[3] for c in own]), own
+                # Each binding's ingest read its own Host file stream.
+                assert [l for l, action in actions if action == 'file'] == ['A', 'B'], actions
             else:
                 for label in 'AB':
                     page = await call(label, R.PAGE_API, {'page_id': 'memory_console', 'endpoint': '/summary',
@@ -152,7 +250,10 @@ async def parent():
                 'same_worker_two_workspace_slots': True, 'slot_settings_distinct': True,
                 'successful_representative_invocation': True,
                 'host_actions': actions, 'scope': 'real SDK child RPC, local Host fixture; no production/upstream/sandbox proof'}
-            summary['slot_configs_distinct'] = True
+            if PLUGIN_NAME != CONNECTOR:
+                # Connectors declare no plugin config; their slots differ in
+                # per-installation settings only.
+                summary['slot_configs_distinct'] = True
             print(json.dumps(summary))
         finally:
             proc.terminate()
@@ -160,6 +261,8 @@ async def parent():
                 stdout, stderr = await asyncio.wait_for(proc.communicate(), 5)
             except asyncio.TimeoutError:
                 proc.kill(); stdout, stderr = await proc.communicate()
+            if provider_runner is not None:
+                await provider_runner.cleanup()
             # A terminated worker is SIGTERM on POSIX and exit code 1 on Windows.
             terminated = (0, -15) if os.name != 'nt' else (0, 1)
             if proc.returncode not in terminated:

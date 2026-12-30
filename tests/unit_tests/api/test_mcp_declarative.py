@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 
 from langbot.pkg.api.application import ApplicationAPI
 from langbot.pkg.api.mcp import server as mcp_server
@@ -92,6 +93,37 @@ def test_every_declared_exposure_is_registered_in_the_application_catalog():
     declared = {item.operation_id for item in MCP_EXPOSURES}
     assert declared <= api._operations.keys()
     assert declared.isdisjoint({'monitoring.operation_logs', 'pipeline.configure_local_agent'})
+
+
+@pytest.mark.asyncio
+async def test_knowledge_document_mcp_tools_preserve_versioned_edit_contract(monkeypatch):
+    server = LangBotMCPServer(_app())
+    context = SimpleNamespace(workspace_uuid='workspace')
+    monkeypatch.setattr(mcp_server, 'get_request_context', lambda: context)
+    monkeypatch.setattr(mcp_server.usage, 'inc', lambda *args, **kwargs: None)
+    tools = {item.name: item for item in await server.mcp.list_tools()}
+    assert {
+        'list_knowledge_files',
+        'get_knowledge_document',
+        'create_knowledge_document',
+        'edit_knowledge_document',
+        'list_knowledge_document_versions',
+        'get_knowledge_document_version',
+    } <= tools.keys()
+    declared = {item.operation_id for item in MCP_EXPOSURES}
+    assert declared.isdisjoint({'knowledge.document.save', 'knowledge.document.restore'})
+    change = {'kb_uuid': 'kb-a', 'file_id': 'doc-a', 'expected_version': 2, 'old_text': '旧条款', 'new_text': '新条款'}
+    schema = tools['edit_knowledge_document'].inputSchema
+    assert set(schema['required']) == set(change)
+    assert schema['properties']['expected_version']['minimum'] == 1
+    execute = AsyncMock(return_value={'file_id': 'doc-a', 'version': 3})
+    monkeypatch.setattr(server.application_api, 'execute', execute)
+    for invalid in (True, '1', 0, 1.0, None):
+        with pytest.raises(ToolError, match='expected_version'):
+            await server.mcp.call_tool('edit_knowledge_document', {**change, 'expected_version': invalid})
+    execute.assert_not_awaited()
+    await server.mcp.call_tool('edit_knowledge_document', change)
+    execute.assert_awaited_once_with('knowledge.document.edit', context, change)
 
 
 @pytest.mark.asyncio

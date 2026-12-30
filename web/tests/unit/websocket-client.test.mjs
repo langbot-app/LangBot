@@ -207,3 +207,75 @@ test('activity is session-scoped and never becomes a completed reply', async () 
   assert.equal(replies[0].content, 'Final answer');
   client.disconnect();
 });
+test('Debug Chat keeps one UUID4 dialog per tab across reconnects', () => {
+  const stored = new Map();
+  const win = new EventTarget();
+  win.location = { href: 'https://cloud.test/home' };
+  win.sessionStorage = {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+  };
+  const doc = new EventTarget();
+  doc.visibilityState = 'visible';
+  class WS {
+    static instances = [];
+    constructor(url) {
+      this.url = url;
+      WS.instances.push(this);
+    }
+    close() {}
+  }
+  const globals = {
+    window: win,
+    document: doc,
+    WebSocket: WS,
+    localStorage: { getItem: () => 'token' },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    console: { warn() {}, error() {}, debug() {} },
+    // Plain-HTTP origins expose getRandomValues but not randomUUID.
+    crypto: {
+      getRandomValues: (bytes) => globalThis.crypto.getRandomValues(bytes),
+    },
+  };
+  const deps = {
+    './url': urls,
+    '@/app/infra/http/workspaceContext': {
+      getActiveWorkspaceUuid: () => 'one',
+    },
+  };
+  const { WebSocketClient, getDebugChatSessionId } = load(
+    'WebSocketClient.ts',
+    deps,
+    globals,
+  );
+  const id = getDebugChatSessionId();
+  assert.match(
+    id,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  assert.equal(getDebugChatSessionId(), id);
+  // A reload of the same tab resumes the dialog; another tab starts its own.
+  assert.equal(
+    load('WebSocketClient.ts', deps, globals).getDebugChatSessionId(),
+    id,
+  );
+  stored.clear();
+  assert.notEqual(getDebugChatSessionId(), id);
+
+  const current = getDebugChatSessionId();
+  void new WebSocketClient('pipeline', 'person', undefined, current)
+    .connect()
+    .catch(() => {});
+  assert.equal(
+    new URL(WS.instances[0].url).searchParams.get('session_id'),
+    current,
+  );
+  void new WebSocketClient('pipeline').connect().catch(() => {});
+  assert.equal(
+    new URL(WS.instances[1].url).searchParams.has('session_id'),
+    false,
+  );
+});

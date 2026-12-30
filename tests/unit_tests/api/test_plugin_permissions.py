@@ -16,6 +16,7 @@ from langbot.pkg.api.application.plugin_capabilities import (
     CAPABILITY_ACTIONS,
     CAPABILITY_PERMISSIONS,
     CONTEXT_ACTIONS,
+    COMPATIBILITY_DEFAULT_GRANTS,
     LEGACY_CAPABILITIES,
 )
 from langbot.pkg.api.application.plugin_permissions import (
@@ -24,6 +25,7 @@ from langbot.pkg.api.application.plugin_permissions import (
     describe_permissions,
     effective_grants,
     expand_declaration,
+    permission_status,
     read_declaration,
 )
 from langbot.pkg.api.application.tool_grants import validate_grant_change
@@ -239,7 +241,12 @@ async def test_marketplace_auto_confirmation_respects_member_ceiling(app):
 
 def test_capability_and_action_catalogs_are_complete():
     assert set(get_args(Capability)) == set(CAPABILITY_PERMISSIONS) == set(CAPABILITY_ACTIONS)
-    assert set(CAPABILITY_PERMISSIONS) - LEGACY_CAPABILITIES == {'agent.context'}
+    assert set(CAPABILITY_PERMISSIONS) - LEGACY_CAPABILITIES == {
+        'agent.context',
+        'agent.context.query',
+        'schedule.sandbox',
+        'schedule.plugin_tools',
+    }
     assert not CAPABILITY_ACTIONS['agent.context']
     actions = [action.value for group in CAPABILITY_ACTIONS.values() for action in group]
     assert len(actions) == len(set(actions))
@@ -248,6 +255,36 @@ def test_capability_and_action_catalogs_are_complete():
         action.value for action in PluginToRuntimeAction if action is not PluginToRuntimeAction.REGISTER_PLUGIN
     } | ({operation.action for operation in EXECUTION_OPERATIONS} - BINARY_STORAGE_ACTIONS)
     assert ACTION_CAPABILITIES[PluginToRuntimeAction.CALL_TOOL.value] == 'plugin_tools'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('capability', ['schedule.sandbox', 'schedule.plugin_tools'])
+async def test_schedule_capability_only_delegates_to_the_agent(app, monkeypatch, capability):
+    from langbot.pkg.api.application import plugin_permissions
+
+    declared = {'capabilities': [capability]}
+    setting = installation(declared)
+    (item,) = describe_permissions(app, context(), setting)['permissions']
+    assert item['risk'] == 'dangerous' and not item['granted']
+    assert item['required_permissions'] == [Permission.RUNTIME_OPERATE]
+    assert not CAPABILITY_ACTIONS[capability]
+    if capability == 'schedule.plugin_tools':
+        assert item['opt_in'] is True
+    setting.permission_grants = declared
+    assert effective_grants(app, setting)['capabilities'] == [capability]
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    monkeypatch.setattr(plugin_permissions, 'load_installation', AsyncMock(return_value=setting))
+    app.tool_mgr = SimpleNamespace(
+        get_resolved_tool_catalog=AsyncMock(return_value=[dict(name='exec', source='builtin')])
+    )
+    app.plugin_connector._runtime_handler = lambda: SimpleNamespace(_execution_context=lambda value: value)
+    for action in (*CAPABILITY_ACTIONS['sandbox'], PluginToRuntimeAction.CALL_TOOL):
+        with pytest.raises(ApplicationAPIException) as error:
+            await plugin_permissions.authorize_action(
+                app, binding, action.value, {'tool_name': 'exec', 'run_id': 'run'}
+            )
+        assert error.value.error.details['denied_capabilities'] == ['sandbox']
 
 
 def test_missing_and_empty_declarations_are_distinct(app):
@@ -286,6 +323,52 @@ def test_public_catalog_excludes_private_operations_and_requires_concrete_grants
     for invalid in (['bot.*'], ['*', 'bot.list'], ['unknown.*']):
         with pytest.raises(ApplicationAPIException):
             expand_declaration(app, {'workspace_operations': invalid})
+
+
+def test_delegation_is_available_only_to_explicit_installation_grants():
+    from langbot.pkg.api.application.api import ApplicationAPI
+    from langbot.pkg.api.application.granted_operations import granted_operation
+
+    app = SimpleNamespace(application_api=ApplicationAPI(None))
+    ids = ['agent.delegation.cancel', 'agent.delegation.receipt', 'agent.delegation.submit']
+    assert set(ids).isdisjoint(expand_declaration(app, {'workspace_operations': ['*']})['workspace_operations'])
+    # The Agent domain also includes a streaming operation, so its wildcard is invalid.
+    for pattern in ('agent.*', 'agent.delegation.*'):
+        with pytest.raises(ApplicationAPIException):
+            expand_declaration(app, {'workspace_operations': [pattern]})
+    assert expand_declaration(app, {'workspace_operations': ids})['workspace_operations'] == ids
+    for principal in (PrincipalType.PLUGIN, PrincipalType.ACCOUNT, PrincipalType.API_KEY, PrincipalType.PROCESSOR):
+        caller = replace(context(principal=principal), allowed_operation_ids=frozenset(ids))
+        for name in ids:
+            allowed = granted_operation(app, caller, name, consumer='processor')
+            assert (allowed is not None) == (principal == PrincipalType.PLUGIN)
+            assert not granted_operation(app, caller, name, consumer='assistant')
+
+
+@pytest.mark.asyncio
+async def test_quick_install_requires_explicit_delegation_consent(app):
+    from langbot.pkg.api.application.api import ApplicationAPI
+
+    app.application_api = ApplicationAPI(None)
+    selected = ['agent.delegation.receipt', 'agent.delegation.submit', 'agent.list']
+    setting = installation({'workspace_operations': selected}, {}, enabled=False)
+    result = await auto_confirm_declared(app, context(), setting)
+    assert result['grants']['workspace_operations'] == ['agent.list']
+    await change_permissions(app, context(), setting, workspace_operations=selected, capabilities=[], confirm=True)
+    result = await auto_confirm_declared(app, context(), setting)
+    assert result['grants']['workspace_operations'] == selected
+
+
+@pytest.mark.asyncio
+async def test_quick_install_never_opts_in_to_team_memory(app):
+    selected = ['agent.context.query', 'schedule.plugin_tools', 'schedule.sandbox']
+    setting = installation({'capabilities': selected}, {}, enabled=False)
+    member = context()
+    result = await auto_confirm_declared(app, member, setting)
+    assert result['grants']['capabilities'] == ['schedule.sandbox']
+    await change_permissions(app, member, setting, workspace_operations=[], capabilities=selected, confirm=True)
+    result = await auto_confirm_declared(app, member, setting)
+    assert result['grants']['capabilities'] == selected
 
 
 @pytest.mark.asyncio
@@ -397,6 +480,69 @@ async def test_api_key_can_confirm_an_empty_declaration(app):
 
 
 @pytest.mark.asyncio
+async def test_file_sqlite_installation_reads_are_live_and_workspace_bound(tmp_path):
+    import sqlalchemy as sa
+
+    from langbot.pkg.api.application.plugin_permissions import load_installation
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+    from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
+    from langbot.pkg.persistence.mgr import PersistenceManager
+    from langbot.pkg.persistence.repositories.plugin_settings import workspace_settings
+    from langbot.pkg.persistence.tenant_uow import CrossScopeTransactionError
+
+    config = {'database': {'sqlite': {'path': str(tmp_path / 'settings.db')}}}
+    app = SimpleNamespace(instance_config=SimpleNamespace(data=config))
+    app.persistence_mgr = manager = PersistenceManager(app)
+    manager.db = SQLiteDatabaseManager(app)
+    await manager.db.initialize()
+    engine = manager.get_db_engine()
+
+    async def read(enabled_only=False):
+        return await load_installation(app, 'ws', 'a', enabled_only=enabled_only)
+
+    async def directory():
+        return [entry.installation_uuid for entry in await workspace_settings(manager, 'ws')]
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(PluginSetting.__table__.create)
+            for key, workspace, priority in [('a', 'ws', 1), ('b', 'ws', 2), ('c', 'other', 3)]:
+                await conn.execute(
+                    sa.insert(PluginSetting).values(
+                        installation_uuid=key,
+                        workspace_uuid=workspace,
+                        plugin_author='author',
+                        plugin_name=key,
+                        priority=priority,
+                    )
+                )
+        target = PluginSetting.installation_uuid == 'a'
+        async with manager.tenant_scope('ws'):
+            assert (await read(True)).enabled is True
+            assert (await read()).plugin_name == 'a'
+            assert await directory() == ['b', 'a']
+            with pytest.raises(ApplicationAPIException):
+                await load_installation(app, 'ws', 'c')
+            async with engine.begin() as conn:
+                await conn.execute(sa.update(PluginSetting).where(target).values(enabled=False, priority=5))
+            assert (await read(True)).enabled is False
+            assert (await read()).enabled is False
+            assert await directory() == ['a', 'b']
+            async with manager.tenant_uow('ws') as uow:
+                await uow.execute(sa.delete(PluginSetting).where(PluginSetting.workspace_uuid == 'ws', target))
+                with pytest.raises(ApplicationAPIException):
+                    await read(True)
+                assert await directory() == ['b']
+            with pytest.raises(ApplicationAPIException):
+                await read()
+        async with manager.tenant_scope('other'):
+            with pytest.raises(CrossScopeTransactionError):
+                await directory()
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_run_get_reads_only_live_enabled_flag_for_this_workspace(app):
     import sqlalchemy as sa
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -426,6 +572,102 @@ async def test_run_get_reads_only_live_enabled_flag_for_this_workspace(app):
             with pytest.raises(ApplicationAPIException) as missing:
                 await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
             assert missing.value.error.status_code == 404
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_run_get_coalesces_live_checks_without_reusing_revoked_access(app, monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.api.application.plugin_permissions import authorize_action
+    from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+    from langbot.pkg.operation_trace import service as trace
+    from langbot.pkg.persistence.mgr import PersistenceManager
+
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    manager = app.persistence_mgr = PersistenceManager(app)
+    manager.db = SimpleNamespace(name='postgresql', get_engine=lambda: engine)
+    monkeypatch.setattr(trace, '_global_enabled', False)
+    service = trace.WorkspaceSettingsService(app)
+    tenant_uow = manager.tenant_uow
+
+    @asynccontextmanager
+    async def checkout(workspace):
+        # Yield during checkout as PostgreSQL does, then execute the real queries on SQLite.
+        await asyncio.sleep(0)
+        async with tenant_uow(workspace) as uow:
+            yield uow
+
+    async def check(installation_uuid):
+        binding = SimpleNamespace(workspace_uuid='ws', installation_uuid=installation_uuid)
+        async with manager.tenant_scope('ws'):
+            try:
+                await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            except ApplicationAPIException as exc:
+                return exc.error.status_code
+            return 200
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(PluginSetting.__table__.create)
+            await conn.run_sync(WorkspaceMetadata.__table__.create)
+            await conn.execute(
+                sa.insert(PluginSetting),
+                [dict(workspace_uuid='ws', installation_uuid=k, plugin_author='a', plugin_name=k) for k in ('a', 'b')],
+            )
+        monkeypatch.setattr(engine.sync_engine.dialect, 'default_isolation_level', 'READ COMMITTED')
+        monkeypatch.setattr(manager, 'tenant_uow', checkout)
+        reads = []
+
+        @sa.event.listens_for(engine.sync_engine, 'before_cursor_execute')
+        def capture(conn, cursor, sql, params, ctx, many):
+            if sql.startswith('SELECT'):
+                reads.append(sql)
+
+        async def verify(expected, level):
+            reads.clear()
+            assert await asyncio.gather(check('a'), check('b'), check('missing')) == [expected, 200, 404]
+            assert len(reads) == 1
+            levels = await asyncio.gather(service.get_configured_level('ws'), service.get_configured_level('ws'))
+            assert levels == [level, level]
+            assert len(reads) == 2
+
+        await verify(200, trace.OPERATION_LEVEL_NONE)
+        async with engine.begin() as conn:
+            revoke = sa.update(PluginSetting).where(PluginSetting.installation_uuid == 'a').values(enabled=False)
+            await conn.execute(revoke)
+            await conn.execute(
+                sa.insert(WorkspaceMetadata).values(
+                    workspace_uuid='ws', key=trace.OPERATION_LEVEL_KEY, value=str(trace.OPERATION_LEVEL_READ)
+                )
+            )
+        await verify(403, trace.OPERATION_LEVEL_READ)
+
+        # Reuse the same query across differently sized batches and scopes.
+        key = trace.OPERATION_LEVEL_KEY
+        read = manager.read_workspace_metadata
+        level = str(trace.OPERATION_LEVEL_READ)
+        async with engine.begin() as conn:
+            await conn.execute(sa.insert(WorkspaceMetadata).values(workspace_uuid='other', key=key, value='other'))
+        reads.clear()
+        assert await asyncio.gather(read('ws', key), read('ws', 'missing')) == [level, None]
+        assert len(reads) == 1
+        assert await read('other', key) == 'other'
+        assert await read('ws', key) == level
+        async with manager.tenant_uow('ws') as uow:
+            # An active transaction must see its own uncommitted edit.
+            await uow.execute(
+                sa.update(WorkspaceMetadata)
+                .where(WorkspaceMetadata.workspace_uuid == 'ws', WorkspaceMetadata.key == key)
+                .values(value='new')
+            )
+            assert await read('ws', key) == 'new'
     finally:
         await engine.dispose()
 
@@ -590,3 +832,43 @@ async def test_websocket_proxy_bot_still_requires_the_send_capability(app, monke
             app, binding, PluginToRuntimeAction.SEND_MESSAGE.value, {'bot_uuid': 'websocket-proxy-bot'}
         )
     assert error.value.error.details['denied_capabilities'] == ['bot.message.send']
+
+
+def test_every_capability_is_plugin_native_or_a_workspace_alias():
+    from langbot.pkg.api.application.plugin_capabilities import (
+        PLUGIN_NATIVE_CAPABILITIES,
+        WORKSPACE_ALIAS_CAPABILITIES,
+    )
+
+    aliases = set(WORKSPACE_ALIAS_CAPABILITIES)
+    assert not PLUGIN_NATIVE_CAPABILITIES & aliases
+    assert PLUGIN_NATIVE_CAPABILITIES | aliases == set(CAPABILITY_PERMISSIONS)
+    assert LEGACY_CAPABILITIES is COMPATIBILITY_DEFAULT_GRANTS
+
+
+@pytest.mark.asyncio
+async def test_denied_capability_is_named_in_message(app, monkeypatch):
+    # Runner failures only surface the message, so it must say what to grant.
+    from langbot.pkg.api.application import plugin_permissions
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    setting = installation({'workspace_operations': [], 'capabilities': ['bot.read']}, {'capabilities': ['bot.read']})
+    monkeypatch.setattr(plugin_permissions, 'load_installation', AsyncMock(return_value=setting))
+    with pytest.raises(ApplicationAPIException) as error:
+        await plugin_permissions.authorize_action(app, binding, PluginToRuntimeAction.INVOKE_LLM.value, {})
+    assert error.value.error.code == 'permission_denied'
+    assert error.value.error.message.startswith('Plugin capability has not been granted: models.invoke.')
+    assert 'Plugin permissions' in error.value.error.message
+
+
+def test_localagent_parser_permissions_retire_without_new_confirmation(app):
+    previous = {
+        'workspace_operations': ['bot.list', 'knowledge.parser.list'],
+        'capabilities': ['models.invoke', 'knowledge.parser'],
+    }
+    expected = {'workspace_operations': ['bot.list'], 'capabilities': ['models.invoke']}
+    setting = SimpleNamespace(permission_declaration=previous, permission_grants=previous, permission_snapshot=previous)
+    assert read_declaration({'spec': {'permissions': previous}}) == expected
+    assert effective_grants(app, setting) == expected
+    assert not permission_status(app, setting)['pending_confirmation']
+    assert 'knowledge.parser' in previous['capabilities']

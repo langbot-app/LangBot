@@ -39,8 +39,9 @@
         }
     },
     "output": {
-        "long-text-processing": {
-            "threshold": 1000,
+        "message-conversion": {
+            "threshold": 0,
+            "template": "",
             "strategy": "none",
             "font-path": ""
         },

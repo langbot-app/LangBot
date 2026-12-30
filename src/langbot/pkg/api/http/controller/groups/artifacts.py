@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from urllib.parse import quote
 
 import quart
@@ -77,8 +76,8 @@ class ArtifactsRouterGroup(group.RouterGroup):
             if 'file' not in files:
                 return self.http_status(400, 'invalid_input', 'No file provided in request')
             file = files['file']
-            content = await asyncio.to_thread(file.stream.read, MAX_ARTIFACT_BYTES + 1)
-            if len(content) > MAX_ARTIFACT_BYTES:
+            content = await self.ap.artifact_service.prepare_upload(file.stream)
+            if content is None or len(content) > MAX_ARTIFACT_BYTES:
                 return self.http_status(413, 'artifact_too_large', 'Artifact exceeds the size limit.')
             form = await quart.request.form
             try:

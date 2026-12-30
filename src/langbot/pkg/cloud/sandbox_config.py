@@ -7,7 +7,7 @@ import datetime as dt
 import math
 import time
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import pydantic
 
@@ -15,11 +15,11 @@ import pydantic
 class CloudSandboxConfigSnapshot(pydantic.BaseModel):
     instance_uuid: str
     revision: int = pydantic.Field(ge=1)
+    backend: Literal['opensandbox'] = 'opensandbox'
+    # A signed binding to the operator-installed connection. No OpenSandbox
+    # endpoint or key crosses the Core-to-Box RPC.
+    connection_id: str = pydantic.Field(default='', repr=False, pattern=r'^(?:[0-9a-f]{64})?$')
     enabled: bool = False
-    api_url: str = ''
-    sandbox_url: str = ''
-    api_key: pydantic.SecretStr = pydantic.Field(default=pydantic.SecretStr(''), repr=False)
-    default_template: str = 'base'
     default_cpus: float = 1.0
     min_cpus: float = 0.5
     max_cpus: float = 4.0
@@ -43,12 +43,7 @@ class CloudSandboxConfigSnapshot(pydantic.BaseModel):
         return self
 
     def is_ready(self) -> bool:
-        return bool(
-            self.enabled
-            and self.api_url.strip()
-            and self.sandbox_url.strip()
-            and self.api_key.get_secret_value().strip()
-        )
+        return bool(self.enabled and self.connection_id and self.default_cpus.is_integer())
 
     def normalize_fixed_ratio_resources(self, requested_cpus: float | None = None) -> tuple[float, int]:
         """Clamp CPUs within configured bounds and derive RAM using fixed ratio."""
@@ -68,10 +63,11 @@ class CloudSandboxConfigSnapshot(pydantic.BaseModel):
         if not (rules_url.startswith('https://') or rules_url.startswith('http://')):
             rules_url = ''
         return {
+            'backend': self.backend,
             'enabled': self.enabled,
             'ready': self.is_ready(),
             'revision': self.revision,
-            'default_template': self.default_template,
+            'default_template': '',
             'default_cpus': self.default_cpus,
             'min_cpus': self.min_cpus,
             'max_cpus': self.max_cpus,

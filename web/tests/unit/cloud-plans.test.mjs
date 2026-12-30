@@ -185,6 +185,7 @@ test('plan currency follows the current UI language', () => {
     'es-ES',
     'ru-RU',
     'pt-BR',
+    'ko-KR',
     'th-TH',
     'vi-VN',
   ])

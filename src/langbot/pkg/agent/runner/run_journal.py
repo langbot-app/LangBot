@@ -7,6 +7,7 @@ import math
 import typing
 
 from ...core import app
+from ...persistence.dialect import run_write_transaction
 from ...storage.media import MediaCache
 from .descriptor import RunnerDescriptor
 from .errors import RunnerProtocolError
@@ -167,13 +168,18 @@ class AgentRunJournal:
         descriptor: RunnerDescriptor,
         context: dict[str, typing.Any],
         authorization: dict[str, typing.Any],
+        link_run=None,
+        handoff_token: str | None = None,
     ) -> dict[str, typing.Any]:
         """Create the Host-owned run ledger record."""
         from ...telemetry import trace
 
         trace_state = trace.current()
         runtime = context.get('runtime') if isinstance(context, dict) else {}
+        references = (context.get('context') or {}).get('turn_references') or []
         return await self._get_run_ledger_store().create_run(
+            link_run=link_run,
+            handoff_token=handoff_token,
             run_id=context['run_id'],
             event_id=event.event_id,
             binding_id=binding.binding_id,
@@ -187,6 +193,13 @@ class AgentRunJournal:
             authorization={**authorization, 'recovery_event': self._sanitize_event_data(event.model_dump(mode='json'))},
             metadata={
                 'event_type': event.event_type,
+                'turn_context': {
+                    'source': 'pipeline' if binding.processor_type == 'pipeline' else 'agent',
+                    'status': 'prepared' if references else 'empty',
+                    'delivery': 'unknown' if references else 'none',
+                    'blocks': len(references),
+                    'characters': sum(len(block) for block in references),
+                },
                 'runner_diagnostics': context.get('metadata', {}).get('runner_diagnostics'),
                 'ingress_event_id': trace_state.event_id if trace_state else event.event_id,
                 'source': event.source,
@@ -327,13 +340,27 @@ class AgentRunJournal:
         elif error:
             self.ap.logger.warning(f'Runner {descriptor.id} state.updated rejected: {error}')
 
+    async def write_input(self, event: AgentEventEnvelope, run_id: str, runner_id: str) -> None:
+        """Commit an ordinary Run's input and its user transcript before invoking the Runner.
+
+        Steering has its own publication barrier between the event and transcript.
+        """
+
+        async def write(session):
+            event_id = await self.write_event_log(event, run_id, runner_id, session=session)
+            if event.event_type == 'message.received' and event.conversation_id:
+                await self.write_user_transcript(event, event_id, session=session)
+
+        await run_write_transaction(self.ap.persistence_mgr.get_db_engine(), write, operation_name='ledger.input')
+
     async def write_event_log(
         self,
         event: AgentEventEnvelope,
-        binding: AgentBinding,
         run_id: str,
         runner_id: str,
         metadata: dict[str, typing.Any] | None = None,
+        *,
+        session=None,
     ) -> str:
         """Write incoming event to EventLog."""
         from .event_log_store import EventLogStore
@@ -352,6 +379,7 @@ class AgentRunJournal:
             }
 
         return await store.append_event(
+            session=session,
             event_id=event.event_id,
             event_type=event.event_type,
             source=event.source,
@@ -376,6 +404,8 @@ class AgentRunJournal:
         self,
         event: AgentEventEnvelope,
         event_log_id: str,
+        *,
+        session=None,
     ) -> None:
         """Write user message to Transcript."""
         from .transcript_store import TranscriptStore
@@ -390,12 +420,9 @@ class AgentRunJournal:
                 'content': self._sanitize_contents(event.input.contents) if event.input.contents else [],
             }
 
-        attachment_refs = []
-        if event.input and event.input.attachments:
-            for a in event.input.attachments:
-                attachment_refs.append(self._sanitize_attachment_ref(a))
-
+        attachment_refs = self._sanitize_attachments(event.input.attachments) if event.input else []
         await store.append_transcript(
+            session=session,
             transcript_id=None,
             event_id=event_log_id,
             conversation_id=event.conversation_id,

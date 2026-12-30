@@ -19,15 +19,20 @@ const extraArticlePages = {
   ja: [],
 };
 
-test("all canonical Blog slugs are published in every Wiki locale", () => {
+test("every Blog post is published in its own locales and ja covers English", () => {
   const slugsByLocale = new Map();
   for (const locale of Object.keys(localeConfig)) {
     const items = manifest.articles.filter((article) => article.locale === locale);
     assert.ok(items.length > 0, `${locale} has no articles`);
     slugsByLocale.set(locale, items.map((article) => article.slug).sort());
   }
-  assert.deepEqual(slugsByLocale.get("zh"), slugsByLocale.get("en"));
-  assert.deepEqual(slugsByLocale.get("ja"), slugsByLocale.get("en"));
+  // Blog posts may be monolingual: zh and en publish their own posts, while ja
+  // covers every English post (translated or English fallback) plus ja-only posts.
+  const ja = new Set(slugsByLocale.get("ja"));
+  for (const slug of slugsByLocale.get("en")) assert.ok(ja.has(slug), `ja is missing English post ${slug}`);
+  for (const article of manifest.articles) {
+    if (article.fallback) assert.equal(article.locale, "ja", `${article.page} must not fall back outside ja`);
+  }
 });
 
 test("article tabs group every generated Blog page exactly once", () => {

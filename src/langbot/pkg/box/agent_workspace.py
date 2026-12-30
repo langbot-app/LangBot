@@ -12,7 +12,9 @@ from langbot_plugin.api.entities.builtin.platform.events import MessageReceivedE
 from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
-from .connector import _get_box_config
+from .backend_policy import AGENT_BACKENDS, agent_storage_matches
+from .binding import BoxScope, SessionHandle, run_context
+from .config import get_box_config
 
 
 class AgentWorkspaceTurn:
@@ -28,15 +30,15 @@ class AgentWorkspaceTurn:
         self.id = uuid.uuid4().hex
         self.lock = asyncio.Lock()
         self.closed = False
-        self.receipt: tuple[str, str] | None = None
+        self.receipt: SessionHandle | None = None
         self.quota_mb: int | None = None
 
     @classmethod
     def for_run(cls, ap, query, run_id, context, event, native, binding, installation, state_context):
         """Only a bot-routed private message has a trusted, stable conversation owner."""
-        if not isinstance(native, MessageReceivedEvent) or query._sandbox_backend not in ('docker', 'nsjail'):
+        if not isinstance(native, MessageReceivedEvent) or run_context(query).backend not in AGENT_BACKENDS:
             return None
-        config = _get_box_config(ap)
+        config = get_box_config(ap)
         if config.get('agent_workspaces', {}).get('enabled') is not True:
             return None
         if (
@@ -78,10 +80,10 @@ class AgentWorkspaceTurn:
         digest = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
         return cls(
             run_id,
-            ap.box_service._action_context(context),
+            ap.box_service.action_context(context),
             installation.installation_uuid,
             'agent-' + digest[:26],
-            query._sandbox_backend,
+            run_context(query).backend,
             config.get('workspace_storage', {}).get('provider', 'local'),
         )
 
@@ -100,13 +102,10 @@ class AgentWorkspaceTurn:
 
         status = await box.get_status(context)
         features = set(status.get('features') or ())
-        required = {'durable_workspace', 'durable_turn_release', 'agent_workspace_turn'}
-        if self.provider == 'juicefs':
-            required.update(('juicefs_workspace', 'juicefs_auto_mount'))
         if (
             not status.get('available')
-            or not required <= features
-            or ('juicefs_workspace' in features) != (self.provider == 'juicefs')
+            or not {'durable_workspace', 'durable_turn_release'} <= features
+            or not agent_storage_matches(self.backend, self.provider, features)
         ):
             raise BoxValidationError(t('Agent workspaces require a matching Box Runtime and storage provider'))
         self.quota_mb = await box.assistant._quota(context)
@@ -114,12 +113,14 @@ class AgentWorkspaceTurn:
 
     async def acquire(self, box, context, query, spec):
         """Serialize acquire, timeout recovery and release, including late RPC replies."""
+        state = run_context(query)
+        scope = BoxScope.for_run(context, query, None)
         async with self.lock:
-            if self.closed or getattr(query, '_run_files_closing', False):
+            if self.closed or state.closing or run_context(query) is not state:
                 raise BoxValidationError(t('The Box turn has ended'))
             if self.receipt is None:
                 await self._prepare(box, context)
-            if self.closed or getattr(query, '_run_files_closing', False):
+            if self.closed or state.closing or run_context(query) is not state:
                 raise BoxValidationError(t('The Box turn has ended'))
             spec = {
                 **spec,
@@ -128,13 +129,17 @@ class AgentWorkspaceTurn:
                 'durable_turn_id': self.id,
                 'workspace_quota_mb': self.quota_mb,
             }
+            # A concurrent acquisition may have completed while this one
+            # waited for the turn lock. Only timeout recovery can replace it.
+            if self.receipt is not None and 'recover_from_generation' not in spec:
+                spec['expected_session_generation'] = self.receipt.generation
             task = asyncio.create_task(
                 box.create_session(
                     context,
                     spec,
                     selected_backend=self.backend,
-                    selected_e2b_config=query._sandbox_e2b_config,
-                    selected_limits=query._sandbox_limits,
+                    selected_e2b_config=state.e2b_config,
+                    selected_limits=state.limits,
                     query=query,
                 )
             )
@@ -160,19 +165,19 @@ class AgentWorkspaceTurn:
                 or result.get('backend_name') != self.backend
             ):
                 raise BoxValidationError(t('Box Runtime did not confirm the Agent workspace turn'))
-            self.receipt = (session_id, generation)
+            self.receipt = SessionHandle.from_session(scope, result)
             if self.closed:
                 # A run can end while its initial acquisition is still in flight.
                 await self._release(box.client)
             if cancellation:
                 raise cancellation
-            if self.closed or getattr(query, '_run_files_closing', False):
+            if self.closed or state.closing or run_context(query) is not state:
                 raise BoxValidationError(t('The Box turn has ended'))
             return result
 
     async def _release(self, client):
         if self.receipt:
-            await client.finish_durable_turn(*self.receipt, self.id, self.context)
+            await client.finish_durable_turn(self.receipt.session_id, self.receipt.generation, self.id, self.context)
             self.receipt = None
 
     async def finish(self, client):

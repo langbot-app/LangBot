@@ -26,13 +26,10 @@ from langbot.pkg.agent.runner.platform_tools import (
     resolve_agent_platform_tool_names,
     resolve_platform_api_call,
 )
-from langbot.pkg.box.runner import (
-    RunBoxBinding,
-    RunnerBoxService,
-    exported_message,
-    mark_exported_files,
-    prepare_input_files,
-)
+from langbot.pkg.box.binding import BoxRunContext, run_context
+from tests.utils.box import bind_run, make_binding, make_selected_file
+from langbot.pkg.agent.runner.output_files import exported_message, outputs_for
+from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.discover.engine import Component
 from langbot.pkg.platform.botmgr import RuntimeBot
@@ -53,6 +50,43 @@ def discovered_adapter():
 
 def envelope(bot, adapter, inbound):
     return bot._eba_event_to_agent_envelope(inbound, adapter)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('signed,size,offload', [(True, 4096, False), (True, 4097, True), (False, 64, True)])
+async def test_only_small_verified_bodies_avoid_the_executor(monkeypatch, signed, size, offload):
+    adapter = discovered_adapter()
+    adapter.config['signature_required'] = signed
+    body = b'{"session_id":"sample"}'.ljust(size)
+    timestamp, signature = signing.sign(adapter.config['inbound_secret'], body)
+    request = SimpleNamespace(
+        get_data=AsyncMock(return_value=body),
+        headers={signing.HEADER_TIMESTAMP: timestamp, signing.HEADER_SIGNATURE: signature},
+    )
+    submit = AsyncMock(side_effect=lambda fn, arg: fn(arg))
+    monkeypatch.setattr(asyncio, 'to_thread', submit)
+    assert await adapter._read_and_verify(request) == ({'session_id': 'sample'}, None)
+    if offload:
+        submit.assert_awaited_once_with(json.loads, body)
+    else:
+        submit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('size', [4096, 4097])
+async def test_nested_json_errors_are_bad_requests_on_both_decode_paths(size, monkeypatch):
+    adapter = discovered_adapter()
+    body = b'{"nested":[]}'.ljust(size)
+    timestamp, signature = signing.sign(adapter.config['inbound_secret'], body)
+    request = SimpleNamespace(
+        get_data=AsyncMock(return_value=body),
+        headers={signing.HEADER_TIMESTAMP: timestamp, signing.HEADER_SIGNATURE: signature},
+    )
+    async with quart.Quart(__name__).app_context():
+        monkeypatch.setattr(json, 'loads', Mock(side_effect=RecursionError))
+        data, error = await adapter._read_and_verify(request)
+        assert data is None
+        assert error[1] == 400
 
 
 @pytest.mark.asyncio
@@ -77,14 +111,12 @@ async def test_signed_http_file_reaches_box_and_authorized_agent_reply_reaches_s
     box = BoxService(app, client=Mock(spec=BoxRuntimeClient))
     box._available = True
 
-    async def write_files(query, subdir, target_dir, pending):
-        for name, content in pending:
-            destination = tmp_path / target_dir.lstrip('/') / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(content)
-        return [f'{target_dir}/{name}' for name, content in pending]
+    async def write_input(run, target_dir, name, content, digest):
+        destination = tmp_path / target_dir.lstrip('/') / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(content)
 
-    box._write_files_into_sandbox = AsyncMock(side_effect=write_files)
+    box._transfers.write_input = AsyncMock(side_effect=write_input)
     runner_box = RunnerBoxService(box)
     received = []
     listener_errors = []
@@ -103,8 +135,8 @@ async def test_signed_http_file_reaches_box_and_authorized_agent_reply_reaches_s
                 placement_generation=1,
             ),
         )
-        prepare_input_files(query, event.input)
-        object.__setattr__(query, '_box_binding', RunBoxBinding('run-test', 'box-test', {}, 'run-test'))
+        run_context(query).inputs.prepare(query, event.input)
+        bind_run(run_context(query), make_binding('run-test', 'box-test', {}, 'run-test'))
         imported = await runner_box.import_attachments(query, None)
         assert len(imported['items']) == (2 if mixed else 1)
         imported_file = next(item for item in imported['items'] if item['name'] == 'proof.txt')
@@ -303,22 +335,14 @@ async def test_sync_waits_for_authorized_exported_file_after_final_text(
             }
         }
         query = SimpleNamespace(
-            _box_binding=RunBoxBinding('generated-run', 'box', {}, 'generated-run'),
             _execution_context=context,
+            _box_run=bind_run(BoxRunContext(), make_binding('generated-run', 'box', {}, 'generated-run')),
         )
         box = SimpleNamespace(
             ap=app,
-            _ATTACHMENT_MAX_FILES=10,
-            _ATTACHMENT_MAX_TOTAL_BYTES=1000000,
-            collect_selected_files=AsyncMock(
-                return_value=[
-                    {
-                        'type': 'File',
-                        'name': 'generated-proof.txt',
-                        'base64': base64.b64encode(content).decode(),
-                    }
-                ]
-            ),
+            ATTACHMENT_MAX_FILES=10,
+            ATTACHMENT_MAX_TOTAL_BYTES=1000000,
+            collect_selected_files=AsyncMock(return_value=[make_selected_file('generated-proof.txt', content)]),
         )
         paths = ['/workspace/generated-proof.txt']
         export_started.set()
@@ -346,7 +370,7 @@ async def test_sync_waits_for_authorized_exported_file_after_final_text(
                     data['context_tool'],
                 )
                 result = await execute_platform_tool(app, object(), session, tool, params, message_chain=rich)
-                mark_exported_files(query, data['file_ids'])
+                outputs_for(query).submitted.update(data['file_ids'])
                 return {'result': result}
 
         await FileReplyAPI().reply_files(file_ids)

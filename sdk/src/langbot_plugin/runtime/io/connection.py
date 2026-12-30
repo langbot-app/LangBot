@@ -17,6 +17,12 @@ def split_utf8_chunks(message: str, max_bytes: int) -> list[str]:
         raise ValueError("max_bytes must be positive")
     chunks: list[str] = []
     if isinstance(max_bytes, int) and max_bytes >= 4:
+        # Protocol JSON is normally ASCII. Character slices are already exact
+        # UTF-8 byte slices and do not require a second full-size buffer.
+        if message.isascii():
+            return [
+                message[i : i + max_bytes] for i in range(0, len(message), max_bytes)
+            ]
         try:
             encoded = message.encode("utf-8")
         except UnicodeEncodeError:

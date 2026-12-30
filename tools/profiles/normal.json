@@ -9,8 +9,7 @@
   },
   "plugins": [
     {"source": "local", "file": "${plugin_dir}/LocalAgent.zip"},
-    {"source": "local", "file": "${plugin_dir}/LangRAG.zip"},
-    {"source": "local", "file": "${plugin_dir}/GeneralParsers.zip"}
+    {"source": "local", "file": "${plugin_dir}/LangRAG.zip"}
   ],
   "resources": [
     {"id": "mock_provider", "kind": "provider", "body": {
@@ -44,8 +43,7 @@
       "creation_settings": {"embedding_model_uuid": "${embedding_model}", "index_type": "chunk", "chunk_size": 512, "overlap": 50},
       "retrieval_settings": {"search_type": "vector", "top_k": 5, "query_rewrite": "off", "rerank": "off"}
     }, "documents": [{
-      "file": "../../skills/skills/langbot-testing/fixtures/rag/parser-golden.html",
-      "parser_plugin_id": "langbot-team/GeneralParsers"
+      "file": "../../skills/skills/langbot-testing/fixtures/rag/parser-golden.html"
     }]},
     {"id": "chat_pipeline", "kind": "pipeline", "body": {
       "name": "regression chat", "description": "Normal deterministic chat",

@@ -195,6 +195,23 @@ def _candidate(row, plan):
     return candidate
 
 
+def _restore_pruned_resources(row, plan):
+    """Replay only removals made by runtime validation before the original commit."""
+    runner = plan['target_runner_id']
+    planned = plan['config']['ai']['runner_config'][runner]
+    saved = row['config']['ai']['runner_config'].get(runner, {})
+    for field in ('knowledge-bases', 'tools', 'mcp-resources'):
+        if field not in planned or field not in saved:
+            continue
+        original, kept = planned[field], saved[field]
+        if isinstance(original, list) and isinstance(kept, list):
+            # Deletions preserve order and multiplicity. A resource that has
+            # since returned must not silently rejoin this pending activation.
+            source = iter(original)
+            if all(item in source for item in kept):
+                planned[field] = copy.deepcopy(kept)
+
+
 def _fingerprint(row):
     # SQL timestamps are neither monotonic revisions nor portable CAS values.
     return hashlib.sha256(
@@ -366,8 +383,10 @@ class PipelineMigrationService:
                 pending = dict(snapshots[0]._mapping)
                 source = pending['source_snapshot']
                 plan = plan_legacy_pipeline(source['config'], source['extensions_preferences'])
-                candidate = _candidate(row, plan)
-                if plan['state'] != 'ready' or _fingerprint(candidate) != _fingerprint(row):
+                if plan['state'] != 'ready':
+                    raise MigrationError('planner_changed')
+                _restore_pruned_resources(row, plan)
+                if _fingerprint(_candidate(row, plan)) != pending['target_fingerprint']:
                     raise MigrationError('planner_changed')
         facts = await self._plugin(ctx, plan)
         state = 'activation_pending' if pending else plan['state']
@@ -988,6 +1007,8 @@ class PipelineMigrationService:
                     await self._authorize(ctx)
                     row, plan, facts, pending = await self._selected(ctx, selection, data_only=data_only)
                     runtime_schema = None if data_only else await self._verify_runtime(execution, plan)
+                    if pending and _fingerprint(_candidate(row, plan)) != pending['target_fingerprint']:
+                        raise MigrationError('runner_resource_unavailable')
                     RunnerConfigResolver.validate_pipeline_config(plan['config'])
                     candidate_entity = {k: copy.deepcopy(v) for k, v in row.items() if not k.startswith('_')}
                     candidate_entity['config'] = copy.deepcopy(plan['config'])
@@ -996,6 +1017,8 @@ class PipelineMigrationService:
                     runtime = await self.ap.pipeline_mgr.prepare_pipeline(execution, copy.deepcopy(candidate_entity))
                     if not data_only and await self._verify_runtime(execution, plan) != runtime_schema:
                         raise MigrationError('runner_schema_changed')
+                    if plan['config'] != candidate_entity['config']:
+                        raise MigrationError('runner_resource_unavailable')
                     # Runtime awaits are over. Recheck authorization/source/plugin
                     # facts under database locks, then atomically journal and CAS.
                     commit_attempted = True

@@ -7,7 +7,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = (
     ROOT / "KnowledgeEngine/LongTermMemory/components/pages/memory_console/index.html",
-    ROOT / "misc/GeneralParsers/components/pages/observability.html",
 )
 
 

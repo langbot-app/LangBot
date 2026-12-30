@@ -30,6 +30,7 @@ import {
 } from './forms';
 import {
   AsrForm,
+  ConvertForm,
   Attachments,
   CodeForm,
   HistoryForm,
@@ -73,6 +74,7 @@ const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   code: CodeForm,
   tts: TtsForm,
   asr: AsrForm,
+  convert: ConvertForm,
   platform: PlatformForm,
   loop: LoopForm,
   delay: DelayForm,

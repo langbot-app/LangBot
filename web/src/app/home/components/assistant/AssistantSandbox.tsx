@@ -68,21 +68,46 @@ export default function AssistantSandbox() {
     if (!(await apply(request))) toast.error(t('assistant.sandbox.failed'));
   };
   const usable = sandbox?.state === 'ready';
-  const ephemeral = sandbox?.ephemeral === true;
+  const persistent = sandbox?.persistent_files === true;
+  // Persistent Cloud files can be reset like self-hosted ones.
+  const ephemeral = sandbox?.ephemeral === true && !persistent;
+  const networkHint = !sandbox?.network
+    ? null
+    : sandbox.effective_network === false
+      ? 'assistant.sandbox.networkUnavailable'
+      : sandbox.effective_network &&
+          ephemeral &&
+          sandbox.backend === 'opensandbox'
+        ? 'assistant.sandbox.networkIsolated'
+        : null;
   const status = !sandbox
     ? null
     : usable
       ? ephemeral
         ? 'ephemeral'
-        : sandbox.running
-          ? 'running'
-          : sandbox.awake
+        : persistent
+          ? sandbox.exists
             ? 'awake'
-            : sandbox.exists
-              ? 'asleep'
-              : 'empty'
+            : 'empty'
+          : sandbox.running
+            ? 'running'
+            : sandbox.awake
+              ? 'awake'
+              : sandbox.exists
+                ? 'asleep'
+                : 'empty'
       : sandbox.state;
   const size = sandbox?.size_bytes;
+  // Older Box Runtimes do not report retention; they cleared after ~5 idle minutes.
+  const retentionMinutes = Math.max(
+    1,
+    Math.round((sandbox?.retention_sec ?? 300) / 60),
+  );
+  const duration =
+    retentionMinutes % 60 === 0
+      ? t('assistant.sandbox.durationHours', { count: retentionMinutes / 60 })
+      : t('assistant.sandbox.durationMinutes', { count: retentionMinutes });
+  const workspaceLimit = sandbox?.workspace_disk_limit_bytes;
 
   return (
     <>
@@ -115,7 +140,7 @@ export default function AssistantSandbox() {
                   className={cn(
                     'size-2 rounded-full',
                     usable
-                      ? sandbox?.awake
+                      ? sandbox?.awake || (persistent && sandbox?.exists)
                         ? 'bg-emerald-500'
                         : 'bg-muted-foreground/40'
                       : 'bg-amber-500',
@@ -149,10 +174,14 @@ export default function AssistantSandbox() {
                   usable
                     ? ephemeral
                       ? 'assistant.sandbox.aboutEphemeral'
-                      : 'assistant.sandbox.about'
+                      : persistent
+                        ? 'assistant.sandbox.aboutPersistent'
+                        : 'assistant.sandbox.about'
                     : `assistant.sandbox.reasons.${sandbox.state}`,
                   {
                     defaultValue: t('assistant.sandbox.reasons.unreachable'),
+                    minutes: retentionMinutes,
+                    duration,
                   },
                 )}
               </p>
@@ -179,6 +208,14 @@ export default function AssistantSandbox() {
                   </p>
                 )
               )}
+              {persistent && workspaceLimit ? (
+                <p className="text-xs text-muted-foreground">
+                  {t('assistant.sandbox.workspaceDisk', {
+                    used: megabytes(sandbox.workspace_disk_reserved_bytes ?? 0),
+                    limit: megabytes(workspaceLimit),
+                  })}
+                </p>
+              ) : null}
               {(['enabled', 'network'] as const).map((key) => (
                 <div key={key} className="flex items-center gap-3">
                   <Label
@@ -199,6 +236,11 @@ export default function AssistantSandbox() {
                   />
                 </div>
               ))}
+              {networkHint && (
+                <p className="text-xs text-muted-foreground">
+                  {t(networkHint)}
+                </p>
+              )}
               {canManage && sandbox.exists && !ephemeral && (
                 <Button
                   variant="outline"

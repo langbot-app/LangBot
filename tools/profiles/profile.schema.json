@@ -61,6 +61,7 @@
         },
         "pid_files": {"type": "object", "additionalProperties": {}},
         "containers": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+        "opensandbox_instance": {"$ref": "#/$defs/text"},
         "box_data_root": {"$ref": "#/$defs/text"},
         "service_logs": {
           "type": "object",
@@ -140,7 +141,7 @@
     "seconds": {"type": "number", "minimum": 0.001},
     "ratio": {"type": "number", "minimum": 0, "maximum": 1},
     "truthy": {
-      "description": "A supplied file or parser identifier must have a value.",
+      "description": "A supplied file must have a value.",
       "not": {
         "anyOf": [
           {"enum": [null, false, 0, ""]},
@@ -289,11 +290,10 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["file", "parser_plugin_id"],
+            "required": ["file"],
             "additionalProperties": true,
             "properties": {
-              "file": {"$ref": "#/$defs/truthy"},
-              "parser_plugin_id": {"$ref": "#/$defs/truthy"}
+              "file": {"$ref": "#/$defs/truthy"}
             }
           }
         }

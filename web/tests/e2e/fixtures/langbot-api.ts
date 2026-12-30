@@ -855,6 +855,18 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
     });
   }
 
+  if (path === '/api/v1/workspaces/current/timezone') {
+    return fulfillJson(route, { timezone: 'Asia/Shanghai', configured: true });
+  }
+
+  if (path === '/api/v1/assistant/records/settings') {
+    return fulfillJson(route, {
+      retention_days: 30,
+      max_retention_days: 365,
+      deployment: 'oss',
+    });
+  }
+
   if (path === '/api/v1/workspaces/current/language') {
     return fulfillJson(route, {
       language: 'en_US',
@@ -868,6 +880,7 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
         'th_TH',
         'vi_VN',
         'pt_BR',
+        'ko_KR',
       ],
     });
   }
@@ -934,6 +947,14 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
     return fulfillJson(route, {
       bot: bot || makeBot(state, { name: botId }, botId),
     });
+  }
+
+  if (path === '/api/v1/provider/providers') {
+    return fulfillJson(route, { providers: [] });
+  }
+
+  if (path === '/api/v1/provider/requesters') {
+    return fulfillJson(route, { requesters: [] });
   }
 
   if (path === '/api/v1/provider/models/llm') {
@@ -1611,6 +1632,8 @@ export async function installLangBotApiMocks(
     authenticated?: boolean;
     withAssistant?: boolean;
     language?: string;
+    mcpServers?: { name: string }[];
+    skills?: { name: string; display_name?: string }[];
     monitoringData?: unknown;
     monitoringSessions?: unknown[];
     sessionCandidates?: SessionCandidateMock[];
@@ -1642,14 +1665,14 @@ export async function installLangBotApiMocks(
     bots: [],
     counters: {},
     knowledgeBases: [],
-    mcpServers: [],
+    mcpServers: options.mcpServers?.map(makeMCPServer) ?? [],
     monitoringData: monitoringData || emptyMonitoringData(),
     monitoringSessions: monitoringSessions || [],
     pipelines: [],
     sessionCandidates: sessionCandidates || [],
     sessionAnalyses: sessionAnalyses || {},
     sessionMessages: sessionMessages || {},
-    skills: [],
+    skills: options.skills?.map(makeSkill) ?? [],
     withAdapterEvents,
     withRunnerToolSelector,
     workspaces,
@@ -1695,4 +1718,27 @@ export async function installLangBotApiMocks(
 
   await page.route('**/api/v1/**', (route) => handleBackendApi(route, state));
   await page.route('https://space.langbot.app/**', handleCloudApi);
+  // The sidebar loads release notes from langbot.app on every mount. Serve a
+  // fixed feed so CI never hits the live site: each Frontend Tests run used
+  // to send ~2k requests there, which ate most of the landing page's daily
+  // Cloudflare Functions quota.
+  await page.route('https://langbot.app/changelog.json', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify(LANGBOT_CHANGELOG_FEED),
+    }),
+  );
 }
+
+const LANGBOT_CHANGELOG_FEED = {
+  releases: [
+    {
+      version: '4.12.0',
+      date: '2026-12-01',
+      summary: { en: 'Playwright fixture release.' },
+      items: [{ type: 'new', text: { en: 'Fixture item.' } }],
+    },
+  ],
+};

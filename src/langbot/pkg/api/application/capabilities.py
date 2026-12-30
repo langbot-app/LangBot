@@ -21,6 +21,7 @@ from ...entity.persistence.bot import Bot
 from ...entity.persistence.bstorage import BinaryStorage
 from ...entity.persistence.model import EmbeddingModel, LLMModel, RerankModel
 from ...persistence.dialect import upsert_insert
+from ...rag.knowledge import vision
 
 DEFAULT_STORAGE_VALUE_BYTES = 10 * 1024 * 1024
 HARD_MAX_STORAGE_VALUE_BYTES = 64 * 1024 * 1024
@@ -127,14 +128,21 @@ async def invoke_embedding(context, model, texts: list[str]):
 
 
 async def invoke_rerank(context, model, query: str, documents: list[str], *, top_k=None, extra_args=None) -> list:
+    submitted = documents[:MAX_RERANK_DOCUMENTS]
     scores = await model.provider.invoke_rerank(
         model=model,
         query=query,
-        documents=documents[:MAX_RERANK_DOCUMENTS],
+        documents=submitted,
         extra_args=merge_model_extra_args(model, extra_args or {}),
         execution_context=context,
     )
-    scored = sorted(scores, key=lambda item: item.get('relevance_score', 0), reverse=True)
+    # Stable sorting keeps the first highest-scoring vote for each document.
+    best = {}
+    for item in sorted(scores, key=lambda item: item.get('relevance_score', 0), reverse=True):
+        index = item.get('index')
+        if type(index) is int and 0 <= index < len(submitted):
+            best.setdefault(index, item)
+    scored = list(best.values())
     return scored if top_k is None else scored[: int(top_k)]
 
 
@@ -164,6 +172,51 @@ async def knowledge_base(ap, context, uuid: str):
     if not kb:
         raise CapabilityError(f'Knowledge base {uuid} not found')
     return kb
+
+
+async def retrieve_passages(ap, execution, kb, kb_id, query, query_text, top_k, filters, run_id):
+    """Use the same request scope, notifications and image evidence for automatic and tool searches."""
+    from ...pipeline.activity import activity_enabled, notify_activity
+    from ...telemetry import features as telemetry_features
+
+    settings = {
+        'top_k': top_k,
+        'filters': filters,
+    }
+    if query is not None:
+        session_name = f'{query.session.launcher_type.value}_{query.session.launcher_id}'
+        settings.update(
+            {
+                'session_name': session_name,
+                'bot_uuid': query.bot_uuid or '',
+                'sender_id': str(query.sender_id),
+            }
+        )
+    telemetry_features.increment(ap, 'kb', 'retrievals', query=query, execution_id=run_id or '')
+
+    if activity_enabled(query, 'knowledge'):
+        await notify_activity(
+            ap,
+            query,
+            'knowledge',
+            kb.get_name(),
+            source='plugin',
+            source_name=kb.get_knowledge_engine_plugin_id(),
+        )
+    entries = await kb.retrieve(
+        execution,
+        query_text,
+        settings=settings,
+    )
+    results = [entry.model_dump(mode='json') for entry in entries]
+    vision.remember_hits(query, kb_id, results)
+    return results
+
+
+async def read_passages(execution, kb, kb_id, query, selection):
+    result = await kb.read_passages(execution, **selection)
+    vision.remember_page(query, kb_id, result)
+    return result
 
 
 async def running_bot(ap, context, bot_uuid: str):

@@ -1930,8 +1930,12 @@ class WecomBotClient:
             cached_content = None
             if session and session.msg_id:
                 cached_content = self.generated_content.pop(session.msg_id, None)
-            if cached_content is not None:
+            if session and cached_content is not None:
                 chunk = StreamChunk(content=cached_content, is_final=True)
+                session.last_chunk = chunk
+            elif session and session.last_chunk:
+                # WeCom replaces the displayed text on each poll, even when no new snapshot arrived.
+                chunk = session.last_chunk
             else:
                 payload = self._build_stream_payload(stream_id, '', False)
                 return await self._encrypt_and_reply(payload, nonce)

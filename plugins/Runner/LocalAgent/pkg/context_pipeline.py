@@ -16,17 +16,16 @@ from langbot_plugin.api.entities.builtin.provider.message import ContentElement,
 from langbot_plugin.api.entities.builtin.runner import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
+from langbot_plugin.utils import perf
 
-from pkg import perf
 from pkg.config import get_knowledge_base_ids, get_rerank_config, get_retrieval_top_k
 from pkg.messages import (
     REMINDER_RULE,
     build_date_guidance,
-    build_event_context_message,
+    build_event_messages,
     build_platform_tools_system_message,
     build_prompt_messages,
     build_rag_context_message,
-    build_schedule_instruction,
     build_skills_system_message,
     build_user_message,
     copy_message,
@@ -371,11 +370,13 @@ class LLMContextSummarizer:
         api: typing.Any,
         model_id: str,
         *,
+        record_usage: typing.Callable[[dict[str, typing.Any]], None],
         remove_think: bool = False,
         reasoning_level: str = "provider_default",
     ):
         self.api = api
         self.model_id = model_id
+        self.record_usage = record_usage
         self.remove_think = remove_think
         self.reasoning_level = reasoning_level
 
@@ -390,7 +391,7 @@ class LLMContextSummarizer:
 
         prompt = _build_llm_summary_prompt(current_messages, previous_summary=previous_summary)
         try:
-            response = await self.api.invoke_llm(
+            response = await self.api.invoke_llm_with_usage(
                 llm_model_uuid=self.model_id,
                 messages=[
                     Message(role="system", content=SUMMARIZATION_SYSTEM_PROMPT),
@@ -404,7 +405,10 @@ class LLMContextSummarizer:
             logger.warning("LLM context summarization failed; using deterministic fallback", exc_info=True)
             return None
 
-        summary_text = _message_content_text(response).strip()
+        # An empty summary can still have consumed tokens before the deterministic fallback.
+        if response.usage is not None:
+            self.record_usage(response.usage.model_dump(exclude_none=True))
+        summary_text = _message_content_text(response.message).strip()
         if not summary_text:
             logger.warning("LLM context summarization returned empty content; using deterministic fallback")
             return None
@@ -479,14 +483,13 @@ class HostContextTokenCounter:
         )
 
     async def find_history_suffix(self, history: list[Message], budget: int) -> int | None:
-        """Ask the Host to search once. Older SDKs and Hosts keep the local search."""
-        search = getattr(self.api, "find_history_suffix", None)
-        if self.using_estimate or not callable(search):
+        """The SDK returns None for local search when the Host lacks history budgeting."""
+        if self.using_estimate:
             return None
         timeout = HOST_TOKEN_COUNT_TIMEOUT * len(history).bit_length()
         try:
             result = await asyncio.wait_for(
-                search(
+                self.api.find_history_suffix(
                     llm_model_uuid=self.model_id,
                     messages=history,
                     max_tokens=budget,
@@ -510,8 +513,7 @@ class HostContextTokenCounter:
     async def count_suffix(self, messages: list[Message], start: int, remaining: int) -> int:
         """Prefetch the full check only when the usage suffix fits the remaining budget."""
         suffix = messages[start:]
-        paired = getattr(self.api, "count_tokens_with_suffix", None)
-        if self.using_estimate or not callable(paired) or remaining < 0 or (start == 0 and not self.tools):
+        if self.using_estimate or remaining < 0 or (start == 0 and not self.tools):
             return await self.count_slice(suffix)
         key = self._key(suffix, [])
         if key in self._counts:
@@ -521,7 +523,7 @@ class HostContextTokenCounter:
             return await self.count_slice(suffix)
         try:
             tokens, full = await asyncio.wait_for(
-                paired(
+                self.api.count_tokens_with_suffix(
                     llm_model_uuid=self.model_id,
                     messages=messages,
                     funcs=self.tools,
@@ -544,17 +546,12 @@ class HostContextTokenCounter:
     async def _count(self, messages: list[Message], funcs: list) -> int:
         if self.using_estimate:
             return self._estimate(messages, funcs)
-        count_tokens = getattr(self.api, "count_tokens", None)
-        if not callable(count_tokens):
-            raise ContextTokenCounterRequiredError(
-                "Host count_tokens API is required for local-agent context budgeting"
-            )
         key = self._key(messages, funcs)
         if key in self._counts:
             return self._counts[key]
         try:
             tokens = await asyncio.wait_for(
-                count_tokens(
+                self.api.count_tokens(
                     llm_model_uuid=self.model_id,
                     messages=messages,
                     funcs=funcs,
@@ -570,6 +567,10 @@ class HostContextTokenCounter:
             return self._estimate(messages, funcs)
 
 
+class InvalidScheduledTaskError(ValueError):
+    """A scheduled event must have an authorized task before any context reads."""
+
+
 class ContextAssembler:
     """Build the model-facing context for one Runner run."""
 
@@ -581,6 +582,7 @@ class ContextAssembler:
         summarizer: ContextSummarizer | None = None,
         token_counter: ContextTokenCounter | None = None,
         workspace_manager: typing.Any = None,
+        attachment_references: str | None = None,
     ):
         self.api = api
         self.ctx = ctx
@@ -588,6 +590,7 @@ class ContextAssembler:
         self.summarizer = summarizer
         self.token_counter = token_counter
         self.workspace_manager = workspace_manager
+        self.attachment_references = attachment_references
 
     async def assemble(self) -> ContextAssembly:
         frame = await self.load_frame()
@@ -604,13 +607,22 @@ class ContextAssembler:
 
     async def load_frame(self) -> ContextFrame:
         """Fetch once per run. Every model candidate budgets this same input."""
+        schedule_instruction, event_message = build_event_messages(self.ctx)
+        scheduled = self.ctx.is_scheduled
+        if scheduled and schedule_instruction is None:
+            raise InvalidScheduledTaskError("Missing or invalid Host scheduled task.")
         user_text = self.ctx.input.to_text()
+        # Only the Host can identify an eligible schedule and isolate its query
+        # from the assignment protocol. Never turn it into a second user message.
+        query_text = self.ctx.context.query_text
+        if query_text is None:
+            query_text = "" if scheduled else user_text
         # Only history pagination depends on the checkpoint. Keep the three
         # independent reads within this run, including on failure or cancellation.
         reads = (
             asyncio.create_task(self._load_history()),
             asyncio.create_task(self._get_prompt_config()),
-            asyncio.create_task(self._retrieve_rag_chunks(user_text)),
+            asyncio.create_task(self._retrieve_rag_chunks(query_text.strip())),
         )
         try:
             history, prompt, rag_chunks = await asyncio.gather(*reads)
@@ -629,7 +641,6 @@ class ContextAssembler:
             # Runtime clock, not the event timestamp: replayed events may be old.
             # The Workspace time zone comes from the Host; UTC without it.
             system_instructions.append(build_date_guidance(self.ctx) + "\n" + REMINDER_RULE)
-        schedule_instruction = build_schedule_instruction(self.ctx)
         if schedule_instruction is not None:
             system_instructions.append(schedule_instruction)
         skills_message = build_skills_system_message(self.ctx)
@@ -657,13 +668,13 @@ class ContextAssembler:
         checkpoint_cursors = [checkpoint.covers_until for _ in checkpoint_messages] if checkpoint else []
         rag_messages = [rag_message] if rag_message is not None else []
         current_messages = []
-        event_message = build_event_context_message(self.ctx)
         if event_message is not None:
             current_messages.append(event_message)
         user_message = build_user_message(
             user_text=user_text,
             input_contents=self.ctx.input.contents,
             input_attachments=self.ctx.input.attachments,
+            attachment_references=self.attachment_references,
         )
         if user_message is not None:
             current_messages.append(user_message)
@@ -706,16 +717,18 @@ class ContextAssembler:
                 raise ValueError("Resume checkpoint contains an unfinished tool call")
 
         self._checkpoint = checkpoint
-        self._cursors = checkpoint_cursors + history_cursors
-        return _initial_frame(
-            prompt_messages, checkpoint_messages + history_messages, current_messages, rag_messages, rag_chunks
-        )
+        frame = _base_frame(prompt_messages, current_messages, rag_messages, rag_chunks)
+        # Compaction counts sanitized history. Prompt summaries have no transcript cursor.
+        self._cursors = [None] * len(frame.history)
+        cursors = checkpoint_cursors + history_cursors
+        for index, message in _sanitized_messages(checkpoint_messages + history_messages):
+            frame.history.append(message)
+            self._cursors.append(cursors[index])
+        return frame
 
     async def _get_prompt_config(self) -> list[dict[str, typing.Any]]:
         with perf.span("agent.prompt"):
-            available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
-            prompt_get = getattr(available_apis, "prompt_get", None)
-            if bool(prompt_get) or (prompt_get is None and hasattr(self.api, "get_prompt")):
+            if self.ctx.context.available_apis.prompt_get:
                 try:
                     prompt = await self.api.get_prompt()
                     if isinstance(prompt, list):
@@ -725,21 +738,20 @@ class ContextAssembler:
                     logger.debug("Host prompt_get failed; falling back to static prompt", exc_info=True)
             return get_effective_prompt_config(self.ctx)
 
-    async def _retrieve_rag_chunks(self, user_text: str) -> list[RagChunk]:
+    async def _retrieve_rag_chunks(self, query_text: str) -> list[RagChunk]:
         with perf.span("agent.retrieval"):
-            allowed_kb_ids = set(kb.kb_id for kb in self.api.get_allowed_knowledge_bases())
-            # TODO(agentic-rag): when AgenticRAG disables naive retrieval, Host should
-            # pass no configured KBs here, or expose an explicit retrieval mode that
-            # tells this runner to skip automatic RAG and rely on the query tool.
+            if not query_text or self.ctx.config.get("knowledge-auto-retrieve") is False:
+                return []
+            allowed_kb_ids = {kb.kb_id for kb in self.api.get_allowed_knowledge_bases() if "retrieve" in kb.operations}
             kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)
-            if not kb_ids or not user_text:
+            if not kb_ids:
                 return []
 
             rerank_model_id, rerank_top_k = get_rerank_config(self.ctx.config)
             return await retrieve_rag_chunks(
                 api=self.api,
                 kb_ids=kb_ids,
-                query_text=user_text,
+                query_text=query_text,
                 top_k=get_retrieval_top_k(self.ctx.config),
                 rerank_model_id=rerank_model_id,
                 rerank_top_k=rerank_top_k,
@@ -803,16 +815,8 @@ class ContextAssembler:
 
         return messages, cursors
 
-    def _state_api_available(self) -> bool:
-        available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
-        return (
-            bool(getattr(available_apis, "state", False))
-            and hasattr(self.api, "state_get")
-            and hasattr(self.api, "state_set")
-        )
-
     async def _load_compaction_checkpoint(self) -> CompactionCheckpoint | None:
-        if not self._state_api_available():
+        if not self.ctx.context.available_apis.state:
             return None
 
         try:
@@ -850,7 +854,7 @@ class ContextAssembler:
         return [Message(role="system", content=checkpoint.summary)]
 
     async def store_checkpoint(self, assembly: ContextAssembly) -> None:
-        if not self._state_api_available() or not assembly.compacted or assembly.summary_message is None:
+        if not self.ctx.context.available_apis.state or not assembly.compacted or assembly.summary_message is None:
             return
 
         compacted_count = assembly.diagnostics.compacted_message_count if assembly.diagnostics else 0
@@ -894,8 +898,14 @@ class ContextCompactor:
         self.usage_anchor = usage_anchor
         self.token_counter = token_counter
 
-    async def compact_messages_async(self, messages: list[Message], *, retain_frame: bool = True) -> ContextAssembly:
-        return await self.compact_frame_async(_runtime_frame(messages), retain_frame=retain_frame)
+    async def compact_messages_async(
+        self, messages: list[Message], *, retain_frame: bool = True, protected_tool_batches: int = 0
+    ) -> ContextAssembly:
+        frame = _runtime_frame(messages, protected_tool_batches=protected_tool_batches)
+        assembly = await self.compact_frame_async(frame, retain_frame=retain_frame)
+        if protected_tool_batches and assembly.messages[-len(frame.current) :] != frame.current:
+            raise ContextTokenCounterRequiredError("Context budget cannot fit the complete tool follow-up")
+        return assembly
 
     async def compact_async(
         self,
@@ -906,7 +916,8 @@ class ContextCompactor:
         rag_messages: list[Message] | None = None,
         rag_chunks: list[RagChunk] | None = None,
     ) -> ContextAssembly:
-        frame = _initial_frame(prompt_messages, history_messages, current_messages, rag_messages, rag_chunks)
+        frame = _base_frame(prompt_messages, current_messages, rag_messages, rag_chunks)
+        frame.history.extend(sanitize_provider_messages(history_messages))
         return await self.compact_frame_async(frame)
 
     async def compact_frame_async(self, frame: ContextFrame, *, retain_frame: bool = True) -> ContextAssembly:
@@ -1263,20 +1274,22 @@ def sanitize_provider_messages(messages: list[Message]) -> list[Message]:
     assistant tool use that produced it. Host transcript history can contain
     partial old turns, so normalize that shape before every model call.
     """
-    cleaned = [_sanitize_message(message) for message in messages]
-    cleaned = [message for message in cleaned if message is not None]
+    return [message for _, message in _sanitized_messages(messages)]
 
-    normalized: list[Message] = []
+
+def _sanitized_messages(messages: list[Message]) -> typing.Iterator[tuple[int, Message]]:
+    """Yield retained messages with their original positions, including paired tool results."""
+    cleaned = [(i, clean) for i, message in enumerate(messages) if (clean := _sanitize_message(message)) is not None]
     index = 0
     while index < len(cleaned):
-        message = cleaned[index]
+        source_index, message = cleaned[index]
         if message.role == "tool":
             index += 1
             continue
 
         if message.role == "assistant" and message.tool_calls:
             next_index = index + 1
-            tool_result_messages: list[Message] = []
+            tool_result_messages: list[tuple[int, Message]] = []
             seen_result_ids: set[str] = set()
             valid_tool_call_ids = {
                 tool_call.id
@@ -1284,33 +1297,31 @@ def sanitize_provider_messages(messages: list[Message]) -> list[Message]:
                 if isinstance(getattr(tool_call, "id", None), str) and tool_call.id
             }
 
-            while next_index < len(cleaned) and cleaned[next_index].role == "tool":
-                tool_message = cleaned[next_index]
+            while next_index < len(cleaned) and cleaned[next_index][1].role == "tool":
+                tool_index, tool_message = cleaned[next_index]
                 tool_call_id = tool_message.tool_call_id
                 if (
                     isinstance(tool_call_id, str)
                     and tool_call_id in valid_tool_call_ids
                     and tool_call_id not in seen_result_ids
                 ):
-                    tool_result_messages.append(tool_message)
+                    tool_result_messages.append((tool_index, tool_message))
                     seen_result_ids.add(tool_call_id)
                 next_index += 1
 
             if tool_result_messages:
                 message.tool_calls = [tool_call for tool_call in message.tool_calls if tool_call.id in seen_result_ids]
-                normalized.append(message)
-                normalized.extend(tool_result_messages)
+                yield source_index, message
+                yield from tool_result_messages
             else:
                 message.tool_calls = None
                 if _message_has_model_content(message):
-                    normalized.append(message)
+                    yield source_index, message
             index = next_index
             continue
 
-        normalized.append(message)
+        yield source_index, message
         index += 1
-
-    return normalized
 
 
 def summarize_messages(messages: list[Message], max_tokens: int) -> str:
@@ -1499,9 +1510,8 @@ def _media_parts(messages: list[Message]) -> list[ContentElement]:
     ]
 
 
-def _initial_frame(
+def _base_frame(
     prompt_messages: list[Message],
-    history_messages: list[Message],
     current_messages: list[Message],
     rag_messages: list[Message] | None,
     rag_chunks: list[RagChunk] | None,
@@ -1509,14 +1519,14 @@ def _initial_frame(
     prompt, summaries = _partition_summary_messages(sanitize_provider_messages(prompt_messages))
     return ContextFrame(
         prompt=prompt,
-        history=summaries + sanitize_provider_messages(history_messages),
+        history=summaries,
         current=sanitize_provider_messages(current_messages),
         rag=sanitize_provider_messages(rag_messages or []),
         rag_chunks=list(rag_chunks or []),
     )
 
 
-def _runtime_frame(messages: list[Message]) -> ContextFrame:
+def _runtime_frame(messages: list[Message], *, protected_tool_batches: int) -> ContextFrame:
     # Sanitize once before slicing. This owns the messages and keeps tool calls paired with their results.
     messages = sanitize_provider_messages(messages)
     start = 0
@@ -1524,42 +1534,33 @@ def _runtime_frame(messages: list[Message]) -> ContextFrame:
         start += 1
     prompt, summaries = _partition_summary_messages(messages[:start])
     runtime = messages[start:]
-    current_start = _current_turn_tail_start(runtime)
+    current_start = _current_turn_tail_start(runtime, protected_tool_batches=protected_tool_batches)
     return ContextFrame(prompt=prompt, history=summaries + runtime[:current_start], current=runtime[current_start:])
 
 
-def _current_turn_tail_start(messages: list[Message]) -> int:
-    if not messages:
-        return 0
-
-    tool_tail_start = _tool_turn_tail_start(messages)
-    if tool_tail_start is not None:
-        return tool_tail_start
-
-    last = messages[-1]
-    if last.role == "user":
+def _current_turn_tail_start(messages: list[Message], *, protected_tool_batches: int) -> int:
+    if protected_tool_batches:
+        # Count assistant calls after sanitization. Steering looks like a new
+        # user request, and an empty assistant reply may have been filtered out.
+        for start in range(len(messages) - 1, -1, -1):
+            if messages[start].role == "assistant" and messages[start].tool_calls:
+                protected_tool_batches -= 1
+                if not protected_tool_batches:
+                    break
+        else:
+            raise ContextTokenCounterRequiredError("Context is missing a pending tool batch")
+        while start and messages[start - 1].role == "tool":
+            start = _tail_unit_start(messages, start)
+    elif messages and messages[-1].role == "tool":
+        start = _tail_unit_start(messages, len(messages))
+    elif messages and (messages[-1].role == "user" or (messages[-1].role == "assistant" and messages[-1].tool_calls)):
         return len(messages) - 1
-    if last.role == "assistant" and last.tool_calls:
-        return len(messages) - 1
-    return len(messages)
+    else:
+        return len(messages)
 
-
-def _tool_turn_tail_start(messages: list[Message]) -> int | None:
-    if not messages or messages[-1].role != "tool":
-        return None
-
-    index = len(messages) - 1
-    while index >= 0 and messages[index].role == "tool":
-        index -= 1
-
-    if index >= 0 and messages[index].role == "assistant" and messages[index].tool_calls:
-        start = index
-        scan = index - 1
-        while scan >= 0 and messages[scan].role == "user":
-            start = scan
-            scan -= 1
-        return start
-    return None
+    while start and messages[start - 1].role == "user":
+        start -= 1
+    return start
 
 
 def _partition_summary_messages(messages: list[Message]) -> tuple[list[Message], list[Message]]:

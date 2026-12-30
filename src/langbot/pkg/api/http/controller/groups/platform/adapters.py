@@ -149,6 +149,15 @@ class AdaptersRouterGroup(group.RouterGroup):
         credential_setup = get_credential_setup(self.ap)
         self._sweep_credential_sessions = credential_setup._sweep_credential_sessions
 
+        @self.route('/dingtalk/stream-card-template', methods=['GET'], auth_type=group.AuthType.NONE)
+        async def _() -> quart.Response:
+            filename = 'dingtalk_stream_card.json'
+            response = quart.Response(
+                importutil.read_resource_file_bytes(f'templates/{filename}'), mimetype='application/json'
+            )
+            response.headers['Content-Disposition'] = f'attachment; filename={filename}'
+            return response
+
         @self.route('/lark/create-app', methods=['POST'], permission=Permission.RESOURCE_MANAGE)
         async def lark_start(request_context: RequestContext) -> str:
             try:
@@ -197,6 +206,24 @@ class AdaptersRouterGroup(group.RouterGroup):
         async def weixin_status(session_id: str, request_context: RequestContext) -> str:
             try:
                 result = await credential_setup.weixin_status(session_id=session_id, request_context=request_context)
+                return self.success(data=result)
+            except CredentialSetupError as exc:
+                return self.http_status(exc.status_code, -1, str(exc))
+
+        @self.route(
+            '/weixin/login/verify/<session_id>',
+            methods=['POST'],
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def weixin_verify(session_id: str, request_context: RequestContext) -> str:
+            payload = await quart.request.get_json(silent=True) or {}
+            verify_code = payload.get('verify_code') if isinstance(payload, dict) else None
+            try:
+                result = await credential_setup.weixin_verify(
+                    session_id=session_id,
+                    verify_code=verify_code if isinstance(verify_code, str) else '',
+                    request_context=request_context,
+                )
                 return self.success(data=result)
             except CredentialSetupError as exc:
                 return self.http_status(exc.status_code, -1, str(exc))

@@ -1,6 +1,7 @@
 """Exercise the required-suite policy through real pytest collection and execution."""
 
 from pathlib import Path
+import json
 import os
 import subprocess
 import sys
@@ -50,6 +51,15 @@ def run_suite(tmp_path, source, *args):
         text=True,
         timeout=30,
     )
+
+
+def test_pr_browser_features_are_also_mandatory_in_daily():
+    from tests.utils.required_suites import PR_BROWSER_FEATURES, REQUIRED_CONTRACTS
+
+    catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
+    assert set(PR_BROWSER_FEATURES) == {'dispatch', 'knowledge', 'models'}
+    assert REQUIRED_CONTRACTS['browser_pr'] < REQUIRED_CONTRACTS['daily_browser']
+    assert REQUIRED_CONTRACTS['daily_browser'] == {f'browser_{name}' for name in catalog}
 
 
 def test_renames_moves_and_parameter_growth_need_no_ci_edit(tmp_path):

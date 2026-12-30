@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: LLMAPIRequester
+metadata:
+  name: opencode-go-chat-completions
+  label:
+    en_US: OpenCode Go
+    zh_Hans: OpenCode Go
+    ja_JP: OpenCode Go
+  icon: opencode.svg
+spec:
+  litellm_provider: openai
+  config:
+  - name: base_url
+    label:
+      en_US: Base URL
+      zh_Hans: 基础 URL
+      ja_JP: ベース URL
+    type: string
+    required: true
+    default: https://opencode.ai/inference/go/openai/v1
+  - name: timeout
+    label:
+      en_US: Timeout
+      zh_Hans: 超时时间
+      ja_JP: タイムアウト
+    type: integer
+    required: true
+    default: 120
+  alias: "opencode OpenCode Go opencode-go zen 订阅 subscription coding plan kimi glm deepseek qwen minimax"
+  support_type:
+  - llm
+  - text-embedding
+  provider_category: maas

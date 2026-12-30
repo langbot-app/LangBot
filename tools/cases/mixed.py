@@ -11,9 +11,11 @@ import sqlite3
 
 from tools.base.ledger import connect_readonly
 from tools.base.fake_llm import GROUP_TURN, group_ack
+from tools.cases.isolation import check_reply
 
 
 MODELS = {'chat': 'mock-chat', 'box': 'mock-smoke-box', 'rag_chat': 'mock-rag'}
+REPLIES = {'chat': 'LANGBOT_CHAT_OK', 'box': 'LANGBOT_BOX_OK', 'rag_chat': 'LANGBOT_RAG_OK'}
 BOX_HOST = re.compile(r'^LB_BOX_HOST=([A-Za-z0-9_.-]+)$', re.MULTILINE)
 RECOVERY_QUEUES = (
     'core.body.resources.query_pool.queued',
@@ -116,11 +118,71 @@ def _verify_phases(phases, summaries, rows):
     return counts
 
 
-def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phases=None):
+def verify_completion(row, events):
+    """Check the successful mixed-turn contract independently of the sender's verdict."""
+    expected = REPLIES[row['case']] + ' GROUP_ACK=' + row['token']
+    output = row['output']
+    reply = output['data']
+    require(
+        output['code'] == 0 and reply['session_id'] == row['group_id'] and reply.get('reply_to'),
+        'HTTP receipt belongs to a different group or is incomplete',
+    )
+    check_reply(reply['message'], expected, row['member_id'])
+    if not events:
+        raise MissingEvidence('Missing persisted events')
+    terminal = False
+    message = None
+    last_delta = None
+    prefix = ''
+    tools = []
+    for index, event in enumerate(events, 1):
+        require(event['sequence'] == index, 'Event sequence is duplicated or discontinuous')
+        kind = event['type']
+        if terminal:
+            require(
+                event['source'] == 'host' and (kind.startswith('admin.') or kind == 'run.cancel_ack'),
+                'Duplicate terminal or late business event',
+            )
+        if kind in {'run.failed', 'run.cancelled', 'run.timeout', 'run.timed_out'}:
+            raise ValueError('Persisted terminal event conflicts with success')
+        if kind == 'run.completed':
+            require(message is not None, 'Run completed before final message')
+            terminal = True
+        elif kind == 'message.delta':
+            require(message is None, 'Delta after final message')
+            last_delta = json.loads(event['data_json'])['chunk']['content']
+            text = last_delta
+            if isinstance(text, list):
+                text = ''.join(item['text'] for item in text)
+            require(
+                isinstance(text, str) and expected.startswith(text.strip()) and text.strip().startswith(prefix),
+                'Intermediate snapshot is reversed or belongs to a different request',
+            )
+            prefix = text.strip()
+        elif kind == 'message.completed':
+            require(message is None, 'Multiple final messages')
+            message = json.loads(event['data_json'])['message']['content']
+            require(last_delta and last_delta == message, 'Final message differs from last snapshot')
+            require(prefix == expected, 'Ledger reply does not identify its request')
+        elif kind in ('tool.call.started', 'tool.call.completed'):
+            require(last_delta is None, 'Tool event after final response started')
+            tools.append(kind)
+            data = json.loads(event['data_json'])
+            require(
+                row['case'] == 'box' and data['tool_name'] == 'exec' and not data.get('error'),
+                'Unexpected tool event in successful mixed turn',
+            )
+    expected_tools = ['tool.call.started', 'tool.call.completed'] * 2 if row['case'] == 'box' else []
+    require(tools == expected_tools, 'Mixed Box commands must run in order')
+    require(terminal, 'Missing successful terminal event')
+
+
+def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phases=None, box_backend='docker'):
     """Fail closed on wrong identities; report the concurrency evidence actually observed."""
     root = Path(output_suite_dir)
     result = {'passed': False, 'outcome': 'INCOMPLETE', 'errors': [], 'counts': {}, 'box_tool_event_overlap': None}
     try:
+        require(box_backend in ('docker', 'opensandbox'), 'Mixed verification requires an isolated Box backend')
         require(set(provider_records) == set(MODELS), 'Three named Provider record streams are required')
         require(
             len({Path(path).resolve() for path in provider_records.values()}) == 3, 'Provider streams must be distinct'
@@ -176,13 +238,16 @@ def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phas
                 require(row['seconds'] > 0, 'HTTP execution duration is missing')
                 row['http_interval'] = (row['elapsed'], row['elapsed'] + row['seconds'])
                 groups[group].append(row)
+                events = db.execute(
+                    'SELECT sequence, type, source, data_json, created_at FROM agent_run_event WHERE run_id=? ORDER BY sequence',
+                    (run_id,),
+                ).fetchall()
                 if case != 'box':
+                    verify_completion(row, events)
                     continue
                 starts, hosts, completed_ids = {}, set(), set()
-                for kind, raw, created in db.execute(
-                    'SELECT type, data_json, created_at FROM agent_run_event WHERE run_id=? ORDER BY sequence',
-                    (run_id,),
-                ):
+                for event in events:
+                    kind, raw, created = event['type'], event['data_json'], event['created_at']
                     data = json.loads(raw or '{}')
                     if data.get('tool_name') != 'exec':
                         continue
@@ -195,14 +260,18 @@ def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phas
                         require(call_id not in completed_ids, 'Box exec completion is duplicated')
                         completed_ids.add(call_id)
                         output = data.get('result', {})
-                        require(output.get('backend') == 'docker' and output.get('exit_code') == 0, 'Box exec failed')
+                        require(
+                            output.get('backend') == box_backend and output.get('exit_code') == 0, 'Box exec failed'
+                        )
                         matches = BOX_HOST.findall(output.get('stdout', ''))
+                        require('LANGBOT_BOX_SENTINEL' in output.get('stdout', ''), 'Box result lost sentinel')
                         require(len(matches) == 1, 'Each Box exec must report exactly one actual hostname')
                         hosts.add(matches[0])
                         began = starts.pop(call_id, None)
                         tool_intervals.append((row, interval(began, created), matches[0]))
                 if starts or len(completed_ids) != 2:
                     raise MissingEvidence('Each Box run needs two paired exec event windows')
+                verify_completion(row, events)
                 require(len(hosts) == 1, 'A Box run changed hostname')
                 box_hosts[group].update(hosts)
         require(set(bots) == set(MODELS), 'All three business paths must execute')
@@ -255,7 +324,7 @@ def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phas
                 )
                 matched[marker[3]].add(stage)
                 if stage == max(expected_stages):
-                    expected = {'chat': 'LANGBOT_CHAT_OK', 'box': 'LANGBOT_BOX_OK', 'rag_chat': 'LANGBOT_RAG_OK'}[case]
+                    expected = REPLIES[case]
                     require(
                         record.get('response', {}).get('content') == expected + acknowledgement,
                         'Provider final response identifies the wrong request',

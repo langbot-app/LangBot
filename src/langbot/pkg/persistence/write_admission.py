@@ -19,6 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from ..utils import perf
 
 
+# Reuse the split status slot for short, deadline-bound writes. Event and
+# outcome remain separate transactions so lease recovery can see the event.
+_STATUS_WRITES = frozenset({'monitoring.update_message_status', 'ledger.append_terminal_event', 'ledger.finalize_run'})
+
+
 class _WriterQueue(asyncio.Lock):
     owner: asyncio.Task | None = None
 
@@ -39,7 +44,7 @@ def enable_sqlite_write_queue(engine: AsyncEngine, *, monitoring=True, separate_
     engine.update_execution_options(
         langbot_sqlite_write_queue=_WriterQueue(),
         langbot_queue_monitoring=monitoring,
-        langbot_status_queue=_WriterQueue() if separate_status else None,
+        langbot_status_queue=_WriterQueue() if separate_status and not isinstance(engine.pool, StaticPool) else None,
     )
 
 
@@ -150,14 +155,19 @@ async def _timed_slot(slot, operation, queued):
 def write_slot(engine: AsyncEngine, operation: str = 'ledger', *, reuse_owned: bool = False):
     options = engine.sync_engine.get_execution_options()
     queue = options.get('langbot_sqlite_write_queue')
+    if queue is None and operation == 'artifact.upload' and engine.dialect.name == 'sqlite':
+        # Wait for a large upload writer before checking a connection out of the pool.
+        queue = options.get('langbot_sqlite_artifact_upload_queue')
+        if queue is None:
+            queue = _WriterQueue()
+            engine.update_execution_options(langbot_sqlite_artifact_upload_queue=queue)
     if operation.startswith('monitoring.') and not options.get('langbot_queue_monitoring'):
         queue = None
     status_queue = options.get('langbot_status_queue')
     if queue is not None and status_queue is not None:
-        # Keep the deadline-bound UPDATE out of the ledger backlog. A nested
-        # write must still see the slot the current task already owns.
+        # Nested writes must still see the slot the current task already owns.
         task = asyncio.current_task()
-        if status_queue.owner is task or (operation == 'monitoring.update_message_status' and queue.owner is not task):
+        if status_queue.owner is task or (operation in _STATUS_WRITES and queue.owner is not task):
             queue = status_queue
     if reuse_owned and queue is not None and queue.owner is asyncio.current_task():
         queue = None
@@ -193,10 +203,15 @@ def _current_deadline():
 @asynccontextmanager
 async def _write_timer(deadline, operation_name):
     """Recheck the live budget before interrupting the task that owns the slot."""
+    end = deadline()
+    dynamic = any(callable(source) for source in _write_deadlines.get())
+    if end is None and not dynamic:
+        yield
+        return
+
     loop = asyncio.get_running_loop()
     handle = None
     timer = asyncio.timeout(None)
-    dynamic = any(callable(source) for source in _write_deadlines.get())
 
     getter_error = None
 
@@ -218,7 +233,6 @@ async def _write_timer(deadline, operation_name):
 
     try:
         async with timer:
-            end = deadline()
             if end is not None and end <= monotonic():
                 raise PersistenceWriteTimeoutError(operation_name)
             arm(end)
@@ -232,6 +246,8 @@ async def _write_timer(deadline, operation_name):
     finally:
         if handle is not None:
             handle.cancel()
+        # Break arm -> refresh -> arm so a finished timer releases its task immediately.
+        del refresh
 
 
 def is_independent_write_connection(connection) -> bool:
@@ -279,18 +295,26 @@ async def _cleanup(action, *, invalidate=None, bounded=True):
 
 
 async def _slice_busy_timeout(stack, connection, deadline, *, restore_timeout=True):
-    original = (await connection.exec_driver_sql('PRAGMA busy_timeout')).scalar_one()
+    driver = None
+    if connection.dialect.driver == 'aiosqlite':
+        driver = (await connection.get_raw_connection()).driver_connection
+
+    async def busy_timeout(value=None):
+        sql = 'PRAGMA busy_timeout' if value is None else f'PRAGMA busy_timeout={value}'
+        if driver is None:
+            return (await connection.exec_driver_sql(sql)).scalar_one()
+        # Execute and drain this single-row PRAGMA in one worker round trip.
+        with perf.span('db.sql', operation='pragma'):
+            return (await driver.execute_fetchall(sql))[0][0]
+
+    original = await busy_timeout()
     timeout = min(original, _ATTEMPT_SLICE_MS, max(0, int((deadline() - monotonic()) * 1000)))
     if timeout == original:
         return
 
-    await connection.exec_driver_sql(f'PRAGMA busy_timeout={timeout}')
-    if not restore_timeout:
-        return
-
     async def restore():
         if not connection.invalidated and not connection.closed:
-            await connection.exec_driver_sql(f'PRAGMA busy_timeout={original}')
+            await busy_timeout(original)
 
     async def discard():
         try:
@@ -299,7 +323,10 @@ async def _slice_busy_timeout(stack, connection, deadline, *, restore_timeout=Tr
             if not connection.closed and not connection.invalidated:
                 connection.sync_connection.detach()
 
-    stack.push_async_callback(_cleanup, restore, invalidate=discard)
+    # Cancellation can arrive after SQLite applies the change but before the worker replies.
+    if restore_timeout:
+        stack.push_async_callback(_cleanup, restore, invalidate=discard)
+    await busy_timeout(timeout)
 
 
 async def run_write_transaction(
@@ -329,8 +356,11 @@ async def run_write_transaction(
     )
     pooled = sqlite and not isinstance(engine.pool, NullPool)
     aiosqlite = sqlite and engine.dialect.driver == 'aiosqlite'
-    if aiosqlite and not event.contains(engine.sync_engine, 'handle_error', _keep_aiosqlite_connection_on_cancel):
-        event.listen(engine.sync_engine, 'handle_error', _keep_aiosqlite_connection_on_cancel)
+    # SQLAlchemy dispatches handle_error on the dialect. Key the registration
+    # by that same object: a disposed Engine's id can be reused while its
+    # dialect and the corresponding listener are still alive.
+    if aiosqlite and not event.contains(engine.dialect, 'handle_error', _keep_aiosqlite_connection_on_cancel):
+        event.listen(engine.dialect, 'handle_error', _keep_aiosqlite_connection_on_cancel)
 
     def deadline():
         end = _current_deadline()

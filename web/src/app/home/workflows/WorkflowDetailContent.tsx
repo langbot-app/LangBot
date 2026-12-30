@@ -480,10 +480,14 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
     if (!graph || saving) return;
     setSaving(true);
     try {
-      const response = await backendClient.updateWorkflow(id, {
-        graph,
-        timezone,
-      });
+      const response = await backendClient.updateWorkflow(
+        id,
+        {
+          graph,
+          timezone,
+        },
+        workflow?.config_revision,
+      );
       setWorkflow(response.workflow);
       const stored = normalize(response.workflow.graph);
       setSaved(
@@ -501,18 +505,26 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       }
       refreshPipelines();
     } catch (error) {
-      toast.error(`${t('workflows.saveError')}${errorText(error)}`);
+      toast.error(
+        (error as { code?: string })?.code === 'config_conflict'
+          ? t('plugins.configConflict')
+          : `${t('workflows.saveError')}${errorText(error)}`,
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const saveBasicInfo = async (values: EntityBasicInfoValues) => {
-    const response = await backendClient.updateWorkflow(id, {
-      name: values.name,
-      description: values.description,
-      emoji: values.emoji,
-    });
+    const response = await backendClient.updateWorkflow(
+      id,
+      {
+        name: values.name,
+        description: values.description,
+        emoji: values.emoji,
+      },
+      workflow?.config_revision,
+    );
     setWorkflow(response.workflow);
     refreshPipelines();
   };
@@ -610,7 +622,9 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       if (!Array.isArray(next?.nodes) || !Array.isArray(next?.edges)) {
         throw new Error('invalid');
       }
-      setGraph(() => normalize(next));
+      // An imported file cannot opt this Workspace into shared execution.
+      const { share_sandbox: _removed, ...imported } = next;
+      setGraph(() => normalize(imported));
       setSelected(null);
       toast.success(t('workflows.importSuccess'));
     } catch {
@@ -1049,9 +1063,14 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
             : undefined
         }
       />
-      <WorkflowSettings open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <WorkflowSettings
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        canRun={canRun}
+      />
       <VersionsDialog
         workflowId={id}
+        revision={workflow?.config_revision}
         open={versionsOpen}
         onOpenChange={setVersionsOpen}
         dirty={dirty}

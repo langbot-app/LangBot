@@ -13,6 +13,8 @@ import pytest
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine
 
+from langbot.pkg.box.binding import run_context
+from tests.utils.box import bind_run, make_binding
 from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
@@ -506,6 +508,35 @@ async def test_orchestrator_runs_fake_plugin_with_authorized_context(clean_agent
     assert session_during_run['authorization']['authorized_ids']['tool'] == {'langbot/test-tool/search'}
     assert session_during_run['authorization']['authorized_ids']['skill'] == {'demo'}
     assert await get_session_registry().get(context['run_id']) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('streaming', [False, True])
+async def test_new_chat_exposes_text_output_without_explicit_send_tools(clean_agent_state, streaming):
+    from langbot.pkg.agent.runner.platform_tools import default_pipeline_platform_tools
+    from langbot.pkg.provider.tools.loaders.platform import PlatformToolLoader
+    from langbot.pkg.provider.tools.toolmgr import ToolManager
+
+    query = make_query()
+    query.variables['_pipeline_allowed_platform_tools'] = default_pipeline_platform_tools()
+    query.adapter = types.SimpleNamespace(get_supported_apis=lambda: ['send_message', 'get_user_info'])
+    results = [{'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': 'answer'}}}]
+    if streaming:
+        results.insert(0, {'type': 'message.delta', 'data': {'chunk': {'role': 'assistant', 'content': 'ans'}}})
+    connector = FakePluginConnector(results=results)
+    app = FakeApplication(connector, clean_agent_state)
+    manager = ToolManager(app)
+    manager.platform_tool_loader = PlatformToolLoader(app)
+    app.tool_mgr = types.SimpleNamespace(get_platform_tool_resources=manager.get_platform_tool_resources)
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
+
+    messages = [message async for message in orchestrator.run_from_query(query)]
+
+    tools = {tool['tool_name'] for tool in connector.contexts[0]['resources']['tools']}
+    assert 'event_get_actor' in tools  # The adapter and Runner both support platform tools.
+    assert not {'event_reply', 'platform_send_message'} & tools
+    assert connector.sessions_during_run[0]['authorization']['authorized_ids']['tool'] == tools
+    assert [message.content for message in messages] == (['ans', 'answer'] if streaming else ['answer'])
 
 
 @pytest.mark.asyncio
@@ -1411,7 +1442,7 @@ class TestQueryEntrySessionQueryId:
                 self.resolver._cloud_managed = False
                 self.materialize_session_id = None
 
-            async def materialize_inbound_attachments(self, query):
+            async def materialize_inbound_attachment(self, query, ref, component):
                 self.materialize_session_id = self.resolver.resolve_box_session_id(query)
                 return []
 
@@ -1439,7 +1470,7 @@ class TestQueryEntrySessionQueryId:
         assert session['execution_query'] is query
         assert box_service.materialize_session_id is None
         assert '_host_box_scope' not in query.variables
-        assert getattr(query, '_box_binding', None) is None
+        assert run_context(query).binding is None
 
     @pytest.mark.asyncio
     async def test_query_id_registered_in_session_for_query_entry_flow(self, clean_agent_state):
@@ -1736,20 +1767,9 @@ async def test_direct_agent_streams_output_to_the_originating_platform(
         assert adapter.send_message.await_args.args[2][0].text == ('hello world' if completed_message else 'hello')
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('tool_name', ['present_interactive_card', 'event_reply'])
-async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_reply(clean_agent_state, tool_name):
-    from langbot.pkg.agent.runner.host_models import (
-        AgentBinding,
-        AgentEventEnvelope,
-        BindingScope,
-        DeliveryPolicy,
-        ResourcePolicy,
-        StatePolicy,
-    )
-    from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
-    from langbot_plugin.api.entities.builtin.runner.input import AgentInput
-
+def _direct_reply_frames(tool_name):
+    if tool_name is None:
+        return []
     results = []
     if tool_name == 'present_interactive_card':
         results.append({'type': 'message.delta', 'data': {'chunk': {'role': 'assistant', 'content': 'Before'}}})
@@ -1795,16 +1815,38 @@ async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_
                 'data': {'chunk': {'role': 'assistant', 'content': '<think>Checking available tools</think>After'}},
             }
         )
+    return results
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('tool_name', ['present_interactive_card', 'event_reply', None])
+@pytest.mark.parametrize('blocks', [False, True])
+async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_reply(
+    clean_agent_state, tool_name, blocks
+):
+    from langbot.pkg.agent.runner.host_models import (
+        AgentBinding,
+        AgentEventEnvelope,
+        BindingScope,
+        DeliveryPolicy,
+        ResourcePolicy,
+        StatePolicy,
+    )
+    from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
+    from langbot_plugin.api.entities.builtin.runner.input import AgentInput
+
+    results = _direct_reply_frames(tool_name)
+    content = [{'type': 'text', 'text': 'Af'}, {'type': 'text', 'text': 'ter'}] if blocks else 'After'
     results.extend(
         [
-            {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': 'After'}}},
+            {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': content}}},
             {'type': 'run.completed', 'data': {'finish_reason': 'stop'}},
         ]
     )
     connector = FakePluginConnector(results=results)
     orchestrator = AgentRunOrchestrator(FakeApplication(connector, clean_agent_state), FakeRegistry(make_descriptor()))
     adapter = types.SimpleNamespace(
-        is_stream_output_supported=AsyncMock(return_value=True),
+        is_stream_output_supported=AsyncMock(return_value=tool_name is not None),
         create_message_card=AsyncMock(return_value=True),
         reply_message_chunk=AsyncMock(),
         reply_message=AsyncMock(),
@@ -1857,7 +1899,15 @@ async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_
         )
     ]
 
-    if tool_name == 'present_interactive_card':
+    if tool_name is None:
+        from langbot.pkg.agent.runner.transcript_store import TranscriptStore
+
+        rows, *_ = await TranscriptStore(clean_agent_state).page_transcript(event.conversation_id, limit=10)
+        assert [row['content'] for row in rows if row['role'] == 'assistant'] == ['Af ter' if blocks else 'After']
+        adapter.reply_message.assert_awaited_once()
+        assert str(adapter.reply_message.await_args.kwargs['message']) == 'After'
+        adapter.send_message.assert_not_awaited()
+    elif tool_name == 'present_interactive_card':
         assert adapter.create_message_card.await_count == 2
         chunks = adapter.reply_message_chunk.await_args_list
         assert [call.kwargs['bot_message'].all_content for call in chunks] == [
@@ -2240,6 +2290,49 @@ class TestQueryEntryAdapterHostCapabilities:
 
 
 @pytest.mark.asyncio
+async def test_targetless_member_schedule_uses_task_session_without_changing_chat_identity(clean_agent_state):
+    from langbot.pkg.agent.schedule_executor import AgentScheduledExecutor
+    from langbot.pkg.schedule.spi import ScheduledExecutionContext
+
+    plugin = FakePluginConnector(results=[{'type': 'run.completed', 'data': {'finish_reason': 'stop'}}])
+    app = FakeApplication(plugin, clean_agent_state)
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
+    agent = {'uuid': 'finance', 'config': {'runner': {'id': RUNNER_ID}, 'runner_config': {RUNNER_ID: {}}}}
+    executor = AgentScheduledExecutor(
+        app,
+        agent_service=types.SimpleNamespace(get_agent=AsyncMock(return_value=agent)),
+        delivery_service=types.SimpleNamespace(_execution_context=AsyncMock(return_value=TEST_CONTEXT)),
+        orchestrator=orchestrator,
+    )
+    for task_id, run_id in [('daily', 'first'), ('daily', 'second'), ('weekly', 'third')]:
+        task = ScheduledExecutionContext(
+            workspace_uuid=TEST_CONTEXT.workspace_uuid,
+            task_uuid=task_id,
+            run_uuid=run_id,
+            occurrence_key=f'schedule:{run_id}',
+            trigger_source='schedule',
+            scheduled_for=None,
+            action_type='agent',
+            action_spec={'type': 'agent', 'agent_uuid': 'finance', 'prompt_template': 'Reconcile orders'},
+            agent_creator='schedule:member:alice',
+        )
+        result = await executor.execute(task)
+        assert result.status == 'completed', result.error_message
+        conversation = plugin.contexts[-1]['conversation']
+        assert conversation['launcher_type'] is None and conversation['launcher_id'] is None
+        assert conversation['session_id'] == f'schedule_{task_id}'
+
+    # A chat with the same conversation ID is still bound to its own entry session.
+    plan = orchestrator.query_bridge.build_plan(make_query())
+    plan.event.conversation_id = 'schedule_daily'
+    async for _ in orchestrator.run(plan.event, plan.binding, adapter_context={'_execution_context': TEST_CONTEXT}):
+        pass
+    chat = plugin.contexts[-1]['conversation']
+    assert chat['session_id'] == plan.event.legacy_identity.session_id
+    assert chat['session_id'] != 'schedule_daily'
+
+
+@pytest.mark.asyncio
 async def test_synthetic_event_query_exposes_trusted_workspace_to_tools(clean_agent_state):
     from langbot.pkg.provider.tools.loaders.skill import get_visible_skills
     from langbot.pkg.pipeline.pool import get_query_execution_context
@@ -2382,8 +2475,6 @@ async def test_event_without_query_identity_gets_a_task_scoped_identity(clean_ag
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runner_failure', [False, True])
 async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregisters(clean_agent_state, runner_failure):
-    from langbot.pkg.box.runner import RunBoxBinding
-
     query = make_query()
     cleanup_entered = asyncio.Event()
     cleanup_release = asyncio.Event()
@@ -2393,7 +2484,7 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
         async def run_runner(self, **kwargs):
             self.contexts.append(kwargs['context'])
             run_id = kwargs['context']['run_id']
-            object.__setattr__(query, '_box_binding', RunBoxBinding(run_id, 'cleanup-box', {}, run_id))
+            bind_run(run_context(query), make_binding(run_id, 'cleanup-box', {}, run_id))
             if runner_failure:
                 raise RuntimeError('original runner failure')
             yield {
@@ -2442,7 +2533,7 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
             await asyncio.gather(task, return_exceptions=True)
     run_id = connector.contexts[0]['run_id']
     assert expired == [run_id]
-    assert not hasattr(query, '_box_binding')
+    assert run_context(query).binding is None
     assert await get_session_registry().get(run_id) is None
 
 
@@ -2733,8 +2824,7 @@ async def test_run_snapshot_and_diagnostics_respect_partial_installation_grants(
         permission_declaration={'capabilities': ['plugin_tools', 'knowledge.read', 'sandbox', 'storage.plugin']},
         permission_grants={'capabilities': granted},
     )
-    plugin.require_workspace_context = AsyncMock()
-    plugin._setting_for_plugin = AsyncMock(return_value=(TEST_CONTEXT, installation))
+    plugin.runner_installations = AsyncMock(return_value=(installation, []))
     orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
     async for _ in orchestrator.run_from_query(make_query()):
         pass
@@ -2981,3 +3071,47 @@ async def test_invalid_session_reply_cannot_replace_selection(clean_agent_state,
         execution_context=TEST_CONTEXT, event=plan.event, binding=plan.binding, descriptor=descriptor, resources={}
     )
     assert 'selected' not in snapshot['state']['conversation']
+
+
+@pytest.mark.asyncio
+async def test_preparation_owns_query_before_first_await_and_releases_on_error():
+    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.api.context import ExecutionContext
+    from langbot.pkg.box.binding import BoxRunPhase
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = ExecutionContext('instance', 'a', 1)
+    other = ExecutionContext('instance', 'b', 1)
+    query = types.SimpleNamespace()
+    binding = types.SimpleNamespace(processor_type='pipeline', processor_id='p')
+
+    async def snapshot(context, *args):
+        if context == original:
+            entered.set()
+            await release.wait()
+        raise RuntimeError('preparation failed')
+
+    runner = object.__new__(AgentRunOrchestrator)
+    publication = types.SimpleNamespace(snapshot_for_run=AsyncMock(side_effect=snapshot))
+    runner.ap = types.SimpleNamespace(artifact_publication_service=publication)
+
+    async def start(context):
+        async for _ in runner._run_admitted(None, binding, {}, context, query, None):
+            pytest.fail('Failed preparation must not produce messages')
+
+    pending = asyncio.create_task(start(original))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        with pytest.raises(BoxValidationError, match='already has an active'):
+            await start(other)
+        assert query._execution_context == original
+        publication.snapshot_for_run.assert_awaited_once()
+    finally:
+        release.set()
+        with pytest.raises(RuntimeError, match='preparation failed'):
+            await pending
+    assert run_context(query).phase is BoxRunPhase.CLOSED
+    with pytest.raises(RuntimeError, match='preparation failed'):
+        await start(other)
+    assert run_context(query).execution_context == other
+    assert run_context(query).phase is BoxRunPhase.CLOSED

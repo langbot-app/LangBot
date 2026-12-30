@@ -1195,6 +1195,32 @@ class TestRunnerAPIProxyFieldConsistency:
         assert "filters" in data
 
     @pytest.mark.anyio
+    async def test_read_knowledge_base_uses_run_and_retrieve_grant(self):
+        handler = MockHandler()
+        page = {"document_id": "doc", "items": [], "next_offset": None}
+        handler.call_action_mock.return_value = page
+        ctx = create_mock_context(
+            knowledge_bases=[
+                {"kb_id": "kb", "operations": ["retrieve"]},
+                {"kb_id": "list-only", "operations": ["list"]},
+            ]
+        )
+        proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+        assert await proxy.read_knowledge_base("kb", chunk_id="hit", window=0) == page
+        action, payload, _ = handler.call_action_mock.call_args.args
+        assert action is PluginToRuntimeAction.READ_KNOWLEDGE_BASE
+        assert payload == {
+            "run_id": ctx.run_id,
+            "kb_id": "kb",
+            "chunk_id": "hit",
+            "window": 0,
+        }
+        for denied in ("list-only", "unknown"):
+            with pytest.raises(PermissionDeniedError):
+                await proxy.read_knowledge_base(denied, document_id="doc")
+        assert handler.call_action_mock.await_count == 1
+
+    @pytest.mark.anyio
     async def test_steering_pull_returns_typed_result(self):
         """STEERING_PULL returns SteeringPullResult instead of a raw dict."""
         mock_handler = MockHandler()

@@ -12,6 +12,10 @@ import pydantic
 
 from langbot_plugin.api.agent_tools.decorators import agent_tool
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
+from langbot_plugin.api.entities.builtin.runner.input import (
+    MAX_INPUT_BATCH_BYTES,
+    MAX_INPUT_BATCH_FILES,
+)
 
 from langbot_plugin.api.agent_tools.output_delivery import (
     MAX_FILE_BYTES,
@@ -26,8 +30,50 @@ class RemoteInput(NamedTuple):
     content: bytes
 
 
-async def iter_remote_inputs(ctx, *, attachments=None) -> AsyncIterator[RemoteInput]:
-    """Read only Host-authorized attachment refs; never dereference caller-provided URLs or paths."""
+async def _read_remote_inputs(
+    ctx, items, remaining, *, fallback_name="attachment", fallback_mime=None
+) -> list[RemoteInput]:
+    """Read one authorized window, checking returned refs and size before upload."""
+    refs = [item.ref for item in items]
+    if len(items) > 1:
+        data = await ctx.api.read_input_attachments(refs)
+    else:
+        data = [await ctx.read_input_attachment(items[0])]
+    window = []
+    for ref, item, raw in zip(refs, items, data, strict=True):
+        if raw is None or raw.ref != ref:
+            raise ValueError("The Host could not supply the requested input attachment")
+        if len(raw.data) > min(MAX_FILE_BYTES, remaining):
+            raise ValueError("Remote input exceeds the file or run byte limit")
+        name = PureWindowsPath(raw.name or item.name or fallback_name).name
+        if (
+            not name
+            or name in (".", "..")
+            or any(ord(c) < 32 or ord(c) == 127 for c in name)
+        ):
+            raise ValueError("Invalid input attachment filename")
+        mime_type = (
+            raw.mime_type
+            or fallback_mime
+            or item.mime_type
+            or "application/octet-stream"
+        )
+        if any(ord(c) < 32 or ord(c) == 127 for c in mime_type):
+            raise ValueError("Invalid input attachment media type")
+        remaining -= len(raw.data)
+        window.append(RemoteInput(ref, name, mime_type, raw.data))
+    return window
+
+
+async def iter_remote_inputs(
+    ctx, *, attachments=None, batch: bool = False
+) -> AsyncIterator[RemoteInput]:
+    """Read Host-authorized refs on demand. Never follow caller-provided URLs or paths.
+
+    Only opt into batch mode when consuming all selected files together. Each
+    window is one delivery and is charged even if iteration stops partway.
+    Unknown sizes, large files and older Hosts retain single reads.
+    """
     caps = getattr(getattr(ctx, "context", None), "available_apis", None)
     if not getattr(caps, "input_attachments", False):
         return
@@ -35,30 +81,31 @@ async def iter_remote_inputs(ctx, *, attachments=None) -> AsyncIterator[RemoteIn
     if attachments is not None:
         selected = {item.ref for item in attachments}
         files = {ref: item for ref, item in files.items() if ref in selected}
-    if len(files) > 20:
+    if len(files) > MAX_INPUT_BATCH_FILES:
         raise ValueError("Remote input limit reached (20 files)")
-    total = 0
-    for ref, item in files.items():
-        remaining = min(MAX_FILE_BYTES, 50 * 1024 * 1024 - total)
-        if item.size is not None and item.size > remaining:
+    pending = list(files)
+    remaining = 50 * 1024 * 1024
+    while pending:
+        item = files[pending[0]]
+        if item.size is not None and item.size > min(MAX_FILE_BYTES, remaining):
             raise ValueError("Remote input exceeds the file or run byte limit")
-        data = await ctx.read_input_attachment(item)
-        if data is None or data.ref != ref:
-            raise ValueError("The Host could not supply the requested input attachment")
-        if len(data.data) > remaining:
-            raise ValueError("Remote input exceeds the file or run byte limit")
-        total += len(data.data)
-        name = PureWindowsPath(data.name or item.name or "attachment").name
-        if (
-            not name
-            or name in (".", "..")
-            or any(ord(c) < 32 or ord(c) == 127 for c in name)
+        refs = []
+        if batch and getattr(
+            ctx.context.available_apis, "input_attachment_batches", False
         ):
-            raise ValueError("Invalid input attachment filename")
-        mime_type = data.mime_type or item.mime_type or "application/octet-stream"
-        if any(ord(c) < 32 or ord(c) == 127 for c in mime_type):
-            raise ValueError("Invalid input attachment media type")
-        yield RemoteInput(ref, name, mime_type, data.data)
+            budget = min(MAX_INPUT_BATCH_BYTES, remaining)
+            for ref in pending:
+                size = files[ref].size
+                if size is None or not 0 < size <= budget:
+                    break
+                refs.append(ref)
+                budget -= size
+        refs = refs or pending[:1]
+        window = await _read_remote_inputs(ctx, [files[ref] for ref in refs], remaining)
+        for entry in window:
+            remaining -= len(entry.content)
+            yield entry
+        del pending[: len(refs)]
 
 
 async def read_output_bytes(response: httpx.Response) -> bytes:

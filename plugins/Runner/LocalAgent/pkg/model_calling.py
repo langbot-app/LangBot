@@ -15,7 +15,10 @@ from dataclasses import dataclass
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
+from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
+from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 
 from pkg.config import DEFAULT_MAX_TOOL_RESULT_CHARS
 from pkg.messages import normalize_provider_message_roles
@@ -104,6 +107,19 @@ def is_deadline_exceeded_error(error: BaseException) -> bool:
     return any(_model_or_mapping_get(item, "code") == "deadline_exceeded" for item in (error, sdk_error, response))
 
 
+def is_content_policy_error(error: BaseException | None) -> bool:
+    """Return True when the Host reported a provider content-review refusal."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "code", None) == "content_policy":
+            return True
+        if _model_or_mapping_get(getattr(error, "error", None), "code") == "content_policy":
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 def model_call_error_from_exception(error: BaseException, *, prefix: str | None = None) -> ModelCallError:
     message = str(error)
     if prefix:
@@ -152,7 +168,10 @@ _Response = typing.TypeVar("_Response")
 
 
 async def _first_response(
-    model_ids: list[str], attempt: typing.Callable[[str], typing.Awaitable[_Response]]
+    api: RunnerAPIProxy,
+    action: PluginToRuntimeAction,
+    model_ids: list[str],
+    attempt: typing.Callable[[str], typing.Awaitable[_Response]],
 ) -> tuple[_Response, str]:
     """Try only the supplied candidates, and only until the first provider output."""
     if not model_ids:
@@ -162,8 +181,26 @@ async def _first_response(
             return await attempt(model_id), model_id
         except Exception as exc:
             if is_deadline_exceeded_error(exc):
-                raise model_call_error_from_exception(exc) from exc
-            if index == len(model_ids) - 1:
+                # A model RPC can time out before the run deadline. Only the
+                # transport timeout of this exact action permits another model.
+                if not (
+                    isinstance(exc, AgentAPIException)
+                    and exc.error.code == "deadline_exceeded"
+                    and isinstance(exc.__cause__, ActionCallTimeoutError)
+                    and exc.error.details.get("action") == action.value
+                ):
+                    raise model_call_error_from_exception(exc) from exc
+                deadline = api.ctx.runtime.deadline_at
+                if deadline is not None and time.time() >= deadline:
+                    raise model_call_error_from_exception(exc) from exc
+                if index == len(model_ids) - 1:
+                    # AgentLoop prepares a separate context for each candidate.
+                    raise ModelSetupError(str(exc), retryable=True, code=exc.error.code) from exc
+            elif index == len(model_ids) - 1:
+                if is_content_policy_error(exc):
+                    raise ModelSetupError(
+                        f"All models failed. Last error: {exc}", retryable=False, code="content_policy"
+                    ) from exc
                 raise ModelSetupError(f"All models failed. Last error: {exc}", retryable=True) from exc
             logger.warning("LLM model failed; falling back to next configured model: %s", model_id, exc_info=True)
 
@@ -177,7 +214,7 @@ async def invoke_with_fallback(
     reasoning_levels: dict[str, str] | None = None,
 ) -> tuple[Message, str]:
     """Invoke via the message-only API, retaining the ID of the successful model."""
-    return await _invoke(api.invoke_llm, model_ids, messages, tools, remove_think, reasoning_levels)
+    return await _invoke(api, api.invoke_llm, model_ids, messages, tools, remove_think, reasoning_levels)
 
 
 async def invoke_with_fallback_result(
@@ -188,13 +225,19 @@ async def invoke_with_fallback_result(
     remove_think: bool = False,
     reasoning_levels: dict[str, str] | None = None,
 ) -> tuple[LLMCallResult, str]:
-    invoke = getattr(api, "invoke_llm_with_usage", None)
-    if not callable(invoke):
-        invoke = api.invoke_llm
-    return await _invoke(invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize_llm_call_result)
+    return await _invoke(
+        api,
+        api.invoke_llm_with_usage,
+        model_ids,
+        messages,
+        tools,
+        remove_think,
+        reasoning_levels,
+        normalize_llm_call_result,
+    )
 
 
-async def _invoke(invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize=None):
+async def _invoke(api, invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize=None):
     async def attempt(model_id):
         response = await invoke(
             llm_model_uuid=model_id,
@@ -205,7 +248,7 @@ async def _invoke(invoke, model_ids, messages, tools, remove_think, reasoning_le
         )
         return normalize(response) if normalize else response
 
-    return await _first_response(model_ids, attempt)
+    return await _first_response(api, PluginToRuntimeAction.INVOKE_LLM, model_ids, attempt)
 
 
 class StreamingModelCaller:
@@ -243,6 +286,7 @@ class StreamingModelCaller:
         self._usage: dict[str, typing.Any] | None = None
 
     async def _next_model_chunk(self, stream: typing.AsyncIterator[typing.Any]) -> MessageChunk:
+        leading_text: list[str] = []
         while True:
             raw_chunk = await stream.__anext__()
             chunk, usage = _normalize_stream_chunk(raw_chunk)
@@ -253,9 +297,13 @@ class StreamingModelCaller:
                 or (chunk.is_final and (chunk.provider_specific_fields or {}).get("finish_reason") == "stop")
             ):
                 # A normal provider stop is a valid turn with no further tool calls.
-                # Empty transport sentinels still do not commit the model.
+                # Empty transport sentinels still do not commit the model. Preserve
+                # leading whitespace only for the candidate that actually commits.
+                self._accumulated_content += "".join(leading_text)
                 return chunk
             if chunk is not None:
+                if chunk.content:
+                    leading_text.append(_stream_chunk_text(chunk))
                 self._accumulate_provider_fields(chunk)
 
     async def stream(
@@ -278,10 +326,7 @@ class StreamingModelCaller:
         await self._close_stream()
         self._provider_specific_fields = {}
         self._usage = None
-        invoke = getattr(self.api, "invoke_llm_stream_events", None)
-        if not callable(invoke):
-            invoke = self.api.invoke_llm_stream
-        self._active_stream = invoke(
+        self._active_stream = self.api.invoke_llm_stream_events(
             llm_model_uuid=model_id,
             messages=normalize_provider_message_roles(self.messages),
             funcs=self.tools,
@@ -294,7 +339,9 @@ class StreamingModelCaller:
             raise ModelCallError(f"Model {model_id} stream ended before first chunk", retryable=True) from exc
 
     async def _stream(self) -> typing.AsyncGenerator[tuple[MessageChunk, bool], None]:
-        first_chunk, model_id = await _first_response(self.model_ids, self._open_stream)
+        first_chunk, model_id = await _first_response(
+            self.api, PluginToRuntimeAction.INVOKE_LLM_STREAM, self.model_ids, self._open_stream
+        )
         self._committed_model_id = model_id
         # No retry or fallback once a provider produced a usable chunk.
         try:
@@ -333,16 +380,7 @@ class StreamingModelCaller:
 
     def _process_chunk(self, raw_chunk: MessageChunk) -> MessageChunk | None:
         """Accumulate every chunk and emit only display snapshots."""
-        # Accumulate content
-        if raw_chunk.content:
-            if isinstance(raw_chunk.content, str):
-                self._accumulated_content += raw_chunk.content
-            else:
-                # Handle list content
-                for ce in raw_chunk.content:
-                    if hasattr(ce, "type") and ce.type == "text" and ce.text:
-                        self._accumulated_content += ce.text
-
+        self._accumulated_content += _stream_chunk_text(raw_chunk)
         self._accumulate_provider_fields(raw_chunk)
 
         # Accumulate tool calls
@@ -544,6 +582,7 @@ def extract_tool_result_references(result: typing.Any) -> dict[str, list[dict[st
             value,
             (
                 "path",
+                "ref",
                 "file_name",
                 "name",
                 "mime_type",
@@ -562,7 +601,7 @@ def extract_tool_result_references(result: typing.Any) -> dict[str, list[dict[st
             return
         if isinstance(value, dict):
             add_file_ref(value)
-            for key in ("file_refs", "files", "attachments", "items", "result"):
+            for key in ("sandbox_attachments", "file_refs", "files", "attachments", "items", "result"):
                 nested = value.get(key)
                 if isinstance(nested, (dict, list, tuple)):
                     walk(nested, depth + 1)
@@ -651,13 +690,19 @@ def _normalize_stream_chunk(raw_chunk: typing.Any) -> tuple[MessageChunk | None,
     return MessageChunk.model_validate(raw_chunk), usage
 
 
+def _stream_chunk_text(chunk: MessageChunk) -> str:
+    if isinstance(chunk.content, str):
+        return chunk.content
+    return "".join(part.text for part in chunk.content or [] if part.type == "text" and part.text)
+
+
 def _stream_chunk_has_model_output(chunk: MessageChunk) -> bool:
-    """Reject transport/final sentinels that contain no model-visible output."""
+    """Only text with visible content, media or tool calls commit the candidate."""
     if chunk.tool_calls:
         return True
     if isinstance(chunk.content, str):
         return bool(chunk.content.strip())
-    return bool(chunk.content)
+    return any(part.type != "text" or (part.text or "").strip() for part in chunk.content or [])
 
 
 def _normalize_usage(usage: typing.Any) -> dict[str, typing.Any] | None:

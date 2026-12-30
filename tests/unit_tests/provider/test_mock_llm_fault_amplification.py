@@ -99,26 +99,24 @@ async def records(backend, scope, expected):
         await asyncio.sleep(0.01)
 
 
-def configure(backend, provider, model, name):
+def configure(backend, provider, model, name, *, timeout=1):
     provider.requester = LiteLLMRequester(
         provider.requester.ap,
-        {'base_url': backend.url, 'custom_llm_provider': 'openai', 'timeout': 1, 'num_retries': 0},
+        {'base_url': backend.url, 'custom_llm_provider': 'openai', 'timeout': timeout, 'num_retries': 0},
     )
     provider._record_call = AsyncMock()
     model.model_entity.name = name
     model.model_entity.extra_args = {}
 
 
-def options(scope, retries):
+def options(scope, retries, **timeouts):
     return {
         'extra_body': {'mock_scope': scope},
         'request_policy': {
             'retries': retries,
             'backoff_base': 0.001,
             'backoff_max': 0.002,
-            'total_timeout': 3,
-            'first_event_timeout': 1,
-            'stream_idle_timeout': 0.1,
+            **timeouts,
         },
     }
 
@@ -138,30 +136,32 @@ def options(scope, retries):
 async def test_http_faults_have_one_shared_retry_budget(
     backend, runtime_provider, runtime_llm_model, streaming, name, retries, attempts, success
 ):
-    configure(backend, runtime_provider, runtime_llm_model, name)
+    # The first-event deadline includes client setup. Allow the HTTP fault to reach the caller on busy CI workers.
+    configure(backend, runtime_provider, runtime_llm_model, name, timeout=5)
     scope = f'{name}-{streaming}-{retries}'
+    fault_status = 429 if '429' in name else 503
 
     async def call():
         kwargs = dict(
             query=None,
             model=runtime_llm_model,
             messages=[Message(role='user', content='hello')],
-            extra_args=options(scope, retries),
+            extra_args=options(scope, retries, total_timeout=10),
             execution_context=TEST_EXECUTION_CONTEXT,
         )
         if streaming:
             return ''.join([chunk.content or '' async for chunk in runtime_provider.invoke_llm_stream(**kwargs)])
         return (await runtime_provider.invoke_llm(**kwargs)).content
 
-    async with asyncio.timeout(4):
+    async with asyncio.timeout(15):
         if success:
             assert 'RECOVER' in await call()
         else:
-            with pytest.raises(RequesterError):
+            with pytest.raises(RequesterError) as caught:
                 await call()
+            assert caught.value.status_code == fault_status, caught.value.as_dict()
     rows = await records(backend, scope, attempts)
     assert len(rows) == attempts
-    fault_status = 429 if '429' in name else 503
     assert [row['status'] for row in rows] == ([fault_status] * attempts if not success else [fault_status, 200])
     assert all(row['response_complete'] for row in rows)
 
@@ -187,7 +187,7 @@ async def test_partial_progress_never_restarts_retry_budget(
                 None,
                 runtime_llm_model,
                 [Message(role='user', content='hello')],
-                extra_args=options(name, 5),
+                extra_args=options(name, 5, total_timeout=3, stream_idle_timeout=0.1),
                 execution_context=TEST_EXECUTION_CONTEXT,
             ):
                 chunks.append(chunk)

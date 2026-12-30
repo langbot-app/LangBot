@@ -3,9 +3,28 @@
 Workspace settings expose one **Workspace language**, independent of each member's
 WebUI language. It selects LangBot-owned API business errors, model error prefixes,
 Pipeline default notices and international platform replies. Supported locales are
-`en_US`, `zh_Hans`, `zh_Hant`, `ja_JP`, `es_ES`, `ru_RU`, `th_TH`, `vi_VN` and `pt_BR`.
+`en_US`, `zh_Hans`, `zh_Hant`, `ja_JP`, `es_ES`, `ru_RU`, `th_TH`, `vi_VN`, `pt_BR` and `ko_KR`.
 Workspaces without a setting default to English. Existing custom messages and
 historical records are not rewritten.
+
+## Initial language and time zone
+
+Password setup and Space OAuth on a singleton use the first owner's
+`X-LangBot-Language` and optional IANA `timezone` from the registration or
+callback body. Only a successful initial owner binding triggers the write.
+
+In multi-Workspace Cloud the directory projection reports newly active rows
+after commit, including transitions from provisioning. The membership table
+allows one active owner. A detached task reads that owner's
+language through the signed owner-languages API. English applies until the
+lookup succeeds and remains the fallback if Space is unavailable.
+
+Space has no account time zone. New Cloud Workspaces store `initial_timezone_owner`
+in tenant metadata until that owner supplies a valid browser zone through an
+authorized OAuth callback or direct launch. A support session cannot set it.
+The time zone defaults to UTC. Each setting uses insert-on-conflict-do-nothing,
+so a late response cannot replace a manual choice. Replayed projections and
+existing Workspaces without settings do not trigger initialization.
 
 ## Storage and boundaries
 
@@ -70,7 +89,7 @@ steps; debug and event execution records remain available. Feishu/Lark streaming
 notices reuse the reply card; final answer content replaces progress text.
 
 Use `pkg.i18n.t()` with a stable English template and named parameters. Add the
-same key and placeholders to all nine JSON catalogs. The catalog parity test
+same key and placeholders to all ten JSON catalogs. The catalog parity test
 checks completeness and formatting. `pipeline_notice()` handles configurable
 notices. Exact aliases at the API response boundary cover legacy business wording;
 do not add substring replacement of arbitrary error text.

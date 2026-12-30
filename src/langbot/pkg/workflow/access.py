@@ -18,7 +18,9 @@ def workspace_operations(graph) -> frozenset[str]:
         config = node.get('config') if isinstance(node, dict) else None
         if not isinstance(config, dict):
             continue
-        if node.get('type') == 'operation':
+        if node.get('type') == 'convert':
+            used.add('render.convert')
+        elif node.get('type') == 'operation':
             name = config.get('operation')
             if isinstance(name, str) and name and not name.startswith('execution.'):
                 used.add(name)

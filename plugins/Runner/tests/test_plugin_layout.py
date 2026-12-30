@@ -1919,29 +1919,17 @@ def test_acp_mcp_instruction_fallback_uses_advertised_agent_version() -> None:
 
 
 def test_multimodal_runners_decode_data_url_attachments_and_derive_from_contents() -> None:
-    for plugin_dir in ("dify-agent",):
-        module = _load_runner_module(plugin_dir)
+    from unittest.mock import AsyncMock
 
-        assert module._decode_content("data:text/plain;base64,aGk=") == b"hi"
-
-        attachments = module._attachments_from_contents(
-            [
-                {
-                    "type": "file_base64",
-                    "file_base64": "data:text/plain;base64,aGk=",
-                    "file_name": "hello.txt",
-                }
-            ]
-        )
-
-        assert attachments == [
-            {
-                "type": "file",
-                "name": "hello.txt",
-                "content": "data:text/plain;base64,aGk=",
-                "content_type": "text/plain",
-            }
-        ]
+    module = _load_runner_module("dify-agent")
+    runner = object.__new__(module.DefaultRunner)
+    message = types.SimpleNamespace(
+        attachments=[],
+        contents=[{"type": "file_base64", "file_base64": "data:text/plain;base64,aGk=", "file_name": "hello.txt"}],
+    )
+    client = types.SimpleNamespace(upload_file=AsyncMock(return_value={"id": "doc"}))
+    asyncio.run(runner._upload_input_files(types.SimpleNamespace(input=message), client, "user"))
+    client.upload_file.assert_awaited_once_with("hello.txt", b"hi", "text/plain", "user")
 
 
 def test_external_runner_usage_normalizers_preserve_provider_usage() -> None:

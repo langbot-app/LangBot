@@ -1,16 +1,20 @@
 import asyncio
 import sqlite3
+import weakref
 from time import monotonic
 from uuid import uuid4
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import aiosqlite
 import pytest
 from sqlalchemy import event, exc, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
 
 from langbot.pkg.persistence.write_admission import (
     PersistenceWriteTimeoutError,
+    _keep_aiosqlite_connection_on_cancel,
+    _write_timer,
     enable_sqlite_write_queue,
     persistence_write_deadline,
     run_write_transaction,
@@ -53,13 +57,20 @@ async def test_retries_in_fresh_transaction_and_restores_timeout(engine, code):
         assert (await connection.exec_driver_sql('SELECT id FROM writes')).scalars().all() == [1]
 
 
-async def test_invalidates_connection_when_restoration_fails(engine):
-    invalidated = []
+def before_restore(monkeypatch, action):
+    execute = aiosqlite.Connection.execute_fetchall
 
-    @event.listens_for(engine.sync_engine, 'before_cursor_execute')
-    def fail_restore(conn, cursor, statement, parameters, context, many):
+    async def intercept(driver, statement, *args, **kwargs):
         if statement == 'PRAGMA busy_timeout=7000':
-            raise RuntimeError('restore failed')
+            await action()
+        return await execute(driver, statement, *args, **kwargs)
+
+    monkeypatch.setattr(aiosqlite.Connection, 'execute_fetchall', intercept)
+
+
+async def test_invalidates_connection_when_restoration_fails(engine, monkeypatch):
+    invalidated = []
+    before_restore(monkeypatch, AsyncMock(side_effect=RuntimeError('restore failed')))
 
     @event.listens_for(engine.sync_engine, 'invalidate')
     def invalidation(connection, record, exception):
@@ -111,6 +122,39 @@ async def test_attempt_limit_preserves_busy_cause(engine):
         await run_write_transaction(engine, operation, max_attempts=2, base_delay_seconds=0)
     assert raised.value.__cause__ is failure
     assert operation.await_count == 2
+
+
+@pytest.mark.parametrize('source', [None, 10.0, lambda: None], ids=['none', 'fixed', 'dynamic'])
+async def test_completed_write_timer_does_not_retain_its_deadline(source):
+    def deadline():
+        return monotonic() + 10 if source is not None else None
+
+    with persistence_write_deadline(source):
+        ref = weakref.ref(deadline)
+        async with _write_timer(deadline, 'test'):
+            pass
+        del deadline
+        assert ref() is None
+
+
+@pytest.mark.parametrize('failure', [None, RuntimeError('deadline getter')])
+async def test_initially_unbounded_dynamic_write_still_checks_the_deadline(failure):
+    armed = False
+
+    def deadline():
+        if not armed:
+            return None
+        if failure:
+            raise failure
+        return monotonic() - 1
+
+    expected = type(failure) if failure else PersistenceWriteTimeoutError
+    with persistence_write_deadline(deadline), pytest.raises(expected) as raised:
+        async with asyncio.timeout(2), _write_timer(deadline, 'test'):
+            armed = True
+            await asyncio.Event().wait()
+    if failure:
+        assert raised.value is failure
 
 
 async def test_deadline_scope_and_non_sqlite_execution():
@@ -165,10 +209,7 @@ async def test_restore_and_invalidation_failure_preserve_primary(engine, monkeyp
     invalidate = AsyncMock(side_effect=RuntimeError('already closed'))
     monkeypatch.setattr(AsyncConnection, 'invalidate', invalidate)
 
-    @event.listens_for(engine.sync_engine, 'before_cursor_execute')
-    def fail_restore(conn, cursor, statement, parameters, context, many):
-        if statement == 'PRAGMA busy_timeout=7000':
-            raise sqlite3.OperationalError('database is locked')
+    before_restore(monkeypatch, AsyncMock(side_effect=sqlite3.OperationalError('database is locked')))
 
     failure = ValueError('primary')
     operation = AsyncMock(side_effect=failure)
@@ -183,19 +224,12 @@ async def test_restore_and_invalidation_failure_preserve_primary(engine, monkeyp
 
 async def test_stalled_restore_releases_slot_and_preserves_commit(engine, monkeypatch):
     enable_sqlite_write_queue(engine)
-    execute = AsyncConnection.exec_driver_sql
     invalidated = []
-
-    async def stall_restore(connection, statement, *args, **kwargs):
-        if statement == 'PRAGMA busy_timeout=7000':
-            await asyncio.Event().wait()
-        return await execute(connection, statement, *args, **kwargs)
+    before_restore(monkeypatch, asyncio.Event().wait)
 
     @event.listens_for(engine.sync_engine, 'invalidate')
     def record_invalidation(connection, record, exception):
         invalidated.append(True)
-
-    monkeypatch.setattr(AsyncConnection, 'exec_driver_sql', stall_restore)
 
     async def insert(session):
         await session.execute(text('INSERT INTO writes VALUES (7)'))
@@ -208,6 +242,32 @@ async def test_stalled_restore_releases_slot_and_preserves_commit(engine, monkey
             assert (await connection.exec_driver_sql('SELECT id FROM writes')).scalars().all() == [7]
     assert invalidated == [True]
     operation.assert_awaited_once()
+
+
+async def test_cancel_during_timeout_change_restores_the_same_checkout(engine, monkeypatch):
+    execute = aiosqlite.Connection.execute_fetchall
+    changed = asyncio.Event()
+    operation = AsyncMock()
+    async with engine.connect() as connection:
+        original = (await connection.get_raw_connection()).driver_connection
+
+    async def pause_after_change(driver, statement, *args, **kwargs):
+        result = await execute(driver, statement, *args, **kwargs)
+        if statement == 'PRAGMA busy_timeout=250':
+            changed.set()
+            await asyncio.Future()
+        return result
+
+    monkeypatch.setattr(aiosqlite.Connection, 'execute_fetchall', pause_after_change)
+    async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+        write = tasks.create_task(run_write_transaction(engine, operation))
+        await changed.wait()
+        write.cancel()
+    assert write.cancelled()
+    operation.assert_not_awaited()
+    async with engine.connect() as connection:
+        assert (await connection.get_raw_connection()).driver_connection is original
+        assert (await connection.exec_driver_sql('PRAGMA busy_timeout')).scalar_one() == 7000
 
 
 async def test_tight_deadline_preserves_in_memory_database():
@@ -273,10 +333,27 @@ async def test_cold_scope_registration_reuses_monitoring_admission(engine):
                 pytest.fail('outer slot was released')
 
 
-async def test_cancelling_active_driver_call_retains_memory_checkout():
+@pytest.mark.parametrize('stale_engine_key', [False, True])
+async def test_cancelling_active_driver_call_retains_memory_checkout(monkeypatch, stale_engine_key):
     import threading
 
     memory = create_async_engine('sqlite+aiosqlite:///:memory:')
+    if stale_engine_key:
+        # Simulate reuse of a disposed Engine's id while its dialect still
+        # owns the old listener. Leave the new dialect and real dispatch intact.
+        contains = event.contains
+
+        def stale_contains(target, identifier, fn):
+            if (
+                target is memory.sync_engine
+                and identifier == 'handle_error'
+                and fn is _keep_aiosqlite_connection_on_cancel
+            ):
+                return True
+            return contains(target, identifier, fn)
+
+        monkeypatch.setattr(event, 'contains', stale_contains)
+
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
     release = threading.Event()
@@ -361,6 +438,7 @@ async def test_nullpool_skips_redundant_busy_timeout_restore_on_close(tmp_path):
 
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path}/nullpool.db', poolclass=NullPool)
     try:
+        statements = []
 
         @event.listens_for(engine.sync_engine, 'connect')
         def configure(dbapi_connection, _record):
@@ -369,39 +447,33 @@ async def test_nullpool_skips_redundant_busy_timeout_restore_on_close(tmp_path):
                 cursor.execute('PRAGMA busy_timeout=7000')
             finally:
                 cursor.close()
+            dbapi_connection.run_async(lambda driver: driver.set_trace_callback(statements.append))
 
         async with engine.begin() as connection:
             await connection.exec_driver_sql('CREATE TABLE writes (id INTEGER PRIMARY KEY)')
 
-        pragmas = []
-
-        @event.listens_for(engine.sync_engine, 'before_cursor_execute')
-        def record_pragmas(conn, cursor, statement, parameters, context, many):
-            if statement.startswith('PRAGMA busy_timeout='):
-                pragmas.append(statement)
-
         await run_write_transaction(engine, lambda session: session.execute(text('INSERT INTO writes VALUES (1)')))
-        assert any(stmt != 'PRAGMA busy_timeout=7000' for stmt in pragmas)
-        assert 'PRAGMA busy_timeout=7000' not in pragmas
+        assert [sql for sql in statements if sql.startswith('PRAGMA busy_timeout=')] == ['PRAGMA busy_timeout=250']
     finally:
         await engine.dispose()
 
 
 async def test_slow_cleanup_above_attempt_slice_completes_without_invalidation(engine, monkeypatch):
-    execute = AsyncConnection.exec_driver_sql
     invalidated = []
+    delayed = asyncio.Event()
 
-    async def slow_restore(connection, statement, *args, **kwargs):
-        if statement == 'PRAGMA busy_timeout=7000':
-            await asyncio.sleep(0.35)
-        return await execute(connection, statement, *args, **kwargs)
+    async def slow_restore():
+        await asyncio.sleep(0.35)
+        delayed.set()
+
+    before_restore(monkeypatch, slow_restore)
 
     @event.listens_for(engine.sync_engine, 'invalidate')
     def record_invalidation(connection, record, exception):
         invalidated.append(True)
 
-    monkeypatch.setattr(AsyncConnection, 'exec_driver_sql', slow_restore)
     await run_write_transaction(engine, lambda session: session.execute(text('INSERT INTO writes VALUES (9)')))
+    assert delayed.is_set()
     assert invalidated == []
     async with engine.connect() as connection:
         assert (await connection.exec_driver_sql('PRAGMA busy_timeout')).scalar_one() == 7000

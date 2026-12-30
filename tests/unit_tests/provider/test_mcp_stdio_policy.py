@@ -21,6 +21,17 @@ def test_oss_default_remains_enabled_when_key_is_absent():
     assert stdio_mcp_enabled(_app({})) is True
 
 
+def test_opensandbox_stdio_defaults_off_and_does_not_affect_remote_mcp():
+    ap = _app({'box': {'backend': 'opensandbox'}})
+    assert not stdio_mcp_enabled(ap)
+    with pytest.raises(MCPStdioDisabledError):
+        require_stdio_mcp_enabled(ap, {'mode': 'stdio'})
+    for mode in ('http', 'sse'):
+        require_stdio_mcp_enabled(ap, {'mode': mode})
+    ap.instance_config.data['box']['backend'] = 'docker'
+    assert stdio_mcp_enabled(ap)
+
+
 @pytest.mark.parametrize(
     'value',
     [False, 'false', 0, None, {}, []],
@@ -40,11 +51,12 @@ def test_remote_transport_is_independent_of_stdio_gate():
 
 
 @pytest.mark.asyncio
-async def test_bootstrap_retains_but_does_not_launch_disabled_stdio_rows():
+@pytest.mark.parametrize('config', [{'mcp': {'stdio': {'enabled': False}}}, {'box': {'backend': 'opensandbox'}}])
+async def test_bootstrap_retains_but_does_not_launch_disabled_stdio_rows(config):
     server = SimpleNamespace(uuid='server-a', workspace_uuid='workspace-a')
     result = Mock()
     result.all.return_value = [server]
-    ap = _app({'mcp': {'stdio': {'enabled': False}}})
+    ap = _app(config)
     ap.logger = Mock()
     ap.persistence_mgr = SimpleNamespace(
         execute_async=AsyncMock(return_value=result),

@@ -3,7 +3,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import Message
+from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus
 
+from langbot.pkg.i18n import language_scope
 from langbot.pkg.workflow.graph import render, validate
 from langbot.pkg.workflow.flow import execute_flow
 
@@ -16,6 +18,44 @@ def node(kind, **config):
 
 def path(*nodes):
     return {'nodes': list(nodes), 'edges': [{'from': a['id'], 'to': b['id']} for a, b in zip(nodes, nodes[1:])]}
+
+
+@pytest.mark.parametrize(
+    ('status', 'exit_code', 'stderr', 'locale', 'expected'),
+    [
+        (BoxExecutionStatus.TIMED_OUT, None, '', 'en_US', 'Box execution timed out'),
+        (BoxExecutionStatus.COMPLETED, 19, '  ', 'en_US', 'Box execution failed with exit code 19'),
+        (BoxExecutionStatus.COMPLETED, -9, '', 'zh_Hans', '沙箱执行失败，退出码为 -9'),
+        (BoxExecutionStatus.COMPLETED, None, '', 'en_US', 'Box execution failed'),
+        (BoxExecutionStatus.TIMED_OUT, None, ' original error\n', 'zh_Hans', 'original error'),
+    ],
+)
+async def test_code_failure_reports_box_outcome_without_echoing_stdout(status, exit_code, stderr, locale, expected):
+    result = BoxExecutionResult(
+        session_id='test-session',
+        backend_name='test',
+        status=status,
+        exit_code=exit_code,
+        stdout='private output',
+        stderr=stderr,
+        duration_ms=25,
+    )
+    box = SimpleNamespace(available=True, execute_in_context=AsyncMock(return_value=result))
+    with language_scope(locale):
+        steps, error = await execute_flow(
+            path(node('start'), node('code', code='return {}')),
+            {},
+            ap=SimpleNamespace(box_service=box),
+            runtime=SimpleNamespace(),
+            memory={},
+            save_memory=None,
+            history=[],
+            models=set(),
+            targets=set(),
+        )
+    box.execute_in_context.assert_awaited_once()
+    assert steps[-1]['error'] == expected
+    assert error == f'code: {expected}'
 
 
 def test_templates():
