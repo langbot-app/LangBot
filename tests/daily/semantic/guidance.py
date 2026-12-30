@@ -1,8 +1,8 @@
-"""Budgeted exploration of model import transitions after the ordinary state machine."""
+"""Budgeted exploration of adjacent actions after each ordinary state machine."""
 
 from collections import Counter, deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from functools import wraps
 import json
 import os
 from pathlib import Path
@@ -16,42 +16,11 @@ class Step(NamedTuple):
     slot: int | None = None
 
 
-@dataclass(frozen=True)
-class State:
-    live: frozenset[int] = frozenset()
-    pending: Step | None = None
-    previous: str = 'start'
-
-    def enabled(self, size):
-        if self.previous not in ('start', 'restart'):
-            yield Step('restart')
-        if self.live:
-            yield Step('change endpoint', min(self.live))
-        if self.pending:
-            yield Step('retry', self.pending.slot)
-        for key in range(size):
-            for action in ('edit', 'delete') if key in self.live else ('create',):
-                yield Step(action, key)
-                yield Step('rollback ' + action, key)
-
-    def advance(self, step):
-        live, pending = self.live, self.pending
-        action, key = step
-        if action.startswith('rollback '):
-            pending = Step(action.removeprefix('rollback '), key)
-        elif action not in ('restart', 'change endpoint'):
-            change = pending if action == 'retry' else step
-            live = live - {key} if change.action == 'delete' else live | {key}
-            if pending and pending.slot == key:
-                pending = None
-        return State(live, pending, action)
-
-
-def witnesses(size, depth):
+def witnesses(size, depth, *, initial):
     """One shortest feasible history per adjacent pair. Values never affect eligibility."""
     paths = {}
-    queue = deque([(State(), ())])
-    seen = {State()}
+    queue = deque([(initial, ())])
+    seen = {initial}
     while queue:
         state, prefix = queue.popleft()
         if len(prefix) == depth:
@@ -60,6 +29,8 @@ def witnesses(size, depth):
             path = (*prefix, step)
             paths.setdefault(f'{state.previous} -> {step.action}', path)
             after = state.advance(step)
+            if after.previous != step.action:
+                raise AssertionError(f'Incorrect previous action after {step}')
             if after not in seen:
                 seen.add(after)
                 queue.append((after, path))
@@ -93,19 +64,19 @@ def observe(run, expected):
     counts = Counter()
     for case in valid:
         edges = {e for e in case['events'] if ' -> ' in e}
-        if not any(e.startswith('start -> ') for e in edges):
-            raise AssertionError('Missing initial transition in a generated history')
+        if sum(e.startswith('start -> ') for e in edges) != 1:
+            raise AssertionError('Expected one initial transition in a generated history')
         counts.update(edges)
     return counts
 
 
-def plan(paths, counts, budget):
-    """Always retest #4193. Spend the extra budget on histories covering the most gaps."""
+def plan(paths, counts, budget, *, initial, size, depth, regression):
+    """Reserve one history for a known regression. Spend the extra budget on histories covering the most gaps."""
     if budget < 1:
-        raise ValueError('Reserve at least one history for #4193')
+        raise ValueError('Reserve at least one history for a regression')
     if unknown := counts.keys() - paths.keys():
         raise AssertionError(f'Unknown transitions: {sorted(unknown)}')
-    selected = [paths['start -> rollback create']]
+    selected = [regression]
     missing = paths.keys() - counts.keys() - set(pairs(selected[0]))
 
     def priority(edge):
@@ -114,17 +85,80 @@ def plan(paths, counts, budget):
 
     while missing and len(selected) < budget:
         path = paths[min(missing, key=priority)]
-        selected.append(path)
         missing.difference_update(pairs(path))
+        # Continue on the same database while a legal next step closes another gap.
+        state = initial
+        for step in path:
+            state = state.advance(step)
+        while len(path) < depth:
+            for step in state.enabled(size):
+                edge = f'{state.previous} -> {step.action}'
+                if edge in missing:
+                    missing.remove(edge)
+                    path = (*path, step)
+                    state = state.advance(step)
+                    break
+            else:
+                break
+        selected.append(path)
     return selected
 
 
-def guide(run, replay: Callable, *, size, depth, examples, budget=32):
+def guided(name, *, initial, replay, regression, size=1, budget=24):
+    """Keep Hypothesis in charge of producing and shrinking the original histories."""
+
+    def decorate(case):
+        run = case.runTest
+
+        @wraps(run)
+        def run_with_guidance(self):
+            guide(
+                lambda: run(self),
+                replay,
+                name=name,
+                initial=initial,
+                regression=regression,
+                size=size,
+                depth=self.settings.stateful_step_count,
+                examples=self.settings.max_examples,
+                budget=budget,
+            )
+
+        case.runTest = run_with_guidance
+        return case
+
+    return decorate
+
+
+def guide(
+    run,
+    replay: Callable,
+    *,
+    size,
+    depth,
+    examples,
+    budget,
+    name,
+    initial,
+    regression,
+):
     counts = observe(run, examples)
-    paths = witnesses(size, depth)
-    selected = plan(paths, counts, budget)
-    destination = os.getenv('LANGBOT_CATALOG_GUIDANCE')
+    if not 0 < len(regression) <= depth:
+        raise ValueError('Regression outside the history length limit')
+    state = initial
+    for step in regression:
+        if step not in state.enabled(size):
+            raise ValueError(f'Unreachable regression step: {step}')
+        state = state.advance(step)
+    paths = witnesses(size, depth, initial=initial)
+    selected = plan(paths, counts, budget, initial=initial, size=size, depth=depth, regression=regression)
+    directory = os.getenv('LANGBOT_GUIDANCE_DIR')
+    destination = Path(directory) / f'{name}-guidance.json' if directory else None
+    if name == 'catalog' and not destination:
+        destination = os.getenv('LANGBOT_CATALOG_GUIDANCE')
     report = {
+        'machine': name,
+        'depth': depth,
         'seed': os.getenv('SEMANTIC_SEED'),
         'commit': os.getenv('GITHUB_SHA'),
         'random_histories': examples,

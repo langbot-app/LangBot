@@ -908,23 +908,29 @@ Hypothesis reports adjacent actions as events and shrinks failing histories.
 Replay the same commit and seed with the command below, or run just
 `tests/daily/semantic/test_catalog_sequences.py` without the full-suite flag.
 
-After those 40 histories finish, the same test runs up to 32 additional
-histories on fresh databases. The first retries the rollback regression
-from [#4193](https://github.com/langbot-app/LangBot/pull/4193). For other
-histories, the planner enumerates the shortest legal paths to adjacent
-actions using the occupied IDs, pending import and previous action. It
-prefers paths covering more missing pairs, then shorter paths and a stable
-name order. Each step must pass the same storage and dispatch checks.
+Each guided state machine runs all 40 random histories before any replay.
+The planner records the shortest paths to reachable adjacent actions in
+its reference state, using the same step limit as the random test. It
+replays one regression first, then selects the path that covers the most
+missing pairs, breaking ties by length and name. It extends that path while
+a legal next action would close another gap. Each history starts with
+fresh storage and checks the same business invariants at every step.
 
-See `catalog-guidance.json` in the Daily journeys artifact. It records the
-seed and commit, valid random hits, frozen plan, completed count and
-remaining pairs. Slot numbers are zero-based indexes into `KEYS`. On a
-guided failure, `plan[completed]` is the failing history. The report counts
-only completed histories. Residual gaps can remain when the budget runs
-out. This measures adjacency in the model catalog, not line or whole-system
-coverage. Set `LANGBOT_CATALOG_GUIDANCE` to a local file when replaying
-to capture the report. The locked Hypothesis statistics format is checked
-by the suite. Never use counts from invalid draws to skip a history.
+| State machine | Steps | Extra histories (maximum) | First replay |
+| --- | ---: | ---: | --- |
+| Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
+| Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
+
+Set `LANGBOT_GUIDANCE_DIR` to an existing directory for local reports.
+Daily uploads one `<machine>-guidance.json` for each state machine. Each
+report contains the seed, commit, valid random hits, plan, completed count
+and remaining pairs. Slot numbers are zero-based within a machine. The
+legacy `LANGBOT_CATALOG_GUIDANCE` file still works for a catalog-only run.
+On a guided failure, `plan[completed]` identifies the failing history. Only
+completed histories close gaps. The job rejects a missing or inconsistent
+report but permits gaps when a budget is exhausted. Coverage measures
+adjacent business actions, including the first action, within the model
+and step limits. It does not measure source lines or all possible values.
 
 The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
 providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find
