@@ -4,11 +4,10 @@ import json
 from types import SimpleNamespace
 
 from hypothesis import example, given, strategies as st
-from langbot_plugin.api.entities.builtin.runner.resources import KnowledgeBaseResource
+from langbot.pkg.agent.runner.knowledge_lookup import lookup, lookup_tool, receipt
 import pytest
 
 from pkg.agent_core import LangBotToolExecutor, ToolCallRequest
-from pkg.knowledge_tool import build_knowledge_tool
 from tests.daily.semantic import semantic_examples
 
 pytestmark = pytest.mark.daily_semantic
@@ -18,13 +17,7 @@ TEXT = st.text(alphabet='aB中🚚é\u0301"\\\t\n', min_size=1, max_size=24)
 
 
 def _executor(bases, budget, *, retrieve=None, rerank=None, rerank_limit=5, read=None):
-    grants = [KnowledgeBaseResource(kb_id=key, operations=['retrieve']) for key in bases]
-    api = SimpleNamespace(
-        get_allowed_knowledge_bases=lambda: grants,
-        retrieve_knowledge=retrieve,
-        invoke_rerank=rerank,
-        read_knowledge_base=read,
-    )
+    grants = [{'kb_id': key, 'operations': ['retrieve']} for key in bases]
     config = {
         'knowledge-tool-enabled': True,
         'knowledge-bases': list(bases),
@@ -32,10 +25,15 @@ def _executor(bases, budget, *, retrieve=None, rerank=None, rerank_limit=5, read
         'rerank-model': 'ranker' if rerank else None,
         'rerank-top-k': rerank_limit,
     }
-    tool = build_knowledge_tool(api, config, set())
-    executor = LangBotToolExecutor(api, {'knowledge'}, max_result_chars=budget)
-    executor.local_tools['knowledge'] = tool.func
-    return executor
+    tool = lookup_tool(config, grants, ['call'])
+
+    async def call_tool(tool_name, parameters):
+        assert tool_name == tool['tool_name']
+        return await lookup(
+            config, grants, tool['parameters']['properties'], parameters, retrieve=retrieve, read=read, rerank=rerank
+        )
+
+    return LangBotToolExecutor(SimpleNamespace(call_tool=call_tool), {'knowledge'}, max_result_chars=budget)
 
 
 async def _message(executor, action, **kwargs):
@@ -47,7 +45,7 @@ async def _message(executor, action, **kwargs):
     assert len(message.content) <= executor.max_result_chars
     data = json.loads(message.content)
     rows = data['results' if action == 'search' else 'items']
-    assert outcome.event_result == {'action': action, 'count': len(rows), 'failed': bool(data.get('failed_kb_ids'))}
+    assert receipt(action, data) == {'action': action, 'count': len(rows), 'failed': bool(data.get('failed_kb_ids'))}
     return data
 
 

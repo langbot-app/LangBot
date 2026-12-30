@@ -62,6 +62,8 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `context-keep-recent-tokens` | `integer` | 否 | `20000` | 压缩时保留的近期历史 token |
 | `context-summary-tokens` | `integer` | 否 | `8000` | 压缩摘要的最大 token |
 
+Core 向 Runner 提供只读工具 `knowledge`，编辑文档需单独授权。LocalAgent 0.2.24 不再自行注册该工具。升级时请配套部署支持此工具的 Core，再恢复流量。
+
 LocalAgent 0.2.24 新增「自动检索知识库」开关（`knowledge-auto-retrieve`），默认开启。要按需检索，请关闭它并开启「Agent 主动检索知识库」（`knowledge-tool-enabled`）。模型不搜索时，LocalAgent 不发起检索。两项都开启时，先自动检索，模型还可补查。两项都关闭时，两条路径都不检索。其他插件仍可能独立召回记忆。
 
 模型可用 `knowledge` 的 `list`、`search`、`read` 列库、搜索和阅读原文。搜索范围限于已选且获授权的库。指定单库用 `kb_id`，指定多库用非空且不重复的 `kb_ids` 数组。结果为空时先看 `failed_kb_ids`，区分未命中与检索失败。

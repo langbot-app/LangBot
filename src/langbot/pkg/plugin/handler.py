@@ -427,16 +427,10 @@ def _plugin_monitoring_variables(
 def _model_tools(model, tools, session):
     if 'func_call' in (model.model_entity.abilities or []):
         return tools
-    # LocalAgent executes its own lookup against run-scoped KB grants. Never
-    # promote a similarly named Host tool or another runner's functions.
-    auth = (session or {}).get('authorization') or {}
-    resources = auth.get('resources') or {}
-    if (
-        (session or {}).get('runner_id') == 'plugin:langbot-team/LocalAgent/default'
-        and any('retrieve' in kb['operations'] for kb in resources.get('knowledge_bases', []))
-        and not any(t['tool_name'] == 'knowledge' for t in resources.get('tools', []))
-    ):
-        return [tool for tool in tools if tool.name == 'knowledge']
+    from ..agent.runner.knowledge_tools import LOOKUP, frozen_tool
+
+    if frozen_tool(session, 'call', LOOKUP):
+        return [tool for tool in tools if tool.name == LOOKUP]
     return []
 
 
@@ -2072,6 +2066,8 @@ class RuntimeConnectionHandler(handler.Handler):
         @self.action(PluginToRuntimeAction.CALL_TOOL)
         async def call_tool(data: dict[str, Any]) -> handler.ActionResponse:
             """Call a tool under installation grants and the trusted run context."""
+            from ..agent.runner.knowledge_tools import LOOKUP
+
             tool_name = data['tool_name']
             run_id = data.get('run_id')  # Optional: present for Runner calls
             caller_plugin_identity = data.get('caller_plugin_identity')  # Optional: for cross-plugin validation
@@ -2125,6 +2121,13 @@ class RuntimeConnectionHandler(handler.Handler):
                 result = await self.ap.tool_mgr.execute_func_call(
                     **execute_kwargs,
                 )
+                if is_runner_call and tool_name == LOOKUP and source_ref and source_ref['source'] == 'knowledge':
+                    from ..api.application.plugin_permissions import authorize_action
+
+                    await self._require_active_action_context(action_context)
+                    await authorize_action(self.ap, action_context, PluginToRuntimeAction.CALL_TOOL.value, data)
+                    if await get_session_registry().get(run_id) is not session:
+                        raise PermissionError('Knowledge scope changed during tool execution')
                 # Loaders may return Pydantic models (e.g. MCP list[ContentElement]);
                 # the action contract requires plain JSON values.
                 result = _serialize_plugin_api_result(result)
@@ -2685,39 +2688,9 @@ class RuntimeConnectionHandler(handler.Handler):
                 )
 
             try:
-                settings: dict[str, Any] = {
-                    'top_k': top_k,
-                    'filters': filters,
-                }
-                if query is not None:
-                    session_name = f'{query.session.launcher_type.value}_{query.session.launcher_id}'
-                    settings.update(
-                        {
-                            'session_name': session_name,
-                            'bot_uuid': query.bot_uuid or '',
-                            'sender_id': str(query.sender_id),
-                        }
-                    )
-                telemetry_features.increment(self.ap, 'kb', 'retrievals', query=query, execution_id=run_id or '')
-                from ..pipeline.activity import activity_enabled, notify_activity
-
-                activity_query = query
-                if activity_enabled(activity_query, 'knowledge'):
-                    await notify_activity(
-                        self.ap,
-                        activity_query,
-                        'knowledge',
-                        kb.get_name(),
-                        source='plugin',
-                        source_name=kb.get_knowledge_engine_plugin_id(),
-                    )
-                entries = await kb.retrieve(
-                    execution_context,
-                    query_text,
-                    settings=settings,
+                results = await capabilities.retrieve_passages(
+                    self.ap, execution_context, kb, kb_id, query, query_text, top_k, filters, run_id
                 )
-                results = [entry.model_dump(mode='json') for entry in entries]
-                knowledge_vision.remember_hits(query, kb_id, results)
                 return handler.ActionResponse.success(data={'results': results})
             except Exception as e:
                 # The error only travels back to the calling plugin; log it so

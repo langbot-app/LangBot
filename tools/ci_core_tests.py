@@ -477,7 +477,18 @@ def suggest(paths):
         )
     if touches('src/langbot/pkg/persistence/retire_agentic_rag.py'):
         pytest('Check workspace cutover and rollback.', 'tests/integration/persistence/test_retire_agentic_rag.py')
-    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/', 'plugins/Runner/LocalAgent/'):
+    if touches('src/langbot/pkg/agent/runner/knowledge_'):
+        pytest(
+            'Verify Core lookup and independent third-party tools.',
+            'tests/unit_tests/agent/test_knowledge_lookup.py',
+            'tests/e2e/test_agentic_rag_compatibility.py',
+        )
+    if touches(
+        'src/langbot/pkg/agent/runner/knowledge_',
+        'src/langbot/pkg/rag/',
+        'plugins/KnowledgeEngine/LangRAG/',
+        'plugins/Runner/LocalAgent/',
+    ):
         pytest(
             'Check revised support documents, automatic retrieval and explicit knowledge tool calls.',
             'tests/e2e/test_knowledge_customer_journey.py',

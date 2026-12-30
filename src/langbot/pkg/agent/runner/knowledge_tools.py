@@ -1,13 +1,13 @@
-"""Chat Agent access to versioned documents in explicitly selected knowledge bases."""
+"""Run-scoped Host tools for knowledge lookup and explicitly granted document edits."""
 
 from __future__ import annotations
 
 from ...api.application.processor_context import build_processor_request_context
 from .config_resolver import RunnerConfigResolver
+from .knowledge_lookup import LOOKUP, execute_lookup
 from .session_registry import get_session_registry
 
 
-# LocalAgent reserves "knowledge" for read-only search and passage navigation.
 TOOL_NAME = 'knowledge_document'
 _ACTIONS = {
     'files': 'knowledge.file.list',
@@ -70,25 +70,36 @@ def document_tool(binding, event, bases, operations):
     }
 
 
-def frozen_tool(session, operation):
+def frozen_tool(session, operation, name=TOOL_NAME):
+    if name not in (TOOL_NAME, LOOKUP):
+        return None
     auth = (session or {}).get('authorization') or {}
     tools = auth.get('resources', {}).get('tools', [])
-    matches = [item for item in tools if item.get('tool_name') == TOOL_NAME]
+    matches = [item for item in tools if item.get('tool_name') == name]
     if len(matches) != 1:
         return None
     tool = matches[0]
-    if tool.get('source') == 'knowledge' and tool.get('source_id') == TOOL_NAME and operation in tool['operations']:
+    if tool.get('source') == 'knowledge' and tool.get('source_id') == name and operation in tool['operations']:
         return tool
     return None
 
 
+async def execute_knowledge_tool(ap, execution, session, query, name, parameters):
+    tool = frozen_tool(session, 'call', name)
+    if not tool or await get_session_registry().get(session['run_id']) is not session:
+        raise PermissionError('No active knowledge tool session')
+    if session['authorization'].get('workspace_id') != execution.workspace_uuid:
+        raise PermissionError('Knowledge tool workspace changed')
+    if not isinstance(parameters, dict):
+        raise ValueError('Knowledge tool arguments must be an object')
+    if name == LOOKUP:
+        return await execute_lookup(ap, execution, session, query, tool, parameters)
+    return await execute_document_tool(ap, execution, session, parameters)
+
+
 async def execute_document_tool(ap, execution, session, parameters):
     """Intersect the immutable run grants with the owner's current selection on every call."""
-    if not frozen_tool(session, 'call') or await get_session_registry().get(session['run_id']) is not session:
-        raise PermissionError('No active document editing session')
     auth = session['authorization']
-    if not isinstance(parameters, dict):
-        raise ValueError('Document tool arguments must be an object')
     kb = parameters.get('kb_uuid')
     if (
         auth.get('processor_type') != 'agent'

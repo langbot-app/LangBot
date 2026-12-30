@@ -130,6 +130,8 @@ treats those as authoritative sandbox references. If the surrounding result is
 large, the model and Host events receive those references plus a bounded preview
 only.
 
+Core supplies the read-only `knowledge` tool to Runners. Document editing requires separate authorization. LocalAgent 0.2.24 no longer registers the tool locally. Deploy it with a Core version that provides the tool before resuming traffic.
+
 LocalAgent 0.2.24 adds **Automatic knowledge retrieval** (`knowledge-auto-retrieve`, on by default). For on-demand lookup, turn it off and turn on **Agent knowledge lookup** (`knowledge-tool-enabled`). If the model does not search, LocalAgent makes no search request. Leave both on for automatic search plus follow-up questions. Turn both off to disable both paths. Other plugins may still recall memories independently.
 
 Use `knowledge` with `list`, `search` or `read`. Search only selected, authorized bases. Pass one `kb_id` or a non-empty array of distinct `kb_ids`. Check `failed_kb_ids` before treating an empty result as a miss.

@@ -229,6 +229,15 @@ def test_installed_upgrade(
             {'expect_tool_output': 'QF824', 'content': 'NEW_OK'},
         ]
         assert 'NEW_OK' in ask(2)
+        run_id, snapshot = rows('SELECT run_id, authorization_json FROM agent_run ORDER BY id DESC LIMIT 1')[0]
+        tools = json.loads(snapshot)['resources']['tools']
+        assert [(t['source'], t['source_id']) for t in tools if t['tool_name'] == 'knowledge'] == [
+            ('knowledge', 'knowledge')
+        ]
+        events = rows(
+            "SELECT data_json FROM agent_run_event WHERE type='tool.call.completed' AND run_id=:run_id", run_id=run_id
+        )
+        assert [json.loads(data)['result'] for (data,) in events] == [{'action': 'search', 'count': 1, 'failed': False}]
         assert retrieval_count() == before_search + 1
         requests = [r['request'] for r in backend.records(expected=4)]
         assert len(requests) == 4

@@ -273,15 +273,30 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
         capability = 'storage.workspace' if data.get('owner_type') == 'workspace' else 'storage.plugin'
     if action in {PluginToRuntimeAction.CALL_TOOL.value, PluginToRuntimeAction.GET_TOOL_DETAIL.value}:
         if data.get('run_id'):
-            from ...agent.runner.knowledge_tools import TOOL_NAME, frozen_tool
+            from ...agent.runner.knowledge_tools import LOOKUP, TOOL_NAME, frozen_tool
             from ...agent.runner.session_registry import get_session_registry
 
-            if data.get('tool_name') == TOOL_NAME:
+            if data.get('tool_name') in (TOOL_NAME, LOOKUP):
                 session = await get_session_registry().get(data['run_id'])
                 operation = 'call' if action == PluginToRuntimeAction.CALL_TOOL.value else 'detail'
-                if frozen_tool(session, operation):
-                    if 'knowledge.read' not in effective_grants(ap, setting)['capabilities']:
+                if frozen_tool(session, operation, data['tool_name']):
+                    granted = effective_grants(ap, setting)['capabilities']
+                    if 'knowledge.read' not in granted:
                         fail('permission_denied', 'Knowledge access is no longer granted')
+                    params = data.get('parameters')
+                    if (
+                        data['tool_name'] == LOOKUP
+                        and isinstance(params, dict)
+                        and params.get('action') == 'search'
+                        and 'models.invoke' not in granted
+                    ):
+                        ranker = session['authorization']['knowledge_config'].get('rerank-model')
+                        if (
+                            ranker
+                            and ranker != '__none__'
+                            and get_session_registry().is_resource_allowed(session, 'model', ranker, 'rerank')
+                        ):
+                            fail('permission_denied', 'Reranking is no longer granted')
                     # The handler must validate the active run, caller and frozen source.
                     data.pop('_permission_tool_source', None)
                     return
