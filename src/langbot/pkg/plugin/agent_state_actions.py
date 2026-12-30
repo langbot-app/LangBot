@@ -14,7 +14,6 @@ from langbot_plugin.entities.io.actions.enums import (
 from ..agent.runner.session_registry import get_session_registry
 
 from .agent_run_support import (
-    _plugin_runtime_action,
     _resolve_state_scope,
     _get_run_authorization,
     _validate_agent_run_session,
@@ -134,7 +133,7 @@ def register(h):
                 )
         return handler.ActionResponse.success(data={'items': items})
 
-    @h.action(_plugin_runtime_action('STEERING_ACK', 'steering_ack'))
+    @h.action(PluginToRuntimeAction.STEERING_ACK)
     async def steering_ack(data: dict[str, Any]) -> handler.ActionResponse:
         """Acknowledge claimed steering inputs after the runner applies them."""
         run_id = data.get('run_id')

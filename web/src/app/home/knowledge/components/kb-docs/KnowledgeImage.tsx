@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { ImageOff, Image as ImageIcon, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import {
   Dialog,
   DialogContent,
@@ -51,7 +51,7 @@ function createImages({ kbId, fileId, workspaceUuid }: ImageScope) {
       const url = slots.shift()!.then(() => {
         controller.signal.throwIfAborted();
         return isKnowledgeImage(src)
-          ? httpClient
+          ? backendClient
               .getKnowledgeImage(kbId, src.slice(prefix.length), fileId, {
                 workspaceUuid,
                 signal: controller.signal,

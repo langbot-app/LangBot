@@ -20,7 +20,7 @@ function setup(useEffect = () => {}) {
     'useRef',
     'useCallback',
     'useEffect',
-    'httpClient',
+    'backendClient',
     hook + '\nreturn useBoxStatus;',
   )(
     (initial) => {

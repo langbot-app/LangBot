@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 /**
  * Load the instance-level stdio MCP gate independently of Box health.
@@ -15,7 +15,7 @@ export function useMCPStdioPolicy() {
 
   const refresh = useCallback(async () => {
     try {
-      const info = await httpClient.getSystemInfo();
+      const info = await backendClient.getSystemInfo();
       setEnabled(info.mcp_stdio_enabled === true);
     } catch {
       setEnabled(false);

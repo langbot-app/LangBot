@@ -47,7 +47,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -72,7 +72,6 @@ import VectorIndexSettings, {
   type VectorChoice,
   updatingIndex,
 } from './VectorIndexSettings';
-import { useCurrentWorkspace } from '@/app/infra/http';
 import GuidedTour, {
   GuidedTourStep,
 } from '@/app/home/components/guided-tour/GuidedTour';
@@ -323,7 +322,7 @@ export default function KBForm({
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const result = await httpClient.getKnowledgeVectorIndex(initKbId!, {
+        const result = await backendClient.getKnowledgeVectorIndex(initKbId!, {
           workspaceUuid,
           signal: controller.signal,
         });
@@ -454,7 +453,7 @@ export default function KBForm({
   const loadRagEngines = async (version: number) => {
     setLoading(true);
     try {
-      const resp = await httpClient.getKnowledgeEngines();
+      const resp = await backendClient.getKnowledgeEngines();
       if (version === loadVersion.current) setRagEngines(resp.engines);
     } finally {
       if (version === loadVersion.current) setLoading(false);
@@ -465,7 +464,7 @@ export default function KBForm({
     try {
       isInitializing.current = true;
 
-      const res = await httpClient.getKnowledgeBase(kbId);
+      const res = await backendClient.getKnowledgeBase(kbId);
       if (version !== loadVersion.current) return;
       const kb = res.base;
       revision.current = kb.config_revision;
@@ -559,7 +558,7 @@ export default function KBForm({
 
   async function applyVectorChoice(next: VectorChoice) {
     if (!initKbId || !workspaceUuid) return;
-    const result = await httpClient.setKnowledgeVectorIndex(
+    const result = await backendClient.setKnowledgeVectorIndex(
       initKbId,
       next.enabled,
       next.model,
@@ -619,7 +618,7 @@ export default function KBForm({
           : retrievalSettings,
       };
       if (!initKbId) {
-        const res = await httpClient.createKnowledgeBase({
+        const res = await backendClient.createKnowledgeBase({
           ...basicInfo,
           ...settings,
           knowledge_engine_plugin_id: selectedEngineId,
@@ -668,7 +667,7 @@ export default function KBForm({
         retrieval: retrievalSettings,
       });
       if (Object.keys(patch).length) {
-        const result = await httpClient.updateKnowledgeBase(
+        const result = await backendClient.updateKnowledgeBase(
           initKbId,
           patch,
           revision.current,

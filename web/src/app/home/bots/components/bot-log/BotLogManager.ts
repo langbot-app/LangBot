@@ -1,4 +1,4 @@
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import {
   BotLog,
   GetBotLogsResponse,
@@ -43,7 +43,7 @@ export class BotLogManager {
    * 获取日志页的基本信息
    */
   private getLogList(next: number, count: number = 20) {
-    return httpClient.getBotLogs(this.botId, {
+    return backendClient.getBotLogs(this.botId, {
       from_index: next,
       max_count: count,
     });

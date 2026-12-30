@@ -25,8 +25,7 @@ import anyio
 import httpx
 
 import uuid as uuid_module
-from mcp import ClientSession, StdioServerParameters, types as mcp_types
-from mcp.client.stdio import stdio_client
+from mcp import ClientSession, types as mcp_types
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
@@ -455,46 +454,15 @@ class RuntimeMCPSession:
         )
 
     async def _init_stdio_python_server(self):
-        # Final transport gate: this must run before both the Box branch and
-        # the backwards-compatible host-stdio branch.  Service/UI checks are
-        # usability guards; this is the execution security boundary.
+        # Enforce the instance policy at execution time, before starting any transport.
         require_stdio_mcp_enabled(self.ap, self.server_config)
-
-        if self._uses_box_stdio():
-            await self._box_stdio_runtime.initialize()
-            return
-
-        # Box is configured but explicitly disabled. Refuse stdio MCP rather
-        # than silently falling through to host-stdio — the operator asked for
-        # the sandbox and the failure mode should be visible. An enabled Box
-        # that is reconnecting is handled above and waits for availability.
-        #
-        # Set ``error_phase = BOX_UNAVAILABLE`` BEFORE raising so the retry
-        # wrapper can distinguish a deliberately disabled Box from an enabled
-        # runtime that is still reconnecting. Keep the message itself short —
-        # the frontend ignores it for this phase.
-        box_service = getattr(self.ap, 'box_service', None)
-        if box_service is not None and not getattr(box_service, 'available', False):
+        if not self._uses_box_stdio():
             self.error_phase = MCPSessionErrorPhase.BOX_UNAVAILABLE
-            if not getattr(box_service, 'enabled', True):
-                raise RuntimeError('box_disabled_in_config')
-            raise RuntimeError('box_unavailable')
-
-        # Legacy: no box_service installed at all (pre-Box dev mode). Fall
-        # through to host-stdio for backward compatibility.
-        server_params = StdioServerParameters(
-            command=self.server_config['command'],
-            args=self.server_config['args'],
-            env=self.server_config['env'],
-        )
-
-        stdio_transport = await self.exit_stack.enter_async_context(stdio_client(server_params))
-
-        stdio, write = stdio_transport
-
-        self.session = await self.exit_stack.enter_async_context(ClientSession(stdio, write))
-
-        await self.session.initialize()
+            if getattr(self.ap, 'box_service', None) is None:
+                raise RuntimeError('box_unavailable')
+            raise RuntimeError('box_disabled_in_config')
+        # An enabled Box may still be reconnecting. Its initializer waits for availability.
+        await self._init_box_stdio_server()
 
     async def _init_box_stdio_server(self):
         await self._box_stdio_runtime.initialize()
@@ -930,9 +898,7 @@ class RuntimeMCPSession:
                                 self._stop_for_stale_execution(fence_error)
                                 return
                             continue
-                        # Explicitly disabled Box is a deliberate refusal, not a
-                        # transient failure. Surface it immediately without log
-                        # spam or a misleading "Failed after N attempts" message.
+                        # A missing or disabled Box cannot recover via a transport retry.
                         self.retry_count = attempt + 1
                         self.status = MCPSessionStatus.ERROR
                         self.error_message = str(e)

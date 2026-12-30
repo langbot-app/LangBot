@@ -60,7 +60,6 @@
 | `kb.file.delete` | engine | |
 | `kb.document.write` | action, by, outcome | action = create/save/edit/restore，by = webui/assistant/api/agent，outcome = ok/conflict/failed。每次进入文档写入服务计一次，版本或原文匹配冲突计入 conflict，其他失败计入 failed。lbctl 归入 api，其命令名称由 lbctl.cmd 另行记录。 |
 | `kb.retrieve` | engine, origin, outcome, hit, dur | origin = pipeline/agent/workflow/plugin/webui_test/api；outcome = ok/failed；hit = empty/nonempty；dur = <500ms / <2s / <10s / >=10s |
-| `kb.migration.run` | outcome | ok/failed |
 | `ugc.share.preview` | type | prompt/skill/mcp/plugin |
 | `ugc.share.submit` | type, mode, outcome, err | mode = new/update；outcome = ok/failed；err 同上 |
 | `ugc.library.browse` | kind | messaging/agent/other |

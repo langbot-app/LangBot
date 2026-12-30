@@ -1130,14 +1130,6 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
     return fulfillJson(route, { engines: [knowledgeEngine()] });
   }
 
-  if (path === '/api/v1/knowledge/migration/status') {
-    return fulfillJson(route, {
-      needed: false,
-      internal_kb_count: 0,
-      external_kb_count: 0,
-    });
-  }
-
   if (path === '/api/v1/plugins') {
     return fulfillJson(route, { plugins: [] });
   }

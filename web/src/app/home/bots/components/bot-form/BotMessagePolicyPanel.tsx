@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ArrowUpToLine, Info } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type {
   Agent,
   EventBinding,
@@ -79,7 +79,7 @@ export default function BotMessagePolicyPanel({
 
   useEffect(() => {
     let cancelled = false;
-    httpClient
+    backendClient
       .getMessagePolicyMetadata()
       .then((data) => {
         if (!cancelled) setMetadata(data);

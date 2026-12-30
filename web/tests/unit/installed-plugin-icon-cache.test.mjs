@@ -41,7 +41,7 @@ const reactMock = {
 
 const httpMock = {
   useCurrentWorkspace: () => ({ workspace: { uuid: 'test' } }),
-  httpClient: {
+  backendClient: {
     getAuthenticatedPluginIconURL: () => {
       throw new Error('fetch not configured for this test');
     },
@@ -79,7 +79,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 test('caches per author/name and revokes once the last subscriber leaves', async () => {
   let fetches = 0;
   let resolveFetch;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = () => {
+  httpMock.backendClient.getAuthenticatedPluginIconURL = () => {
     fetches += 1;
     return new Promise((resolve) => {
       resolveFetch = resolve;
@@ -115,7 +115,7 @@ test('caches per author/name and revokes once the last subscriber leaves', async
 test('de-duplicates concurrent subscribers and revokes a shared icon once', async () => {
   let fetches = 0;
   let resolveFetch;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = () => {
+  httpMock.backendClient.getAuthenticatedPluginIconURL = () => {
     fetches += 1;
     return new Promise((resolve) => {
       resolveFetch = resolve;
@@ -141,7 +141,7 @@ test('de-duplicates concurrent subscribers and revokes a shared icon once', asyn
 
 test('caches nothing and revokes nothing when the authenticated fetch fails', async () => {
   let fetches = 0;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = () => {
+  httpMock.backendClient.getAuthenticatedPluginIconURL = () => {
     fetches += 1;
     return Promise.reject(new Error('not found'));
   };
@@ -162,7 +162,7 @@ test('caches nothing and revokes nothing when the authenticated fetch fails', as
 
 test('returns a marketplace URL verbatim without fetching', () => {
   let fetches = 0;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = () => {
+  httpMock.backendClient.getAuthenticatedPluginIconURL = () => {
     fetches += 1;
     return Promise.resolve('blob:unused');
   };
@@ -183,7 +183,7 @@ test('workspace and version changes isolate icons and release abandoned requests
   reset();
   const hook = loadHook();
   let fetches = 0;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = async (
+  httpMock.backendClient.getAuthenticatedPluginIconURL = async (
     _,
     name,
     workspace,

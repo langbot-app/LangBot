@@ -16,6 +16,7 @@ import logging
 from collections.abc import AsyncGenerator
 
 from .base import IndexStrategy
+from ..query_rewrite import distance_sort_key
 from components.offload import BoundedOffload
 from ..chunker import (
     chunk_text,
@@ -39,7 +40,7 @@ class ParentChildStrategy(IndexStrategy):
     - The ``text`` metadata field on each child stores the **parent** chunk,
       so search results automatically carry richer context.
     - ``postprocess_results`` deduplicates by parent, keeping only the
-      highest-scoring child per parent.
+      nearest child per parent.
 
     When *sections* are provided, sections are used as natural parent
     boundaries via section-aware chunking at parent_chunk_size, then each
@@ -122,18 +123,7 @@ class ParentChildStrategy(IndexStrategy):
         yield texts_to_embed, ids, metadatas
 
     def postprocess_results(self, results: list[dict], top_k: int) -> list[dict]:
-        """Deduplicate by parent chunk, keeping the highest-scoring child."""
-
-        def _metric(res: dict) -> tuple[int, float]:
-            distance = res.get("distance")
-            if isinstance(distance, (int, float)):
-                return (0, float(distance))
-
-            score = res.get("score")
-            if isinstance(score, (int, float)):
-                return (1, float(score))
-
-            return (2, float("inf"))
+        """Deduplicate by parent chunk, keeping the nearest child."""
 
         seen: dict[str, dict] = {}  # key → best result
         for res in results:
@@ -142,11 +132,7 @@ class ParentChildStrategy(IndexStrategy):
             parent_idx = meta.get("parent_index", "")
             key = f"{doc_id}:{parent_idx}"
 
-            if key not in seen:
+            if key not in seen or distance_sort_key(res) < distance_sort_key(seen[key]):
                 seen[key] = res
-            else:
-                if _metric(res) < _metric(seen[key]):
-                    seen[key] = res
 
-        deduped = list(seen.values())
-        return deduped[:top_k]
+        return list(seen.values())[:top_k]

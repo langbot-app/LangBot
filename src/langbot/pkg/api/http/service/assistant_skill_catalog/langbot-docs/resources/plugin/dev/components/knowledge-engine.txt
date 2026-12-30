@@ -155,7 +155,7 @@ class SimpleRag(KnowledgeEngine):
                 id=r.get('id', ''),
                 content=[ContentElement.from_text(r.get('metadata', {}).get('text', ''))],
                 metadata=r.get('metadata', {}),
-                distance=r.get('score', 0.0),
+                distance=r['distance'],
             )
             entries.append(entry)
         return RetrievalResponse(
@@ -332,7 +332,7 @@ async def vector_search(
         top_k: Number of results to return
         filters: Optional metadata filters
     Returns:
-        List of search results (dict with id, score, metadata, etc.)
+        List of search results (dict with id, distance, metadata, etc.)
     """
 
 # Usage example
@@ -342,9 +342,9 @@ results = await self.plugin.vector_search(
     top_k=5,
 )
 
-# Return format: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# Return format: [{"id": "chunk_0", "distance": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
 ```
-Each result returned by `vector_search` is a dict containing `id` (vector ID), `score` (distance score), and `metadata` (metadata provided during upsert). If you need text content in retrieval results, store the text in metadata during ingestion.
+Each result returned by `vector_search` is a dict containing `id` (vector ID), `distance` (lower values indicate closer matches), and `metadata` (metadata provided during upsert). If you need text content in retrieval results, store the text in metadata during ingestion.
 
 ### Vector Delete
 ```python

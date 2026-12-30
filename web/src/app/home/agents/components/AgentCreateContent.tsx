@@ -15,7 +15,7 @@ import {
   SquareTerminal,
   Loader2,
 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { AgentKind } from '@/app/infra/entities/api';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -67,7 +67,7 @@ export default function AgentCreateContent({
   const loadMetadata = useCallback(async () => {
     setLoading(true);
     try {
-      setMetadata(await httpClient.getAgentMetadata());
+      setMetadata(await backendClient.getAgentMetadata());
     } catch {
       toast.error(t('agents.createError'));
     } finally {
@@ -163,7 +163,7 @@ export default function AgentCreateContent({
   async function handleSubmit(values: FormValues) {
     if (kind === 'workflow') {
       try {
-        const result = await httpClient.createWorkflow({
+        const result = await backendClient.createWorkflow({
           name: values.name,
           emoji: values.emoji,
           // Starts empty; the editor offers templates on first open.
@@ -196,7 +196,7 @@ export default function AgentCreateContent({
     };
     try {
       if (kind === 'pipeline') {
-        const { uuid } = await httpClient.createAgent({
+        const { uuid } = await backendClient.createAgent({
           kind,
           name: values.name,
           description: '',
@@ -206,7 +206,7 @@ export default function AgentCreateContent({
         toast.success(t('agents.createSuccess'));
         onCreated(uuid);
       } else {
-        const response = await httpClient.createAgent({
+        const response = await backendClient.createAgent({
           kind,
           name: values.name,
           description: '',

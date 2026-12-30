@@ -212,8 +212,7 @@ class BoxStdioSessionRuntime:
         if box_service is None:
             return False
         # Transport selection follows operator intent, not momentary health.
-        # An enabled Box may be reconnecting; initialize() waits for it instead
-        # of falling through to unsandboxed host stdio or exhausting retries.
+        # If Box is reconnecting, initialize() waits without exhausting retries.
         return bool(getattr(box_service, 'enabled', True))
 
     async def initialize(self) -> None:

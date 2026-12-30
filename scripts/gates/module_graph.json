@@ -942,7 +942,7 @@
             "tests/unit_tests/api/service/test_provider_service.py",
             "tests/unit_tests/api/service/test_webhook_service.py"
           ],
-          "notes": "E04 (api->core): core services well covered, but controller/groups/plugins.py, knowledge/migration.py, and websocket_chat.py taskmgr paths lack unit tests."
+          "notes": "E04 (api->core): core services well covered, but controller/groups/plugins.py and websocket_chat.py taskmgr paths lack unit tests."
         }
       }
     },

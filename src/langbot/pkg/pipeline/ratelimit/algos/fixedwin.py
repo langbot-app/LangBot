@@ -134,11 +134,6 @@ class FixedWindowAlgo(algo.ReteLimitAlgo):
             window_size = _window_seconds(query.pipeline_config['safety']['rate-limit'])
             limitation = query.pipeline_config['safety']['rate-limit']['limitation']
 
-            # TODO revert it
-            # if session_name in self.ap.pipeline_cfg.data['rate-limit']['fixwin']:
-            #     window_size = self.ap.pipeline_cfg.data['rate-limit']['fixwin'][session_name]['window-size']
-            #     limitation = self.ap.pipeline_cfg.data['rate-limit']['fixwin'][session_name]['limit']
-
             # 获取当前时间戳
             now = int(time.time())
 

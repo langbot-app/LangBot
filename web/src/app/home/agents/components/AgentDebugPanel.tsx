@@ -16,7 +16,7 @@ import {
   LoaderCircle,
   Play,
 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type { AgentPlatformTool } from '@/app/infra/entities/api';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
@@ -256,7 +256,7 @@ export default function AgentDebugPanel({
       },
     ]);
     try {
-      const result = await httpClient.streamDebugAgent(
+      const result = await backendClient.streamDebugAgent(
         agentId,
         {
           event_type: eventType,

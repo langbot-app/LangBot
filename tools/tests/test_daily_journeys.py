@@ -140,8 +140,6 @@ class DailyJourneyTests(unittest.TestCase):
                 'pluginpages',
                 'editors',
                 'sequences',
-                'migration',
-                'dismissal',
                 'commands',
                 'devices',
                 'authenticator',

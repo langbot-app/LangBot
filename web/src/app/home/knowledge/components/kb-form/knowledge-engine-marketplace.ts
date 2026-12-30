@@ -1,7 +1,6 @@
 import type { KnowledgeEngine } from '@/app/infra/entities/api';
 import { installableVersion, type PluginV4 } from '@/app/infra/entities/plugin';
-import { getCloudServiceClient } from '@/app/infra/http';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { getCloudServiceClient, backendClient } from '@/app/infra/http';
 import { getActiveWorkspaceUuid } from '@/app/infra/http/workspaceContext';
 
 export const KNOWLEDGE_ENGINE_COMPONENT_FILTER = 'KnowledgeEngine';
@@ -142,7 +141,7 @@ export async function loadKnowledgeEngineCatalog(): Promise<KnowledgeEngineCatal
       type_filter: 'plugin',
       component_filter: KNOWLEDGE_ENGINE_COMPONENT_FILTER,
     }),
-    httpClient.getPlugins().catch(() => ({ plugins: [] })),
+    backendClient.getPlugins().catch(() => ({ plugins: [] })),
   ]);
 
   const remainingPageCount = Math.max(
@@ -198,7 +197,7 @@ export async function installMarketplaceKnowledgeEngine(
     throw new KnowledgeEngineMarketplaceError('version-unavailable');
   }
 
-  const { task_id: taskId } = await httpClient.installPluginFromMarketplace(
+  const { task_id: taskId } = await backendClient.installPluginFromMarketplace(
     plugin.author,
     plugin.name,
     version,
@@ -225,7 +224,7 @@ async function finishKnowledgeEngineInstall(
   const installDeadline = Date.now() + INSTALL_TIMEOUT_MS;
   let installCompleted = false;
   while (true) {
-    const task = await httpClient.getAsyncTask(pending.taskId);
+    const task = await backendClient.getAsyncTask(pending.taskId);
     if (task.runtime.done) {
       if (task.runtime.exception) {
         clearPendingKnowledgeEngineInstall(pending.scope, pending.taskId);
@@ -243,7 +242,7 @@ async function finishKnowledgeEngineInstall(
 
   const registrationDeadline = Date.now() + REGISTRATION_TIMEOUT_MS;
   while (Date.now() < registrationDeadline) {
-    const result = await httpClient.getKnowledgeEngines();
+    const result = await backendClient.getKnowledgeEngines();
     const engine = result.engines.find(
       (candidate) => candidate.plugin_id === pending.pluginId,
     );

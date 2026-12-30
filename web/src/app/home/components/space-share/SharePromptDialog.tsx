@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type {
   PromptKind,
   PromptMessage,
@@ -28,7 +28,7 @@ export default function SharePromptDialog({
   useEffect(() => {
     if (!open) return;
     setError('');
-    httpClient
+    backendClient
       .previewPromptShare({ kind, messages })
       .then((res) => {
         setFindings(res.findings || []);
@@ -61,7 +61,7 @@ export default function SharePromptDialog({
       findings={findings}
       canSubmit={!error}
       onSubmit={(meta, ack) =>
-        httpClient.sharePrompt({
+        backendClient.sharePrompt({
           ...meta,
           kind,
           language: (i18n.language || 'en_US').replace('-', '_'),

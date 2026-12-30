@@ -973,7 +973,6 @@ the account forms themselves.
 | [Concurrent bot and pipeline editors](../../web/tests/daily/editors.spec.ts) | Daily | Verify that an old description cannot undo a rename, stale routes and runner drafts cannot change live replies, and an old skill toggle cannot restore a disabled plugin preference. Tool preferences use a separate revision from the main form. |
 | [Concurrent resource editors](../../web/tests/daily/editors.spec.ts) | Daily | Two accounts edit the same model provider, knowledge base, workflow or schedule. Two tabs race on the same ID. Verify one winner, a retained draft, a reload and retry, and no extra history. Also lose an acknowledged response, pause and delete a task, recreate its name and confirm a restore against an outdated workflow. |
 | [Workspace assistant](../../web/tests/daily/assistant.spec.ts) | Daily | Verify the model input after a restart or model change, switch conversations, save an approval mode, export and retract feedback, and check unsent drafts and disabled sandbox status. |
-| [Knowledge migration](../../web/tests/daily/migration.spec.ts) and [dismissal](../../web/tests/daily/dismissal.spec.ts) | Daily | Use separate local databases for the two decisions. Closing the prompt defers it. Import two archives with different retrieval settings, reject a stale second submission and verify IDs after restart. Dismissal leaves the current library alone. |
 | [Idle plugin recovery](../../web/tests/daily/restore.spec.ts) | Daily | Dismiss an idle notice, restore one installation then the rest. Verify installation IDs, stored configuration, a real local delivery, FAQ data and a read-only upload preview. |
 | [Sharing previews](../../web/tests/daily/sharing.spec.ts) | Daily | Search a local prompt catalogue, cancel or save changes, then verify the model input after restart. Compare sharing previews to saved workflows and unsaved drafts. No publishing endpoint is provided. |
 | [Local registration](../../web/tests/daily/registration.spec.ts) | Daily | Create the first owner from the UI on an empty instance. Check password changes, recovery, and continuity of workspace identity across restart. |
@@ -1092,13 +1091,10 @@ Runner turn and unchanged notification settings. Only these requests declare
 run-local log expectations, one occurrence per fingerprint within the request
 window. Other failures still block the job.
 
-The knowledge migration and plugin recovery fixtures populate only their
-own disposable SQLite databases. They recreate the state left by an older
-installation or a completed idle sweep. The tests exercise recovery in the
-current product. They do not run a previous release or the idle sweeper.
-The prompt catalogue, execution model and plugin callback are local peers.
-All four features are Daily-only. Use `python tools/ci_core_tests.py suggest
---paths web/tests/daily/knowledge-migration.ts` to find both migration checks.
+The Daily plugin recovery fixture recreates the state left by a completed
+idle sweep in its own disposable SQLite database. It exercises recovery
+without running the idle sweeper. The prompt catalogue, execution model
+and plugin callback are local peers.
 
 #### Replaying generated browser actions
 

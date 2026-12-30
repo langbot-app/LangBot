@@ -736,7 +736,7 @@ async def vector_search(
         query_text: 生のクエリテキスト、全文検索と混合検索で使用
 
     Returns:
-        検索結果のリスト（id, score, metadataなどを含むdict）
+        検索結果のリスト（id, distance, metadataなどを含むdict）
     """
 
 # 使用例
@@ -747,11 +747,11 @@ results = await self.plugin.vector_search(
     search_type="hybrid",
     query_text="検索クエリ",
 )
-# 返却フォーマット: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# 返却フォーマット: [{"id": "chunk_0", "distance": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
 ```
 
 <Info>
-`vector_search`が返す各結果はdictで、`id`（ベクトルID）、`score`（距離スコア）、`metadata`（upsert時に提供したメタデータ）の3つのフィールドを含みます。検索結果にテキスト内容が必要な場合は、取り込み時にmetadataにテキストを保存してください。
+`vector_search`が返す各結果はdictで、`id`（ベクトルID）、`distance`（小さいほど類似度が高い）、`metadata`（upsert時に提供したメタデータ）の3つのフィールドを含みます。検索結果にテキスト内容が必要な場合は、取り込み時にmetadataにテキストを保存してください。
 </Info>
 
 ### ベクトルの削除
