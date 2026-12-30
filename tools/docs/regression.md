@@ -873,6 +873,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Chat history](../../tests/daily/semantic/test_conversations.py) | Busy and repeated resets, model history and search visibility across tabs and workspaces, text retry on interleaved threads |
 | [Concurrent edits](../../tests/daily/semantic/test_revisions.py) | Stale workflow and schedule changes, rollback and retry, dispatch after commit, [knowledge initialization racing with a newer save](../../tests/daily/semantic/test_knowledge_revisions.py) |
 | [Model providers](../../tests/daily/semantic/test_provider_lifecycle.py) | Default model references, stale edits across model families, rollback and cache eviction after a batch deletion |
+| [Index recovery](../../tests/daily/semantic/test_index_restart.py) | Reload after interrupted ingestion or a lost deletion reply, stale generations, and stable passage IDs across incremental edits |
 | [Document search](../../tests/daily/semantic/test_knowledge_documents.py) | Markdown edits, conflicting publications, timeouts and rollback through LangRAG and SQLite FTS5, including Agent citations after renames |
 | [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
 | [Bot routing](../../tests/daily/semantic/test_bot_routing.py) | Draft and saved route precedence, matching across message parts, quota previews and policy reloads |
