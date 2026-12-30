@@ -115,6 +115,23 @@ async def test_search_says_why_it_did_not_work(monkeypatch, response, code):
     assert failed.value.error.code == code
 
 
+@pytest.mark.parametrize('status', [302, 429, 500, 502])
+async def test_failed_search_cannot_cache_a_success_shaped_body(monkeypatch, status):
+    partial = completion([{'url': 'https://example.org/stale'}])
+    partial.status_code = status
+    responses = iter([partial, completion([{'url': 'https://example.org/current'}])])
+    calls = answers(monkeypatch, web_operations, lambda _: next(responses))
+    query = web_operations.SearchInput(query='fresh')
+    application, ctx = app(), context()
+    with pytest.raises(ApplicationAPIException) as failed:
+        await web_operations.search(application, ctx, query)
+    assert failed.value.error.code == 'web_search_failed'
+    result = await web_operations.search(application, ctx, query)
+    assert result['results'][0]['url'] == 'https://example.org/current'
+    assert await web_operations.search(application, ctx, query) == result
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize(
     'ap,code',
     [
