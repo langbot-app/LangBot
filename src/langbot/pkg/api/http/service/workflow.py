@@ -486,6 +486,7 @@ class WorkflowService:
         repository = getattr(scheduler_mgr, 'repository', None) if scheduler_mgr is not None else None
         if repository is None:
             return
+        from ....persistence.repositories.schedule import WorkflowProjectionSuperseded
         from ....schedule.reconciler import WorkflowScheduleReconciler
 
         nodes: list[dict] = []
@@ -535,7 +536,13 @@ class WorkflowService:
                     node['schedule_type'] = 'cron'
                     node['cron_expression'] = str(trigger['cron'])
                 nodes.append(node)
-        await WorkflowScheduleReconciler(repository).reconcile_workflow(workspace_uuid, workflow_uuid, nodes)
+        if workflow is not None and workflow.get('config_revision') is not None:
+            repository = repository.for_workflow_revision(workflow_uuid, workflow['config_revision'])
+        try:
+            await WorkflowScheduleReconciler(repository).reconcile_workflow(workspace_uuid, workflow_uuid, nodes)
+        except WorkflowProjectionSuperseded:
+            # The winning save (or deletion) reconciles the full set of starts.
+            return
 
     @staticmethod
     def check_masked(graph):

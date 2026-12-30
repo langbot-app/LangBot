@@ -7,6 +7,7 @@ Callers receive domain records and never need to inspect the active dialect.
 from __future__ import annotations
 
 import contextlib
+import copy
 import datetime
 import inspect
 import typing
@@ -22,6 +23,7 @@ from ...entity.persistence.schedule import (
     ScheduledTaskRunTarget,
     ScheduledWorkspaceCounter,
 )
+from ...entity.persistence.workflow import Workflow
 from ..datetime_utils import as_naive_utc
 from ..dialect import reserve_write_lock, upsert_insert
 from ..tenant_uow import TenantUnitOfWork
@@ -44,6 +46,10 @@ def _as_dict(value: typing.Any) -> dict[str, typing.Any]:
     raise TypeError('scheduled task values must be a mapping')
 
 
+class WorkflowProjectionSuperseded(Exception):
+    """A newer workflow definition now owns the schedule projection."""
+
+
 class SchedulerRepository:
     """CRUD, dispatch indexing, CAS claiming and run completion in one API."""
 
@@ -53,11 +59,37 @@ class SchedulerRepository:
             persistence.get_db_engine() if callable(getattr(persistence, 'get_db_engine', None)) else persistence
         )
         self._after_commit: list[typing.Callable[..., typing.Any]] = []
+        self._workflow_revision: tuple[str, str] | None = None
         if after_commit is not None:
             self._after_commit.append(after_commit)
 
     def register_after_commit(self, callback: typing.Callable[..., typing.Any]) -> None:
         self._after_commit.append(callback)
+
+    def for_workflow_revision(self, workflow_uuid: str, revision: str) -> SchedulerRepository:
+        """Bind a single projection without changing the shared scheduler."""
+        projection = copy.copy(self)
+        projection._workflow_revision = (workflow_uuid, revision)
+        return projection
+
+    @contextlib.asynccontextmanager
+    async def _edit_uow(self, workspace_uuid: str):
+        async with self._write_uow(workspace_uuid) as uow:
+            if self._workflow_revision is not None:
+                # A workflow can change after the reconciler snapshots its starts.
+                # Lock the source before the task, including new and archived starts.
+                workflow_uuid, expected = self._workflow_revision
+                await reserve_write_lock(
+                    uow, self.engine, Workflow, Workflow.workspace_uuid == workspace_uuid, sa.false()
+                )
+                current = await uow.execute(
+                    sa.select(Workflow.config_revision)
+                    .where(Workflow.workspace_uuid == workspace_uuid, Workflow.uuid == workflow_uuid)
+                    .with_for_update()
+                )
+                if current.scalar_one_or_none() != expected:
+                    raise WorkflowProjectionSuperseded
+            yield uow
 
     async def _notify(self, task: ScheduledTask | None) -> None:
         if task is None:
@@ -172,7 +204,7 @@ class SchedulerRepository:
         data.setdefault('schedule_version', 1)
         data.setdefault('recent_runs_json', [])
         self._normalize_values(data)
-        async with self._write_uow(workspace_uuid) as uow:
+        async with self._edit_uow(workspace_uuid) as uow:
             task = ScheduledTask(**data)
             uow.session.add(task)
             await uow.flush()
@@ -245,7 +277,7 @@ class SchedulerRepository:
         changes.update(kwargs)
         changes.pop('workspace_uuid', None)
         self._normalize_values(changes)
-        async with self._write_uow(workspace_uuid) as uow:
+        async with self._edit_uow(workspace_uuid) as uow:
             task = await self._locked_task(uow, workspace_uuid, task_uuid, expected_version)
             if task is None:
                 return None
