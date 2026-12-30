@@ -201,9 +201,7 @@ class AsyncLangflowClient:
                             if not line or not line.strip():
                                 continue
 
-                            data_str = line
-                            if data_str.startswith("data: "):
-                                data_str = data_str[6:]  # Remove "data: " prefix
+                            data_str = line.removeprefix("data:")
 
                             if not data_str.strip():
                                 continue
