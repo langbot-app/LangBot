@@ -64,7 +64,7 @@ The SDK proxy import path is
 | knowledge-bases | knowledge-base-multi-selector | no | [] | Knowledge bases for RAG |
 | advanced-settings | boolean | no | false | Show advanced retrieval, tool, timeout, and context controls; affects form visibility only |
 | date-grounding | boolean | no | `true` | Add current UTC date and verification guidance |
-| knowledge-tool-enabled | boolean | no | false | Allow the model to use `knowledge` for additional searches of selected and authorized bases. Automatic retrieval defaults to on. With a compatible Core and SDK, the model can read passages around a full-text hit or page through a document. |
+| knowledge-tool-enabled | boolean | no | true | Allow the model to use `knowledge` for additional searches of selected and authorized bases. Automatic retrieval defaults to on. With a compatible Core and SDK, the model can read passages around a full-text hit or page through a document. |
 | retrieval-top-k | integer | no | 5 | Retrieval results requested per knowledge base |
 | rerank-model | rerank-model-selector | no | '' | Rerank model for improved retrieval |
 | rerank-top-k | integer | no | 5 | Top-K results after reranking |
@@ -132,7 +132,7 @@ only.
 
 Core supplies the read-only `knowledge` tool to Runners. Document editing requires separate authorization. LocalAgent 0.2.24 no longer registers the tool locally. Deploy it with a Core version that provides the tool before resuming traffic.
 
-LocalAgent 0.2.24 adds **Automatic knowledge retrieval** (`knowledge-auto-retrieve`, on by default). For on-demand lookup, turn it off and turn on **Agent knowledge lookup** (`knowledge-tool-enabled`). If the model does not search, LocalAgent makes no search request. Leave both on for automatic search plus follow-up questions. Turn both off to disable both paths. Other plugins may still recall memories independently.
+With a knowledge base selected, LocalAgent 0.2.24 defaults both **Agent knowledge lookup** (`knowledge-tool-enabled`) and **Automatic knowledge retrieval** (`knowledge-auto-retrieve`) to on. Saved settings take precedence, including an explicit `false`. For on-demand search only, turn off automatic retrieval and leave lookup on. If the model does not search, there are zero searches. Turn both off to disable both paths. Other plugins may recall memories independently.
 
 Use `knowledge` with `list`, `search` or `read`. Search only selected, authorized bases. Pass one `kb_id` or a non-empty array of distinct `kb_ids`. Check `failed_kb_ids` before treating an empty result as a miss.
 

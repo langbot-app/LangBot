@@ -77,7 +77,6 @@ def test_third_party_lookup_and_native_search(runner_client, runner_e2e_tmpdir, 
         {
             'model': {'primary': model},
             'knowledge-bases': [kb],
-            'knowledge-tool-enabled': True,
             'box-enabled': False,
             'enable-all-tools': False,
             'tools': ['query_knowledge'],

@@ -900,6 +900,13 @@ async def test_host_lookup_uses_declared_selector_and_frozen_tool_source(app, ki
     async def build():
         return await builder.build_resources_from_binding(TEST_CONTEXT, event, binding, descriptor)
 
+    del binding.runner_config['knowledge-tool-enabled']
+    assert not (await build())['tools']  # No implicit opt-in for other Runners.
+    descriptor.config_schema.append({'name': 'knowledge-tool-enabled', 'type': 'boolean', 'default': True})
+    assert [tool['tool_name'] for tool in (await build())['tools']] == ['knowledge']
+    binding.runner_config['knowledge-tool-enabled'] = False
+    assert not (await build())['tools']
+    del binding.runner_config['knowledge-tool-enabled']
     binding.resource_policy.excluded_tool_names = ['knowledge']
     assert not (await build())['tools']
     binding.resource_policy.excluded_tool_names = []

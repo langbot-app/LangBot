@@ -28,7 +28,7 @@
 | `knowledge-bases` | `knowledge-base-multi-selector` | いいえ | `[]` |
 | `advanced-settings` | `boolean` | いいえ | `false` |
 | `date-grounding` | `boolean` | いいえ | `true` |
-| `knowledge-tool-enabled` | `boolean` | いいえ | `false` |
+| `knowledge-tool-enabled` | `boolean` | いいえ | `true` |
 | `retrieval-top-k` | `integer` | いいえ | `5` |
 | `rerank-model` | `rerank-model-selector` | いいえ | 空 |
 | `rerank-top-k` | `integer` | いいえ | `5` |
@@ -45,7 +45,7 @@
 
 Core が Runner に読み取り専用の `knowledge` ツールを提供します。文書の編集には別の権限が必要です。LocalAgent 0.2.24 はこのツールを自分で登録しません。対応する Core と併せて更新してからリクエストの受付を再開してください。
 
-LocalAgent 0.2.24 の自動検索（`knowledge-auto-retrieve`）は既定でオンです。必要なときだけ検索するには、自動検索をオフにして `knowledge-tool-enabled` をオンにします。モデルが検索しなければ LocalAgent の検索回数はゼロです。両方をオンにすると自動検索と追加検索を併用でき、両方をオフにすると検索しません。他のプラグインによる記憶の取得は独立しています。
+LocalAgent 0.2.24 では、ナレッジベースを選択すると、エージェントによる検索（`knowledge-tool-enabled`）と自動検索（`knowledge-auto-retrieve`）が既定でオンになります。明示的にオフにした場合も含め、保存済みの設定が優先されます。必要なときだけ検索するには、自動検索だけをオフにします。モデルが検索しなければ検索回数はゼロです。両方をオフにすると検索しません。他のプラグインによる記憶の取得は独立しています。
 
 `knowledge` では `list`、`search`、`read` が使えます。選択済みで許可されたベースから、単一の `kb_id` または重複のない空でない `kb_ids` 配列で検索対象を指定します。該当なしと判断する前に `failed_kb_ids` を確認してください。
 

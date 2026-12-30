@@ -92,10 +92,16 @@ def _fit_page(page: dict, selection: dict, budget: int) -> dict:
 
 def lookup_config(descriptor, config):
     """Only freeze the owner's selection and lookup settings, never provider credentials."""
-    from .config_schema import extract_knowledge_base_uuids
+    from .config_schema import extract_knowledge_base_uuids, iter_schema_items
 
-    keys = ('knowledge-tool-enabled', 'retrieval-top-k', 'rerank-model', 'rerank-top-k', 'max-tool-result-chars')
+    keys = ('retrieval-top-k', 'rerank-model', 'rerank-top-k', 'max-tool-result-chars')
+    flag = 'knowledge-tool-enabled'
+    default = next(
+        (field.get('default') for field in iter_schema_items(descriptor, {'boolean'}) if field.get('name') == flag),
+        False,
+    )
     return {
+        flag: config.get(flag, default),
         'knowledge-bases': extract_knowledge_base_uuids(descriptor, config),
         **{key: config[key] for key in keys if key in config},
     }

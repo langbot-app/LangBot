@@ -197,7 +197,7 @@ spec:
         zh_Hans: 允许模型主动检索所选知识库，并在支持的全文库中阅读命中段落的上下文。
       type: boolean
       required: false
-      default: false
+      default: true
       show_if:
         field: advanced-settings
         operator: eq

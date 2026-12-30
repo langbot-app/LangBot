@@ -15,7 +15,6 @@ from ..entity.persistence.agent import Agent
 from ..entity.persistence.agent_run import AgentRun
 from ..entity.persistence.bot import Bot
 from ..entity.persistence.metadata import WorkspaceMetadata
-from ..entity.persistence.model import LLMModel
 from ..entity.persistence.pipeline import LegacyPipeline
 from ..entity.persistence.plugin import PluginSetting
 from ..entity.persistence.rag import KnowledgeBase
@@ -63,91 +62,89 @@ def included(selection, flag='enable_all'):
     )
 
 
-def entries(bots, kind, uid, debug):
-    if kind == 'pipeline':
-        yield 'direct', debug
+def entries(bots, uid):
+    yield 'direct', True
     for bot in bots:
         for route in bot['event_bindings']:
-            if route.get('target_type') != kind or route.get('target_uuid') != uid:
+            if route.get('target_type') != 'pipeline' or route.get('target_uuid') != uid:
                 continue
             policy = {**bot['message_policy'].get('plugins', {}), **((route.get('policy') or {}).get('plugins') or {})}
             yield f'{bot["uuid"]}/{route["id"]}', included(policy)
 
 
-def plan(kind, row, bots, models, bases, grants, snapshot, report):
+def plan(kind, row, bots, bases, grants, snapshot, report):
+    """Only a verified official call grant can change automatic retrieval."""
     uid = row['uuid']
     path = f'{kind}.{uid}'
     config = deepcopy(row['config'])
     ai = config.get('ai', {}) if kind == 'pipeline' else config
     runner = (ai.get('runner') or {}).get('id')
     options = ai.get('runner_config', {}).get(runner, {})
-    bound = included(row.get('extensions_preferences', {}), 'enable_all_plugins')
-    selected = [k for k in options.get('knowledge-bases', []) if k and k != '__none__']
-    info = {'processor': path, 'runner': runner, 'selected': selected, 'target': 'unchanged'}
-    report['objects'].append(info)
-    hooks = dict(entries(bots, kind, uid, bound))
-    info['hooks'] = hooks
     issues = report['manual']
-    override = kind == 'agent' and 'allowed_tools' in config
-    allow = config.get('allowed_tools', []) if override else options.get('tools', [])
-    dynamic = kind == 'agent' and not override and 'excluded_tools' in config
-    permitted = (
-        TOOL not in config['excluded_tools']
-        if dynamic
-        else ((not override and options.get('enable-all-tools', True) is True) or TOOL in allow)
-    )
-    if not bound or not permitted:
-        info['reason'] = 'excluded'
+    if row.get('kind', kind) != kind or runner != LOCAL:
+        issues.extend(references(config, path + '.config'))
         return
-    if runner != LOCAL:
-        issues.append(path + ': check external runner and tool contract')
+
+    # The three selectors below are resolved by source, not by matching text.
+    excluded = config.get('excluded_tools') if kind == 'agent' else None
+    allowed = config.get('allowed_tools') if kind == 'agent' else None
+    root = path + '.config'
+    prefix = root + '.ai' if kind == 'pipeline' else root
+    selectors = (root + '.excluded_tools[', root + '.allowed_tools[', f'{prefix}.runner_config.{LOCAL}.tools[')
+    issues.extend(ref for ref in references(config, root) if not ref.startswith(selectors))
+    selected = {key for key in options.get('knowledge-bases', []) if key and key != '__none__'}
+    info = {'processor': path, 'selected': sorted(selected), 'target': 'unchanged'}
+    report['objects'].append(info)
+    if allowed is None and excluded is None and options.get('enable-all-tools', True) is not True:
+        allowed = options.get('tools', [])
+    if not selected or TOOL in (excluded or []) or (allowed is not None and TOOL not in allowed):
         return
-    if not selected:
-        info['reason'] = 'no selection'
+    if not included(row.get('extensions_preferences', {}), 'enable_all_plugins'):
         return
-    if set(selected) - bases:
-        issues.append(path + ': missing or out-of-workspace base')
-        return
-    model = options.get('model')
-    primary = model.get('primary') if isinstance(model, dict) else model
-    if primary not in models:
-        issues.append(path + ': unresolved model')
-        return
-    # Only the old Chat listener depended on the primary model capability.
-    if 'func_call' not in models[primary]:
-        if isinstance(model, dict) and model.get('fallbacks'):
-            issues.append(path + ': verify fallback-only tool availability')
-        info['reason'] = 'automatic primary'
-        return
-    if not {'plugin_tools', 'knowledge.read'} <= grants:
-        info['reason'] = 'installation grant missing'
-        issues.append(path + ': verify revoked grants before retiring the old installation')
-        return
-    if not snapshot:
-        issues.append(path + ': run a controlled old-version probe to verify tool source')
-        return
-    resources = snapshot.get('resources') or {}
+
+    resources = (snapshot or {}).get('resources', {})
     tools = {t['tool_name']: t for t in resources.get('tools', [])}
     tool = tools.get(TOOL, {})
     info['source'] = tool.get('source_id')
     if tool and (tool.get('source'), tool.get('source_id')) != ('plugin', OLD):
         info['reason'] = 'third-party tool'
         return
-    if 'call' not in tool.get('operations', []) or 'knowledge' in tools:
-        issues.append(path + ': unresolved or conflicting tool')
+    if snapshot and not tool and allowed is None:
+        return  # Automatic lookup only, with no legacy tool in the effective catalog.
+    if 'call' not in tool.get('operations', []):
+        issues.append(path + ': verify the tool source with an old-version run')
         return
-    if set(selected) != {k['kb_id'] for k in resources.get('knowledge_bases', []) if 'retrieve' in k['operations']}:
-        issues.append(path + ': probe grants differ from selection')
+    if (
+        'knowledge' in tools
+        or 'knowledge' in (excluded or [])
+        or options.get('knowledge-tool-enabled', True) is not True
+    ):
+        issues.append(path + ': replacement knowledge tool is disabled or conflicting')
         return
-    if kind == 'pipeline' and len(set(hooks.values())) > 1:
-        issues.append(path + ': split conflicting routes before cutover')
+    authorized = {k['kb_id'] for k in resources.get('knowledge_bases', []) if 'retrieve' in k['operations']}
+    if not {'plugin_tools', 'knowledge.read'} <= grants or selected != authorized or not authorized <= bases:
+        issues.append(path + ': missing or out-of-workspace base or changed grants')
         return
-    demand = kind == 'pipeline' and hooks['direct']
-    info['target'] = 'on-demand' if demand else 'mixed'
-    options['knowledge-tool-enabled'] = True
-    options['knowledge-auto-retrieve'] = not demand
-    if TOOL in allow and not dynamic:
-        allow[:] = [key for key in allow if key != TOOL]
+
+    # Only Chat preprocessing suppressed automatic search. An Agent keeps its original mode.
+    if kind == 'pipeline' and 'knowledge-auto-retrieve' not in options:
+        hooks = dict(entries(bots, uid))
+        info['hooks'] = hooks
+        if not all(hooks.values()):
+            issues.append(path + ': split conflicting routes before cutover')
+            return
+        # With fallback models a tool can be present even if the primary never used tools.
+        model = options.get('model')
+        if isinstance(model, dict) and model.get('fallbacks'):
+            hints = {m['model_id']: m.get('_context', {}) for m in resources.get('models', [])}
+            if hints.get(model.get('primary'), {}).get('supports_tools') is not True:
+                issues.append(path + ': verify fallback-only tool availability')
+                return
+        options['knowledge-auto-retrieve'] = False
+    info['target'] = 'mixed' if options.get('knowledge-auto-retrieve', True) else 'on-demand'
+    for owner, key in ((config, 'allowed_tools'), (options, 'tools')):
+        if TOOL in (owner.get(key) or []):
+            owner[key] = [name for name in owner[key] if name != TOOL]
     return config
 
 
@@ -218,7 +215,6 @@ async def migrate(conn, workspace, action='preview'):
     if not grants:
         issues.append('verify LocalAgent installation grants')
     bots = await rows(Bot.__table__, Bot.uuid, Bot.message_policy, Bot.event_bindings)
-    models = {m.uuid: m.abilities or [] for m in await rows(LLMModel.__table__, LLMModel.uuid, LLMModel.abilities)}
     bases = {
         k.uuid
         for k in await rows(KnowledgeBase.__table__, KnowledgeBase.uuid, KnowledgeBase.deleting)
@@ -249,8 +245,7 @@ async def migrate(conn, workspace, action='preview'):
             snapshot = json.loads(await conn.scalar(probe) or 'null')
             if snapshot and (snapshot.get('processor_type'), snapshot.get('processor_id')) != (kind, uid):
                 snapshot = None
-            after = plan(kind, row, bots, models, bases, grants, snapshot, report)
-            issues.extend(references(after or row['config'], f'{kind}.{uid}.config'))
+            after = plan(kind, row, bots, bases, grants, snapshot, report)
             if after and after != row['config']:
                 changes.append({'kind': kind, 'uuid': uid, 'before': row['config'], 'after': after})
     if issues or action != 'apply':

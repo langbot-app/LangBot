@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.entity.persistence.rag import Chunk
-from langbot.pkg.entity.persistence.model import ModelProvider
+from langbot.pkg.entity.persistence.agent import Agent
 from langbot.pkg.entity.persistence.workspace import Workspace
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.core import app  # noqa: F401 - register related tables
@@ -19,7 +19,6 @@ from langbot.pkg.persistence.retire_agentic_rag import (
     Bot,
     KnowledgeBase,
     LegacyPipeline,
-    LLMModel,
     LOCAL,
     OLD,
     PLUGINS,
@@ -50,25 +49,26 @@ def receipt():
         'processor_type': 'pipeline',
         'processor_id': 'p',
         'resources': {
+            'models': [{'model_id': 'm', '_context': {'supports_tools': True}}],
             'knowledge_bases': [{'kb_id': 'kb', 'operations': ['retrieve', 'list']}],
             'tools': [{'tool_name': TOOL, 'source': 'plugin', 'source_id': OLD, 'operations': ['call']}],
         },
     }
 
 
-@pytest.mark.parametrize('native', [False, True])
+@pytest.mark.parametrize('native', [None, True])
 def test_standalone_agent_keeps_automatic_lookup_and_explicit_selection(native):
     agent = config()['ai']
     agent['allowed_tools'] = ['keep', TOOL]
     options = agent['runner_config'][LOCAL]
-    options['knowledge-tool-enabled'] = native
+    if native is not None:
+        options['knowledge-tool-enabled'] = native
     options['tools'] = []
     report = {'objects': [], 'manual': []}
     result = plan(
         'agent',
         {'uuid': 'a', 'config': agent},
         [],
-        {'m': ['func_call']},
         {'kb'},
         {'knowledge.read', 'plugin_tools'},
         receipt(),
@@ -78,15 +78,62 @@ def test_standalone_agent_keeps_automatic_lookup_and_explicit_selection(native):
     assert result['allowed_tools'] == ['keep']
     assert agent['allowed_tools'] == ['keep', TOOL]
     migrated = result['runner_config'][LOCAL]
-    assert migrated['knowledge-auto-retrieve'] and migrated['knowledge-tool-enabled']
+    assert migrated == options
     assert migrated['knowledge-bases'] == ['kb']
     assert report['objects'][0]['target'] == 'mixed'
+
+
+@pytest.mark.parametrize('option', ['excluded', 'disabled'])
+def test_conflicting_replacement_never_rewrites_explicit_settings(option):
+    cfg = config()['ai']
+    if option == 'excluded':
+        cfg['excluded_tools'] = ['knowledge']
+    else:
+        cfg['runner_config'][LOCAL]['knowledge-tool-enabled'] = False
+    report = {'objects': [], 'manual': []}
+    assert (
+        plan('agent', {'uuid': 'a', 'config': cfg}, [], {'kb'}, {'knowledge.read', 'plugin_tools'}, receipt(), report)
+        is None
+    )
+    assert 'disabled or conflicting' in report['manual'][0]
+
+
+@pytest.mark.parametrize('auto', [True, False])
+def test_explicit_retrieval_mode_and_third_party_selectors_survive(auto):
+    cfg = config()
+    opts = cfg['ai']['runner_config'][LOCAL]
+    opts['knowledge-auto-retrieve'] = auto
+    opts['knowledge-tool-enabled'] = True
+    report = {'objects': [], 'manual': []}
+    snap = receipt()
+    args = ['pipeline', {'uuid': 'p', 'config': cfg}, [], {'kb'}, {'knowledge.read', 'plugin_tools'}, snap, report]
+    result = plan(*args)
+    assert result['ai']['runner_config'][LOCAL] == {**opts, 'tools': ['keep']}
+    snap['resources']['tools'][0]['source_id'] = 'other/Docs'
+    assert plan(*args) is None
+    assert not report['manual']
+    assert opts['tools'] == [TOOL, 'keep']
+
+
+def test_fallback_only_tool_does_not_disable_automatic_retrieval():
+    cfg = config()
+    opts = cfg['ai']['runner_config'][LOCAL]
+    opts['model']['fallbacks'] = ['backup']
+    snapshot = receipt()
+    snapshot['resources']['models'][0]['_context']['supports_tools'] = False
+    report = {'objects': [], 'manual': []}
+    assert (
+        plan('pipeline', {'uuid': 'p', 'config': cfg}, [], {'kb'}, {'knowledge.read', 'plugin_tools'}, snapshot, report)
+        is None
+    )
+    assert 'fallback-only' in report['manual'][0]
+    assert 'knowledge-auto-retrieve' not in opts
 
 
 def test_planner_does_not_infer_authority_from_a_name():
     row = {'uuid': 'p', 'config': config()}
     snapshot = receipt()
-    args = ['pipeline', row, [], {'m': ['func_call']}, {'kb'}, {'plugin_tools', 'knowledge.read'}, snapshot]
+    args = ['pipeline', row, [], {'kb'}, {'plugin_tools', 'knowledge.read'}, snapshot]
     report = {'objects': [], 'manual': []}
     snapshot['resources']['tools'][0]['source_id'] = 'other/Docs'
     assert plan(*args, report) is None
@@ -95,9 +142,9 @@ def test_planner_does_not_infer_authority_from_a_name():
     args[-1]['resources']['tools'].append({'tool_name': 'knowledge'})
     assert plan(*args, report) is None and 'conflicting' in report['manual'][-1]
     args[-1] = receipt()
-    args[5] = {'knowledge.read'}
+    args[4] = {'knowledge.read'}
     assert plan(*args, report) is None
-    args[5].add('plugin_tools')
+    args[4].add('plugin_tools')
     opts = row['config']['ai']['runner_config'][LOCAL]
     opts['tools'] = []
     assert plan(*args, report) is None
@@ -107,7 +154,7 @@ def test_planner_does_not_infer_authority_from_a_name():
     opts['knowledge-bases'] = ['outside']
     assert plan(*args, report) is None and 'out-of-workspace' in report['manual'][-1]
     row['config']['ai']['runner']['id'] = 'external'
-    assert plan(*args, report) is None and 'external' in report['manual'][-1]
+    assert plan(*args, report) is None and 'tools[0]' in report['manual'][-1]
 
 
 @pytest.mark.parametrize(
@@ -155,20 +202,6 @@ async def test_cutover(tmp_path, backend):
             )
             await c.execute(sa.insert(Chunk).values(workspace_uuid='a', uuid='chunk', text='unique'))
             await c.execute(
-                sa.insert(ModelProvider).values(
-                    workspace_uuid='a',
-                    uuid='provider',
-                    name='fixture',
-                    requester='fixture',
-                    base_url='http://localhost',
-                )
-            )
-            await c.execute(
-                sa.insert(LLMModel).values(
-                    workspace_uuid='a', uuid='m', name='model', provider_uuid='provider', abilities=['func_call']
-                )
-            )
-            await c.execute(
                 sa.insert(LegacyPipeline).values(
                     workspace_uuid='a',
                     uuid='p',
@@ -209,7 +242,16 @@ async def test_cutover(tmp_path, backend):
                 .where(Bot.uuid == 'two')
                 .values(event_bindings=[route, {**route, 'id': 'deny', 'policy': {'plugins': {'enable_all': False}}}])
             )
+            for kind, cfg in [
+                ('event_processor', {}),
+                ('command_processor', {'plugin': {'id': 'example/welcome'}}),
+                ('agent', {**config()['ai'], 'excluded_tools': [TOOL]}),
+            ]:
+                await c.execute(
+                    sa.insert(Agent).values(workspace_uuid='a', uuid=kind, name=kind, kind=kind, config=cfg)
+                )
             result = await migrate(c, 'a', 'apply')
+            assert len(result['manual']) == 1, result
             assert 'split conflicting' in str(result['manual']), result
             assert result['objects'][0]['hooks'] == {'direct': True, 'one/r': True, 'two/r': True, 'two/deny': False}
             await c.execute(sa.update(Bot).values(event_bindings=[route]))
@@ -232,7 +274,7 @@ async def test_cutover(tmp_path, backend):
             assert (await migrate(c, 'b', 'apply'))['status'] == 'inactive'
             current = await c.scalar(sa.select(LegacyPipeline.config))
             opts = current['ai']['runner_config'][LOCAL]
-            assert opts['knowledge-tool-enabled'] and not opts['knowledge-auto-retrieve']
+            assert 'knowledge-tool-enabled' not in opts and not opts['knowledge-auto-retrieve']
             assert opts['tools'] == ['keep'] and opts['knowledge-bases'] == ['kb']
             assert await c.scalar(sa.select(KnowledgeBase.vector_index_state)) == {'status': 'ready'}
             assert (await c.scalars(sa.select(Chunk.text))).all() == ['unique']

@@ -158,13 +158,15 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
         config = {
             'model': {'primary': model},
             'knowledge-bases': bases or [kb],
-            'knowledge-tool-enabled': agent_config is not None or name in ('agent-support', 'once', 'no-lookup'),
             'knowledge-auto-retrieve': name not in ('agent-support', 'once', 'no-lookup', 'disabled', 'subset'),
             'retrieval-top-k': 1,
             'box-enabled': False,
             'enable-all-tools': enable_tools,
             'tools': [],
         }
+        # Exercise both Chat and standalone Agent defaults with the setting absent.
+        if name in ('disabled', 'tool-disabled', 'text-only-model', 'auto-support'):
+            config['knowledge-tool-enabled'] = False
         bot = create_route(client, name, LOCAL_RUNNER_ID, config, agent_config=agent_config)
         before = retrievals()
         data = send_bot_text(client, bot, question, session_id=name, secret='fixture-signature')
