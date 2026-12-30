@@ -906,6 +906,24 @@ Hypothesis reports adjacent actions as events and shrinks failing histories.
 Replay the same commit and seed with the command below, or run just
 `tests/daily/semantic/test_catalog_sequences.py` without the full-suite flag.
 
+After those 40 histories finish, the same test runs up to 32 additional
+histories on fresh databases. The first retries the rollback regression
+from [#4193](https://github.com/langbot-app/LangBot/pull/4193). For other
+histories, the planner enumerates the shortest legal paths to adjacent
+actions using the occupied IDs, pending import and previous action. It
+prefers paths covering more missing pairs, then shorter paths and a stable
+name order. Each step must pass the same storage and dispatch checks.
+
+See `catalog-guidance.json` in the Daily journeys artifact. It records the
+seed and commit, valid random hits, frozen plan, completed count and
+remaining pairs. Slot numbers are zero-based indexes into `KEYS`. On a
+guided failure, `plan[completed]` is the failing history. The report counts
+only completed histories. Residual gaps can remain when the budget runs
+out. This measures adjacency in the model catalog, not line or whole-system
+coverage. Set `LANGBOT_CATALOG_GUIDANCE` to a local file when replaying
+to capture the report. The locked Hypothesis statistics format is checked
+by the suite. Never use counts from invalid draws to skip a history.
+
 The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
 providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find
 `semantic-seed.txt` and `semantic.xml` in the Daily user journeys artifact.
