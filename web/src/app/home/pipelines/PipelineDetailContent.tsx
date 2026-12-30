@@ -19,7 +19,6 @@ import EntityTitleEditButton from '@/app/home/components/entity-basic-info/Entit
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
-import { httpClient } from '@/app/infra/http/HttpClient';
 import SensitiveToolsWarning, {
   collectSensitiveTools,
 } from '@/app/home/components/sensitive-tools/SensitiveToolsWarning';
@@ -73,7 +72,7 @@ export default function PipelineDetailContent({
     if (isCreateMode) return;
     let cancelled = false;
     setLoadFailed(false);
-    httpClient
+    backendClient
       .getPipeline(id)
       .then((response) => {
         if (!cancelled) setPipelineDetails(response.pipeline);
@@ -120,7 +119,7 @@ export default function PipelineDetailContent({
 
   async function saveBasicInfo(values: EntityBasicInfoValues) {
     try {
-      const result = await httpClient.updatePipeline(
+      const result = await backendClient.updatePipeline(
         id,
         values,
         pipelineDetails?.config_revision,

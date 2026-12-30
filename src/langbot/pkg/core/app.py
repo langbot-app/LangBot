@@ -114,16 +114,6 @@ class Application:
 
     # ======= Config manager =======
 
-    command_cfg: config_mgr.ConfigManager = None  # deprecated
-
-    pipeline_cfg: config_mgr.ConfigManager = None  # deprecated
-
-    platform_cfg: config_mgr.ConfigManager = None  # deprecated
-
-    provider_cfg: config_mgr.ConfigManager = None  # deprecated
-
-    system_cfg: config_mgr.ConfigManager = None  # deprecated
-
     instance_config: config_mgr.ConfigManager = None
 
     instance_id: config_mgr.ConfigManager = None  # used to identify the instance

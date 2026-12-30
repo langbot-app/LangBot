@@ -724,13 +724,6 @@ def suggest(paths):
     # Daily exercises paths outside the three installed PR groups. Make those
     # groups directly replayable when their UI, fixture or plugin changes.
     groups = 'src/langbot/pkg/api/http/controller/groups/'
-    legacy_knowledge = (
-        'web/src/app/home/knowledge/components/kb-migration-dialog/',
-        'web/src/app/home/knowledge/page.tsx',
-        groups + 'knowledge/migration.py',
-        'tests/daily/browser_migration.py',
-        'web/tests/daily/knowledge-migration.ts',
-    )
     account_panel = 'web/src/app/home/components/account-settings-dialog/AccountSettingsPanel.tsx'
     login = 'web/src/app/login/'
     password = 'web/src/app/home/components/password-change-dialog/'
@@ -743,6 +736,7 @@ def suggest(paths):
     peer = 'tests/daily/peer_core.py'
     daily_browser = {
         'editors': (
+            'web/src/app/home/knowledge/page.tsx',
             'web/src/app/home/components/models-dialog/component/provider-form/ProviderForm.tsx',
             'web/src/app/home/knowledge/components/kb-form/KBForm.tsx',
             'web/src/app/home/workflows/WorkflowDetailContent.tsx',
@@ -842,8 +836,6 @@ def suggest(paths):
             groups + 'box.py',
             groups + 'workspaces.py',
         ),
-        'migration': legacy_knowledge,
-        'dismissal': legacy_knowledge,
         'sharing': (
             'web/src/app/home/components/space-share/PromptLibrary',
             'web/src/app/home/components/space-share/SharePromptDialog.tsx',

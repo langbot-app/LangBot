@@ -297,7 +297,7 @@ Runtime 会加载清单指定的 `Page` 子类。仅使用 HTML 的页面可以�
 页面 JS (langbot.api)
   → postMessage (langbot:api)
     → page.tsx (PluginPageIframe)
-      → httpClient.pluginPageApi()
+      → backendClient.pluginPageApi()
         → POST /api/v1/plugins/{author}/{name}/page-api
           → LangBot handler
             → WebSocket (LangBotToRuntimeAction.PAGE_API)

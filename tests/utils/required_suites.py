@@ -103,8 +103,6 @@ REQUIRED_CONTRACTS = {
             'pluginpages',
             'editors',
             'sequences',
-            'migration',
-            'dismissal',
             'commands',
             'devices',
             'authenticator',

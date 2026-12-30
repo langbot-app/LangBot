@@ -76,15 +76,6 @@ from .agent_run_support import (
 )
 
 
-class _RuntimeActionName:
-    def __init__(self, value: str):
-        self.value = value
-
-
-def _plugin_runtime_action(name: str, value: str) -> Any:
-    return getattr(PluginToRuntimeAction, name, _RuntimeActionName(value))
-
-
 _HOST_RESERVED_QUERY_VAR_PREFIXES = (
     '_host_',
     '_pipeline_bound_',
@@ -108,15 +99,6 @@ _HOST_RESERVED_QUERY_VAR_KEYS = frozenset(
 def _is_host_reserved_query_var(key: str) -> bool:
     """Return whether a Query variable controls Host authorization or runtime state."""
     return key in _HOST_RESERVED_QUERY_VAR_KEYS or key.startswith(_HOST_RESERVED_QUERY_VAR_PREFIXES)
-
-
-class _RawAction:
-    def __init__(self, value: str):
-        self.value = value
-
-
-def _langbot_to_runtime_action(enum_name: str, fallback_value: str) -> Any:
-    return getattr(LangBotToRuntimeAction, enum_name, _RawAction(fallback_value))
 
 
 _serialize_plugin_api_result = capabilities.plain
@@ -2013,6 +1995,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     },
                 )
 
+        @self.action(PluginToRuntimeAction.REPLY_STREAM)
         async def reply_stream(data: dict[str, Any]) -> handler.ActionResponse:
             """Explicit reply delivery authorized by the frozen event_reply permission."""
             from ..agent.runner.reply_stream import ReplyStreamRequest
@@ -2058,10 +2041,6 @@ class RuntimeConnectionHandler(handler.Handler):
                 return handler.ActionResponse.success(data={'result': result})
             except Exception as exc:
                 return handler.ActionResponse.error(f'Streaming reply failed: {exc}')
-
-        reply_stream_action = getattr(PluginToRuntimeAction, 'REPLY_STREAM', None)
-        if reply_stream_action is not None:
-            self.action(reply_stream_action)(reply_stream)
 
         @self.action(PluginToRuntimeAction.CALL_TOOL)
         async def call_tool(data: dict[str, Any]) -> handler.ActionResponse:
@@ -2702,7 +2681,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 )
                 return _make_rag_error_response(e, 'RetrievalError', kb_id=kb_id)
 
-        @self.action(_plugin_runtime_action('READ_KNOWLEDGE_BASE', 'read_knowledge_base'))
+        @self.action(PluginToRuntimeAction.READ_KNOWLEDGE_BASE)
         async def read_knowledge_base(data: dict[str, Any]) -> handler.ActionResponse:
             action_context, _ = await self._require_plugin_action_context()
             scope, error = await self._authorize_passage_read(data, action_context)
@@ -3198,13 +3177,9 @@ class RuntimeConnectionHandler(handler.Handler):
         )
 
     async def notify_plugin_diagnostic(self, diagnostic: dict[str, Any]) -> dict[str, Any]:
-        """Notify the plugin runtime about a best-effort plugin diagnostic.
-
-        This intentionally uses the raw protocol string instead of a SDK enum so
-        LangBot can keep running with older langbot-plugin versions.
-        """
+        """Notify the plugin runtime about a best-effort plugin diagnostic."""
         return await self.call_action(
-            _langbot_to_runtime_action('PLUGIN_DIAGNOSTIC', 'plugin_diagnostic'),
+            LangBotToRuntimeAction.PLUGIN_DIAGNOSTIC,
             diagnostic,
             timeout=5,
         )
@@ -3487,9 +3462,7 @@ class RuntimeConnectionHandler(handler.Handler):
     async def list_plugin_registrations(self, include_plugins):
         from langbot_plugin.entities.io.errors import ActionCallError
 
-        action = getattr(LangBotToRuntimeAction, 'LIST_PLUGIN_REGISTRATIONS', None)
-        if action is None:
-            return None
+        action = LangBotToRuntimeAction.LIST_PLUGIN_REGISTRATIONS
         try:
             result = await self.call_action(action, {'include_plugins': include_plugins}, timeout=10)
         except ActionCallError as exc:
@@ -3574,7 +3547,7 @@ class RuntimeConnectionHandler(handler.Handler):
         bytes are read back here so callers receive the package inline.
         """
         result = await self.call_action(
-            _langbot_to_runtime_action('BUILD_PLUGIN_PACKAGE', 'build_plugin_package'),
+            LangBotToRuntimeAction.BUILD_PLUGIN_PACKAGE,
             {
                 'plugin_author': plugin_author,
                 'plugin_name': plugin_name,
@@ -3606,7 +3579,7 @@ class RuntimeConnectionHandler(handler.Handler):
     ) -> dict[str, Any]:
         """Commit and push a debug plugin's working directory to GitHub."""
         return await self.call_action(
-            _langbot_to_runtime_action('GIT_SYNC_PLUGIN', 'git_sync_plugin'),
+            LangBotToRuntimeAction.GIT_SYNC_PLUGIN,
             {
                 'plugin_author': plugin_author,
                 'plugin_name': plugin_name,

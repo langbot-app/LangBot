@@ -25,7 +25,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Checkbox } from '@/components/ui/checkbox';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { useSpaceBind } from './useSpaceBind';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
@@ -159,12 +159,12 @@ export default function ShareToSpaceDialog({
     setMode('new');
     setTarget(null);
     setOwned([]);
-    httpClient
+    backendClient
       .getSpaceShareContext()
       .then(async (c) => {
         setCtx(c);
         if (!c?.space_connected || !c.has_creator_profile) return;
-        const res = await httpClient
+        const res = await backendClient
           .listMySpaceItems(itemType)
           .catch(() => ({ items: [] as SpaceOwnedItem[] }));
         const items = (res.items || []).filter(

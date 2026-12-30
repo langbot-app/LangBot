@@ -54,10 +54,8 @@ test('catalog filters every page and recommendations cannot reintroduce incompat
   const requests = [];
   const catalog = load('../../src/app/home/agents/runner-marketplace.ts', {
     '@/app/infra/entities/plugin': entities,
-    '@/app/infra/http/HttpClient': {
-      httpClient: { getPlugins: async () => ({ plugins: [] }) },
-    },
     '@/app/infra/http': {
+      backendClient: { getPlugins: async () => ({ plugins: [] }) },
       getCloudServiceClient: async () => ({
         searchMarketplaceExtensions: async (request) => {
           requests.push(request);

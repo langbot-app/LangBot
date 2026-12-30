@@ -736,7 +736,7 @@ async def vector_search(
         query_text: 原始查询文本，用于全文检索和混合检索
 
     Returns:
-        搜索结果列表（包含 id, score, metadata 等字段）
+        搜索结果列表（包含 id, distance, metadata 等字段）
     """
 
 # 调用示例
@@ -747,11 +747,11 @@ results = await self.plugin.vector_search(
     search_type="hybrid",
     query_text="搜索查询",
 )
-# 返回格式: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# 返回格式: [{"id": "chunk_0", "distance": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
 ```
 
 <Info>
-`vector_search` 返回的每个结果为 dict，包含 `id`（向量 ID）、`score`（距离分数）和 `metadata`（写入时附带的元数据）三个字段。如果需要在检索结果中返回文本内容，请在摄取阶段将文本存入 metadata 中。
+`vector_search` 返回的每个结果为 dict，包含 `id`（向量 ID）、`distance`（距离越小越相关）和 `metadata`（写入时附带的元数据）三个字段。如果需要在检索结果中返回文本内容，请在摄取阶段将文本存入 metadata 中。
 </Info>
 
 ### 向量删除

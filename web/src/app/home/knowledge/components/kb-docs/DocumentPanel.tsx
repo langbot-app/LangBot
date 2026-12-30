@@ -25,7 +25,7 @@ import type {
   KnowledgeDocument,
 } from '@/app/infra/entities/api';
 import type { CustomApiError } from '@/app/infra/entities/common';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import {
@@ -302,7 +302,7 @@ export default function DocumentPanel({
     if (!needsRead) return;
     const controller = new AbortController();
     setFailed(false);
-    httpClient
+    backendClient
       .getKnowledgeDocument(kbId, id, {
         workspaceUuid,
         signal: controller.signal,
@@ -476,7 +476,7 @@ export default function DocumentPanel({
     const images = [];
     // Commit the whole selection in one edit so a failed upload changes no text.
     for (const file of files) {
-      const { id } = await httpClient.uploadKnowledgeImage(
+      const { id } = await backendClient.uploadKnowledgeImage(
         kbId,
         file,
         workspaceUuid,
@@ -502,14 +502,14 @@ export default function DocumentPanel({
     setError('');
     try {
       const doc = draft.initial
-        ? await httpClient.saveKnowledgeDocument(
+        ? await backendClient.saveKnowledgeDocument(
             kbId,
             id,
             draft.initial.version,
             draft.markdown,
             { workspaceUuid },
           )
-        : await httpClient.createKnowledgeDocument(
+        : await backendClient.createKnowledgeDocument(
             kbId,
             fileName,
             draft.markdown,

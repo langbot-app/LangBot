@@ -52,17 +52,10 @@ def _extract_text(msg: Message) -> str:
     return ""
 
 
-def _vector_result_sort_key(result: dict) -> tuple[int, float]:
-    """Prefer lower distance; fall back to legacy score-as-distance."""
+def distance_sort_key(result: dict) -> float:
+    """Rank smaller distances first and leave unmeasured hits last."""
     distance = result.get("distance")
-    if isinstance(distance, (int, float)):
-        return (0, float(distance))
-
-    score = result.get("score")
-    if isinstance(score, (int, float)):
-        return (1, float(score))
-
-    return (2, float("inf"))
+    return float(distance) if isinstance(distance, (int, float)) else float("inf")
 
 
 def _merge_query_results(by_id: dict[str, dict], results: list[dict], search_type) -> int:
@@ -72,9 +65,7 @@ def _merge_query_results(by_id: dict[str, dict], results: list[dict], search_typ
     vector_only = getattr(search_type, "value", search_type) == "vector"
     for result in results:
         rid = result["id"]
-        if rid not in by_id or (
-            vector_only and _vector_result_sort_key(result) < _vector_result_sort_key(by_id[rid])
-        ):
+        if rid not in by_id or (vector_only and distance_sort_key(result) < distance_sort_key(by_id[rid])):
             by_id[rid] = result
     return len(by_id) - previous_count
 
@@ -349,7 +340,7 @@ async def _retrieve_multi_query(
             f"[Multi-Query] Query [{i}] returned {len(results)} results ({new_count} new)"
         )
 
-    merged = sorted(by_id.values(), key=_vector_result_sort_key)[:fetch_k]
+    merged = sorted(by_id.values(), key=distance_sort_key)[:fetch_k]
     logger.info(
         f"[Multi-Query] Merged: {len(by_id)} unique results, returning {len(merged)}"
     )
@@ -405,7 +396,7 @@ async def _retrieve_step_back(
             f"[Step-Back] {label} query returned {len(results)} results ({new_count} new)"
         )
 
-    merged = sorted(by_id.values(), key=_vector_result_sort_key)[:fetch_k]
+    merged = sorted(by_id.values(), key=distance_sort_key)[:fetch_k]
     logger.info(
         f"[Step-Back] Merged: {len(by_id)} unique results, returning {len(merged)}"
     )

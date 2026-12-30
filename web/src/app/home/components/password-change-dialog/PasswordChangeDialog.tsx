@@ -22,7 +22,7 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 interface PasswordChangeDialogProps {
   open: boolean;
@@ -82,13 +82,13 @@ export default function PasswordChangeDialog({
     setIsSubmitting(true);
     try {
       if (hasPassword) {
-        await httpClient.changePassword(
+        await backendClient.changePassword(
           values.currentPassword!,
           values.newPassword,
         );
         toast.success(t('common.changePasswordSuccess'));
       } else {
-        await httpClient.setPassword(values.newPassword, undefined);
+        await backendClient.setPassword(values.newPassword, undefined);
         toast.success(t('account.passwordSetSuccess'));
       }
       form.reset();

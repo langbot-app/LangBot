@@ -11,8 +11,9 @@ import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { sidebarConfigList } from '@/app/home/components/home-sidebar/sidbarConfigList';
 import { HeartFilledIcon } from '@radix-ui/react-icons';
 import langbotIcon from '@/app/assets/langbot-logo.webp';
-import { systemInfo, httpClient } from '@/app/infra/http/HttpClient';
 import {
+  systemInfo,
+  backendClient,
   clearUserInfo,
   getCloudServiceClientSync,
   useCurrentWorkspace,
@@ -290,7 +291,7 @@ async function waitForMCPRefreshTask(taskId: number) {
   const deadline = Date.now() + MCP_REFRESH_TIMEOUT_MS;
 
   while (Date.now() < deadline) {
-    const task = await httpClient.getAsyncTask(taskId);
+    const task = await backendClient.getAsyncTask(taskId);
     if (task.runtime.done) return task;
     await sleep(MCP_REFRESH_POLL_INTERVAL_MS);
   }
@@ -299,12 +300,14 @@ async function waitForMCPRefreshTask(taskId: number) {
 }
 
 async function refreshEnabledMCPConnections() {
-  const resp = await httpClient.getMCPServers();
+  const resp = await backendClient.getMCPServers();
   const enabledServers = resp.servers.filter((server) => server.enable);
   if (enabledServers.length === 0) return;
 
   const taskResults = await Promise.allSettled(
-    enabledServers.map((server) => httpClient.testMCPServer(server.name, {})),
+    enabledServers.map((server) =>
+      backendClient.testMCPServer(server.name, {}),
+    ),
   );
   const taskIds: number[] = [];
 
@@ -498,7 +501,7 @@ function NavItems({
         : targetPluginItem.id;
 
     if (pluginOpType === PluginOperationType.UPDATE) {
-      httpClient
+      backendClient
         .upgradePlugin(author, name)
         .then((res) => {
           addPluginTask({
@@ -521,7 +524,7 @@ function NavItems({
       return;
     }
 
-    httpClient
+    backendClient
       .removePlugin(author, name, deleteData)
       .then((res) => {
         asyncTask.startTask(res.task_id);
@@ -1994,7 +1997,7 @@ export default function HomeSidebar({
     if (storedEmail) {
       setUserEmail(storedEmail);
     } else {
-      httpClient
+      backendClient
         .getUserInfo()
         .then((info) => {
           setUserEmail(info.user);

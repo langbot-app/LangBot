@@ -34,7 +34,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 import { uiLocale } from '@/i18n/locale';
 type StatusState = 'ok' | 'disabled' | 'failed' | null;
@@ -71,15 +71,15 @@ export default function SystemStatusCard({
   const fetchStatus = useCallback(async () => {
     try {
       const [plugin, box] = await Promise.all([
-        httpClient.getPluginSystemStatus().catch(() => null),
-        httpClient.getBoxRuntimeStatus().catch(() => null),
+        backendClient.getPluginSystemStatus().catch(() => null),
+        backendClient.getBoxRuntimeStatus().catch(() => null),
       ]);
       // Sessions only exist on a reachable Box; skip the request otherwise
       // instead of polling an endpoint that can only fail.
       const sessions =
         box?.hidden || !box?.available
           ? []
-          : await httpClient
+          : await backendClient
               .getBoxSessions()
               .catch(() => [] as BoxSessionInfo[]);
       setPluginStatus(plugin);

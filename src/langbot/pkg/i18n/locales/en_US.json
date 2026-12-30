@@ -165,7 +165,6 @@
   "This edition supports one Workspace per instance": "This edition supports one Workspace per instance",
   "Cloud Workspaces are created by the SaaS control plane": "Cloud Workspaces are created by the SaaS control plane",
   "Login with your LangBot Account to accept this invitation": "Login with your LangBot Account to accept this invitation",
-  "RAG migration is not needed": "RAG migration is not needed",
   "New Agent": "New Agent",
   "New Chat": "New Chat",
   "Provider {provider} does not support {model_type} models": "Provider {provider} does not support {model_type} models",
