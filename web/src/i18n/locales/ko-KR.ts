@@ -1487,6 +1487,8 @@ const koKR = {
     revoked: '페어링 해제됨',
     expiredStatus: '페어링 만료됨',
     adapter: '어댑터 없음',
+    profileHint:
+      '페어링할 때 프로필 이름을 지정했다면 default를 해당 이름으로 바꾸세요.',
     offlineHint:
       '기존 연결 설정은 유지되며 작업이 다른 기기로 옮겨지지 않습니다. 해당 기기에서 연결 상태를 확인하세요.',
     trust:

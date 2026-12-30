@@ -1482,6 +1482,8 @@ const enUS = {
     revoked: 'Revoked',
     expiredStatus: 'Pairing expired',
     adapter: 'Adapter missing',
+    profileHint:
+      'For a named profile, replace default with the profile you chose when pairing.',
     offlineHint:
       'Bindings are retained. Jobs stay on this machine. Check the connection there.',
     trust:

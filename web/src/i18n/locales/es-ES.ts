@@ -1512,6 +1512,8 @@ const esES = {
     revoked: 'Revocado',
     expiredStatus: 'Vinculación caducada',
     adapter: 'Falta el adaptador',
+    profileHint:
+      'Si elegiste un nombre de perfil al vincular el equipo, sustituye default por ese nombre.',
     offlineHint:
       'Las asignaciones se conservan. Las tareas no cambian de equipo. Comprueba la conexión local.',
     trust:

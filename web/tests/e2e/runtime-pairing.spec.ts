@@ -129,6 +129,7 @@ test('pairing stays private and survives a pending inventory refresh before rede
   const row = page.getByRole('article', { name: 'Office' });
   await expect(row).toContainText('lbctl 1.2.3');
   await expect(row).toContainText('Installed, not authorized');
+  await expect(row).toContainText('For a named profile');
   await expect(row).toContainText('Adapter missing');
   await expect(row).toContainText('Authorized');
   await expect(row).toContainText('Not detected');
@@ -172,7 +173,8 @@ test('changing name and sharing retains identity, reviews bindings before revoke
   ]);
   const item = page.getByRole('article', { name: desk.name });
   await expect(item).toContainText('Offline');
-  await expect(item).toContainText('lbctl runtime connect');
+  await expect(item).toContainText('lbctl runtime connect --profile default');
+  await expect(item).toContainText('For a named profile');
   await expect(item.getByRole('link', { name: /Create agent/ })).toHaveCount(0);
   await item.getByRole('button', { name: 'Edit' }).click();
   const dialog = page.getByRole('dialog');
@@ -333,6 +335,7 @@ test('prompts, new agents and chats use a machine only after an explicit selecti
     en_US: 'OpenCode · Work laptop',
     zh_Hans: 'OpenCode · Work laptop',
   };
+  const other = 'runtime:other-LocalAgent/opencode';
   const tab = pipelineMetadata().configs[0];
   const selector = tab.stages[0];
   const runner = {
@@ -344,12 +347,15 @@ test('prompts, new agents and chats use a machine only after an explicit selecti
           {
             ...selector.config[0],
             default: runtime,
-            options: [{ name: runtime, label }],
+            options: [
+              { name: runtime, label },
+              { name: other, label },
+            ],
           },
         ],
       },
-      {
-        name: runtime,
+      ...[runtime, other].map((name) => ({
+        name,
         label,
         config: [
           {
@@ -360,7 +366,7 @@ test('prompts, new agents and chats use a machine only after an explicit selecti
             default: [],
           },
         ],
-      },
+      })),
     ],
   };
   await page.route('**/api/v1/agents/_/metadata', (route) =>
@@ -403,7 +409,15 @@ test('prompts, new agents and chats use a machine only after an explicit selecti
     .filter({ hasText: 'Choose a runner' });
   await expect(apply).toBeDisabled();
   await select.click();
-  await page.getByRole('option', { name: label.en_US }).click();
+  await expect(
+    page.getByRole('option', {
+      name: label.en_US + ' #other-LocalAgent',
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page
+    .getByRole('option', { name: label.en_US + ' #LocalAgent', exact: true })
+    .click();
   await expect(apply).toBeEnabled();
   await expect(page.getByText(/Messages, attachments/)).toBeVisible();
   await page.getByRole('radio', { name: 'Chat', exact: true }).click();

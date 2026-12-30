@@ -1388,6 +1388,7 @@ const zhHant = {
     revoked: '已撤銷',
     expiredStatus: '配對已過期',
     adapter: '缺少介面卡',
+    profileHint: '若配對時指定了設定檔名稱，請將指令中的 default 換成該名稱。',
     offlineHint: '保留原有綁定，工作不會轉至其他機器。請在執行機檢查連線。',
     trust: '在執行機執行 {{command}} 預覽權限，確認後加上 --yes 核准。',
     choose:

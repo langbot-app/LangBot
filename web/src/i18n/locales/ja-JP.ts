@@ -1487,6 +1487,8 @@ const jaJP = {
     revoked: '解除済み',
     expiredStatus: 'ペアリング期限切れ',
     adapter: 'アダプターなし',
+    profileHint:
+      'ペアリング時にプロファイル名を指定した場合は、default をその名前に置き換えてください。',
     offlineHint:
       '設定は維持され、自動で他のマシンに切り替わりません。接続を確認してください。',
     trust:

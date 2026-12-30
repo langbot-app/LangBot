@@ -1390,6 +1390,7 @@ const zhHans = {
     revoked: '已撤销',
     expiredStatus: '配对已过期',
     adapter: '缺少适配器',
+    profileHint: '如果配对时指定了配置名，请把命令中的 default 换成该名称。',
     offlineHint: '原绑定会保留，任务不会转到其他机器。请在执行机上检查连接。',
     trust: '在执行机运行 {{command}} 预览权限，确认后加 --yes 批准。',
     choose: '在终端核对路径和参数，输入要授权的程序 ID。直接回车可只配对。',

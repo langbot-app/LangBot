@@ -1522,6 +1522,8 @@ const ptBR = {
     revoked: 'Revogado',
     expiredStatus: 'Pareamento expirado',
     adapter: 'Adaptador ausente',
+    profileHint:
+      'Se você nomeou o perfil ao parear, substitua default pelo nome escolhido.',
     offlineHint:
       'Os vínculos são mantidos. As tarefas não mudam de máquina. Verifique a conexão local.',
     trust:

@@ -1481,6 +1481,8 @@ const viVN = {
     revoked: 'Đã thu hồi',
     expiredStatus: 'Hết hạn ghép nối',
     adapter: 'Thiếu bộ điều hợp',
+    profileHint:
+      'Nếu bạn đã đặt tên hồ sơ khi ghép nối, hãy thay default bằng tên đó.',
     offlineHint:
       'Giữ nguyên liên kết và không chuyển việc sang máy khác. Kiểm tra kết nối trên máy.',
     trust:

@@ -108,6 +108,14 @@ function Programs({
           );
         })}
       </ul>
+      {item.mine &&
+        item.paired &&
+        item.online &&
+        programs.some((program) => program.status === 'unapproved') && (
+          <p className="px-4 pb-3 text-xs text-muted-foreground sm:px-5">
+            {t('runtimeMachines.profileHint')}
+          </p>
+        )}
       {missing.length > 0 && missing.length !== programs.length && (
         <button
           className="inline-flex items-center gap-1 px-4 pb-3 text-xs text-muted-foreground hover:text-foreground sm:px-5"
@@ -238,7 +246,12 @@ export default function RuntimeCard({
       {active && !item.online && (
         <p className="px-4 pt-3 text-sm text-muted-foreground sm:px-5">
           {t('runtimeMachines.offlineHint')}{' '}
-          {item.mine && item.paired && <code>lbctl runtime connect</code>}
+          {item.mine && item.paired && (
+            <>
+              <code>lbctl runtime connect --profile default</code>{' '}
+              {t('runtimeMachines.profileHint')}
+            </>
+          )}
           {native && <code>lbctl status</code>}
         </p>
       )}
