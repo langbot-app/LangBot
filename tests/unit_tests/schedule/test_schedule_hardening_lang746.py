@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 from langbot.pkg.api.http.service.schedule import ScheduleService
+from langbot.pkg.entity.errors.schedule import ScheduleChanged
 from langbot.pkg.entity.persistence import agent_run, monitoring, skill, user  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
@@ -421,6 +422,85 @@ async def test_restoring_a_workflow_start_clears_its_archive_but_keeps_a_manual_
             await repository.resume_task(WORKSPACE, restored.uuid, next_run_at=due)
             resumed = await repository.get_task(WORKSPACE, restored.uuid)
             assert resumed.status == 'active' and not resumed.manual_paused and resumed.next_run_at == due
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('pause', [True, False])
+@pytest.mark.parametrize('overlap', [False, True])
+async def test_workflow_rename_preserves_a_concurrent_schedule_toggle(monkeypatch, pause, overlap):
+    engine, repository = await _repository()
+    reconciler = WorkflowScheduleReconciler(repository)
+    node = {'start_step_id': 's', 'schedule_type': 'cron', 'cron_expression': '0 9 * * *'}
+    try:
+        (task,) = await reconciler.reconcile_workflow(WORKSPACE, 'wf', [node])
+        if not pause:
+            await repository.pause_task(WORKSPACE, task.uuid)
+        due = dt.datetime(2099, 1, 1, 9)
+
+        async def toggle():
+            if pause:
+                await repository.pause_task(WORKSPACE, task.uuid)
+            else:
+                await repository.resume_task(WORKSPACE, task.uuid, next_run_at=due)
+
+        if overlap:
+            read = repository.list_tasks
+
+            async def toggle_after_snapshot(*args, **kwargs):
+                snapshot = await read(*args, **kwargs)
+                await toggle()
+                return snapshot
+
+            monkeypatch.setattr(repository, 'list_tasks', toggle_after_snapshot)
+        else:
+            await toggle()
+        await reconciler.reconcile_workflow(WORKSPACE, 'wf', [{**node, 'name': 'Renamed'}])
+        saved = await repository.get_task(WORKSPACE, task.uuid)
+        assert saved.name == 'Renamed'
+        assert saved.manual_paused is pause
+        assert saved.status == ('paused' if pause else 'active')
+        assert saved.next_run_at == (None if pause else due)
+        ready = await repository.horizon_scan(dt.datetime.max)
+        assert [row['task_uuid'] for row in ready] == ([] if pause else [task.uuid])
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('winner', ['newer_revision', 'removed_start', 'second_toggle'])
+async def test_workflow_projection_does_not_overwrite_a_newer_winner(monkeypatch, winner):
+    engine, repository = await _repository()
+    reconciler = WorkflowScheduleReconciler(repository)
+    node = {'start_step_id': 's', 'name': 'Original', 'schedule_type': 'cron', 'cron_expression': '0 9 * * *'}
+    try:
+        (task,) = await reconciler.reconcile_workflow(WORKSPACE, 'wf', [node], source_revision=1)
+        update = repository.update_task
+        attempts = []
+
+        async def intervene(workspace, task_uuid, values, **kwargs):
+            attempts.append(kwargs.get('expected_version'))
+            if winner == 'newer_revision':
+                await update(workspace, task_uuid, name='Newest', source_revision=3)
+            elif winner == 'removed_start':
+                await update(workspace, task_uuid, status='archived', enabled=False, next_run_at=None)
+            elif len(attempts) == 1:
+                await update(workspace, task_uuid, status='paused', manual_paused=True, next_run_at=None)
+            else:
+                await update(workspace, task_uuid, status='active', manual_paused=False, next_run_at=task.next_run_at)
+            return await update(workspace, task_uuid, values, **kwargs)
+
+        monkeypatch.setattr(repository, 'update_task', intervene)
+        rename = reconciler.reconcile_workflow(WORKSPACE, 'wf', [{**node, 'name': 'Late'}], source_revision=2)
+        if winner == 'newer_revision':
+            (newest,) = await rename
+            assert newest.source_revision == 3 and newest.name == 'Newest'
+        else:
+            with pytest.raises(ScheduleChanged):
+                await rename
+            saved = await repository.get_task(WORKSPACE, task.uuid)
+            assert saved.name == 'Original'
+            assert saved.status == ('archived' if winner == 'removed_start' else 'active')
+        assert attempts == ([1, 2] if winner == 'second_toggle' else [1])
     finally:
         await engine.dispose()
 

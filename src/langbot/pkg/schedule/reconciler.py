@@ -178,6 +178,34 @@ class WorkflowScheduleReconciler:
             values['next_run_at'] = None
         return values
 
+    async def _update_start(self, workspace_uuid, workflow_uuid, node, source_revision, row):
+        updater = getattr(self.repository, 'update_task', None)
+        if not callable(updater):
+            raise RuntimeError('scheduler repository does not support task updates')
+        task_uuid = _value(row, 'uuid')
+
+        async def project(current):
+            revision = _value(current, 'source_revision')
+            if source_revision is not None and revision is not None and int(revision) > source_revision:
+                return current
+            values = self._task_values(workspace_uuid, workflow_uuid, node, source_revision, current)
+            values.pop('workspace_uuid', None)
+            version = _value(current, 'schedule_version')
+            guard = {'expected_version': version} if version is not None else {}
+            return await _await(updater(workspace_uuid, task_uuid, values, **guard))
+
+        try:
+            return await project(row)
+        except ValueError as exc:
+            if getattr(exc, 'code', None) != 'config_conflict':
+                raise
+            # A pause, resume or dispatch committed after list_tasks. Recompute
+            # once from that state, still guarding against another concurrent edit.
+            current = await _await(self.repository.get_task(workspace_uuid, task_uuid))
+            if current is None or (_value(current, 'status') == 'archived' and _value(row, 'status') != 'archived'):
+                raise
+            return await project(current)
+
     async def reconcile_workflow(
         self,
         workspace_uuid: str,
@@ -205,22 +233,14 @@ class WorkflowScheduleReconciler:
             step_id = self._node_id(node)
             seen.add(step_id)
             row = existing.get(step_id)
-            if row is not None and _value(row, 'source_revision') is not None and source_revision is not None:
-                if int(_value(row, 'source_revision')) > source_revision:
-                    projected.append(row)
-                    continue
-            values = self._task_values(workspace_uuid, workflow_uuid, node, source_revision, row)
             if row is None:
                 creator = getattr(self.repository, 'create_task', None)
                 if not callable(creator):
                     raise RuntimeError('scheduler repository does not support task creation')
+                values = self._task_values(workspace_uuid, workflow_uuid, node, source_revision)
                 result = await _await(creator(workspace_uuid, values))
             else:
-                updater = getattr(self.repository, 'update_task', None)
-                if not callable(updater):
-                    raise RuntimeError('scheduler repository does not support task updates')
-                values.pop('workspace_uuid', None)
-                result = await _await(updater(workspace_uuid, _value(row, 'uuid'), values))
+                result = await self._update_start(workspace_uuid, workflow_uuid, node, source_revision, row)
             projected.append(result)
 
         archive = getattr(self.repository, 'archive_task', None)
