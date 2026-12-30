@@ -9,7 +9,7 @@ export const apiUrl = process.env.LANGBOT_RUNNER_API_URL!;
 export const pipelineId = process.env.LANGBOT_RUNNER_PIPELINE_ID!;
 
 export async function openApp(page: Page, initialPath: string) {
-  await openRunnerPage(page, token, initialPath);
+  return openRunnerPage(page, token, initialPath);
 }
 
 export async function extensionFileChooser(page: Page) {
