@@ -54,6 +54,7 @@ from ..entity.persistence import plugin as persistence_plugin
 from ..entity.persistence import bstorage as persistence_bstorage
 from ..provider.modelmgr import errors as model_errors
 from ..provider.modelmgr import requester as model_requester
+from ..provider.modelmgr.request_budget import RequestBudget
 from ..entity.persistence import bot as persistence_bot
 
 from ..workspace.errors import WorkspaceNotFoundError
@@ -151,6 +152,19 @@ async def _count_history_suffix(
         else:
             lo = mid + 1
     return {'history_start': selected, 'tokens': tokens}
+
+
+def _knowledge_input_budget(model, funcs, extra):
+    budget = RequestBudget.from_call(model, extra)
+    if budget is None:
+        return None
+
+    async def count(messages):
+        return await model.provider.requester.count_tokens(
+            model=model, messages=messages, funcs=funcs, extra_args=extra
+        )
+
+    return budget, count
 
 
 def _tool_call_timeout_seconds(ap: Any) -> float:
@@ -1873,6 +1887,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     [provider_message.Message.model_validate(message) for message in messages],
                     session,
                     get_session_registry(),
+                    input_budget=_knowledge_input_budget(llm_model, effective_funcs, extra_args),
                 )
             try:
                 result = await capabilities.invoke_llm(
@@ -1978,6 +1993,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 messages_obj,
                 session,
                 get_session_registry(),
+                input_budget=_knowledge_input_budget(llm_model, effective_funcs, effective_extra_args),
             )
             try:
                 async with aclosing(

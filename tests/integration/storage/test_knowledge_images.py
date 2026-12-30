@@ -16,6 +16,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, Num
 
 from langbot_plugin.api.entities.builtin.provider.message import Message
 from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.provider.modelmgr.request_budget import RequestBudget
 from langbot.pkg.entity.persistence.artifact import ArtifactReference
 from langbot.pkg.entity.persistence.rag import KnowledgeBase
 from langbot.pkg.rag.knowledge import document_images, vision
@@ -80,7 +81,7 @@ def _images(parts):
     ]
 
 
-async def _resolve(d, query, payload):
+async def _resolve(d, query, payload, input_budget=None):
     messages = [Message(role='tool', content=json.dumps(payload), tool_call_id='lookup')]
     resolved = await vision.with_knowledge_images(
         d.ap,
@@ -90,6 +91,7 @@ async def _resolve(d, query, payload):
         messages,
         {'run_id': 'run'},
         SimpleNamespace(is_resource_allowed=lambda *args: True),
+        input_budget=input_budget,
     )
     assert messages[0].content == json.dumps(payload)
     return resolved[-1].content
@@ -171,6 +173,16 @@ async def test_pdf_uses_only_figures_from_matching_page(documents, artifact_repl
     pixels = _images(parts)
     assert len(pixels) == 1 and pixels[0][2] > 240 and pixels[0][0] < 10
     assert 'unavailable' not in str(parts)
+
+    # Host-side injection happens after Runner planning. Test a real selected PDF page
+    # and provenance caption together, not a synthetic Runner message estimate.
+    async def count(selected):
+        return 60 + sum(
+            23 if p.type == 'image_base64' else 7 for m in selected if isinstance(m.content, list) for p in m.content
+        )
+
+    assert _images(await _resolve(d, query, page, (RequestBudget(128, 16, 30), count))) == pixels
+    assert await _resolve(d, query, page, (RequestBudget(128, 16, 29), count)) == json.dumps(page)
     # Query results also supply the page when the passage itself has no unique anchor.
     hit = {'id': 'c2', 'metadata': {'file_id': file.uuid}, 'content': [{'page': 2, 'text': 'Terminal'}]}
     vision.remember_hits(query, d.kb_id, [hit])

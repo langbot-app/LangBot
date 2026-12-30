@@ -22,6 +22,7 @@ from .host_models import AgentEventEnvelope, AgentBinding
 from .resource_policy import ResourcePolicyProjector
 from ...provider.tools.loaders.mcp import MCP_TOOL_LIST_RESOURCES, MCP_TOOL_READ_RESOURCE
 from ...provider.tools.toolmgr import ToolSourceRef
+from ...provider.modelmgr.reasoning import REASONING_LEVELS
 
 
 class AgentResourceBuilder:
@@ -587,7 +588,32 @@ class AgentResourceBuilder:
                     'provider': getattr(getattr(model, 'provider_entity', None), 'name', None),
                     'operations': operations,
                 }
-                if hints := model_context(model.model_entity):
+                hints = model_context(model.model_entity)
+                get_budget_hints = getattr(
+                    getattr(getattr(model, 'provider', None), 'requester', None), 'request_budget_hints', None
+                )
+                if callable(get_budget_hints):
+                    # Capability discovery is advisory: a legacy/broken requester must
+                    # not remove an otherwise authorized fallback from this run.
+                    try:
+                        budget_hints = get_budget_hints(model)
+                    except Exception as exc:
+                        self.ap.logger.warning('Request budget hints unavailable (%s)', type(exc).__name__)
+                        budget_hints = None
+                    if isinstance(budget_hints, dict) and budget_hints.get('request_budget_supported') is True:
+                        hints['request_budget_supported'] = True
+                        for key in ('max_output_tokens', 'min_output_tokens'):
+                            cap = budget_hints.get(key)
+                            if type(cap) is int and cap > 0:
+                                hints[key] = cap
+                        floors = budget_hints.get('min_output_tokens_by_reasoning_level')
+                        if isinstance(floors, dict):
+                            hints['min_output_tokens_by_reasoning_level'] = {
+                                level: floor
+                                for level, floor in floors.items()
+                                if level in REASONING_LEVELS and type(floor) is int and floor > 0
+                            }
+                if hints:
                     resource['_context'] = hints
                 models.append(resource)
                 seen_model_ids.add(model_uuid)
