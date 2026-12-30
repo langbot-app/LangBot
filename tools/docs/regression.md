@@ -890,6 +890,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Workflow data](../../tests/daily/semantic/test_data_flow.py) | Item positions, missing and typed answers, import failures, branch priority and delivered text |
 | [Run recovery](../../tests/daily/semantic/test_run_lifecycle.py) | Completed tool results across event pages and which interrupted questions can be asked again |
 | [Retry equivalence](../../tests/daily/semantic/test_retry_equivalence.py) | Compare a structured text retry with undo followed by a fresh turn at the transcript and Runner boundaries |
+| [Retry histories](../../tests/daily/semantic/test_retry_history.py) | Check both users' transcripts and Runner requests after queue saturation, retry, undo, reset and restart |
 | [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
 | [Session metamorphic checks](../../tests/daily/semantic/test_session_relations.py) | Compare a conversation with its per-member partition, the live summaries with a resumed backfill, and the history before and after redelivery. A distinct message on a reused event must still add one credit. |
 | [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
@@ -925,6 +926,7 @@ fresh storage and checks the same business invariants at every step.
 | Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
+| Retry | 8 | 24 | Answer, reject a retry at capacity and retry after release |
 
 Set `LANGBOT_GUIDANCE_DIR` to an existing directory for local reports.
 Daily uploads one `<machine>-guidance.json` for each state machine. Each

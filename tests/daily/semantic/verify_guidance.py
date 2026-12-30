@@ -12,6 +12,7 @@ REQUIRED = {
     'index': (8, 24),
     'catalog': (10, 32),
     'schedule': (8, 24),
+    'retry': (8, 24),
 }
 
 
