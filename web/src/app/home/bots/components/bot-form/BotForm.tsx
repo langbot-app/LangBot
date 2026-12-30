@@ -26,9 +26,8 @@ import {
 import { UUID } from 'uuidjs';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 import { httpClient } from '@/app/infra/http/HttpClient';
-import { systemInfo, useCurrentWorkspace } from '@/app/infra/http';
-import { canStartWizard } from '@/app/wizard/access';
-import { WorkspaceQuotaTooltip } from '@/app/home/components/workspace-quota/WorkspaceQuotaTooltip';
+import { systemInfo } from '@/app/infra/http';
+import ManualBotFlow from './ManualBotFlow';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import {
@@ -41,11 +40,9 @@ import { getAdapterDocUrl } from '@/app/infra/entities/adapter-docs';
 import {
   Cable,
   TriangleAlert,
-  ArrowRight,
   ChevronDown,
   ChevronRight,
   Webhook,
-  Search,
   Route,
   Puzzle,
   Waypoints,
@@ -54,12 +51,10 @@ import {
 import { cn } from '@/lib/utils';
 import { MENU_CONFIG_KEY } from '@/app/home/bots/components/bot-menu/wxoa-menu-model';
 import EventBindingsEditor, { type RouteDraft } from './EventBindingsEditor';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { singleChatId } from '../../chat-readiness';
 import { BotSetupHelp, ChatRunnerNotice } from './BotSetupHelp';
-import PlatformChoice from './PlatformChoice';
 import EventRoutingHelp from './EventRoutingHelp';
-import LegacyAdapterHelp from './LegacyAdapterHelp';
 import CommunityMaintainedBadge from './CommunityMaintainedBadge';
 import PluginProcessorBindings from './PluginProcessorBindings';
 import WorkflowListeners, { isListener } from './WorkflowListeners';
@@ -85,7 +80,6 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form';
-import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -280,10 +274,12 @@ export interface BotFormHandle {
   syncBasicInfo: (values: { name: string; description: string }) => void;
 }
 
+export type BotFormValues = z.infer<ReturnType<typeof getFormSchema>>;
+
 interface BotFormProps {
   initBotId?: string;
   enabled?: boolean;
-  onFormSubmit: (value: z.infer<ReturnType<typeof getFormSchema>>) => void;
+  onFormSubmit: (value: BotFormValues) => void;
   onNewBotCreated: (botId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onAdapterLabelChange?: (label: string) => void;
@@ -305,9 +301,6 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   const { t } = useTranslation();
   const { refreshPipelines } = useSidebarData();
   const { bots: botQuota } = useWorkspaceQuotaStatus();
-  const allowWizard =
-    canStartWizard(useCurrentWorkspace()) &&
-    (!botQuota.disabled || !!systemInfo.wizard_progress?.created_bot_uuid);
   const formSchema = getFormSchema(t);
 
   const form = useForm<z.infer<typeof formSchema>>({
@@ -355,7 +348,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   // routing editor to pre-create a rule for that chat once the bot is loaded.
   const [searchParams, setSearchParams] = useSearchParams();
   // A contextual question already gives the user the next step.
-  const assistantHandoff = useLocation().state?.assistantHandoff;
+  const { state } = useLocation();
+  const assistantHandoff = state?.assistantHandoff;
   // `section=routes|plugins|policy` opens a routing page (upgrade checks).
   const requestedSection = searchParams.get('section');
   const [routingTab, setRoutingTab] = useState(
@@ -405,6 +399,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
 
   // Watch adapter and adapter_config for filtering
   const currentAdapter = form.watch('adapter');
+  const manualReview =
+    !initBotId && !!currentAdapter && state?.manualReview === true;
   const adapterLabel =
     adapterNameList.find((adapter) => adapter.value === currentAdapter)
       ?.label ??
@@ -449,24 +445,12 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     () => groupByCategory(activeAdapters),
     [activeAdapters],
   );
-  const setupPanel = useRef<HTMLDivElement>(null);
-  const [adapterSearch, setAdapterSearch] = useState('');
   const [commandCapabilities, setCommandCapabilities] = useState<
     Record<
       string,
       import('@/app/infra/entities/api').PlatformCommandCapability | undefined
     >
   >({});
-  const adapterQuery = adapterSearch.trim().toLocaleLowerCase();
-  const matchesAdapterSearch = (adapter: IChooseAdapterEntity) =>
-    `${adapter.label} ${adapter.value} ${adapterDescriptionList[adapter.value] ?? ''}`
-      .toLocaleLowerCase()
-      .includes(adapterQuery);
-  const galleryGroups = groupByCategory(
-    activeAdapters.filter(matchesAdapterSearch),
-  );
-  const galleryLegacyAdapters = legacyAdapters.filter(matchesAdapterSearch);
-
   // Whether the collapsed legacy adapter group is expanded in the Select.
   const [showLegacyAdapters, setShowLegacyAdapters] = useState(false);
 
@@ -566,23 +550,25 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   }, [initBotId, loadAttempt]);
 
   async function initBotFormComponent(signal: AbortSignal) {
-    const [agentsRes, workflowsRes] = await Promise.all([
-      httpClient.getAgents(),
-      httpClient.getWorkflows().catch(() => ({ workflows: [] })),
-    ]);
-    if (signal.aborted) return;
-    // Workflows are listed with the other processors so route cards can name them.
-    setAgentNameList([
-      ...agentsRes.agents,
-      ...workflowsRes.workflows.map((workflow) => ({
-        uuid: workflow.uuid,
-        name: workflow.name,
-        description: workflow.description ?? '',
-        emoji: workflow.emoji ?? undefined,
-        kind: 'workflow' as const,
-      })),
-    ]);
-
+    // Only existing bots need processor and workflow choices for routing.
+    if (initBotId) {
+      const [agentsRes, workflowsRes] = await Promise.all([
+        httpClient.getAgents(),
+        httpClient.getWorkflows().catch(() => ({ workflows: [] })),
+      ]);
+      if (signal.aborted) return;
+      // Workflows are listed with the other processors so route cards can name them.
+      setAgentNameList([
+        ...agentsRes.agents,
+        ...workflowsRes.workflows.map((workflow) => ({
+          uuid: workflow.uuid,
+          name: workflow.name,
+          description: workflow.description ?? '',
+          emoji: workflow.emoji ?? undefined,
+          kind: 'workflow' as const,
+        })),
+      ]);
+    }
     const adaptersRes = await httpClient.getAdapters();
     if (signal.aborted) return;
     setCommandCapabilities(
@@ -716,13 +702,6 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       shouldValidate: true,
     });
     handleAdapterSelect(adapterName, false);
-    if (!initBotId) {
-      // On narrow screens the next step is above the list of platforms.
-      requestAnimationFrame(() => {
-        setupPanel.current?.focus({ preventScroll: true });
-        setupPanel.current?.scrollIntoView({ block: 'nearest' });
-      });
-    }
   }
 
   function handleConnectionModeChange(mode: ConnectionMode) {
@@ -809,8 +788,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   ]);
 
   async function createDraft() {
-    if (initBotId || !currentAdapter || !guideEnabled || botQuota.disabled)
-      return;
+    if (!manualReview || !guideEnabled || botQuota.disabled) return;
     setIsLoading(true);
     const newBot: Bot = {
       name: form.getValues('name'),
@@ -960,228 +938,20 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         <fieldset
           className={cn(
             'w-full min-w-0 max-w-full',
-            initBotId
-              ? 'grid gap-4 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)]'
-              : currentAdapter || allowWizard
-                ? 'grid items-start gap-7 lg:grid-cols-[minmax(17rem,0.8fr)_minmax(0,2fr)] lg:gap-10'
-                : '',
+            initBotId &&
+              'grid gap-4 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)]',
           )}
           disabled={isLoading}
         >
-          {/* Create: basic information and adapter selection */}
           {!initBotId ? (
-            <>
-              {(currentAdapter || allowWizard) && (
-                <div
-                  ref={setupPanel}
-                  tabIndex={-1}
-                  data-guide="bot-basic"
-                  className="min-w-0 outline-none lg:sticky lg:top-0"
-                >
-                  {!currentAdapter ? (
-                    <section className="flex items-start gap-4 rounded-2xl bg-muted/60 p-5 lg:flex-col lg:p-6">
-                      <img
-                        src="/brand/bots.svg"
-                        alt=""
-                        className="size-9 shrink-0"
-                      />
-                      <div className="space-y-2">
-                        <h2 className="text-base font-semibold">
-                          {t('botUx.scenarioTitle')}
-                        </h2>
-                        <p className="text-sm leading-6 text-muted-foreground">
-                          {t('botUx.scenarioBody')}
-                        </p>
-                        <Link
-                          to="/wizard"
-                          className="inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-[var(--lb-link)] hover:underline"
-                        >
-                          {t('botUx.scenario')}{' '}
-                          <ArrowRight className="size-4" aria-hidden />
-                        </Link>
-                      </div>
-                    </section>
-                  ) : (
-                    <section className="min-w-0 space-y-5 rounded-2xl bg-muted/60 p-5 lg:p-6">
-                      <h2 className="flex min-w-0 items-center gap-3 text-lg font-semibold">
-                        <AdapterIcon
-                          name={currentAdapter}
-                          className="size-8 shrink-0 rounded-lg object-contain"
-                        />
-                        <span className="min-w-0 break-words">
-                          {adapterLabel}
-                        </span>
-                      </h2>
-                      <FormField
-                        control={form.control}
-                        name="name"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>
-                              {t('bots.botName')}
-                              <span className="text-destructive">*</span>
-                            </FormLabel>
-                            <FormControl>
-                              <Input {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={form.control}
-                        name="description"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('bots.botDescription')}</FormLabel>
-                            <FormControl>
-                              <Input {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <div className="space-y-3">
-                        <p
-                          id="bot-create-note"
-                          className="text-sm leading-6 text-muted-foreground"
-                        >
-                          {t('botUx.draft')}
-                        </p>
-                        {guideEnabled && (
-                          <div className="flex flex-col">
-                            <WorkspaceQuotaTooltip
-                              quota={botQuota}
-                              resource={t('bots.title')}
-                            >
-                              <Button
-                                type="submit"
-                                disabled={isLoading || botQuota.disabled}
-                                aria-describedby="bot-create-note"
-                                data-guide="bot-submit"
-                                className="w-full"
-                              >
-                                {t('botUx.createDraft')}{' '}
-                                <ArrowRight className="size-4" aria-hidden />
-                              </Button>
-                            </WorkspaceQuotaTooltip>
-                          </div>
-                        )}
-                        <BotSetupHelp platform={adapterLabel} docs={docs} />
-                      </div>
-                    </section>
-                  )}
-                </div>
-              )}
-
-              <section
-                data-guide="bot-adapter"
-                data-testid="adapter-gallery"
-                className="min-w-0 space-y-6"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-xl font-semibold">
-                    {t('botUx.platform')}
-                  </h2>
-                  <div className="relative w-full sm:w-64">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      type="search"
-                      value={adapterSearch}
-                      onChange={(event) => setAdapterSearch(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') event.preventDefault();
-                      }}
-                      placeholder={t('botUx.search')}
-                      aria-label={t('botUx.search')}
-                      className="pl-9"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-6">
-                  {galleryGroups.length === 0 &&
-                    galleryLegacyAdapters.length === 0 && (
-                      <p
-                        className="py-8 text-center text-sm text-muted-foreground"
-                        role="status"
-                      >
-                        {t('bots.noMatchingAdapters')}
-                      </p>
-                    )}
-                  {galleryGroups.map((group) => (
-                    <section
-                      key={group.categoryId ?? 'uncategorized'}
-                      data-adapter-category={
-                        group.categoryId ?? 'uncategorized'
-                      }
-                      className="space-y-3"
-                    >
-                      <div className="flex items-center gap-3">
-                        <h3 className="text-sm font-semibold">
-                          {group.categoryId
-                            ? getCategoryLabel(t, group.categoryId)
-                            : t('bots.selectAdapter')}
-                        </h3>
-                      </div>
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-2">
-                        {group.items.map((item) => (
-                          <PlatformChoice
-                            key={item.value}
-                            adapter={item}
-                            description={adapterDescriptionList[item.value]}
-                            onSelect={selectAdapter}
-                            selected={currentAdapter === item.value}
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  ))}
-
-                  {galleryLegacyAdapters.length > 0 && (
-                    <section
-                      className="border-t pt-5"
-                      data-adapter-category="legacy"
-                    >
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setShowLegacyAdapters((value) => !value)
-                          }
-                          className="flex items-center gap-2 py-2 text-left text-sm font-medium text-muted-foreground hover:text-foreground"
-                          aria-expanded={showLegacyAdapters || !!adapterQuery}
-                        >
-                          {showLegacyAdapters || adapterQuery ? (
-                            <ChevronDown className="size-4" />
-                          ) : (
-                            <ChevronRight className="size-4" />
-                          )}
-                          {t('bots.legacyAdapters')}
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
-                            {galleryLegacyAdapters.length}
-                          </span>
-                        </button>
-                        <LegacyAdapterHelp />
-                      </div>
-                      {(showLegacyAdapters || !!adapterQuery) && (
-                        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-2">
-                          {galleryLegacyAdapters.map((item) => (
-                            <PlatformChoice
-                              key={item.value}
-                              adapter={item}
-                              description={adapterDescriptionList[item.value]}
-                              onSelect={selectAdapter}
-                              selected={currentAdapter === item.value}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </section>
-                  )}
-                </div>
-              </section>
-            </>
+            <ManualBotFlow
+              adapters={adapterNameList}
+              adapterDescriptionList={adapterDescriptionList}
+              onSelect={selectAdapter}
+              review={manualReview}
+              docs={docs}
+              quota={botQuota}
+            />
           ) : (
             <Card
               className={cn(

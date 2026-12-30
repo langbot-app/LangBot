@@ -1,4 +1,4 @@
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { systemInfo, useCurrentWorkspace } from '@/app/infra/http';
 import { canStartWizard } from '@/app/wizard/access';
@@ -16,6 +16,12 @@ export default function BotConfigPage() {
   const { bots } = useSidebarData();
   const detailId = searchParams.get('id');
 
+  if (
+    detailId === 'new' &&
+    workspace &&
+    !workspace.permissions.includes('resource.manage')
+  )
+    return <Navigate to="/home/bots" replace />;
   if (detailId) return <BotDetailContent key={detailId} id={detailId} />;
 
   const wizard = canStartWizard(workspace);
@@ -32,7 +38,6 @@ export default function BotConfigPage() {
       <ResourceIndex
         resource="bots"
         empty={wizard ? <StartBot resume={resume} /> : undefined}
-        createRoute={wizard && !resume ? '/wizard' : undefined}
       >
         {highlighted && workspace?.permissions.includes('resource.manage') ? (
           <NextBotStep

@@ -84,7 +84,7 @@ test('create a disabled HTTP bot, correct an invalid name, rename and remove it'
   page,
   request,
 }) => {
-  await openApp(page, '/home/bots?id=new');
+  await openApp(page, '/home/bots?id=new&manual=1');
   await page
     .getByTestId('adapter-gallery')
     .getByRole('button', { name: /HTTP Bot/ })

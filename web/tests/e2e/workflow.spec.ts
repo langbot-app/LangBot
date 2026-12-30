@@ -47,13 +47,14 @@ test('workflow quota does not consume pipeline quota or block unrelated resource
   }
   await page.locator('[data-processor-kind="workflow"]').click();
   await expect(
-    page.getByRole('button', { name: 'Submit', exact: true }),
+    page.getByRole('button', { name: 'Next', exact: true }),
   ).toBeDisabled();
   await page.locator('[data-processor-kind="pipeline"]').click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('#agent-create-form').getByRole('combobox').click();
   await page.getByRole('option', { name: /Local Agent/ }).click();
   await expect(
-    page.getByRole('button', { name: 'Submit', exact: true }),
+    page.getByRole('button', { name: 'Create', exact: true }),
   ).toBeEnabled();
 });
 
@@ -180,8 +181,9 @@ test('creating a workflow only asks for its name and opens the canvas', async ({
   });
   await page.goto('/home/agents?id=new');
   await page.locator('[data-processor-kind="workflow"]').click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('input[name="name"]').fill('Created workflow');
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page).toHaveURL(/\/home\/workflows\?id=workflow-1/);
   await expect(page.getByTestId('workflow-template-chooser')).toBeVisible();
   await page.getByTestId('workflow-preset-intent').click();

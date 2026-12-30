@@ -76,11 +76,32 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
+async function review(page: Page, indexing = true) {
+  const next = page.locator('#kb-form').getByRole('button', { name: 'Next' });
+  await next.click();
+  await expect(page.getByRole('radio', { name: /LangRAG/ })).toBeChecked();
+  await next.click();
+  if (indexing) {
+    await expect(
+      page.getByRole('switch', { name: 'Enable vector search' }),
+    ).toHaveCount(0);
+    await page.getByRole('button', { name: 'Indexing', exact: true }).click();
+  }
+}
+
+async function reselect(page: Page) {
+  await page.locator('#kb-form').getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('radio', { name: /LangRAG/ }).click();
+  await page.locator('#kb-form').getByRole('button', { name: 'Next' }).click();
+}
+
 async function save(page: Page, method: 'POST' | 'PUT') {
   const request = page.waitForRequest(
     (req) => req.method() === method && req.url().includes('/knowledge/bases'),
   );
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  if (method === 'POST')
+    await page.locator('[data-guide="knowledge-submit"]').click();
+  else await page.getByRole('button', { name: 'Save', exact: true }).click();
   return (await request).postDataJSON();
 }
 
@@ -94,6 +115,7 @@ test('LangRAG creates a full-text library in one save without loading embedding 
   });
   await page.goto('/home/knowledge?id=new');
   await page.locator('input[name="name"]').fill('Handbook');
+  await review(page);
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   await expect(toggle).toBeVisible();
   await expect(toggle).not.toBeChecked();
@@ -132,7 +154,7 @@ test('LangRAG creates a full-text library in one save without loading embedding 
   await expect(page.getByText('Vector Weight')).toHaveCount(0);
   await page.locator('input[name="top_k"]').fill('7');
   await tuning.click();
-  await page.getByRole('radio', { name: /LangRAG/ }).click();
+  await reselect(page);
   expect(await save(page, 'POST')).toMatchObject({
     retain_originals: false,
     creation_settings: {
@@ -172,6 +194,7 @@ test('vector opt-in requires a model and initializes hybrid search in one save',
 }) => {
   await page.goto('/home/knowledge?id=new');
   await page.locator('input[name="name"]').fill('Handbook');
+  await review(page);
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   await toggle.click();
   await expect(page.getByText('Leave empty for full-text search.')).toHaveCount(
@@ -180,7 +203,7 @@ test('vector opt-in requires a model and initializes hybrid search in one save',
   await expect(
     page.locator('[data-guide="knowledge-vector-model"]').getByRole('combobox'),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(
     page.getByText('Embedding model is required for this engine'),
   ).toBeVisible();
@@ -190,7 +213,7 @@ test('vector opt-in requires a model and initializes hybrid search in one save',
     .click();
   await page.getByRole('option', { name: /Tiny/ }).click();
 
-  await page.getByRole('radio', { name: /LangRAG/ }).click();
+  await reselect(page);
   await expect(page.getByText('Retrieval tuning')).toBeVisible();
   await expect(page.getByText('Chunk Size')).toBeHidden();
   await expect(toggle).toBeChecked();
@@ -217,6 +240,7 @@ test('turning off vector opt-in before creation clears the model and keeps tunin
 }) => {
   await page.goto('/home/knowledge?id=new');
   await page.locator('input[name="name"]').fill('Handbook');
+  await review(page);
   await page.getByRole('switch', { name: 'Keep original uploads' }).click();
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   await toggle.click();
@@ -256,6 +280,7 @@ test('older LangRAG plugins still collect required settings before initializatio
   );
   await page.goto('/home/knowledge?id=new');
   await page.locator('input[name="name"]').fill('Existing engine');
+  await review(page, false);
   await expect(
     page.getByRole('switch', { name: 'Enable vector search' }),
   ).toHaveCount(0);
@@ -625,4 +650,53 @@ test('an upgraded base can disable inherited vision without changing its index',
       vision_llm_model_uuid: 'vision-1',
     },
   });
+});
+
+test('create with the reviewed defaults without opening the indexing controls', async ({
+  page,
+}) => {
+  await page.goto('/home/knowledge?id=new');
+  await page.locator('input[name=name]').fill('Handbook');
+  await review(page, false);
+  const form = page.locator('#kb-form');
+  await expect(form.getByText(/Full-text search works/)).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Indexing' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await expect(
+    form.getByRole('button', { name: 'Create', exact: true }),
+  ).toBeEnabled();
+  expect(await save(page, 'POST')).toMatchObject({
+    name: 'Handbook',
+    retain_originals: false,
+    defer_initialization: false,
+    retrieval_settings: { search_type: 'full_text' },
+  });
+});
+
+test('a direct creation link still enforces the knowledge base quota', async ({
+  page,
+}) => {
+  await page.route('**/api/v1/system/info', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          version: 'quota-check',
+          edition: 'community',
+          wizard_status: 'completed',
+          limitation: { max_knowledge_bases: 0 },
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=new');
+  const form = page.locator('#kb-form');
+  await form.locator('input[name=name]').fill('At the limit');
+  await expect(form.getByRole('button', { name: 'Next' })).toBeDisabled();
+  await form.locator('input[name=name]').press('Enter');
+  await expect(form.locator('[data-guide=knowledge-engine]')).toHaveCount(0);
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL('/home/knowledge');
 });

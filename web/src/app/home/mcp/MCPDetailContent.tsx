@@ -1,3 +1,4 @@
+import { useCheckExtensionQuota } from '@/app/home/components/workspace-quota/useCheckExtensionQuota';
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -44,11 +45,10 @@ export default function MCPDetailContent({ id }: { id: string }) {
   const currentWorkspace = useCurrentWorkspace();
   const canManage =
     currentWorkspace?.permissions.includes('resource.manage') ?? false;
-  const canOperate =
-    currentWorkspace?.permissions.includes('runtime.operate') ?? false;
   const { refreshMCPServers, mcpServers, setDetailEntityName } =
     useSidebarData();
   const { extensions: extensionQuota } = useWorkspaceQuotaStatus();
+  const checkExtensionsLimit = useCheckExtensionQuota(extensionQuota);
   const server = mcpServers.find((s) => s.id === id);
   const displayName = (server?.name ?? id).replace(/__/g, '/');
 
@@ -195,97 +195,17 @@ export default function MCPDetailContent({ id }: { id: string }) {
       });
   }
 
-  // Check extensions limit before creating
-  async function checkExtensionsLimit(): Promise<boolean> {
-    // Workspace-aware: Cloud plans carry their own limit, not the instance's.
-    const maxExtensions = extensionQuota.max;
-    if (maxExtensions < 0) return true;
-    try {
-      const [pluginsResp, mcpResp, skillsResp] = await Promise.all([
-        httpClient.getPlugins(),
-        httpClient.getMCPServers(),
-        httpClient.getSkills(),
-      ]);
-      // Same count as the sidebar quota (useWorkspaceQuotaStatus).
-      const total =
-        (pluginsResp.plugins?.length ?? 0) +
-        (mcpResp.servers?.length ?? 0) +
-        (skillsResp.skills?.length ?? 0);
-      if (total >= maxExtensions) {
-        toast.error(
-          t('limitation.maxExtensionsReached', { max: maxExtensions }),
-        );
-        return false;
-      }
-    } catch {
-      // If we can't check, let backend handle it
-    }
-    return true;
-  }
-
-  // ==================== Create Mode ====================
   if (isCreateMode) {
     return (
-      <div className="flex h-full flex-col">
-        <div className="flex shrink-0 flex-col gap-3 pb-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex min-w-0 items-center gap-3">
-            <h1 className="truncate text-xl font-semibold">
-              {t('mcp.createServer')}
-            </h1>
-            <Badge variant="outline" className="shrink-0 text-[0.7rem]">
-              <Server className="size-3.5" />
-              {t('mcp.title')}
-            </Badge>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {canOperate && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => navigate('/home/add-extension')}
-              >
-                {t('common.cancel')}
-              </Button>
-            )}
-            {canManage && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => formRef.current?.testMcp()}
-                disabled={mcpTesting}
-              >
-                {t('common.test')}
-              </Button>
-            )}
-            <Button
-              type="submit"
-              form="mcp-form"
-              disabled={saveBlockedByBox}
-              onClick={async (e) => {
-                if (!(await checkExtensionsLimit())) {
-                  e.preventDefault();
-                }
-              }}
-            >
-              {t('common.submit')}
-            </Button>
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1">
-          <fieldset className="contents" disabled={!canManage}>
-            <MCPForm
-              ref={formRef}
-              initServerName={undefined}
-              layout="split"
-              onFormSubmit={handleFormSubmit}
-              onNewServerCreated={handleNewServerCreated}
-              onTestingChange={setMcpTesting}
-              onSaveBlockedChange={setSaveBlockedByBox}
-            />
-          </fieldset>
-        </div>
-      </div>
+      <fieldset className="contents" disabled={!canManage}>
+        <MCPForm
+          layout="split"
+          onCancel={() => navigate('/home/add-extension')}
+          beforeCreate={checkExtensionsLimit}
+          onFormSubmit={handleFormSubmit}
+          onNewServerCreated={handleNewServerCreated}
+        />
+      </fieldset>
     );
   }
 
@@ -374,7 +294,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {canOperate && (
+            {canManage && (
               <Button
                 type="button"
                 variant="outline"

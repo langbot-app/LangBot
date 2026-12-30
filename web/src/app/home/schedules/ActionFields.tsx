@@ -21,6 +21,58 @@ type Set = <K extends keyof ScheduleDraft>(
   value: ScheduleDraft[K],
 ) => void;
 
+export function ActionKinds({
+  draft,
+  set,
+}: {
+  draft: ScheduleDraft;
+  set: Set;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="radiogroup"
+      aria-label={t('schedules.action')}
+      className="grid gap-2 sm:grid-cols-3"
+    >
+      {KINDS.map((type) => {
+        const Icon = ACTION_ICONS[type];
+        const active = draft.action_type === type;
+        return (
+          <button
+            key={type}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => set('action_type', type)}
+            className={cn(
+              'flex items-start gap-3 rounded-lg border p-3 text-left transition-colors',
+              active
+                ? 'border-(--lb-active-border) bg-(--lb-selection)'
+                : 'hover:bg-muted/50',
+            )}
+          >
+            <Icon
+              className={cn(
+                'mt-0.5 size-4 shrink-0',
+                active ? 'text-(--lb-link)' : 'text-muted-foreground',
+              )}
+            />
+            <span>
+              <span className="block text-sm font-medium">
+                {t(`schedules.kinds.${type}.title`)}
+              </span>
+              <span className="block text-xs text-muted-foreground">
+                {t(`schedules.kinds.${type}.hint`)}
+              </span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** "What to do" for schedules created on this page. */
 export default function ActionFields({
   draft,
@@ -28,12 +80,14 @@ export default function ActionFields({
   agents,
   bots,
   canGroup,
+  showKinds = true,
 }: {
   draft: ScheduleDraft;
   set: Set;
   agents: Agent[];
   bots: Bot[];
   canGroup: boolean;
+  showKinds?: boolean;
 }) {
   const { t } = useTranslation();
   const inChat = draft.action_type !== 'agent';
@@ -65,48 +119,7 @@ export default function ActionFields({
 
   return (
     <>
-      <div
-        role="radiogroup"
-        aria-label={t('schedules.action')}
-        className="grid gap-2 sm:grid-cols-3"
-      >
-        {KINDS.map((type) => {
-          const Icon = ACTION_ICONS[type];
-          const active = draft.action_type === type;
-          return (
-            <button
-              key={type}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => set('action_type', type)}
-              className={cn(
-                'flex items-start gap-3 rounded-lg border p-3 text-left transition-colors',
-                active
-                  ? 'border-blue-500 bg-blue-500/5 ring-1 ring-blue-500'
-                  : 'hover:bg-muted/50',
-              )}
-            >
-              <Icon
-                className={cn(
-                  'mt-0.5 size-4 shrink-0',
-                  active
-                    ? 'text-blue-600 dark:text-blue-400'
-                    : 'text-muted-foreground',
-                )}
-              />
-              <span>
-                <span className="block text-sm font-medium">
-                  {t(`schedules.kinds.${type}.title`)}
-                </span>
-                <span className="block text-xs text-muted-foreground">
-                  {t(`schedules.kinds.${type}.hint`)}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {showKinds && <ActionKinds draft={draft} set={set} />}
 
       {inChat && (
         <div className="grid gap-4 rounded-lg border bg-muted/20 p-4">

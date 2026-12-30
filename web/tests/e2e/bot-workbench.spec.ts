@@ -24,7 +24,7 @@ test('a new workspace can pick a use case on mobile without a blocking tour', as
   await expect(page.getByTestId('sidebar-guide')).toHaveCount(0);
   await expect(
     start.getByRole('link', { name: 'Choose a platform manually' }),
-  ).toHaveAttribute('href', '/home/bots?id=new');
+  ).toHaveAttribute('href', '/home/bots?id=new&manual=1');
   const team = start.getByRole('button', { name: /Team assistant/ });
   await expect(team).toBeVisible();
   expect(
@@ -35,6 +35,54 @@ test('a new workspace can pick a use case on mobile without a blocking tour', as
   await expect(
     page.getByTestId('wizard-scenario-team-assistant'),
   ).toHaveAttribute('aria-checked', 'true');
+});
+
+test('new bot offers a scenario and manual setup before creating resources', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, options);
+  const creates: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      /\/(platform\/bots|agents|pipelines)$/.test(request.url())
+    )
+      creates.push(request.url());
+  });
+  await page.goto('/home/bots?id=new');
+  const start = page.getByTestId('start-bot');
+  await expect(
+    start.getByRole('link', { name: 'Choose a platform manually' }),
+  ).toHaveAttribute('href', '/home/bots?id=new&manual=1');
+  await expect(page.locator('#bot-form')).toHaveCount(0);
+  await expect(
+    start.getByRole('button', { name: /Team assistant/ }),
+  ).toBeVisible();
+  await start.getByRole('button', { name: /Team assistant/ }).click();
+  await expect(page).toHaveURL('/wizard?scenario=team-assistant');
+  await expect(
+    page.getByTestId('wizard-scenario-team-assistant'),
+  ).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('wizard-scenario-highlights')).toBeVisible();
+  expect(creates).toEqual([]);
+});
+
+test('manual setup stays available if scenario discovery fails', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, options);
+  await page.route('**/api/v1/onboarding/scenarios', (route) =>
+    route.fulfill({ status: 503, json: { code: 503 } }),
+  );
+  await page.goto('/home/bots?id=new');
+  const start = page.getByTestId('start-bot');
+  await expect(
+    start.getByRole('button', { name: 'Start with a scenario' }),
+  ).toBeEnabled();
+  await start.getByRole('link', { name: 'Choose a platform manually' }).click();
+  await expect(page.getByTestId('adapter-gallery')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page).toHaveURL('/home/bots');
 });
 
 test('planning adds an editable question once and preserves an existing draft', async ({
@@ -116,6 +164,14 @@ test('a saved setup can be resumed even before the first bot is created', async 
   await expect(
     start.getByRole('button', { name: /Chat companion/ }),
   ).toHaveCount(0);
+  await page.goto('/home/bots?id=new');
+  await expect(
+    start.getByRole('link', { name: 'Resume setup' }),
+  ).toHaveAttribute('href', '/wizard');
+  await expect(
+    start.getByRole('link', { name: 'Choose a platform manually' }),
+  ).toHaveAttribute('href', '/home/bots?id=new&manual=1');
+  await expect(page.getByTestId('adapter-gallery')).toHaveCount(0);
 });
 
 test('viewers see the resource list without setup or creation controls', async ({
@@ -132,6 +188,9 @@ test('viewers see the resource list without setup or creation controls', async (
   const list = page.locator('[data-resource-index="bots"]');
   await expect(list.getByText('No bots yet')).toBeVisible();
   await expect(list.getByRole('button')).toHaveCount(0);
+  await page.goto('/home/bots?id=new&manual=1');
+  await expect(page).toHaveURL('/home/bots');
+  await expect(page.locator('#bot-form')).toHaveCount(0);
   await expect(page.getByTestId('start-bot')).toHaveCount(0);
 });
 

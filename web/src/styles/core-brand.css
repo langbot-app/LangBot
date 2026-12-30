@@ -14,13 +14,49 @@
   font-display: swap;
 }
 
+/* Core keeps its familiar azure controls and near-neutral work surfaces.
+   The identity palette in langbot.css stays intact for brand artwork. */
+:root {
+  --lb-primary: #196ed4;
+  --lb-primary-hover: #1462bf;
+  --lb-radius-button: 10px;
+  --lb-radius-card: 14px;
+  --lb-page: #f6f7f9;
+  --lb-frame: #e2e4e8;
+  --lb-raised: #ffffff;
+  --lb-field: #f4f5f7;
+  --lb-muted: #60636c;
+  --lb-border: #e2e4e8;
+  --lb-link: #1165c6;
+  --lb-active-border: #196ed4;
+  --lb-selection: #eaf3ff;
+  --lb-active-nav: #e1eefe;
+  --lb-nav-text: #41454d;
+  --lb-hover: #eceef1;
+}
+html.dark {
+  --lb-page: #0e0e10;
+  --lb-surface: #151517;
+  --lb-frame: #2b2b2f;
+  --lb-raised: #1c1c1f;
+  --lb-text: #f4f4f5;
+  --lb-field: #232326;
+  --lb-muted: #a6a6af;
+  --lb-border: #323236;
+  --lb-link: #78b9ff;
+  --lb-active-border: #62aafa;
+  --lb-selection: #192a40;
+  --lb-active-nav: #1c304a;
+  --lb-nav-text: #c4c5cb;
+  --lb-hover: #27272b;
+}
 :root,
 html.dark {
   --background: var(--lb-surface);
   --foreground: var(--lb-text);
-  --card: var(--lb-surface);
+  --card: var(--lb-raised);
   --card-foreground: var(--lb-text);
-  --popover: var(--lb-surface);
+  --popover: var(--lb-raised);
   --popover-foreground: var(--lb-text);
   --primary: var(--lb-primary);
   --primary-foreground: var(--lb-on-primary);
@@ -28,15 +64,15 @@ html.dark {
   --secondary-foreground: var(--lb-text);
   --muted: var(--lb-field);
   --muted-foreground: var(--lb-muted);
-  --accent: var(--lb-selection);
-  --accent-foreground: var(--lb-link);
+  --accent: var(--lb-hover);
+  --accent-foreground: var(--lb-text);
   --border: var(--lb-border);
   --input: var(--lb-border);
   --ring: var(--lb-active-border);
   --sidebar: var(--lb-page);
-  --sidebar-foreground: var(--lb-text);
-  --sidebar-accent: var(--lb-selection);
-  --sidebar-accent-foreground: var(--lb-link);
+  --sidebar-foreground: var(--lb-nav-text);
+  --sidebar-accent: var(--lb-hover);
+  --sidebar-accent-foreground: var(--lb-text);
   --sidebar-border: var(--lb-border);
   --sidebar-ring: var(--lb-active-border);
   --sidebar-primary: var(--lb-primary);
@@ -73,7 +109,7 @@ body {
   [data-slot='select-content'],
   [data-slot='dropdown-menu-content']
 ) {
-  background-color: var(--lb-surface);
+  background-color: var(--popover);
   border-color: var(--lb-popup-border);
   border-radius: var(--lb-radius-card);
   box-shadow: var(--lb-shadow-popup);
@@ -91,12 +127,32 @@ body {
 
 [data-sidebar-guide] > [data-sidebar='menu-button'] {
   gap: 12px;
-  border-radius: 12px;
+  border-radius: var(--lb-radius-button);
   height: 40px;
   cursor: pointer;
 }
+[data-collapsible='icon'] [data-slot='sidebar-group-label'] {
+  display: none;
+}
+[data-collapsible='icon'] [data-slot='sidebar-group'] {
+  padding-block: 0;
+}
+[data-collapsible='icon'] [data-slot='sidebar-content'] {
+  gap: 16px;
+  padding-top: 12px;
+}
+[data-collapsible='icon'] [data-slot='sidebar-footer'] {
+  gap: 4px;
+}
+[data-collapsible='icon'] [data-slot='sidebar-menu-button'] {
+  border-radius: var(--lb-radius-button);
+}
+[data-collapsible='icon'] [data-slot='avatar'] {
+  width: 28px;
+  height: 28px;
+}
 [data-sidebar-guide] > [data-sidebar='menu-button'][data-active='true'] {
-  background-color: var(--lb-selection);
+  background-color: var(--lb-active-nav);
   color: var(--lb-link);
 }
 [data-sidebar-guide] > [data-sidebar='menu-button'] > svg {

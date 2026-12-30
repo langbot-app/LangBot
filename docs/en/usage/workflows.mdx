@@ -214,6 +214,8 @@ Additional runs wait in arrival order at Runner admission. Check the Agent’s r
 
 ## Run a workflow on a schedule
 
+For a standalone reminder or background task, open **Schedules** and select **New schedule**. Name it and choose an action. Set the frequency and time zone, check the next runs, then choose a chat or Agent and enter the message or instructions. Review the recipient and timing before clicking **Create**. Expand **Advanced** to adjust the timeout, retries and missed runs. The task runs automatically after creation. To change a workflow’s own schedule, edit its start on the canvas.
+
 A workflow can receive text through its message start. The task collects the reply without sending a chat message. Tools, requests and writes execute for real. Check their permissions and effects first.
 
 Plugins can submit a `workflow` action through `schedule.create` with `workflow_uuid` and a nonempty `input_text`. Optionally pass `updated_at` from `workflow.list` as `expected_updated_at` to stop execution after an edit. Omit bot, targets and explicit start IDs. Read the execution ID, answer and step summaries from the JSON in `schedule.runs` field `result_summary`.

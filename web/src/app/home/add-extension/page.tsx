@@ -1,3 +1,4 @@
+import { useCheckExtensionQuota } from '@/app/home/components/workspace-quota/useCheckExtensionQuota';
 import MarketPage from '@/app/home/plugins/components/plugin-market/PluginMarketComponent';
 import {
   Dialog,
@@ -56,10 +57,7 @@ import type { GithubRefsResp, Skill } from '@/app/infra/entities/api';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { usePluginInstallTasks } from '@/app/home/plugins/components/plugin-install-task';
 import MCPForm from '@/app/home/mcp/components/mcp-form/MCPForm';
-import type {
-  MCPFormDraft,
-  MCPFormHandle,
-} from '@/app/home/mcp/components/mcp-form/MCPForm';
+import type { MCPFormDraft } from '@/app/home/mcp/components/mcp-form/MCPForm';
 import SkillZipPreviewPanel from '@/app/home/skills/components/SkillZipPreviewPanel';
 import PluginLocalPreviewPanel from '@/app/home/plugins/components/PluginLocalPreviewPanel';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
@@ -194,6 +192,7 @@ function AddExtensionContent() {
   const { refreshPlugins, refreshMCPServers, refreshSkills } = useSidebarData();
   const { extensions: extensionQuota, extensionsReached } =
     useWorkspaceQuotaStatus();
+  const checkExtensionsLimit = useCheckExtensionQuota(extensionQuota);
   const extensionQuotaTooltip = t('limitation.createDisabledTooltip', {
     resource: t('sidebar.extensions'),
     max: extensionQuota.max,
@@ -258,8 +257,6 @@ function AddExtensionContent() {
   const [pluginUploadPreviewFile, setPluginUploadPreviewFile] =
     useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const mcpFormRef = useRef<MCPFormHandle>(null);
-  const [mcpTesting, setMcpTesting] = useState(false);
   const [mcpDraft, setMcpDraft] = useState<MCPFormDraft | undefined>();
 
   // GitHub install state
@@ -605,33 +602,6 @@ function AddExtensionContent() {
     refreshMCPServers();
     setPopoverView('menu');
     setPopoverOpen(false);
-  }
-
-  async function checkExtensionsLimit(): Promise<boolean> {
-    // Workspace-aware: Cloud plans carry their own limit, not the instance's.
-    const maxExtensions = extensionQuota.max;
-    if (maxExtensions < 0) return true;
-    try {
-      const [pluginsResp, mcpResp, skillsResp] = await Promise.all([
-        httpClient.getPlugins(),
-        httpClient.getMCPServers(),
-        httpClient.getSkills(),
-      ]);
-      const total =
-        (pluginsResp.plugins?.length ?? 0) +
-        (mcpResp.servers?.length ?? 0) +
-        (skillsResp.skills?.length ?? 0);
-      if (total >= maxExtensions) {
-        toast.error(
-          t('limitation.maxExtensionsReached', { max: maxExtensions }),
-        );
-        return false;
-      }
-    } catch {
-      toast.error(t('limitation.quotaCheckFailed'));
-      return false;
-    }
-    return true;
   }
 
   function resetGithubState() {
@@ -1145,57 +1115,16 @@ function AddExtensionContent() {
 
           {/* ===== MCP Form View ===== */}
           {popoverView === 'mcp' && (
-            <div className="flex max-h-[min(720px,80vh)] flex-col">
-              <div className="flex items-center gap-2 px-4 pb-1 pt-3">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={() => setPopoverView('menu')}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <h4 className="text-sm font-medium leading-none">
-                  {t('mcp.createServer')}
-                </h4>
-              </div>
-
-              <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <MCPForm
-                  ref={mcpFormRef}
-                  initServerName={undefined}
-                  initialDraft={mcpDraft}
-                  onFormSubmit={() => {}}
-                  onNewServerCreated={handleMCPCreated}
-                  onDraftChange={setMcpDraft}
-                  onTestingChange={setMcpTesting}
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 bg-popover px-4 pb-4 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => mcpFormRef.current?.testMcp()}
-                  disabled={mcpTesting}
-                >
-                  {t('common.test')}
-                </Button>
-                <Button
-                  type="submit"
-                  form="mcp-form"
-                  size="sm"
-                  disabled={extensionsReached}
-                  onClick={async (e) => {
-                    if (!(await checkExtensionsLimit())) {
-                      e.preventDefault();
-                    }
-                  }}
-                >
-                  {t('common.submit')}
-                </Button>
-              </div>
+            <div className="max-h-[min(720px,80dvh)] overflow-y-auto p-4">
+              <MCPForm
+                initialDraft={mcpDraft}
+                onFormSubmit={() => {}}
+                onNewServerCreated={handleMCPCreated}
+                onDraftChange={setMcpDraft}
+                onCancel={() => setPopoverView('menu')}
+                beforeCreate={checkExtensionsLimit}
+                limitReached={extensionsReached}
+              />
             </div>
           )}
 

@@ -149,7 +149,6 @@ export default function KBDetailContent({ id }: { id: string }) {
     useSidebarData();
 
   const [engineUnavailable, setEngineUnavailable] = useState(false);
-  const [canCreate, setCanCreate] = useState(false);
   const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
 
   // Set breadcrumb entity name
@@ -288,40 +287,11 @@ export default function KBDetailContent({ id }: { id: string }) {
   // ==================== Create Mode ====================
   if (isCreateMode) {
     return (
-      <div className="flex h-full min-w-0 flex-col">
-        <div className="flex shrink-0 items-center justify-between pb-4">
-          <h1 className="text-xl font-semibold">
-            {t('knowledge.createKnowledgeBase')}
-          </h1>
-          {canManage && (
-            <Button
-              type="submit"
-              form="kb-form"
-              disabled={formSaving || !canCreate}
-              data-guide="knowledge-submit"
-            >
-              {formSaving && (
-                <Loader2 className="animate-spin" aria-hidden="true" />
-              )}
-              {t(formSaving ? 'common.saving' : 'common.save')}
-            </Button>
-          )}
-        </div>
-
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-          <div className="mx-auto w-full min-w-0 max-w-7xl pb-8">
-            <fieldset className="contents" disabled={!canManage}>
-              <KBForm
-                initKbId={undefined}
-                onEngineReady={setCanCreate}
-                onNewKbCreated={handleNewKbCreated}
-                onKbUpdated={handleKbUpdated}
-                onSavingChange={setFormSaving}
-                guideEnabled={canManage}
-              />
-            </fieldset>
-          </div>
-        </div>
+      <div className="h-full min-w-0 overflow-y-auto">
+        <KBForm
+          onNewKbCreated={handleNewKbCreated}
+          onKbUpdated={handleKbUpdated}
+        />
       </div>
     );
   }

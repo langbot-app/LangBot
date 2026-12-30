@@ -55,7 +55,7 @@ test('creates a configured processor, persists subscriptions separately and reus
     }
     return route.fulfill({ json: { code: 0, data: { agents: processors } } });
   });
-  await page.goto('/home/bots?id=new');
+  await page.goto('/home/bots?id=new&manual=1');
   await page
     .getByTestId('adapter-gallery')
     .getByRole('button', { name: /Playwright Adapter/ })

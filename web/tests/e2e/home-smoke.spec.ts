@@ -111,8 +111,9 @@ test.describe('authenticated app shell', () => {
     await expect(page.getByText('Import Local Skill Directory')).toBeVisible();
 
     const saveButton = page.getByRole('button', { name: 'Save' });
-    await expect(saveButton).toBeEnabled();
-    await saveButton.click();
+    await expect(page.locator('#instructions')).toBeHidden();
+    await expect(saveButton).toBeHidden();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(page.getByText('Skill name cannot be empty')).toBeVisible();
 
     await page.locator('#display_name').fill('Daily Summary');
@@ -120,6 +121,7 @@ test.describe('authenticated app shell', () => {
     await page
       .locator('#description')
       .fill('Summarizes the current conversation for handoff.');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page
       .locator('#instructions')
       .fill('Summarize the conversation in five concise bullet points.');

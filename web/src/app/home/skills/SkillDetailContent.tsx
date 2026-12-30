@@ -1,3 +1,5 @@
+import { useCheckExtensionQuota } from '@/app/home/components/workspace-quota/useCheckExtensionQuota';
+import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +34,8 @@ export default function SkillDetailContent({ id }: { id: string }) {
   const currentWorkspace = useCurrentWorkspace();
   const canManage =
     currentWorkspace?.permissions.includes('resource.manage') ?? false;
+  const { extensions } = useWorkspaceQuotaStatus();
+  const checkExtensionsLimit = useCheckExtensionQuota(extensions);
   const { refreshSkills, skills, setDetailEntityName } = useSidebarData();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showShare, setShowShare] = useState(false);
@@ -45,14 +49,9 @@ export default function SkillDetailContent({ id }: { id: string }) {
     return () => setDetailEntityName(null);
   }, [id, isCreateMode, setDetailEntityName, skill, t]);
 
-  function handleImportedSkills(skillNames: string[]) {
+  function handleCreated(name: string) {
     void refreshSkills();
-    const primarySkill = skillNames[0];
-    if (primarySkill) {
-      navigate(`/home/skills?id=${encodeURIComponent(primarySkill)}`);
-      return;
-    }
-    navigate('/home/skills');
+    navigate(`/home/skills?id=${encodeURIComponent(name)}`, { replace: true });
   }
 
   function handleSkillUpdated() {
@@ -73,40 +72,14 @@ export default function SkillDetailContent({ id }: { id: string }) {
 
   if (isCreateMode) {
     return (
-      <div className="flex h-full flex-col">
-        <div className="flex shrink-0 flex-col gap-3 pb-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-1">
-            <div className="flex min-w-0 items-center gap-3">
-              <h1 className="truncate text-xl font-semibold">
-                {t('skills.createSkill')}
-              </h1>
-              <Badge variant="outline" className="shrink-0 text-[0.7rem]">
-                <Sparkles className="size-3.5" />
-                {t('skills.title')}
-              </Badge>
-            </div>
-          </div>
-          {canManage && (
-            <Button type="submit" form="skill-form" className="shrink-0">
-              {t('common.save')}
-            </Button>
-          )}
-        </div>
-
-        <div className="min-h-0 flex-1">
-          <fieldset className="contents" disabled={!canManage}>
-            <SkillForm
-              key="new-skill"
-              initSkillName={undefined}
-              layout="split"
-              onNewSkillCreated={(skillName) =>
-                handleImportedSkills([skillName])
-              }
-              onSkillUpdated={() => {}}
-            />
-          </fieldset>
-        </div>
-      </div>
+      <fieldset className="contents" disabled={!canManage}>
+        <SkillForm
+          beforeCreate={checkExtensionsLimit}
+          onCancel={() => navigate('/home/add-extension')}
+          onNewSkillCreated={handleCreated}
+          onSkillUpdated={handleSkillUpdated}
+        />
+      </fieldset>
     );
   }
 
@@ -201,9 +174,7 @@ export default function SkillDetailContent({ id }: { id: string }) {
               initSkillName={id}
               layout="split"
               sideFooter={canManage ? editActions : undefined}
-              onNewSkillCreated={(skillName) =>
-                handleImportedSkills([skillName])
-              }
+              onNewSkillCreated={handleCreated}
               onSkillUpdated={handleSkillUpdated}
             />
           </fieldset>

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import UpgradeChecksBanner from '@/app/home/components/upgrade-checks/UpgradeChecks';
-import { Button } from '@/components/ui/button';
+import AgentCreateContent from '@/app/home/agents/components/AgentCreateContent';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import PipelineFormComponent, {
   PipelineFormHandle,
@@ -157,38 +157,12 @@ export default function PipelineDetailContent({
     navigate(`${routeBase}?id=${encodeURIComponent(newPipelineId)}`);
   }
 
-  // ==================== Create Mode ====================
   if (isCreateMode) {
     return (
-      <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between pb-4 shrink-0">
-          <h1 className="text-xl font-semibold">
-            {t('pipelines.createPipeline')}
-          </h1>
-          {canManage && (
-            <Button type="submit" form="pipeline-form" disabled={formSaving}>
-              {t('common.submit')}
-            </Button>
-          )}
-        </div>
-
-        <div className="flex-1 overflow-y-auto min-h-0">
-          <div className="mx-auto max-w-2xl space-y-6">
-            <fieldset className="contents" disabled={!canManage}>
-              <PipelineFormComponent
-                pipelineId={undefined}
-                isEditMode={false}
-                disableForm={!canManage}
-                showButtons={false}
-                onFinish={handleFinish}
-                onNewPipelineCreated={handleNewPipelineCreated}
-                onDeletePipeline={() => {}}
-                onSavingChange={setFormSaving}
-              />
-            </fieldset>
-          </div>
-        </div>
-      </div>
+      <AgentCreateContent
+        allowedKinds={['pipeline']}
+        onCreated={handleNewPipelineCreated}
+      />
     );
   }
 

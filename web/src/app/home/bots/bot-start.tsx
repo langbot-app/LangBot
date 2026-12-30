@@ -21,7 +21,13 @@ function useCanAsk() {
   );
 }
 
-export function StartBot({ resume }: { resume: boolean }) {
+export function StartBot({
+  resume,
+  entry = false,
+}: {
+  resume: boolean;
+  entry?: boolean;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const canAsk = useCanAsk();
@@ -44,6 +50,30 @@ export function StartBot({ resume }: { resume: boolean }) {
     };
   }, [resume]);
 
+  const manual = !quota.disabled && (
+    <Link
+      to="/home/bots?id=new&manual=1"
+      className="inline-flex min-h-10 items-center gap-1.5 text-sm font-medium text-(--lb-link) hover:underline"
+    >
+      {t('workspaceUx.manual')} <ArrowRight className="size-4" />
+    </Link>
+  );
+  const chooseScenario = (
+    <WorkspaceQuotaTooltip quota={quota} resource={t('bots.title')}>
+      <Button
+        disabled={quota.disabled}
+        className="min-h-10"
+        variant={entry && scenarios?.length ? 'ghost' : 'default'}
+        onClick={() => navigate('/wizard')}
+      >
+        {entry
+          ? t(scenarios?.length ? 'botUx.moreScenarios' : 'botUx.scenario')
+          : t('bots.createBot')}{' '}
+        <ArrowRight />
+      </Button>
+    </WorkspaceQuotaTooltip>
+  );
+
   return (
     <div data-testid="start-bot">
       <div className="flex flex-wrap items-center justify-between gap-5">
@@ -61,16 +91,10 @@ export function StartBot({ resume }: { resume: boolean }) {
               {t('workspaceUx.resume')} <ArrowRight />
             </Link>
           </Button>
+        ) : entry ? (
+          manual
         ) : (
-          <WorkspaceQuotaTooltip quota={quota} resource={t('bots.title')}>
-            <Button
-              disabled={quota.disabled}
-              className="min-h-10"
-              onClick={() => navigate('/wizard')}
-            >
-              {t('bots.createBot')} <ArrowRight />
-            </Button>
-          </WorkspaceQuotaTooltip>
+          chooseScenario
         )}
       </div>
       {!resume && scenarios?.length !== 0 && (
@@ -124,14 +148,7 @@ export function StartBot({ resume }: { resume: boolean }) {
             {t('workspaceUx.plan')}
           </Button>
         )}
-        {!quota.disabled && (
-          <Link
-            to="/home/bots?id=new"
-            className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-(--lb-link)"
-          >
-            {t('workspaceUx.manual')} <ArrowRight className="size-4" />
-          </Link>
-        )}
+        {entry && !resume ? chooseScenario : manual}
       </div>
     </div>
   );

@@ -7,19 +7,19 @@
   :root {
     --lb-background: #FFFFFF;
     --lb-foreground: #18191C;
-    --lb-card: #FFFFFF;
-    --lb-muted: #F5F6F8;
-    --lb-muted-foreground: #555962;
-    --lb-border: #E1E2E5;
-    --lb-input: #E1E2E5;
-    --lb-ring: #0645E5;
+    --lb-card: #ffffff;
+    --lb-muted: #f4f5f7;
+    --lb-muted-foreground: #60636c;
+    --lb-border: #e2e4e8;
+    --lb-input: #e2e4e8;
+    --lb-ring: #196ed4;
     --lb-destructive: oklch(0.577 0.245 27.325);
     --lb-success: #047857;
     --lb-warning: #92400e;
     --lb-danger: #b91c1c;
-    --lb-action: #0645E5;
+    --lb-action: #196ed4;
     --lb-radius: 0.625rem;
-    --lb-radius-md: 14px;
+    --lb-radius-md: 10px;
     --lb-space: 0.25rem;
     --lb-shadow-xs: none;
     --lb-font: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
@@ -29,14 +29,14 @@
   }
 
   :root[data-theme="dark"] {
-    --lb-background: #1D1E21;
-    --lb-foreground: #F7F8FA;
-    --lb-card: #1D1E21;
-    --lb-muted: #111214;
-    --lb-muted-foreground: #B3B6C0;
-    --lb-border: #393B40;
-    --lb-input: #393B40;
-    --lb-ring: #578BFF;
+    --lb-background: #151517;
+    --lb-foreground: #f4f4f5;
+    --lb-card: #1c1c1f;
+    --lb-muted: #232326;
+    --lb-muted-foreground: #a6a6af;
+    --lb-border: #323236;
+    --lb-input: #323236;
+    --lb-ring: #62aafa;
     --lb-destructive: oklch(0.704 0.191 22.216);
     --lb-success: #6ee7b7;
     --lb-warning: #fcd34d;

@@ -38,6 +38,7 @@ test('quota-reached create actions are disabled and explain the current limit', 
       limitation: {
         max_bots: 2,
         max_pipelines: 3,
+        max_workflows: 0,
         max_extensions: 3,
         max_knowledge_bases: 2,
       },

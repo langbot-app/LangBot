@@ -12,6 +12,8 @@ export interface WorkspaceQuotaItem {
 
 export interface WorkspaceQuotaStatus {
   bots: WorkspaceQuotaItem;
+  /** Generic entry points that let the user choose either kind. */
+  processors: WorkspaceQuotaItem;
   pipelines: WorkspaceQuotaItem;
   workflows: WorkspaceQuotaItem;
   knowledgeBases: WorkspaceQuotaItem;
@@ -83,6 +85,20 @@ export function useWorkspaceQuotaStatus(): WorkspaceQuotaStatus {
         limitation?.max_workflows,
         limitsReady && listStatus.pipelines === 'ready',
       );
+  // One pool may exceed a recently reduced limit. Its excess must never
+  // consume the remaining capacity of the other pool.
+  const processorQuota = cloud
+    ? pipelineQuota
+    : {
+        count: pipelines.length,
+        max:
+          pipelineQuota.max < 0 || workflowQuota.max < 0
+            ? -1
+            : pipelineQuota.max + workflowQuota.max,
+        reached: pipelineQuota.reached && workflowQuota.reached,
+        loading: pipelineQuota.loading || workflowQuota.loading,
+        disabled: pipelineQuota.disabled && workflowQuota.disabled,
+      };
   const knowledgeBaseQuota = quotaItem(
     knowledgeBases.length,
     limitation?.max_knowledge_bases,
@@ -96,6 +112,7 @@ export function useWorkspaceQuotaStatus(): WorkspaceQuotaStatus {
 
   return {
     bots: botQuota,
+    processors: processorQuota,
     pipelines: pipelineQuota,
     workflows: workflowQuota,
     knowledgeBases: knowledgeBaseQuota,

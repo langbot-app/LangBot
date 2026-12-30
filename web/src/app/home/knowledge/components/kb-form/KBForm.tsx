@@ -2,6 +2,7 @@ import { spaceLink } from '@/lib/space-link';
 import {
   ChevronRight,
   Info,
+  Loader2,
   BookOpen,
   Database,
   Layers,
@@ -18,7 +19,12 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch, useFormContext } from 'react-hook-form';
+import { useNavigate } from 'react-router-dom';
+import { CreateFlow } from '@/app/home/components/create-flow';
+import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
+import { WorkspaceQuotaTooltip } from '@/app/home/components/workspace-quota/WorkspaceQuotaTooltip';
+import { extractI18nObject } from '@/i18n/I18nProvider';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useTranslation } from 'react-i18next';
@@ -39,14 +45,6 @@ import {
   FormMessage,
   FormDescription,
 } from '@/components/ui/form';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
@@ -166,7 +164,6 @@ function SettingsSection({
 export default function KBForm({
   initKbId,
   engineUnavailable = false,
-  onEngineReady,
   onNewKbCreated,
   onKbUpdated,
   onDirtyChange,
@@ -176,7 +173,6 @@ export default function KBForm({
 }: {
   initKbId?: string;
   engineUnavailable?: boolean;
-  onEngineReady?: (ready: boolean) => void;
   onNewKbCreated: (kbId: string) => void;
   onKbUpdated: (kbId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -239,10 +235,6 @@ export default function KBForm({
   const selectedEngine = ragEngines.find(
     (e) => e.plugin_id === selectedEngineId,
   );
-  useEffect(() => {
-    onEngineReady?.(!!selectedEngine && !loading);
-  }, [selectedEngine, loading, onEngineReady]);
-
   const isLangRAG = selectedEngineId === 'langbot-team/LangRAG';
   const configFormItems = useMemo(() => {
     const items = parseCreationSchema(selectedEngine?.creation_schema);
@@ -360,6 +352,7 @@ export default function KBForm({
     !hideVectorFields &&
     modelFields.length > 0;
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [indexingOpen, setIndexingOpen] = useState(false);
 
   const draftRef = useRef({
     config: configSettings,
@@ -583,6 +576,7 @@ export default function KBForm({
         (showModel && !locked && !configSettings.embedding_model_uuid) ||
         (choice?.enabled && !choice.model)
       ) {
+        setIndexingOpen(true);
         toast.error(t('knowledge.embeddingModelRequired'), feedback);
         return;
       }
@@ -593,6 +587,7 @@ export default function KBForm({
         !(await configValidateRef.current())
       ) {
         setAdvancedOpen(true);
+        setIndexingOpen(true);
         toast.error(t('knowledge.engineSettingsInvalid'), feedback);
         return;
       }
@@ -603,6 +598,7 @@ export default function KBForm({
         !(await retrievalValidateRef.current())
       ) {
         setAdvancedOpen(true);
+        setIndexingOpen(true);
         toast.error(t('knowledge.retrievalSettingsInvalid'), feedback);
         return;
       }
@@ -809,13 +805,6 @@ export default function KBForm({
         onValidate={(validateFn) => (retrievalValidateRef.current = validateFn)}
       />
     );
-  // Engines that cannot initialize on creation collect their own settings
-  // on the detail page once the draft exists.
-  const setupAfterCreate =
-    !isEditing &&
-    !!selectedEngine &&
-    !showParameters &&
-    (indexFields.length > 0 || retrievalFormItems.length > 0);
   const showIndexing =
     !engineUnavailable && isLangRAG && (isEditing || canChooseVectors);
   const readonlyHint = locked && (
@@ -1010,9 +999,14 @@ export default function KBForm({
               <span className="text-destructive">*</span>
             </FormLabel>
             <div className="flex min-w-0 items-center gap-2 [&>button]:size-9 [&>button]:shrink-0 [&>button]:text-lg">
-              {isEditing && iconPicker}
+              {iconPicker}
               <FormControl>
-                <Input {...field} />
+                <Input
+                  {...field}
+                  placeholder={
+                    isEditing ? undefined : t('resourceUx.knowledgeName')
+                  }
+                />
               </FormControl>
             </div>
             <FormMessage />
@@ -1024,7 +1018,14 @@ export default function KBForm({
         name="description"
         render={({ field }) => (
           <FormItem className="min-w-0">
-            <FormLabel>{t('knowledge.kbDescription')}</FormLabel>
+            <FormLabel>
+              {t('knowledge.kbDescription')}{' '}
+              {!isEditing && (
+                <span className="font-normal text-muted-foreground">
+                  {t('common.optional')}
+                </span>
+              )}
+            </FormLabel>
             <FormControl>
               <Input {...field} />
             </FormControl>
@@ -1036,85 +1037,38 @@ export default function KBForm({
   );
 
   // ==================== Create ====================
-  // Same structure as bot creation: basic information on the left, the
-  // engine gallery and its creation options on the right.
   if (!isEditing)
     return (
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} id="kb-form">
-          <fieldset
-            className="grid w-full min-w-0 items-start gap-6 lg:grid-cols-[minmax(16rem,0.7fr)_minmax(0,2fr)]"
-            disabled={busy}
-          >
-            <Card data-guide="knowledge-basic" className="lg:sticky lg:top-0">
-              <CardHeader>
-                <CardTitle>{t('knowledge.basicInfo')}</CardTitle>
-                <CardDescription>
-                  {t('knowledge.basicInfoDescription')}
-                </CardDescription>
-                <CardAction className="[&>button]:size-10 [&>button]:text-xl">
-                  {iconPicker}
-                </CardAction>
-              </CardHeader>
-              <CardContent className="space-y-4">{basicFields}</CardContent>
-            </Card>
-
-            <section
-              data-guide="knowledge-engine"
-              className="min-w-0 space-y-8 py-2"
-            >
-              <div>
-                <h2 className="text-xl font-semibold">
-                  {t('knowledge.page.chooseEngine')}
-                </h2>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                  {t('knowledge.page.engineHint')}
-                </p>
-              </div>
-              <FormField
-                control={form.control}
-                name="ragEngineId"
-                render={({ field }) => (
-                  <FormItem>
-                    <KnowledgeEngineGallery
-                      engines={ragEngines}
-                      value={field.value}
-                      loading={loading}
-                      installScope="knowledge-base-create"
-                      onValueChange={handleEngineChange}
-                      onInstalled={handleEngineInstalled}
-                    >
-                      {setupAfterCreate && (
-                        <Alert>
-                          <Info aria-hidden="true" />
-                          <AlertDescription>
-                            {t('knowledge.page.setupAfterCreate')}
-                          </AlertDescription>
-                        </Alert>
-                      )}
-                      {indexingFields && (
-                        <Card>
-                          <CardHeader>
-                            <CardTitle>
-                              {t('knowledge.page.indexing')}
-                            </CardTitle>
-                            <CardDescription>
-                              {t('knowledge.page.indexingDescription')}
-                            </CardDescription>
-                          </CardHeader>
-                          <CardContent className="space-y-5">
-                            {indexingFields}
-                          </CardContent>
-                        </Card>
-                      )}
-                    </KnowledgeEngineGallery>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </section>
-          </fieldset>
-        </form>
+        <CreateKnowledge
+          saving={busy}
+          engine={selectedEngine}
+          onSubmit={form.handleSubmit(onSubmit)}
+          basic={basicFields}
+          gallery={
+            <FormField
+              control={form.control}
+              name="ragEngineId"
+              render={({ field }) => (
+                <FormItem>
+                  <KnowledgeEngineGallery
+                    engines={ragEngines}
+                    value={field.value}
+                    loading={loading}
+                    installScope="knowledge-base-create"
+                    onValueChange={handleEngineChange}
+                    onInstalled={handleEngineInstalled}
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          }
+          indexing={indexingFields}
+          indexingOpen={indexingOpen}
+          onIndexingChange={setIndexingOpen}
+          vectorEnabled={vectorEnabled}
+        />
       </Form>
     );
 
@@ -1205,5 +1159,197 @@ export default function KBForm({
         testId="knowledge-detail-guide"
       />
     </Form>,
+  );
+}
+
+function CreateKnowledge({
+  saving,
+  engine,
+  basic,
+  gallery,
+  indexing,
+  indexingOpen,
+  onIndexingChange,
+  vectorEnabled,
+  onSubmit,
+}: {
+  saving: boolean;
+  engine?: KnowledgeEngine;
+  basic: ReactNode;
+  gallery: ReactNode;
+  indexing: ReactNode;
+  indexingOpen: boolean;
+  onIndexingChange: (open: boolean) => void;
+  vectorEnabled: boolean;
+  onSubmit: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { knowledgeBases: quota } = useWorkspaceQuotaStatus();
+  const canManage =
+    !!useCurrentWorkspace()?.permissions.includes('resource.manage');
+  const [step, setStep] = useState(0);
+  const form = useFormContext<z.infer<ReturnType<typeof getFormSchema>>>();
+  const [name, description, emoji, retain] = useWatch({
+    control: form.control,
+    name: ['name', 'description', 'emoji', 'retain_originals'],
+  });
+  const review = step === 2;
+  const disabled =
+    saving || !canManage || quota.disabled || (step > 0 && !engine);
+
+  async function advance() {
+    if (disabled) return;
+    if (review) return onSubmit();
+    if (
+      await form.trigger(step === 0 ? 'name' : 'ragEngineId', {
+        shouldFocus: true,
+      })
+    )
+      setStep(step + 1);
+  }
+
+  return (
+    <form
+      id="kb-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void advance();
+      }}
+    >
+      <CreateFlow
+        className="wrap-anywhere"
+        steps={[
+          t('common.name'),
+          t('knowledge.knowledgeEngine'),
+          t('resourceUx.review'),
+        ]}
+        step={step}
+        title={
+          [
+            t('knowledge.createKnowledgeBase'),
+            t('knowledge.page.chooseEngine'),
+            name.trim(),
+          ][step]
+        }
+        description={
+          [
+            t('resourceUx.knowledgeHint'),
+            t('knowledge.page.engineHint'),
+            indexing
+              ? t('resourceUx.addDocs')
+              : t('knowledge.page.setupAfterCreate'),
+          ][step]
+        }
+        onCancel={saving ? undefined : () => navigate('/home/knowledge')}
+        onBack={step && !saving ? () => setStep(step - 1) : undefined}
+        actions={
+          canManage && (
+            <WorkspaceQuotaTooltip
+              quota={quota}
+              resource={t('knowledge.title')}
+            >
+              <Button
+                type="submit"
+                disabled={disabled}
+                data-guide={review ? 'knowledge-submit' : undefined}
+              >
+                {saving && (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                )}
+                {saving
+                  ? t('common.saving')
+                  : review
+                    ? t(indexing ? 'common.create' : 'botUx.createDraft')
+                    : t('common.next')}
+              </Button>
+            </WorkspaceQuotaTooltip>
+          )
+        }
+      >
+        {!canManage && (
+          <p className="mb-4 text-sm text-muted-foreground">
+            {t('usePrompt.noPermissionHint')}
+          </p>
+        )}
+        <fieldset disabled={saving || !canManage} className="min-w-0">
+          {step === 0 && (
+            <div className="space-y-5" data-guide="knowledge-basic">
+              {basic}
+            </div>
+          )}
+          {step > 0 && (
+            <div hidden={review} data-guide="knowledge-engine">
+              {gallery}
+            </div>
+          )}
+          {review && engine && (
+            <div className="space-y-5">
+              <div className="space-y-3 rounded-2xl border bg-card p-5 text-sm wrap-anywhere">
+                {description?.trim() && (
+                  <p>
+                    {emoji} {description.trim()}
+                  </p>
+                )}
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    {t('knowledge.knowledgeEngine')}
+                  </span>
+                  <span className="font-medium">
+                    {extractI18nObject(engine.name) || engine.plugin_id}
+                  </span>
+                </div>
+                {indexing && (
+                  <>
+                    {[
+                      [t('knowledge.enableVectors'), vectorEnabled],
+                      [t('knowledge.retainOriginals'), retain],
+                    ].map(([label, enabled]) => (
+                      <div
+                        key={String(label)}
+                        className="flex flex-wrap justify-between gap-2"
+                      >
+                        <span className="text-muted-foreground">{label}</span>
+                        <span>
+                          {t(enabled ? 'schedules.yes' : 'schedules.no')}
+                        </span>
+                      </div>
+                    ))}
+                    {!vectorEnabled && (
+                      <p className="border-t pt-3 text-muted-foreground">
+                        {t('resourceUx.fullText')}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+              {indexing && (
+                <Collapsible
+                  open={indexingOpen}
+                  onOpenChange={onIndexingChange}
+                >
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      type="button"
+                      className="group -ml-2 px-2"
+                    >
+                      <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
+                      {t('knowledge.page.indexing')}
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent
+                    forceMount
+                    className="space-y-5 pt-3 data-[state=closed]:hidden"
+                  >
+                    {indexing}
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
+            </div>
+          )}
+        </fieldset>
+      </CreateFlow>
+    </form>
   );
 }

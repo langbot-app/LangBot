@@ -5,23 +5,26 @@ import {
 } from './fixtures/langbot-api';
 
 for (const width of [1440, 390]) {
-  test(`bot setup and detail columns stay separated at ${width}px`, async ({
+  test(`bot setup shows one step at a time and keeps detail columns separate at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 1000 });
     await installLangBotApiMocks(page, { authenticated: true });
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     const layout = page.locator('#bot-form > fieldset');
     const basic = layout.locator('[data-guide="bot-basic"]');
     const adapter = page.getByTestId('adapter-gallery');
-    await expect(basic).toBeVisible();
     await expect(adapter).toBeVisible();
-    const basicBox = (await basic.boundingBox())!;
-    const adapterBox = (await adapter.boundingBox())!;
-    if (width >= 1024)
-      expect(adapterBox.x).toBeGreaterThan(basicBox.x + basicBox.width);
-    else expect(adapterBox.y).toBeGreaterThan(basicBox.y + basicBox.height);
+    await expect(basic).toHaveCount(0);
+    await expect(
+      layout.getByRole('button', { name: 'Create draft' }),
+    ).toHaveCount(0);
     await adapter.getByRole('button', { name: /Playwright Adapter/ }).click();
+    await expect(basic).toBeVisible();
+    await expect(adapter).toHaveCount(0);
+    await expect(
+      layout.getByRole('heading', { name: 'What will you call your bot?' }),
+    ).toBeFocused();
     await page.locator('input[name="name"]').fill('Layout bot');
     await page.getByRole('button', { name: /^Create draft$/ }).click();
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
@@ -50,16 +53,22 @@ for (const width of [1440, 390]) {
     const basic = form.locator('[data-guide="knowledge-basic"]');
     const engines = form.locator('[data-guide="knowledge-engine"]');
     await expect(basic).toBeVisible();
-    await expect(engines.getByRole('radiogroup')).toBeVisible();
-    const left = (await basic.boundingBox())!;
-    const right = (await engines.boundingBox())!;
-    const gap =
-      width >= 1024
-        ? right.x - left.x - left.width
-        : right.y - left.y - left.height;
-    expect(gap).toBeGreaterThanOrEqual(20);
+    await expect(engines).toBeHidden();
+    await form.getByRole('button', { name: 'Next' }).click();
+    await expect(
+      form.getByText('Knowledge base name cannot be empty'),
+    ).toBeVisible();
+    await form.locator('input[name="name"]').fill('Sales notes');
+    await form.getByRole('button', { name: 'Next' }).click();
+    await expect(basic).toBeHidden();
     await expect(engines.getByRole('radio', { checked: true })).toBeVisible();
-    expect(right.x + right.width).toBeLessThanOrEqual(width);
+    const box = (await engines.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await form.getByRole('button', { name: 'Back' }).click();
+    await expect(form.locator('input[name="name"]')).toHaveValue('Sales notes');
+    expect(
+      await form.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
   });
 }
 
@@ -119,7 +128,7 @@ test('the dedicated connection selector hides its manifest controller and persis
       },
     }),
   );
-  await page.goto('/home/bots?id=new');
+  await page.goto('/home/bots?id=new&manual=1');
   await page
     .getByTestId('adapter-gallery')
     .getByRole('button', { name: /Connection adapter/ })
@@ -157,10 +166,12 @@ test('manual creation reveals the next step and drafts setup and diagnostic requ
     if (request.url().includes('/turn/stream')) sent.push(request.url());
   });
   await page.goto('/home/bots?id=new');
+  await page.getByRole('link', { name: 'Choose a platform manually' }).click();
+  await expect(page).toHaveURL('/home/bots?id=new&manual=1');
   const form = page.locator('#bot-form');
   await expect(
     form.getByRole('link', { name: 'Start with a scenario' }),
-  ).toHaveAttribute('href', '/wizard');
+  ).toHaveAttribute('href', '/home/bots?id=new');
   const name = form.locator('input[name="name"]');
   await expect(name).toHaveCount(0);
   await form.getByRole('button', { name: /Playwright Adapter/ }).click();
@@ -421,7 +432,7 @@ test('direct manual creation respects the workspace bot limit before saving a dr
     if (request.method() === 'POST' && request.url().endsWith('/platform/bots'))
       creates.push(request.url());
   });
-  await page.goto('/home/bots?id=new');
+  await page.goto('/home/bots?id=new&manual=1');
   const form = page.locator('#bot-form');
   await form.getByRole('button', { name: /Playwright Adapter/ }).click();
   const submit = form.getByRole('button', { name: 'Create draft' });
@@ -429,6 +440,6 @@ test('direct manual creation respects the workspace bot limit before saving a dr
   await submit.locator('..').hover();
   await expect(page.getByText(/The Bots limit \(0\)/)).toBeVisible();
   await form.locator('input[name="name"]').press('Enter');
-  await expect(page).toHaveURL(/\/home\/bots\?id=new$/);
+  await expect(page).toHaveURL(/\/home\/bots\?id=new&manual=1$/);
   expect(creates).toEqual([]);
 });

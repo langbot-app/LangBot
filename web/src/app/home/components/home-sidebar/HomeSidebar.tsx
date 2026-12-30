@@ -625,7 +625,7 @@ function NavItems({
           categoryId === 'bots'
             ? quotaStatus.bots
             : categoryId === 'pipelines'
-              ? quotaStatus.pipelines
+              ? quotaStatus.processors
               : categoryId === 'knowledge'
                 ? quotaStatus.knowledgeBases
                 : categoryId === 'plugins' ||
@@ -1704,9 +1704,23 @@ function PluginItemMenu({
   );
 }
 
+function PluginPageIcon({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <Puzzle className="size-4 shrink-0" />;
+  return (
+    <img
+      src={src}
+      alt=""
+      className="size-4 shrink-0 rounded-sm object-cover"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 // Plugin pages navigation section — grouped by plugin
 function PluginPagesNav() {
   const { pluginPages } = useSidebarData();
+  const { state, isMobile } = useSidebar();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -1717,6 +1731,8 @@ function PluginPagesNav() {
   const pathname = location.pathname;
   const currentId =
     pathname === '/home/plugin-pages' ? searchParams.get('id') : null;
+  const openPage = (id: string) =>
+    navigate(`/home/plugin-pages?id=${encodeURIComponent(id)}`);
 
   // Group pages by plugin (author/name)
   const grouped = new Map<
@@ -1746,33 +1762,65 @@ function PluginPagesNav() {
             ([pluginKey, { label, iconURL, pages }]) => {
               const hasActivePage = pages.some((p) => p.id === currentId);
 
-              const pluginIcon = (
-                <img
-                  src={iconURL}
-                  alt=""
-                  className="size-4 rounded-sm object-cover shrink-0"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).style.display = 'none';
-                  }}
-                />
-              );
+              const pluginIcon = <PluginPageIcon key={iconURL} src={iconURL} />;
 
               // Single page — render directly without nesting
               if (pages.length === 1) {
                 const page = pages[0];
                 const isActive = currentId === page.id;
-                const route = `/home/plugin-pages?id=${encodeURIComponent(page.id)}`;
                 return (
                   <SidebarMenuItem key={page.id}>
                     <SidebarMenuButton
                       isActive={isActive}
+                      aria-current={isActive ? 'page' : undefined}
                       tooltip={page.name}
-                      onClick={() => navigate(route)}
+                      onClick={() => openPage(page.id)}
                       className="select-none"
                     >
                       {pluginIcon}
                       <span className="cursor-pointer">{page.name}</span>
                     </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              }
+
+              // SidebarMenuSub is hidden in the desktop icon rail.
+              if (state === 'collapsed' && !isMobile) {
+                return (
+                  <SidebarMenuItem key={pluginKey}>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <SidebarMenuButton
+                          isActive={hasActivePage}
+                          aria-label={label}
+                          tooltip={label}
+                        >
+                          {pluginIcon}
+                        </SidebarMenuButton>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        side="right"
+                        align="start"
+                        sideOffset={8}
+                        className="w-56"
+                      >
+                        <DropdownMenuLabel className="truncate">
+                          {label}
+                        </DropdownMenuLabel>
+                        {pages.map((page) => (
+                          <DropdownMenuItem
+                            key={page.id}
+                            aria-current={
+                              currentId === page.id ? 'page' : undefined
+                            }
+                            className="aria-[current=page]:bg-accent"
+                            onSelect={() => openPage(page.id)}
+                          >
+                            <span className="truncate">{page.name}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </SidebarMenuItem>
                 );
               }
@@ -1799,12 +1847,12 @@ function PluginPagesNav() {
                       <SidebarMenuSub>
                         {pages.map((page) => {
                           const isActive = currentId === page.id;
-                          const route = `/home/plugin-pages?id=${encodeURIComponent(page.id)}`;
                           return (
                             <SidebarMenuSubItem key={page.id}>
                               <SidebarMenuSubButton
                                 isActive={isActive}
-                                onClick={() => navigate(route)}
+                                aria-current={isActive ? 'page' : undefined}
+                                onClick={() => openPage(page.id)}
                                 className="select-none"
                               >
                                 <span className="cursor-pointer">
@@ -1955,12 +2003,32 @@ export default function HomeSidebar({
       setShowScrollHint(false);
     }, 250);
   }
+  function navigateSettings(section?: SettingsSection) {
+    const params = new URLSearchParams(searchParams);
+    // The legacy Skill creator and the settings dialog both use "action".
+    // Keep the same form mounted while settings own that parameter.
+    if (
+      pathname === '/home/skills' &&
+      action === 'create' &&
+      !params.has('id')
+    ) {
+      params.set('id', 'new');
+    }
+    if (section) params.set('action', SETTINGS_ACTION_BY_SECTION[section]);
+    else params.delete('action');
+    navigate(
+      { pathname, search: params.toString(), hash: location.hash },
+      {
+        preventScrollReset: true,
+        state: location.state,
+        // Keep the previous history entry pointing at the platform picker.
+        replace: location.state?.manualReview === true,
+      },
+    );
+  }
+
   function openSettings(section: SettingsSection) {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('action', SETTINGS_ACTION_BY_SECTION[section]);
-    navigate(`${pathname}?${params.toString()}`, {
-      preventScrollReset: true,
-    });
+    navigateSettings(section);
   }
 
   useEffect(() => {
@@ -1977,14 +2045,7 @@ export default function HomeSidebar({
   });
 
   function handleSettingsOpenChange(open: boolean) {
-    if (!open) {
-      const params = new URLSearchParams(searchParams.toString());
-      params.delete('action');
-      const newUrl = params.toString()
-        ? `${pathname}?${params.toString()}`
-        : pathname;
-      navigate(newUrl, { preventScrollReset: true });
-    }
+    if (!open) navigateSettings();
   }
 
   useEffect(() => {
@@ -2135,7 +2196,7 @@ export default function HomeSidebar({
 
   return (
     <>
-      <Sidebar collapsible="icon">
+      <Sidebar collapsible="icon" className="group-data-[side=left]:border-r-0">
         {/* Header: sidebar-07 team-switcher pattern. With several Workspaces
             (or on Cloud) the logo block itself is the Workspace switcher, so
             the quick-action row below stays the only button row. */}
@@ -2232,7 +2293,7 @@ export default function HomeSidebar({
                 <div className="flex h-12 items-center gap-3 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
                   <BrandMark
                     symbol
-                    className="hidden group-data-[collapsible=icon]:inline-grid"
+                    className="hidden size-7 group-data-[collapsible=icon]:inline-grid"
                   />
                   <BrandMark className="h-7 w-[120px] group-data-[collapsible=icon]:hidden" />
                   <button

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { ChevronDown, ExternalLink, Loader2 } from 'lucide-react';
@@ -28,12 +28,16 @@ import {
   keepsAction,
   buildSchedulePayload,
   draftFromTask,
+  cadenceProblem,
   draftProblem,
   type ScheduleDraft,
 } from './helpers';
 import { Choice, Field } from './parts';
 import CadenceFields from './CadenceFields';
-import ActionFields from './ActionFields';
+import ActionFields, { ActionKinds } from './ActionFields';
+import { CreateFlow } from '@/app/home/components/create-flow';
+import { useUnsavedChanges } from '../components/assistant/unsaved-changes';
+import ScheduleReview from './ScheduleReview';
 import { ActionSummary } from './ScheduleSheet';
 
 function Section({
@@ -77,6 +81,10 @@ export default function ScheduleEditor({
   const [saving, setSaving] = useState(false);
   const [showProblem, setShowProblem] = useState(false);
 
+  const [step, setStep] = useState(0);
+  const timezoneChosen = useRef(false);
+  useUnsavedChanges(open && !task);
+
   const workflowOwned = task?.owner_type === 'workflow';
   const preserved = !!task && keepsAction(task);
 
@@ -90,7 +98,7 @@ export default function ScheduleEditor({
       backendClient
         .getWorkspaceTimezone()
         .then((setting) => {
-          if (!cancelled && setting.configured)
+          if (!cancelled && !timezoneChosen.current && setting.configured)
             setDraft((current) => ({ ...current, timezone: setting.timezone }));
         })
         .catch(() => undefined);
@@ -114,7 +122,8 @@ export default function ScheduleEditor({
   const problem = draftProblem(draft, task);
 
   async function save() {
-    if (problem) {
+    if (saving || !workspace?.permissions.includes('resource.manage')) return;
+    if (draftProblem(draft, task)) {
       setShowProblem(true);
       return;
     }
@@ -144,13 +153,213 @@ export default function ScheduleEditor({
     }
   }
 
+  const basic = (
+    <>
+      <Field label={t('common.name')} htmlFor="schedule-name">
+        <Input
+          id="schedule-name"
+          value={draft.name}
+          placeholder={t('schedules.namePlaceholder')}
+          onChange={(event) => set('name', event.target.value)}
+        />
+      </Field>
+      <Field label={t('schedules.note')} htmlFor="schedule-description">
+        <Textarea
+          id="schedule-description"
+          rows={2}
+          value={draft.description}
+          placeholder={t('schedules.notePlaceholder')}
+          onChange={(event) => set('description', event.target.value)}
+        />
+      </Field>
+    </>
+  );
+  const action = (
+    <ActionFields
+      showKinds={!!task}
+      draft={draft}
+      set={set}
+      agents={agents}
+      bots={bots}
+      canGroup={canGroup}
+    />
+  );
+  const cadence = (
+    <CadenceFields
+      value={draft}
+      onChange={(patch) => {
+        if (patch.timezone !== undefined) timezoneChosen.current = true;
+        setDraft((current) => ({ ...current, ...patch }));
+      }}
+    />
+  );
+  const advanced = (
+    <Collapsible>
+      <CollapsibleTrigger className="group flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
+        <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" />
+        {t('schedules.sections.advanced')}
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label={t('schedules.timeoutMinutes')} htmlFor="schedule-timeout">
+          <Input
+            id="schedule-timeout"
+            type="number"
+            min={1}
+            value={draft.timeout_minutes}
+            onChange={(event) => set('timeout_minutes', event.target.value)}
+          />
+        </Field>
+        <Field label={t('schedules.retries')} hint={t('schedules.retriesHint')}>
+          <Choice
+            label={t('schedules.retries')}
+            value={draft.max_attempts}
+            onChange={(value) => set('max_attempts', value)}
+            options={['0', '2', '3'].map((value) => ({
+              value,
+              label: t(`schedules.retryOptions.${value}`),
+            }))}
+          />
+        </Field>
+        <label className="flex items-center justify-between gap-4 rounded-lg border p-3 sm:col-span-2">
+          <span>
+            <span className="block text-sm font-medium">
+              {t('schedules.catchUp')}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              {t('schedules.catchUpHint')}
+            </span>
+          </span>
+          <Switch
+            checked={draft.catch_up}
+            onCheckedChange={(value) => set('catch_up', value)}
+            aria-label={t('schedules.catchUp')}
+          />
+        </label>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+
+  if (!task) {
+    const steps = [
+      t('schedules.sections.basic'),
+      t('schedules.sections.when'),
+      t('schedules.sections.what'),
+      t('resourceUx.review'),
+    ];
+    const currentProblem =
+      step === 0
+        ? !draft.name.trim() && 'schedules.errors.name'
+        : step === 1
+          ? newScheduleTimeProblem()
+          : problem;
+
+    function newScheduleTimeProblem() {
+      if (
+        (draft.frequency === 'daily' || draft.frequency === 'weekly') &&
+        !draft.time
+      )
+        return 'schedules.previewInvalid';
+      if (
+        draft.frequency === 'interval' &&
+        (!Number.isInteger(Number(draft.interval_value)) ||
+          Number(draft.interval_value) < 1)
+      )
+        return 'schedules.errors.interval';
+      return cadenceProblem(draft);
+    }
+
+    function advance() {
+      // A one-off time may expire while the rest of the form is open.
+      if (step > 0 && newScheduleTimeProblem()) {
+        setStep(1);
+        setShowProblem(true);
+        return;
+      }
+      if (currentProblem) {
+        setShowProblem(true);
+        return;
+      }
+      if (step === 3) {
+        void save();
+        return;
+      }
+      if (step === 1) timezoneChosen.current = true;
+      setShowProblem(false);
+      setStep(step + 1);
+    }
+
+    return (
+      <div className="h-full min-w-0 overflow-y-auto">
+        <CreateFlow
+          className="wrap-anywhere"
+          step={step}
+          steps={steps}
+          title={
+            [
+              t('schedules.create'),
+              t('resourceUx.when'),
+              t(`schedules.kinds.${draft.action_type}.title`),
+              draft.name.trim(),
+            ][step]
+          }
+          description={
+            [
+              undefined,
+              draft.name,
+              t(`schedules.kinds.${draft.action_type}.hint`),
+              t('resourceUx.scheduled'),
+            ][step]
+          }
+          onCancel={saving ? undefined : () => onOpenChange(false)}
+          onBack={
+            step && !saving
+              ? () => {
+                  setShowProblem(false);
+                  setStep(step - 1);
+                }
+              : undefined
+          }
+          aside={
+            showProblem &&
+            currentProblem && (
+              <p className="text-sm text-destructive" role="status">
+                {t(currentProblem)}
+              </p>
+            )
+          }
+          actions={
+            <Button type="button" onClick={advance} disabled={saving}>
+              {saving && <Loader2 className="size-4 animate-spin" />}
+              {step === 3 ? t('common.create') : t('common.next')}
+            </Button>
+          }
+        >
+          <fieldset className="grid min-w-0 gap-5" disabled={saving}>
+            {step === 0 && (
+              <>
+                {basic}
+                <ActionKinds draft={draft} set={set} />
+              </>
+            )}
+            {step === 1 && cadence}
+            {step === 2 && action}
+            {step === 3 && (
+              <>
+                <ScheduleReview draft={draft} agents={agents} bots={bots} />
+                {advanced}
+              </>
+            )}
+          </fieldset>
+        </CreateFlow>
+      </div>
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[92vh] flex-col gap-0 p-0 sm:max-w-2xl">
         <DialogHeader className="border-b px-6 py-4">
-          <DialogTitle>
-            {task ? t('schedules.edit') : t('schedules.create')}
-          </DialogTitle>
+          <DialogTitle>{t('schedules.edit')}</DialogTitle>
           <DialogDescription>
             {workflowOwned
               ? t('schedules.workflowReadonly')
@@ -159,25 +368,7 @@ export default function ScheduleEditor({
         </DialogHeader>
 
         <div className="grid min-h-0 flex-1 gap-8 overflow-y-auto px-6 py-5">
-          <Section title={t('schedules.sections.basic')}>
-            <Field label={t('common.name')} htmlFor="schedule-name">
-              <Input
-                id="schedule-name"
-                value={draft.name}
-                placeholder={t('schedules.namePlaceholder')}
-                onChange={(event) => set('name', event.target.value)}
-              />
-            </Field>
-            <Field label={t('schedules.note')} htmlFor="schedule-description">
-              <Textarea
-                id="schedule-description"
-                rows={2}
-                value={draft.description}
-                placeholder={t('schedules.notePlaceholder')}
-                onChange={(event) => set('description', event.target.value)}
-              />
-            </Field>
-          </Section>
+          <Section title={t('schedules.sections.basic')}>{basic}</Section>
 
           {workflowOwned && task ? (
             <div className="rounded-lg border bg-muted/30 p-4 text-sm">
@@ -202,76 +393,13 @@ export default function ScheduleEditor({
                     </p>
                   </div>
                 ) : (
-                  <ActionFields
-                    draft={draft}
-                    set={set}
-                    agents={agents}
-                    bots={bots}
-                    canGroup={canGroup}
-                  />
+                  action
                 )}
               </Section>
 
-              <Section title={t('schedules.sections.when')}>
-                <CadenceFields
-                  value={draft}
-                  onChange={(patch) =>
-                    setDraft((current) => ({ ...current, ...patch }))
-                  }
-                />
-              </Section>
+              <Section title={t('schedules.sections.when')}>{cadence}</Section>
 
-              <Collapsible>
-                <CollapsibleTrigger className="group flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
-                  <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" />
-                  {t('schedules.sections.advanced')}
-                </CollapsibleTrigger>
-                <CollapsibleContent className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <Field
-                    label={t('schedules.timeoutMinutes')}
-                    htmlFor="schedule-timeout"
-                  >
-                    <Input
-                      id="schedule-timeout"
-                      type="number"
-                      min={1}
-                      value={draft.timeout_minutes}
-                      onChange={(event) =>
-                        set('timeout_minutes', event.target.value)
-                      }
-                    />
-                  </Field>
-                  <Field
-                    label={t('schedules.retries')}
-                    hint={t('schedules.retriesHint')}
-                  >
-                    <Choice
-                      label={t('schedules.retries')}
-                      value={draft.max_attempts}
-                      onChange={(value) => set('max_attempts', value)}
-                      options={['0', '2', '3'].map((value) => ({
-                        value,
-                        label: t(`schedules.retryOptions.${value}`),
-                      }))}
-                    />
-                  </Field>
-                  <label className="flex items-center justify-between gap-4 rounded-lg border p-3 sm:col-span-2">
-                    <span>
-                      <span className="block text-sm font-medium">
-                        {t('schedules.catchUp')}
-                      </span>
-                      <span className="block text-xs text-muted-foreground">
-                        {t('schedules.catchUpHint')}
-                      </span>
-                    </span>
-                    <Switch
-                      checked={draft.catch_up}
-                      onCheckedChange={(value) => set('catch_up', value)}
-                      aria-label={t('schedules.catchUp')}
-                    />
-                  </label>
-                </CollapsibleContent>
-              </Collapsible>
+              {advanced}
             </>
           )}
         </div>

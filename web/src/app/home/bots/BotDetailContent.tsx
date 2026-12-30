@@ -37,7 +37,9 @@ import {
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { showBotError } from './bot-error';
-import { useCurrentWorkspace } from '@/app/infra/http';
+import { systemInfo, useCurrentWorkspace } from '@/app/infra/http';
+import { canStartWizard } from '@/app/wizard/access';
+import { StartBot } from './bot-start';
 import { Bot } from '@/app/infra/entities/api';
 import EntityBasicInfoDialog, {
   EntityBasicInfoValues,
@@ -247,28 +249,32 @@ export default function BotDetailContent({ id }: { id: string }) {
       });
   }
 
-  // ==================== Create Mode ====================
+  // The scenario chooser needs no adapter or processor configuration.
   if (isCreateMode) {
+    const chooseScenario =
+      canStartWizard(currentWorkspace) && searchParams.get('manual') !== '1';
+    const progress = systemInfo.wizard_progress;
     return (
-      <div className="flex h-full min-w-0 flex-col">
-        <h1 className="shrink-0 pb-5 text-2xl font-semibold">
-          {t('bots.createBot')}
-        </h1>
-
-        {/* Content */}
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-          <div className="mx-auto w-full min-w-0 max-w-7xl pb-8">
-            <fieldset className="contents" disabled={!canManage}>
-              <BotForm
-                initBotId={undefined}
-                onFormSubmit={handleFormSubmit}
-                onNewBotCreated={handleNewBotCreated}
-                guideEnabled={canManage}
-              />
-            </fieldset>
+      <section className="@container h-full min-w-0 overflow-y-auto overscroll-contain">
+        {chooseScenario ? (
+          <div className="mx-auto w-full max-w-5xl px-1 pt-3 pb-10 sm:px-6 sm:pt-7">
+            <StartBot
+              entry
+              resume={
+                !!(progress?.created_bot_uuid || progress?.selected_scenario)
+              }
+            />
           </div>
-        </div>
-      </div>
+        ) : (
+          <fieldset className="contents" disabled={!canManage}>
+            <BotForm
+              onFormSubmit={handleFormSubmit}
+              onNewBotCreated={handleNewBotCreated}
+              guideEnabled={canManage}
+            />
+          </fieldset>
+        )}
+      </section>
     );
   }
 

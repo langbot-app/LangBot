@@ -63,7 +63,10 @@ export function ResourceIndex({
   const canManage = workspace?.permissions.includes('resource.manage');
   const data = useSidebarData();
   const items = data[resource];
-  const quota = useWorkspaceQuotaStatus()[resource];
+  const quota =
+    useWorkspaceQuotaStatus()[
+      resource === 'pipelines' ? 'processors' : resource
+    ];
   const status = data.listStatus[resource];
   const { title, create, icon, route, refresh } = resources[resource];
   if (status !== 'ready') {

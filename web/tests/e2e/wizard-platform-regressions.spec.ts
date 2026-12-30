@@ -930,7 +930,7 @@ test.describe('wizard and QR platform regressions', () => {
         });
       });
 
-      await page.goto('/home/bots?id=new');
+      await page.goto('/home/bots?id=new&manual=1');
       await createDraftBot(page, qrPlatform.label);
       await page.getByRole('button', { name: /^Start$/ }).click();
 
@@ -968,7 +968,7 @@ test.describe('wizard and QR platform regressions', () => {
       await route.fulfill({ status: 503, body: 'unavailable' });
     });
 
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await createDraftBot(page, qrPlatform.label);
     await page.getByRole('button', { name: /^Start$/ }).click();
 

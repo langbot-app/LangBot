@@ -216,6 +216,7 @@ test('select a plugin before creation and retain debug state while browsing run 
   });
   await page.goto('/home/agents?id=new');
   await page.locator('[data-processor-kind="event_processor"]').click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(
     page.getByRole('combobox', { name: 'Plugin processor' }),
   ).toHaveCount(0);
@@ -224,7 +225,7 @@ test('select a plugin before creation and retain debug state while browsing run 
     .fill('Welcome processor');
   await page.locator('#agent-create-form').getByRole('combobox').click();
   await page.getByRole('option').filter({ hasText: 'Welcome' }).click();
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page).toHaveURL(/id=processor-qa/);
   expect(creations).toHaveLength(1);
   expect(creations[0]).toMatchObject({

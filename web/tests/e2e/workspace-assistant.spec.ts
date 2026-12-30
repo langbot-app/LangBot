@@ -210,7 +210,8 @@ test('opens beside the application, is resized, and lies over it on small screen
   await expect(panel).toHaveCount(0);
   await expect(sidebar).toHaveAttribute('data-state', 'expanded');
   const whole = (await surface.boundingBox())!;
-  expect(whole.width).toBe(1424);
+  expect(whole.x).toBe(0);
+  expect(whole.width).toBe(1440 - 8);
 
   // The surface gives way; nothing of it is covered.
   await ask.click();

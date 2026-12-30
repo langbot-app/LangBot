@@ -277,6 +277,19 @@ export default function SchedulesPage() {
     );
   }
 
+  const editor = (
+    <ScheduleEditor
+      open={editorOpen}
+      onOpenChange={setEditorOpen}
+      task={editing}
+      onSaved={() => {
+        void load();
+        setVersion((value) => value + 1);
+      }}
+    />
+  );
+  if (canManage && editorOpen && !editing) return editor;
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -471,15 +484,7 @@ export default function SchedulesPage() {
         version={version}
       />
 
-      <ScheduleEditor
-        open={editorOpen}
-        onOpenChange={setEditorOpen}
-        task={editing}
-        onSaved={() => {
-          void load();
-          setVersion((value) => value + 1);
-        }}
-      />
+      {editing && editor}
 
       <AlertDialog
         open={!!confirm}

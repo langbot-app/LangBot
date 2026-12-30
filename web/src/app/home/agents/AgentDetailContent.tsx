@@ -163,9 +163,10 @@ export default function AgentDetailContent({
   if (isCreateMode) {
     return (
       <AgentCreateContent
-        onCreated={(newAgentId) => {
-          refreshPipelines();
-          navigate(`/home/agents?id=${encodeURIComponent(newAgentId)}`);
+        onCreated={(newAgentId, kind) => {
+          void refreshPipelines();
+          const section = kind === 'workflow' ? 'workflows' : 'agents';
+          navigate(`/home/${section}?id=${encodeURIComponent(newAgentId)}`);
         }}
       />
     );

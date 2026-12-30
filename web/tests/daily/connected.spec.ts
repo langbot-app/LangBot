@@ -221,6 +221,7 @@ test('Share the tool discovered through the synthetic MCP protocol without invok
   const url = 'https://parcel.example.test/mcp';
   await page.goto('/home/mcp?id=new');
   await page.locator('input[name="name"]').fill(name);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('input[name="url"]').fill(url);
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(page).toHaveURL('/home/mcp?id=' + name);

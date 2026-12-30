@@ -32,21 +32,21 @@ MCP tools require the Chat to use the **built-in Agent**, with a model that has 
 
 ### From LangBot Space (Preferred)
 
-[LangBot Space](https://space.langbot.app) is the official LangBot marketplace, with a curated list of ready-to-use MCP servers. In the WebUI, browse and install them with one click under `Plugin Management` → `MCP Management` — URL, command, and mode are filled in by the listing, so nothing has to be configured by hand.
+[LangBot Space](https://space.langbot.app) is the official LangBot marketplace, with a curated list of ready-to-use MCP servers. In the WebUI, browse and install them with one click under `Add Extension` — URL, command, and mode are filled in by the listing, so nothing has to be configured by hand.
 
 This covers most cases. For services that aren't listed, use the manual flow below.
 
 ### Adding Manually
 
-Open `Plugin Management` → `MCP Management`:
+In the sidebar, choose `New` → `MCP`, enter the server name, select `Remote` or `Local (Stdio)`, and click `Next`.
 
 <img width="1000px" src="/images/zh/deploy/mcp/mcp02.png" alt="MCP management page" />
 
-Click `Add` in the top right, choose `Add MCP Server`, pick **Local (stdio)** or **Remote** mode: for remote just paste the URL, for local fill in the launch command. Click `Test` to verify connectivity, then `Submit`:
+Enter the URL for a remote server or the launch command for a local server, then click `Test` to check the connection before clicking `Submit`.
 
 <img width="400px" src="/images/zh/deploy/mcp/mcp03.png" alt="create new MCP server" />
 
-After saving, toggle the switch on the card to connect. Click the card to see details:
+After saving, open the server details to check the connection status or turn the server on or off.
 
 <img width="400px" src="/images/zh/deploy/mcp/mcp05.png" alt="MCP server detail" />
 

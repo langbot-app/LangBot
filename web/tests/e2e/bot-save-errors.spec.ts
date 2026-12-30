@@ -21,7 +21,7 @@ for (const failure of [
 ]) {
   test(`bot save displays actionable ${failure.code}`, async ({ page }) => {
     await installLangBotApiMocks(page, { authenticated: true });
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await page
       .getByTestId('adapter-gallery')
       .getByRole('button', { name: /Playwright Adapter/ })

@@ -10,16 +10,18 @@ test('the default knowledge engine is valid without clicking its card', async ({
   const selected = engine.getByRole('radio', {
     name: /Minimal Knowledge Engine/,
   });
-  await expect(selected).toBeChecked();
   await page.locator('input[name="name"]').fill('Handbook');
   await page.locator('input[name="description"]').focus();
+  const next = page.locator('#kb-form').getByRole('button', { name: 'Next' });
+  await next.click();
   await expect(selected).toBeChecked();
   await expect(engine.getByText('Knowledge engine is required')).toHaveCount(0);
   await expect(engine.locator('[data-slot="form-message"]')).toHaveCount(0);
   const creation = page.waitForRequest(
     (req) => req.method() === 'POST' && req.url().endsWith('/knowledge/bases'),
   );
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await next.click();
+  await page.getByRole('button', { name: 'Create draft', exact: true }).click();
   expect((await creation).postDataJSON().knowledge_engine_plugin_id).toBe(
     'builtin/minimal-knowledge',
   );
@@ -100,13 +102,14 @@ for (const reload of [false, true]) {
     await page.goto('/home/knowledge?id=new');
     await page.locator('input[name="name"]').fill('Engine choice test');
     await expect(page.locator('input[name="description"]')).toBeVisible();
+    const next = page.locator('#kb-form').getByRole('button', { name: 'Next' });
+    await next.click();
     const gallery = page.getByRole('radiogroup', {
       name: 'Knowledge Engine',
       exact: true,
     });
     const checked = gallery.locator('[role="radio"][aria-checked="true"]');
-    const save = page.getByRole('button', { name: 'Save', exact: true });
-    await expect(save).toBeDisabled();
+    await expect(next).toBeDisabled();
     const first = page.getByRole('button', {
       name: 'Install QA Engine',
       exact: true,
@@ -129,6 +132,7 @@ for (const reload of [false, true]) {
       await page.reload();
       await expect(page.locator('input[name="name"]')).toBeVisible();
       await page.locator('input[name="name"]').fill('Recovered engine choice');
+      await next.click();
       await expect(checked).toHaveCount(0);
     }
     finished = true;
@@ -138,13 +142,13 @@ for (const reload of [false, true]) {
       }),
     ).toBeVisible({ timeout: 15000 });
     await expect(checked).toHaveCount(0);
-    await expect(save).toBeDisabled();
+    await expect(next).toBeDisabled();
     const option = gallery.getByRole('radio', { name: /Installed QA Engine/ });
     await expect(
       option.getByText('Registered knowledge engine description'),
     ).toBeVisible();
     await option.click();
-    await expect(save).toBeEnabled();
+    await expect(next).toBeEnabled();
     await expect(option).toHaveAttribute('aria-checked', 'true');
     await expect(checked).toHaveCount(1);
     await expect(

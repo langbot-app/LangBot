@@ -32,7 +32,6 @@ import { extractI18nObject } from '@/i18n/I18nProvider';
 import { CircleHelp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SidebarInset, SidebarTrigger } from '@/components/ui/sidebar';
-import { Separator } from '@/components/ui/separator';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -293,7 +292,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
         <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
       </Suspense>
 
-      <SidebarInset>
+      <SidebarInset className="md:rounded-2xl md:border md:border-(--lb-frame) md:shadow-xs">
         <header
           className={cn(
             'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
@@ -306,14 +305,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
               canvas && 'px-3 @max-3xl/header:gap-1 @max-3xl/header:px-2',
             )}
           >
-            <SidebarTrigger className="-ml-1" />
-            <Separator
-              orientation="vertical"
-              className={cn(
-                'mr-2 data-[orientation=vertical]:h-4',
-                canvas && '@max-3xl/header:hidden',
-              )}
-            />
+            <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
             <Breadcrumb className="min-w-0 shrink">
               <BreadcrumbList className="flex-nowrap">
                 <BreadcrumbItem

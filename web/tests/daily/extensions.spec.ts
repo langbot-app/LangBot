@@ -95,6 +95,7 @@ async function writeSkill(
   await page.locator('#display_name').fill(display);
   await page.locator('#name').fill(name);
   await page.locator('#description').fill('Customer policy');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('#instructions').fill(body);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/home/skills\\?id=${name}$`));
@@ -280,6 +281,7 @@ test('connect a loopback MCP server and rediscover its advertised tool after rel
   await openApp(page, '/home/mcp?id=new');
   const name = 'daily-shipping';
   await page.locator('input[name="name"]').fill(name);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('input[name="url"]').fill(process.env.LANGBOT_MCP_PEER!);
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(page).toHaveURL(/\/home\/mcp\?id=daily-shipping$/);
@@ -547,6 +549,7 @@ test('discover tools on a draft MCP server without adding it to the workspace', 
   const name = 'draft-shipping';
   await openApp(page, '/home/mcp?id=new');
   await page.locator('input[name="name"]').fill(name);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('input[name="url"]').fill(process.env.LANGBOT_MCP_PEER!);
   expect(await runDiscovery(page, '_')).toMatchObject({
     name,

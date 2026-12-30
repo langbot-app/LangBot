@@ -1,3 +1,4 @@
+import { CreateFlow } from '@/app/home/components/create-flow';
 import EntityLoadState from '@/components/EntityLoadState';
 import {
   type FormEvent,
@@ -31,6 +32,8 @@ import { toast } from 'sonner';
 
 interface SkillFormProps {
   initSkillName?: string;
+  beforeCreate?: () => Promise<boolean>;
+  onCancel?: () => void;
   initialDraft?: SkillFormDraft;
   onNewSkillCreated: (skillName: string) => void;
   onSkillUpdated: (skillName: string) => void;
@@ -574,6 +577,8 @@ const emptySkillDraft: SkillFormDraft = {
 
 export default function SkillForm({
   initSkillName,
+  beforeCreate,
+  onCancel,
   initialDraft,
   onNewSkillCreated,
   onSkillUpdated,
@@ -586,6 +591,9 @@ export default function SkillForm({
   const [skill, setSkill] = useState<Partial<Skill>>(
     initialDraftRef.current.skill,
   );
+  const [step, setStep] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const manualDraft = useRef(skill);
   const [importingDirectory, setImportingDirectory] = useState(false);
   const [installingDirectory, setInstallingDirectory] = useState(false);
   const [directoryZipFile, setDirectoryZipFile] = useState<File | null>(null);
@@ -723,6 +731,7 @@ export default function SkillForm({
         return;
       }
 
+      if (!directoryPreview) manualDraft.current = skill;
       setDirectoryZipFile(zipFile);
       setDirectoryPreview(preview);
       setDirectorySourceName(packageName);
@@ -761,8 +770,8 @@ export default function SkillForm({
     setDirectoryTree([]);
     setDirectoryFileMap(new Map());
     setSelectedFile(null);
-    setFileContent('');
-    setSkill({ ...emptySkillDraft.skill });
+    setFileContent(manualDraft.current.instructions ?? '');
+    setSkill(manualDraft.current);
   }
 
   async function handleDirectoryImportConfirm() {
@@ -772,6 +781,7 @@ export default function SkillForm({
 
     setInstallingDirectory(true);
     try {
+      if (beforeCreate && !(await beforeCreate())) return;
       const resp = await httpClient.installSkillFromUpload(directoryZipFile);
       toast.success(t('skills.installSuccess'));
       onNewSkillCreated(
@@ -802,7 +812,12 @@ export default function SkillForm({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
+    if (creating || installingDirectory || importingDirectory) return;
     if (!initSkillName && directoryZipFile) {
+      if (step === 0) {
+        setStep(1);
+        return;
+      }
       await handleDirectoryImportConfirm();
       return;
     }
@@ -816,6 +831,10 @@ export default function SkillForm({
       return;
     }
 
+    if (!initSkillName && step === 0) {
+      setStep(1);
+      return;
+    }
     const baseSkillData = {
       name: skill.name,
       display_name: skill.display_name || '',
@@ -837,6 +856,8 @@ export default function SkillForm({
           ...baseSkillData,
           package_root: skill.package_root || '',
         };
+        setCreating(true);
+        if (beforeCreate && !(await beforeCreate())) return;
         const resp = await httpClient.createSkill(skillData);
         toast.success(t('skills.createSuccess'));
         onNewSkillCreated(resp.skill.name);
@@ -846,6 +867,8 @@ export default function SkillForm({
         (initSkillName ? t('skills.saveError') : t('skills.createError')) +
           String(error),
       );
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -936,8 +959,12 @@ export default function SkillForm({
         onChange={(e) => handleInstructionDraftChange(e.target.value)}
         readOnly={Boolean(initSkillName || directoryPreview)}
         placeholder={t('skills.instructionsPlaceholder')}
-        rows={16}
-        className="min-h-[360px] resize-y font-mono text-sm read-only:cursor-default read-only:bg-muted/30 lg:min-h-[calc(100vh-220px)]"
+        rows={initSkillName ? 16 : 10}
+        className={
+          initSkillName
+            ? 'min-h-[360px] resize-y font-mono text-sm read-only:cursor-default read-only:bg-muted/30 lg:min-h-[calc(100vh-220px)]'
+            : 'min-h-52 max-h-[50dvh] resize-y font-mono text-sm read-only:bg-muted/30'
+        }
       />
     </div>
   );
@@ -989,6 +1016,63 @@ export default function SkillForm({
     );
   if (!initialDataLoaded) return <EntityLoadState />;
 
+  if (!initSkillName) {
+    const busy = creating || importingDirectory || installingDirectory;
+    return (
+      <form
+        id="skill-form"
+        onSubmit={handleSubmit}
+        className="h-full overflow-y-auto"
+      >
+        <CreateFlow
+          steps={[t('bots.basicInfo'), t('skills.skillInstructions')]}
+          step={step}
+          title={
+            step === 0
+              ? t('skills.createSkill')
+              : skill.display_name ||
+                skill.name ||
+                t('skills.skillInstructions')
+          }
+          description={
+            step === 0
+              ? t('skills.createSkillDescription')
+              : directoryPreview
+                ? skill.description
+                : t('extensionUx.instructions')
+          }
+          onCancel={busy ? undefined : onCancel}
+          onBack={step > 0 && !busy ? () => setStep(0) : undefined}
+          actions={
+            <Button type="submit" disabled={busy}>
+              {step === 0
+                ? t('common.next')
+                : directoryPreview
+                  ? t('plugins.install')
+                  : t('common.save')}
+            </Button>
+          }
+        >
+          <fieldset disabled={busy} className="min-w-0 space-y-5">
+            <div hidden={step !== 0} className="space-y-5">
+              <div className="space-y-4">{metadataFields}</div>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted p-4 text-sm">
+                <span>{t('skills.importLocalDirectory')}</span>
+                {localDirectoryImport}
+              </div>
+            </div>
+            {step === 1 && (
+              <>
+                {directoryPreview && fileTreeSection}
+                {instructionEditor()}
+              </>
+            )}
+          </fieldset>
+        </CreateFlow>
+      </form>
+    );
+  }
+
   if (layout === 'split') {
     return (
       <form
@@ -997,14 +1081,6 @@ export default function SkillForm({
         className="flex h-full min-h-0 max-w-full flex-col gap-6 overflow-y-auto lg:flex-row lg:overflow-hidden"
       >
         <div className="space-y-4 pb-6 lg:min-h-0 lg:w-[360px] lg:flex-shrink-0 lg:overflow-y-auto lg:overflow-x-hidden xl:w-[400px]">
-          {!initSkillName && (
-            <Card>
-              <CardHeader>
-                <CardTitle>{t('skills.importLocalDirectory')}</CardTitle>
-              </CardHeader>
-              <CardContent>{localDirectoryImport}</CardContent>
-            </Card>
-          )}
           <Card>
             <CardHeader>
               <CardTitle>{t('bots.basicInfo')}</CardTitle>
@@ -1073,7 +1149,6 @@ export default function SkillForm({
 
   return (
     <form id="skill-form" onSubmit={handleSubmit} className="space-y-4">
-      {!initSkillName && localDirectoryImport}
       {metadataFields}
       {fileTreeSection}
       {instructionEditor()}

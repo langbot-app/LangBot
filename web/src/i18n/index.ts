@@ -3,6 +3,9 @@ import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 
 import { botUx } from './bot-ux';
+import { extensionUx } from './extension-ux';
+import { processorUx } from './processor-ux';
+import { resourceUx } from './resource-ux';
 import { wizardUx } from './wizard-ux';
 import { workspaceUx } from './workspace-ux';
 import enUS from './locales/en-US';
@@ -39,6 +42,9 @@ const resources = Object.fromEntries(
         ...locales[locale],
         botSetup: botSetup[locale],
         botUx: botUx[locale],
+        extensionUx: extensionUx[locale],
+        processorUx: processorUx[locale],
+        resourceUx: resourceUx[locale],
         wizardUx: wizardUx[locale],
         workspaceUx: workspaceUx[locale],
       },
