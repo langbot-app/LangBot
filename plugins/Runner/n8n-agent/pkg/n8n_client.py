@@ -220,6 +220,7 @@ class AsyncN8nClient:
         buffer = ""
         decoder = json.JSONDecoder()
         chunk_idx = 0
+        stream_ended = False
         content_chars = 0
 
         # HTTPX's incremental decoder preserves UTF-8 split across network chunks.
@@ -260,6 +261,7 @@ class AsyncN8nClient:
                                 "chunk_idx": chunk_idx,
                             }
                         elif obj.get("type") == "end":
+                            stream_ended = True
                             yield {"type": "end"}
                         elif obj.get("type") == "error":
                             raise N8nAPIError(
@@ -297,6 +299,7 @@ class AsyncN8nClient:
                                 "chunk_idx": chunk_idx,
                             }
                         elif obj.get("type") == "end":
+                            stream_ended = True
                             yield {"type": "end"}
                         elif obj.get("type") == "error":
                             raise N8nAPIError(
@@ -309,7 +312,7 @@ class AsyncN8nClient:
                 logger.warning(f"Failed to parse remaining buffer: {e}")
 
         # If no streaming chunks were received, parse as non-streaming JSON
-        if chunk_idx == 0:
+        if chunk_idx == 0 and not stream_ended:
             try:
                 body = json.loads(full_text)
             except (ValueError, TypeError):
