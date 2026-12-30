@@ -19,10 +19,10 @@ export default function InstructionEditor({
   const [preview, setPreview] = useState(false);
   return (
     <div
-      className="min-w-0 overflow-hidden rounded-lg border"
+      className="min-w-0 overflow-hidden rounded-(--lb-radius-button) border border-input bg-card"
       data-testid="agent-instructions"
     >
-      <div className="flex flex-wrap items-center gap-1 border-b bg-muted/30 px-2 py-1">
+      <div className="flex flex-wrap items-center gap-1 border-b bg-muted/60 px-2 py-1.5">
         <span className="mr-auto pl-1 text-xs text-muted-foreground">
           Markdown
         </span>
@@ -32,7 +32,7 @@ export default function InstructionEditor({
             type="button"
             size="sm"
             variant={preview === readOnly ? 'secondary' : 'ghost'}
-            className="h-7 px-2 text-xs"
+            className="h-7 px-2 text-xs aria-pressed:bg-background aria-pressed:text-(--lb-link)"
             aria-pressed={preview === readOnly}
             onClick={() => setPreview(readOnly)}
           >
@@ -62,7 +62,7 @@ export default function InstructionEditor({
           value={value}
           aria-label={t('agents.instructionsTitle')}
           placeholder={t('agents.instructionsPlaceholder')}
-          className="min-h-40 w-full resize-y rounded-none border-0 p-3 text-sm leading-relaxed shadow-none focus-visible:ring-inset"
+          className="min-h-40 w-full resize-y rounded-none border-0 bg-card p-3 text-sm leading-relaxed shadow-none focus-visible:ring-inset"
           onChange={(event) => onChange(event.target.value)}
           onBlur={onBlur}
         />

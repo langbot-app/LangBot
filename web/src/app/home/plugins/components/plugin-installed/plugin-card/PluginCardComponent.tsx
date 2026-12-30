@@ -46,15 +46,13 @@ export default function PluginCardComponent({
     <>
       <div
         className={cn(
-          'w-[100%] h-[10rem] bg-white rounded-[10px] border border-[#e4e4e7] dark:border-[#27272a] cursor-pointer dark:bg-[#1f1f22] relative transition-all duration-200 hover:border-[#a1a1aa] dark:hover:border-[#3f3f46] overflow-hidden flex flex-col p-0',
-          cardVO.debug
-            ? 'border-amber-500/40 dark:border-amber-500/35 hover:border-amber-500/70 dark:hover:border-amber-500/60'
-            : '',
+          'w-full h-40 bg-muted rounded-(--lb-radius-card) cursor-pointer relative transition-colors hover:bg-(--lb-selection) overflow-hidden flex flex-col p-0',
+          cardVO.debug ? 'ring-1 ring-amber-500/50' : '',
         )}
         onClick={() => onCardClick()}
       >
         {cardVO.debug && (
-          <div className="w-full h-7 px-4 bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-amber-500/5 dark:from-amber-500/20 dark:via-amber-500/15 dark:to-transparent border-b border-amber-500/20 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-medium flex items-center justify-between flex-shrink-0 select-none">
+          <div className="w-full h-7 px-4 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs font-medium flex items-center justify-between flex-shrink-0 select-none">
             <div className="flex items-center gap-1.5 min-w-0">
               <BugIcon className="size-3.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
               <span className="font-medium text-[0.72rem] tracking-wide truncate">
@@ -112,10 +110,10 @@ export default function PluginCardComponent({
                       variant="outline"
                       className={`text-[0.7rem] flex-shrink-0 ${
                         cardVO.type === 'mcp'
-                          ? 'border-sky-500 text-sky-600 dark:border-sky-400 dark:text-sky-300'
+                          ? 'border-0 bg-sky-500/10 text-sky-700 dark:text-sky-300'
                           : cardVO.type === 'skill'
-                            ? 'border-emerald-500 text-emerald-600 dark:border-emerald-400 dark:text-emerald-300'
-                            : 'border-violet-500 text-violet-600 dark:border-violet-400 dark:text-violet-300'
+                            ? 'border-0 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-0 bg-violet-500/10 text-violet-700 dark:text-violet-300'
                       }`}
                     >
                       {cardVO.type === 'mcp'
@@ -130,7 +128,7 @@ export default function PluginCardComponent({
                       {cardVO.install_source === 'github' && (
                         <Badge
                           variant="outline"
-                          className="text-[0.7rem] border-blue-400 text-blue-400 flex-shrink-0"
+                          className="text-[0.7rem] border-0 bg-blue-500/10 text-blue-700 dark:text-blue-300 flex-shrink-0"
                         >
                           {t('plugins.fromGithub')}
                         </Badge>
@@ -138,7 +136,7 @@ export default function PluginCardComponent({
                       {cardVO.install_source === 'local' && (
                         <Badge
                           variant="outline"
-                          className="text-[0.7rem] border-green-400 text-green-400 flex-shrink-0"
+                          className="text-[0.7rem] border-0 bg-green-500/10 text-green-700 dark:text-green-300 flex-shrink-0"
                         >
                           {t('plugins.fromLocal')}
                         </Badge>
@@ -146,7 +144,7 @@ export default function PluginCardComponent({
                       {cardVO.install_source === 'marketplace' && (
                         <Badge
                           variant="outline"
-                          className="text-[0.7rem] border-purple-400 text-purple-400 flex-shrink-0"
+                          className="text-[0.7rem] border-0 bg-purple-500/10 text-purple-700 dark:text-purple-300 flex-shrink-0"
                         >
                           {t('plugins.fromMarketplace')}
                         </Badge>

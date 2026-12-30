@@ -369,7 +369,16 @@ export function keepsAction(task: ScheduledTask): boolean {
 }
 
 /** The cadence part of a request body for create, update and preview. */
-export function cadencePayload(draft: Cadence): Record<string, unknown> {
+type ScheduleTiming = Pick<
+  ScheduledTask,
+  | 'schedule_type'
+  | 'cron_expression'
+  | 'interval_seconds'
+  | 'run_at'
+  | 'timezone'
+>;
+
+export function cadencePayload(draft: Cadence): ScheduleTiming {
   const timezone = draft.timezone || 'UTC';
   if (draft.frequency === 'interval')
     return {
@@ -485,6 +494,21 @@ export function buildSchedulePayload(
   return { ...metadata, ...Object.fromEntries(changes) };
 }
 
+export function cadenceProblem(draft: ScheduleDraft): string | null {
+  if (draft.frequency === 'weekly' && !draft.weekdays.length)
+    return 'schedules.errors.weekdays';
+  if (draft.frequency === 'once') {
+    const runAt = wallTimeToIso(draft.run_at, draft.timezone || 'UTC');
+    if (!runAt || new Date(runAt) <= new Date())
+      return 'schedules.errors.runAt';
+  }
+  if (draft.frequency === 'cron' && !draft.cron_expression.trim())
+    return 'schedules.errors.cron';
+  if (draft.frequency === 'interval' && draftIntervalSeconds(draft) < 60)
+    return 'schedules.errors.interval';
+  return null;
+}
+
 /** First problem that keeps the draft from being saved, as an i18n key. */
 export function draftProblem(
   draft: ScheduleDraft,
@@ -498,17 +522,8 @@ export function draftProblem(
     Object.keys(changes).every((key) => key === 'name' || key === 'description')
   )
     return null;
-  if (draft.frequency === 'weekly' && !draft.weekdays.length)
-    return 'schedules.errors.weekdays';
-  if (draft.frequency === 'once') {
-    const runAt = wallTimeToIso(draft.run_at, draft.timezone || 'UTC');
-    if (!runAt || new Date(runAt) <= new Date())
-      return 'schedules.errors.runAt';
-  }
-  if (draft.frequency === 'cron' && !draft.cron_expression.trim())
-    return 'schedules.errors.cron';
-  if (draft.frequency === 'interval' && draftIntervalSeconds(draft) < 60)
-    return 'schedules.errors.interval';
+  const when = cadenceProblem(draft);
+  if (when) return when;
   if (existing && keepsAction(existing)) return null;
   const needsTarget = draft.action_type !== 'agent';
   const needsAgent =
@@ -567,15 +582,9 @@ export function formatDateTime(
 
 /** "Every day at 09:00", "Every 15 minutes", "Once · 4/1/2030, 12:00". */
 export function scheduleDescription(
-  task: Pick<
-    ScheduledTask,
-    | 'schedule_type'
-    | 'cron_expression'
-    | 'interval_seconds'
-    | 'run_at'
-    | 'timezone'
-  >,
+  task: ScheduleTiming,
   t?: Translate,
+  timeZone?: string,
 ): string {
   if (!t) {
     if (task.schedule_type === 'cron') return task.cron_expression || '—';
@@ -598,7 +607,9 @@ export function scheduleDescription(
       : t('schedules.when.everyMinutes', { count: Math.round(seconds / 60) });
   }
   if (task.schedule_type === 'once')
-    return t('schedules.when.once', { time: formatDateTime(task.run_at) });
+    return t('schedules.when.once', {
+      time: formatDateTime(task.run_at, timeZone),
+    });
   const shape = cronShape(task.cron_expression);
   const monthly = /^(\d{1,2}) (\d{1,2}) (\d{1,2}) \* \*$/.exec(
     (task.cron_expression || '').trim(),

@@ -55,7 +55,7 @@ export default function CodexAccountSection({
     <section
       data-testid="codex-account"
       aria-label={t('models.codex.account')}
-      className="min-w-0 rounded-lg border p-3 space-y-3 text-sm"
+      className="min-w-0 rounded-xl bg-muted/50 p-3 space-y-3 text-sm"
     >
       <div>
         <h3 className="font-medium">{t('models.codex.account')}</h3>
@@ -78,7 +78,7 @@ export default function CodexAccountSection({
             {t('models.codex.instructions')}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="select-all break-all rounded border bg-muted px-3 py-2 text-base font-semibold tracking-wider">
+            <code className="select-all break-all rounded bg-muted px-3 py-2 text-base font-semibold tracking-wider">
               {device.user_code}
             </code>
             <Button
@@ -167,7 +167,7 @@ export default function CodexAccountSection({
         </div>
       )}
       {confirmDisconnect && phase === 'connected' && (
-        <div className="space-y-2 border-t pt-3">
+        <div className="space-y-2 pt-3">
           <p>{t('models.codex.disconnectConfirm')}</p>
           <div className="flex flex-wrap gap-2">
             <Button

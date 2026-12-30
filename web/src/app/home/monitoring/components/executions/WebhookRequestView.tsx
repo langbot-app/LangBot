@@ -80,7 +80,7 @@ export default function WebhookRequestView({
   ];
   const caller = [remoteAddr, userAgent].filter(Boolean).join(' · ');
   return (
-    <div className="min-w-0 space-y-3 rounded-lg border bg-background p-3">
+    <div className="min-w-0 space-y-3 rounded-xl bg-background p-3">
       <div className="flex min-w-0 items-center gap-2">
         <Badge variant="secondary" className="shrink-0 font-mono">
           {preview.method || 'POST'}
@@ -91,7 +91,7 @@ export default function WebhookRequestView({
           {query.length > 0 ? `?${query.join('&')}` : ''}
         </code>
       </div>
-      <div className="grid grid-cols-3 divide-x rounded-md border bg-muted/20">
+      <div className="grid grid-cols-3 gap-x-2 rounded-xl bg-muted/60">
         {facts.map(([label, value]) => (
           <div key={label} className="min-w-0 space-y-1 px-3 py-2">
             <p className="text-[11px] text-muted-foreground">{label}</p>

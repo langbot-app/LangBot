@@ -191,13 +191,20 @@ export default function AdapterEventDebugDialog({
     <>
       <Button
         type="button"
-        variant="outline"
+        variant="ghost"
+        className="text-muted-foreground @max-lg/bot:size-9 @max-lg/bot:p-0"
         disabled={!botId}
         onClick={() => setOpen(true)}
-        title={!botId ? t('bots.adapterEventNeedsSavedBot') : undefined}
+        title={
+          !botId
+            ? t('bots.adapterEventNeedsSavedBot')
+            : t('bots.adapterEventDebugAction')
+        }
       >
         <RadioTower className="size-4" />
-        {t('bots.adapterEventDebugAction')}
+        <span className="@max-lg/bot:sr-only">
+          {t('bots.adapterEventDebugAction')}
+        </span>
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -249,7 +256,7 @@ export default function AdapterEventDebugDialog({
             </Button>
           </div>
 
-          <ScrollArea className="h-[min(52vh,420px)] rounded-lg border">
+          <ScrollArea className="h-[min(52vh,420px)] rounded-xl bg-muted/50">
             {events.length === 0 ? (
               <div className="flex h-full min-h-64 flex-col items-center justify-center px-6 text-center">
                 <RadioTower className="mb-3 h-8 w-8 text-muted-foreground" />

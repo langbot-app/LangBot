@@ -63,7 +63,10 @@ test('knowledge guide starts only after creation opens the detail page', async (
     0,
   );
   await page.locator('input[name="name"]').fill('Guided Knowledge');
-  await page.getByRole('button', { name: /^Save$/ }).click();
+  const next = page.locator('#kb-form').getByRole('button', { name: 'Next' });
+  await next.click();
+  await next.click();
+  await page.getByRole('button', { name: 'Create draft' }).click();
 
   await expect(page).toHaveURL(/\/home\/knowledge\?id=knowledge-1$/);
   const guide = page.getByTestId('knowledge-detail-guide');
@@ -182,7 +185,7 @@ test('bot guide starts on the detail page after adapter-only creation', async ({
     }),
   );
 
-  await page.goto('/home/bots?id=new');
+  await page.goto('/home/bots?id=new&manual=1');
 
   await expect(page.getByTestId('bot-detail-guide')).toHaveCount(0);
   await page
@@ -194,10 +197,12 @@ test('bot guide starts on the detail page after adapter-only creation', async ({
   await page
     .locator('input[name="description"]')
     .fill('Created before configuration.');
-  await page.getByRole('button', { name: /^Submit$/ }).click();
+  await page.getByRole('button', { name: /^Create draft$/ }).click();
 
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
   await expect(page.getByRole('heading', { name: 'Guided Bot' })).toBeVisible();
+  await expect(page.getByTestId('bot-detail-guide')).toHaveCount(0);
+  await page.getByTestId('open-platform').click();
   const guide = page.getByTestId('bot-detail-guide');
   await expect(
     guide.getByRole('heading', { name: 'Choose a connection method' }),
@@ -215,11 +220,6 @@ test('bot guide starts on the detail page after adapter-only creation', async ({
 
   await expect(
     guide.getByRole('heading', { name: 'Configure the platform' }),
-  ).toBeVisible();
-  await guide.getByRole('button', { name: 'Next' }).click();
-
-  await expect(
-    guide.getByRole('heading', { name: 'Route incoming events' }),
   ).toBeVisible();
   await guide.getByRole('button', { name: 'Next' }).click();
 
@@ -256,17 +256,17 @@ test('bot creation page never renders a contextual guide', async ({ page }) => {
     }),
   );
 
-  await page.goto('/home/bots?id=new');
+  await page.goto('/home/bots?id=new&manual=1');
 
   await expect(page.getByTestId('bot-detail-guide')).toHaveCount(0);
   await expect(page.locator('[data-guide="bot-adapter"]')).toBeVisible();
-  await expect(page.locator('[data-guide="bot-basic"]')).toBeVisible();
+  await expect(page.locator('[data-guide="bot-basic"]')).toHaveCount(0);
   for (const category of ['popular', 'china', 'global', 'protocol', 'legacy']) {
     await expect(
       page.locator(`[data-adapter-category="${category}"]`),
     ).toBeVisible();
   }
-  await expect(page.getByRole('button', { name: /^提交$/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^创建草稿$/ })).toHaveCount(0);
 });
 
 test('bot adapter gallery keeps categories and fits desktop and mobile', async ({
@@ -285,12 +285,12 @@ test('bot adapter gallery keeps categories and fits desktop and mobile', async (
   );
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/home/bots?id=new');
+  await page.goto('/home/bots?id=new&manual=1');
 
   const gallery = page.getByTestId('adapter-gallery');
   const basicInfo = page.locator('[data-guide="bot-basic"]');
   await expect(gallery).toBeVisible();
-  await expect(basicInfo).toBeVisible();
+  await expect(basicInfo).toHaveCount(0);
   for (const category of ['popular', 'global', 'china', 'protocol', 'legacy']) {
     await expect(
       gallery.locator(`[data-adapter-category="${category}"]`),
@@ -299,22 +299,10 @@ test('bot adapter gallery keeps categories and fits desktop and mobile', async (
   await expect(
     gallery.getByRole('button', { name: /Legacy Adapter/ }),
   ).toHaveCount(0);
-  const desktopBasicBox = await basicInfo.boundingBox();
-  const desktopGalleryBox = await gallery.boundingBox();
-  expect(desktopBasicBox).not.toBeNull();
-  expect(desktopGalleryBox).not.toBeNull();
-  expect(desktopBasicBox!.x + desktopBasicBox!.width).toBeLessThan(
-    desktopGalleryBox!.x,
-  );
-
+  await expect(gallery.getByRole('searchbox')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  const mobileBasicBox = await basicInfo.boundingBox();
-  const mobileGalleryBox = await gallery.boundingBox();
-  expect(mobileBasicBox).not.toBeNull();
-  expect(mobileGalleryBox).not.toBeNull();
-  expect(mobileBasicBox!.y + mobileBasicBox!.height).toBeLessThanOrEqual(
-    mobileGalleryBox!.y,
-  );
+  await expect(gallery).toBeVisible();
+  await expect(basicInfo).toHaveCount(0);
   await expect
     .poll(() =>
       page.evaluate(
@@ -331,12 +319,34 @@ test('bot adapter gallery keeps categories and fits desktop and mobile', async (
   ).toBeVisible();
   await gallery.getByRole('button', { name: /Popular Adapter/ }).click();
 
-  await expect(gallery).toBeVisible();
+  await expect(gallery).toHaveCount(0);
+  await expect(basicInfo).toBeVisible();
+  const name = basicInfo.locator('input[name="name"]');
+  await expect(name).toHaveValue('Popular Adapter');
+  await name.fill('Custom name');
+  await basicInfo
+    .locator('input[name="description"]')
+    .fill('Custom description');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(
     gallery.getByRole('button', { name: /Popular Adapter/ }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: /^Submit$/ })).toBeVisible();
-  await expect(page.locator('input[name="name"]')).toBeVisible();
+  await gallery.getByRole('searchbox').fill('legacy');
+  await expect(
+    gallery.getByRole('button', { name: /Popular Adapter/ }),
+  ).toHaveCount(0);
+  await gallery.getByRole('button', { name: /Legacy Adapter/ }).click();
+  await expect(name).toHaveValue('Custom name');
+  await expect(basicInfo.locator('input[name="description"]')).toHaveValue(
+    'Custom description',
+  );
+  await page.goBack();
+  await expect(gallery.getByRole('searchbox')).toHaveValue('legacy');
+  await page.goForward();
+  await expect(name).toHaveValue('Custom name');
+  await expect(
+    page.getByRole('button', { name: /^Create draft$/ }),
+  ).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(
@@ -356,7 +366,7 @@ test('runner guide covers selection, parameters, event tools, and event debuggin
     storage: { langbot_runner_setup_guide_v1: 'runner' },
   });
 
-  await page.goto('/home/agents?id=agent-guide');
+  await page.goto('/home/agents?id=agent-guide&tab=config');
 
   const guide = page.getByTestId('runner-setup-guide');
   await expect(
@@ -428,7 +438,7 @@ test('detail guide can be skipped from the popover corner', async ({
     storage: { langbot_runner_setup_guide_v1: 'runner' },
   });
 
-  await page.goto('/home/agents?id=agent-guide');
+  await page.goto('/home/agents?id=agent-guide&tab=config');
 
   const guide = page.getByTestId('runner-setup-guide');
   await expect(guide.getByRole('button', { name: 'Skip' })).toBeVisible();
@@ -457,7 +467,9 @@ test('processor creation page does not render the runner detail guide', async ({
   await page.goto('/home/agents?id=new');
 
   await expect(page.getByTestId('runner-setup-guide')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Submit$/ })).toBeVisible();
+  await expect(page.locator('input[name="name"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByTestId('runner-setup-guide')).toHaveCount(0);
   await expect(page.locator('input[name="name"]')).toBeVisible();
 });
 
@@ -468,7 +480,7 @@ test('pipeline guide follows its configuration sections, debug, history and bot 
     authenticated: true,
     storage: { langbot_pipeline_setup_guide_v1: 'trigger' },
   });
-  await page.goto('/home/agents?id=pipeline-guide');
+  await page.goto('/home/agents?id=pipeline-guide&tab=config');
   const guide = page.getByTestId('pipeline-setup-guide');
   // A step stored before the entry settings moved to bots restarts the tour.
   await expect(
@@ -534,7 +546,7 @@ test('pipeline guide restores its section without appearing on creation', async 
   });
   await page.goto('/home/pipelines?id=new');
   await expect(page.getByTestId('pipeline-setup-guide')).toHaveCount(0);
-  await page.goto('/home/agents?id=pipeline-guide');
+  await page.goto('/home/agents?id=pipeline-guide&tab=config');
   const guide = page.getByTestId('pipeline-setup-guide');
   await expect(
     guide.getByRole('heading', { name: 'Adjust replies' }),
@@ -616,7 +628,7 @@ for (const available of [true, false]) {
         });
       } else await route.fallback();
     });
-    await page.goto('/home/agents?id=processor-guide');
+    await page.goto('/home/agents?id=processor-guide&tab=config');
     const guide = page.getByTestId('plugin-processor-setup-guide');
     await expect(
       guide.getByRole('heading', { name: 'Choose a plugin Runner' }),

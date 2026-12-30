@@ -92,6 +92,11 @@ for (const entry of ['list', 'sidebar'] as const) {
     await page
       .getByRole('menuitem', { name: 'Update Plugin', exact: true })
       .click();
+    if (entry === 'list') {
+      await expect(page.getByRole('dialog')).toContainText(
+        'Are you sure you want to update the plugin (qa/upgradable)?',
+      );
+    }
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Confirm Update', exact: true })
@@ -111,7 +116,9 @@ for (const entry of ['list', 'sidebar'] as const) {
     );
     await page.reload();
     await page.getByRole('button', { name: /Plugin Tasks/ }).click();
-    await page.getByText('qa/upgradable', { exact: true }).click();
+    await page
+      .getByRole('button', { name: 'qa/upgradable', exact: true })
+      .click();
     dialog = page.getByRole('dialog');
     await expect(
       dialog.getByRole('heading', {
@@ -143,6 +150,10 @@ for (const entry of ['list', 'sidebar'] as const) {
       await expect(
         dialog.getByText('Signature rejected fixture', { exact: true }),
       ).toBeVisible();
+    await expect(
+      dialog.getByRole('heading', { name: 'qa/upgradable', exact: true }),
+    ).toBeVisible();
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
     expect(upgrades).toBe(1);
   });
 }

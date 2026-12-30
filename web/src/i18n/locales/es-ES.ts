@@ -1463,6 +1463,8 @@ const esES = {
     },
   },
   common: {
+    messageAttachment: 'Adjunto del mensaje',
+    preview: 'Vista previa',
     settingsChanged:
       'La configuración cambió en otro lugar. No se guardó tu cambio. Revisa la última versión antes de volver a intentarlo.',
     advancedSettings: 'Configuración avanzada',
@@ -3920,8 +3922,8 @@ const esES = {
     runnerUsageAgent: 'Agent / Chat',
     runnerUsageEvent: 'Procesador de plugin',
     searchPlaceholder: 'Buscar extensiones, capacidades o casos de uso...',
-    noPlugins: 'No hay plugins disponibles',
-    noResults: 'No se encontraron plugins relevantes',
+    noPlugins: 'No hay extensiones disponibles',
+    noResults: 'No se encontraron extensiones coincidentes',
     loadingMore: 'Cargando más...',
     loading: 'Cargando...',
     allLoaded: 'Se muestran todas las extensiones',
@@ -4684,10 +4686,9 @@ const esES = {
     retrieverMarketLink: 'aquí',
   },
   register: {
-    title: 'Inicializar LangBot 👋',
-    description: 'Es tu primera vez iniciando LangBot',
+    title: 'Configura la cuenta de administrador',
     adminAccountNote:
-      'La cuenta que uses aquí se establecerá como cuenta de administrador',
+      'Usa esta cuenta para iniciar sesión y administrar LangBot.',
     register: 'Registrarse',
     initWithSpace: 'Inicializar con una cuenta de LangBot',
     spaceRecommended:
@@ -5951,30 +5952,33 @@ const esES = {
     completeSaveError:
       'Error al guardar el estado de finalización. Por favor, inténtalo de nuevo.',
     step: {
+      scenario: 'Escenario',
       platform: 'Plataforma',
       botConfig: 'Configuración del Bot',
       aiEngine: 'Motor de IA',
+      setup: 'Configuración',
       done: 'Listo',
     },
     platform: {
       title: 'Selecciona una plataforma',
-      description:
-        'Elige la plataforma de mensajería a la que se conectará tu Bot.',
+      search: 'Buscar plataformas',
     },
     botConfig: {
       title: 'Configura tu Bot',
-      description:
-        'Configura tu Bot y verifica que funcione antes de continuar.',
       saveBot: 'Guardar y activar Bot',
       resaveBot: 'Volver a guardar configuración',
-      botSaved:
-        'Configuración del Bot guardada y activada. Consulta los registros para verificar la conexión.',
+      testConnection: 'Probar la conexión',
+      beforeTest:
+        'Guarda y activa el bot. Luego envíale un mensaje para comprobar la conexión.',
+      checkSettings:
+        'Se ha producido un error. Revisa la configuración o abre los registros de abajo.',
+      awaitingTest: 'Esperando un mensaje',
       waitingForMessage:
         'El Bot está activado. Envíale un mensaje desde tu plataforma de mensajería para continuar.',
       messageReceived:
         'El Bot recibió un mensaje. Puedes continuar al siguiente paso.',
       messageReceivedLocalAccountWarning:
-        'La conexión del Bot está configurada correctamente y recibió un mensaje. Como no has iniciado sesión con una cuenta de LangBot, las llamadas al modelo pueden fallar; continúa al siguiente paso para añadir tu propio modelo.',
+        'Sin iniciar sesión en LangBot, es posible que el bot no responda. Puedes añadir tu propio modelo en el siguiente paso.',
       pageBotPreviewFailed:
         'No se pudo cargar el chat de prueba. Guarda la configuración de nuevo para reintentar.',
       pageBotTestPrompt:
@@ -5992,9 +5996,6 @@ const esES = {
       httpTestMissingSecret:
         'Introduce un secreto de firma entrante y guarda primero la configuración.',
       httpTestFailed: 'No se pudo enviar el mensaje de prueba: {{error}}',
-      logsTitle: 'Registros del Bot',
-      logsDescription:
-        'Monitorea la actividad del Bot para verificar que la conexión con la plataforma funcione.',
     },
     aiEngine: {
       defaultModelUnavailable:
@@ -6005,17 +6006,11 @@ const esES = {
       title: 'Configura el motor de IA',
       description:
         'Elige el motor de IA que impulsará la inteligencia de tu Bot.',
-      optionalDescription:
-        'La IA ya está configurada. Puedes usarla o cambiar la conexión.',
       externalTitle: 'Conectar un Agent de una plataforma externa',
-      externalDescription:
-        'Conecta Dify, n8n, Coze u otro Agent externo mediante un plugin Runner.',
+      externalDescription: 'Conecta Dify, n8n, Coze u otra plataforma',
       ownModelTitle: 'Usar mi propio modelo',
-      ownModelDescription:
-        'Añade un proveedor y luego escanea o introduce manualmente un modelo para completar la configuración.',
+      ownModelDescription: 'Añade un proveedor y elige un modelo',
       ownModelSetupTitle: 'Añade tu propio modelo',
-      ownModelSetupDescription:
-        'Añade un proveedor de modelos. Los modelos de chat se detectan automáticamente, o puedes introducir un ID de modelo manualmente.',
       addProviderTitle: 'Añadir proveedor',
       addProviderDescription:
         'Introduce los datos del proveedor y la clave de API usados para conectar y detectar modelos.',
@@ -6042,14 +6037,13 @@ const esES = {
       editProvider: 'Editar proveedor',
       rescanModels: 'Volver a detectar modelos',
       moreFeaturesTitle: 'Usar la configuración predeterminada',
-      moreFeaturesDescription:
-        'Usa Local Agent y el modelo recomendado. Podrás añadir herramientas y bases de conocimiento después.',
-      runnerDescription:
-        'Selecciona un Runner para el Agent externo y configura su conexión.',
+      moreFeaturesDescription: 'Agente integrado y modelo recomendado',
+      runnerDescription: 'Elige la plataforma donde configuraste tu agente.',
       backToChoices: 'Volver a las opciones',
       backToList: 'Volver a la lista',
       createExternal: 'Crear y vincular',
       finishWithModel: 'Usar el modelo seleccionado y finalizar',
+      useModelAndContinue: 'Usar el modelo seleccionado y continuar',
       openWorkbench: 'Abrir área de trabajo',
       loadingCatalog: 'Cargando extensiones de ejecutores...',
       catalogUnavailable: 'El catálogo de ejecutores no está disponible',
@@ -6085,6 +6079,79 @@ const esES = {
       description:
         'Tu Bot ha sido creado y conectado al Chat de IA. Ahora puedes gestionarlo desde el panel de trabajo.',
       backToWorkbench: 'Volver al panel de trabajo',
+    },
+    scenario: {
+      profile: {
+        who: 'Quién puede hablarle',
+        where: 'Dónde responde',
+        abilities: 'Qué puede hacer',
+        onlyYou: 'Solo tú',
+        everyone: 'Todos',
+        groupsOnly: 'Solo {{count}} grupo(s)',
+        private: 'Chat privado',
+        group: 'Grupo',
+        atOnly: 'Al mencionarlo con @',
+        atOrPrefix: 'Con @ o si empieza por «{{prefix}}»',
+        knowledge: 'Base de conocimiento',
+        knowledgeOnly: 'Solo con la base de conocimiento',
+        tools: 'Plugins y herramientas',
+        config: 'Cambiar la configuración de LangBot',
+        sandbox: 'Sandbox',
+        web: 'Búsqueda web',
+      },
+      title: '¿Qué debe hacer tu bot?',
+      loadError: 'No se pudieron cargar los escenarios.',
+      chatPerson: 'Chat privado',
+      chatGroup: 'Chat de grupo',
+      externalTitle: 'Conectar otra plataforma',
+      externalDescription:
+        'Usa un agente que ya configuraste en Dify, n8n, Codex, Claude u otra plataforma.',
+      exploreTitle: 'Explorar por mi cuenta',
+      exploreDescription: 'Ir al panel y configurar todo más tarde.',
+      ownerHintTitle: 'Escribe al bot en privado desde tu propia cuenta',
+      setupTitle: 'Configurar {{scenario}}',
+      optional: ' (opcional)',
+      ownerLabel: 'Propietario',
+      ownerEmpty:
+        'Aún no hay mensajes privados. Escribe primero al bot desde tu cuenta o introduce person_<tu ID de usuario>.',
+      ownerPlaceholder: 'Elige tu chat privado',
+      groupsLabel: 'Responder solo en estos grupos',
+      groupsAdd: 'Añadir grupo',
+      knowledgeLabel: 'Bases de conocimiento',
+      knowledgeEmpty:
+        'Aún no hay bases de conocimiento. Puedes vincular una más tarde.',
+      noQuestions: 'Este escenario no necesita información adicional.',
+      previewTitle: 'Qué cambiará',
+      dangerAcknowledge:
+        'Entiendo que puede cambiar y eliminar recursos de LangBot cuando se lo pida.',
+      apply: 'Aplicar',
+      applyError: 'No se pudo aplicar el escenario',
+      doneDescription:
+        'Tu bot está configurado como «{{scenario}}». Pruébalo ya en un chat.',
+      factNoOperations: 'No puede cambiar la configuración de LangBot.',
+      factOperations:
+        'Puede operar LangBot cuando se lo pidas ({{count}} operaciones).',
+      factGroupAt: 'En grupos solo responde cuando lo mencionan con @.',
+      factGroupsOnly:
+        'Solo responde en los {{count}} grupos elegidos, no en chats privados.',
+      factKnowledge:
+        'Responde con {{count}} base(s) de conocimiento elegida(s).',
+      factKnowledgeOnly:
+        'Solo usa la búsqueda en conocimiento, sin otras herramientas.',
+      errors: {
+        owner: 'Elige el chat privado del propietario.',
+        groups: 'Elige grupos concretos.',
+        answer: 'Completa «{{field}}».',
+        generic: 'No se pudo generar la vista previa.',
+      },
+    },
+    onboarding: {
+      nextTitle: 'Qué hacer ahora',
+      refineTitle: 'Personalizar más funciones con el asistente',
+      refineRequest:
+        'Acabo de conectar el bot «{{bot}}». Pregúntame qué funciones quiero añadir y guíame paso a paso.',
+      templatesTitle: 'Empieza con una plantilla',
+      browseTemplates: 'Ver todas las plantillas',
     },
   },
   addExtension: {
@@ -6245,7 +6312,9 @@ const esES = {
       empty: 'No se encontraron plantillas',
       loadError: 'El mercado de plantillas no está disponible ahora',
       use: 'Usar esta plantilla',
+      uses_one: '{{count}} uso',
       uses: '{{count}} usos',
+      steps_one: '{{count}} paso',
       steps: '{{count}} pasos',
       requirementsTitle: 'Necesita:',
       settingsTitle: 'Ajustes a revisar:',
@@ -7422,6 +7491,7 @@ const esES = {
       rowCount: '{{count}} filas',
       addRow: 'Añadir fila',
       editRow: 'Editar fila',
+      deleteRowTitle: '¿Eliminar esta fila?',
       columns: 'Columnas',
       noRows: 'Aún no hay filas.',
       deleteTitle: '¿Eliminar la tabla «{{name}}»?',
@@ -7633,6 +7703,7 @@ const esES = {
     loadFailed: 'No se pudo cargar la biblioteca',
     favoriteFailed: 'No se pudo actualizar el favorito',
     applied: 'Aplicado. Guarda para que surta efecto.',
+    uses_one: '{{count}} uso',
     uses: '{{count}} usos',
     favorite: 'Favorito',
     variablesHint: 'Variables:',
@@ -7704,6 +7775,7 @@ const esES = {
       'Tienes cambios sin guardar. Guarda primero: se comparte la versión guardada.',
     workflowCleared:
       'Se quitaron {{count}} vínculos a este espacio; quien lo use elegirá los suyos',
+    workflowSteps_one: '{{count}} paso',
     workflowSteps: '{{count}} pasos',
     modeNew: 'Publicar como nuevo',
     modeUpdate: 'Actualizar existente ({{count}})',

@@ -43,7 +43,7 @@ export default function DocumentDirectoryPane({
 
   return (
     <div
-      className="relative hidden shrink-0 border-e border-border/75 @3xl/reader:block"
+      className="relative hidden shrink-0 border-e border-border/80 @3xl/reader:block"
       style={{ width }}
     >
       <div id={id} className="h-full">

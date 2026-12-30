@@ -1,3 +1,8 @@
+import {
+  MODEL_SELECT_TRIGGER_CLASS,
+  MODEL_SELECT_ITEM_CLASS,
+  MODEL_SELECT_MENU_CLASS,
+} from '@/app/home/components/entity-select/model-select-styles';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, ChevronsUpDown } from 'lucide-react';
@@ -112,7 +117,7 @@ export function ModelSelect({
   }[kind];
   if (!models.length) {
     return (
-      <p className="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+      <p className="rounded-(--lb-radius-button) bg-muted/70 px-3 py-2 text-sm text-muted-foreground">
         {t(`workflows.form.noModels${kind === 'llm' ? '' : 'Speech'}`)}
       </p>
     );
@@ -126,14 +131,14 @@ export function ModelSelect({
     <Select value={value || undefined} onValueChange={picked(onChange)}>
       <SelectTrigger
         className={cn(
-          'w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1',
+          MODEL_SELECT_TRIGGER_CLASS,
           invalid && 'border-destructive',
         )}
         aria-label={t('workflows.form.model')}
       >
         <SelectValue placeholder={t('workflows.form.pickModel')} />
       </SelectTrigger>
-      <SelectContent className="max-w-[calc(100vw-2rem)]">
+      <SelectContent className={MODEL_SELECT_MENU_CLASS}>
         {[...providers].map(([name, group]) => {
           const requester = group[0].provider?.requester;
           return (
@@ -146,7 +151,7 @@ export function ModelSelect({
                 <SelectItem
                   key={model.uuid}
                   value={model.uuid}
-                  className="*:[span]:last:min-w-0 *:[span]:last:flex-1"
+                  className={MODEL_SELECT_ITEM_CLASS}
                 >
                   <ModelOption
                     model={model}

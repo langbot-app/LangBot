@@ -631,10 +631,15 @@ export default function QrCodeLoginDialog({
           {/* Error */}
           {state === 'error' && (
             <div className="flex flex-col items-center space-y-3 py-8">
-              <XCircle className="h-12 w-12 text-red-500" />
-              <p className="text-sm text-red-600 text-center">
-                {errorMessage || t(platformConfig.failedKey)}
+              <XCircle className="size-9 text-destructive" />
+              <p role="alert" className="text-sm font-medium text-center">
+                {t(platformConfig.failedKey)}
               </p>
+              {errorMessage && errorMessage !== t(platformConfig.failedKey) && (
+                <p className="max-w-full text-sm text-muted-foreground text-center wrap-anywhere">
+                  {errorMessage}
+                </p>
+              )}
             </div>
           )}
         </div>

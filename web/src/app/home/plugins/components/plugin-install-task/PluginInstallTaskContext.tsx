@@ -116,6 +116,7 @@ interface PluginInstallTaskContextValue {
   removeTask: (id: string) => void;
   clearCompletedTasks: () => void;
   selectedTaskId: string | null;
+  selectedTask: PluginInstallTask | null;
   setSelectedTaskId: (id: string | null) => void;
   /** Register a callback for when a task completes (for toast/refresh). Cleared on unmount. */
   registerOnTaskComplete: (cb: OnTaskCompleteCallback) => void;
@@ -318,7 +319,8 @@ export function PluginInstallTaskProvider({
   );
 
   const pollTask = useCallback(
-    (taskKey: string, taskId: number) => {
+    (task: PluginInstallTask) => {
+      const { id: taskKey, taskId } = task;
       // Don't start duplicate polling for the same task
       if (intervalRefs.current.has(taskKey)) return;
 
@@ -326,6 +328,8 @@ export function PluginInstallTaskProvider({
         backendClient
           .getAsyncTask(taskId)
           .then((res: AsyncTask) => {
+            // Ignore late responses from a dismissed or completed task.
+            if (intervalRefs.current.get(taskKey) !== interval) return;
             const action = res.task_context?.current_action || '';
             const done = res.runtime.done;
             const exception = res.runtime.exception;
@@ -357,15 +361,7 @@ export function PluginInstallTaskProvider({
                 };
 
                 if (done) {
-                  // Stop polling
-                  const iv = intervalRefs.current.get(taskKey);
-                  if (iv) {
-                    clearInterval(iv);
-                    intervalRefs.current.delete(taskKey);
-                  }
-
                   if (exception) {
-                    notifyTaskComplete(taskId, false, exception, t.operation);
                     return {
                       ...t,
                       stage: InstallStage.ERROR,
@@ -381,18 +377,6 @@ export function PluginInstallTaskProvider({
                     };
                   }
 
-                  notifyTaskComplete(
-                    taskId,
-                    true,
-                    undefined,
-                    t.operation,
-                    t.extensionType === 'plugin' &&
-                      t.operation === 'install' &&
-                      !t.skipEnablementHint &&
-                      typeof md.plugin_name === 'string'
-                      ? md.plugin_name
-                      : undefined,
-                  );
                   return {
                     ...t,
                     stage: InstallStage.DONE,
@@ -432,6 +416,25 @@ export function PluginInstallTaskProvider({
                 };
               }),
             );
+
+            if (done) {
+              clearInterval(interval);
+              intervalRefs.current.delete(taskKey);
+              // Completion handlers refresh other views. Calling them inside
+              // the state updater would update those views during render.
+              notifyTaskComplete(
+                taskId,
+                !exception,
+                exception || undefined,
+                task.operation,
+                task.extensionType === 'plugin' &&
+                  task.operation === 'install' &&
+                  !task.skipEnablementHint &&
+                  typeof md.plugin_name === 'string'
+                  ? md.plugin_name
+                  : undefined,
+              );
+            }
           })
           .catch(() => {
             // Silently ignore polling errors
@@ -471,7 +474,7 @@ export function PluginInstallTaskProvider({
 
             // If not done, start polling for progress
             if (!bt.runtime.done) {
-              pollTask(newTask.id, bt.id);
+              pollTask(newTask);
             } else {
               // Mark as already notified so we don't re-trigger toasts for old completed tasks
               notifiedTaskIds.current.add(bt.id);
@@ -576,7 +579,7 @@ export function PluginInstallTaskProvider({
         if (prev.some((t) => t.taskId === params.taskId)) return prev;
         return [...prev, newTask];
       });
-      pollTask(taskKey, params.taskId);
+      pollTask(newTask);
     },
     [pollTask],
   );
@@ -619,6 +622,7 @@ export function PluginInstallTaskProvider({
         removeTask,
         clearCompletedTasks,
         selectedTaskId,
+        selectedTask: tasks.find((task) => task.id === selectedTaskId) ?? null,
         setSelectedTaskId,
         registerOnTaskComplete,
         unregisterOnTaskComplete,

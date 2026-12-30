@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { ControllerRenderProps } from 'react-hook-form';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useEffect, useState } from 'react';
 import { backendClient, systemInfo, userInfo } from '@/app/infra/http';
@@ -96,10 +97,11 @@ import {
 } from '@/app/home/components/entity-select/EntityOptions';
 import { sortModelsByCatalog } from '@/app/home/components/model-availability/sort-models';
 import { useLangBotModelAvailability } from '@/app/home/components/model-availability/useLangBotModelAvailability';
-
-const MODEL_SELECT_TRIGGER_CLASS =
-  'w-full min-w-0 bg-[#ffffff] dark:bg-[#2a2a2e] *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1';
-const MODEL_SELECT_ITEM_CLASS = '*:[span]:last:min-w-0 *:[span]:last:flex-1';
+import {
+  MODEL_SELECT_TRIGGER_CLASS,
+  MODEL_SELECT_ITEM_CLASS,
+  MODEL_SELECT_MENU_CLASS,
+} from '@/app/home/components/entity-select/model-select-styles';
 
 function hasUsableUuid<T extends { uuid?: string | null }>(
   item: T,
@@ -170,6 +172,9 @@ export default function DynamicFormItemComponent({
   const [asrModels, setAsrModels] = useState<ASRModel[]>([]);
   const [ttsModels, setTtsModels] = useState<TTSModel[]>([]);
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
+  const [knowledgeState, setKnowledgeState] = useState<
+    'loading' | 'error' | 'ready'
+  >('loading');
   const [bots, setBots] = useState<Bot[]>([]);
   const [tools, setTools] = useState<PluginTool[]>([]);
   const [uploading, setUploading] = useState<boolean>(false);
@@ -372,16 +377,19 @@ export default function DynamicFormItemComponent({
       config.type === DynamicFormItemType.KNOWLEDGE_BASE_SELECTOR ||
       config.type === DynamicFormItemType.KNOWLEDGE_BASE_MULTI_SELECTOR
     ) {
+      setKnowledgeState('loading');
       backendClient
         .getKnowledgeBases()
         .then((resp) => {
           setKnowledgeBases(resp.bases.filter(hasUsableUuid));
+          setKnowledgeState('ready');
         })
         .catch((err) => {
+          setKnowledgeState('error');
           toast.error(t('knowledge.getKnowledgeBaseListError') + err.msg);
         });
     }
-  }, [config.type]);
+  }, [config.type, t]);
 
   useEffect(() => {
     if (config.type === DynamicFormItemType.BOT_SELECTOR) {
@@ -404,9 +412,7 @@ export default function DynamicFormItemComponent({
           setTools(resp.tools);
         })
         .catch((err) => {
-          toast.error(
-            t('tools.getToolListError', 'Failed to get tools: ') + err.msg,
-          );
+          toast.error(t('common.loadFailed') + ' ' + err.msg);
         });
     }
   }, [config.type]);
@@ -428,7 +434,7 @@ export default function DynamicFormItemComponent({
       return (
         <Input
           type="number"
-          className="w-full max-w-xs"
+          className="w-full rounded-lg shadow-none"
           {...field}
           value={field.value ?? ''}
           onChange={(e) => field.onChange(Number(e.target.value))}
@@ -438,7 +444,7 @@ export default function DynamicFormItemComponent({
     case DynamicFormItemType.STRING:
       if (config.options && config.options.length > 0) {
         return (
-          <div className="flex w-full max-w-md min-w-0 items-center gap-1.5">
+          <div className="flex w-full min-w-0 items-center gap-1.5">
             <Input
               className="min-w-0 flex-1"
               {...field}
@@ -450,18 +456,19 @@ export default function DynamicFormItemComponent({
                   variant="outline"
                   size="icon"
                   type="button"
-                  className="h-9 w-9 shrink-0 text-muted-foreground"
+                  className="shrink-0 text-muted-foreground"
+                  aria-label={t('common.selectPreset')}
                 >
                   <ChevronDown className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent align="end" collisionPadding={8}>
                 {config.options.map((option) => (
                   <DropdownMenuItem
                     key={option.name}
                     onClick={() => field.onChange(option.name)}
                   >
-                    <div className="flex flex-col gap-0.5">
+                    <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
                       <span>{extractI18nObject(option.label)}</span>
                       <span className="text-xs text-muted-foreground">
                         {option.name}
@@ -476,7 +483,7 @@ export default function DynamicFormItemComponent({
       }
       return (
         <Input
-          className="w-full max-w-md"
+          className="w-full rounded-lg shadow-none"
           {...field}
           value={field.value ?? ''}
         />
@@ -484,11 +491,11 @@ export default function DynamicFormItemComponent({
 
     case DynamicFormItemType.SECRET:
       return (
-        <div className="relative w-full max-w-md">
+        <div className="relative w-full">
           <Input
             type={secretVisible ? 'text' : 'password'}
             autoComplete="new-password"
-            className="pr-10"
+            className="rounded-lg pr-10 shadow-none"
             {...field}
             value={field.value ?? ''}
           />
@@ -551,7 +558,7 @@ export default function DynamicFormItemComponent({
 
     case DynamicFormItemType.STRING_ARRAY:
       return (
-        <div className="w-full max-w-md min-w-0 space-y-2">
+        <div className="w-full min-w-0 space-y-2">
           {field.value.map((item: string, index: number) => (
             <div key={index} className="flex min-w-0 items-center gap-1.5">
               <Input
@@ -602,7 +609,7 @@ export default function DynamicFormItemComponent({
       );
       return (
         <Select value={field.value ?? ''} onValueChange={field.onChange}>
-          <SelectTrigger className="w-full max-w-md bg-[#ffffff] dark:bg-[#2a2a2e]">
+          <SelectTrigger className="w-full min-w-0">
             {selectedOption ? (
               <SelectOptionContent
                 label={extractI18nObject(selectedOption.label)}
@@ -619,6 +626,7 @@ export default function DynamicFormItemComponent({
                   key={option.name}
                   value={option.name}
                   description={option.name}
+                  className="[&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
                 >
                   <SelectOptionContent
                     label={extractI18nObject(option.label)}
@@ -682,7 +690,7 @@ export default function DynamicFormItemComponent({
       ];
 
       return (
-        <div className="flex w-full max-w-md min-w-0 items-center gap-1.5">
+        <div className="flex w-full min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <Select
               value={field.value}
@@ -693,7 +701,7 @@ export default function DynamicFormItemComponent({
                 aria-label={t('models.selectModel')}
                 className={
                   compactModelSelector
-                    ? 'w-full min-w-0 gap-1 rounded-lg border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent dark:hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground focus-visible:ring-1 focus-visible:ring-muted-foreground/30 data-[size=default]:h-7 [&_[data-slot=select-value]_svg]:hidden'
+                    ? 'w-full min-w-0 gap-1 rounded-lg border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent dark:hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground focus-visible:ring-1 focus-visible:ring-muted-foreground/30 h-auto min-h-7 text-left *:data-[slot=select-value]:line-clamp-none'
                     : MODEL_SELECT_TRIGGER_CLASS
                 }
               >
@@ -702,7 +710,10 @@ export default function DynamicFormItemComponent({
                       omits the model name. Switching to Radix's ItemText portal
                       would give two renderers ownership of the same DOM node. */}
                   {compactModelSelector ? (
-                    <span className="truncate">
+                    <span
+                      data-model-name=""
+                      className="min-w-0 whitespace-normal wrap-anywhere"
+                    >
                       {selectedModelLabel ||
                         selectableModels.find(
                           (model) => model.uuid === field.value,
@@ -713,7 +724,7 @@ export default function DynamicFormItemComponent({
                   ) : undefined}
                 </SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={MODEL_SELECT_MENU_CLASS}>
                 {Object.entries(groupedModels).map(([providerName, models]) => (
                   <SelectGroup key={providerName}>
                     <SelectLabel>{providerName}</SelectLabel>
@@ -839,6 +850,7 @@ export default function DynamicFormItemComponent({
                 type="button"
                 variant="ghost"
                 size="icon"
+                aria-label={t('models.title')}
                 className={compactModelSelector ? 'hidden' : 'h-9 w-9 shrink-0'}
                 onClick={() => {
                   setSettingsSection('models');
@@ -901,7 +913,7 @@ export default function DynamicFormItemComponent({
       ];
 
       return (
-        <div className="flex w-full max-w-md min-w-0 items-center gap-1.5">
+        <div className="flex w-full min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <Select
               value={allowNone && !field.value ? '__none__' : field.value}
@@ -912,7 +924,7 @@ export default function DynamicFormItemComponent({
                   placeholder={t('knowledge.selectEmbeddingModel')}
                 />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={MODEL_SELECT_MENU_CLASS}>
                 {allowNone && (
                   <SelectItem value="__none__">{t('common.none')}</SelectItem>
                 )}
@@ -1038,6 +1050,7 @@ export default function DynamicFormItemComponent({
                 type="button"
                 variant="ghost"
                 size="icon"
+                aria-label={t('models.title')}
                 className="h-9 w-9 shrink-0"
                 onClick={() => {
                   setSettingsSection('models');
@@ -1083,7 +1096,7 @@ export default function DynamicFormItemComponent({
       }
 
       return (
-        <div className="w-full max-w-md min-w-0">
+        <div className="w-full min-w-0">
           <Select
             value={field.value || '__none__'}
             onValueChange={(v) => field.onChange(v === '__none__' ? '' : v)}
@@ -1091,7 +1104,7 @@ export default function DynamicFormItemComponent({
             <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
               <SelectValue placeholder={t('models.rerank')} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={MODEL_SELECT_MENU_CLASS}>
               <SelectItem value="__none__">{t('common.none')}</SelectItem>
               {Object.entries(groupedRerankModels).map(
                 ([providerName, models]) => (
@@ -1136,7 +1149,7 @@ export default function DynamicFormItemComponent({
       }
 
       return (
-        <div className="w-full max-w-md min-w-0">
+        <div className="w-full min-w-0">
           <Select
             value={field.value || '__none__'}
             onValueChange={(v) => field.onChange(v === '__none__' ? '' : v)}
@@ -1144,7 +1157,7 @@ export default function DynamicFormItemComponent({
             <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
               <SelectValue placeholder={t('models.asr')} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={MODEL_SELECT_MENU_CLASS}>
               <SelectItem value="__none__">{t('common.none')}</SelectItem>
               {Object.entries(groupedAsrModels).map(
                 ([providerName, models]) => (
@@ -1189,7 +1202,7 @@ export default function DynamicFormItemComponent({
       }
 
       return (
-        <div className="w-full max-w-md min-w-0">
+        <div className="w-full min-w-0">
           <Select
             value={field.value || '__none__'}
             onValueChange={(v) => field.onChange(v === '__none__' ? '' : v)}
@@ -1197,7 +1210,7 @@ export default function DynamicFormItemComponent({
             <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
               <SelectValue placeholder={t('models.tts')} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={MODEL_SELECT_MENU_CLASS}>
               <SelectItem value="__none__">{t('common.none')}</SelectItem>
               {Object.entries(groupedTtsModels).map(
                 ([providerName, models]) => (
@@ -1323,7 +1336,7 @@ export default function DynamicFormItemComponent({
           <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
             <SelectValue placeholder={placeholder} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className={MODEL_SELECT_MENU_CLASS}>
             {Object.entries(groupedModelsForFallback).map(
               ([providerName, models]) => (
                 <SelectGroup key={providerName}>
@@ -1534,29 +1547,38 @@ export default function DynamicFormItemComponent({
       };
 
       return (
-        <div className="w-full min-w-0 space-y-3">
+        <div
+          data-model-group=""
+          className="@container/choices w-full min-w-0 space-y-3"
+        >
           {/* Primary model selector */}
           <div>
             <p className="text-xs text-muted-foreground mb-1">
               {t('models.fallback.primary')}
             </p>
-            <div className="flex min-w-0 items-center gap-1.5">
-              <div className="min-w-0 flex-1">
-                {renderModelSelect(
-                  modelValue.primary,
-                  (val) =>
-                    replaceModel(modelValue.primary, val, { primary: val }),
-                  t('models.selectModel'),
-                )}
+            <div
+              data-model-row="primary"
+              className="flex min-w-0 items-start gap-1.5"
+            >
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                <div className="min-w-0 flex-[1_1_20rem] @max-xl/choices:basis-full">
+                  {renderModelSelect(
+                    modelValue.primary,
+                    (val) =>
+                      replaceModel(modelValue.primary, val, { primary: val }),
+                    t('models.selectModel'),
+                  )}
+                </div>
+                {renderReasoningPicker(modelValue.primary)}
               </div>
-              {renderReasoningPicker(modelValue.primary)}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-9 w-9 shrink-0"
+                    aria-label={t('models.title')}
+                    className="size-10 shrink-0"
                     onClick={() => setModelsDialogOpen(true)}
                   >
                     <Settings className="h-4 w-4 text-muted-foreground" />
@@ -1582,21 +1604,23 @@ export default function DynamicFormItemComponent({
                 {t('models.fallback.fallbackList')}
               </p>
               {modelValue.fallbacks.map((fbUuid: string, index: number) => (
-                <div key={index} className="flex min-w-0 items-center gap-2">
-                  <span className="w-4 shrink-0 text-xs text-muted-foreground">
+                <div
+                  key={index}
+                  data-model-row="fallback"
+                  className="flex min-w-0 flex-wrap items-start gap-1.5"
+                >
+                  <span className="flex min-h-10 w-4 shrink-0 items-center text-xs text-muted-foreground">
                     {index + 1}.
                   </span>
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <div className="min-w-0 flex-1">
-                      {renderModelSelect(
-                        fbUuid,
-                        (val) => updateFallbackModel(index, val),
-                        t('models.selectModel'),
-                      )}
-                    </div>
-                    {renderReasoningPicker(fbUuid)}
+                  <div className="min-w-0 flex-[1_1_20rem] @max-xl/choices:basis-[calc(100%-1.375rem)]">
+                    {renderModelSelect(
+                      fbUuid,
+                      (val) => updateFallbackModel(index, val),
+                      t('models.selectModel'),
+                    )}
                   </div>
-                  <div className="flex gap-1 shrink-0">
+                  {renderReasoningPicker(fbUuid)}
+                  <div className="ml-auto flex gap-1 shrink-0">
                     <Button
                       type="button"
                       variant="ghost"
@@ -1621,6 +1645,7 @@ export default function DynamicFormItemComponent({
                       type="button"
                       variant="ghost"
                       size="icon"
+                      aria-label={t('common.delete')}
                       className="h-8 w-8 text-muted-foreground hover:text-destructive"
                       onClick={() => removeFallbackModel(index)}
                     >
@@ -1666,7 +1691,7 @@ export default function DynamicFormItemComponent({
 
       return (
         <Select value={field.value} onValueChange={field.onChange}>
-          <SelectTrigger className="min-w-0 bg-[#ffffff] dark:bg-[#2a2a2e]">
+          <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
             {field.value && field.value !== '__none__' ? (
               (() => {
                 const selectedKb = validKnowledgeBases.find(
@@ -1689,9 +1714,15 @@ export default function DynamicFormItemComponent({
 
             {Object.entries(kbsByEngine).map(([engineName, kbs]) => (
               <SelectGroup key={engineName}>
-                <SelectLabel>{engineName}</SelectLabel>
+                <SelectLabel className="wrap-anywhere">
+                  {engineName}
+                </SelectLabel>
                 {kbs.map((base) => (
-                  <SelectItem key={base.uuid} value={base.uuid}>
+                  <SelectItem
+                    key={base.uuid}
+                    value={base.uuid}
+                    className="[&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
+                  >
                     <KnowledgeBaseOption base={base} />
                   </SelectItem>
                 ))}
@@ -1732,27 +1763,32 @@ export default function DynamicFormItemComponent({
                   return (
                     <div
                       key={kbId}
-                      className="flex min-w-0 items-center justify-between rounded-lg border p-3 hover:bg-accent"
+                      className="flex min-w-0 items-center justify-between rounded-xl border border-transparent bg-muted/60 p-3 hover:border-input hover:bg-accent"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <div className="flex-1 min-w-0">
-                          <div className="flex min-w-0 items-center gap-2 font-medium">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
                             {currentKb.emoji && (
                               <span className="text-sm shrink-0">
                                 {currentKb.emoji}
                               </span>
                             )}
-                            <span className="truncate">{currentKb.name}</span>
+                            <span className="min-w-0 wrap-anywhere">
+                              {currentKb.name}
+                            </span>
                             {currentKb.knowledge_engine?.name && (
-                              <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300">
+                              <Badge
+                                variant="outline"
+                                className="max-w-full whitespace-normal wrap-anywhere"
+                              >
                                 {extractI18nObject(
                                   currentKb.knowledge_engine.name,
                                 )}
-                              </span>
+                              </Badge>
                             )}
                           </div>
                           {currentKb.description && (
-                            <div className="text-sm break-words text-muted-foreground">
+                            <div className="mt-1 text-sm wrap-anywhere text-muted-foreground">
                               {currentKb.description}
                             </div>
                           )}
@@ -1761,6 +1797,9 @@ export default function DynamicFormItemComponent({
                       <Button
                         type="button"
                         variant="ghost"
+                        aria-label={t('sessionSelector.remove', {
+                          value: currentKb.name,
+                        })}
                         size="icon"
                         onClick={() => {
                           const newValue = field.value.filter(
@@ -1776,7 +1815,7 @@ export default function DynamicFormItemComponent({
                 })}
               </div>
             ) : (
-              <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border">
+              <div className="flex h-32 items-center justify-center rounded-xl bg-muted/50">
                 <p className="text-sm text-muted-foreground">
                   {t('knowledge.noKnowledgeBaseSelected')}
                 </p>
@@ -1791,7 +1830,7 @@ export default function DynamicFormItemComponent({
               setKbDialogOpen(true);
             }}
             variant="outline"
-            className="w-full"
+            className="mt-2 w-full"
           >
             <Plus className="mr-2 h-4 w-4" />
             {t('knowledge.addKnowledgeBase')}
@@ -1799,14 +1838,26 @@ export default function DynamicFormItemComponent({
 
           {/* Knowledge Base Selection Dialog */}
           <Dialog open={kbDialogOpen} onOpenChange={setKbDialogOpen}>
-            <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+            <DialogContent className="flex max-h-[80dvh] w-[calc(100%-2rem)] flex-col overflow-hidden p-4 sm:max-w-2xl sm:p-6">
               <DialogHeader>
                 <DialogTitle>{t('knowledge.selectKnowledgeBases')}</DialogTitle>
               </DialogHeader>
               <div className="flex-1 overflow-y-auto space-y-4 pr-2">
+                {validMultiKnowledgeBases.length === 0 && (
+                  <p
+                    role="status"
+                    className="rounded-(--lb-radius-button) bg-muted/60 px-4 py-5 text-sm leading-relaxed text-muted-foreground"
+                  >
+                    {knowledgeState === 'loading'
+                      ? t('common.loading')
+                      : knowledgeState === 'error'
+                        ? t('common.loadFailedHint')
+                        : t('workflows.knowledge.none')}
+                  </p>
+                )}
                 {Object.entries(multiKbsByEngine).map(([engineName, kbs]) => (
                   <div key={engineName} className="space-y-2">
-                    <div className="text-sm font-semibold text-muted-foreground px-2">
+                    <div className="px-2 text-sm font-semibold wrap-anywhere text-muted-foreground">
                       {engineName}
                     </div>
                     {kbs.map((base) => {
@@ -1814,7 +1865,7 @@ export default function DynamicFormItemComponent({
                       return (
                         <div
                           key={base.uuid}
-                          className="flex items-center gap-3 rounded-lg border p-3 hover:bg-accent cursor-pointer"
+                          className="flex items-center gap-3 rounded-xl border border-transparent bg-muted/60 p-3 hover:border-input hover:bg-accent cursor-pointer"
                           onClick={() => {
                             const kbId = base.uuid;
                             setTempSelectedKBIds((prev) =>
@@ -1826,10 +1877,10 @@ export default function DynamicFormItemComponent({
                         >
                           <Checkbox
                             checked={isSelected}
-                            aria-label={`Select ${base.name}`}
+                            aria-label={base.name}
                           />
-                          <div className="flex-1">
-                            <div className="font-medium flex items-center gap-2">
+                          <div className="min-w-0 flex-1 wrap-anywhere">
+                            <div className="flex items-center gap-2 text-sm font-medium">
                               {base.emoji && (
                                 <span className="text-sm shrink-0">
                                   {base.emoji}
@@ -1857,6 +1908,7 @@ export default function DynamicFormItemComponent({
                   {t('common.cancel')}
                 </Button>
                 <Button
+                  disabled={validMultiKnowledgeBases.length === 0}
                   onClick={() => {
                     field.onChange(tempSelectedKBIds);
                     setKbDialogOpen(false);
@@ -1873,13 +1925,17 @@ export default function DynamicFormItemComponent({
     case DynamicFormItemType.BOT_SELECTOR:
       return (
         <Select value={field.value} onValueChange={field.onChange}>
-          <SelectTrigger className="min-w-0 bg-[#ffffff] dark:bg-[#2a2a2e]">
+          <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
             <SelectValue placeholder={t('bots.selectBot')} />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
               {bots.filter(hasUsableUuid).map((bot) => (
-                <SelectItem key={bot.uuid} value={bot.uuid}>
+                <SelectItem
+                  key={bot.uuid}
+                  value={bot.uuid}
+                  className="[&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
+                >
                   <BotOption bot={bot} />
                 </SelectItem>
               ))}
@@ -1936,12 +1992,14 @@ export default function DynamicFormItemComponent({
                   return (
                     <div
                       key={toolName}
-                      className="flex min-w-0 items-center justify-between rounded-lg border p-3 hover:bg-accent"
+                      className="flex min-w-0 items-center justify-between rounded-xl border border-transparent bg-muted/60 p-3 hover:border-input hover:bg-accent"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <Wrench className="h-4 w-4 shrink-0 text-muted-foreground" />
                         <div className="flex-1 min-w-0">
-                          <div className="truncate font-medium">{toolName}</div>
+                          <div className="text-sm font-medium wrap-anywhere">
+                            {toolName}
+                          </div>
                           {currentTool?.human_desc && (
                             <div className="text-sm text-muted-foreground truncate">
                               {currentTool.human_desc}
@@ -1952,6 +2010,9 @@ export default function DynamicFormItemComponent({
                       <Button
                         type="button"
                         variant="ghost"
+                        aria-label={t('sessionSelector.remove', {
+                          value: toolName,
+                        })}
                         size="icon"
                         onClick={() => {
                           const newValue = field.value.filter(
@@ -1967,9 +2028,9 @@ export default function DynamicFormItemComponent({
                 })}
               </div>
             ) : (
-              <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border">
+              <div className="flex h-32 items-center justify-center rounded-xl bg-muted/50">
                 <p className="text-sm text-muted-foreground">
-                  {t('tools.noToolSelected', 'No tools selected')}
+                  {t('pipelines.runner.noToolsSelected')}
                 </p>
               </div>
             )}
@@ -1982,25 +2043,23 @@ export default function DynamicFormItemComponent({
               setToolsDialogOpen(true);
             }}
             variant="outline"
-            className="w-full"
+            className="mt-2 w-full"
           >
             <Plus className="mr-2 h-4 w-4" />
-            {t('tools.addTool', 'Add Tool')}
+            {t('pipelines.runner.editTools')}
           </Button>
 
           <Dialog open={toolsDialogOpen} onOpenChange={setToolsDialogOpen}>
-            <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+            <DialogContent className="flex max-h-[80dvh] w-[calc(100%-2rem)] flex-col overflow-hidden p-4 sm:max-w-2xl sm:p-6">
               <DialogHeader>
-                <DialogTitle>
-                  {t('tools.selectTools', 'Select Tools')}
-                </DialogTitle>
+                <DialogTitle>{t('pipelines.runner.selectTools')}</DialogTitle>
               </DialogHeader>
               <div className="flex-1 overflow-y-auto pr-2">
                 <ToolGroupChecklist
                   tools={tools}
                   value={tempSelectedToolNames}
                   onChange={setTempSelectedToolNames}
-                  emptyText={t('tools.noToolsAvailable', 'No tools available')}
+                  emptyText={t('mcp.noToolsFound')}
                 />
               </div>
               <DialogFooter>
@@ -2092,11 +2151,11 @@ export default function DynamicFormItemComponent({
             return (
               <div
                 key={index}
-                className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center"
+                className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex"
               >
                 {/* 角色选择 */}
                 {index === 0 ? (
-                  <div className="w-full shrink-0 rounded border bg-gray-50 px-3 py-2 text-gray-500 sm:w-[120px] dark:border-gray-600 dark:bg-[#2a292e] dark:text-white">
+                  <div className="col-span-2 w-full shrink-0 rounded-(--lb-radius-button) bg-muted px-3 py-2 text-muted-foreground sm:w-[120px]">
                     system
                   </div>
                 ) : (
@@ -2108,7 +2167,7 @@ export default function DynamicFormItemComponent({
                       field.onChange(newValue);
                     }}
                   >
-                    <SelectTrigger className="w-[120px] bg-[#ffffff] dark:bg-[#2a2a2e]">
+                    <SelectTrigger className="w-[120px] bg-background">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2121,7 +2180,7 @@ export default function DynamicFormItemComponent({
                 )}
                 {/* 内容输入 */}
                 <Textarea
-                  className="min-h-20 w-full min-w-0 flex-1 resize-y overflow-x-hidden break-all sm:w-[300px]"
+                  className="col-span-2 min-h-20 w-full min-w-0 flex-1 resize-y overflow-x-hidden break-all sm:w-[300px]"
                   value={item.content ?? ''}
                   onChange={(e) => {
                     const newValue = [...(field.value ?? promptItems)];
@@ -2136,7 +2195,8 @@ export default function DynamicFormItemComponent({
                 {index !== 0 && (
                   <button
                     type="button"
-                    className="p-2 hover:bg-gray-100 rounded"
+                    aria-label={t('common.delete')}
+                    className="col-start-2 row-start-1 rounded-lg p-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => {
                       const newValue = (field.value ?? promptItems).filter(
                         (_: any, i: number) => i !== index,
@@ -2144,7 +2204,7 @@ export default function DynamicFormItemComponent({
                       field.onChange(newValue);
                     }}
                   >
-                    <Trash2 className="w-5 h-5 text-red-500" />
+                    <Trash2 className="size-4" />
                   </button>
                 )}
               </div>
@@ -2170,7 +2230,7 @@ export default function DynamicFormItemComponent({
       return (
         <div className="space-y-2">
           {field.value && (field.value as IFileConfig).file_key ? (
-            <Card className="py-3 max-w-full overflow-hidden bg-gray-900">
+            <Card className="min-w-0 max-w-full overflow-hidden rounded-lg bg-muted/40 py-2.5">
               <CardContent className="flex items-center gap-3 p-0 px-4 min-w-0">
                 <div className="flex-1 min-w-0 overflow-hidden">
                   <div
@@ -2244,7 +2304,7 @@ export default function DynamicFormItemComponent({
             (fileConfig: IFileConfig, index: number) => (
               <Card
                 key={index}
-                className="py-3 max-w-full overflow-hidden bg-gray-900"
+                className="min-w-0 max-w-full overflow-hidden rounded-lg bg-muted/40 py-2.5"
               >
                 <CardContent className="flex items-center gap-3 p-0 px-4 min-w-0">
                   <div className="flex-1 min-w-0 overflow-hidden">

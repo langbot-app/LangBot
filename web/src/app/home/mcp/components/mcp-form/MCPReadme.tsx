@@ -7,6 +7,7 @@ import rehypeSlug from 'rehype-slug';
 import rehypeAutolinkHeadings from 'rehype-autolink-headings';
 import { useTranslation } from 'react-i18next';
 import '@/styles/github-markdown.css';
+import styles from '@/app/home/plugins/plugins.module.css';
 
 /**
  * Renders the README markdown captured from LangBot Space at install time.
@@ -21,7 +22,7 @@ export default function MCPReadme({ readme }: { readme?: string }) {
 
   if (!readme || !readme.trim()) {
     return (
-      <div className="flex min-h-[220px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+      <div className="flex min-h-[220px] items-center justify-center text-sm text-muted-foreground">
         {t('mcp.noReadme')}
       </div>
     );
@@ -29,7 +30,9 @@ export default function MCPReadme({ readme }: { readme?: string }) {
 
   return (
     <div className="w-full overflow-auto">
-      <div className="markdown-body max-w-none p-1 pt-0">
+      <div
+        className={`markdown-body ${styles.extensionReadme} mx-auto max-w-4xl py-3 wrap-anywhere [&_pre]:overflow-x-auto`}
+      >
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           rehypePlugins={[

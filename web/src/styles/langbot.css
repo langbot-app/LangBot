@@ -1,0 +1,149 @@
+:root {
+  --lb-primary: #0645E5;
+  --lb-on-primary: #FFFFFF;
+  --lb-accent: #FF862A;
+  --lb-logo-light-blue: #95B8FF;
+  --lb-logo-dark-blue: #ACCAFF;
+  --lb-overlap: #0924CD;
+  --lb-wordmark: #101E39;
+  --lb-blue-50: #EFF5FF;
+  --lb-blue-100: #DCE9FF;
+  --lb-blue-200: #B7D1FF;
+  --lb-blue-300: #8DB4FF;
+  --lb-blue-400: #578BFF;
+  --lb-blue-500: #3067F6;
+  --lb-blue-600: #0645E5;
+  --lb-blue-700: #043BC6;
+  --lb-blue-800: #07339A;
+  --lb-blue-900: #0B2D75;
+  --lb-blue-950: #0D2048;
+}
+:root, [data-theme="light"] {
+  --lb-page: #F5F5F6;
+  --lb-surface: #FFFFFF;
+  --lb-text: #18191C;
+  --lb-muted: #555962;
+  --lb-border: #E1E2E5;
+  --lb-link: #0645E5;
+  --lb-selection: #EFF5FF;
+  --lb-active-border: #0645E5;
+}
+[data-theme="dark"] {
+  --lb-page: #111214;
+  --lb-surface: #1D1E21;
+  --lb-text: #F7F8FA;
+  --lb-muted: #B3B6C0;
+  --lb-border: #393B40;
+  --lb-link: #8DB4FF;
+  --lb-selection: #1B3371;
+  --lb-active-border: #578BFF;
+}
+
+:root {
+  --lb-font-ui: "DM Sans", "Noto Sans SC", system-ui, sans-serif;
+  --lb-weight-title: 600;
+  --lb-weight-button: 500;
+  --lb-weight-body: 400;
+}
+.lb-ui {
+  font-family: var(--lb-font-ui);
+  font-weight: var(--lb-weight-body);
+}
+.lb-ui .lb-title { font-weight: var(--lb-weight-title); }
+.lb-ui .lb-button {
+  font-family: var(--lb-font-ui);
+  font-weight: var(--lb-weight-button);
+}
+
+:root {
+  --lb-radius-card: 16px;
+  --lb-radius-button: 14px;
+}
+.lb-ui .lb-card { border-radius: var(--lb-radius-card); }
+.lb-ui .lb-button { border-radius: var(--lb-radius-button); }
+
+/* Surfaces and shadows */
+:root {
+  --lb-shadow-flat: none;
+  --lb-shadow-selected-card: 0 6px 15px -4px #0645E535;
+  --lb-shadow-popup: 0 10px 26px -4px #101E3933, 0 2px 5px #101E3912;
+}
+:root, [data-theme="light"] {
+  --lb-divider: #E2E3E7;
+  --lb-field: #F5F6F8;
+  --lb-popup-border: #E2E5EB;
+}
+[data-theme="dark"] {
+  --lb-divider: var(--lb-border);
+  --lb-field: var(--lb-page);
+  --lb-popup-border: var(--lb-border);
+}
+.lb-ui .lb-card, .lb-ui .lb-popup {
+  background-color: var(--lb-surface);
+  border: 1px solid var(--lb-border);
+  border-radius: var(--lb-radius-card);
+}
+.lb-ui .lb-card, .lb-ui .lb-button {
+  box-shadow: var(--lb-shadow-flat);
+}
+.lb-ui .lb-card:is([aria-checked="true"], [aria-selected="true"], [data-state="on"]) {
+  border-color: var(--lb-active-border);
+  box-shadow: var(--lb-shadow-selected-card);
+}
+.lb-ui .lb-popup {
+  border-color: var(--lb-popup-border);
+  box-shadow: var(--lb-shadow-popup);
+}
+
+/* Navigation: outline and overprint */
+:root {
+  --lb-icon-nav: 20px;
+  --lb-icon-entry: 36px;
+}
+.lb-ui .lb-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--lb-text);
+}
+.lb-ui .lb-nav-item[aria-current="page"] {
+  background-color: var(--lb-selection);
+  color: var(--lb-link);
+  font-weight: 500;
+}
+.lb-ui .lb-nav-item > :is(.lb-icon-b, .lb-icon-e) {
+  width: var(--lb-icon-nav);
+  height: var(--lb-icon-nav);
+  flex-shrink: 0;
+  display: block;
+}
+.lb-ui .lb-nav-item[aria-current="page"] > .lb-icon-b,
+.lb-ui .lb-nav-item:not([aria-current="page"]) > .lb-icon-e {
+  display: none;
+}
+.lb-ui .lb-entry-icon {
+  width: var(--lb-icon-entry);
+  height: var(--lb-icon-entry);
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Logo breathing motion */
+:root {
+  --lb-breath-duration: 2400ms;
+  --lb-breath-amplitude: 0.9;
+  --lb-breath-button: 16px;
+  --lb-breath-chat: 18px;
+  --lb-breath-workspace: 28px;
+}
+.lb-breath { display: inline-block; flex: none; vertical-align: middle; }
+.lb-breath[data-use="button"] { width: var(--lb-breath-button); height: var(--lb-breath-button); }
+.lb-breath[data-use="chat"] { width: var(--lb-breath-chat); height: var(--lb-breath-chat); }
+.lb-breath[data-use="workspace"] { width: var(--lb-breath-workspace); height: var(--lb-breath-workspace); }
+
+/* Brand typography. Orange is one possible small accent in illustration or campaign artwork. */
+:root {
+  --lb-display-zh: "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", serif;
+  --lb-display-en: "Playfair Display", Georgia, serif;
+  --lb-display-weight: 400;
+}

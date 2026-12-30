@@ -246,12 +246,13 @@ export default function AssistantSettingsPanel({
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={() => {
                 if (confirming !== null) void save(confirming);
                 setConfirming(null);
               }}
             >
-              {t('common.confirm')}
+              {t('common.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -68,7 +68,7 @@ test('pipeline saves bot tools together with existing bindings and workspace sel
       await route.fulfill({ json: { code: 0, data } });
     },
   );
-  await page.goto('/home/pipelines?id=pipeline-tools');
+  await page.goto('/home/pipelines?id=pipeline-tools&tab=config');
   // Tools are summarised on the Chat page and edited in a side sheet.
   const chat = page.getByTestId('chat-config');
   await expect(chat).toContainText('Plugin tools', { timeout: 30_000 });

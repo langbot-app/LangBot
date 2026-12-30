@@ -11,6 +11,8 @@ workspace operations; find their exact fields with workspace_search, whose hits 
 
 ## 1. Discover
 
+When a user describes a personal agent, companion, team assistant or customer service bot, read `scenario-setup` and use the shared onboarding operations to configure its processor and access policy.
+
 - Read what exists before creating anything: `bot.list`, `agent.list` / `pipeline.list`, `plugin.list`
   (installed plugins and their components), `knowledge.base.list`, and `model.llm.list`.
 - `adapter.list` / `adapter.get` give the platforms and the chosen adapter's configuration schema;

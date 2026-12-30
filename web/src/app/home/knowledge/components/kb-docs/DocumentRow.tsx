@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
+  LoaderCircle,
   Check,
   Ellipsis,
   FileText,
@@ -43,7 +45,15 @@ export default function DocumentRow({
 }) {
   const { t } = useTranslation();
   const name = file.display_name ?? file.file_name;
-  const FileIcon = /\.pdf$/i.test(file.file_name) ? FileType : FileText;
+  const issue = file.status === 'failed' || file.status === 'interrupted';
+  const busy = file.status === 'pending' || file.status === 'processing';
+  const FileIcon = issue
+    ? AlertCircle
+    : busy
+      ? LoaderCircle
+      : /\.pdf$/i.test(file.file_name)
+        ? FileType
+        : FileText;
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -117,22 +127,24 @@ export default function DocumentRow({
   return (
     <div
       className={cn(
-        'group flex min-w-0 shrink-0 items-center rounded-md transition-colors',
+        'group flex min-w-0 shrink-0 items-center rounded-(--lb-radius-button) transition-colors',
         selected
-          ? 'bg-foreground/[0.065] text-foreground dark:bg-foreground/10'
-          : 'text-foreground/80 hover:bg-foreground/[0.04] focus-within:bg-foreground/[0.04]',
+          ? 'bg-(--lb-selection) text-(--lb-link)'
+          : 'text-foreground/80 hover:bg-accent focus-within:bg-accent',
       )}
     >
       <button
         type="button"
         aria-current={selected ? 'true' : undefined}
-        className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-md ps-2.5 pe-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none pointer-coarse:h-10"
+        className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-(--lb-radius-button) ps-2.5 pe-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none pointer-coarse:h-10"
         onClick={() => onSelect(file.uuid)}
       >
         <FileIcon
           className={cn(
             'size-4 shrink-0',
             !selected && 'text-muted-foreground',
+            issue && 'text-amber-700 dark:text-amber-300',
+            busy && 'animate-spin text-(--lb-link)',
           )}
           aria-hidden="true"
         />
@@ -140,6 +152,15 @@ export default function DocumentRow({
           {name}
         </span>
       </button>
+      {(issue || busy) && (
+        <span className="sr-only">
+          {t(
+            issue
+              ? 'knowledge.documentsTab.failed'
+              : 'knowledge.documentsTab.processing',
+          )}
+        </span>
+      )}
       {hasDraft && canManage && (
         <span className="text-xs text-muted-foreground">
           {t('knowledge.editor.draft')}

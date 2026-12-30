@@ -1,9 +1,11 @@
+import { canStartWizard } from '@/app/wizard/access';
 import HomeSidebar from '@/app/home/components/home-sidebar/HomeSidebar';
 import SurveyWidget from '@/app/home/components/survey/SurveyWidget';
 import InFlightMonitor from '@/app/home/components/inflight/InFlightMonitor';
 import GitHubStarPrompt from '@/app/home/components/star-prompt/GitHubStarPrompt';
 import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
 import AppShell from '@/app/home/components/app-shell/AppShell';
+import { AssistantAvailability } from './components/assistant/assistant-availability';
 import WorkspaceAssistant from '@/app/home/components/assistant/WorkspaceAssistant';
 import React, {
   useState,
@@ -31,7 +33,6 @@ import { extractI18nObject } from '@/i18n/I18nProvider';
 import { CircleHelp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SidebarInset, SidebarTrigger } from '@/components/ui/sidebar';
-import { Separator } from '@/components/ui/separator';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -198,14 +199,24 @@ export default function HomeLayout({
     if (pending) navigate(pending, { replace: true });
   }, [identityReady, location.pathname, navigate]);
 
+  // Only a normal first visit starts onboarding. Explicit bot creation
+  // and deep links are workspace tasks, even on a fresh installation.
+  const isLanding =
+    ['/home', '/home/', '/home/bots'].includes(location.pathname) &&
+    !new URLSearchParams(location.search).has('id');
   // Auto-redirect only after the Workspace bootstrap above has loaded the
   // selected Workspace's wizard state.
   useEffect(() => {
     if (!identityReady) return;
-    if (systemInfo?.wizard_status === 'none' && !isSupportAdminSession()) {
+    if (
+      isLanding &&
+      systemInfo?.wizard_status === 'none' &&
+      canStartWizard(currentWorkspace) &&
+      !isSupportAdminSession()
+    ) {
       navigate('/wizard', { replace: true });
     }
-  }, [identityReady, navigate]);
+  }, [identityReady, navigate, currentWorkspace, isLanding]);
 
   // Same visual as the route-level Suspense fallback, so the hand-off from
   // chunk loading to Workspace bootstrap is seamless.
@@ -238,12 +249,17 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
     pathname.startsWith('/home/plugin-pages/');
   // A canvas takes the whole surface; its controls go to the top bar.
   const searchParams = new URLSearchParams(location.search);
+  const recordsView =
+    pathname === '/home/monitoring' && searchParams.get('view') === 'records';
   const canvas = pathname === '/home/workflows' && searchParams.has('id');
   // The installed-plugins list shows the same notice with restore actions.
   const showTombstoneBanner =
     !canvas && !(pathname === '/home/extensions' && !searchParams.has('id'));
   const detailId = searchParams.get('id');
   const knowledgeRoute = useMatch('/home/knowledge');
+  const listLink =
+    detailId &&
+    ['/home/bots', '/home/agents', '/home/knowledge'].includes(pathname);
   const knowledgeDetail = !!knowledgeRoute && !!detailId && detailId !== 'new';
   const [pageHeader, setPageHeader] = useState<HTMLElement | null>(null);
   const { t } = useTranslation();
@@ -263,7 +279,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
   const sectionLabel = isExtensions
     ? t('sidebar.extensions')
     : t('sidebar.home');
-  const sectionLink = isExtensions ? '/home/extensions' : '/home/monitoring';
+  const sectionLink = isExtensions ? '/home/extensions' : '/home/bots';
 
   // Drive the browser tab title for the /home section. The type-level label
   // prefers the sidebar-provided `title`, falling back to a route-derived key on
@@ -276,154 +292,160 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
         ? t(routeEntry.key)
         : null;
     const typeLabel = title || fallbackType;
-    setDocumentTitle(detailEntityName, typeLabel);
-  }, [pathname, title, detailEntityName, t]);
+    setDocumentTitle(
+      recordsView ? t('indexUx.runs') : detailEntityName,
+      typeLabel,
+    );
+  }, [pathname, title, detailEntityName, t, recordsView]);
 
   return (
-    <AppShell barStart={<InFlightMonitor />} side={<WorkspaceAssistant />}>
-      <Suspense fallback={<div />}>
-        <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
-      </Suspense>
+    <AssistantAvailability key={currentWorkspace?.workspace.uuid}>
+      <AppShell barStart={<InFlightMonitor />} side={<WorkspaceAssistant />}>
+        <Suspense fallback={<div />}>
+          <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
+        </Suspense>
 
-      <SidebarInset>
-        <header
-          className={cn(
-            'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
-            canvas
-              ? '@container/header h-12 border-b'
-              : 'h-16 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12',
-          )}
-        >
-          <div
+        <SidebarInset className="md:rounded-2xl md:border md:border-(--lb-frame)">
+          <header
             className={cn(
-              'flex w-full min-w-0 items-center gap-2 px-4',
-              canvas && 'px-3 @max-3xl/header:gap-1 @max-3xl/header:px-2',
+              'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
+              canvas ? '@container/header h-12' : 'h-14',
             )}
           >
-            <SidebarTrigger className="-ml-1" />
-            <Separator
-              orientation="vertical"
+            <div
               className={cn(
-                'mr-2 data-[orientation=vertical]:h-4',
-                canvas && '@max-3xl/header:hidden',
+                'flex w-full min-w-0 items-center gap-2 px-4',
+                canvas && 'px-3 @max-3xl/header:gap-1 @max-3xl/header:px-2',
               )}
-            />
-            <Breadcrumb
-              className={cn((canvas || knowledgeDetail) && 'min-w-0 shrink')}
             >
-              <BreadcrumbList
-                className={cn((canvas || knowledgeDetail) && 'flex-nowrap')}
-              >
-                <BreadcrumbItem
-                  className={cn('hidden md:block', canvas && 'md:hidden')}
-                >
-                  <BreadcrumbLink asChild>
-                    <Link to={sectionLink}>{sectionLabel}</Link>
-                  </BreadcrumbLink>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator
-                  className={cn('hidden md:block', canvas && 'md:hidden')}
-                />
-                <BreadcrumbItem
-                  className={cn(
-                    canvas && 'shrink-0 @max-3xl/header:hidden',
-                    knowledgeDetail && 'shrink-0',
-                  )}
-                >
-                  {knowledgeDetail ? (
+              <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
+              <Breadcrumb className="min-w-0 shrink">
+                <BreadcrumbList className="flex-nowrap">
+                  <BreadcrumbItem
+                    className={cn('hidden md:block', canvas && 'md:hidden')}
+                  >
                     <BreadcrumbLink asChild>
-                      <Link to="/home/knowledge">{t('knowledge.title')}</Link>
+                      <Link to={sectionLink}>{sectionLabel}</Link>
                     </BreadcrumbLink>
-                  ) : (
-                    <BreadcrumbPage>{title}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                  <BreadcrumbSeparator
+                    className={cn('hidden md:block', canvas && 'md:hidden')}
+                  />
+                  <BreadcrumbItem
+                    className={cn(
+                      canvas && 'shrink-0 @max-3xl/header:hidden',
+                      knowledgeDetail && 'shrink-0',
+                    )}
+                  >
+                    {listLink || recordsView ? (
+                      <BreadcrumbLink asChild>
+                        <Link to={pathname}>{title}</Link>
+                      </BreadcrumbLink>
+                    ) : (
+                      <BreadcrumbPage>{title}</BreadcrumbPage>
+                    )}
+                    {pathname.startsWith('/home/schedules') && <BetaBadge />}
+                  </BreadcrumbItem>
+                  {recordsView && (
+                    <>
+                      <BreadcrumbSeparator />
+                      <BreadcrumbItem>
+                        <BreadcrumbPage>{t('indexUx.runs')}</BreadcrumbPage>
+                      </BreadcrumbItem>
+                    </>
                   )}
-                  {pathname.startsWith('/home/schedules') && <BetaBadge />}
-                </BreadcrumbItem>
-                {detailEntityName && (
-                  <>
-                    <BreadcrumbSeparator
-                      className={cn(canvas && '@max-3xl/header:hidden')}
-                    />
-                    <BreadcrumbItem className="min-w-0">
-                      <BreadcrumbPage
-                        title={knowledgeDetail ? detailEntityName : undefined}
-                        className={cn(
-                          'block truncate',
-                          canvas
-                            ? 'max-w-56 font-medium'
-                            : 'max-w-[38vw] md:max-w-none',
+                  {detailEntityName && (
+                    <>
+                      <BreadcrumbSeparator
+                        className={cn(canvas && '@max-3xl/header:hidden')}
+                      />
+                      <BreadcrumbItem className="min-w-0">
+                        <BreadcrumbPage
+                          title={
+                            knowledgeDetail || canvas
+                              ? detailEntityName
+                              : undefined
+                          }
+                          className={cn(
+                            'block truncate',
+                            canvas
+                              ? 'max-w-56 font-medium @max-sm/header:line-clamp-2 @max-sm/header:whitespace-normal @max-sm/header:break-all @max-sm/header:text-xs'
+                              : 'max-w-[34vw] md:max-w-[42vw]',
+                          )}
+                        >
+                          {detailEntityName}
+                        </BreadcrumbPage>
+                        {pathname === '/home/workflows' && (
+                          <BetaBadge className="@max-lg/header:hidden" />
                         )}
-                      >
-                        {detailEntityName}
-                      </BreadcrumbPage>
-                      {pathname === '/home/workflows' && <BetaBadge />}
-                    </BreadcrumbItem>
-                  </>
-                )}
-                {resolvedHelpLink && !canvas && (
-                  <>
-                    <BreadcrumbItem>
-                      <a
-                        href={resolvedHelpLink}
-                        aria-label={t('common.helpDocs')}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-muted-foreground hover:text-foreground transition-colors"
-                      >
-                        <CircleHelp className="size-3.5" />
-                      </a>
-                    </BreadcrumbItem>
-                  </>
-                )}
-              </BreadcrumbList>
-            </Breadcrumb>
-            {(canvas || knowledgeDetail) && (
-              <div
-                ref={setPageHeader}
-                className={cn(
-                  'flex shrink-0 items-center gap-2',
-                  canvas ? 'grow @max-3xl/header:gap-1' : 'ml-auto',
-                )}
-              />
-            )}
-          </div>
-        </header>
+                      </BreadcrumbItem>
+                    </>
+                  )}
+                  {resolvedHelpLink && !canvas && (
+                    <>
+                      <BreadcrumbItem>
+                        <a
+                          href={resolvedHelpLink}
+                          aria-label={t('common.helpDocs')}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          <CircleHelp className="size-3.5" />
+                        </a>
+                      </BreadcrumbItem>
+                    </>
+                  )}
+                </BreadcrumbList>
+              </Breadcrumb>
+              {(canvas || knowledgeDetail) && (
+                <div
+                  ref={setPageHeader}
+                  className={cn(
+                    'flex shrink-0 items-center gap-2',
+                    canvas ? 'grow @max-3xl/header:gap-1' : 'ml-auto',
+                  )}
+                />
+              )}
+            </div>
+          </header>
 
-        <main
-          className={cn(
-            'min-h-0 min-w-0 flex-1 overflow-hidden',
-            !canvas && 'px-4 pb-4 pt-0',
-          )}
-        >
-          <div
+          <main
             className={cn(
-              'mx-auto h-full w-full min-w-0',
-              !canvas && !pluginPage && HOME_CONTENT_MAX_WIDTH,
-              knowledgeDetail && 'has-data-[knowledge-reader]:max-w-none',
+              'min-h-0 min-w-0 flex-1 overflow-hidden',
+              !canvas && 'px-4 pb-4 pt-0',
             )}
           >
-            {/* Keep the shell (sidebar/header) visible while a lazily loaded
+            <div
+              className={cn(
+                'mx-auto h-full w-full min-w-0',
+                !canvas && !pluginPage && HOME_CONTENT_MAX_WIDTH,
+                knowledgeDetail && 'has-data-[knowledge-reader]:max-w-none',
+              )}
+            >
+              {/* Keep the shell (sidebar/header) visible while a lazily loaded
                 page chunk is still downloading. */}
-            <PageHeaderContext.Provider value={pageHeader}>
-              {/* Same tree either way so toggling the banner never remounts
+              <PageHeaderContext.Provider value={pageHeader}>
+                {/* Same tree either way so toggling the banner never remounts
                   the page. */}
-              <div className="flex h-full min-h-0 flex-col">
-                {showTombstoneBanner && (
-                  <PluginTombstoneBanner className="mb-4 shrink-0" />
-                )}
-                <div className="min-h-0 flex-1">
-                  <Suspense fallback={<ContentLoading />}>
-                    {mainContent}
-                  </Suspense>
+                <div className="flex h-full min-h-0 flex-col">
+                  {showTombstoneBanner && (
+                    <PluginTombstoneBanner className="mb-4 shrink-0" />
+                  )}
+                  <div className="min-h-0 flex-1">
+                    <Suspense fallback={<ContentLoading />}>
+                      {mainContent}
+                    </Suspense>
+                  </div>
                 </div>
-              </div>
-            </PageHeaderContext.Provider>
-          </div>
-        </main>
+              </PageHeaderContext.Provider>
+            </div>
+          </main>
 
-        <SurveyWidget key={currentWorkspace?.workspace.uuid} />
-        <GitHubStarPrompt />
-      </SidebarInset>
-    </AppShell>
+          <SurveyWidget key={currentWorkspace?.workspace.uuid} />
+          <GitHubStarPrompt />
+        </SidebarInset>
+      </AppShell>
+    </AssistantAvailability>
   );
 }

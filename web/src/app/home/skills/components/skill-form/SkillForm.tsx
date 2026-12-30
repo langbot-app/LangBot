@@ -1,3 +1,7 @@
+import { ExtensionTabs } from '@/app/home/plugins/components/extension-detail';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
+import { CreateFlow } from '@/app/home/components/create-flow';
 import EntityLoadState from '@/components/EntityLoadState';
 import {
   type FormEvent,
@@ -14,7 +18,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   ChevronDown,
   ChevronRight,
@@ -31,11 +34,17 @@ import { toast } from 'sonner';
 
 interface SkillFormProps {
   initSkillName?: string;
+  beforeCreate?: () => Promise<boolean>;
+  onCancel?: () => void;
   initialDraft?: SkillFormDraft;
   onNewSkillCreated: (skillName: string) => void;
   onSkillUpdated: (skillName: string) => void;
   onDraftChange?: (draft: SkillFormDraft) => void;
   layout?: 'stacked' | 'split';
+  activeTab?: string;
+  onTabChange?: (value: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  readOnly?: boolean;
   sideFooter?: ReactNode;
 }
 
@@ -375,10 +384,11 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
 
     return (
       <div key={entry.path}>
-        <div
-          className={`flex items-center gap-1 py-1 px-2 rounded cursor-pointer hover:bg-muted ${
-            isSelected ? 'bg-muted' : ''
-          }`}
+        <button
+          type="button"
+          aria-expanded={entry.is_dir ? isExpanded : undefined}
+          aria-current={isSelected ? 'true' : undefined}
+          className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=true]:bg-(--lb-selection) aria-[current=true]:text-(--lb-link)"
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
           onClick={() =>
             entry.is_dir ? toggleDir(entry.path) : handleFileClick(entry.path)
@@ -387,9 +397,9 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
           {entry.is_dir ? (
             <>
               {isExpanded ? (
-                <FolderOpen className="h-4 w-4 text-blue-500" />
+                <FolderOpen className="size-4 shrink-0 text-(--lb-link)" />
               ) : (
-                <Folder className="h-4 w-4 text-blue-500" />
+                <Folder className="size-4 shrink-0 text-(--lb-link)" />
               )}
               {isExpanded ? (
                 <ChevronDown className="h-3 w-3" />
@@ -398,7 +408,7 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
               )}
             </>
           ) : (
-            <FileIcon className="h-4 w-4 text-gray-500" />
+            <FileIcon className="size-4 shrink-0 text-muted-foreground" />
           )}
           <span className="text-sm truncate">{entry.name}</span>
           {!entry.is_dir && entry.size !== null && (
@@ -408,7 +418,7 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
                 : `${entry.size}B`}
             </span>
           )}
-        </div>
+        </button>
         {entry.is_dir && isExpanded && (
           <div>
             {(dirContents.get(entry.path) || []).map((child) =>
@@ -504,10 +514,11 @@ function LocalFileTree({
 
     return (
       <div key={entry.path}>
-        <div
-          className={`flex items-center gap-1 rounded px-2 py-1 hover:bg-muted ${
-            isSelected ? 'bg-muted' : ''
-          } cursor-pointer`}
+        <button
+          type="button"
+          aria-expanded={entry.is_dir ? isExpanded : undefined}
+          aria-current={isSelected ? 'true' : undefined}
+          className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=true]:bg-(--lb-selection) aria-[current=true]:text-(--lb-link)"
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
           onClick={() =>
             entry.is_dir ? toggleDir(entry.path) : handleFileClick(entry.path)
@@ -516,9 +527,9 @@ function LocalFileTree({
           {entry.is_dir ? (
             <>
               {isExpanded ? (
-                <FolderOpen className="h-4 w-4 text-blue-500" />
+                <FolderOpen className="size-4 shrink-0 text-(--lb-link)" />
               ) : (
-                <Folder className="h-4 w-4 text-blue-500" />
+                <Folder className="size-4 shrink-0 text-(--lb-link)" />
               )}
               {isExpanded ? (
                 <ChevronDown className="h-3 w-3" />
@@ -527,7 +538,7 @@ function LocalFileTree({
               )}
             </>
           ) : (
-            <FileIcon className="h-4 w-4 text-gray-500" />
+            <FileIcon className="size-4 shrink-0 text-muted-foreground" />
           )}
           <span className="truncate text-sm">{entry.name}</span>
           {!entry.is_dir && entry.size !== null && (
@@ -537,7 +548,7 @@ function LocalFileTree({
                 : `${entry.size}B`}
             </span>
           )}
-        </div>
+        </button>
         {entry.is_dir && isExpanded && (
           <div>
             {entry.children.map((child) => renderEntry(child, depth + 1))}
@@ -574,18 +585,27 @@ const emptySkillDraft: SkillFormDraft = {
 
 export default function SkillForm({
   initSkillName,
+  beforeCreate,
+  onCancel,
   initialDraft,
   onNewSkillCreated,
   onSkillUpdated,
   onDraftChange,
   layout = 'stacked',
+  activeTab = 'files',
+  onTabChange,
+  onDirtyChange,
+  readOnly = false,
   sideFooter,
 }: SkillFormProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const initialDraftRef = useRef(initialDraft ?? emptySkillDraft);
   const [skill, setSkill] = useState<Partial<Skill>>(
     initialDraftRef.current.skill,
   );
+  const [step, setStep] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const manualDraft = useRef(skill);
   const [importingDirectory, setImportingDirectory] = useState(false);
   const [installingDirectory, setInstallingDirectory] = useState(false);
   const [directoryZipFile, setDirectoryZipFile] = useState<File | null>(null);
@@ -607,27 +627,16 @@ export default function SkillForm({
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [initialDataLoaded, setInitialDataLoaded] = useState(!initSkillName);
+  const [savedMetadata, setSavedMetadata] = useState<Skill | null>(null);
+  const dirty =
+    !!savedMetadata &&
+    ((savedMetadata.display_name || '') !== (skill.display_name || '') ||
+      savedMetadata.description !== skill.description);
+  useUnsavedChanges(dirty);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
   const [fileTreeLoading, setFileTreeLoading] = useState(false);
-
-  const loadSkill = useCallback(
-    async (skillName: string) => {
-      setInitialDataLoaded(false);
-      setLoadFailed(false);
-      try {
-        const resp = await backendClient.getSkill(skillName);
-        setSkill(resp.skill);
-        setSelectedFile('SKILL.md');
-        setFileContent(resp.skill.instructions || '');
-      } catch (error) {
-        setLoadFailed(true);
-        console.error('Failed to load skill:', error);
-        toast.error(t('skills.getSkillListError') + String(error));
-      } finally {
-        setInitialDataLoaded(true);
-      }
-    },
-    [t],
-  );
 
   useEffect(() => {
     directoryInputRef.current?.setAttribute('webkitdirectory', '');
@@ -636,8 +645,32 @@ export default function SkillForm({
 
   useEffect(() => {
     if (initSkillName) {
-      loadSkill(initSkillName);
-      return;
+      // Ignore superseded requests. A language change must not reload the saved
+      // version over an edit or dismiss a failed request before the user retries.
+      let active = true;
+      setInitialDataLoaded(false);
+      setLoadFailed(false);
+      void backendClient
+        .getSkill(initSkillName)
+        .then(({ skill }) => {
+          if (!active) return;
+          setSkill(skill);
+          setSavedMetadata(skill);
+          setSelectedFile('SKILL.md');
+          setFileContent(skill.instructions || '');
+        })
+        .catch((error) => {
+          if (!active) return;
+          setLoadFailed(true);
+          console.error('Failed to load skill:', error);
+          toast.error(i18n.t('skills.getSkillListError') + String(error));
+        })
+        .finally(() => {
+          if (active) setInitialDataLoaded(true);
+        });
+      return () => {
+        active = false;
+      };
     }
     setSelectedFile(initialDraftRef.current.selectedFile ?? null);
     setSkill(initialDraftRef.current.skill);
@@ -647,7 +680,7 @@ export default function SkillForm({
     setDirectorySourceName('');
     setDirectoryTree([]);
     setDirectoryFileMap(new Map());
-  }, [initSkillName, loadSkill, loadAttempt]);
+  }, [initSkillName, i18n, loadAttempt]);
 
   useEffect(() => {
     if (initSkillName) return;
@@ -723,6 +756,7 @@ export default function SkillForm({
         return;
       }
 
+      if (!directoryPreview) manualDraft.current = skill;
       setDirectoryZipFile(zipFile);
       setDirectoryPreview(preview);
       setDirectorySourceName(packageName);
@@ -761,8 +795,8 @@ export default function SkillForm({
     setDirectoryTree([]);
     setDirectoryFileMap(new Map());
     setSelectedFile(null);
-    setFileContent('');
-    setSkill({ ...emptySkillDraft.skill });
+    setFileContent(manualDraft.current.instructions ?? '');
+    setSkill(manualDraft.current);
   }
 
   async function handleDirectoryImportConfirm() {
@@ -772,6 +806,7 @@ export default function SkillForm({
 
     setInstallingDirectory(true);
     try {
+      if (beforeCreate && !(await beforeCreate())) return;
       const resp = await backendClient.installSkillFromUpload(directoryZipFile);
       toast.success(t('skills.installSuccess'));
       onNewSkillCreated(
@@ -788,8 +823,8 @@ export default function SkillForm({
   const handleFileSelect = (path: string, content: string) => {
     setSelectedFile(path);
     setFileContent(content);
-    // If selecting SKILL.md, also sync to skill.instructions
-    if (path === 'SKILL.md' || path.endsWith('/SKILL.md')) {
+    // Browsing an installed package must not replace its instructions on save.
+    if (!initSkillName && (path === 'SKILL.md' || path.endsWith('/SKILL.md'))) {
       setSkill((prev) => ({ ...prev, instructions: content }));
     }
   };
@@ -802,7 +837,13 @@ export default function SkillForm({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
+    if (readOnly || creating || installingDirectory || importingDirectory)
+      return;
     if (!initSkillName && directoryZipFile) {
+      if (step === 0) {
+        setStep(1);
+        return;
+      }
       await handleDirectoryImportConfirm();
       return;
     }
@@ -816,6 +857,10 @@ export default function SkillForm({
       return;
     }
 
+    if (!initSkillName && step === 0) {
+      setStep(1);
+      return;
+    }
     const baseSkillData = {
       name: skill.name,
       display_name: skill.display_name || '',
@@ -830,6 +875,7 @@ export default function SkillForm({
           base_revision: skill.revision || '',
         });
         setSkill(resp.skill);
+        setSavedMetadata(resp.skill);
         toast.success(t('skills.saveSuccess'));
         onSkillUpdated(resp.skill.name);
       } else {
@@ -837,6 +883,8 @@ export default function SkillForm({
           ...baseSkillData,
           package_root: skill.package_root || '',
         };
+        setCreating(true);
+        if (beforeCreate && !(await beforeCreate())) return;
         const resp = await backendClient.createSkill(skillData);
         toast.success(t('skills.createSuccess'));
         onNewSkillCreated(resp.skill.name);
@@ -846,6 +894,8 @@ export default function SkillForm({
         (initSkillName ? t('skills.saveError') : t('skills.createError')) +
           String(error),
       );
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -932,12 +982,21 @@ export default function SkillForm({
       )}
       <Textarea
         id="instructions"
+        aria-label={
+          selectedFile
+            ? getFileName(selectedFile)
+            : t('skills.skillInstructions')
+        }
         value={fileContent}
         onChange={(e) => handleInstructionDraftChange(e.target.value)}
         readOnly={Boolean(initSkillName || directoryPreview)}
         placeholder={t('skills.instructionsPlaceholder')}
-        rows={16}
-        className="min-h-[360px] resize-y font-mono text-sm read-only:cursor-default read-only:bg-muted/30 lg:min-h-[calc(100vh-220px)]"
+        rows={initSkillName ? 16 : 10}
+        className={
+          initSkillName
+            ? 'min-h-80 max-h-[65dvh] resize-y border-input bg-muted/50 p-4 font-mono text-sm leading-relaxed read-only:cursor-default @3xl:min-h-[max(22rem,calc(100dvh-24rem))]'
+            : 'min-h-52 max-h-[50dvh] resize-y font-mono text-sm read-only:bg-muted/30'
+        }
       />
     </div>
   );
@@ -989,91 +1048,133 @@ export default function SkillForm({
     );
   if (!initialDataLoaded) return <EntityLoadState />;
 
-  if (layout === 'split') {
+  if (!initSkillName) {
+    const busy = creating || importingDirectory || installingDirectory;
     return (
       <form
         id="skill-form"
         onSubmit={handleSubmit}
-        className="flex h-full min-h-0 max-w-full flex-col gap-6 overflow-y-auto lg:flex-row lg:overflow-hidden"
+        className="h-full overflow-y-auto"
       >
-        <div className="space-y-4 pb-6 lg:min-h-0 lg:w-[360px] lg:flex-shrink-0 lg:overflow-y-auto lg:overflow-x-hidden xl:w-[400px]">
-          {!initSkillName && (
-            <Card>
-              <CardHeader>
-                <CardTitle>{t('skills.importLocalDirectory')}</CardTitle>
-              </CardHeader>
-              <CardContent>{localDirectoryImport}</CardContent>
-            </Card>
-          )}
-          <Card>
-            <CardHeader>
-              <CardTitle>{t('bots.basicInfo')}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">{metadataFields}</CardContent>
-          </Card>
-          {(initSkillName || directoryPreview) && (
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0">
-                <CardTitle>{t('skills.files')}</CardTitle>
-                {initSkillName && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => fileTreeRef.current?.refresh()}
-                    disabled={fileTreeLoading}
-                    className="size-8"
-                  >
-                    <RefreshCw
-                      className={`h-4 w-4 ${fileTreeLoading ? 'animate-spin' : ''}`}
-                    />
-                  </Button>
-                )}
-              </CardHeader>
-              <CardContent>
-                {initSkillName ? (
-                  <FileTree
-                    ref={fileTreeRef}
-                    skillName={initSkillName}
-                    selectedFile={selectedFile}
-                    onFileSelect={handleFileSelect}
-                    onLoadingChange={setFileTreeLoading}
+        <CreateFlow
+          steps={[t('bots.basicInfo'), t('skills.skillInstructions')]}
+          step={step}
+          title={
+            step === 0
+              ? t('skills.createSkill')
+              : skill.display_name ||
+                skill.name ||
+                t('skills.skillInstructions')
+          }
+          description={
+            step === 0
+              ? t('skills.createSkillDescription')
+              : directoryPreview
+                ? skill.description
+                : t('extensionUx.instructions')
+          }
+          onCancel={busy ? undefined : onCancel}
+          onBack={step > 0 && !busy ? () => setStep(0) : undefined}
+          actions={
+            <Button type="submit" disabled={busy}>
+              {step === 0
+                ? t('common.next')
+                : directoryPreview
+                  ? t('plugins.install')
+                  : t('common.save')}
+            </Button>
+          }
+        >
+          <fieldset disabled={busy} className="min-w-0 space-y-5">
+            <div hidden={step !== 0} className="space-y-5">
+              <div className="space-y-4">{metadataFields}</div>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-(--lb-radius-card) bg-muted p-4 text-sm">
+                <span>{t('skills.importLocalDirectory')}</span>
+                {localDirectoryImport}
+              </div>
+            </div>
+            {step === 1 && (
+              <>
+                {directoryPreview && fileTreeSection}
+                {instructionEditor()}
+              </>
+            )}
+          </fieldset>
+        </CreateFlow>
+      </form>
+    );
+  }
+
+  if (layout === 'split') {
+    return (
+      <form id="skill-form" onSubmit={handleSubmit} className="min-w-0">
+        <Tabs
+          value={activeTab === 'config' ? 'config' : 'files'}
+          onValueChange={onTabChange}
+          className="gap-0"
+        >
+          <ExtensionTabs
+            tabs={[
+              ['files', t('skills.files')],
+              ['config', t('bots.configuration')],
+            ]}
+          />
+          <TabsContent
+            value="files"
+            forceMount
+            className="grid min-w-0 gap-5 data-[state=inactive]:hidden @3xl:grid-cols-[16rem_minmax(0,1fr)]"
+          >
+            <aside className="min-w-0 @3xl:border-r @3xl:border-border @3xl:pr-4">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="text-sm font-medium">{t('skills.files')}</h2>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t('common.refresh')}
+                  onClick={() => fileTreeRef.current?.refresh()}
+                  disabled={fileTreeLoading}
+                  className="size-8"
+                >
+                  <RefreshCw
+                    className={fileTreeLoading ? 'animate-spin' : ''}
                   />
-                ) : (
-                  <LocalFileTree
-                    entries={directoryTree}
-                    fileMap={directoryFileMap}
-                    selectedFile={selectedFile}
-                    onFileSelect={handleFileSelect}
-                  />
-                )}
-              </CardContent>
-            </Card>
-          )}
-          {sideFooter}
-        </div>
-        <div className="hidden w-px shrink-0 bg-border lg:block" />
-        <div className="min-w-0 flex-1 pb-6 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden">
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                {selectedFile
-                  ? getFileName(selectedFile)
-                  : initSkillName
-                    ? 'SKILL.md'
-                    : t('skills.skillInstructions')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>{instructionEditor(false)}</CardContent>
-          </Card>
-        </div>
+                </Button>
+              </div>
+              <FileTree
+                ref={fileTreeRef}
+                skillName={initSkillName}
+                selectedFile={selectedFile}
+                onFileSelect={handleFileSelect}
+                onLoadingChange={setFileTreeLoading}
+              />
+            </aside>
+            <section className="min-w-0">
+              <h2 className="mb-2 flex min-h-8 items-center text-sm font-medium wrap-anywhere">
+                {selectedFile ? getFileName(selectedFile) : 'SKILL.md'}
+              </h2>
+              {instructionEditor(false)}
+            </section>
+          </TabsContent>
+          <TabsContent
+            value="config"
+            className="mx-auto w-full max-w-3xl space-y-6"
+          >
+            <fieldset disabled={readOnly} className="min-w-0 space-y-5 pt-4">
+              <legend className="pt-4 text-lg font-semibold">
+                {t('bots.basicInfo')}
+              </legend>
+              {metadataFields}
+            </fieldset>
+            {sideFooter}
+          </TabsContent>
+        </Tabs>
       </form>
     );
   }
 
   return (
     <form id="skill-form" onSubmit={handleSubmit} className="space-y-4">
-      {!initSkillName && localDirectoryImport}
       {metadataFields}
       {fileTreeSection}
       {instructionEditor()}

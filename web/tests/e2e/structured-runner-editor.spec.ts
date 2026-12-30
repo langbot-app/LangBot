@@ -6,12 +6,6 @@ const contract = JSON.parse(
 import { installLangBotApiMocks } from './fixtures/langbot-api';
 const canonical = contract.cases[0].plan.config;
 const outputSchema = contract.output_schema;
-const switchField = (page: Page, label: string) =>
-  page
-    .locator('label')
-    .filter({ hasText: label })
-    .locator('../..')
-    .getByRole('switch');
 async function setup(
   page: Page,
   plugin = 'weknora-agent',
@@ -121,7 +115,7 @@ async function setup(
       },
     }),
   );
-  await page.goto('/home/pipelines?id=preserve');
+  await page.goto('/home/pipelines?id=preserve&tab=config');
   return { writes, raw, id };
 }
 

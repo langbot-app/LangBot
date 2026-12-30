@@ -134,7 +134,7 @@ export default function StepPanel({ id }: { id: string }) {
       className="flex h-full flex-col"
       onClick={(event) => event.stopPropagation()}
     >
-      <div className="flex items-start gap-2.5 border-b px-4 py-3">
+      <div className="flex shrink-0 items-start gap-2.5 px-4 pt-4 pb-2">
         {Icon && (
           <span
             className={cn(
@@ -156,7 +156,7 @@ export default function StepPanel({ id }: { id: string }) {
             disabled={readOnly}
             // Beside the delete button, so only while typing.
             className="[&:not(:focus-within)_button]:hidden"
-            inputClassName="h-8 border-transparent px-1 text-sm font-semibold shadow-none hover:border-input focus-visible:border-ring"
+            inputClassName="h-8 rounded-lg border-transparent bg-transparent px-1 text-sm font-semibold shadow-none hover:border-input hover:bg-card focus-visible:border-ring focus-visible:bg-card dark:bg-transparent dark:focus-visible:bg-card"
             onChange={(event) =>
               setGraph(
                 (current) =>
@@ -165,7 +165,7 @@ export default function StepPanel({ id }: { id: string }) {
               )
             }
           />
-          <p className="px-1 text-xs text-muted-foreground">
+          <p className="px-1 pt-0.5 text-xs leading-relaxed text-muted-foreground">
             {t(`workflows.steps.${step.type}`)} ·{' '}
             {t(`workflows.stepDesc.${step.type}`)}
           </p>
@@ -184,8 +184,9 @@ export default function StepPanel({ id }: { id: string }) {
         )}
       </div>
       <fieldset
+        key={id}
         disabled={readOnly}
-        className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4"
+        className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 pt-3 pb-5"
       >
         {isStart ? (
           <>
@@ -208,7 +209,7 @@ export default function StepPanel({ id }: { id: string }) {
         <VariableSources step={step} />
         <OutputsPreview step={step} />
         {run && (
-          <div className="space-y-2 border-t pt-4">
+          <div className="space-y-2 pt-5">
             <p className="text-sm font-medium">{t('workflows.form.lastRun')}</p>
             {run.error && (
               <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">

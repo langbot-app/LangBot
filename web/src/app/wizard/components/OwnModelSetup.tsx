@@ -169,12 +169,9 @@ export default function OwnModelSetup({
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6">
       <div className="text-center">
-        <h2 className="text-xl font-semibold">
+        <h2 className="text-2xl font-semibold tracking-tight">
           {t('wizard.aiEngine.ownModelSetupTitle')}
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t('wizard.aiEngine.ownModelSetupDescription')}
-        </p>
       </div>
 
       <div>
@@ -206,7 +203,7 @@ export default function OwnModelSetup({
         </Card>
       ) : (
         <div className="mx-auto w-full max-w-3xl space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-3">
             <div>
               <h3 className="text-base font-semibold">
                 {t('wizard.aiEngine.selectModelTitle')}
@@ -250,8 +247,9 @@ export default function OwnModelSetup({
                         <button
                           key={model.id}
                           type="button"
+                          aria-pressed={selected}
                           className={cn(
-                            'flex min-h-20 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:border-primary/60 hover:bg-accent/40',
+                            'flex min-h-20 min-w-0 items-center gap-3 rounded-xl border border-transparent bg-muted p-3 text-left transition-colors hover:border-primary/60 hover:bg-accent/40',
                             selected &&
                               'border-primary bg-accent ring-1 ring-primary',
                           )}
@@ -267,12 +265,15 @@ export default function OwnModelSetup({
                             {selected && <Check className="size-3" />}
                           </span>
                           <span className="min-w-0">
-                            <span className="block truncate text-sm font-medium">
+                            <span className="block wrap-anywhere text-sm font-medium">
                               {model.display_name || model.name}
                             </span>
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {model.name}
-                            </span>
+                            {model.display_name &&
+                              model.display_name !== model.name && (
+                                <span className="block wrap-anywhere text-xs text-muted-foreground">
+                                  {model.name}
+                                </span>
+                              )}
                           </span>
                         </button>
                       );
@@ -291,7 +292,7 @@ export default function OwnModelSetup({
                   </div>
                 </div>
               ) : (
-                <div className="flex min-h-48 flex-col items-center justify-center gap-3 border border-dashed p-6 text-center">
+                <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-xl bg-muted/60 p-6 text-center">
                   <p className="text-sm text-muted-foreground">
                     {t(
                       scanFallbackReason === 'failed'
@@ -339,7 +340,7 @@ export default function OwnModelSetup({
                 </p>
               </div>
 
-              <div className="space-y-3 border-t pt-4">
+              <div className="space-y-3 pt-4">
                 <p className="text-sm font-medium">
                   {t('wizard.aiEngine.manualModelOptions')}
                 </p>

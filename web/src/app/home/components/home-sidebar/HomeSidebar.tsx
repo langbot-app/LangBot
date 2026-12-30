@@ -1,3 +1,4 @@
+import { canStartWizard } from '@/app/wizard/access';
 import {
   useCallback,
   useEffect,
@@ -10,12 +11,12 @@ import { SidebarChildVO } from '@/app/home/components/home-sidebar/HomeSidebarCh
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { sidebarConfigList } from '@/app/home/components/home-sidebar/sidbarConfigList';
 import { HeartFilledIcon } from '@radix-ui/react-icons';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark, NavIcon } from '@/components/brand-mark';
 import {
-  systemInfo,
   backendClient,
   clearUserInfo,
   getCloudServiceClientSync,
+  systemInfo,
   useCurrentWorkspace,
   useWorkspaceBootstrap,
 } from '@/app/infra/http';
@@ -176,13 +177,7 @@ const CREATABLE_CATEGORIES: EntityCategoryId[] = [
 ];
 
 // Categories where clicking the parent only toggles collapse (no list page)
-const COLLAPSIBLE_ONLY_CATEGORIES: EntityCategoryId[] = [
-  'bots',
-  'pipelines',
-  'knowledge',
-  'mcp',
-  'skills',
-];
+const COLLAPSIBLE_ONLY_CATEGORIES: EntityCategoryId[] = ['mcp', 'skills'];
 
 function isEntityCategory(id: string): id is EntityCategoryId {
   return (ENTITY_CATEGORY_IDS as readonly string[]).includes(id);
@@ -216,7 +211,7 @@ const SIDEBAR_SECTIONS_KEY = 'sidebar_sections';
 const SIDEBAR_LIST_EXPANSION_KEY = 'sidebar_entity_list_expansion';
 const SCROLL_HINT_BOTTOM_THRESHOLD = 40;
 
-type SidebarNavSection = 'home' | 'extensions';
+type SidebarNavSection = 'home' | 'resources' | 'extensions';
 type SidebarListExpansionState = Record<
   SidebarNavSection,
   Partial<Record<EntityCategoryId, boolean>>
@@ -225,6 +220,7 @@ type SidebarListExpansionState = Record<
 function createEmptyListExpansionState(): SidebarListExpansionState {
   return {
     home: {},
+    resources: {},
     extensions: {},
   };
 }
@@ -255,6 +251,7 @@ function loadListExpansionState(): SidebarListExpansionState {
     const parsed = JSON.parse(stored) as Partial<SidebarListExpansionState>;
     return {
       home: parsed.home ?? {},
+      resources: parsed.resources ?? parsed.home ?? {},
       extensions: parsed.extensions ?? {},
     };
   } catch {
@@ -560,12 +557,14 @@ function NavItems({
       if (!isEntityCategory(config.id)) return;
       const routePrefix = ENTITY_ROUTE_MAP[config.id];
       const active =
-        pathname === routePrefix || pathname.startsWith(routePrefix + '/');
+        (pathname === routePrefix || pathname.startsWith(routePrefix + '/')) &&
+        ((searchParams.has('id') && searchParams.get('id') !== 'new') ||
+          config.id === 'plugins');
       if (active && sectionOpenRef.current[config.id] === undefined) {
         onSectionToggle(config.id, true);
       }
     });
-  }, [pathname, sectionItems, onSectionToggle]);
+  }, [pathname, searchParams, sectionItems, onSectionToggle]);
 
   return (
     <>
@@ -579,6 +578,9 @@ function NavItems({
             <SidebarMenuItem key={config.id} data-sidebar-guide={config.id}>
               <SidebarMenuButton
                 isActive={selectedChild?.id === config.id}
+                aria-current={
+                  selectedChild?.id === config.id ? 'page' : undefined
+                }
                 onClick={() => onChildClick(config)}
                 tooltip={config.name}
               >
@@ -628,7 +630,7 @@ function NavItems({
           categoryId === 'bots'
             ? quotaStatus.bots
             : categoryId === 'pipelines'
-              ? quotaStatus.pipelines
+              ? quotaStatus.processors
               : categoryId === 'knowledge'
                 ? quotaStatus.knowledgeBases
                 : categoryId === 'plugins' ||
@@ -666,7 +668,12 @@ function NavItems({
           pathname.startsWith(routePrefix + '/');
 
         // Use stored open state if available, otherwise default to active state
-        const isOpen = sectionOpenState[categoryId] ?? isActive;
+        const isOpen =
+          sectionOpenState[categoryId] ??
+          (isActive &&
+            ((searchParams.has('id') && searchParams.get('id') !== 'new') ||
+              isPlugin ||
+              pathname === '/home/workflows'));
 
         // When sidebar is collapsed on desktop and category is collapse-only,
         // show a popover flyout instead of the hidden collapsible sub-items
@@ -1243,38 +1250,30 @@ function NavItems({
             <SidebarMenuItem data-sidebar-guide={config.id}>
               <SidebarMenuButton
                 asChild
-                isActive={false}
+                isActive={isActive}
                 tooltip={config.name}
-                className="group/category-header"
+                className="group/category-header relative"
               >
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (isCollapseOnly) {
-                      onSectionToggle(config.id, !isOpen);
-                    } else {
-                      onChildClick(config);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      if (isCollapseOnly) {
-                        onSectionToggle(config.id, !isOpen);
-                      } else {
-                        onChildClick(config);
-                      }
-                    }
-                  }}
-                >
-                  {config.icon}
-                  <span className="cursor-pointer select-none">
-                    {config.name}
-                  </span>
+                <div>
+                  <button
+                    type="button"
+                    aria-label={config.name}
+                    aria-current={isActive ? 'page' : undefined}
+                    aria-expanded={isCollapseOnly ? isOpen : undefined}
+                    className="flex min-w-0 items-center gap-3 text-left before:absolute before:inset-0 focus-visible:outline-2 focus-visible:outline-ring group-data-[collapsible=icon]:shrink-0"
+                    onClick={() => {
+                      if (isCollapseOnly) onSectionToggle(config.id, !isOpen);
+                      else onChildClick(config);
+                    }}
+                  >
+                    {config.icon}
+                    <span className="truncate group-data-[collapsible=icon]:hidden">
+                      {config.name}
+                    </span>
+                  </button>
                   {/* Group/refresh controls — left-aligned, hugging the title */}
-                  {(isAgents || isExtensionsCategory) && (
-                    <div className="flex items-center gap-0.5">
+                  {isOpen && (isAgents || isExtensionsCategory) && (
+                    <div className="relative flex items-center gap-0.5 group-data-[collapsible=icon]:hidden">
                       {isAgents && (
                         <button
                           type="button"
@@ -1334,7 +1333,7 @@ function NavItems({
                       )}
                     </div>
                   )}
-                  <div className="ml-auto flex items-center gap-0.5 -mr-1">
+                  <div className="relative ml-auto flex items-center gap-0.5 -mr-1 group-data-[collapsible=icon]:hidden">
                     {canCreate && (
                       <WorkspaceQuotaTooltip
                         quota={quota}
@@ -1452,6 +1451,9 @@ function NavItems({
                       <button
                         type="button"
                         className="p-1 rounded-sm hover:bg-sidebar-accent"
+                        aria-label={t('workspaceUx.toggleList', {
+                          name: config.name,
+                        })}
                         onClick={(e) => e.stopPropagation()}
                       >
                         <ChevronRight className="size-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -1487,59 +1489,61 @@ function NavItems({
                 : t('plugins.updateConfirm')}
             </DialogTitle>
           </DialogHeader>
-          <DialogDescription>
-            {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-              <div className="flex flex-col gap-4">
-                <div>
-                  {(() => {
-                    const slashIdx = targetPluginItem?.id.indexOf('/') ?? -1;
-                    const author =
-                      slashIdx >= 0
-                        ? targetPluginItem!.id.substring(0, slashIdx)
-                        : '';
-                    const name =
-                      slashIdx >= 0
-                        ? targetPluginItem!.id.substring(slashIdx + 1)
-                        : (targetPluginItem?.id ?? '');
-                    return pluginOpType === PluginOperationType.DELETE
-                      ? t('plugins.confirmDeletePlugin', { author, name })
-                      : t('plugins.confirmUpdatePlugin', { author, name });
-                  })()}
-                </div>
-                {pluginOpType === PluginOperationType.DELETE && (
-                  <div className="flex items-center space-x-2">
-                    <Checkbox
-                      id="sidebar-delete-data"
-                      checked={deleteData}
-                      onCheckedChange={(checked) =>
-                        setDeleteData(checked === true)
-                      }
-                    />
-                    <label
-                      htmlFor="sidebar-delete-data"
-                      className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
-                    >
-                      {t('plugins.deleteDataCheckbox')}
-                    </label>
+          <DialogDescription asChild>
+            <div className="wrap-anywhere">
+              {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+                <div className="flex flex-col gap-4">
+                  <div>
+                    {(() => {
+                      const slashIdx = targetPluginItem?.id.indexOf('/') ?? -1;
+                      const author =
+                        slashIdx >= 0
+                          ? targetPluginItem!.id.substring(0, slashIdx)
+                          : '';
+                      const name =
+                        slashIdx >= 0
+                          ? targetPluginItem!.id.substring(slashIdx + 1)
+                          : (targetPluginItem?.id ?? '');
+                      return pluginOpType === PluginOperationType.DELETE
+                        ? t('plugins.confirmDeletePlugin', { author, name })
+                        : t('plugins.confirmUpdatePlugin', { author, name });
+                    })()}
                   </div>
-                )}
-              </div>
-            )}
-            {asyncTask.status === AsyncTaskStatus.RUNNING && (
-              <div>
-                {pluginOpType === PluginOperationType.DELETE
-                  ? t('plugins.deleting')
-                  : t('plugins.updating')}
-              </div>
-            )}
-            {asyncTask.status === AsyncTaskStatus.ERROR && (
-              <div>
-                {pluginOpType === PluginOperationType.DELETE
-                  ? t('plugins.deleteError')
-                  : t('plugins.updateError')}
-                <div className="text-red-500">{asyncTask.error}</div>
-              </div>
-            )}
+                  {pluginOpType === PluginOperationType.DELETE && (
+                    <div className="flex items-center space-x-2">
+                      <Checkbox
+                        id="sidebar-delete-data"
+                        checked={deleteData}
+                        onCheckedChange={(checked) =>
+                          setDeleteData(checked === true)
+                        }
+                      />
+                      <label
+                        htmlFor="sidebar-delete-data"
+                        className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
+                      >
+                        {t('plugins.deleteDataCheckbox')}
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+              {asyncTask.status === AsyncTaskStatus.RUNNING && (
+                <div>
+                  {pluginOpType === PluginOperationType.DELETE
+                    ? t('plugins.deleting')
+                    : t('plugins.updating')}
+                </div>
+              )}
+              {asyncTask.status === AsyncTaskStatus.ERROR && (
+                <div>
+                  {pluginOpType === PluginOperationType.DELETE
+                    ? t('plugins.deleteError')
+                    : t('plugins.updateError')}
+                  <div className="text-destructive">{asyncTask.error}</div>
+                </div>
+              )}
+            </div>
           </DialogDescription>
           <DialogFooter>
             {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
@@ -1645,12 +1649,13 @@ function PluginItemMenu({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          aria-label={`${t('common.actions')} · ${item.name}`}
           className={`absolute right-1 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${
             open
               ? 'opacity-100'
               : item.hasUpdate
                 ? 'opacity-100'
-                : 'opacity-0 group-hover/plugin-item:opacity-100'
+                : 'opacity-0 group-hover/plugin-item:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100'
           } transition-opacity`}
           onClick={(e) => e.stopPropagation()}
         >
@@ -1707,9 +1712,23 @@ function PluginItemMenu({
   );
 }
 
+function PluginPageIcon({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <Puzzle className="size-4 shrink-0" />;
+  return (
+    <img
+      src={src}
+      alt=""
+      className="size-4 shrink-0 rounded-sm object-cover"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 // Plugin pages navigation section — grouped by plugin
 function PluginPagesNav() {
   const { pluginPages } = useSidebarData();
+  const { state, isMobile } = useSidebar();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -1720,6 +1739,8 @@ function PluginPagesNav() {
   const pathname = location.pathname;
   const currentId =
     pathname === '/home/plugin-pages' ? searchParams.get('id') : null;
+  const openPage = (id: string) =>
+    navigate(`/home/plugin-pages?id=${encodeURIComponent(id)}`);
 
   // Group pages by plugin (author/name)
   const grouped = new Map<
@@ -1749,33 +1770,65 @@ function PluginPagesNav() {
             ([pluginKey, { label, iconURL, pages }]) => {
               const hasActivePage = pages.some((p) => p.id === currentId);
 
-              const pluginIcon = (
-                <img
-                  src={iconURL}
-                  alt=""
-                  className="size-4 rounded-sm object-cover shrink-0"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).style.display = 'none';
-                  }}
-                />
-              );
+              const pluginIcon = <PluginPageIcon key={iconURL} src={iconURL} />;
 
               // Single page — render directly without nesting
               if (pages.length === 1) {
                 const page = pages[0];
                 const isActive = currentId === page.id;
-                const route = `/home/plugin-pages?id=${encodeURIComponent(page.id)}`;
                 return (
                   <SidebarMenuItem key={page.id}>
                     <SidebarMenuButton
                       isActive={isActive}
+                      aria-current={isActive ? 'page' : undefined}
                       tooltip={page.name}
-                      onClick={() => navigate(route)}
+                      onClick={() => openPage(page.id)}
                       className="select-none"
                     >
                       {pluginIcon}
                       <span className="cursor-pointer">{page.name}</span>
                     </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              }
+
+              // SidebarMenuSub is hidden in the desktop icon rail.
+              if (state === 'collapsed' && !isMobile) {
+                return (
+                  <SidebarMenuItem key={pluginKey}>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <SidebarMenuButton
+                          isActive={hasActivePage}
+                          aria-label={label}
+                          tooltip={label}
+                        >
+                          {pluginIcon}
+                        </SidebarMenuButton>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        side="right"
+                        align="start"
+                        sideOffset={8}
+                        className="w-56"
+                      >
+                        <DropdownMenuLabel className="truncate">
+                          {label}
+                        </DropdownMenuLabel>
+                        {pages.map((page) => (
+                          <DropdownMenuItem
+                            key={page.id}
+                            aria-current={
+                              currentId === page.id ? 'page' : undefined
+                            }
+                            className="aria-[current=page]:bg-accent"
+                            onSelect={() => openPage(page.id)}
+                          >
+                            <span className="truncate">{page.name}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </SidebarMenuItem>
                 );
               }
@@ -1802,12 +1855,12 @@ function PluginPagesNav() {
                       <SidebarMenuSub>
                         {pages.map((page) => {
                           const isActive = currentId === page.id;
-                          const route = `/home/plugin-pages?id=${encodeURIComponent(page.id)}`;
                           return (
                             <SidebarMenuSubItem key={page.id}>
                               <SidebarMenuSubButton
                                 isActive={isActive}
-                                onClick={() => navigate(route)}
+                                aria-current={isActive ? 'page' : undefined}
+                                onClick={() => openPage(page.id)}
                                 className="select-none"
                               >
                                 <span className="cursor-pointer">
@@ -1887,13 +1940,13 @@ export default function HomeSidebar({
   const location = useLocation();
   const pathname = location.pathname;
   const [searchParams] = useSearchParams();
-  const { isMobile, state: sidebarState } = useSidebar();
-
+  const { isMobile, state: sidebarState, setOpenMobile } = useSidebar();
+  const [tour, setTour] = useState(0);
   useEffect(() => {
-    handleRouteChange(pathname);
-  }, [pathname]);
+    setOpenMobile(false);
+  }, [pathname, location.search, setOpenMobile]);
 
-  const [selectedChild, setSelectedChild] = useState<SidebarChildVO>();
+  const selectedChild = findSidebarChildForPath(pathname);
   const [sectionOpenState, setSectionOpenState] =
     useState<Record<string, boolean>>(loadSectionState);
   const { theme, setTheme } = useTheme();
@@ -1958,12 +2011,32 @@ export default function HomeSidebar({
       setShowScrollHint(false);
     }, 250);
   }
+  function navigateSettings(section?: SettingsSection) {
+    const params = new URLSearchParams(searchParams);
+    // The legacy Skill creator and the settings dialog both use "action".
+    // Keep the same form mounted while settings own that parameter.
+    if (
+      pathname === '/home/skills' &&
+      action === 'create' &&
+      !params.has('id')
+    ) {
+      params.set('id', 'new');
+    }
+    if (section) params.set('action', SETTINGS_ACTION_BY_SECTION[section]);
+    else params.delete('action');
+    navigate(
+      { pathname, search: params.toString(), hash: location.hash },
+      {
+        preventScrollReset: true,
+        state: location.state,
+        // Keep the previous history entry pointing at the platform picker.
+        replace: location.state?.manualReview === true,
+      },
+    );
+  }
+
   function openSettings(section: SettingsSection) {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('action', SETTINGS_ACTION_BY_SECTION[section]);
-    navigate(`${pathname}?${params.toString()}`, {
-      preventScrollReset: true,
-    });
+    navigateSettings(section);
   }
 
   useEffect(() => {
@@ -1980,19 +2053,32 @@ export default function HomeSidebar({
   });
 
   function handleSettingsOpenChange(open: boolean) {
-    if (!open) {
-      const params = new URLSearchParams(searchParams.toString());
-      params.delete('action');
-      const newUrl = params.toString()
-        ? `${pathname}?${params.toString()}`
-        : pathname;
-      navigate(newUrl, { preventScrollReset: true });
-    }
+    if (!open) navigateSettings();
   }
 
   useEffect(() => {
-    initSelect();
+    if (selectedChild) {
+      onSelectedChangeAction(selectedChild);
+    } else if (pathname.startsWith('/home')) {
+      // Keep settings links intact when resolving the landing page.
+      navigate(
+        {
+          pathname: '/home/bots',
+          search: settingsSection ? location.search : '',
+        },
+        { replace: true },
+      );
+    }
+  }, [
+    selectedChild,
+    pathname,
+    navigate,
+    settingsSection,
+    location.search,
+    onSelectedChangeAction,
+  ]);
 
+  useEffect(() => {
     const storedEmail = localStorage.getItem('userEmail');
     if (storedEmail) {
       setUserEmail(storedEmail);
@@ -2092,12 +2178,6 @@ export default function HomeSidebar({
     };
   }, []);
 
-  // Update selected state + notify parent without navigating
-  function selectChild(child: SidebarChildVO) {
-    setSelectedChild(child);
-    onSelectedChangeAction(child);
-  }
-
   // Toggle collapsible section open/closed with localStorage persistence
   function handleSectionToggle(id: string, open: boolean) {
     setSectionOpenState((prev) => {
@@ -2107,42 +2187,9 @@ export default function HomeSidebar({
     });
   }
 
-  // User click: update state AND navigate
   function handleChildClick(child: SidebarChildVO) {
-    selectChild(child);
+    setOpenMobile(false);
     navigate(child.route);
-  }
-
-  function initSelect() {
-    const currentPath = pathname;
-    const matchedChild = findSidebarChildForPath(currentPath);
-    if (matchedChild) {
-      // Route already matches — just select without navigating (preserves ?id= query params)
-      selectChild(matchedChild);
-    } else {
-      // No match — redirect to the first route under /home
-      const defaultChild =
-        sidebarConfigList.find((c) => c.route.startsWith('/home')) ??
-        sidebarConfigList[0];
-      selectChild(defaultChild);
-      // Keep /home?action=… settings links intact when resolving the landing page.
-      navigate(
-        {
-          pathname: defaultChild.route,
-          search: settingsSection ? location.search : '',
-        },
-        { replace: true },
-      );
-    }
-  }
-
-  function handleRouteChange(pathname: string) {
-    if (!pathname.startsWith('/home')) return;
-    const routeSelectChild = findSidebarChildForPath(pathname);
-    if (routeSelectChild) {
-      setSelectedChild(routeSelectChild);
-      onSelectedChangeAction(routeSelectChild);
-    }
   }
 
   function handleLogout() {
@@ -2157,7 +2204,7 @@ export default function HomeSidebar({
 
   return (
     <>
-      <Sidebar collapsible="icon">
+      <Sidebar collapsible="icon" className="group-data-[side=left]:border-r-0">
         {/* Header: sidebar-07 team-switcher pattern. With several Workspaces
             (or on Cloud) the logo block itself is the Workspace switcher, so
             the quick-action row below stays the only button row. */}
@@ -2180,11 +2227,7 @@ export default function HomeSidebar({
                       className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                     >
                       <span className="relative shrink-0">
-                        <img
-                          src={langbotIcon}
-                          alt="LangBot"
-                          className="size-8 rounded-lg"
-                        />
+                        <BrandMark symbol className="size-8 rounded-lg" />
                         {hasNewVersion && (
                           <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-sidebar bg-red-500" />
                         )}
@@ -2255,70 +2298,38 @@ export default function HomeSidebar({
           <SidebarHeader>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  size="lg"
-                  className="cursor-default hover:bg-transparent active:bg-transparent"
-                  tooltip="LangBot"
-                >
-                  <img
-                    src={langbotIcon}
-                    alt="LangBot"
-                    className="size-8 rounded-lg"
+                <div className="flex h-12 items-center gap-3 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+                  <BrandMark
+                    symbol
+                    className="hidden size-7 group-data-[collapsible=icon]:inline-grid"
                   />
-                  <div className="grid flex-1 text-left text-sm leading-tight">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate font-semibold">LangBot</span>
-                      <Badge
-                        variant="secondary"
-                        className={`shrink-0 px-1 py-0 h-3.5 text-[0.55rem] font-medium ${
-                          systemInfo?.edition === 'cloud'
-                            ? 'border-transparent bg-blue-500 text-white'
-                            : ''
-                        }`}
-                      >
-                        {systemInfo?.edition === 'cloud'
-                          ? t('sidebar.editionCloud')
-                          : t('sidebar.editionCommunity')}
-                      </Badge>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {systemInfo?.edition !== 'cloud' &&
-                      changelogReleases.length > 0 ? (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          title={t('version.whatsNewInCurrent')}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setVersionDialogOpen(true);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setVersionDialogOpen(true);
-                            }
-                          }}
-                          className="truncate text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline cursor-pointer"
-                        >
-                          {systemInfo?.version}
-                        </span>
-                      ) : (
-                        <span className="truncate text-xs text-muted-foreground">
-                          {systemInfo?.version}
-                        </span>
+                  <BrandMark className="h-7 w-[120px] group-data-[collapsible=icon]:hidden" />
+                  <button
+                    type="button"
+                    className="relative grid min-w-0 gap-0.5 text-left text-[11px] leading-tight text-muted-foreground enabled:cursor-pointer enabled:hover:text-(--lb-link) group-data-[collapsible=icon]:hidden"
+                    disabled={
+                      systemInfo.edition === 'cloud' ||
+                      (!changelogReleases.length && !hasNewVersion)
+                    }
+                    title={t('version.whatsNewInCurrent')}
+                    onClick={() => setVersionDialogOpen(true)}
+                  >
+                    <span className="truncate">
+                      {t(
+                        systemInfo.edition === 'cloud'
+                          ? 'sidebar.editionCloud'
+                          : 'sidebar.editionCommunity',
                       )}
-                      {hasNewVersion && (
-                        <Badge
-                          onClick={() => setVersionDialogOpen(true)}
-                          className="bg-red-500 hover:bg-red-600 text-white text-[0.55rem] px-1 py-0 h-3.5 cursor-pointer"
-                        >
-                          {t('plugins.new')}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                </SidebarMenuButton>
+                    </span>
+                    <span className="truncate">{systemInfo.version}</span>
+                    {hasNewVersion && (
+                      <span
+                        aria-label={t('plugins.new')}
+                        className="absolute -right-2 size-1.5 rounded-full bg-red-500"
+                      />
+                    )}
+                  </button>
+                </div>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarHeader>
@@ -2328,35 +2339,29 @@ export default function HomeSidebar({
 
         {/* Navigation items grouped by section */}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-          <SidebarContent ref={navigationContentRef} className="min-h-0 pb-8">
-            <SidebarGroup>
-              <SidebarGroupLabel>{t('sidebar.home')}</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <NavItems
-                    selectedChild={selectedChild}
-                    onChildClick={handleChildClick}
-                    section="home"
-                    sectionOpenState={sectionOpenState}
-                    onSectionToggle={handleSectionToggle}
-                  />
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-            <SidebarGroup>
-              <SidebarGroupLabel>{t('sidebar.extensions')}</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <NavItems
-                    selectedChild={selectedChild}
-                    onChildClick={handleChildClick}
-                    section="extensions"
-                    sectionOpenState={sectionOpenState}
-                    onSectionToggle={handleSectionToggle}
-                  />
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
+          <SidebarContent ref={navigationContentRef} className="min-h-0 pb-2">
+            {(['home', 'resources', 'extensions'] as const).map((section) => (
+              <SidebarGroup key={section}>
+                <SidebarGroupLabel>
+                  {t(
+                    section === 'resources'
+                      ? 'botWorkspace.resources'
+                      : 'sidebar.' + section,
+                  )}
+                </SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    <NavItems
+                      selectedChild={selectedChild}
+                      onChildClick={handleChildClick}
+                      section={section}
+                      sectionOpenState={sectionOpenState}
+                      onSectionToggle={handleSectionToggle}
+                    />
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            ))}
             <PluginPagesNav />
           </SidebarContent>
           <button
@@ -2367,13 +2372,13 @@ export default function HomeSidebar({
             aria-hidden={!showScrollHint}
             tabIndex={showScrollHint ? 0 : -1}
             className={cn(
-              'absolute inset-x-0 bottom-2 z-10 mx-auto flex w-fit justify-center rounded-full transition-opacity duration-200 group-data-[collapsible=icon]:hidden',
+              'absolute right-3 bottom-1 z-10 flex w-fit justify-center rounded-full transition-opacity duration-200 group-data-[collapsible=icon]:hidden',
               showScrollHint
                 ? 'pointer-events-auto opacity-100'
                 : 'pointer-events-none opacity-0',
             )}
           >
-            <span className="flex size-7 items-center justify-center rounded-full border border-sidebar-border bg-sidebar/95 text-sidebar-foreground/70 shadow-sm backdrop-blur transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+            <span className="flex size-7 items-center justify-center rounded-full bg-background/95 text-sidebar-foreground/70 backdrop-blur transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
               <ChevronDown className="size-4" />
             </span>
           </button>
@@ -2389,7 +2394,7 @@ export default function HomeSidebar({
                 onClick={() => openSettings('models')}
                 tooltip={t('models.title')}
               >
-                <Sparkles className="text-blue-500" />
+                <NavIcon name="models" />
                 <span>{t('models.title')}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -2405,7 +2410,7 @@ export default function HomeSidebar({
                   onClick={() => openSettings('apiIntegration')}
                   tooltip={t('common.apiIntegration')}
                 >
-                  <KeyRound className="size-4 text-blue-500" />
+                  <KeyRound />
                   <span>{t('common.apiIntegration')}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -2508,14 +2513,22 @@ export default function HomeSidebar({
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
                     <DropdownMenuItem
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        navigate('/wizard');
-                      }}
+                      onSelect={() => setTour((value) => value + 1)}
                     >
-                      <Zap className="text-blue-500" />
-                      {t('sidebar.quickStart')}
+                      <Lightbulb />
+                      {t('workspaceUx.tour')}
                     </DropdownMenuItem>
+                    {canStartWizard(currentWorkspace) && (
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          navigate('/wizard');
+                        }}
+                      >
+                        <Zap className="text-blue-500" />
+                        {t('sidebar.quickStart')}
+                      </DropdownMenuItem>
+                    )}
 
                     <DropdownMenuItem
                       onClick={() => {
@@ -2607,7 +2620,7 @@ export default function HomeSidebar({
         releases={changelogReleases}
         fallbackRelease={latestRelease}
       />
-      <SidebarGuide />
+      <SidebarGuide key={tour} start={tour > 0} />
     </>
   );
 }

@@ -37,7 +37,7 @@ import type {
   KnowledgeBase,
   KnowledgeBaseFile,
 } from '@/app/infra/entities/api';
-import { CustomApiError } from '@/app/infra/entities/common';
+import { knowledgeErrorMessage } from './knowledge-error';
 import { toast } from 'sonner';
 import {
   type LucideIcon,
@@ -65,14 +65,15 @@ function KnowledgeHeaderAction({
       <TooltipTrigger asChild>
         <Button
           type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 text-muted-foreground hover:text-foreground"
+          variant="outline"
+          size="sm"
+          className="size-8 px-0 text-muted-foreground hover:text-foreground xl:w-auto xl:max-w-56 xl:px-3"
           aria-label={label}
           disabled={disabled}
           onClick={onClick}
         >
           <Icon className="size-4" aria-hidden="true" />
+          <span className="hidden min-w-0 truncate xl:block">{label}</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent side="bottom">{label}</TooltipContent>
@@ -112,8 +113,10 @@ function KnowledgeDialog({
           onReturnFocus();
         }}
       >
-        <DialogHeader className="flex-row items-center justify-between gap-4 border-b px-5 py-3">
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader className="flex-row items-center justify-between text-start gap-4 px-5 pt-4 pb-1 sm:px-6">
+          <DialogTitle className="leading-snug wrap-anywhere">
+            {title}
+          </DialogTitle>
           <DialogClose asChild>
             <Button
               type="button"
@@ -125,11 +128,13 @@ function KnowledgeDialog({
             </Button>
           </DialogClose>
         </DialogHeader>
-        <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6">
           {children}
         </div>
         {footer && (
-          <DialogFooter className="border-t px-5 py-3">{footer}</DialogFooter>
+          <DialogFooter className="border-t border-border/70 px-5 py-4 sm:px-6">
+            {footer}
+          </DialogFooter>
         )}
       </DialogContent>
     </Dialog>
@@ -144,11 +149,14 @@ export default function KBDetailContent({ id }: { id: string }) {
   const currentWorkspace = useCurrentWorkspace();
   const canManage =
     currentWorkspace?.permissions.includes('resource.manage') ?? false;
-  const { refreshKnowledgeBases, knowledgeBases, setDetailEntityName } =
-    useSidebarData();
+  const {
+    refreshKnowledgeBases,
+    knowledgeBases,
+    plugins,
+    setDetailEntityName,
+  } = useSidebarData();
 
   const [engineUnavailable, setEngineUnavailable] = useState(false);
-  const [canCreate, setCanCreate] = useState(false);
   const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
 
   // Set breadcrumb entity name
@@ -192,6 +200,7 @@ export default function KBDetailContent({ id }: { id: string }) {
   }
   const restoreFocus = () => opener.current?.focus({ preventScroll: true });
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [formSaving, setFormSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -233,7 +242,8 @@ export default function KBDetailContent({ id }: { id: string }) {
         setLoadFailed(true);
         console.error('Failed to load KB info:', e);
         toast.error(
-          t('knowledge.loadKnowledgeBaseFailed') + (e as CustomApiError).msg,
+          t('knowledge.loadKnowledgeBaseFailed') +
+            (knowledgeErrorMessage(e) || t('common.error')),
         );
       }
     },
@@ -269,14 +279,19 @@ export default function KBDetailContent({ id }: { id: string }) {
   }
 
   async function confirmDelete() {
+    if (deleting) return;
+    setDeleting(true);
     try {
       await backendClient.deleteKnowledgeBase(id);
       setShowDeleteConfirm(false);
       handleKbDeleted();
     } catch (e) {
       toast.error(
-        t('knowledge.deleteKnowledgeBaseFailed') + (e as CustomApiError).msg,
+        t('knowledge.deleteKnowledgeBaseFailed') +
+          (knowledgeErrorMessage(e) || t('common.error')),
       );
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -287,40 +302,11 @@ export default function KBDetailContent({ id }: { id: string }) {
   // ==================== Create Mode ====================
   if (isCreateMode) {
     return (
-      <div className="flex h-full min-w-0 flex-col">
-        <div className="flex shrink-0 items-center justify-between pb-4">
-          <h1 className="text-xl font-semibold">
-            {t('knowledge.createKnowledgeBase')}
-          </h1>
-          {canManage && (
-            <Button
-              type="submit"
-              form="kb-form"
-              disabled={formSaving || !canCreate}
-              data-guide="knowledge-submit"
-            >
-              {formSaving && (
-                <Loader2 className="animate-spin" aria-hidden="true" />
-              )}
-              {t(formSaving ? 'common.saving' : 'common.save')}
-            </Button>
-          )}
-        </div>
-
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-          <div className="mx-auto w-full min-w-0 max-w-7xl pb-8">
-            <fieldset className="contents" disabled={!canManage}>
-              <KBForm
-                initKbId={undefined}
-                onEngineReady={setCanCreate}
-                onNewKbCreated={handleNewKbCreated}
-                onKbUpdated={handleKbUpdated}
-                onSavingChange={setFormSaving}
-                guideEnabled={canManage}
-              />
-            </fieldset>
-          </div>
-        </div>
+      <div className="h-full min-w-0 overflow-y-auto">
+        <KBForm
+          onNewKbCreated={handleNewKbCreated}
+          onKbUpdated={handleKbUpdated}
+        />
       </div>
     );
   }
@@ -336,13 +322,18 @@ export default function KBDetailContent({ id }: { id: string }) {
     kbInfo.retrieval_mode === 'full_text'
       ? 'full_text'
       : (kbInfo.retrieval_settings?.search_type ?? kbInfo.retrieval_mode);
+  const installedEngine = plugins.find(
+    (item) => item.id === kbInfo.knowledge_engine_plugin_id,
+  );
   const engineWarning = engineUnavailable && (
-    <Alert className="mb-3 shrink-0 border-amber-500/40 bg-amber-500/10 text-amber-950 dark:text-amber-100">
+    <Alert className="mb-3 shrink-0 rounded-(--lb-radius-card) border-transparent bg-amber-500/10 text-amber-950 dark:text-amber-100">
       <AlertTriangle aria-hidden="true" />
-      <AlertTitle className="line-clamp-none font-semibold [overflow-wrap:anywhere]">
+      <AlertTitle className="line-clamp-none font-semibold text-balance wrap-anywhere">
         {t('knowledge.engineUnavailable', {
           engine:
-            kbInfo.knowledge_engine_plugin_id || t('knowledge.unknownEngine'),
+            installedEngine?.name ||
+            kbInfo.knowledge_engine_plugin_id ||
+            t('knowledge.unknownEngine'),
         })}
       </AlertTitle>
       <AlertDescription className="flex flex-wrap items-center gap-x-4 gap-y-1 text-current">
@@ -350,10 +341,16 @@ export default function KBDetailContent({ id }: { id: string }) {
         <span className="flex gap-3 font-medium">
           {canManage && (
             <Link
-              to="/home/add-extension"
+              to={
+                installedEngine
+                  ? `/home/extensions?id=${encodeURIComponent(installedEngine.id)}`
+                  : '/home/add-extension'
+              }
               className="underline underline-offset-4"
             >
-              {t('sidebar.pluginMarket')}
+              {installedEngine
+                ? t('market.viewDetails')
+                : t('sidebar.pluginMarket')}
             </Link>
           )}
           <button
@@ -386,12 +383,16 @@ export default function KBDetailContent({ id }: { id: string }) {
         type="button"
         size="sm"
         variant="ghost"
-        className="me-auto text-destructive hover:bg-destructive/10 hover:text-destructive"
+        aria-label={t('knowledge.deleteKbAction')}
+        className="me-auto h-auto min-h-8 min-w-0 shrink text-start whitespace-normal wrap-anywhere text-destructive hover:bg-destructive/10 hover:text-destructive"
         disabled={formSaving}
         onClick={() => setShowDeleteConfirm(true)}
       >
         <Trash2 aria-hidden="true" className="size-4" />
-        {t('knowledge.deleteKbAction')}
+        <span className="max-[380px]:hidden">
+          {t('knowledge.deleteKbAction')}
+        </span>
+        <span className="min-[380px]:hidden">{t('common.delete')}</span>
       </Button>
     );
     const contents = (
@@ -472,7 +473,7 @@ export default function KBDetailContent({ id }: { id: string }) {
 
   return (
     <>
-      <div className="flex h-full flex-col">
+      <div className="flex h-full min-w-0 flex-col">
         {header &&
           createPortal(isDraft ? saveSettings : libraryActions, header)}
 
@@ -495,7 +496,7 @@ export default function KBDetailContent({ id }: { id: string }) {
         )}
 
         {!isDraft && hasDocuments && currentWorkspace && (
-          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-sm">
+          <div className="min-h-0 flex-1 overflow-hidden">
             <KBDoc
               key={currentWorkspace.workspace.uuid + ':' + id}
               supportsDocuments={
@@ -510,6 +511,7 @@ export default function KBDetailContent({ id }: { id: string }) {
               canManage={canManage}
               isLangRAG={isLangRAG}
               ragEngine={kbInfo.knowledge_engine}
+              mode={kbInfo.retrieval_mode}
               onRetrieve={
                 engineUnavailable ? undefined : () => openOverlay('retrieve')
               }
@@ -517,7 +519,10 @@ export default function KBDetailContent({ id }: { id: string }) {
           </div>
         )}
         {!isDraft && !hasDocuments && (
-          <section className="mx-auto min-h-0 w-full max-w-3xl flex-1 space-y-4 overflow-y-auto">
+          <section className="mx-auto min-h-0 w-full max-w-3xl flex-1 space-y-5 overflow-y-auto px-1 py-6 sm:px-5">
+            <h1 className="text-[26px] font-semibold tracking-tight wrap-anywhere">
+              {kbInfo.name}
+            </h1>
             <h2 className="text-base font-semibold">
               {t('knowledge.retrieve')}
             </h2>
@@ -539,25 +544,39 @@ export default function KBDetailContent({ id }: { id: string }) {
           )}
       </div>
       {/* Delete confirmation dialog */}
-      <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('common.confirmDelete')}</DialogTitle>
-            <DialogDescription className="sr-only">
+      <Dialog
+        open={showDeleteConfirm}
+        onOpenChange={(next) => !deleting && setShowDeleteConfirm(next)}
+      >
+        <DialogContent
+          hideCloseButton={deleting}
+          className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto"
+        >
+          <DialogHeader className="text-start">
+            <DialogTitle className="pe-5 leading-snug">
+              {t('common.confirmDelete')}
+            </DialogTitle>
+            <DialogDescription>
               {t('knowledge.deleteKnowledgeBaseConfirmation')}
             </DialogDescription>
           </DialogHeader>
-          <div className="py-4">
-            {t('knowledge.deleteKnowledgeBaseConfirmation')}
-          </div>
+          <p className="max-h-24 overflow-auto rounded-(--lb-radius-button) bg-muted px-3 py-2 text-sm font-medium wrap-anywhere">
+            {kbInfo?.name}
+          </p>
           <DialogFooter>
             <Button
               variant="outline"
+              disabled={deleting}
               onClick={() => setShowDeleteConfirm(false)}
             >
               {t('common.cancel')}
             </Button>
-            <Button variant="destructive" onClick={confirmDelete}>
+            <Button
+              variant="destructive"
+              onClick={confirmDelete}
+              disabled={deleting}
+            >
+              {deleting && <Loader2 className="animate-spin" aria-hidden />}
               {t('common.confirmDelete')}
             </Button>
           </DialogFooter>

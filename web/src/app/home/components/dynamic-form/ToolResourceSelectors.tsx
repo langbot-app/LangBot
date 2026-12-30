@@ -559,7 +559,7 @@ export default function ToolResourceSelectors({
   return (
     <div className="space-y-6">
       {mode !== 'resources' && (
-        <div className="space-y-3 rounded-lg border p-4">
+        <div className="space-y-3 rounded-xl py-4">
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-1.5">
@@ -592,13 +592,13 @@ export default function ToolResourceSelectors({
           </div>
 
           {enableAllTools ? (
-            <div className="flex h-24 items-center justify-center rounded-lg border-2 border-dashed border-border bg-muted/30">
+            <div className="flex h-24 items-center justify-center rounded-xl bg-muted/50">
               <p className="text-sm text-muted-foreground">
                 {t('pipelines.runner.allToolsEnabled')}
               </p>
             </div>
           ) : selectedTools.length === 0 ? (
-            <div className="flex h-24 items-center justify-center rounded-lg border-2 border-dashed border-border">
+            <div className="flex h-24 items-center justify-center rounded-xl bg-muted/50">
               <p className="text-sm text-muted-foreground">
                 {t('pipelines.runner.noToolsSelected')}
               </p>
@@ -614,8 +614,8 @@ export default function ToolResourceSelectors({
                     </Badge>
                   </div>
                   {sourceGroup.groups.map((providerGroup) => (
-                    <div key={providerGroup.key} className="rounded-lg border">
-                      <div className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2">
+                    <div key={providerGroup.key} className="rounded-xl">
+                      <div className="flex items-center gap-2 rounded-xl bg-muted/70 px-3 py-2">
                         <Wrench className="h-4 w-4 shrink-0 text-muted-foreground" />
                         <span className="min-w-0 truncate text-sm font-medium">
                           {providerGroup.name}
@@ -624,14 +624,14 @@ export default function ToolResourceSelectors({
                           {providerGroup.tools.length}
                         </Badge>
                       </div>
-                      <div className="divide-y">
+                      <div className="space-y-1">
                         {providerGroup.tools.map((tool) => (
                           <div
                             key={tool.name}
                             className="flex items-center justify-between gap-3 px-3 py-2"
                           >
                             <div className="min-w-0">
-                              <div className="truncate text-sm font-medium">
+                              <div className="text-sm font-medium wrap-anywhere">
                                 {tool.name}
                               </div>
                               {tool.human_desc && (
@@ -644,6 +644,9 @@ export default function ToolResourceSelectors({
                               type="button"
                               variant="ghost"
                               size="icon"
+                              aria-label={t('sessionSelector.remove', {
+                                value: tool.name,
+                              })}
                               onClick={() =>
                                 onChange({
                                   tools: selectedToolNames.filter(
@@ -681,7 +684,7 @@ export default function ToolResourceSelectors({
       )}
 
       {mode !== 'tools' && (
-        <div className="space-y-4 rounded-lg border p-4">
+        <div className="space-y-4 rounded-xl py-4">
           <div>
             <h3 className="text-sm font-semibold">
               {t('pipelines.runner.resourcesTitle')}
@@ -713,7 +716,7 @@ export default function ToolResourceSelectors({
               </Button>
             </div>
             {selectedKnowledgeBases.length === 0 ? (
-              <div className="flex h-20 items-center justify-center rounded-lg border-2 border-dashed border-border">
+              <div className="flex h-20 items-center justify-center rounded-xl bg-muted/50">
                 <p className="text-sm text-muted-foreground">
                   {t('knowledge.noKnowledgeBaseSelected')}
                 </p>
@@ -723,20 +726,25 @@ export default function ToolResourceSelectors({
                 {selectedKnowledgeBases.map((base) => (
                   <div
                     key={base.uuid}
-                    className="flex items-center justify-between rounded-lg border p-3"
+                    className="flex items-center justify-between rounded-xl bg-muted/60 p-3"
                   >
                     <div className="min-w-0">
-                      <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
                         {base.emoji && <span>{base.emoji}</span>}
-                        <span className="truncate">{base.name}</span>
+                        <span className="min-w-0 wrap-anywhere">
+                          {base.name}
+                        </span>
                         {base.knowledge_engine?.name && (
-                          <Badge variant="outline">
+                          <Badge
+                            variant="outline"
+                            className="max-w-full whitespace-normal wrap-anywhere"
+                          >
                             {extractI18nObject(base.knowledge_engine.name)}
                           </Badge>
                         )}
                       </div>
                       {base.description && (
-                        <div className="truncate text-sm text-muted-foreground">
+                        <div className="text-sm wrap-anywhere text-muted-foreground">
                           {base.description}
                         </div>
                       )}
@@ -745,6 +753,9 @@ export default function ToolResourceSelectors({
                       type="button"
                       variant="ghost"
                       size="icon"
+                      aria-label={t('sessionSelector.remove', {
+                        value: base.name,
+                      })}
                       onClick={() =>
                         onChange({
                           'knowledge-bases': selectedKBIds.filter(
@@ -762,7 +773,7 @@ export default function ToolResourceSelectors({
           </div>
 
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <div className="flex items-center gap-2">
                 <Server className="h-4 w-4 text-muted-foreground" />
                 <span className="text-sm font-medium">
@@ -795,7 +806,7 @@ export default function ToolResourceSelectors({
             </div>
 
             {resourceServers.length === 0 ? (
-              <div className="flex h-20 items-center justify-center rounded-lg border-2 border-dashed border-border">
+              <div className="flex h-20 items-center justify-center rounded-xl bg-muted/50">
                 <p className="text-sm text-muted-foreground">
                   {t('pipelines.runner.noMCPResourcesAvailable')}
                 </p>
@@ -803,18 +814,17 @@ export default function ToolResourceSelectors({
             ) : (
               <div className="space-y-2">
                 {resourceServers.map((server) => (
-                  <div
-                    key={server.uuid || server.name}
-                    className="rounded-lg border"
-                  >
-                    <div className="flex items-center gap-2 border-b px-3 py-2">
+                  <div key={server.uuid || server.name} className="rounded-xl">
+                    <div className="flex items-center gap-2 rounded-xl bg-muted/70 px-3 py-2">
                       <Server className="h-4 w-4 text-muted-foreground" />
-                      <span className="text-sm font-medium">{server.name}</span>
+                      <span className="min-w-0 text-sm font-medium wrap-anywhere">
+                        {server.name}
+                      </span>
                       <Badge variant="outline" className="ml-auto">
                         {server.runtime_info?.resources?.length || 0}
                       </Badge>
                     </div>
-                    <div className="divide-y">
+                    <div className="space-y-1">
                       {(server.runtime_info?.resources || []).map(
                         (resource) => (
                           <label
@@ -865,7 +875,7 @@ export default function ToolResourceSelectors({
 
       {mode !== 'resources' && (
         <Dialog open={toolsDialogOpen} onOpenChange={setToolsDialogOpen}>
-          <DialogContent className="flex max-h-[80vh] max-w-2xl flex-col overflow-hidden">
+          <DialogContent className="flex max-h-[80dvh] w-[calc(100%-2rem)] flex-col overflow-hidden p-4 sm:max-w-2xl sm:p-6">
             <DialogHeader>
               <DialogTitle>{t('pipelines.runner.selectTools')}</DialogTitle>
             </DialogHeader>
@@ -904,7 +914,7 @@ export default function ToolResourceSelectors({
 
       {mode !== 'tools' && (
         <Dialog open={kbDialogOpen} onOpenChange={setKbDialogOpen}>
-          <DialogContent className="flex max-h-[80vh] max-w-2xl flex-col overflow-hidden">
+          <DialogContent className="flex max-h-[80dvh] w-[calc(100%-2rem)] flex-col overflow-hidden p-4 sm:max-w-2xl sm:p-6">
             <DialogHeader>
               <DialogTitle>
                 {t('pipelines.runner.selectKnowledgeBases')}
@@ -917,7 +927,7 @@ export default function ToolResourceSelectors({
                 return (
                   <div
                     key={kbId}
-                    className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 hover:bg-accent"
+                    className="flex cursor-pointer items-center gap-3 rounded-xl bg-muted/60 p-3 hover:bg-accent"
                     onClick={() =>
                       setTempSelectedKBIds((prev) =>
                         prev.includes(kbId)
@@ -926,18 +936,17 @@ export default function ToolResourceSelectors({
                       )
                     }
                   >
-                    <Checkbox
-                      checked={selected}
-                      aria-label={`Select ${base.name}`}
-                    />
+                    <Checkbox checked={selected} aria-label={base.name} />
                     <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2 font-medium">
+                      <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
                         {base.emoji && <span>{base.emoji}</span>}
-                        <span className="truncate">{base.name}</span>
+                        <span className="min-w-0 wrap-anywhere">
+                          {base.name}
+                        </span>
                       </div>
                       {base.description && (
-                        <div className="truncate text-sm text-muted-foreground">
+                        <div className="text-sm wrap-anywhere text-muted-foreground">
                           {base.description}
                         </div>
                       )}

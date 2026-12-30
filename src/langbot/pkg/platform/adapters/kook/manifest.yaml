@@ -20,7 +20,7 @@ metadata:
 spec:
   community_maintained: true
   categories:
-    - global
+    - china
   help_links:
     zh: https://langbot.app/docs/zh/usage/platforms/kook
     en: https://langbot.app/docs/en/usage/platforms/kook

@@ -26,13 +26,13 @@ import {
   Wand2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import StepActions from './StepActions';
 import { Button } from '@/components/ui/button';
 import {
   Popover,
   PopoverAnchor,
   PopoverContent,
 } from '@/components/ui/popover';
-import { Separator } from '@/components/ui/separator';
 import { Toggle } from '@/components/ui/toggle';
 import {
   Tooltip,
@@ -246,6 +246,7 @@ function Canvas() {
     preview,
     fitKey,
     compact,
+    detailsOpen,
     resources,
     undo,
     redo,
@@ -600,19 +601,31 @@ function Canvas() {
     const observer = new ResizeObserver(() => {
       const width = box.clientWidth;
       const height = box.clientHeight;
-      const ratio =
-        width >= MIN_CANVAS && last >= MIN_CANVAS ? width / last : 1;
-      const down = (height - lastHeight) / 2;
-      if (width >= MIN_CANVAS) last = width;
+      if (width < MIN_CANVAS || !height) return;
+      const previousWidth = last;
+      const previousHeight = lastHeight;
+      last = width;
       lastHeight = height;
       setLow(height < LOW_CANVAS);
-      if (!placed.current || (ratio === 1 && !down)) return;
+      if (
+        !placed.current ||
+        previousWidth < MIN_CANVAS ||
+        !previousHeight ||
+        (previousWidth === width && previousHeight === height)
+      )
+        return;
+      // setViewport bypasses the wheel zoom limits. A phone-to-desktop
+      // resize must not turn a 100% template into a cropped 300% preview.
       const { x, y, zoom: scale } = flow.getViewport();
-      const middle = height / 2;
+      const nextScale = Math.max(
+        0.1,
+        Math.min((scale * width) / previousWidth, Math.max(scale, FIT.maxZoom)),
+      );
+      const ratio = nextScale / scale;
       void flow.setViewport({
-        x: x * ratio,
-        y: middle - (middle - (y + down)) * ratio,
-        zoom: scale * ratio,
+        x: width / 2 + (x - previousWidth / 2) * ratio,
+        y: height / 2 + (y - previousHeight / 2) * ratio,
+        zoom: nextScale,
       });
     });
     observer.observe(box);
@@ -636,19 +649,16 @@ function Canvas() {
           (node.measured.height ?? 120) * scale,
           compact ? 0 : ACTIONS_HEIGHT,
         );
-      // Quick actions sit beside the step, or above it on phones.
+      // Opening the compact step panel moves the actions out of the graph.
       const aside = compact ? 24 : ACTIONS;
       let dx = right > box.width - aside ? box.width - aside - right : 0;
       if (left + dx < 24) dx = 24 - left;
-      let dy = bottom > box.height - 16 ? box.height - 16 - bottom : 0;
+      const limit =
+        box.height - (compact && box.height >= LOW_CANVAS ? 64 : 16);
+      let dy = Math.min(0, limit - bottom);
       const above =
-        box.height < LOW_CANVAS
-          ? compact
-            ? ACTIONS + 8
-            : 14
-          : compact
-            ? 68 + ACTIONS
-            : 68;
+        (box.height < LOW_CANVAS ? 14 : 68) +
+        (compact && !detailsOpen ? ACTIONS : 0);
       if (top + dy < above) dy = above - top;
       if (dx || dy)
         void flow.setViewport(
@@ -657,7 +667,7 @@ function Canvas() {
         );
     }, SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [selected, flow, compact]);
+  }, [selected, flow, compact, detailsOpen]);
 
   // Follow a draft as its steps appear, until the user looks elsewhere.
   const following = useRef(false);
@@ -699,6 +709,11 @@ function Canvas() {
   }, [followed, changedIds, changesOnly, newest, drafted, flow, compact]);
 
   const locked = preview?.locked ?? false;
+  // Floating controls can cover a whole neighboring card on a small canvas.
+  const dockedStep =
+    compact && detailsOpen && selected && !locked
+      ? stepById(graph, selected)
+      : null;
   // Show all of it once it is ready to be looked at: a draft waiting to be
   // confirmed, what was saved, or what was there before.
   const ready = previewing && !locked && Boolean(drafted);
@@ -745,9 +760,7 @@ function Canvas() {
         void flow.setViewport(
           {
             x: box.width / 2 - (x + NODE_WIDTH / 2) * PHONE_ZOOM,
-            y:
-              (box.height < LOW_CANVAS ? ACTIONS + 8 : 60 + ACTIONS) -
-              y * PHONE_ZOOM,
+            y: (box.height < LOW_CANVAS ? 14 : 68) - y * PHONE_ZOOM,
             zoom: PHONE_ZOOM,
           },
           { duration: 250 },
@@ -771,7 +784,7 @@ function Canvas() {
       showAll={showAll}
     >
       <RoutesContext.Provider value={routes}>
-        <div className="flex h-full min-h-0 flex-col">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden">
           <div
             ref={wrapper}
             className="@container/canvas relative min-h-0 flex-1 overflow-hidden bg-[var(--workflow-canvas)]"
@@ -924,7 +937,7 @@ function Canvas() {
                   pannable
                   zoomable
                   position="bottom-left"
-                  className="!m-3 overflow-hidden rounded-lg border !bg-background"
+                  className="!m-3 overflow-hidden rounded-(--lb-radius-card) !bg-card border border-border/70 shadow-(--lb-shadow-selected-card)"
                   maskColor="color-mix(in oklab, var(--muted) 60%, transparent)"
                   nodeColor={(node) => `${context.colorOf(node.id)}99`}
                   style={{ width: 150, height: 100 }}
@@ -939,7 +952,7 @@ function Canvas() {
             </div>
             <div
               hidden={low || locked}
-              className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center [&[hidden]]:hidden gap-0.5 rounded-lg border bg-background p-1 shadow-sm"
+              className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center [&[hidden]]:hidden gap-1 rounded-(--lb-radius-card) bg-card p-1 border border-border/70 shadow-(--lb-shadow-selected-card)"
             >
               <div className="flex items-center @max-3xl/editor:hidden">
                 <ToolButton
@@ -966,7 +979,7 @@ function Canvas() {
               </ToolButton>
               {!readOnly && (
                 <>
-                  <Separator orientation="vertical" className="mx-1 !h-5" />
+                  <span className="w-1 shrink-0" aria-hidden />
                   <ToolButton
                     label={t('workflows.canvas.undo')}
                     disabled={!canUndo}
@@ -986,7 +999,7 @@ function Canvas() {
                   </ToolButton>
                 </>
               )}
-              <Separator orientation="vertical" className="mx-1 !h-5" />
+              <span className="w-1 shrink-0" aria-hidden />
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span>
@@ -1039,7 +1052,7 @@ function Canvas() {
             </div>
             <div
               hidden={locked}
-              className="[&[hidden]]:hidden pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-6xl/canvas:hidden rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground"
+              className="[&[hidden]]:hidden pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-6xl/canvas:hidden rounded-(--lb-radius-button) bg-card/90 px-2.5 py-1.5 text-xs text-muted-foreground"
             >
               <span className="flex items-center gap-1.5">
                 <span className="w-5 border-t-2 border-muted-foreground/60" />
@@ -1092,6 +1105,7 @@ function Canvas() {
               </PopoverContent>
             </Popover>
           </div>
+          {dockedStep && <StepActions key={dockedStep.id} step={dockedStep} />}
         </div>
       </RoutesContext.Provider>
     </CanvasProvider>

@@ -1440,6 +1440,8 @@ const koKR = {
     },
   },
   common: {
+    messageAttachment: '메시지 첨부 파일',
+    preview: '미리보기',
     settingsChanged:
       '다른 곳에서 설정이 변경되어 저장하지 못했습니다. 최신 설정을 확인한 후 다시 시도하세요.',
     advancedSettings: '고급 설정',
@@ -3836,8 +3838,8 @@ const koKR = {
     runnerUsageAgent: '에이전트 / 채팅',
     runnerUsageEvent: '플러그인 프로세서',
     searchPlaceholder: '확장, 기능, 사용 사례 검색...',
-    noPlugins: '사용 가능한 플러그인 없음',
-    noResults: '관련 플러그인이 없습니다',
+    noPlugins: '사용 가능한 확장이 없습니다',
+    noResults: '일치하는 확장이 없습니다',
     loadingMore: '더 불러오는 중...',
     loading: '불러오는 중...',
     allLoaded: '모든 확장을 표시했습니다',
@@ -4571,9 +4573,8 @@ const koKR = {
     retrieverMarketLink: '여기',
   },
   register: {
-    title: 'LangBot 초기 설정 👋',
-    description: 'LangBot을 처음 시작합니다',
-    adminAccountNote: '여기에서 사용하는 계정이 관리자 계정으로 설정됩니다',
+    title: '관리자 계정 설정',
+    adminAccountNote: '이 계정으로 로그인하여 LangBot을 관리하세요.',
     register: '가입',
     initWithSpace: 'LangBot 계정으로 초기화',
     spaceRecommended:
@@ -5809,28 +5810,30 @@ const koKR = {
     skipSaveError: '건너뛰기 상태를 저장하지 못했습니다. 다시 시도하세요.',
     completeSaveError: '완료 상태를 저장하지 못했습니다. 다시 시도하세요.',
     step: {
+      scenario: '시나리오 선택',
       platform: '플랫폼',
       botConfig: '봇 설정',
       aiEngine: 'AI 엔진',
+      setup: '시나리오 설정',
       done: '완료',
     },
     platform: {
       title: '플랫폼 선택',
-      description: '봇을 연결할 메시징 플랫폼을 선택하세요.',
+      search: '플랫폼 검색',
     },
     botConfig: {
       title: '봇 구성',
-      description: '봇을 설정하고 정상 작동을 확인한 후 계속하세요.',
       saveBot: '저장 후 활성화',
       resaveBot: '설정 다시 저장',
-      botSaved:
-        '봇 설정을 저장하고 활성화했습니다. 로그에서 연결 상태를 확인하세요.',
+      testConnection: '연결 테스트',
+      beforeTest: '봇을 활성화한 후 메시지를 보내 보세요.',
+      checkSettings: '오류가 발생했습니다. 설정이나 아래 로그를 확인하세요.',
+      awaitingTest: '메시지 대기 중',
       waitingForMessage:
-        '봇이 활성화되었습니다. 계속하려면 IM 플랫폼에서 봇에게 메시지를 보내세요.',
-      messageReceived:
-        '봇이 IM 메시지를 받았습니다. 다음 단계로 진행할 수 있습니다.',
+        '봇이 활성화되었습니다. 채팅 앱에서 봇에게 메시지를 보내세요.',
+      messageReceived: '봇이 메시지를 받았습니다. 다음 단계로 진행하세요.',
       messageReceivedLocalAccountWarning:
-        '봇 쪽 연결이 올바르게 설정되어 IM 메시지를 받았습니다. LangBot 계정으로 로그인하지 않았으므로 모델 호출이 실패할 수 있습니다. 다음 단계에서 직접 모델을 추가하세요.',
+        'LangBot 계정에 로그인하지 않으면 봇이 응답하지 못할 수 있습니다. 다음 단계에서 내 모델을 추가할 수 있습니다.',
       pageBotPreviewFailed:
         '테스트 채팅을 불러오지 못했습니다. 설정을 다시 저장해 재시도하세요.',
       pageBotTestPrompt:
@@ -5848,9 +5851,6 @@ const koKR = {
       httpTestMissingSecret:
         '먼저 수신 서명 비밀 키를 입력하고 설정을 저장하세요.',
       httpTestFailed: '테스트 메시지를 보내지 못했습니다: {{error}}',
-      logsTitle: '봇 로그',
-      logsDescription:
-        '봇 활동을 모니터링해 플랫폼 연결이 정상인지 확인합니다.',
     },
     aiEngine: {
       defaultModelUnavailable:
@@ -5860,17 +5860,11 @@ const koKR = {
       preparingDefault: '기본 AI를 준비하는 중…',
       title: 'AI 엔진 선택',
       description: '봇의 지능을 담당할 AI 엔진을 선택하세요.',
-      optionalDescription:
-        '기본 AI가 준비되었습니다. 그대로 사용하거나 다른 연결 방식을 선택하세요.',
       externalTitle: '외부 에이전트 연결',
-      externalDescription:
-        'Runner 플러그인을 통해 Dify, n8n, Coze 또는 다른 외부 에이전트를 연결합니다.',
+      externalDescription: 'Dify, n8n, Coze 등 외부 플랫폼 연결',
       ownModelTitle: '내 모델 사용',
-      ownModelDescription:
-        '공급자를 추가한 뒤 모델을 스캔하거나 직접 입력하면 설정이 완료됩니다.',
+      ownModelDescription: '공급자를 추가하고 모델 선택',
       ownModelSetupTitle: '내 모델 추가',
-      ownModelSetupDescription:
-        '모델 공급자를 추가하세요. 채팅 모델은 자동으로 스캔되며, 모델 ID를 직접 입력할 수도 있습니다.',
       addProviderTitle: '공급자 추가',
       addProviderDescription:
         '모델을 연결하고 스캔하는 데 사용할 공급자 정보와 API 키를 입력하세요.',
@@ -5897,13 +5891,13 @@ const koKR = {
       editProvider: '공급자 편집',
       rescanModels: '모델 다시 스캔',
       moreFeaturesTitle: '기본 설정 사용',
-      moreFeaturesDescription:
-        'Local Agent와 추천 모델을 그대로 사용합니다. 도구와 지식 베이스는 나중에 추가할 수 있습니다.',
-      runnerDescription: '외부 에이전트의 Runner를 선택하고 연결을 설정하세요.',
+      moreFeaturesDescription: '기본 에이전트와 추천 모델',
+      runnerDescription: '에이전트를 설정한 플랫폼을 선택하세요.',
       backToChoices: '옵션으로 돌아가기',
       backToList: '목록으로 돌아가기',
       createExternal: '만들고 연결',
       finishWithModel: '선택한 모델로 완료',
+      useModelAndContinue: '선택한 모델로 계속',
       openWorkbench: '작업대 열기',
       loadingCatalog: 'Runner 확장 불러오는 중...',
       catalogUnavailable: 'Runner 카탈로그를 사용할 수 없습니다',
@@ -5940,6 +5934,77 @@ const koKR = {
       description:
         '봇이 생성되어 채팅에 연결되었습니다. 이제 작업대에서 관리할 수 있습니다.',
       backToWorkbench: '작업대로 돌아가기',
+    },
+    scenario: {
+      profile: {
+        who: '대화 가능한 사용자',
+        where: '응답하는 채팅',
+        abilities: '지원 기능',
+        onlyYou: '나만',
+        everyone: '모든 사용자',
+        groupsOnly: '선택한 그룹 {{count}}개만',
+        private: '개인 채팅',
+        group: '그룹 채팅',
+        atOnly: '@멘션할 때',
+        atOrPrefix: '@멘션하거나 “{{prefix}}”로 시작할 때',
+        knowledge: '지식 베이스',
+        knowledgeOnly: '지식 베이스만 참조',
+        tools: '플러그인 및 도구',
+        config: 'LangBot 설정 변경',
+        sandbox: '샌드박스',
+        web: '웹 검색',
+      },
+      title: '봇이 어떤 일을 하면 좋을까요?',
+      loadError: '시나리오를 불러오지 못했습니다.',
+      chatPerson: '개인 채팅',
+      chatGroup: '그룹 채팅',
+      externalTitle: '외부 플랫폼 연결',
+      externalDescription:
+        'Dify, n8n, Codex, Claude 등에서 이미 설정한 에이전트를 연결합니다.',
+      exploreTitle: '직접 둘러보기',
+      exploreDescription: '작업대로 이동해 나중에 설정합니다.',
+      ownerHintTitle: '내 계정에서 봇에게 개인 메시지를 보내세요.',
+      setupTitle: '{{scenario}} 설정',
+      optional: ' (선택 사항)',
+      ownerLabel: '소유자',
+      ownerEmpty:
+        '아직 개인 메시지가 없습니다. 내 계정으로 봇에게 개인 메시지를 보내거나 person_<내 사용자 ID>를 입력하세요.',
+      ownerPlaceholder: '내 개인 채팅 선택',
+      groupsLabel: '이 그룹에서만 응답',
+      groupsAdd: '그룹 추가',
+      knowledgeLabel: '지식 베이스',
+      knowledgeEmpty: '아직 지식 베이스가 없습니다. 나중에 연결할 수 있습니다.',
+      noQuestions: '이 시나리오에는 추가 정보가 필요하지 않습니다.',
+      previewTitle: '적용할 변경 사항',
+      dangerAcknowledge:
+        '내 요청에 따라 봇이 LangBot 리소스를 변경하거나 삭제할 수 있음을 이해합니다.',
+      apply: '설정 적용',
+      applyError: '시나리오를 적용하지 못했습니다',
+      doneDescription:
+        '봇을 “{{scenario}}” 시나리오로 설정했습니다. 지금 채팅에서 사용해 보세요.',
+      factNoOperations: 'LangBot 설정을 변경할 수 없습니다.',
+      factOperations:
+        '요청에 따라 LangBot에서 {{count}}개 작업을 실행할 수 있습니다.',
+      factGroupAt: '그룹에서는 @멘션할 때만 응답합니다.',
+      factGroupsOnly:
+        '선택한 그룹 {{count}}개에서만 응답하며 개인 채팅에서는 응답하지 않습니다.',
+      factKnowledge: '선택한 지식 베이스 {{count}}개를 참조해 답변합니다.',
+      factKnowledgeOnly:
+        '지식 베이스 검색만 사용하며 다른 도구는 호출하지 않습니다.',
+      errors: {
+        owner: '소유자의 개인 채팅을 선택하세요.',
+        groups: '그룹을 선택하세요.',
+        answer: '“{{field}}” 항목을 입력하세요.',
+        generic: '미리보기를 생성하지 못했습니다.',
+      },
+    },
+    onboarding: {
+      nextTitle: '다음 단계',
+      refineTitle: '어시스턴트와 추가 기능 설정',
+      refineRequest:
+        '방금 “{{bot}}” 봇을 연결했어요. 먼저 어떤 기능을 추가하고 싶은지 물어보고 단계별 설정을 도와주세요.',
+      templatesTitle: '템플릿으로 시작하기',
+      browseTemplates: '모든 템플릿 보기',
     },
   },
   addExtension: {
@@ -6094,7 +6159,9 @@ const koKR = {
       empty: '템플릿이 없습니다',
       loadError: '지금은 템플릿 마켓을 사용할 수 없습니다',
       use: '이 템플릿 사용',
+      uses_one: '{{count}}회 사용',
       uses: '{{count}}회 사용',
+      steps_one: '{{count}}단계',
       steps: '{{count}}단계',
       requirementsTitle: '필요 항목:',
       settingsTitle: '조정할 설정:',
@@ -7278,6 +7345,7 @@ const koKR = {
       rowCount: '{{count}}개 행',
       addRow: '행 추가',
       editRow: '행 편집',
+      deleteRowTitle: '이 행을 삭제할까요?',
       columns: '열',
       noRows: '아직 행이 없습니다.',
       deleteTitle: '"{{name}}" 테이블을 삭제할까요?',
@@ -7483,6 +7551,7 @@ const koKR = {
     loadFailed: '프롬프트 라이브러리를 불러오지 못했습니다',
     favoriteFailed: '즐겨찾기를 변경하지 못했습니다',
     applied: '적용했습니다. 저장하면 반영됩니다.',
+    uses_one: '{{count}}회 사용',
     uses: '{{count}}회 사용',
     favorite: '즐겨찾기',
     variablesHint: '변수:',
@@ -7553,6 +7622,7 @@ const koKR = {
       '저장하지 않은 변경 사항이 있습니다. 공유되는 것은 저장된 버전이므로 먼저 저장하세요.',
     workflowCleared:
       '이 워크스페이스에 대한 연결 {{count}}개를 제거했습니다. 사용하는 사람이 직접 선택합니다',
+    workflowSteps_one: '{{count}}단계',
     workflowSteps: '{{count}}단계',
     modeNew: '새 항목으로 게시',
     modeUpdate: '기존 항목 업데이트({{count}})',

@@ -1,29 +1,97 @@
-.formatTab[data-slot='tabs-trigger'] {
-  position: relative;
-  flex: none;
-  padding: 0;
+/* Match Space's LANG-1301 market catalog at the available panel width. */
+.pluginListContainer {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+}
+
+.catalogTile {
+  min-width: 0;
+  min-height: 11rem;
+  gap: 0.75rem;
+  padding: 1rem;
   border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted-foreground);
+  border-radius: var(--lb-radius-card);
+  background: var(--lb-field);
+  color: var(--lb-text);
+  box-shadow: none;
+  transition: background-color 150ms;
+}
+
+.catalogTile:hover,
+.catalogTile:focus-within {
+  background: var(--lb-selection);
+}
+
+@container (min-width: 40rem) {
+  .catalogTile {
+    padding: 1.25rem;
+  }
+}
+
+.catalogControls :is(input, [data-slot='select-trigger']) {
+  min-width: 0;
+  height: 2.75rem;
+  background-color: var(--lb-field);
+  border: 1px solid var(--input);
+  border-radius: var(--lb-radius-button);
   box-shadow: none;
 }
 
-.formatTab[data-slot='tabs-trigger']:is(:hover, [data-state='active']) {
-  color: var(--foreground);
+.catalogControls :is(input, [data-slot='select-trigger']):focus-visible,
+.catalogControls [data-state='open'] {
+  border-color: var(--lb-active-border);
+  box-shadow: 0 0 0 3px var(--lb-selection);
 }
 
-.formatTab[data-state='active']::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: #2288ee;
+.catalogChoices :is(button, [data-slot='tabs-trigger']) {
+  flex-shrink: 0;
+  min-height: 2.25rem;
+  color: var(--lb-muted);
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
 }
 
-.pluginListContainer {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-  gap: 1rem;
+.catalogChoices button:hover {
+  background: var(--lb-field);
+  color: var(--lb-text);
+}
+
+.catalogChoices
+  :is(
+    button[aria-pressed='true'],
+    button[data-state='on'],
+    button[data-state='active']
+  ) {
+  background: var(--lb-selection);
+  color: var(--lb-link);
+  font-weight: 500;
+}
+
+/* Keep GitHub Markdown rendering local to extension docs, without table grids or heading rules. */
+.extensionReadme:global(.markdown-body) {
+  color: var(--lb-text);
+  --color-accent-fg: var(--lb-link);
+  --color-canvas-subtle: var(--lb-field);
+}
+.extensionReadme:global(.markdown-body) :is(h1, h2, h3, h4, h5, h6) {
+  border: 0;
+  padding: 0;
+  margin-block: 1.75em 0.6em;
+}
+.extensionReadme:global(.markdown-body) :is(h1, h2, h3):first-child {
+  margin-top: 0;
+}
+.extensionReadme:global(.markdown-body) :is(h1, h2, h3, h4, h5, h6) a {
+  color: inherit;
+}
+.extensionReadme:global(.markdown-body) table :is(tr, th, td) {
+  border: 0;
+  padding-block: 0.625rem;
+}
+.extensionReadme:global(.markdown-body) hr {
+  height: 0;
+  margin-block: 2rem;
 }

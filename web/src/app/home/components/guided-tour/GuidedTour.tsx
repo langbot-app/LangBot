@@ -102,7 +102,11 @@ export default function GuidedTour({
   const measure = useCallback(() => {
     if (!activeStep) return;
     const target = document.querySelector<HTMLElement>(activeStep.target);
-    if (!target) {
+    if (
+      !target ||
+      !target.getClientRects().length ||
+      target.closest('[hidden], [inert]')
+    ) {
       setTargetRect(null);
       setPopoverPosition(null);
       return;
@@ -133,7 +137,12 @@ export default function GuidedTour({
     const frame = window.requestAnimationFrame(measure);
     const delayedMeasure = window.setTimeout(measure, 240);
     const observer = new MutationObserver(measure);
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'inert', 'data-state'],
+    });
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
 

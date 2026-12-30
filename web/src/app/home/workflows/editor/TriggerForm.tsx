@@ -213,7 +213,7 @@ function CommandFields({
         />
       </Field>
       <Field label={t('workflows.triggers.command.bots')}>
-        <div className="space-y-1.5 rounded-md border p-2">
+        <div className="space-y-3 py-2">
           <Label className="font-normal flex items-center gap-2 text-sm">
             <Checkbox
               checked={bots === 'all'}

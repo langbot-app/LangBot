@@ -1407,6 +1407,8 @@ const thTH = {
     },
   },
   common: {
+    messageAttachment: 'ไฟล์แนบข้อความ',
+    preview: 'ดูตัวอย่าง',
     settingsChanged:
       'มีการเปลี่ยนการตั้งค่าจากที่อื่น ระบบยังไม่ได้บันทึกการเปลี่ยนแปลงของคุณ โปรดตรวจสอบการตั้งค่าล่าสุดก่อนลองอีกครั้ง',
     advancedSettings: 'การตั้งค่าขั้นสูง',
@@ -3771,8 +3773,8 @@ const thTH = {
     runnerUsageAgent: 'Agent / แชท',
     runnerUsageEvent: 'ตัวประมวลผลปลั๊กอิน',
     searchPlaceholder: 'ค้นหาส่วนขยาย ความสามารถ หรือกรณีใช้งาน...',
-    noPlugins: 'ไม่มีปลั๊กอินที่พร้อมใช้งาน',
-    noResults: 'ไม่พบปลั๊กอินที่เกี่ยวข้อง',
+    noPlugins: 'ไม่มีส่วนขยายที่พร้อมใช้งาน',
+    noResults: 'ไม่พบส่วนขยายที่ตรงกัน',
     loadingMore: 'กำลังโหลดเพิ่มเติม...',
     loading: 'กำลังโหลด...',
     allLoaded: 'แสดงส่วนขยายทั้งหมดแล้ว',
@@ -4504,9 +4506,8 @@ const thTH = {
     retrieverMarketLink: 'ที่นี่',
   },
   register: {
-    title: 'เริ่มต้น LangBot 👋',
-    description: 'นี่เป็นครั้งแรกที่คุณเริ่มใช้งาน LangBot',
-    adminAccountNote: 'บัญชีที่คุณใช้ที่นี่จะถูกตั้งเป็นบัญชีผู้ดูแลระบบ',
+    title: 'ตั้งค่าบัญชีผู้ดูแลระบบ',
+    adminAccountNote: 'ใช้บัญชีนี้เพื่อเข้าสู่ระบบและจัดการ LangBot',
     register: 'ลงทะเบียน',
     initWithSpace: 'เริ่มต้นด้วยบัญชี LangBot',
     spaceRecommended:
@@ -5734,27 +5735,31 @@ const thTH = {
     skipSaveError: 'ไม่สามารถบันทึกสถานะการข้ามได้ กรุณาลองใหม่',
     completeSaveError: 'ไม่สามารถบันทึกสถานะการเสร็จสิ้นได้ กรุณาลองใหม่',
     step: {
+      scenario: 'สถานการณ์',
       platform: 'แพลตฟอร์ม',
       botConfig: 'ตั้งค่า Bot',
       aiEngine: 'เครื่องมือ AI',
+      setup: 'ตั้งค่า',
       done: 'เสร็จสิ้น',
     },
     platform: {
       title: 'เลือกแพลตฟอร์ม',
-      description: 'เลือกแพลตฟอร์มข้อความที่ Bot ของคุณจะเชื่อมต่อ',
+      search: 'ค้นหาแพลตฟอร์ม',
     },
     botConfig: {
       title: 'กำหนดค่า Bot ของคุณ',
-      description: 'ตั้งค่า Bot ของคุณและตรวจสอบว่าทำงานได้ก่อนดำเนินการต่อ',
       saveBot: 'บันทึกและเปิดใช้งาน Bot',
       resaveBot: 'บันทึกการกำหนดค่าอีกครั้ง',
-      botSaved:
-        'บันทึกและเปิดใช้งาน Bot แล้ว ตรวจสอบบันทึกเพื่อยืนยันการเชื่อมต่อ',
+      testConnection: 'ทดสอบการเชื่อมต่อ',
+      beforeTest: 'บันทึกและเปิดใช้บอต แล้วส่งข้อความเพื่อทดสอบการเชื่อมต่อ',
+      checkSettings:
+        'เกิดข้อผิดพลาด โปรดตรวจสอบการตั้งค่าหรือเปิดบันทึกด้านล่าง',
+      awaitingTest: 'กำลังรอข้อความ',
       waitingForMessage:
         'เปิดใช้งาน Bot แล้ว โปรดส่งข้อความจากแพลตฟอร์มแชตเพื่อดำเนินการต่อ',
       messageReceived: 'Bot ได้รับข้อความแล้ว คุณสามารถไปยังขั้นตอนถัดไปได้',
       messageReceivedLocalAccountWarning:
-        'การเชื่อมต่อฝั่ง Bot ได้รับการกำหนดค่าอย่างถูกต้องและได้รับข้อความแล้ว เนื่องจากคุณไม่ได้เข้าสู่ระบบด้วยบัญชี LangBot การเรียกใช้โมเดลอาจล้มเหลว โปรดไปยังขั้นตอนถัดไปเพื่อเพิ่มโมเดลของคุณเอง',
+        'บอตอาจไม่ตอบหากคุณยังไม่ได้เข้าสู่ระบบ LangBot คุณสามารถเพิ่มโมเดลของคุณเองในขั้นตอนถัดไป',
       pageBotPreviewFailed:
         'โหลดแชททดสอบไม่สำเร็จ โปรดบันทึกการตั้งค่าอีกครั้งเพื่อลองใหม่',
       pageBotTestPrompt:
@@ -5771,9 +5776,6 @@ const thTH = {
       httpTestMissingSecret:
         'โปรดกรอก Secret สำหรับลงนามข้อความขาเข้าและบันทึกการกำหนดค่าก่อน',
       httpTestFailed: 'ส่งข้อความทดสอบไม่สำเร็จ: {{error}}',
-      logsTitle: 'บันทึก Bot',
-      logsDescription:
-        'ตรวจสอบกิจกรรม Bot เพื่อยืนยันว่าการเชื่อมต่อแพลตฟอร์มทำงานอยู่',
     },
     aiEngine: {
       defaultModelUnavailable:
@@ -5782,17 +5784,11 @@ const thTH = {
       preparingDefault: 'กำลังเตรียม AI เริ่มต้น…',
       title: 'กำหนดค่าเครื่องมือ AI',
       description: 'เลือกเครื่องมือ AI ที่จะขับเคลื่อนความฉลาดของ Bot',
-      optionalDescription:
-        'AI เริ่มต้นพร้อมแล้ว ใช้งานได้ทันทีหรือเลือกวิธีเชื่อมต่ออื่น',
       externalTitle: 'เชื่อมต่อ Agent จากแพลตฟอร์มภายนอก',
-      externalDescription:
-        'เชื่อมต่อ Dify, n8n, Coze หรือ Agent ภายนอกผ่านปลั๊กอิน Runner',
+      externalDescription: 'เชื่อมต่อ Dify, n8n, Coze หรือแพลตฟอร์มอื่น',
       ownModelTitle: 'ใช้โมเดลของฉันเอง',
-      ownModelDescription:
-        'เพิ่มผู้ให้บริการ แล้วสแกนหรือกรอกโมเดลด้วยตนเองเพื่อเสร็จสิ้นการตั้งค่า',
+      ownModelDescription: 'เพิ่มผู้ให้บริการและเลือกโมเดล',
       ownModelSetupTitle: 'เพิ่มโมเดลของคุณเอง',
-      ownModelSetupDescription:
-        'เพิ่มผู้ให้บริการโมเดล ระบบจะสแกนโมเดลแชตโดยอัตโนมัติ หรือคุณสามารถกรอก ID โมเดลด้วยตนเอง',
       addProviderTitle: 'เพิ่มผู้ให้บริการ',
       addProviderDescription:
         'กรอกรายละเอียดผู้ให้บริการและ API Key ที่ใช้เชื่อมต่อและสแกนโมเดล',
@@ -5817,14 +5813,13 @@ const thTH = {
       editProvider: 'แก้ไขผู้ให้บริการ',
       rescanModels: 'สแกนโมเดลอีกครั้ง',
       moreFeaturesTitle: 'ใช้การตั้งค่าเริ่มต้น',
-      moreFeaturesDescription:
-        'ใช้ Local Agent และโมเดลที่แนะนำต่อไป เพิ่มเครื่องมือและฐานความรู้ได้ภายหลัง',
-      runnerDescription:
-        'เลือก Runner สำหรับ Agent ภายนอกและกำหนดค่าการเชื่อมต่อ',
+      moreFeaturesDescription: 'เอเจนต์ในตัวและโมเดลที่แนะนำ',
+      runnerDescription: 'เลือกแพลตฟอร์มที่คุณตั้งค่าเอเจนต์ไว้',
       backToChoices: 'กลับไปยังตัวเลือก',
       backToList: 'กลับไปยังรายการ',
       createExternal: 'สร้างและผูก',
       finishWithModel: 'ใช้โมเดลที่เลือกและเสร็จสิ้น',
+      useModelAndContinue: 'ใช้โมเดลที่เลือกและดำเนินการต่อ',
       openWorkbench: 'เปิดหน้าทำงาน',
       loadingCatalog: 'กำลังโหลดส่วนขยายรันเนอร์...',
       catalogUnavailable: 'รายการรันเนอร์ไม่พร้อมใช้งาน',
@@ -5859,6 +5854,74 @@ const thTH = {
       description:
         'Bot ของคุณถูกสร้างและเชื่อมต่อกับแชท AI แล้ว คุณสามารถจัดการได้จากหน้าทำงาน',
       backToWorkbench: 'กลับไปหน้าทำงาน',
+    },
+    scenario: {
+      profile: {
+        who: 'ใครคุยกับมันได้',
+        where: 'ตอบที่ไหน',
+        abilities: 'ทำอะไรได้',
+        onlyYou: 'เฉพาะคุณ',
+        everyone: 'ทุกคน',
+        groupsOnly: 'เฉพาะ {{count}} กลุ่ม',
+        private: 'แชทส่วนตัว',
+        group: 'กลุ่ม',
+        atOnly: 'เมื่อถูก @',
+        atOrPrefix: 'เมื่อถูก @ หรือขึ้นต้นด้วย "{{prefix}}"',
+        knowledge: 'ฐานความรู้',
+        knowledgeOnly: 'ตอบจากฐานความรู้เท่านั้น',
+        tools: 'ปลั๊กอินและเครื่องมือ',
+        config: 'เปลี่ยนการตั้งค่า LangBot',
+        sandbox: 'แซนด์บ็อกซ์',
+        web: 'ค้นหาเว็บ',
+      },
+      title: 'อยากให้บอททำอะไร?',
+      loadError: 'โหลดรายการสถานการณ์ไม่สำเร็จ',
+      chatPerson: 'แชทส่วนตัว',
+      chatGroup: 'แชทกลุ่ม',
+      externalTitle: 'เชื่อมต่อแพลตฟอร์มอื่น',
+      externalDescription:
+        'ใช้เอเจนต์ที่ตั้งค่าไว้ใน Dify, n8n, Codex, Claude หรือแพลตฟอร์มอื่น',
+      exploreTitle: 'สำรวจด้วยตัวเอง',
+      exploreDescription: 'เข้าสู่พื้นที่ทำงานแล้วตั้งค่าภายหลัง',
+      ownerHintTitle: 'ส่งข้อความส่วนตัวถึงบอทจากบัญชีของคุณเอง',
+      setupTitle: 'ตั้งค่า{{scenario}}',
+      optional: ' (ไม่บังคับ)',
+      ownerLabel: 'เจ้าของ',
+      ownerEmpty:
+        'ยังไม่มีข้อความส่วนตัว ให้ส่งข้อความถึงบอทจากบัญชีของคุณก่อน หรือพิมพ์ person_<ID ผู้ใช้ของคุณ>',
+      ownerPlaceholder: 'เลือกแชทส่วนตัวของคุณ',
+      groupsLabel: 'ตอบเฉพาะในกลุ่มเหล่านี้',
+      groupsAdd: 'เพิ่มกลุ่ม',
+      knowledgeLabel: 'ฐานความรู้',
+      knowledgeEmpty: 'ยังไม่มีฐานความรู้ เชื่อมทีหลังได้',
+      noQuestions: 'สถานการณ์นี้ไม่ต้องใช้ข้อมูลเพิ่มเติม',
+      previewTitle: 'สิ่งที่จะเปลี่ยน',
+      dangerAcknowledge:
+        'ฉันเข้าใจว่ามันแก้ไขและลบทรัพยากรของ LangBot ได้ตามที่ฉันขอ',
+      apply: 'ใช้การตั้งค่า',
+      applyError: 'ใช้สถานการณ์ไม่สำเร็จ',
+      doneDescription:
+        'ตั้งค่าบอทเป็น “{{scenario}}” เรียบร้อยแล้ว ลองคุยในแชทได้เลย',
+      factNoOperations: 'ไม่สามารถเปลี่ยนการตั้งค่า LangBot ได้',
+      factOperations: 'ใช้งาน LangBot ได้ตามที่คุณขอ ({{count}} การดำเนินการ)',
+      factGroupAt: 'ในกลุ่มจะตอบเฉพาะเมื่อถูก @',
+      factGroupsOnly: 'ตอบเฉพาะใน {{count}} กลุ่มที่เลือก ไม่ตอบแชทส่วนตัว',
+      factKnowledge: 'ตอบโดยอ้างอิงฐานความรู้ที่เลือก {{count}} รายการ',
+      factKnowledgeOnly: 'ใช้เฉพาะการค้นหาฐานความรู้ ไม่ใช้เครื่องมืออื่น',
+      errors: {
+        owner: 'เลือกแชทส่วนตัวของเจ้าของ',
+        groups: 'เลือกกลุ่มที่ระบุ',
+        answer: 'กรอก “{{field}}”',
+        generic: 'สร้างตัวอย่างไม่สำเร็จ',
+      },
+    },
+    onboarding: {
+      nextTitle: 'ขั้นตอนถัดไป',
+      refineTitle: 'ให้ผู้ช่วยปรับแต่งฟีเจอร์เพิ่มเติม',
+      refineRequest:
+        'ฉันเพิ่งเชื่อมต่อบอต “{{bot}}” โปรดถามก่อนว่าฉันอยากเพิ่มฟีเจอร์ใด แล้วช่วยตั้งค่าทีละขั้นตอน',
+      templatesTitle: 'เริ่มจากเทมเพลต',
+      browseTemplates: 'ดูเทมเพลตทั้งหมด',
     },
   },
   addExtension: {
@@ -6008,7 +6071,9 @@ const thTH = {
       empty: 'ไม่พบเทมเพลต',
       loadError: 'ไม่สามารถเข้าถึงตลาดเทมเพลตได้ในขณะนี้',
       use: 'ใช้เทมเพลตนี้',
+      uses_one: 'ใช้แล้ว {{count}} ครั้ง',
       uses: 'ใช้แล้ว {{count}} ครั้ง',
+      steps_one: '{{count}} ขั้นตอน',
       steps: '{{count}} ขั้นตอน',
       requirementsTitle: 'ต้องใช้:',
       settingsTitle: 'การตั้งค่าที่ปรับได้:',
@@ -7163,6 +7228,7 @@ const thTH = {
       rowCount: '{{count}} แถว',
       addRow: 'เพิ่มแถว',
       editRow: 'แก้ไขแถว',
+      deleteRowTitle: 'ลบแถวนี้หรือไม่',
       columns: 'คอลัมน์',
       noRows: 'ยังไม่มีแถว',
       deleteTitle: 'ลบตาราง "{{name}}" ใช่ไหม?',
@@ -7367,6 +7433,7 @@ const thTH = {
     loadFailed: 'โหลดคลังพรอมต์ไม่สำเร็จ',
     favoriteFailed: 'อัปเดตรายการโปรดไม่สำเร็จ',
     applied: 'นำไปใช้แล้ว บันทึกเพื่อให้มีผล',
+    uses_one: 'ใช้ {{count}} ครั้ง',
     uses: 'ใช้ {{count}} ครั้ง',
     favorite: 'บันทึก',
     variablesHint: 'ตัวแปร:',
@@ -7437,6 +7504,7 @@ const thTH = {
       'มีการแก้ไขที่ยังไม่บันทึก กรุณาบันทึกก่อน เพราะจะแชร์เวอร์ชันที่บันทึกไว้',
     workflowCleared:
       'นำการเชื่อมโยงกับเวิร์กสเปซนี้ออก {{count}} รายการ ผู้ใช้จะเลือกเอง',
+    workflowSteps_one: '{{count}} ขั้นตอน',
     workflowSteps: '{{count}} ขั้นตอน',
     modeNew: 'เผยแพร่เป็นรายการใหม่',
     modeUpdate: 'อัปเดตที่มีอยู่ ({{count}})',

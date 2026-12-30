@@ -3,6 +3,7 @@ import {
   installLangBotApiMocks,
   pipelineMetadata,
 } from './fixtures/langbot-api';
+import { chooseWizardScenario } from './fixtures/wizard';
 
 const runnerId = 'plugin:langbot-team/LocalAgent/default';
 const ok = (data: unknown) => JSON.stringify({ code: 0, message: 'ok', data });
@@ -134,6 +135,7 @@ for (const failsFirst of [false, true]) {
         order.push('enable');
     });
     await page.goto('/wizard');
+    await chooseWizardScenario(page);
     await page.getByText('Playwright Adapter', { exact: true }).click();
     await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
     await page.getByRole('button', { name: 'Save & Enable Bot' }).click();
@@ -172,15 +174,30 @@ for (const failsFirst of [false, true]) {
     await expect.poll(() => configs.length).toBe(2);
     expect(installCount).toBe(failsFirst ? 2 : 1);
     expect(modelCount).toBe(1);
+    const details = page
+      .locator('details')
+      .filter({ hasText: 'View Detailed Logs' });
+    await expect(details).not.toHaveAttribute('open', '');
+    await expect(
+      page.getByText('Waiting for a message', { exact: true }),
+    ).toBeVisible();
     messageReceived = true;
+    const entry = details.getByText('Received message', { exact: true });
+    await expect(entry).toHaveCount(1, { timeout: 10000 });
+    await expect(entry).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Next' })).toBeEnabled();
+    await details.locator('summary').click();
+    await expect(entry).toBeVisible();
+    await details.locator('summary').press('Enter');
+    await expect(entry).toBeHidden();
     await page.getByRole('button', { name: 'Next' }).click();
     await expect(
       page.getByText('Use the default setup', { exact: true }),
     ).toBeVisible();
     await expect(page.getByText('Local Agent', { exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(
-      page.getByRole('button', { name: 'Back to Workbench' }),
+      page.getByRole('heading', { name: 'Set up Chat companion' }),
     ).toBeVisible();
     expect(configs.length).toBe(2);
   });
@@ -248,13 +265,14 @@ test('uses a custom model in the existing Local Agent pipeline', async ({
     await route.fallback();
   });
   await page.goto('/wizard');
+  await chooseWizardScenario(page);
   await page.getByText('Playwright Adapter', { exact: true }).click();
   await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
   await page.getByRole('button', { name: 'Save & Enable Bot' }).click();
   await page.getByRole('button', { name: 'Next' }).click();
   await page.getByText('Use My Own Model', { exact: true }).click();
   await expect(
-    page.getByRole('button', { name: 'Use Selected Model & Finish' }),
+    page.getByRole('button', { name: 'Use Selected Model & Continue' }),
   ).toBeDisabled();
   await page.locator('input[name="name"]').fill('Wizard custom provider');
   await page
@@ -270,13 +288,13 @@ test('uses a custom model in the existing Local Agent pipeline', async ({
       new URL(request.url()).pathname === '/api/v1/pipelines/pipeline-1',
   );
   await page
-    .getByRole('button', { name: 'Use Selected Model & Finish' })
+    .getByRole('button', { name: 'Use Selected Model & Continue' })
     .click();
   const config = (await update).postDataJSON().config;
   expect(config.ai.runner.id).toBe(runnerId);
   expect(config.ai.runner_config[runnerId].model.primary).toBe('own-model');
   await expect(
-    page.getByRole('button', { name: 'Back to Workbench' }),
+    page.getByRole('heading', { name: 'Set up Chat companion' }),
   ).toBeVisible();
 });
 

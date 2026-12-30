@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { knowledgeErrorMessage } from '../../knowledge-error';
 import { spaceLink } from '@/lib/space-link';
 import {
   type ReactNode,
@@ -9,7 +11,6 @@ import {
 } from 'react';
 import { Check, ChevronRight, ExternalLink, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
 import type { KnowledgeEngine } from '@/app/infra/entities/api';
@@ -23,7 +24,6 @@ import {
 import MarketplaceInstallButton from '@/app/home/components/MarketplaceInstallButton';
 import {
   KnowledgeEngineMarketplaceError,
-  getKnowledgeEngineInstallError,
   installMarketplaceKnowledgeEngine,
   knowledgeEnginePluginId,
   loadKnowledgeEngineCatalog,
@@ -51,9 +51,7 @@ function installErrorMessage(
     }
     return t('knowledge.engineRegistrationTimeout');
   }
-  return (
-    getKnowledgeEngineInstallError(error) || t('knowledge.engineInstallFailed')
-  );
+  return knowledgeErrorMessage(error) || t('knowledge.engineInstallFailed');
 }
 
 export default function KnowledgeEngineGallery({
@@ -61,6 +59,7 @@ export default function KnowledgeEngineGallery({
   value,
   loading = false,
   installScope,
+  onRefresh,
   onValueChange,
   onInstalled,
   children,
@@ -69,6 +68,7 @@ export default function KnowledgeEngineGallery({
   value: string;
   loading?: boolean;
   installScope: string;
+  onRefresh: () => void;
   onValueChange: (value: string) => void;
   onInstalled: (engine: KnowledgeEngine) => void;
   /** Options of the selected engine, shown right below the installed ones. */
@@ -83,6 +83,7 @@ export default function KnowledgeEngineGallery({
   const [pendingInstall, setPendingInstall] = useState(() =>
     readPendingKnowledgeEngineInstall(installScope),
   );
+  const [installedLabel, setInstalledLabel] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const [installingPluginId, setInstallingPluginId] = useState<string | null>(
     null,
@@ -143,17 +144,12 @@ export default function KnowledgeEngineGallery({
         if (!engine || !mountedRef.current) return;
         onInstalled(engine);
         await loadCatalog();
-        toast.success(
-          t('knowledge.engineInstallSuccess', {
-            engine: pendingInstall.pluginLabel,
-          }),
-        );
+        setInstalledLabel(pendingInstall.pluginLabel);
       })
       .catch((error) => {
         if (!mountedRef.current) return;
         const message = installErrorMessage(error, t);
         setInstallError(message);
-        toast.error(message);
       })
       .finally(() => {
         if (!mountedRef.current) return;
@@ -173,6 +169,15 @@ export default function KnowledgeEngineGallery({
     [engines, installedPluginIds, marketplaceEngines],
   );
 
+  // Installed plugins do not always register an engine (e.g. disabled).
+  // Let the user open the existing extension without losing the draft.
+  const unavailable = marketplaceEngines.filter((plugin) => {
+    const id = knowledgeEnginePluginId(plugin);
+    return (
+      installedPluginIds.includes(id) &&
+      !engines.some((engine) => engine.plugin_id === id)
+    );
+  });
   const activePluginId = pendingInstall?.pluginId ?? installingPluginId;
   const activeTask = pendingInstall
     ? tasks.find((task) => task.taskId === pendingInstall.taskId)
@@ -187,6 +192,7 @@ export default function KnowledgeEngineGallery({
 
   const handleValueChange = useCallback(
     (nextValue: string) => {
+      setInstalledLabel(null);
       setInstallError(null);
       onValueChange(nextValue);
     },
@@ -200,6 +206,7 @@ export default function KnowledgeEngineGallery({
 
       activeInstallRef.current = true;
       setInstallingPluginId(pluginId);
+      setInstalledLabel(null);
       setInstallError(null);
       try {
         const installed = await installMarketplaceKnowledgeEngine(plugin, {
@@ -214,15 +221,10 @@ export default function KnowledgeEngineGallery({
         });
         onInstalled(installed);
         await loadCatalog();
-        toast.success(
-          t('knowledge.engineInstallSuccess', {
-            engine: extractI18nObject(plugin.label) || plugin.name,
-          }),
-        );
+        setInstalledLabel(extractI18nObject(plugin.label) || plugin.name);
       } catch (error) {
         const message = installErrorMessage(error, t);
         setInstallError(message);
-        toast.error(message);
         const current = readPendingKnowledgeEngineInstall(installScope);
         if (current) resumedTaskRef.current = current.taskId;
       } finally {
@@ -244,7 +246,7 @@ export default function KnowledgeEngineGallery({
   );
 
   const cardClass =
-    'group flex min-h-28 min-w-0 items-center gap-4 rounded-lg border bg-background p-4 text-left shadow-xs transition-colors';
+    'group flex min-h-28 min-w-0 items-center gap-4 rounded-(--lb-radius-card) bg-muted/60 p-4 text-left transition-colors';
 
   return (
     <div className="space-y-8">
@@ -254,21 +256,69 @@ export default function KnowledgeEngineGallery({
             {t('knowledge.installedEngines')}
           </h3>
           <span className="text-xs tabular-nums text-muted-foreground">
-            {engines.length}
+            {engines.length + unavailable.length}
           </span>
+          {unavailable.length > 0 && (
+            <button
+              type="button"
+              disabled={loading || !!activePluginId}
+              className="ml-auto cursor-pointer text-sm font-medium text-(--lb-link) hover:underline disabled:opacity-60"
+              onClick={onRefresh}
+            >
+              {t(loading ? 'common.loading' : 'common.refresh')}
+            </button>
+          )}
         </div>
-        {engines.length === 0 ? (
+        {unavailable.map((plugin) => {
+          const id = knowledgeEnginePluginId(plugin);
+          return (
+            <div
+              key={id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-(--lb-radius-card) bg-amber-500/10 p-4 text-sm text-amber-950 dark:text-amber-100"
+            >
+              <span className="font-medium wrap-anywhere">
+                {t('knowledge.engineUnavailable', {
+                  engine: extractI18nObject(plugin.label) || plugin.name,
+                })}
+              </span>
+              <Link
+                target="_blank"
+                rel="noopener noreferrer"
+                to={`/home/extensions?id=${encodeURIComponent(id)}`}
+                className="inline-flex items-center gap-1 underline underline-offset-4"
+              >
+                {t('market.viewDetails')}
+                <ExternalLink className="size-3.5" />
+              </Link>
+              <p className="w-full">{t('knowledge.engineRecovery')}</p>
+            </div>
+          );
+        })}
+        {installedLabel && (
           <p
             role="status"
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-4 text-center text-sm text-amber-950 dark:text-amber-100"
+            className="flex items-start gap-1.5 text-sm wrap-anywhere text-emerald-700 dark:text-emerald-400"
           >
-            {loading ? t('common.loading') : t('knowledge.noInstalledEngines')}
+            <Check className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            {t('knowledge.engineInstallSuccess', { engine: installedLabel })}
           </p>
+        )}
+        {engines.length === 0 ? (
+          unavailable.length ? null : (
+            <p
+              role="status"
+              className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-4 text-center text-sm text-amber-950 dark:text-amber-100"
+            >
+              {loading
+                ? t('common.loading')
+                : t('knowledge.noInstalledEngines')}
+            </p>
+          )
         ) : (
           <div
             role="radiogroup"
             aria-label={t('knowledge.knowledgeEngine')}
-            className="grid grid-cols-1 gap-3 md:grid-cols-2"
+            className="grid grid-cols-1 gap-3 @2xl/flow:grid-cols-2"
           >
             {engines.map((engine) => {
               const selected = engine.plugin_id === value;
@@ -285,23 +335,24 @@ export default function KnowledgeEngineGallery({
                   onClick={() => handleValueChange(engine.plugin_id)}
                   className={cn(
                     cardClass,
-                    'items-start hover:border-primary/50 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    selected &&
-                      'border-primary bg-primary/5 ring-1 ring-primary',
+                    'cursor-pointer items-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                    selected
+                      ? 'inset-ring inset-ring-ring bg-(--lb-selection) shadow-(--lb-shadow-selected-card)'
+                      : 'inset-ring inset-ring-border hover:bg-muted hover:inset-ring-muted-foreground/50',
                   )}
                 >
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-md border bg-background p-1">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted">
                     <EngineIcon
                       pluginId={engine.plugin_id}
                       className="size-8"
                     />
                   </span>
                   <span className="min-w-0 flex-1 space-y-2">
-                    <span className="block truncate text-sm font-medium">
+                    <span className="block text-sm font-semibold wrap-anywhere">
                       {extractI18nObject(engine.name) || engine.plugin_id}
                     </span>
                     {description && (
-                      <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+                      <span className="line-clamp-2 text-sm leading-5 text-muted-foreground">
                         {description}
                       </span>
                     )}
@@ -310,9 +361,9 @@ export default function KnowledgeEngineGallery({
                     />
                   </span>
                   {selected ? (
-                    <Check className="size-4 shrink-0 text-primary" />
+                    <Check className="size-4 shrink-0 text-(--lb-link)" />
                   ) : (
-                    <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-(--lb-link)" />
                   )}
                 </button>
               );
@@ -323,12 +374,9 @@ export default function KnowledgeEngineGallery({
 
       {children}
 
-      <section
-        className="space-y-3 border-t pt-5"
-        data-engine-group="marketplace"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+      <section className="space-y-3" data-engine-group="marketplace">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="flex min-w-0 items-center gap-3 wrap-anywhere">
             <h3 className="text-sm font-semibold">
               {t('knowledge.marketplaceEngines')}
             </h3>
@@ -342,7 +390,7 @@ export default function KnowledgeEngineGallery({
             href={KNOWLEDGE_ENGINE_MARKETPLACE_URL}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            className="inline-flex items-center gap-1 text-xs wrap-anywhere font-medium text-muted-foreground hover:text-foreground"
           >
             {t('knowledge.viewMarketplace')}
             <ExternalLink className="size-3" aria-hidden="true" />
@@ -365,7 +413,7 @@ export default function KnowledgeEngineGallery({
             </button>
           </p>
         ) : marketplaceOptions.length > 0 ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 @2xl/flow:grid-cols-2">
             {marketplaceOptions.map((plugin) => {
               const pluginId = knowledgeEnginePluginId(plugin);
               const pluginLabel =
@@ -376,23 +424,22 @@ export default function KnowledgeEngineGallery({
                 <div
                   key={pluginId}
                   data-engine={pluginId}
-                  className={cn(cardClass, 'bg-muted/20')}
+                  className={cardClass}
                 >
-                  <img
-                    src={getCloudServiceClientSync().resolveMarketplaceIconURL(
+                  <EngineIcon
+                    marketplaceURL={getCloudServiceClientSync().resolveMarketplaceIconURL(
                       plugin.type,
                       plugin.author,
                       plugin.name,
                       plugin.icon,
                     )}
-                    alt=""
-                    className="size-11 shrink-0 rounded-md border bg-background object-cover p-1"
+                    className="size-10 rounded-xl bg-muted p-1.5"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
+                    <span className="block text-sm font-semibold wrap-anywhere">
                       {pluginLabel}
                     </span>
-                    <span className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                    <span className="mt-1 line-clamp-2 text-sm leading-5 text-muted-foreground">
                       {description}
                     </span>
                   </span>

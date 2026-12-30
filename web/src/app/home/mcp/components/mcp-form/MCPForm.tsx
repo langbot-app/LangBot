@@ -1,6 +1,8 @@
+import { CreateChoice, CreateFlow } from '@/app/home/components/create-flow';
 import EntityLoadState from '@/components/EntityLoadState';
 import React, {
   type ReactNode,
+  useCallback,
   useState,
   useEffect,
   useRef,
@@ -10,9 +12,12 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
+  Globe,
+  Terminal,
   Braces,
   Loader2,
   ShieldAlert,
+  PowerOff,
   Trash2,
   Wrench,
   XCircle,
@@ -45,10 +50,10 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from '@/components/ui/card';
 import { backendClient } from '@/app/infra/http';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ExtensionTabs } from '@/app/home/plugins/components/extension-detail';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import MCPLogs from '@/app/home/mcp/components/mcp-form/MCPLogs';
 import MCPReadme from '@/app/home/mcp/components/mcp-form/MCPReadme';
 import {
@@ -77,7 +82,7 @@ function StatusDisplay({
 }) {
   if (testing) {
     return (
-      <div className="flex items-center gap-2 text-blue-600">
+      <div className="flex items-center gap-2 text-(--lb-link)">
         <Loader2 className="size-5 animate-spin" />
         <span className="font-medium">{t('mcp.testing')}</span>
       </div>
@@ -92,7 +97,7 @@ function StatusDisplay({
       runtimeInfo.error_phase !== 'box_unavailable')
   ) {
     return (
-      <div className="flex items-center gap-2 text-blue-600">
+      <div className="flex items-center gap-2 text-(--lb-link)">
         <Loader2 className="size-5 animate-spin" />
         <span className="font-medium">{t('mcp.connecting')}</span>
       </div>
@@ -107,11 +112,11 @@ function StatusDisplay({
       runtimeInfo.error_message === 'box_disabled_in_config';
     return (
       <div className="space-y-1">
-        <div className="flex items-center gap-2 text-red-600">
+        <div className="flex items-center gap-2 text-destructive">
           <XCircle className="size-5" />
           <span className="font-medium">{t('mcp.connectionFailedStatus')}</span>
         </div>
-        <div className="pl-7 text-sm text-red-500 space-y-0.5">
+        <div className="pl-7 text-sm text-destructive space-y-0.5">
           <div>
             {isDisabledByConfig
               ? t('mcp.boxDisabledStdioRefused')
@@ -159,7 +164,7 @@ function StatusDisplay({
 
   return (
     <div className="space-y-1">
-      <div className="flex items-center gap-2 text-red-600">
+      <div className="flex items-center gap-2 text-destructive">
         <XCircle className="size-5" />
         <span className="font-medium">{t('mcp.connectionFailedStatus')}</span>
       </div>
@@ -205,7 +210,7 @@ function getToolParameters(parameters?: object): ToolParameter[] {
 
 function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
   return (
-    <div className="grid gap-3 pb-6 xl:grid-cols-2">
+    <div className="grid min-w-0 gap-4 pb-6 @2xl:grid-cols-2">
       {tools.map((tool, index) => {
         const parameters = getToolParameters(tool.parameters);
         const visibleParameters = parameters.slice(0, 4);
@@ -215,23 +220,23 @@ function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
         return (
           <div
             key={`${tool.name}-${index}`}
-            className="rounded-lg border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-muted/20"
+            className="rounded-(--lb-radius-card) bg-muted p-5"
           >
             <div className="flex items-start gap-3">
-              <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--lb-selection) text-(--lb-link)">
                 <Wrench className="size-4" />
               </div>
               <div className="min-w-0 flex-1 space-y-3">
                 <div className="min-w-0 space-y-1">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-mono text-sm font-semibold">
+                    <span className="font-mono text-sm font-semibold wrap-anywhere">
                       {tool.name}
                     </span>
                     <Badge variant="secondary" className="h-5 shrink-0 px-1.5">
                       #{index + 1}
                     </Badge>
                   </div>
-                  <p className="line-clamp-4 text-xs leading-relaxed text-muted-foreground">
+                  <p className="text-sm leading-relaxed text-muted-foreground wrap-anywhere">
                     {tool.description || t('market.noDescription')}
                   </p>
                 </div>
@@ -252,7 +257,7 @@ function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
                         <span
                           key={parameter.name}
                           title={parameter.description || parameter.name}
-                          className="inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 text-xs"
+                          className="inline-flex max-w-full items-center gap-1 rounded-md bg-background px-2 py-1 text-xs"
                         >
                           <span className="truncate font-mono">
                             {parameter.name}
@@ -268,7 +273,7 @@ function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
                         </span>
                       ))}
                       {hiddenParameterCount > 0 && (
-                        <span className="inline-flex items-center rounded-md border bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center rounded-md bg-background px-2 py-1 text-xs text-muted-foreground">
                           +{hiddenParameterCount}
                         </span>
                       )}
@@ -301,8 +306,10 @@ function ResourcesList({
   const [resourceContent, setResourceContent] =
     React.useState<MCPResourceContent | null>(null);
   const [loadingContent, setLoadingContent] = React.useState(false);
+  const resourceRequest = useRef(0);
 
   const handleToggleResource = async (uri: string) => {
+    const request = ++resourceRequest.current;
     if (expandedUri === uri) {
       setExpandedUri(null);
       setResourceContent(null);
@@ -319,26 +326,36 @@ function ResourcesList({
         uri,
         65536,
       );
-      if (resp.contents && resp.contents.length > 0) {
+      if (request === resourceRequest.current && resp.contents?.length) {
         setResourceContent(resp.contents[0]);
       }
     } catch {
-      setResourceContent(null);
+      if (request === resourceRequest.current) setResourceContent(null);
     } finally {
-      setLoadingContent(false);
+      if (request === resourceRequest.current) setLoadingContent(false);
     }
   };
 
   return (
     <div className="space-y-2 pb-6">
       {resources.map((resource, index) => (
-        <Card key={index} className="py-3 shadow-none">
-          <CardHeader
-            className="cursor-pointer"
-            onClick={() => handleToggleResource(resource.uri)}
-          >
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-sm">{resource.name}</CardTitle>
+        <Card key={index} className="bg-transparent py-0">
+          <CardHeader className="relative rounded-xl p-4 transition-colors hover:bg-muted focus-within:bg-muted">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              {serverName ? (
+                <button
+                  type="button"
+                  aria-expanded={expandedUri === resource.uri}
+                  onClick={() => handleToggleResource(resource.uri)}
+                  className="cursor-pointer text-sm font-semibold wrap-anywhere after:absolute after:inset-0 hover:text-(--lb-link)"
+                >
+                  {resource.name}
+                </button>
+              ) : (
+                <span className="text-sm font-semibold wrap-anywhere">
+                  {resource.name}
+                </span>
+              )}
               {resource.mime_type && (
                 <span className="text-xs text-muted-foreground font-mono">
                   {resource.mime_type}
@@ -362,7 +379,7 @@ function ResourcesList({
                 </div>
               ) : resourceContent?.type === 'text' && resourceContent.text ? (
                 <div className="space-y-2">
-                  <pre className="text-xs bg-muted p-3 rounded-md overflow-auto max-h-[200px] whitespace-pre-wrap break-all">
+                  <pre className="text-xs border border-border bg-muted/50 p-3 rounded-lg overflow-auto max-h-[200px] whitespace-pre-wrap break-all">
                     {resourceContent.text}
                   </pre>
                   {resourceContent.truncated && (
@@ -410,10 +427,12 @@ function RuntimePanel({
   // to the placeholder when there is genuinely nothing to show.
   if (!runtimeInfo) {
     return (
-      <div className="flex min-h-[280px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-        {content === 'resources'
-          ? t('mcp.noResourcesFound')
-          : t('mcp.noToolsFound')}
+      <div className="flex min-h-[280px] items-center justify-center text-sm text-muted-foreground">
+        {mcpTesting
+          ? t('mcp.testing')
+          : content === 'resources'
+            ? t('mcp.noResourcesFound')
+            : t('mcp.noToolsFound')}
       </div>
     );
   }
@@ -455,7 +474,7 @@ function RuntimePanel({
       )}
 
       {isConnected && empty && (
-        <div className="flex min-h-[220px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+        <div className="flex min-h-[220px] items-center justify-center text-sm text-muted-foreground">
           {content === 'resources'
             ? t('mcp.noResourcesFound')
             : t('mcp.noToolsFound')}
@@ -470,12 +489,10 @@ const getFormSchema = (t: TFunction) =>
     .object({
       name: z
         .string({ error: t('mcp.nameRequired') })
+        .trim()
         .min(1, { message: t('mcp.nameRequired') }),
       mode: z.enum(['stdio', 'remote']),
-      timeout: z
-        .number({ error: t('mcp.timeoutMustBeNumber') })
-        .positive({ message: t('mcp.timeoutMustBePositive') })
-        .default(30),
+      timeout: z.number({ error: t('mcp.timeoutMustBeNumber') }).default(30),
       tool_call_timeout_sec: z
         .number({ error: t('mcp.timeoutMustBeNumber') })
         .nonnegative({ message: t('mcp.timeoutNonNegative') })
@@ -499,7 +516,14 @@ const getFormSchema = (t: TFunction) =>
     })
     .superRefine((data, ctx) => {
       if (data.mode === 'remote') {
-        if (!data.url || data.url.length === 0) {
+        if (data.timeout <= 0) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: t('mcp.timeoutMustBePositive'),
+            path: ['timeout'],
+          });
+        }
+        if (!data.url?.trim()) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: t('mcp.urlRequired'),
@@ -507,7 +531,7 @@ const getFormSchema = (t: TFunction) =>
           });
         }
       } else if (data.mode === 'stdio') {
-        if (!data.command || data.command.length === 0) {
+        if (!data.command?.trim()) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: t('mcp.commandRequired'),
@@ -527,6 +551,9 @@ export type MCPFormDraft = Partial<FormValues>;
 
 interface MCPFormProps {
   initServerName?: string;
+  onCancel?: () => void;
+  beforeCreate?: () => Promise<boolean>;
+  limitReached?: boolean;
   initialDraft?: MCPFormDraft;
   onFormSubmit: () => void;
   onNewServerCreated: (serverName: string) => void;
@@ -540,7 +567,10 @@ interface MCPFormProps {
    * render the Save button outside this component should disable it. */
   onSaveBlockedChange?: (blocked: boolean) => void;
   layout?: 'stacked' | 'split';
-  sideHeader?: ReactNode;
+  activeTab?: string;
+  onTabChange?: (value: string) => void;
+  readOnly?: boolean;
+  serverEnabled?: boolean;
   sideFooter?: ReactNode;
 }
 
@@ -552,6 +582,9 @@ export interface MCPFormHandle {
 const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   {
     initServerName,
+    onCancel,
+    beforeCreate,
+    limitReached,
     initialDraft,
     onFormSubmit,
     onNewServerCreated,
@@ -562,12 +595,15 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     onPersistedTestComplete,
     onSaveBlockedChange,
     layout = 'stacked',
-    sideHeader,
+    activeTab = 'tools',
+    onTabChange,
+    readOnly = false,
+    serverEnabled = true,
     sideFooter,
   },
   ref,
 ) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const formSchema = getFormSchema(t);
   const isEditMode = !!initServerName;
   const initialDraftRef = useRef(initialDraft);
@@ -593,14 +629,32 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     { key: string; type: 'string' | 'number' | 'boolean'; value: string }[]
   >([]);
   const [stdioArgs, setStdioArgs] = useState<{ value: string }[]>([]);
+  const [step, setStep] = useState(0);
+  const [advanced, setAdvanced] = useState(false);
+  // Keep remote headers separate from local environment variables across Back.
+  const previousArgs = useRef<typeof extraArgs>([]);
   const [mcpTesting, setMcpTesting] = useState(false);
-  const [runtimeInfo, setRuntimeInfo] = useState<MCPServerRuntimeInfo | null>(
+  const [liveRuntime, setRuntimeInfo] = useState<MCPServerRuntimeInfo | null>(
     null,
+  );
+  // A draft test runs in a transient session. Keep the result separate from
+  // the saved connection status and never read its resources on the live server.
+  const [draftResult, setDraftResult] = useState<MCPServerRuntimeInfo | null>(
+    null,
+  );
+  const runtimeInfo = draftResult ?? liveRuntime;
+  const testVersion = useRef(0);
+  const testTimer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      ++testVersion.current;
+      window.clearTimeout(testTimer.current);
+    },
+    [],
   );
   // README markdown captured from LangBot Space at install time, surfaced in
   // the Docs tab of the detail panel. Empty for manually-created servers.
   const [readme, setReadme] = useState<string>('');
-  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const watchMode = form.watch('mode');
   const {
     loading: boxLoading,
@@ -635,18 +689,98 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   }, [mcpTesting, onTestingChange]);
 
   useEffect(() => {
-    onRuntimeInfoChange?.(runtimeInfo);
-  }, [onRuntimeInfoChange, runtimeInfo]);
+    onRuntimeInfoChange?.(liveRuntime);
+  }, [onRuntimeInfoChange, liveRuntime]);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      testMcp: () => testMcp(),
-      isTesting: mcpTesting,
-    }),
-    // Form values are read through form.getValues(); policy and runtime health
-    // remain closure values and must refresh the imperative handler.
-    [mcpTesting, mcpStdioEnabled, boxAvailable],
+  useImperativeHandle(ref, () => ({
+    testMcp: () => testMcp(),
+    isTesting: mcpTesting,
+  }));
+
+  const { reset } = form;
+  const loadServerForEdit = useCallback(
+    async (serverName: string) => {
+      try {
+        const { server } = await backendClient.getMCPServer(serverName);
+
+        // Transport selection collapsed to two modes: 'stdio' (local) and
+        // 'remote' (URL, auto-detected transport). Servers persisted under the
+        // legacy 'sse'/'http' modes are surfaced as 'remote' so they remain
+        // editable; saving rewrites them to 'remote'.
+        const isRemote = server.mode !== 'stdio';
+
+        const formValues: FormValues = {
+          name: server.name.replace(/__/g, '/'),
+          mode: isRemote ? 'remote' : 'stdio',
+          url: '',
+          command: '',
+          args: [],
+          timeout: 30,
+          tool_call_timeout_sec: 300,
+          ssereadtimeout: 300,
+          extra_args: [],
+        };
+
+        if (typeof server.extra_args.tool_call_timeout_sec === 'number') {
+          formValues.tool_call_timeout_sec =
+            server.extra_args.tool_call_timeout_sec;
+        }
+
+        let newExtraArgs: {
+          key: string;
+          type: 'string' | 'number' | 'boolean';
+          value: string;
+        }[] = [];
+        let newStdioArgs: { value: string }[] = [];
+
+        if (isRemote) {
+          formValues.url = server.extra_args.url;
+          if (typeof server.extra_args.timeout === 'number') {
+            formValues.timeout = server.extra_args.timeout;
+          }
+
+          if (server.extra_args.headers) {
+            newExtraArgs = Object.entries(server.extra_args.headers).map(
+              ([key, value]) => ({
+                key,
+                type: 'string' as const,
+                value: String(value),
+              }),
+            );
+            formValues.extra_args = newExtraArgs;
+          }
+        } else {
+          formValues.command = server.extra_args.command;
+          newStdioArgs = (server.extra_args.args || []).map((arg: string) => ({
+            value: arg,
+          }));
+          formValues.args = newStdioArgs;
+
+          if (server.extra_args.env) {
+            newExtraArgs = Object.entries(server.extra_args.env).map(
+              ([key, value]) => ({
+                key,
+                type: 'string' as const,
+                value: String(value),
+              }),
+            );
+            formValues.extra_args = newExtraArgs;
+          }
+        }
+
+        setAdvanced(Boolean(server.unfilled_inputs?.length));
+        setExtraArgs(newExtraArgs);
+        setStdioArgs(newStdioArgs);
+        reset(formValues);
+        setRuntimeInfo(server.runtime_info ?? null);
+        setReadme(server.readme ?? '');
+      } catch (error) {
+        setLoadFailed(true);
+        console.error('Failed to load server:', error);
+        toast.error(i18n.t('mcp.loadFailed'));
+      }
+    },
+    [reset, i18n],
   );
 
   useEffect(() => {
@@ -659,7 +793,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         setInitialDataLoaded(true);
       });
     } else {
-      form.reset({
+      reset({
         name: '',
         mode: 'remote',
         url: '',
@@ -676,137 +810,58 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       setRuntimeInfo(null);
       isInitializing.current = false;
     }
-
-    return () => {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-        pollingIntervalRef.current = null;
-      }
-    };
-  }, [initServerName, loadAttempt]);
+  }, [initServerName, isEditMode, loadAttempt, loadServerForEdit, reset]);
 
   useEffect(() => {
-    if (!onDraftChange || isEditMode) return;
-
-    const subscription = form.watch((values) => {
-      onDraftChange({
-        ...values,
-        extra_args: extraArgs,
-        args: stdioArgs,
-      } as MCPFormDraft);
+    const subscription = form.watch(() => {
+      ++testVersion.current;
+      window.clearTimeout(testTimer.current);
+      setMcpTesting(false);
+      setDraftResult(null);
+      if (!isEditMode) onDraftChange?.(form.getValues());
     });
-
     return () => subscription.unsubscribe();
-  }, [form, isEditMode, onDraftChange, extraArgs, stdioArgs]);
+  }, [form, isEditMode, onDraftChange]);
 
-  useEffect(() => {
-    if (
-      !isEditMode ||
-      !initServerName ||
-      !runtimeInfo ||
-      runtimeInfo.status !== MCPSessionStatus.CONNECTING
-    ) {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-        pollingIntervalRef.current = null;
-      }
-      return;
-    }
-
-    if (!pollingIntervalRef.current) {
-      pollingIntervalRef.current = setInterval(() => {
-        loadServerForEdit(initServerName);
-      }, 3000);
-    }
-
-    return () => {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-        pollingIntervalRef.current = null;
-      }
-    };
-  }, [isEditMode, initServerName, runtimeInfo?.status]);
-
-  async function loadServerForEdit(serverName: string) {
+  // Poll only the live state. Refreshing the whole form can wipe unsaved
+  // header values while a server is connecting.
+  const wasEnabled = useRef(serverEnabled);
+  const runtimeVersion = useRef(0);
+  const refreshRuntime = useCallback(async (name: string) => {
+    const version = ++runtimeVersion.current;
     try {
-      const { server } = await backendClient.getMCPServer(serverName);
-
-      // Transport selection collapsed to two modes: 'stdio' (local) and
-      // 'remote' (URL, auto-detected transport). Servers persisted under the
-      // legacy 'sse'/'http' modes are surfaced as 'remote' so they remain
-      // editable; saving rewrites them to 'remote'.
-      const isRemote = server.mode !== 'stdio';
-
-      const formValues: FormValues = {
-        name: server.name.replace(/__/g, '/'),
-        mode: isRemote ? 'remote' : 'stdio',
-        url: '',
-        command: '',
-        args: [],
-        timeout: 30,
-        tool_call_timeout_sec: 300,
-        ssereadtimeout: 300,
-        extra_args: [],
-      };
-
-      if (typeof server.extra_args.tool_call_timeout_sec === 'number') {
-        formValues.tool_call_timeout_sec =
-          server.extra_args.tool_call_timeout_sec;
-      }
-
-      let newExtraArgs: {
-        key: string;
-        type: 'string' | 'number' | 'boolean';
-        value: string;
-      }[] = [];
-      let newStdioArgs: { value: string }[] = [];
-
-      if (isRemote) {
-        formValues.url = server.extra_args.url;
-        if (typeof server.extra_args.timeout === 'number') {
-          formValues.timeout = server.extra_args.timeout;
-        }
-
-        if (server.extra_args.headers) {
-          newExtraArgs = Object.entries(server.extra_args.headers).map(
-            ([key, value]) => ({
-              key,
-              type: 'string' as const,
-              value: String(value),
-            }),
-          );
-          formValues.extra_args = newExtraArgs;
-        }
-      } else {
-        formValues.command = server.extra_args.command;
-        newStdioArgs = (server.extra_args.args || []).map((arg: string) => ({
-          value: arg,
-        }));
-        formValues.args = newStdioArgs;
-
-        if (server.extra_args.env) {
-          newExtraArgs = Object.entries(server.extra_args.env).map(
-            ([key, value]) => ({
-              key,
-              type: 'string' as const,
-              value: String(value),
-            }),
-          );
-          formValues.extra_args = newExtraArgs;
-        }
-      }
-
-      setExtraArgs(newExtraArgs);
-      setStdioArgs(newStdioArgs);
-      form.reset(formValues);
-      setRuntimeInfo(server.runtime_info ?? null);
-      setReadme(server.readme ?? '');
-    } catch (error) {
-      setLoadFailed(true);
-      console.error('Failed to load server:', error);
-      toast.error(t('mcp.loadFailed'));
+      const { server } = await backendClient.getMCPServer(name);
+      if (version === runtimeVersion.current)
+        setRuntimeInfo(server.runtime_info ?? null);
+    } catch {
+      // A transient poll failure must not replace or reset the editor.
     }
-  }
+  }, []);
+  useEffect(() => {
+    const toggled = wasEnabled.current !== serverEnabled;
+    wasEnabled.current = serverEnabled;
+    if (!initServerName || !serverEnabled || mcpTesting) return;
+    if (toggled) {
+      setDraftResult(null);
+      void refreshRuntime(initServerName);
+    }
+    const timer =
+      liveRuntime?.status === MCPSessionStatus.CONNECTING
+        ? window.setInterval(() => {
+            void refreshRuntime(initServerName);
+          }, 3000)
+        : undefined;
+    return () => {
+      runtimeVersion.current = runtimeVersion.current + 1;
+      window.clearInterval(timer);
+    };
+  }, [
+    initServerName,
+    serverEnabled,
+    mcpTesting,
+    liveRuntime?.status,
+    refreshRuntime,
+  ]);
 
   async function handleFormSubmit(value: z.infer<typeof formSchema>) {
     // Belt-and-suspenders: even though the Save button is disabled when
@@ -819,6 +874,11 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       toast.error(t('mcp.stdioBlockedByBoxToast'));
       return;
     }
+    if (
+      !isEditMode &&
+      (limitReached || (beforeCreate && !(await beforeCreate())))
+    )
+      return;
     try {
       let serverConfig: MCPServer;
       const serverName =
@@ -833,7 +893,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         serverConfig = {
           name: serverName,
           mode: 'remote',
-          enable: true,
+          enable: serverEnabled,
           extra_args: {
             url: value.url!,
             headers,
@@ -850,7 +910,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         serverConfig = {
           name: serverName,
           mode: 'stdio',
-          enable: true,
+          enable: serverEnabled,
           extra_args: {
             command: value.command!,
             args: value.args?.map((arg) => arg.value) || [],
@@ -864,6 +924,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         await backendClient.updateMCPServer(initServerName, serverConfig);
         toast.success(t('mcp.updateSuccess'));
         form.reset(form.getValues());
+        void refreshRuntime(initServerName);
         onFormSubmit();
       } else {
         await backendClient.createMCPServer(serverConfig);
@@ -880,14 +941,24 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   }
 
   async function testMcp() {
+    const version = ++testVersion.current;
+    const shouldTestPersistedServer =
+      isEditMode &&
+      !!initServerName &&
+      !form.formState.isDirty &&
+      serverEnabled;
     setMcpTesting(true);
+    setDraftResult(null);
 
     const showConnectionFailure = (
       message: string,
       info?: MCPServerRuntimeInfo,
     ) => {
       toast.error(t('mcp.connectionFailedStatus'));
-      setRuntimeInfo({
+      const setResult = shouldTestPersistedServer
+        ? setRuntimeInfo
+        : setDraftResult;
+      setResult({
         tool_count: 0,
         tools: [],
         resource_count: 0,
@@ -910,19 +981,9 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         setMcpTesting(false);
         return;
       }
-      // Read every field via form.getValues() rather than the captured
-      // `stdioArgs` / `extraArgs` state. testMcp() is invoked through an
-      // imperative handle (formRef.current.testMcp()) whose closure is only
-      // refreshed when [mcpTesting] changes, so reading the React state here
-      // would use a stale snapshot — on the detail page that snapshot is the
-      // empty initial [], which dropped stdio args entirely and launched
-      // `uvx` with no package (exit 2 / "Connection closed", no detail).
-      // The form values are kept in sync on every edit and on load, so they
-      // are always current.
+      // The form is the source of truth for both draft tests and persisted tests.
       const serverName =
         isEditMode && initServerName ? initServerName : form.getValues('name');
-      const shouldTestPersistedServer =
-        isEditMode && !!initServerName && !form.formState.isDirty;
       const formExtraArgs = form.getValues('extra_args') ?? [];
       const formStdioArgs = form.getValues('args') ?? [];
       let extraArgsData: MCPServerExtraArgsRemote | MCPServerExtraArgsStdio;
@@ -966,12 +1027,12 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         throw new Error(t('mcp.noTaskId'));
       }
 
-      const interval = setInterval(async () => {
+      const checkTest = async () => {
         try {
           const taskResp = await backendClient.getAsyncTask(task_id);
 
+          if (version !== testVersion.current) return;
           if (taskResp.runtime?.done) {
-            clearInterval(interval);
             setMcpTesting(false);
 
             if (taskResp.runtime.exception) {
@@ -985,7 +1046,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
               }
             } else {
               if (shouldTestPersistedServer) {
-                await loadServerForEdit(serverName);
+                await refreshRuntime(serverName);
                 await onPersistedTestComplete?.(serverName);
               } else {
                 // Transient tests have no persisted server to reload tools from.
@@ -996,14 +1057,16 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
                 const runtimeInfoFromTest = taskResp.task_context?.metadata
                   ?.runtime_info as MCPServerRuntimeInfo | undefined;
                 if (runtimeInfoFromTest) {
-                  setRuntimeInfo(runtimeInfoFromTest);
+                  setDraftResult(runtimeInfoFromTest);
                 }
               }
               toast.success(t('mcp.testSuccess'));
             }
+          } else {
+            testTimer.current = window.setTimeout(checkTest, 1000);
           }
         } catch (err) {
-          clearInterval(interval);
+          if (version !== testVersion.current) return;
           setMcpTesting(false);
           const errorMsg =
             (err as CustomApiError).msg ||
@@ -1011,8 +1074,11 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
             t('mcp.getTaskFailed');
           showConnectionFailure(errorMsg);
         }
-      }, 1000);
+      };
+      if (version === testVersion.current)
+        testTimer.current = window.setTimeout(checkTest, 1000);
     } catch (err) {
+      if (version !== testVersion.current) return;
       setMcpTesting(false);
       const errorMsg =
         (err as CustomApiError).msg ||
@@ -1073,251 +1139,281 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     form.setValue('args', newArgs, { shouldDirty: !isInitializing.current });
   };
 
-  const configSection = (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          {isEditMode ? t('mcp.editServer') : t('mcp.createServer')}
-        </CardTitle>
-        <CardDescription>{t('mcp.extraParametersDescription')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <FormField
-          control={form.control}
-          name="name"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>
-                {t('mcp.name')}
-                <span className="text-destructive">*</span>
-              </FormLabel>
-              <FormControl>
-                <Input {...field} disabled={isEditMode} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="mode"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('mcp.serverMode')}</FormLabel>
-              <Select
-                onValueChange={field.onChange}
-                defaultValue={field.value}
-                value={field.value}
-              >
-                <FormControl>
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('mcp.selectMode')} />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  <SelectItem value="remote">{t('mcp.remote')}</SelectItem>
-                  <SelectItem
-                    value="stdio"
-                    disabled={!mcpStdioEnabled || !boxAvailable}
-                  >
-                    {t('mcp.local')}
-                    {!mcpStdioEnabled ? (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        ({t('mcp.disabledByPolicy')})
-                      </span>
-                    ) : !boxAvailable ? (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        ({t('mcp.boxRequired')})
-                      </span>
-                    ) : null}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <FormDescription>
-                {watchMode === 'stdio'
-                  ? t('mcp.localModeDescription')
-                  : t('mcp.remoteModeDescription')}
-              </FormDescription>
-              {stdioBlockedByPolicy && (
-                <div
-                  role="alert"
-                  className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
-                >
-                  {t('mcp.stdioDisabledByPolicy')}
-                </div>
-              )}
-              {stdioBlockedByBox && (
-                <BoxUnavailableNotice
-                  hint={boxHint}
-                  reason={boxReason}
-                  className="mt-2"
-                />
-              )}
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="tool_call_timeout_sec"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('mcp.toolCallTimeout')}</FormLabel>
-              <FormControl>
-                <Input
-                  type="number"
-                  min={0}
-                  step={1}
-                  placeholder="300"
-                  {...field}
-                  onChange={(e) => field.onChange(Number(e.target.value))}
-                />
-              </FormControl>
-              <FormDescription>
-                {t('mcp.toolCallTimeoutDescription')}
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        {watchMode === 'remote' && (
-          <>
-            <FormField
-              control={form.control}
-              name="url"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    {t('mcp.url')}
-                    <span className="text-destructive">*</span>
-                  </FormLabel>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      placeholder={t('mcp.remoteUrlPlaceholder')}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {t('mcp.remoteUrlDescription')}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="timeout"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('mcp.timeout')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      placeholder={t('mcp.timeout')}
-                      {...field}
-                      onChange={(e) => field.onChange(Number(e.target.value))}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </>
-        )}
-
-        {watchMode === 'stdio' && (
-          <>
-            <FormField
-              control={form.control}
-              name="command"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    {t('mcp.command')}
-                    <span className="text-destructive">*</span>
-                  </FormLabel>
-                  <FormControl>
-                    <Input {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormItem>
-              <FormLabel>{t('mcp.args')}</FormLabel>
-              <div className="space-y-2">
-                {stdioArgs.map((arg, index) => (
-                  <div key={index} className="flex gap-2">
-                    <Input
-                      placeholder={t('mcp.args')}
-                      value={arg.value}
-                      onChange={(e) => updateStdioArg(index, e.target.value)}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="shrink-0 text-red-500 hover:text-red-600"
-                      onClick={() => removeStdioArg(index)}
-                    >
-                      <Trash2 className="size-5" />
-                    </Button>
-                  </div>
-                ))}
-                <Button type="button" variant="outline" onClick={addStdioArg}>
-                  {t('mcp.addArgument')}
-                </Button>
-              </div>
-            </FormItem>
-          </>
-        )}
-
+  // Switching transport must not copy remote headers into local environment variables.
+  const selectMode = (mode: FormValues['mode']) => {
+    if (mode === watchMode) return;
+    const restored = previousArgs.current;
+    previousArgs.current = extraArgs;
+    setExtraArgs(restored);
+    form.setValue('extra_args', restored, { shouldDirty: true });
+    form.setValue('mode', mode, { shouldDirty: true });
+    form.clearErrors();
+  };
+  const showErrors = (errors: typeof form.formState.errors) => {
+    if (errors.timeout || errors.tool_call_timeout_sec || errors.extra_args)
+      setAdvanced(true);
+    if (isEditMode) onTabChange?.('config');
+  };
+  const nameField = (
+    <FormField
+      control={form.control}
+      name="name"
+      render={({ field }) => (
         <FormItem>
           <FormLabel>
-            {watchMode === 'remote' ? t('mcp.headers') : t('mcp.env')}
+            {t('mcp.name')}
+            <span className="text-destructive">*</span>
           </FormLabel>
-          <div className="space-y-2">
-            {extraArgs.map((arg, index) => (
-              <div key={index} className="flex gap-2">
-                <Input
-                  placeholder={t('models.keyName')}
-                  value={arg.key}
-                  onChange={(e) => updateExtraArg(index, 'key', e.target.value)}
-                />
-                <Input
-                  placeholder={t('models.value')}
-                  value={arg.value}
-                  onChange={(e) =>
-                    updateExtraArg(index, 'value', e.target.value)
-                  }
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0 text-red-500 hover:text-red-600"
-                  onClick={() => removeExtraArg(index)}
-                >
-                  <Trash2 className="size-5" />
-                </Button>
-              </div>
-            ))}
-            <Button type="button" variant="outline" onClick={addExtraArg}>
-              {watchMode === 'remote' ? t('mcp.addHeader') : t('mcp.addEnvVar')}
-            </Button>
-          </div>
+          <FormControl>
+            <Input
+              {...field}
+              autoFocus={!isEditMode && layout === 'stacked'}
+              disabled={isEditMode}
+            />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const modeField = (
+    <FormField
+      control={form.control}
+      name="mode"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('mcp.serverMode')}</FormLabel>
+          <Select
+            onValueChange={selectMode}
+            defaultValue={field.value}
+            value={field.value}
+          >
+            <FormControl>
+              <SelectTrigger>
+                <SelectValue placeholder={t('mcp.selectMode')} />
+              </SelectTrigger>
+            </FormControl>
+            <SelectContent>
+              <SelectItem value="remote">{t('mcp.remote')}</SelectItem>
+              <SelectItem
+                value="stdio"
+                disabled={!mcpStdioEnabled || !boxAvailable}
+              >
+                {t('mcp.local')}
+                {!mcpStdioEnabled ? (
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    ({t('mcp.disabledByPolicy')})
+                  </span>
+                ) : !boxAvailable ? (
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    ({t('mcp.boxRequired')})
+                  </span>
+                ) : null}
+              </SelectItem>
+            </SelectContent>
+          </Select>
           <FormDescription>
-            {t('mcp.extraParametersDescription')}
+            {watchMode === 'stdio'
+              ? t('mcp.localModeDescription')
+              : t('mcp.remoteModeDescription')}
+          </FormDescription>
+          {stdioBlockedByPolicy && (
+            <div
+              role="alert"
+              className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
+            >
+              {t('mcp.stdioDisabledByPolicy')}
+            </div>
+          )}
+          {stdioBlockedByBox && (
+            <BoxUnavailableNotice
+              hint={boxHint}
+              reason={boxReason}
+              className="mt-2"
+            />
+          )}
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const toolTimeout = (
+    <FormField
+      control={form.control}
+      name="tool_call_timeout_sec"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('mcp.toolCallTimeout')}</FormLabel>
+          <FormControl>
+            <Input
+              type="number"
+              min={0}
+              step={1}
+              placeholder="300"
+              {...field}
+              onChange={(e) => field.onChange(Number(e.target.value))}
+            />
+          </FormControl>
+          <FormDescription>
+            {t('mcp.toolCallTimeoutDescription')}
           </FormDescription>
           <FormMessage />
         </FormItem>
-      </CardContent>
-    </Card>
+      )}
+    />
+  );
+  const remoteTimeout = (
+    <FormField
+      control={form.control}
+      name="timeout"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('mcp.timeout')}</FormLabel>
+          <FormControl>
+            <Input
+              type="number"
+              placeholder={t('mcp.timeout')}
+              {...field}
+              onChange={(e) => field.onChange(Number(e.target.value))}
+            />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const remoteAddress = (
+    <FormField
+      control={form.control}
+      name="url"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>
+            {t('mcp.url')}
+            <span className="text-destructive">*</span>
+          </FormLabel>
+          <FormControl>
+            <Input {...field} placeholder={t('mcp.remoteUrlPlaceholder')} />
+          </FormControl>
+          <FormDescription>{t('mcp.remoteUrlDescription')}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const localCommand = (
+    <>
+      {watchMode === 'stdio' && (
+        <>
+          <FormField
+            control={form.control}
+            name="command"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>
+                  {t('mcp.command')}
+                  <span className="text-destructive">*</span>
+                </FormLabel>
+                <FormControl>
+                  <Input {...field} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormItem>
+            <FormLabel>{t('mcp.args')}</FormLabel>
+            <div className="space-y-2">
+              {stdioArgs.map((arg, index) => (
+                <div key={index} className="flex gap-2">
+                  <Input
+                    placeholder={t('mcp.args')}
+                    value={arg.value}
+                    onChange={(e) => updateStdioArg(index, e.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="shrink-0 text-destructive hover:text-destructive"
+                    onClick={() => removeStdioArg(index)}
+                  >
+                    <Trash2 className="size-5" />
+                  </Button>
+                </div>
+              ))}
+              <Button type="button" variant="outline" onClick={addStdioArg}>
+                {t('mcp.addArgument')}
+              </Button>
+            </div>
+          </FormItem>
+        </>
+      )}
+    </>
+  );
+  const parameters = (
+    <FormItem>
+      <FormLabel>
+        {watchMode === 'remote' ? t('mcp.headers') : t('mcp.env')}
+      </FormLabel>
+      <div className="space-y-2">
+        {extraArgs.map((arg, index) => (
+          <div key={index} className="flex gap-2">
+            <Input
+              placeholder={t('models.keyName')}
+              value={arg.key}
+              onChange={(e) => updateExtraArg(index, 'key', e.target.value)}
+            />
+            <Input
+              placeholder={t('models.value')}
+              value={arg.value}
+              onChange={(e) => updateExtraArg(index, 'value', e.target.value)}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="shrink-0 text-destructive hover:text-destructive"
+              onClick={() => removeExtraArg(index)}
+            >
+              <Trash2 className="size-5" />
+            </Button>
+          </div>
+        ))}
+        <Button type="button" variant="outline" onClick={addExtraArg}>
+          {watchMode === 'remote' ? t('mcp.addHeader') : t('mcp.addEnvVar')}
+        </Button>
+      </div>
+      <FormDescription>{t('mcp.extraParametersDescription')}</FormDescription>
+      <FormMessage />
+    </FormItem>
+  );
+
+  const advancedSettings = (
+    <details
+      open={advanced}
+      onToggle={(e) => setAdvanced(e.currentTarget.open)}
+      className="space-y-4 rounded-(--lb-radius-card) border border-border bg-muted/40 p-4"
+    >
+      <summary className="cursor-pointer text-sm font-medium">
+        {t('common.advancedSettings')} ·{' '}
+        {t(watchMode === 'stdio' ? 'mcp.env' : 'mcp.headers')}
+      </summary>
+      {parameters}
+      {toolTimeout}
+      {watchMode === 'remote' && remoteTimeout}
+    </details>
+  );
+
+  const configSection = (
+    <section className="space-y-5 pt-4">
+      <h2 className="text-lg font-semibold">{t('mcp.editServer')}</h2>
+      {nameField}
+      {modeField}
+      {watchMode === 'remote' ? remoteAddress : localCommand}
+      {advancedSettings}
+    </section>
   );
 
   const persistedServerName =
@@ -1327,18 +1423,39 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     <RuntimePanel
       mcpTesting={mcpTesting}
       runtimeInfo={runtimeInfo}
-      serverName={persistedServerName}
+      serverName={draftResult ? '' : persistedServerName}
       t={t}
     />
   );
 
-  // In edit mode the right side shows a tablist switching between the live
-  // Tools/resources lists and the Docs (README captured from LangBot Space at install).
-  // Create mode has neither, so it falls back to the bare runtime placeholder.
-  // Counts live in the tab labels (only when connected); the panel
-  // body itself no longer repeats a title/subtitle.
+  // The backend can retain a "connecting" snapshot on an inactive server.
+  // A transient draft test still needs its own result, even in that state.
+  const inactive = !serverEnabled && !mcpTesting && !draftResult;
+  const disabledPanel = (
+    <div
+      role="status"
+      className="flex min-h-52 flex-col items-center justify-center gap-2 rounded-(--lb-radius-card) bg-muted/50 px-6 py-8 text-center text-sm"
+    >
+      <PowerOff className="mb-1 size-5 text-muted-foreground" />
+      <p className="font-medium">{t('mcp.statusDisabled')}</p>
+      <p className="max-w-sm text-muted-foreground">
+        {t('extensionUx.disabledTools')}
+      </p>
+      <Button
+        className="mt-2"
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => onTabChange?.('config')}
+      >
+        {t('bots.configuration')}
+      </Button>
+    </div>
+  );
   const runtimeConnected =
-    !mcpTesting && runtimeInfo?.status === MCPSessionStatus.CONNECTED;
+    !inactive &&
+    !mcpTesting &&
+    runtimeInfo?.status === MCPSessionStatus.CONNECTED;
   const toolsCount = runtimeInfo?.tools?.length ?? 0;
   const resourcesCount = runtimeInfo?.resources?.length ?? 0;
   const toolsTabLabel = runtimeConnected
@@ -1348,50 +1465,62 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     ? `${t('mcp.tabResources')} ${resourcesCount}`
     : t('mcp.tabResources');
 
+  const tabs: [string, string][] = [
+    ['tools', toolsTabLabel],
+    ['resources', resourcesTabLabel],
+    ['config', t('bots.configuration')],
+    ['docs', t('mcp.tabDocs')],
+    ['logs', t('mcp.tabLogs')],
+  ];
   const detailPanel = isEditMode ? (
-    <Tabs defaultValue="tools" className="flex h-full min-h-0 flex-col">
-      <TabsList>
-        <TabsTrigger value="docs" className="flex-none px-4">
-          {t('mcp.tabDocs')}
-        </TabsTrigger>
-        <TabsTrigger value="tools" className="flex-none px-4">
-          {toolsTabLabel}
-        </TabsTrigger>
-        <TabsTrigger value="resources" className="flex-none px-4">
-          {resourcesTabLabel}
-        </TabsTrigger>
-        <TabsTrigger value="logs" className="flex-none px-4">
-          {t('mcp.tabLogs')}
-        </TabsTrigger>
-      </TabsList>
-      <TabsContent value="docs" className="mt-4 min-h-0 flex-1 overflow-y-auto">
+    <Tabs
+      value={tabs.some(([value]) => value === activeTab) ? activeTab : 'tools'}
+      onValueChange={onTabChange}
+      className="gap-0"
+    >
+      <ExtensionTabs tabs={tabs} />
+      <TabsContent
+        value="config"
+        forceMount
+        className="mx-auto w-full max-w-3xl space-y-6 data-[state=inactive]:hidden"
+      >
+        <fieldset disabled={readOnly} className="min-w-0">
+          {configSection}
+        </fieldset>
+        {sideFooter}
+      </TabsContent>
+      <TabsContent value="docs" className="min-w-0">
         <MCPReadme readme={readme} />
       </TabsContent>
+      {(['tools', 'resources'] as const).map((content) => (
+        <TabsContent key={content} value={content} className="min-w-0">
+          {inactive ? (
+            disabledPanel
+          ) : (
+            <>
+              {draftResult && (
+                <p
+                  role="status"
+                  className="mb-3 rounded-xl bg-(--lb-selection) px-3 py-2 text-sm text-(--lb-link)"
+                >
+                  {t('extensionUx.draftResult')}
+                </p>
+              )}
+              <RuntimePanel
+                mcpTesting={mcpTesting}
+                runtimeInfo={runtimeInfo}
+                serverName={draftResult ? '' : persistedServerName}
+                content={content}
+                t={t}
+              />
+            </>
+          )}
+        </TabsContent>
+      ))}
       <TabsContent
-        value="tools"
-        className="mt-4 min-h-0 flex-1 overflow-y-auto"
+        value="logs"
+        className="h-[max(24rem,calc(100dvh-22rem))] min-w-0 flex-none overflow-y-auto"
       >
-        <RuntimePanel
-          mcpTesting={mcpTesting}
-          runtimeInfo={runtimeInfo}
-          serverName={persistedServerName}
-          content="tools"
-          t={t}
-        />
-      </TabsContent>
-      <TabsContent
-        value="resources"
-        className="mt-4 min-h-0 flex-1 overflow-y-auto"
-      >
-        <RuntimePanel
-          mcpTesting={mcpTesting}
-          runtimeInfo={runtimeInfo}
-          serverName={persistedServerName}
-          content="resources"
-          t={t}
-        />
-      </TabsContent>
-      <TabsContent value="logs" className="mt-4 min-h-0 flex-1 overflow-y-auto">
         {persistedServerName && <MCPLogs serverName={persistedServerName} />}
       </TabsContent>
     </Tabs>
@@ -1405,23 +1534,97 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     );
   if (!initialDataLoaded || boxLoading) return <EntityLoadState />;
 
-  if (layout === 'split') {
+  if (!isEditMode) {
+    const local = watchMode === 'stdio';
+    const busy = mcpTesting || form.formState.isSubmitting;
+    const compact = layout !== 'split';
+    const blocked = busy || stdioBlocked || limitReached;
+    const next = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!blocked && (await form.trigger('name', { shouldFocus: true })))
+        setStep(1);
+    };
     return (
       <Form {...form}>
         <form
           id="mcp-form"
-          onSubmit={form.handleSubmit(handleFormSubmit)}
-          className="flex h-full min-h-0 max-w-full flex-col gap-6 overflow-y-auto lg:flex-row lg:overflow-hidden"
+          className={compact ? undefined : 'h-full overflow-y-auto'}
+          noValidate
+          onSubmit={
+            step === 0 ? next : form.handleSubmit(handleFormSubmit, showErrors)
+          }
         >
-          <div className="space-y-5 pb-6 lg:min-h-0 lg:w-[360px] lg:flex-shrink-0 lg:overflow-y-auto lg:overflow-x-hidden xl:w-[400px]">
-            {sideHeader}
-            {configSection}
-            {sideFooter}
-          </div>
-          <div className="hidden w-px shrink-0 bg-border lg:block" />
-          <div className="min-w-0 flex-1 pb-6 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden">
-            {detailPanel}
-          </div>
+          <CreateFlow
+            compact={compact}
+            step={step}
+            steps={[t('mcp.serverMode'), t('extensionUx.connect')]}
+            title={step === 0 ? t('mcp.createServer') : form.getValues('name')}
+            description={step === 1 ? t('extensionUx.test') : undefined}
+            onCancel={busy ? undefined : onCancel}
+            onBack={step === 1 && !busy ? () => setStep(0) : undefined}
+            actions={
+              <>
+                {step === 1 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || stdioBlocked}
+                    onClick={form.handleSubmit(testMcp, showErrors)}
+                  >
+                    {mcpTesting && <Loader2 className="animate-spin" />}
+                    {t('common.test')}
+                  </Button>
+                )}
+                <Button type="submit" disabled={blocked}>
+                  {step === 0 ? t('common.next') : t('common.submit')}
+                </Button>
+              </>
+            }
+          >
+            <fieldset disabled={busy} className="min-w-0 space-y-5">
+              {step === 0 ? (
+                <>
+                  {nameField}
+                  <div
+                    role="group"
+                    aria-label={t('mcp.serverMode')}
+                    className="space-y-3"
+                  >
+                    <CreateChoice
+                      icon={<Globe />}
+                      title={t('mcp.remote')}
+                      selected={!local}
+                      description={t('mcp.remoteModeDescription')}
+                      onClick={() => selectMode('remote')}
+                    />
+                    <CreateChoice
+                      icon={<Terminal />}
+                      title={t('mcp.local')}
+                      selected={local}
+                      disabled={!mcpStdioEnabled || !boxAvailable}
+                      description={
+                        !mcpStdioEnabled
+                          ? t('mcp.stdioDisabledByPolicy')
+                          : !boxAvailable
+                            ? t('mcp.boxRequired')
+                            : t('mcp.localModeDescription')
+                      }
+                      onClick={() => selectMode('stdio')}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {local ? localCommand : remoteAddress}
+                  {advancedSettings}
+                  {runtimeInfo && runtimePanel}
+                </>
+              )}
+              {stdioBlockedByBox && (
+                <BoxUnavailableNotice hint={boxHint} reason={boxReason} />
+              )}
+            </fieldset>
+          </CreateFlow>
         </form>
       </Form>
     );
@@ -1431,13 +1634,10 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     <Form {...form}>
       <form
         id="mcp-form"
-        onSubmit={form.handleSubmit(handleFormSubmit)}
-        className="space-y-5"
+        onSubmit={form.handleSubmit(handleFormSubmit, showErrors)}
+        className="min-w-0"
       >
-        {sideHeader}
         {detailPanel}
-        {configSection}
-        {sideFooter}
       </form>
     </Form>
   );

@@ -107,7 +107,7 @@ export default function SelectionToolbar({
       pluginKey="kb-format"
       updateDelay={70}
       options={options}
-      className="z-40 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="z-40 rounded-(--lb-radius-card) border border-(--lb-popup-border) bg-popover p-1 text-popover-foreground shadow-(--lb-shadow-popup)"
     >
       {url === null ? (
         <div
@@ -118,17 +118,14 @@ export default function SelectionToolbar({
           {tools.map(({ key, Icon, run }, index) => {
             const label = t(`knowledge.editor.${key}`);
             return (
-              <div
-                key={key}
-                className={key === 'bold' ? 'ms-1 border-s ps-1' : undefined}
-              >
+              <div key={key} className={key === 'bold' ? 'ms-2' : undefined}>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="size-8 aria-pressed:bg-accent aria-pressed:text-blue-600 dark:aria-pressed:text-blue-400"
+                      className="size-8 aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link)"
                       aria-label={label}
                       aria-pressed={active[index]}
                       onMouseDown={(event) => event.preventDefault()}

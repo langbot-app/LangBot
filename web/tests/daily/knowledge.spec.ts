@@ -356,8 +356,13 @@ test('Require an embedding selection before creating and searching a hybrid libr
   await openApp(page, '/home/knowledge?id=new');
   const name = 'Hybrid service notes';
   await page.locator('input[name="name"]').fill(name);
-  await page.getByRole('switch', { name: 'Enable vector search' }).click();
-  await save(page);
+  const form = page.locator('#kb-form');
+  const next = form.getByRole('button', { name: 'Next' });
+  await next.click();
+  await next.click();
+  await form.getByRole('button', { name: 'Indexing', exact: true }).click();
+  await form.getByRole('switch', { name: 'Enable vector search' }).click();
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(
     page.getByText('Embedding model is required for this engine'),
   ).toBeVisible();
@@ -371,7 +376,7 @@ test('Require an embedding selection before creating and searching a hybrid libr
     .getByRole('combobox')
     .click();
   await page.getByRole('option', { name: /mock-embedding/ }).click();
-  await save(page);
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
   const settings = page.getByRole('button', {
     name: 'Knowledge base settings',
   });

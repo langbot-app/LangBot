@@ -1,3 +1,4 @@
+import LoadErrorState from '@/components/LoadErrorState';
 import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -23,7 +24,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import {
   backendClient,
   systemInfo,
@@ -124,11 +125,7 @@ function SignInCta() {
   return (
     <div className="mb-4 overflow-hidden rounded-lg border border-primary/25 bg-primary/[0.03]">
       <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:gap-5">
-        <img
-          src={langbotIcon}
-          alt=""
-          className="size-11 shrink-0 rounded-xl shadow-sm"
-        />
+        <BrandMark symbol className="size-11 shrink-0 rounded-xl shadow-sm" />
         <div className="min-w-0 flex-1 space-y-1.5">
           <p className="text-sm font-semibold">{t('alerts.cta.title')}</p>
           <ul className="space-y-1">
@@ -187,6 +184,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
   const [incidents, setIncidents] = useState<AlertIncident[]>([]);
   const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
 
@@ -198,17 +196,34 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
         backendClient.getAlertIncidents(),
         backendClient.getAlertDeliveries(),
       ]);
+      if (
+        !Array.isArray(settings?.settings?.extra_recipients) ||
+        !Array.isArray(settings.settings.muted_account_uuids) ||
+        !Array.isArray(settings.settings.webhook_ids) ||
+        !settings.channels?.instance ||
+        !Array.isArray(settings.channels.space?.accounts) ||
+        !settings.settings.rules ||
+        !Array.isArray(settings.recipients) ||
+        !Array.isArray(settings.rule_catalog) ||
+        !Array.isArray(settings.webhooks) ||
+        !Array.isArray(incidentResponse?.incidents) ||
+        !Array.isArray(deliveryResponse?.deliveries)
+      ) {
+        throw new Error('Invalid alert settings response');
+      }
+      setLoadFailed(false);
       setData(settings);
       setDraft(settings.settings);
       setExtraInput(settings.settings.extra_recipients.join(', '));
       setIncidents(incidentResponse.incidents);
       setDeliveries(deliveryResponse.deliveries);
     } catch (error) {
-      toast.error(t('alerts.loadFailed', { error: String(error) }));
+      console.error('Failed to load alert settings', error);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     if (active) void load();
@@ -292,7 +307,11 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
   if (!data || !draft) {
     return (
       <PanelBody className="flex items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        {loadFailed ? (
+          <LoadErrorState compact onRetry={load} busy={loading} />
+        ) : (
+          <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        )}
       </PanelBody>
     );
   }
@@ -433,6 +452,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
         </div>
       </PanelToolbar>
       <PanelBody className="space-y-6">
+        {loadFailed && <LoadErrorState compact onRetry={load} busy={loading} />}
         {!data.enabled_instance_wide && (
           <div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">
             <CircleAlert className="size-4 text-amber-500" />
@@ -456,7 +476,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               update({ email_channel: value as AlertEmailChannel })
             }
             aria-label={t('alerts.emailTitle')}
-            className="grid-cols-1 gap-0 divide-y overflow-hidden rounded-md border [overflow-wrap:anywhere]"
+            className="grid-cols-1 gap-2 overflow-hidden rounded-xl [overflow-wrap:anywhere]"
           >
             {channelOptions.map((option) => {
               const selected = draft.email_channel === option.value;
@@ -588,7 +608,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
           hint={t('alerts.rulesDescription')}
           icon={<BellRing className="size-4" />}
         >
-          <div className="divide-y">
+          <div className="space-y-2">
             {RULE_ORDER.map((name) => {
               const rule = draft.rules[name];
               const spec = data.rule_catalog.find((item) => item.name === name);
@@ -652,7 +672,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               );
             })}
           </div>
-          <div className="mt-3 flex items-center gap-2 border-t pt-3">
+          <div className="mt-3 flex items-center gap-2 pt-3">
             <Switch
               id="alerts-resolved"
               checked={draft.notify_resolved}
@@ -717,7 +737,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               {t('alerts.noIncidents')}
             </p>
           ) : (
-            <div className="divide-y">
+            <div className="space-y-2">
               {incidents.slice(0, 20).map((incident) => (
                 <div key={incident.id} className="py-2 first:pt-0 last:pb-0">
                   <div className="flex items-center gap-2">
@@ -759,7 +779,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               {t('alerts.noDeliveries')}
             </p>
           ) : (
-            <div className="divide-y text-xs">
+            <div className="space-y-2 text-xs">
               {deliveries.slice(0, 20).map((delivery) => (
                 <div
                   key={delivery.id}

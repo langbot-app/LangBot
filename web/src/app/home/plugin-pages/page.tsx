@@ -5,10 +5,18 @@ import {
   rememberPluginPage,
   pluginPageReturn,
 } from './page-view';
+import { Button } from '@/components/ui/button';
+import { ShieldAlert } from 'lucide-react';
 import EntityLoadState from '@/components/EntityLoadState';
 import LoadErrorState from '@/components/LoadErrorState';
-import { useCurrentWorkspace, backendClient } from '@/app/infra/http';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
@@ -34,7 +42,8 @@ export default function PluginPagesPage() {
   const [searchParams] = useSearchParams();
   const id = searchParams.get('id');
   const { t } = useTranslation();
-  const { setDetailEntityName, pluginPages, refreshPlugins } = useSidebarData();
+  const { setDetailEntityName, plugins, pluginPages, refreshPlugins } =
+    useSidebarData();
   const [lookupCompleteForId, setLookupCompleteForId] = useState<string | null>(
     null,
   );
@@ -60,36 +69,60 @@ export default function PluginPagesPage() {
   }, [id, page, refreshPlugins]);
 
   if (!id) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground">
-        {t('pluginPages.selectFromSidebar')}
-      </div>
-    );
+    return <Navigate to="/home/extensions" replace />;
   }
 
   // Parse "author/name/pageId"
   const parts = id.split('/');
-  if (parts.length < 3) {
+  if (parts.length < 3 || (!page && lookupCompleteForId === id)) {
     return (
-      <div className="flex items-center justify-center h-full text-muted-foreground">
-        {t('pluginPages.invalidPage')}
+      <div
+        role="alert"
+        className="flex h-full flex-col items-center justify-center gap-3 text-center"
+      >
+        <p className="text-sm font-medium">{t('pluginPages.invalidPage')}</p>
+        <Button asChild variant="outline">
+          <Link to="/home/extensions" replace>
+            {t('plugins.installed')}
+          </Link>
+        </Button>
       </div>
     );
   }
 
+  if (!page) return <EntityLoadState />;
+
   const author = parts[0];
   const pluginName = parts[1];
-  if (!page) {
-    if (lookupCompleteForId === id) {
-      return (
-        <div className="flex items-center justify-center h-full text-muted-foreground">
-          {t('pluginPages.invalidPage')}
-        </div>
-      );
-    }
-    return <EntityLoadState />;
+  const pluginId = `${author}/${pluginName}`;
+  if (plugins.find((plugin) => plugin.id === pluginId)?.pendingConfirmation) {
+    return (
+      <div className="flex min-h-full items-center justify-center p-4">
+        <section
+          role="status"
+          className="w-full max-w-md space-y-3 rounded-(--lb-radius-card) bg-muted/60 p-5 sm:p-6"
+        >
+          <ShieldAlert
+            className="size-6 text-amber-600 dark:text-amber-400"
+            aria-hidden
+          />
+          <h1 className="text-lg font-semibold wrap-anywhere">
+            {page.pluginLabel} · {t('pluginPermissions.statusPending')}
+          </h1>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {t('extensionUx.reviewHint')}
+          </p>
+          <Button size="sm" asChild>
+            <Link
+              to={`/home/extensions?id=${encodeURIComponent(pluginId)}&tab=permissions`}
+            >
+              {t('pluginPermissions.reviewLabel')}
+            </Link>
+          </Button>
+        </section>
+      </div>
+    );
   }
-
   const assetPath = page.path;
   const pageId = page.pageId;
 
@@ -130,7 +163,7 @@ function PluginPageIframe({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [loadedAssetUrl, setLoadedAssetUrl] = useState('');
   const { resolvedTheme } = useTheme();
-  const { t, i18n } = useTranslation();
+  const { i18n } = useTranslation();
   const { url: assetUrl, error: assetError } = useAuthenticatedPluginAsset(
     author,
     pluginName,
@@ -259,7 +292,6 @@ function PluginPageIframe({
     <div className="flex flex-col h-full w-full">
       {assetError ? (
         <LoadErrorState
-          title={t('plugins.loadFailed')}
           className="flex-1"
           onRetry={() => window.location.reload()}
         />

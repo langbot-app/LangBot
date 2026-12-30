@@ -1,6 +1,8 @@
+import { useProcessorHistory } from './components/use-processor-history';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AssistantAction } from '../components/assistant/AssistantAction';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Clock3,
   RefreshCw,
@@ -83,6 +85,8 @@ export default function CommandProcessorDetailContent({
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
+  const [params] = useSearchParams();
+  const viewingRuns = params.get('tab') === 'logs';
   const [components, setComponents] = useState<CommandProcessorDescriptor[]>(
     [],
   );
@@ -99,8 +103,6 @@ export default function CommandProcessorDetailContent({
   const [saving, setSaving] = useState(false);
   const validators = useRef<Record<string, () => Promise<boolean>>>({});
 
-  const [runs, setRuns] = useState<ProcessorRun[]>([]);
-  const [cursor, setCursor] = useState<number | null>(null);
   const [selected, setSelected] = useState<ProcessorRun | null>(null);
   const [events, setEvents] = useState<ProcessorRunEvent[]>([]);
   const requestVersion = useRef(0);
@@ -115,15 +117,7 @@ export default function CommandProcessorDetailContent({
       setFailed(true);
       return;
     }
-    // Run history is secondary; its failure must not block configuration.
-    try {
-      const page = await backendClient.getProcessorRuns(id);
-      setRuns(page.items ?? []);
-      setCursor(page.has_more ? page.next_cursor : null);
-    } catch {
-      setRuns([]);
-    }
-  }, [id]);
+  }, []);
   useEffect(() => {
     void load();
   }, [load]);
@@ -145,35 +139,14 @@ export default function CommandProcessorDetailContent({
     },
     [id, t],
   );
-  useEffect(() => {
-    if (!selected && runs.length > 0) void openRun(runs[0]);
-  }, [selected, runs, openRun]);
-
-  const refreshRuns = useCallback(async () => {
-    try {
-      const page = await backendClient.getProcessorRuns(id);
-      setRuns(page.items ?? []);
-      setCursor(page.has_more ? page.next_cursor : null);
-      if (page.items?.[0]) await openRun(page.items[0]);
-    } catch {
-      toast.error(t('agents.eventProcessor.loadError'));
-    }
-  }, [id, openRun, t]);
-
-  async function loadMoreRuns() {
-    if (cursor === null) return;
-    try {
-      const page = await backendClient.getProcessorRuns(id, cursor);
-      setRuns((current) => [
-        ...new Map(
-          [...current, ...page.items].map((run) => [run.run_id, run]),
-        ).values(),
-      ]);
-      setCursor(page.has_more ? page.next_cursor : null);
-    } catch {
-      toast.error(t('agents.eventProcessor.loadError'));
-    }
-  }
+  const {
+    state: historyState,
+    runs,
+    cursor,
+    pagingRuns,
+    refreshRuns,
+    loadMoreRuns,
+  } = useProcessorHistory(id, viewingRuns, openRun);
 
   const component = components.find((item) => item.plugin_id === pluginId);
   const available = Boolean(component);
@@ -235,124 +208,140 @@ export default function CommandProcessorDetailContent({
     .filter((event) => event.type === 'command.output')
     .map((event) => event.data as CommandOutput);
 
-  const logsContent = (
-    <div className="flex flex-col gap-4 p-4 lg:h-full lg:min-h-0">
-      <div className="flex shrink-0 items-center justify-between gap-2">
-        <span className="text-sm font-medium">
-          {t('agents.eventProcessor.runs')}{' '}
-          <span className="text-muted-foreground">({runs.length})</span>
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={t('agents.eventProcessor.refresh')}
-          onClick={() => void refreshRuns()}
-        >
-          <RefreshCw className="size-4" />
-          {t('agents.eventProcessor.refresh')}
-        </Button>
-      </div>
-      <div className="grid grid-cols-1 gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        {runs.length > 0 && (
-          <ProcessorRunList
-            className="max-h-64 overflow-y-auto rounded-lg border lg:max-h-none lg:h-full"
-            runs={runs}
-            selectedId={selected?.run_id}
-            onSelect={(run) => void openRun(run)}
-            runLabel={(run) => runInputText(run)}
-            footer={
-              cursor !== null ? (
-                <Button
-                  className="w-full"
-                  variant="ghost"
-                  onClick={() => void loadMoreRuns()}
-                >
-                  {t('agents.eventProcessor.loadMore')}
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
-        {/* Phones scroll the page, not a box inside it (LANG-894). */}
-        <div className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
-          <div className="space-y-4 pr-2">
-            {!selected ? (
-              <Alert>
-                <AlertDescription>
-                  {t('agents.commandProcessor.noRuns')}
-                  <Button asChild variant="link" className="h-auto px-0">
-                    <Link to="/home/bots">
-                      {t('agents.commandProcessor.bindBot')}
-                    </Link>
+  const logsContent =
+    historyState !== 'ready' ? (
+      <EntityLoadState error={historyState === 'error'} onRetry={refreshRuns} />
+    ) : (
+      <div
+        data-testid="processor-run-history"
+        className="flex flex-col gap-4 @3xl/history:h-full @3xl/history:min-h-0"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <span className="text-sm font-medium">
+            {t('agents.eventProcessor.runs')}{' '}
+            <span className="text-muted-foreground">({runs.length})</span>
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={t('agents.eventProcessor.refresh')}
+            onClick={() => void refreshRuns()}
+          >
+            <RefreshCw className="size-4" />
+            {t('agents.eventProcessor.refresh')}
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 gap-5 @3xl/history:min-h-0 @3xl/history:flex-1 @3xl/history:grid-cols-[minmax(15rem,0.8fr)_minmax(0,2fr)]">
+          {runs.length > 0 && (
+            <ProcessorRunList
+              className="max-h-64 space-y-1 overflow-y-auto rounded-(--lb-radius-card) bg-muted p-1.5 @3xl/history:max-h-none @3xl/history:h-full"
+              runs={runs}
+              selectedId={selected?.run_id}
+              onSelect={(run) => void openRun(run)}
+              runLabel={(run) => runInputText(run)}
+              footer={
+                cursor !== null ? (
+                  <Button
+                    className="w-full"
+                    variant="ghost"
+                    disabled={pagingRuns}
+                    onClick={() => void loadMoreRuns()}
+                  >
+                    {t('agents.eventProcessor.loadMore')}
                   </Button>
-                </AlertDescription>
-              </Alert>
-            ) : (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-                  <div className="space-y-1.5">
-                    <code className="text-sm font-medium">
-                      {runInputText(selected)}
-                    </code>
-                    <p className="text-xs text-muted-foreground">
-                      {new Date(selected.created_at * 1000).toLocaleString(
-                        uiLocale(),
-                      )}
-                      {' · '}
-                      {t(
-                        selected.metadata.source === 'debug'
-                          ? 'agents.commandProcessor.sourceDebug'
-                          : 'agents.commandProcessor.sourcePlatform',
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {processorRunDuration(selected) !== null && (
-                      <span className="flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
-                        <Clock3 className="size-3.5" />
-                        {formatRunDuration(processorRunDuration(selected)!)}
-                      </span>
+                ) : undefined
+              }
+            />
+          )}
+          {/* Phones scroll the page, not a box inside it (LANG-894). */}
+          <div className="min-w-0 wrap-anywhere @3xl/history:min-h-0 @3xl/history:overflow-y-auto only:col-span-full">
+            <div className="space-y-4 pr-2">
+              {!selected ? (
+                <div className="space-y-2 rounded-(--lb-radius-card) bg-muted/60 p-5 text-sm text-muted-foreground">
+                  <p>
+                    {t('agents.commandProcessor.noRuns')}
+                    {canManage && (
+                      <Button asChild variant="link" className="h-auto px-0">
+                        <Link to="/home/bots">
+                          {t('agents.commandProcessor.bindBot')}
+                        </Link>
+                      </Button>
                     )}
-                    <Badge status={selected.status}>
-                      {t(`agents.eventProcessor.status_${selected.status}`, {
-                        defaultValue: selected.status,
-                      })}
-                    </Badge>
-                  </div>
+                  </p>
                 </div>
-                <section className="space-y-2">
-                  <h3 className="text-sm font-medium">
-                    {t('agents.commandProcessor.outputs')}
-                  </h3>
-                  {outputs.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      {t('agents.commandProcessor.noOutput')}
-                    </p>
-                  ) : (
-                    outputs.map((output, index) => (
-                      <div
-                        key={index}
-                        className="rounded-md border bg-muted/30 px-3 py-2"
-                      >
-                        <CommandOutputView output={output} />
-                      </div>
-                    ))
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
+                    <div className="space-y-1.5">
+                      <code className="text-sm font-medium">
+                        {runInputText(selected)}
+                      </code>
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(selected.created_at * 1000).toLocaleString(
+                          uiLocale(),
+                        )}
+                        {' · '}
+                        {t(
+                          selected.metadata.source === 'debug'
+                            ? 'agents.commandProcessor.sourceDebug'
+                            : 'agents.commandProcessor.sourcePlatform',
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {(selected.status === 'failed' ||
+                        selected.status === 'timeout') && (
+                        <AssistantAction
+                          task="diagnose"
+                          reference={selected.run_id}
+                        />
+                      )}
+                      {processorRunDuration(selected) !== null && (
+                        <span className="flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
+                          <Clock3 className="size-3.5" />
+                          {formatRunDuration(processorRunDuration(selected)!)}
+                        </span>
+                      )}
+                      <Badge status={selected.status}>
+                        {t(`agents.eventProcessor.status_${selected.status}`, {
+                          defaultValue: selected.status,
+                        })}
+                      </Badge>
+                    </div>
+                  </div>
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-medium">
+                      {t('agents.commandProcessor.outputs')}
+                    </h3>
+                    {outputs.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        {t('agents.commandProcessor.noOutput')}
+                      </p>
+                    ) : (
+                      outputs.map((output, index) => (
+                        <div
+                          key={index}
+                          className="rounded-(--lb-radius-button) bg-muted/70 px-3 py-2"
+                        >
+                          <CommandOutputView output={output} />
+                        </div>
+                      ))
+                    )}
+                  </section>
+                  {selected.status === 'failed' && selected.status_reason && (
+                    <Alert variant="destructive">
+                      <AlertDescription className="break-words">
+                        {selected.status_reason}
+                      </AlertDescription>
+                    </Alert>
                   )}
-                </section>
-                {selected.status === 'failed' && selected.status_reason && (
-                  <Alert variant="destructive">
-                    <AlertDescription className="break-words">
-                      {selected.status_reason}
-                    </AlertDescription>
-                  </Alert>
-                )}
-              </>
-            )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  );
+    );
 
   return (
     <>
@@ -364,6 +353,18 @@ export default function CommandProcessorDetailContent({
         }}
       />
       <ProcessorDetailWorkbench
+        summary={{
+          id,
+          kind: 'command_processor',
+          description: agent.description,
+          runner: saved.pluginId,
+          commands: components
+            .find((item) => item.plugin_id === saved.pluginId)
+            ?.commands.map((command) => command.name),
+        }}
+        configActions={
+          !dirty && !saving && <AssistantAction task="configure" />
+        }
         title={`${agent.emoji || '⌨️'} ${agent.name}`}
         titleBadge={
           <Badge
@@ -378,7 +379,7 @@ export default function CommandProcessorDetailContent({
           canManage ? <EntityTitleEditButton onClick={onEdit} /> : undefined
         }
         titleControls={
-          <div className="w-[20rem] max-w-[calc(100vw-8rem)]">
+          <div className="w-full">
             <RunnerSelect
               usage="command"
               options={options}
@@ -409,9 +410,15 @@ export default function CommandProcessorDetailContent({
         isSaving={saving}
         headerActions={
           canManage ? (
-            <Button variant="destructive" disabled={saving} onClick={onDelete}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              aria-label={t('common.delete')}
+              disabled={saving}
+              onClick={onDelete}
+            >
               <Trash2 className="size-4" />
-              {t('common.delete')}
             </Button>
           ) : undefined
         }
@@ -426,16 +433,16 @@ export default function CommandProcessorDetailContent({
         }}
         configContent={
           <div className="h-full space-y-4 overflow-y-auto">
-            <Alert>
-              <AlertDescription className="text-xs">
-                {t('agents.commandProcessor.notice')}{' '}
+            <p className="text-sm leading-6 text-muted-foreground">
+              {t('agents.commandProcessor.notice')}{' '}
+              {canManage && (
                 <Button asChild variant="link" className="h-auto px-0 text-xs">
                   <Link to="/home/bots">
                     {t('agents.commandProcessor.bindBot')}
                   </Link>
                 </Button>
-              </AlertDescription>
-            </Alert>
+              )}
+            </p>
             {!component ? (
               <p className="text-sm text-muted-foreground">
                 {t('agents.commandProcessor.selectPlugin')}
@@ -443,10 +450,7 @@ export default function CommandProcessorDetailContent({
             ) : (
               <fieldset disabled={!canManage || saving} className="space-y-4">
                 {component.commands.map((command) => (
-                  <section
-                    key={command.name}
-                    className="space-y-3 rounded-lg border p-4"
-                  >
+                  <section key={command.name} className="space-y-3 py-3">
                     <div className="flex items-center gap-2">
                       <Terminal className="size-4 text-muted-foreground" />
                       <span className="font-mono text-sm font-medium">

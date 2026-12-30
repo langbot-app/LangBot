@@ -1,0 +1,65 @@
+---
+title: "Quick Start Wizard"
+description: "Create a bot for a specific task, connect a chat app and a model, and verify replies in a real conversation."
+---
+
+Quick Start opens when you first enter a new workspace if you can edit workspace settings and manage resources. Pick what the bot should do, follow the steps to connect your chat app and model, then review who can reach the bot, where it replies and what it can do.
+
+If you skipped setup, choose **Quick Start** from the user menu in the workbench (`/wizard`). If you have saved progress, you can also resume setup on the **Bots** page.
+
+Choosing [New → Bots](/en/usage/platforms/readme) in the workbench takes you straight to platform selection. If you have no bots yet, you can also select **Plan with the assistant** on the **Bots** page. Review the draft request and send it, for example, “Help new teammates ask about onboarding in our Lark group.”
+
+![Team assistant selected, with a summary of knowledge, group replies and permissions](/images/en/insight/wizard-scenarios.png)
+
+## Pick a scenario
+
+| What you want to do | Choose | How it works |
+|---|---|---|
+| Look things up, set reminders and manage LangBot in private | Personal agent | Replies only to the owner. Enables all plugins, MCP servers and skills, plus the sandbox when available. Grants all eligible workspace operations, including deleting resources. |
+| Chat with a character privately or in a group | Character companion | Creates a prompt from your description. Responds to group mentions and optionally messages starting with a nickname. Cannot use plugins, MCP or the sandbox, or change LangBot settings. |
+| Answer questions in team groups | Team assistant | Can use knowledge bases and set reminders. Replies to group mentions. You can limit replies to specific groups. Cannot change LangBot settings. |
+| Help customers | Customer service | Answers within your business scope and directs customers to a human when needed. A knowledge base is recommended. Uses only knowledge retrieval, hides tool hints and cannot change LangBot settings. |
+
+Already have an agent in Dify, n8n, Codex or Claude? Choose **Connect an external platform**. Select a runner and enter its connection details, then connect a chat app. Once you verify an incoming message, you can finish without setting up a built-in model or scenario. Available platforms depend on the runners you can install or already have. Reloading before saving clears unsaved credentials.
+
+To look around first, select **Explore on my own** and **Next**. This opens the workbench without creating a bot.
+
+## Connect a platform and verify incoming messages
+
+1. Search for a platform. For example, both “Lark” and “飞书” find Lark. Once you select a platform, you can open its setup guide from the bottom bar when available.
+2. Follow the guide, save your settings and enable the bot. Enter credentials in the configuration form only. Keep them out of assistant messages.
+3. Send a message in your chat app and wait for the wizard to confirm receipt. For a personal agent, send a private message from your own account. If nothing arrives, open **View Detailed Logs**. The wizard keeps listening when you close the logs.
+
+## Choose the AI engine
+
+With a LangBot account, you can keep LocalAgent and the recommended model. With a local account, choose **Use My Own Model**, add a provider and select a model.
+
+## Review and apply your settings
+
+Answer the scenario questions. The preview shows where the bot will reply, which permissions it will have and which features are unavailable. Review it, then select **Apply** to activate the scenario rules.
+
+![Personal agent setup with the owner, permission confirmation and preview](/images/en/insight/wizard-personal-agent.png)
+
+- **Personal agent** selects the most recent private sender as owner. Verify the account, choose another conversation or enter `person_<user ID>`. The owner becomes a bot admin. A personal agent can delete bots, processors, knowledge bases and other resources. Review these permissions before checking the box. LangBot creates a dedicated Chat with your chosen model. Other bots never pick it automatically.
+- **Team assistant** can be limited to specific groups. Once you choose groups, it replies only there and stops replying in private chats.
+- **Customer service** can be set up before you have a knowledge base. To link one later, open the Chat under **Resources → Processors**.
+
+Other scenarios change the bot's current processor. If other bots share it, the preview warns you about the impact. Reapplying replaces the old settings. Switching scenarios revokes workspace operations granted by the previous scenario.
+
+## Test a reply, then verify it in your chat app
+
+![Personal agent setup complete, with an example, a test chat and an assistant shortcut](/images/en/insight/wizard-done.png)
+
+1. Select **Try a chat** on the final screen. Edit the suggested message and send it when you're ready. The test uses the Chat and model you just configured and may consume credits. The test does not send the example to your chat app or verify delivery there.
+2. Copy the example and send it in your chat app. Mention a team assistant in an allowed group or message a personal agent privately from the owner's account. Check that the reply arrives in the same conversation.
+3. Select **Back to Workbench** to open **Bots**. Open your bot and check **Sessions** for incoming messages and replies.
+
+If a test reply looks wrong, select **Troubleshoot replies with the AI assistant** in the test window. To add features, select **Customize more features with the assistant** on the final screen. Both open the bot's page with a draft for the [workspace assistant](/en/usage/workspace-assistant) that includes the bot name and scenario. Review the request before sending it. You can also expand the templates list to choose a workflow.
+
+The test chat requires permission to run the bot. The assistant shortcuts on the final screen also require an available model that supports tool calls.
+
+## If a bot created in the workbench doesn’t reply
+
+A bot created in the workbench starts as a disabled draft. If it uses a single Chat, open **AI replies** from **Overview** to check the engine, model and instructions and try a private test chat. Switch to **Platform connection**, finish setup and click **Save and enable**. Send a message in your chat app and check for a reply in the same conversation.
+
+During setup, select **Ask for setup help** to draft a question. If the bot is enabled but doesn't reply, select **No reply? Ask the assistant**, review the request and send it.

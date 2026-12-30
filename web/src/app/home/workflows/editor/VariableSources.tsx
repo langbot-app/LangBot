@@ -21,7 +21,7 @@ export default function VariableSources({ step }: { step: WorkflowStep }) {
   const links = all.filter((link) => link.target === step.id);
   if (!links.length) return null;
   return (
-    <div className="space-y-1 border-t pt-4" data-testid="variable-sources">
+    <div className="space-y-1 pt-5" data-testid="variable-sources">
       <p className="pb-1 text-sm font-medium">
         {t('workflows.variables.sources')}
       </p>

@@ -1,3 +1,4 @@
+import { useDebugGuideTarget } from '@/app/home/components/processor-detail/use-debug-guide-target';
 import { spaceLink } from '@/lib/space-link';
 import { useSnapshotDirty } from '@/app/infra/hooks/useSnapshotDirty';
 import EntityLoadState from '@/components/EntityLoadState';
@@ -244,6 +245,10 @@ function AgentFormComponent(
   ref: ForwardedRef<AgentFormHandle>,
 ) {
   const { t } = useTranslation();
+  const debugTarget = useDebugGuideTarget(
+    guideEnabled && debugGuideEnabled,
+    '[data-guide="agent-event-debug"]',
+  );
   const { skills, knowledgeBases } = useSidebarData();
   const [isChatAgent, setIsChatAgent] = useState(false);
   const skillsById = useMemo(
@@ -746,13 +751,13 @@ function AgentFormComponent(
     if (debugGuideEnabled) {
       steps.push({
         id: 'debug',
-        target: '[data-guide="agent-event-debug"]',
+        target: debugTarget,
         title: t('guidedTour.runner.debug.title'),
         description: t('guidedTour.eventDebugDescription'),
       });
     }
     return steps;
-  }, [activeRunnerStage, debugGuideEnabled, t]);
+  }, [activeRunnerStage, debugGuideEnabled, debugTarget, t]);
 
   useEffect(() => {
     onRunnerStatusChange?.(runnerStatus);
@@ -1078,12 +1083,8 @@ function AgentFormComponent(
           onSubmit={form.handleSubmit(handleSubmit)}
           className="mb-2 flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >
-          {/* relative: contain absolutely positioned form internals (hidden
-              native inputs) so they cannot stretch the page frame. Only on
-              wide screens is the card a fixed height that scrolls here; on a
-              phone the card grows and the page scrolls, so this must not be a
-              scroll container there or it swallows the swipe (LANG-894). */}
-          <div className="relative min-h-0 min-w-0 flex-1 overflow-x-clip lg:overflow-x-hidden lg:overflow-y-auto lg:overscroll-none">
+          {/* The focused panel always owns scrolling, including on phones. */}
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
             <div
               className="mx-auto w-full min-w-0 max-w-5xl space-y-6 pb-8"
               data-testid="agent-config"
@@ -1301,7 +1302,7 @@ function AgentFormComponent(
                           control={form.control}
                           name="editable_knowledge_base_uuids"
                           render={({ field }) => (
-                            <fieldset className="mt-3 space-y-2 rounded-lg border p-3">
+                            <fieldset className="mt-4 space-y-3">
                               <legend className="px-1 text-sm font-medium">
                                 {t('agents.knowledgeEdits')}
                               </legend>
@@ -1480,12 +1481,12 @@ function AgentFormComponent(
                   {t('agents.layout.toolsSheetDescription')}
                 </SheetDescription>
               </SheetHeader>
-              <div className="space-y-4 px-4 pb-6">
+              <div className="space-y-6 px-4 pb-6">
                 <FormField
                   control={form.control}
                   name="allowed_skills"
                   render={({ field }) => (
-                    <FormItem className="rounded-lg border p-3">
+                    <FormItem className="space-y-2 py-1">
                       <label className="flex items-center justify-between gap-2 text-sm font-medium">
                         {t('pipelines.extensions.enableAllSkills')}
                         <Switch
@@ -1546,7 +1547,7 @@ function AgentFormComponent(
                     </FormItem>
                   )}
                 />
-                <div className="space-y-1.5 rounded-lg border p-3">
+                <div className="space-y-1.5 py-1">
                   <label className="flex items-center justify-between gap-2 text-sm font-medium">
                     {t('agents.followHostTools')}
                     <Switch

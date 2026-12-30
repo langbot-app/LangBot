@@ -74,7 +74,7 @@ export default function SidePane({
         />
       )}
       <div
-        className="h-full bg-background @max-3xl/editor:border-t @3xl/editor:border-l"
+        className="h-full border-border/80 bg-muted/50 @max-3xl/editor:border-t @3xl/editor:border-l"
         style={below ? undefined : { width }}
       >
         {(opened || open) && children}

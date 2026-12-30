@@ -64,8 +64,16 @@ const FlowNodeCard = memo(function FlowNodeCard({
   highlighted: boolean;
 }) {
   const { t } = useTranslation();
-  const { graph, lastRun, resources, selected, readOnly, preview } =
-    useEditor();
+  const {
+    graph,
+    lastRun,
+    resources,
+    selected,
+    readOnly,
+    preview,
+    compact,
+    detailsOpen,
+  } = useEditor();
   const { colorOf, netColor, trace } = useCanvas();
   const index = useCardIndex();
   const links = index.links.get(id);
@@ -113,7 +121,9 @@ const FlowNodeCard = memo(function FlowNodeCard({
 
   return (
     <>
-      {selected === id && <StepActions step={step} />}
+      {!(compact && detailsOpen) && selected === id && (
+        <StepActions step={step} />
+      )}
       <Card
         data-testid={`step-${id}`}
         style={{
@@ -121,15 +131,15 @@ const FlowNodeCard = memo(function FlowNodeCard({
           ...(isStart ? { borderColor: color, borderTopWidth: 3 } : {}),
         }}
         className={cn(
-          'group/node relative gap-0 rounded-xl border-[color:var(--workflow-node-border)] bg-[var(--workflow-node)] py-0 text-left shadow-sm transition-shadow hover:shadow-md dark:shadow-md dark:shadow-black/40',
+          'group/node relative gap-0 border border-[color:var(--workflow-node-border)] bg-[var(--workflow-node)] py-0 text-left transition-shadow hover:shadow-sm',
           selected === id &&
-            'border-primary ring-2 ring-primary/25 dark:ring-primary/50',
+            'border-(--lb-active-border) ring-2 ring-(--lb-active-border)/30 shadow-(--lb-shadow-selected-card)',
           highlighted && 'ring-1 ring-violet-400/50',
           preview &&
             'animate-in fade-in zoom-in-95 duration-300 motion-reduce:animate-none',
-          preview?.changed.has(id) && 'border-[#2288ee]/60',
+          preview?.changed.has(id) && 'border-(--lb-active-border)/60',
           preview?.writing === id &&
-            'border-dashed border-[#2288ee] ring-2 ring-[#2288ee]/20',
+            'border-dashed border-(--lb-active-border) ring-2 ring-(--lb-active-border)/20',
           errors.length > 0 && 'border-destructive/60',
           run?.status === 'completed' && 'border-emerald-400',
           run?.status === 'failed' && 'border-destructive',
@@ -166,7 +176,7 @@ const FlowNodeCard = memo(function FlowNodeCard({
             </span>
           </span>
           {preview?.writing === id && (
-            <LoaderCircle className="size-4 shrink-0 animate-spin text-[#2288ee] motion-reduce:animate-none" />
+            <LoaderCircle className="size-4 shrink-0 animate-spin text-(--lb-link) motion-reduce:animate-none" />
           )}
           {run?.status === 'completed' && (
             <CircleCheck className="size-4 shrink-0 text-emerald-500" />
@@ -202,7 +212,7 @@ const FlowNodeCard = memo(function FlowNodeCard({
           )}
         </div>
         {(fields.length > 0 || outputs.keys.length > 0) && (
-          <div className="border-t border-[color:var(--workflow-node-border)] py-1 text-xs">
+          <div className="py-1.5 text-xs">
             {fields.map((field) => {
               const value = readField(step.config, field);
               const nets = Array.from(links?.inputs.get(field) ?? []);
@@ -315,7 +325,7 @@ const FlowNodeCard = memo(function FlowNodeCard({
           </div>
         )}
         {branches ? (
-          <div className="flex items-center justify-around gap-1 border-t border-[color:var(--workflow-node-border)] px-2 pt-1.5 pb-2.5">
+          <div className="flex items-center justify-around gap-1 px-2 pt-2 pb-2.5">
             {branches.map((branch) => {
               const free = !childAt(graph, { from: id, branch: branch.id });
               return (

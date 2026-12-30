@@ -1,3 +1,4 @@
+import { AssistantAction } from '../../components/assistant/AssistantAction';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, RefreshCw } from 'lucide-react';
@@ -82,6 +83,10 @@ export default function AgentMonitoringTab({
     try {
       const page = await backendClient.getProcessorRuns(agentId);
       if (!alive.current) return;
+      if (!Array.isArray(page.items)) {
+        setListError(true);
+        return;
+      }
       setRuns((current) => {
         const merged = new Map(page.items.map((run) => [run.run_id, run]));
         current.forEach((run) => {
@@ -256,19 +261,22 @@ export default function AgentMonitoringTab({
       data-testid="agent-monitoring"
     >
       <div className="flex shrink-0 items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground @max-md/history:text-xs">
           {t('agents.monitoring.description')}
         </p>
         <Button
           variant="outline"
           size="sm"
+          aria-label={t('monitoring.refreshData')}
           onClick={() => {
             void refresh();
             setTraceRevision((value) => value + 1);
           }}
         >
           <RefreshCw className="size-4" />
-          {t('monitoring.refreshData')}
+          <span className="@max-md/history:hidden">
+            {t('monitoring.refreshData')}
+          </span>
         </Button>
       </div>
       {listError && (
@@ -278,7 +286,7 @@ export default function AgentMonitoringTab({
           onRetry={refresh}
         />
       )}
-      <div className="grid gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="grid gap-5 @3xl/history:min-h-0 @3xl/history:flex-1 @3xl/history:grid-cols-[minmax(15rem,0.8fr)_minmax(0,2fr)]">
         <section
           className="flex min-w-0 flex-col gap-2 lg:min-h-0"
           aria-label={t('agents.eventProcessor.runs')}
@@ -289,14 +297,14 @@ export default function AgentMonitoringTab({
               <span className="ml-2 text-muted-foreground">{total}</span>
             )}
           </p>
-          <div className="max-h-72 min-h-0 overflow-y-auto rounded-md border lg:max-h-none lg:flex-1">
+          <div className="max-h-64 min-h-0 space-y-1 overflow-y-auto rounded-(--lb-radius-card) bg-muted p-1.5 @3xl/history:max-h-none @3xl/history:flex-1">
             {runs.map((run) => (
               <Button
                 key={run.run_id}
                 variant="ghost"
                 aria-pressed={selectedId === run.run_id}
                 onClick={() => setSelectedId(run.run_id)}
-                className="h-auto w-full flex-col items-stretch gap-2 rounded-none border-b border-l-2 border-l-transparent p-4 text-left font-normal last:border-b-0 aria-pressed:border-l-primary aria-pressed:bg-primary/5"
+                className="h-auto w-full flex-col items-stretch gap-2 rounded-(--lb-radius-button) px-3 py-3 text-left font-normal hover:bg-card aria-pressed:bg-card aria-pressed:text-(--lb-link) aria-pressed:shadow-xs"
               >
                 <span className="flex items-center justify-between gap-2">
                   <span className="truncate font-medium">
@@ -348,16 +356,16 @@ export default function AgentMonitoringTab({
         </section>
         <section
           aria-label={t('agents.monitoring.execution')}
-          className="min-w-0 space-y-4 lg:min-h-0 lg:overflow-y-auto lg:pr-2"
+          className="min-w-0 space-y-4 @3xl/history:min-h-0 @3xl/history:overflow-y-auto @3xl/history:pr-2"
         >
           {loadingTrace ? (
             <p role="status">{t('common.loading')}</p>
           ) : (
             selected && (
               <>
-                <div className="space-y-2 border-b pb-3">
+                <div className="space-y-2 pb-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-medium">
+                    <h2 className="font-medium wrap-anywhere">
                       {eventPatternLabel(selected.metadata.event_type ?? '', t)}
                     </h2>
                     <Badge
@@ -370,6 +378,13 @@ export default function AgentMonitoringTab({
                     >
                       {stateLabel(selected)}
                     </Badge>
+                    {(failedStatuses.has(selected.status) || sendFailed) && (
+                      <AssistantAction
+                        task="diagnose"
+                        reference={selected.run_id}
+                        className="ml-auto"
+                      />
+                    )}
                     {debugRun(selected) && (
                       <Badge status="debug">{t('agents.debugTab')}</Badge>
                     )}
@@ -386,7 +401,9 @@ export default function AgentMonitoringTab({
                         {formatRunDuration(duration)}
                       </span>
                     )}
-                    {models.length > 0 && <span>{models.join(', ')}</span>}
+                    {models.length > 0 && (
+                      <span className="wrap-anywhere">{models.join(', ')}</span>
+                    )}
                     {selected.usage?.total_tokens != null && (
                       <span>
                         {t('monitoring.llmCalls.totalTokens')}:{' '}
@@ -395,7 +412,7 @@ export default function AgentMonitoringTab({
                     )}
                   </div>
                 </div>
-                <div className="grid grid-cols-1 divide-y rounded-lg border bg-muted/20 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                <div className="grid grid-cols-3 gap-2 rounded-(--lb-radius-card) bg-muted wrap-anywhere [&>div]:min-w-0 @max-md/history:[&>div]:p-2">
                   <div className="space-y-1 p-4">
                     <p className="text-xs text-muted-foreground">
                       {t('agents.monitoring.runStatus')}
@@ -444,13 +461,13 @@ export default function AgentMonitoringTab({
                     </AlertDescription>
                   </Alert>
                 )}
-                <Card className="gap-2 py-3">
-                  <CardHeader className="px-3">
+                <Card className="gap-2 rounded-none bg-transparent py-2">
+                  <CardHeader className="px-1">
                     <CardTitle className="text-sm">
                       {t('agents.monitoring.input')}
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-2 px-3">
+                  <CardContent className="space-y-2 px-1">
                     {selected.metadata.input?.text && (
                       <p className={textClass}>
                         {selected.metadata.input.text}
@@ -483,7 +500,7 @@ export default function AgentMonitoringTab({
                   </span>
                 </h3>
                 {!steps.length && (
-                  <p className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+                  <p className="px-1 py-4 text-sm text-muted-foreground">
                     {t('agents.monitoring.noSteps')}
                   </p>
                 )}

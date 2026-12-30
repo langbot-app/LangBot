@@ -1435,6 +1435,8 @@ const enUS = {
     },
   },
   common: {
+    messageAttachment: 'Message attachment',
+    preview: 'Preview',
     settingsChanged:
       'Settings changed elsewhere. Your change was not saved. Review the latest settings before retrying.',
     advancedSettings: 'Advanced Settings',
@@ -3855,8 +3857,8 @@ const enUS = {
     runnerUsageAgent: 'Agent / Chat',
     runnerUsageEvent: 'Plugin processor',
     searchPlaceholder: 'Search extensions, capabilities, or use cases...',
-    noPlugins: 'No plugins available',
-    noResults: 'No relevant plugins found',
+    noPlugins: 'No extensions available',
+    noResults: 'No matching extensions',
     loadingMore: 'Loading more...',
     loading: 'Loading...',
     allLoaded: 'All extensions displayed',
@@ -4602,10 +4604,8 @@ const enUS = {
     retrieverMarketLink: 'here',
   },
   register: {
-    title: 'Initialize LangBot 👋',
-    description: 'This is your first time starting LangBot',
-    adminAccountNote:
-      'The account you use here will be set as the administrator account',
+    title: 'Set up an admin account',
+    adminAccountNote: 'Use this account to sign in and manage LangBot.',
     register: 'Register',
     initWithSpace: 'Initialize with LangBot Account',
     spaceRecommended:
@@ -5844,28 +5844,32 @@ const enUS = {
     skipSaveError: 'Failed to save skip status. Please try again.',
     completeSaveError: 'Failed to save completion status. Please try again.',
     step: {
+      scenario: 'Scenario',
       platform: 'Platform',
       botConfig: 'Bot Setup',
       aiEngine: 'AI Engine',
+      setup: 'Setup',
       done: 'Done',
     },
     platform: {
       title: 'Select a Platform',
-      description: 'Choose the messaging platform your bot will connect to.',
+      search: 'Search platforms',
     },
     botConfig: {
       title: 'Configure Your Bot',
-      description: 'Set up your bot and verify it works before continuing.',
       saveBot: 'Save & Enable Bot',
       resaveBot: 'Re-save Configuration',
-      botSaved:
-        'Bot configuration saved and enabled. Check the logs to verify the connection.',
+      testConnection: 'Test the connection',
+      beforeTest:
+        'Save and enable your bot, then send it a message to check the connection.',
+      checkSettings:
+        'An error occurred. Check your settings or open the logs below.',
+      awaitingTest: 'Waiting for a message',
       waitingForMessage:
-        'The bot is enabled. Send it a message from your IM platform to continue.',
-      messageReceived:
-        'The bot received an IM message. You can continue to the next step.',
+        'The bot is enabled. Send it a message in your chat app.',
+      messageReceived: 'The bot received your message. You can continue.',
       messageReceivedLocalAccountWarning:
-        'The bot-side connection is configured correctly and received an IM message. Because you are not signed in with a LangBot Account, model calls may fail; continue to the next step to add your own model.',
+        'Your bot may not reply without a LangBot Account. You can add your own model in the next step.',
       pageBotPreviewFailed:
         'Failed to load the test chat. Please save the configuration again to retry.',
       pageBotTestPrompt:
@@ -5883,9 +5887,6 @@ const enUS = {
       httpTestMissingSecret:
         'Enter an inbound signing secret and save the configuration first.',
       httpTestFailed: 'Failed to send the test message: {{error}}',
-      logsTitle: 'Bot Logs',
-      logsDescription:
-        'Monitor bot activity to verify the platform connection is working.',
     },
     aiEngine: {
       defaultModelUnavailable:
@@ -5895,17 +5896,11 @@ const enUS = {
       title: 'Select an AI Engine',
       description:
         "Choose the AI engine that will power your bot's intelligence.",
-      optionalDescription:
-        'The default AI is ready. Keep it or choose another way to connect.',
       externalTitle: 'Connect an External Agent',
-      externalDescription:
-        'Connect Dify, n8n, Coze, or another external Agent through a Runner plugin.',
+      externalDescription: 'Connect Dify, n8n, Coze or another platform',
       ownModelTitle: 'Use My Own Model',
-      ownModelDescription:
-        'Add a provider, then scan or manually enter a model to finish setup.',
+      ownModelDescription: 'Add a provider and pick a model',
       ownModelSetupTitle: 'Add Your Own Model',
-      ownModelSetupDescription:
-        'Add a model provider. Chat models are scanned automatically, or you can enter a model ID manually.',
       addProviderTitle: 'Add Provider',
       addProviderDescription:
         'Enter the provider details and API key used to connect and scan models.',
@@ -5932,14 +5927,13 @@ const enUS = {
       editProvider: 'Edit provider',
       rescanModels: 'Scan models again',
       moreFeaturesTitle: 'Use the default setup',
-      moreFeaturesDescription:
-        'Keep Local Agent and the recommended model. You can add tools and knowledge bases later.',
-      runnerDescription:
-        'Select a runner for the external agent and configure its connection.',
+      moreFeaturesDescription: 'Built-in agent and recommended model',
+      runnerDescription: 'Choose the platform where you set up your agent.',
       backToChoices: 'Back to options',
       backToList: 'Back to list',
       createExternal: 'Create and Bind',
       finishWithModel: 'Use Selected Model & Finish',
+      useModelAndContinue: 'Use Selected Model & Continue',
       openWorkbench: 'Open Workbench',
       loadingCatalog: 'Loading Runner extensions...',
       catalogUnavailable: 'Runner catalog is unavailable',
@@ -5976,6 +5970,76 @@ const enUS = {
       description:
         'Your bot has been created and connected to its chat. You can now manage it from the workbench.',
       backToWorkbench: 'Back to Workbench',
+    },
+    scenario: {
+      profile: {
+        who: 'Who can talk to it',
+        where: 'Where it replies',
+        abilities: 'What it can do',
+        onlyYou: 'Only you',
+        everyone: 'Everyone',
+        groupsOnly: 'Only {{count}} group(s)',
+        private: 'Private chat',
+        group: 'Group chat',
+        atOnly: 'When @-mentioned',
+        atOrPrefix: 'When @-mentioned or starting with "{{prefix}}"',
+        knowledge: 'Knowledge base',
+        knowledgeOnly: 'Only from the knowledge base',
+        tools: 'Plugins and tools',
+        config: 'Change LangBot settings',
+        sandbox: 'Sandbox',
+        web: 'Web search',
+      },
+      title: 'What should your bot do?',
+      loadError: 'Could not load the scenarios.',
+      chatPerson: 'Private chat',
+      chatGroup: 'Group chat',
+      externalTitle: 'Connect an external platform',
+      externalDescription:
+        'Use an agent you already set up in Dify, n8n, Codex, Claude or another platform.',
+      exploreTitle: 'Explore on my own',
+      exploreDescription: 'Go to the workbench and set things up later.',
+      ownerHintTitle: 'Message the bot privately from your own account',
+      setupTitle: 'Set up {{scenario}}',
+      optional: ' (optional)',
+      ownerLabel: 'Owner',
+      ownerEmpty:
+        'No private message yet. Message the bot from your own account first, or enter person_<your user ID>.',
+      ownerPlaceholder: 'Choose your private chat',
+      groupsLabel: 'Only reply in these groups',
+      groupsAdd: 'Add group',
+      knowledgeLabel: 'Knowledge bases',
+      knowledgeEmpty: 'No knowledge base yet. You can link one later.',
+      noQuestions: 'This scenario needs no extra information.',
+      previewTitle: 'What will change',
+      dangerAcknowledge:
+        'I understand it can change and delete LangBot resources when I ask.',
+      apply: 'Apply',
+      applyError: 'Could not apply the scenario',
+      doneDescription:
+        'Your bot is set up as “{{scenario}}”. Try it in a chat now.',
+      factNoOperations: 'Cannot change LangBot settings.',
+      factOperations:
+        'Can operate LangBot when you ask ({{count}} operations).',
+      factGroupAt: 'Replies in groups only when @-mentioned.',
+      factGroupsOnly:
+        'Replies only in the {{count}} selected group(s), not in private chats.',
+      factKnowledge: 'Answers from {{count}} selected knowledge base(s).',
+      factKnowledgeOnly: 'Uses knowledge retrieval only, no other tools.',
+      errors: {
+        owner: 'Choose the owner’s private chat.',
+        groups: 'Choose specific groups.',
+        answer: 'Fill in “{{field}}”.',
+        generic: 'Could not build the preview.',
+      },
+    },
+    onboarding: {
+      nextTitle: 'What to do next',
+      refineTitle: 'Customize more features with the assistant',
+      refineRequest:
+        'I just connected my bot “{{bot}}”. Ask me what features I want to add, then guide me through the setup.',
+      templatesTitle: 'Start from a template',
+      browseTemplates: 'Browse all templates',
     },
   },
   addExtension: {
@@ -6131,7 +6195,9 @@ const enUS = {
       empty: 'No templates found',
       loadError: 'The template market is unavailable right now',
       use: 'Use this template',
+      uses_one: '{{count}} use',
       uses: '{{count}} uses',
+      steps_one: '{{count}} step',
       steps: '{{count}} steps',
       requirementsTitle: 'Needs:',
       settingsTitle: 'Settings to adjust:',
@@ -7316,6 +7382,7 @@ const enUS = {
       rowCount: '{{count}} rows',
       addRow: 'Add row',
       editRow: 'Edit row',
+      deleteRowTitle: 'Delete this row?',
       columns: 'Columns',
       noRows: 'No rows yet.',
       deleteTitle: 'Delete table "{{name}}"?',
@@ -7523,6 +7590,7 @@ const enUS = {
     loadFailed: 'Failed to load the prompt library',
     favoriteFailed: 'Could not update the favorite',
     applied: 'Applied. Save to take effect.',
+    uses_one: '{{count}} use',
     uses: '{{count}} uses',
     favorite: 'Favorite',
     variablesHint: 'Variables:',
@@ -7594,6 +7662,7 @@ const enUS = {
       'You have unsaved changes. Save first: the saved version is what gets shared.',
     workflowCleared:
       '{{count}} links to this Workspace were removed; whoever uses it picks their own',
+    workflowSteps_one: '{{count}} step',
     workflowSteps: '{{count}} steps',
     modeNew: 'Publish as new',
     modeUpdate: 'Update existing ({{count}})',

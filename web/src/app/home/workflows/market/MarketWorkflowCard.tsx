@@ -25,27 +25,31 @@ export default function MarketWorkflowCard({
   return (
     <Button
       type="button"
-      variant="outline"
+      variant="ghost"
+      aria-pressed={active}
       data-testid={`workflow-market-item-${item.author}-${item.name}`}
       className={cn(
         'h-auto w-full items-start justify-start gap-3 px-3 py-2.5 text-left font-normal whitespace-normal',
-        active && 'border-[#2288ee] bg-[#2288ee]/5 hover:bg-[#2288ee]/10',
+        active &&
+          'ring-1 ring-(--lb-active-border) bg-(--lb-selection) hover:bg-(--lb-selection)',
       )}
       onClick={onClick}
     >
-      <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background text-base">
+      <span className="grid size-8 shrink-0 place-items-center rounded-(--lb-radius-button) bg-muted text-base">
         {item.emoji || '🧭'}
       </span>
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex items-center gap-2">
-          <span className="truncate text-sm font-medium">{label}</span>
+          <span title={label} className="truncate text-sm font-medium">
+            {label}
+          </span>
           <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
             {t('workflows.market.uses', { count: item.use_count })}
           </span>
         </span>
         <span
           className={cn(
-            'block text-xs leading-relaxed text-muted-foreground',
+            'block text-xs leading-relaxed text-muted-foreground wrap-anywhere',
             compact ? 'line-clamp-1' : 'line-clamp-2',
           )}
         >

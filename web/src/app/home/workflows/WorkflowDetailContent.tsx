@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useAssistantReady } from '../components/assistant/assistant-availability';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -25,7 +26,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Toggle } from '@/components/ui/toggle';
 import {
   Tooltip,
@@ -176,9 +177,9 @@ function PaneButton({
   return (
     <HeaderTip label={label}>
       <Toggle
-        variant="outline"
+        variant={showLabel ? 'outline' : 'default'}
         size="sm"
-        className="max-md:min-w-8 max-md:px-1.5"
+        className="max-md:min-w-8 max-md:px-1.5 data-[state=on]:bg-(--lb-selection) data-[state=on]:text-(--lb-link)"
         pressed={open}
         onPressedChange={onToggle}
         aria-label={label}
@@ -196,6 +197,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const workspace = useCurrentWorkspace();
   const canManage = workspace?.permissions.includes('resource.manage') ?? false;
   const canRun = workspace?.permissions.includes('runtime.operate') ?? false;
+  const canAsk = useAssistantReady() && canRun && canManage;
   const { refreshPipelines, setDetailEntityName } = useSidebarData();
 
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
@@ -354,9 +356,10 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       ]) => {
         if (!alive) return;
         setResources({
-          models: models.status === 'fulfilled' ? models.value.models : [],
-          ttsModels: tts.status === 'fulfilled' ? tts.value.models : [],
-          asrModels: asr.status === 'fulfilled' ? asr.value.models : [],
+          models:
+            models.status === 'fulfilled' ? (models.value.models ?? []) : [],
+          ttsModels: tts.status === 'fulfilled' ? (tts.value.models ?? []) : [],
+          asrModels: asr.status === 'fulfilled' ? (asr.value.models ?? []) : [],
           knowledgeBases: bases.status === 'fulfilled' ? bases.value.bases : [],
           processors: agents.status === 'fulfilled' ? agents.value.agents : [],
           workflows:
@@ -407,7 +410,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
               ? (metadata.value.runner_config ?? null)
               : null,
           availableTypes:
-            types.status === 'fulfilled'
+            types.status === 'fulfilled' &&
+            Array.isArray(types.value?.node_types)
               ? new Set(
                   types.value.node_types
                     .filter((item) => item.available !== false)
@@ -808,7 +812,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                         <Settings2 className="size-4" />
                         {t('workflows.settings.title')}
                       </DropdownMenuItem>
-                      {canRun && (
+                      {canAsk && (
                         <DropdownMenuItem onClick={askAi}>
                           <Sparkles className="size-4" />
                           {t('workflows.ai.edit')}
@@ -878,12 +882,13 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
           <>
             {!box.compact && (
               <>
-                {canManage && canRun && (
+                {canAsk && (
                   <HeaderTip label={t('workflows.ai.edit')}>
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
+                      className="text-(--lb-link)"
                       data-testid="workflow-ask-ai"
                       aria-label={t('workflows.ai.edit')}
                       onClick={askAi}
@@ -898,7 +903,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 <HeaderTip label={t('workflows.settings.title')}>
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     aria-label={t('workflows.settings.title')}
                     onClick={() => setSettingsOpen(true)}
@@ -977,9 +982,9 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     !templatesDismissed &&
                     !(box.compact && (detailsOpen || testOpen)) &&
                     graph?.nodes.length === 1 && (
-                      <div className="pointer-events-none absolute inset-x-0 top-14 bottom-16 z-20 flex items-end justify-center">
+                      <div className="pointer-events-none absolute inset-x-0 top-15 bottom-16 z-20 flex items-center justify-center">
                         <TemplateChooser
-                          onAskAi={askAi}
+                          onAskAi={canAsk ? askAi : undefined}
                           onDismiss={() => setTemplatesDismissed(true)}
                         />
                       </div>
@@ -1007,7 +1012,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                   label={t('workflows.test.title')}
                 >
                   <div className="flex h-full flex-col">
-                    <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium">
+                    <div className="flex h-11 shrink-0 items-center gap-1.5 px-3 text-sm font-medium">
                       <FlaskConical className="size-4" />
                       <span className="truncate">
                         {t('workflows.test.title')}
@@ -1105,7 +1110,10 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void deleteWorkflow()}>
+            <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
+              onClick={() => void deleteWorkflow()}
+            >
               {t('common.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -60,7 +60,7 @@ export function TagsFilter({
       </SelectTrigger>
       <SelectContent className="w-[240px]">
         <SelectGroup>
-          <div className="px-2 py-1.5 flex items-center justify-between border-b">
+          <div className="px-2 py-1.5 flex items-center justify-between">
             <span className="text-sm font-medium">
               {t('market.tags.selectTags')}
             </span>

@@ -210,7 +210,8 @@ test('opens beside the application, is resized, and lies over it on small screen
   await expect(panel).toHaveCount(0);
   await expect(sidebar).toHaveAttribute('data-state', 'expanded');
   const whole = (await surface.boundingBox())!;
-  expect(whole.width).toBe(1424);
+  expect(whole.x).toBe(0);
+  expect(whole.width).toBe(1440 - 8);
 
   // The surface gives way; nothing of it is covered.
   await ask.click();
@@ -1423,7 +1424,9 @@ test('lists in the sidebar follow what the assistant changes', async ({
   await page.goto('/home/workflows');
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
   await expect(assistant.getByText('Build it', { exact: true })).toBeVisible();
-  const entry = page.getByRole('link', { name: /Group welcome/ });
+  const entry = page
+    .locator('[data-slot="sidebar"]')
+    .getByRole('link', { name: /Group welcome/ });
   await expect(entry).toHaveCount(0);
   workflows = [
     { uuid: 'wf-1', name: 'Group welcome', emoji: '👋', kind: 'workflow' },
@@ -1488,7 +1491,7 @@ test('the chosen model stays chosen until it is gone', async ({ page }) => {
   // Wide enough for a model's name: the label is not cut off.
   expect(
     await model.evaluate((el) => {
-      const label = el.querySelector('.truncate')!;
+      const label = el.querySelector('[data-model-name]')!;
       return label.scrollWidth <= label.clientWidth;
     }),
   ).toBe(true);
@@ -1921,7 +1924,7 @@ test('the sandbox shows its state, is managed and says why it cannot be used', a
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('cannot be undone');
   expect(resets).toBe(0);
-  await confirm.getByRole('button', { name: 'Confirm' }).click();
+  await confirm.getByRole('button', { name: 'Empty the sandbox' }).click();
   await expect.poll(() => resets).toBe(1);
 
   for (const [state, label, reason] of [
@@ -1984,7 +1987,7 @@ test('Cloud keeps assistant files for a while and they can be emptied', async ({
   await panel.getByRole('button', { name: 'Empty the sandbox' }).click();
   await page
     .getByRole('alertdialog')
-    .getByRole('button', { name: 'Confirm' })
+    .getByRole('button', { name: 'Empty the sandbox' })
     .click();
   await expect.poll(() => resets).toBe(1);
   if (!(await panel.isVisible()))
@@ -2202,6 +2205,58 @@ test('a new conversation starts in the mode picked last; older servers keep it r
   expect(created).toEqual({ approval_mode: 'auto' });
   expect(turn).not.toHaveProperty('approval_mode');
   await expect(mode).toBeDisabled();
+});
+
+test('a stale poll cannot erase a streamed reply, and the same revision can still progress', async ({
+  page,
+}) => {
+  const state = await showChat(page, {});
+  const completed = {
+    ...state.current,
+    revision: 1,
+    messages: [
+      { role: 'user', content: 'Hello' },
+      { role: 'assistant', content: 'Saved reply' },
+    ],
+  };
+  let streamed = false;
+  let staleReads = 0;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      streamed = true;
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: completed }) + '\n',
+      });
+    },
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test',
+    (route) => {
+      if (streamed && state.current.revision === 0) {
+        staleReads++;
+        // An empty read must leave the last known reply intact as well.
+        if (staleReads === 1)
+          return route.fulfill({ json: { code: 0, data: {} } });
+      }
+      return route.fallback();
+    },
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await assistant.getByRole('textbox').fill('Hello');
+  await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+  // The next poll is scheduled only after the previous response was applied.
+  await expect
+    .poll(() => staleReads, { timeout: 10000 })
+    .toBeGreaterThanOrEqual(3);
+  await expect(assistant.getByText('Saved reply')).toBeVisible();
+  state.current = {
+    ...completed,
+    messages: [...completed.messages, { role: 'assistant', content: 'Update' }],
+  };
+  await expect(assistant.getByText('Update', { exact: true })).toBeVisible();
 });
 
 test('a checkpoint pause shows the plan and is approved like any batch', async ({
@@ -2921,4 +2976,37 @@ test('the session list is polled only while the panel shows, and failures back o
   const collapsed = lists;
   await page.waitForTimeout(4000);
   expect(lists).toBe(collapsed);
+});
+
+test('removing a negative rating does not ask for another explanation', async ({
+  page,
+}) => {
+  await showChat(page, {
+    messages: [
+      { role: 'user', content: 'Check the bot' },
+      { role: 'assistant', turn: 'check-bot', content: 'The bot is ready.' },
+    ],
+  });
+  const ratings: Array<string | null> = [];
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/feedback',
+    (route) => {
+      ratings.push(route.request().postDataJSON().rating);
+      return route.fulfill({ json: { code: 0, data: {} } });
+    },
+  );
+  await page.goto('/home/bots');
+  const down = page.getByTestId('assistant-feedback-down');
+  await down.click();
+  const note = page.getByRole('textbox', {
+    name: 'What went wrong? (optional)',
+  });
+  await expect(note).toBeVisible();
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(note).toHaveCount(0);
+  await expect(down).toHaveAttribute('aria-pressed', 'true');
+  await down.click();
+  await expect.poll(() => ratings).toEqual(['down', null]);
+  await expect(down).toHaveAttribute('aria-pressed', 'false');
+  await expect(note).toHaveCount(0);
 });

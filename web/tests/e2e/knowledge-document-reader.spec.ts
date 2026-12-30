@@ -521,6 +521,56 @@ test('existing settings links open a dialog over the document reader', async ({
   ).toBeVisible();
 });
 
+test('phone library settings keep both actions in reach and identify the deletion target', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await library(page);
+  await page.goto('/home/knowledge?id=library&tab=settings');
+  const dialog = page.getByRole('dialog', { name: 'Knowledge base settings' });
+  const remove = dialog.getByRole('button', {
+    name: 'Delete this knowledge base',
+  });
+  await expect(remove).toBeVisible();
+  await expect(remove.locator('svg')).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeInViewport({
+    ratio: 1,
+  });
+  await remove.click();
+  const confirm = page.getByRole('dialog', { name: 'Confirm Delete' });
+  await expect(confirm.getByText('Transit', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(confirm).toBeHidden();
+  await expect(dialog).toBeVisible();
+});
+
+test('a failed retrieval stays inside its own dialog and can be retried', async ({
+  page,
+}) => {
+  await library(page);
+  await page.route(basePath + '/retrieve', (route) =>
+    route.fulfill({ json: { code: 0, data: { results: [] } } }),
+  );
+  await page.route(
+    basePath + '/retrieve',
+    (route) => route.fulfill({ json: { code: 500, msg: 'Offline' } }),
+    { times: 1 },
+  );
+  await page.goto('/home/knowledge?id=library');
+  await page.getByRole('button', { name: 'Retrieve Test' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Retrieve Test' });
+  const query = dialog.getByPlaceholder('Enter query text...');
+  await query.fill('Departure');
+  await query.press('Enter');
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(page.getByText(/undefined/)).toHaveCount(0);
+  await expect(query).toHaveValue('Departure');
+  await query.press('Enter');
+  await expect(dialog.getByRole('alert')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+});
+
 test('the mobile reader keeps library actions above the document drawer', async ({
   page,
 }) => {
@@ -687,7 +737,9 @@ test('library dialogs preserve the reading position on close, outside click and 
   expect(nameBox.y).toBeGreaterThan(crumbBox.y + crumbBox.height);
   for (const action of [settings, retrieve]) {
     await expect(action.locator('svg')).toBeVisible();
-    await expect(action).toHaveText('');
+    await expect(action).toHaveText(
+      action === settings ? 'Knowledge base settings' : 'Retrieve Test',
+    );
     const box = (await action.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(crumbBox.x + crumbBox.width);
     const middle = crumbBox.y + crumbBox.height / 2;
@@ -1423,17 +1475,13 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
     name: 'Upload',
     exact: true,
   });
-  const documentSidebar = page.locator('aside').filter({
-    has: page.getByRole('heading', { name: /^Documents/, level: 2 }),
-  });
   await expect(upload).toHaveCount(1);
+  const empty = page.locator('[data-empty-library]');
   await expect(
-    documentSidebar.getByRole('button', { name: 'New document', exact: true }),
+    empty.getByRole('button', { name: 'New document', exact: true }),
   ).toBeVisible();
   await expect(upload.locator('svg')).toBeVisible();
-  await expect(upload).toHaveText('');
-  await upload.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Upload');
+  await expect(upload).toHaveText('Upload');
   await upload.click();
   const linked = page.waitForRequest(
     (req) =>

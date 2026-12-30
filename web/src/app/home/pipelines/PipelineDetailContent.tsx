@@ -1,10 +1,11 @@
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import EntityLoadState from '@/components/EntityLoadState';
 import { isCurrentPipelineConfig } from './pipeline-config-safety';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import UpgradeChecksBanner from '@/app/home/components/upgrade-checks/UpgradeChecks';
-import { Button } from '@/components/ui/button';
+import AgentCreateContent from '@/app/home/agents/components/AgentCreateContent';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import PipelineFormComponent, {
   PipelineFormHandle,
@@ -55,8 +56,6 @@ export default function PipelineDetailContent({
   }, [id, isCreateMode, pipelines, setDetailEntityName, t]);
 
   const [searchParams] = useSearchParams();
-  const activeView =
-    searchParams.get('tab') === 'logs' ? 'monitoring' : 'workbench';
   const [isWebSocketConnected, setIsWebSocketConnected] = useState(false);
   const [formDirty, setFormDirty] = useState(false);
   const [formSaving, setFormSaving] = useState(false);
@@ -107,11 +106,15 @@ export default function PipelineDetailContent({
     };
   }, [id, isCreateMode, loadAttempt]);
 
-  function handleFinish(previous?: string, next?: string) {
-    if (next)
+  function handleFinish(previous?: string, next?: string, config?: object) {
+    if (next || config)
       setPipelineDetails((current) =>
         current && current.config_revision === previous
-          ? { ...current, config_revision: next }
+          ? {
+              ...current,
+              config: config ?? current.config,
+              config_revision: next ?? previous,
+            }
           : current,
       );
     refreshPipelines();
@@ -156,38 +159,12 @@ export default function PipelineDetailContent({
     navigate(`${routeBase}?id=${encodeURIComponent(newPipelineId)}`);
   }
 
-  // ==================== Create Mode ====================
   if (isCreateMode) {
     return (
-      <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between pb-4 shrink-0">
-          <h1 className="text-xl font-semibold">
-            {t('pipelines.createPipeline')}
-          </h1>
-          {canManage && (
-            <Button type="submit" form="pipeline-form" disabled={formSaving}>
-              {t('common.submit')}
-            </Button>
-          )}
-        </div>
-
-        <div className="flex-1 overflow-y-auto min-h-0">
-          <div className="mx-auto max-w-2xl space-y-6">
-            <fieldset className="contents" disabled={!canManage}>
-              <PipelineFormComponent
-                pipelineId={undefined}
-                isEditMode={false}
-                disableForm={!canManage}
-                showButtons={false}
-                onFinish={handleFinish}
-                onNewPipelineCreated={handleNewPipelineCreated}
-                onDeletePipeline={() => {}}
-                onSavingChange={setFormSaving}
-              />
-            </fieldset>
-          </div>
-        </div>
-      </div>
+      <AgentCreateContent
+        allowedKinds={['pipeline']}
+        onCreated={handleNewPipelineCreated}
+      />
     );
   }
 
@@ -233,6 +210,13 @@ export default function PipelineDetailContent({
     <>
       <ProcessorDetailWorkbench
         key={id}
+        summary={{
+          id,
+          kind: 'pipeline',
+          description: pipelineDetails.description,
+          runner: (pipelineDetails.config as { ai: { runner: { id: string } } })
+            .ai.runner.id,
+        }}
         title={`${pipelineEmoji} ${pipelineName}`}
         hints={
           <SensitiveToolsWarning
@@ -252,11 +236,16 @@ export default function PipelineDetailContent({
         isDirty={formDirty}
         isSaving={formSaving}
         configTitle={t('pipelines.configuration')}
+        configActions={
+          canManage &&
+          !formDirty &&
+          !formSaving && <AssistantAction task="configure" />
+        }
         configContent={
           <fieldset className="contents" disabled={!canManage}>
             <PipelineFormComponent
               ref={pipelineFormRef}
-              guideEnabled={canManage && activeView === 'workbench'}
+              guideEnabled={canManage && searchParams.get('tab') === 'config'}
               debugGuideEnabled={canOperate}
               monitoringGuideEnabled={canViewMonitoring}
               onLegacyPipeline={setPipelineDetails}
@@ -301,7 +290,10 @@ export default function PipelineDetailContent({
                   <PipelineMonitoringTab
                     pipelineId={id}
                     onNavigateToMonitoring={() => {
-                      navigate('/home/monitoring');
+                      navigate(
+                        '/home/monitoring?view=records&from=processor&pipelineId=' +
+                          encodeURIComponent(id),
+                      );
                     }}
                   />
                 ),

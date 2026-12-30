@@ -85,7 +85,7 @@ async function setup(page: Page, events?: string[]) {
       },
     }),
   );
-  await page.goto('/home/bots?id=compatibility-bot');
+  await page.goto('/home/bots?id=compatibility-bot&section=routes');
   await expect(
     page.getByRole('button', { name: 'Add behavior', exact: true }),
   ).toBeVisible({ timeout: 20_000 });
@@ -161,17 +161,20 @@ test('partial support warns in existing choices and saved bindings, and changes 
   await expect(
     page.getByRole('status').filter({ hasText: warning }),
   ).toHaveCount(1);
-  await page.getByRole('combobox').first().click();
-  await page
-    .getByRole('option', { name: 'Community adapter', exact: true })
-    .click();
+  async function switchAdapter(name: string) {
+    await page.getByRole('tab', { name: 'Platform connection' }).click();
+    await page
+      .getByRole('combobox', { name: 'Platform/Adapter Selection' })
+      .click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await page.getByRole('tab', { name: 'Advanced settings' }).click();
+    await openPluginsTab(page);
+  }
+  await switchAdapter('Community adapter');
   await expect(
     page.getByRole('status').filter({ hasText: warning }),
   ).toHaveCount(0);
-  await page.getByRole('combobox').first().click();
-  await page
-    .getByRole('option', { name: 'Message adapter', exact: true })
-    .click();
+  await switchAdapter('Message adapter');
   await expect(
     page.getByRole('status').filter({ hasText: warning }),
   ).toHaveCount(1);
@@ -296,3 +299,20 @@ for (const events of [
     }
   });
 }
+
+test('additional events stay inside the preset menu on a phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page, ['message.received', 'message.edited']);
+  await page.getByRole('button', { name: 'Add behavior', exact: true }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toHaveCount(1);
+  const item = menu.getByRole('menuitem', { name: /Message edited/ });
+  await expect(item).toBeVisible();
+  const box = await item.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  await item.click();
+  await expect(menu).toBeHidden();
+});

@@ -240,7 +240,7 @@ export default function AssistantToolResult({
               </ul>
             )}
             {tool?.name === 'exec' && (
-              <pre className="max-h-40 overflow-auto rounded-md border bg-background p-2 break-all whitespace-pre-wrap">
+              <pre className="max-h-40 overflow-auto rounded-xl bg-background p-2 break-all whitespace-pre-wrap">
                 {`$ ${String(tool.arguments.command ?? '')}`}
                 {['stdout', 'stderr'].map((key) =>
                   data[key] ? `\n${String(data[key])}` : '',
@@ -270,7 +270,7 @@ export default function AssistantToolResult({
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <pre className="max-h-40 overflow-auto rounded-md border bg-background p-2 break-all whitespace-pre-wrap">
+            <pre className="max-h-40 overflow-auto rounded-xl bg-background p-2 break-all whitespace-pre-wrap">
               {tool ? JSON.stringify(tool.result, null, 2) : content}
             </pre>
           </CollapsibleContent>

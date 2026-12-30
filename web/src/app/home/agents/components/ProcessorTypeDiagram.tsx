@@ -2,8 +2,8 @@ import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentKind } from '@/app/infra/entities/api';
 
-const LANGBOT_BLUE = '#2288ee';
-const LANGBOT_CYAN = '#19b8c9';
+const LANGBOT_BLUE = 'var(--lb-link)';
+const LANGBOT_CYAN = 'var(--processor-cyan)';
 
 function DiagramMotionStyles() {
   return (
@@ -18,7 +18,8 @@ function DiagramMotionStyles() {
       }
 
       .processor-diagram {
-        --processor-blue-node-fill: color-mix(in srgb, ${LANGBOT_BLUE} 7%, var(--card));
+        --processor-cyan: var(--color-cyan-700);
+        --processor-blue-node-fill: var(--lb-selection);
         --processor-cyan-node-fill: color-mix(in srgb, ${LANGBOT_CYAN} 7%, var(--card));
         --processor-node-stroke-opacity: 0.18;
         --processor-flow-opacity: 0.34;
@@ -30,7 +31,7 @@ function DiagramMotionStyles() {
       }
 
       .dark .processor-diagram {
-        --processor-blue-node-fill: color-mix(in srgb, ${LANGBOT_BLUE} 17%, var(--card));
+        --processor-cyan: var(--color-cyan-300);
         --processor-cyan-node-fill: color-mix(in srgb, ${LANGBOT_CYAN} 15%, var(--card));
         --processor-node-stroke-opacity: 0.5;
         --processor-flow-opacity: 0.72;
@@ -196,7 +197,7 @@ function AgentDiagram() {
         width="112"
         height="64"
         rx="16"
-        fill={LANGBOT_BLUE}
+        fill="var(--lb-primary)"
       />
       <text
         x="380"
@@ -332,7 +333,7 @@ function PipelineDiagram() {
               rx="14"
               fill={
                 active
-                  ? LANGBOT_BLUE
+                  ? 'var(--lb-primary)'
                   : index === 3
                     ? 'var(--processor-cyan-node-fill)'
                     : 'var(--processor-blue-node-fill)'
@@ -496,7 +497,7 @@ function RunnerDiagram() {
       />
       <path
         d="M250 224 a16 16 0 0 1 16 -16 h238 a16 16 0 0 1 16 16 v22 h-270z"
-        fill={LANGBOT_BLUE}
+        fill="var(--lb-primary)"
       />
       <text
         x="268"
@@ -665,7 +666,7 @@ function CommandDiagram() {
         width="176"
         height="64"
         rx="16"
-        fill={LANGBOT_BLUE}
+        fill="var(--lb-primary)"
       />
       <text
         x="350"
@@ -797,7 +798,7 @@ function WorkflowDiagram() {
         rx="14"
         fill={
           tone === 'active'
-            ? LANGBOT_BLUE
+            ? 'var(--lb-primary)'
             : tone === 'cyan'
               ? 'var(--processor-cyan-node-fill)'
               : 'var(--processor-blue-node-fill)'
@@ -888,7 +889,6 @@ function WorkflowDiagram() {
 }
 
 export default function ProcessorTypeDiagram({ kind }: { kind: AgentKind }) {
-  const { t } = useTranslation();
   if (kind === 'command_processor') return <CommandDiagram />;
   if (kind === 'workflow') return <WorkflowDiagram />;
   if (kind === 'event_processor') return <RunnerDiagram />;

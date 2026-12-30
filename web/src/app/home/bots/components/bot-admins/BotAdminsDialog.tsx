@@ -9,11 +9,9 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Trash2, Plus, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  SessionLabel,
   SessionPicker,
   useSessionLookup,
 } from '@/app/home/components/session-select/SessionSelect';
@@ -76,16 +74,16 @@ export default function BotAdminsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto max-sm:p-4">
+        <DialogHeader className="text-left">
           <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="size-4" />
+            <ShieldCheck className="size-4 shrink-0" />
             {t('bots.admins.title')}
           </DialogTitle>
           <DialogDescription>{t('bots.admins.description')}</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {/* Add row */}
           <SessionPicker
             botUuids={[botId]}
@@ -94,59 +92,68 @@ export default function BotAdminsDialog({
             onPick={handleAdd}
             disabled={adding}
           >
-            <Button size="sm" disabled={adding}>
-              <Plus className="size-4 mr-1" />
+            <Button
+              size="sm"
+              className="max-sm:h-10 max-sm:w-full"
+              disabled={adding}
+            >
+              <Plus className="size-4" />
               {t('bots.admins.addAdmin')}
             </Button>
           </SessionPicker>
 
           {/* List */}
           {admins.length === 0 ? (
-            <div className="text-sm text-muted-foreground py-6 text-center">
+            <div className="text-sm text-muted-foreground py-2 text-center">
               {t('bots.admins.noAdmins')}
             </div>
           ) : (
-            <ScrollArea className="max-h-64">
-              <div className="border rounded-md overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b bg-muted/40">
-                      <th className="text-left px-3 py-2 font-medium text-muted-foreground">
-                        {t('bots.admins.launcherId')}
-                      </th>
-                      <th className="w-10" />
+            <div className="max-h-64 overflow-y-auto overscroll-contain rounded-xl">
+              <table className="w-full table-fixed text-sm">
+                <thead className="sticky top-0 bg-muted">
+                  <tr>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">
+                      {t('bots.admins.launcherId')}
+                    </th>
+                    <th className="w-12" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {admins.map((admin) => (
+                    <tr
+                      key={admin.id}
+                      className="border-b last:border-0 hover:bg-muted/30"
+                    >
+                      <td className="px-3 py-2 wrap-anywhere">
+                        {
+                          lookup.get(`person_${admin.launcher_id}`)
+                            ?.display_name
+                        }
+                        <span className="block font-mono text-xs text-muted-foreground">
+                          {`person_${admin.launcher_id}`}
+                        </span>
+                      </td>
+                      <td className="px-1 py-1">
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={
+                            t('bots.admins.removeAdminTitle') +
+                            ' · ' +
+                            admin.launcher_id
+                          }
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() => handleDelete(admin.id)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {admins.map((admin) => (
-                      <tr
-                        key={admin.id}
-                        className="border-b last:border-0 hover:bg-muted/30"
-                      >
-                        <td className="px-3 py-2">
-                          <SessionLabel
-                            value={`person_${admin.launcher_id}`}
-                            candidate={lookup.get(
-                              `person_${admin.launcher_id}`,
-                            )}
-                            showBot={false}
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <button
-                            type="button"
-                            className="text-muted-foreground hover:text-destructive transition-colors"
-                            onClick={() => handleDelete(admin.id)}
-                          >
-                            <Trash2 className="size-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </ScrollArea>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </DialogContent>

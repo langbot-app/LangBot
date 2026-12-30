@@ -7,8 +7,8 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 
 ## Create a workflow
 
-1. Open **Processors**, click **Create** and choose **Workflow**.
-2. Start from a template: **Blank**, **Route by intent**, **Keyword reply** or **Answer from an API**.
+1. Open **Resources → Processors** in the sidebar. Click **Create Processor**, select **Workflow**, then click **Next**. Confirm the name and click **Create**.
+2. Choose **Describe it to AI** and describe the trigger and the result you want. You can also start from **Route by intent**, **Keyword reply**, **Answer from an API** or a blank canvas.
 3. Build on the canvas; **Workflow settings**, **Step details** and **Test run** open from the top right. On a phone, **Workflow settings** and **Edit with AI** are in the **More** menu.
 
 ![Creating a processor: Workflow sits next to Chat, Agent and plugin processor](/images/workflows/wf-01-create.png)
@@ -48,6 +48,7 @@ The assistant checks the steps and simulates a run, then lists every step for yo
 
 - Every **start** is one way to trigger the workflow and leads into its own flow. One canvas can hold several starts and flows; the bar at the top left of the canvas lists them all.
 - Click **Add start** for a message, platform event, command, schedule or webhook. Choosing several events adds one start per event. An event or command can have only one start; when "Groups · all events" and "Member joined" both exist, the specific one wins.
+- For workflows with at least three steps, click the step count at the top right of the canvas. Choose a step to jump to it and open its details.
 - **Solid lines** are the execution order: drag from the dot under a step to the dot above another. Dropping on an empty spot lets you pick a new step. You can also click **+** under a dot, or hover a line and click **+** to insert a step.
 - **Classify** and **Condition** have one dot per branch plus **Other**. Branches and flows may lead into the same step; the run continues from whichever path it took. Loops are not allowed.
 - **Colored lines** show where variables come from. Each variable has its own color, also used by the dots beside field names and in the step details. A variable used in several places shares one line that splits at a dot. Point at a line or an output to see only that variable and its name. Selecting a step highlights its lines; the toolbar can show **All variable lines**.
@@ -177,6 +178,7 @@ Messages one person sends in one chat are handled one after another.
 - Messages of one test conversation belong together: remembered values and chat history carry over until you press **Clear**. Nothing outside changes by default: requests other than GET and tools are simulated unless you turn on **Really send requests and use tools**.
 - With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, bot actions are simulated and never reach a platform.
 - The **Runs** tab lists every run with each step's input, output and errors.
+- If a run fails, open it and use the diagnosis action to ask the workspace assistant which step failed.
 - Every real run — from a message, command, platform event, schedule, webhook or another processor — also appears in the Dashboard's execution records as a **Workflow** row (filter by processor to see one workflow); opening it takes you to the run here. Model calls of **Single model call** steps are counted in the Dashboard's model calls, and failed runs count as failures. Runs in progress, including ones waiting for an answer or at a **Wait** step, show in the **In flight** list at the bottom. Test runs are listed as debug runs.
 
 ![A test run: the steps that ran turn green and the reply shows in the pane](/images/workflows/wf-08-test-run.png)
@@ -213,6 +215,8 @@ In **Processors**, open an Agent and set **Concurrent runs**. Use 1 to run one r
 Additional runs wait in arrival order at Runner admission. Check the Agent’s run history for **Waiting in queue**. Debugging also shows the wait and lets you stop the run. Waiting counts toward the existing timeout. Separate server processes enforce their own limits.
 
 ## Run a workflow on a schedule
+
+For a standalone reminder or background task, open **Schedules** and select **New schedule**. Name it and choose an action. Set the frequency and time zone, check the next runs, then choose a chat or Agent and enter the message or instructions. Review the recipient and timing before clicking **Create**. Expand **Advanced** to adjust the timeout, retries and missed runs. The task runs automatically after creation. To change a workflow’s own schedule, edit its start on the canvas.
 
 A workflow can receive text through its message start. The task collects the reply without sending a chat message. Tools, requests and writes execute for real. Check their permissions and effects first.
 

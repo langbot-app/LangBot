@@ -15,6 +15,7 @@ import {
   Sparkles,
   RefreshCcw,
   ShieldCheck,
+  ShieldAlert,
   RotateCcw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,7 @@ import {
   RESTORE_ALL_PLUGIN_NAME,
 } from './PluginInstallTaskContext';
 import { cn } from '@/lib/utils';
+import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 
 const STAGE_ICONS: Record<string, React.ElementType> = {
   [InstallStage.CHECKING]: RefreshCcw,
@@ -62,8 +64,17 @@ function TaskQueueItem({
   const isDone = task.stage === InstallStage.DONE;
   const isError = task.stage === InstallStage.ERROR;
   const isRunning = !isDone && !isError;
-  const StageIcon =
-    task.operation === 'restore' && isRunning
+  const { plugins } = useSidebarData();
+  const awaitingPermission =
+    isDone &&
+    task.extensionType === 'plugin' &&
+    task.operation !== 'restore' &&
+    (plugins.find((plugin) => plugin.id === task.pluginName)
+      ?.pendingConfirmation ??
+      task.pendingConfirmation);
+  const StageIcon = awaitingPermission
+    ? ShieldAlert
+    : task.operation === 'restore' && isRunning
       ? RotateCcw
       : STAGE_ICONS[task.stage] || Download;
   const TypeIcon = EXTENSION_TYPE_ICONS[task.extensionType] || Puzzle;
@@ -71,11 +82,11 @@ function TaskQueueItem({
   const getTypeBadgeClass = () => {
     switch (task.extensionType) {
       case 'mcp':
-        return 'border-sky-500 text-sky-600 dark:border-sky-400 dark:text-sky-300';
+        return 'border-0 bg-sky-500/10 text-sky-700 dark:text-sky-300';
       case 'skill':
-        return 'border-emerald-500 text-emerald-600 dark:border-emerald-400 dark:text-emerald-300';
+        return 'border-0 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
       default:
-        return 'border-violet-500 text-violet-600 dark:border-violet-400 dark:text-violet-300';
+        return 'border-0 bg-violet-500/10 text-violet-700 dark:text-violet-300';
     }
   };
 
@@ -125,9 +136,9 @@ function TaskQueueItem({
       case InstallStage.LAUNCHING:
         return t('plugins.installProgress.activating');
       case InstallStage.DONE:
-        return isDone
-          ? getInstallCompleteMessage()
-          : t('plugins.installProgress.completed');
+        return awaitingPermission
+          ? t('pluginPermissions.statusPending')
+          : getInstallCompleteMessage();
       case InstallStage.ERROR:
         return t('plugins.installProgress.failed');
       default:
@@ -136,19 +147,18 @@ function TaskQueueItem({
   })();
 
   return (
-    <div
-      className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-muted/60 cursor-pointer transition-colors group"
-      onClick={onClick}
-    >
+    <div className="relative flex items-center gap-2.5 px-2 py-2 rounded-xl hover:bg-muted transition-colors focus-within:bg-muted">
       <div
         className={cn(
           'flex items-center justify-center w-7 h-7 rounded-full shrink-0',
+          awaitingPermission &&
+            'bg-amber-500/10 text-amber-700 dark:text-amber-300',
           isDone &&
-            'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400',
+            !awaitingPermission &&
+            'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
           isError &&
             'bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400',
-          isRunning &&
-            'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400',
+          isRunning && 'bg-(--lb-selection) text-(--lb-link)',
         )}
       >
         {isRunning ? (
@@ -160,16 +170,22 @@ function TaskQueueItem({
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <div className="text-sm font-medium truncate">
+          <button
+            type="button"
+            onClick={onClick}
+            aria-description={stageLabel}
+            title={task.pluginName}
+            className="line-clamp-2 cursor-pointer text-left text-sm font-medium wrap-anywhere outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          >
             {task.operation === 'restore' &&
             task.pluginName === RESTORE_ALL_PLUGIN_NAME
               ? t('pluginTombstone.allPlugins')
               : task.pluginName}
-          </div>
+          </button>
           <Badge
             variant="outline"
             className={cn(
-              'text-[0.6rem] px-1 py-0 flex-shrink-0',
+              'text-[11px] px-1.5 py-0.5 flex-shrink-0',
               getTypeBadgeClass(),
             )}
           >
@@ -194,7 +210,8 @@ function TaskQueueItem({
         <Button
           variant="ghost"
           size="icon"
-          className="w-6 h-6 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+          className="relative size-8 shrink-0 text-muted-foreground"
+          aria-label={t('common.clear') + ' · ' + task.pluginName}
           onClick={(e) => {
             e.stopPropagation();
             onRemove();
@@ -224,7 +241,7 @@ export default function PluginInstallTaskQueue() {
       <PopoverTrigger asChild>
         <Button
           variant="outline"
-          className="relative size-9 has-[>svg]:px-0 @[52rem]:w-auto @[52rem]:has-[>svg]:px-3"
+          className="relative size-10 has-[>svg]:px-0 @[52rem]:w-auto @[52rem]:has-[>svg]:px-3"
           title={t('plugins.installProgress.taskQueue')}
         >
           <ListTodo className="size-4" />
@@ -242,10 +259,10 @@ export default function PluginInstallTaskQueue() {
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[340px] max-w-[calc(100vw-2rem)] p-2"
+        className="w-[340px] max-w-[calc(100vw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-auto p-2"
         align="end"
       >
-        <div className="flex items-center justify-between px-2 py-1.5 mb-1">
+        <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 mb-1">
           <span className="text-sm font-semibold">
             {t('plugins.installProgress.taskQueue')}
           </span>
@@ -253,7 +270,7 @@ export default function PluginInstallTaskQueue() {
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 text-xs px-2"
+              className="min-h-8 text-xs px-2"
               onClick={clearCompletedTasks}
             >
               {t('plugins.installProgress.clearCompleted')}

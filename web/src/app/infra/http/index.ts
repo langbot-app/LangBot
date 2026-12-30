@@ -375,7 +375,7 @@ export function switchWorkspaceAndReload(workspaceUuid: string): void {
   clearWorkspaceSelection();
   clearWorkspaceBootstrapSnapshot();
   setActiveWorkspaceUuid(workspaceUuid);
-  window.location.replace('/home/monitoring');
+  window.location.replace('/home/bots');
 }
 
 /**

@@ -7,6 +7,7 @@ import {
 const unlimited = {
   max_bots: -1,
   max_pipelines: -1,
+  max_workflows: -1,
   max_knowledge_bases: -1,
   max_extensions: -1,
 };
@@ -305,6 +306,85 @@ test('local: daily message quota is never requested on mount, refresh or polling
   expect(requestCount()).toBe(0);
 });
 
+for (const scenario of [
+  { source: 'local', pipelines: 3, workflows: 2, available: true },
+  { source: 'local', pipelines: 2, workflows: 2, available: true },
+  { source: 'local', pipelines: 2, workflows: -1, available: true },
+  { source: 'local', pipelines: 3, workflows: 1, available: false },
+  { source: 'cloud_projection', pipelines: 4, workflows: -1, available: false },
+] as const) {
+  test(`${scenario.source}: processor entry points with three chats and one workflow, limits ${scenario.pipelines} and ${scenario.workflows}`, async ({
+    page,
+  }) => {
+    await installQuotaFixtures(page, scenario.source, {
+      ...unlimited,
+      max_pipelines: scenario.pipelines,
+      max_workflows: scenario.workflows,
+    });
+    await page.route('**/api/v1/workflows', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data:
+            route.request().method() === 'POST'
+              ? { workflow: { uuid: 'created-workflow' } }
+              : {
+                  workflows: [{ uuid: 'existing', name: 'Existing workflow' }],
+                },
+        },
+      }),
+    );
+    await page.goto('/home/agents');
+    const index = page.locator('[data-resource-index="pipelines"]');
+    await expect(index.getByText('Existing workflow')).toBeVisible();
+    const sidebar = page.getByRole('button', {
+      name: 'Create Processors',
+      exact: true,
+    });
+    const primary = index.getByRole('button', {
+      name: 'Create Processor',
+      exact: true,
+    });
+    await expect(sidebar).toBeEnabled({ enabled: scenario.available });
+    await expect(primary).toBeEnabled({ enabled: scenario.available });
+    await page.getByTestId('sidebar-create-button').click();
+    const quick = page.locator('[data-create-option="agent"]');
+    await expect(quick).toBeEnabled({ enabled: scenario.available });
+
+    const flow = page.locator('[data-create-flow]');
+    const next = flow.getByRole('button', { name: 'Next', exact: true });
+    const create = flow.getByRole('button', { name: 'Create', exact: true });
+    if (scenario.available) {
+      await quick.click();
+      const workflow = flow.getByRole('radio', { name: /^Workflow/ });
+      await expect(workflow).toBeChecked();
+      await flow.getByRole('radio', { name: /^Chat/ }).click();
+      await expect(next).toBeDisabled();
+      await workflow.click();
+      await next.click();
+      const submitted = page.waitForRequest(
+        (request) =>
+          request.method() === 'POST' &&
+          request.url().endsWith('/api/v1/workflows'),
+      );
+      await create.click();
+      expect((await submitted).postDataJSON()).toMatchObject({
+        name: 'Workflow',
+        emoji: '🧭',
+      });
+      await expect(page).toHaveURL(/\/home\/workflows\?id=created-workflow$/);
+    } else {
+      await page.goto('/home/agents?id=new&kind=workflow');
+      await expect(flow.getByRole('alert')).toContainText('limit');
+      await expect(create).toBeDisabled();
+    }
+    await page.goto('/home/agents?id=new&kind=chat');
+    await expect(flow.getByRole('alert')).toContainText('limit');
+    await expect(flow.getByRole('combobox')).toHaveCount(0);
+    await expect(create).toBeDisabled();
+  });
+}
+
 for (const source of ['local', 'cloud_projection'] as const) {
   for (const resource of Object.keys(
     resourceLimits,
@@ -315,6 +395,9 @@ for (const source of ['local', 'cloud_projection'] as const) {
       const limits = {
         ...unlimited,
         [fields[resource]]: resourceLimits[resource],
+        ...(source === 'local' && resource === 'pipelines'
+          ? { max_workflows: 0 }
+          : {}),
       };
       await installQuotaFixtures(page, source, limits);
       await page.goto('/home/bots');

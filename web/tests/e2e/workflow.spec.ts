@@ -47,13 +47,14 @@ test('workflow quota does not consume pipeline quota or block unrelated resource
   }
   await page.locator('[data-processor-kind="workflow"]').click();
   await expect(
-    page.getByRole('button', { name: 'Submit', exact: true }),
+    page.getByRole('button', { name: 'Next', exact: true }),
   ).toBeDisabled();
   await page.locator('[data-processor-kind="pipeline"]').click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('#agent-create-form').getByRole('combobox').click();
   await page.getByRole('option', { name: /Local Agent/ }).click();
   await expect(
-    page.getByRole('button', { name: 'Submit', exact: true }),
+    page.getByRole('button', { name: 'Create', exact: true }),
   ).toBeEnabled();
 });
 
@@ -180,11 +181,19 @@ test('creating a workflow only asks for its name and opens the canvas', async ({
   });
   await page.goto('/home/agents?id=new');
   await page.locator('[data-processor-kind="workflow"]').click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('input[name="name"]').fill('Created workflow');
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page).toHaveURL(/\/home\/workflows\?id=workflow-1/);
   await expect(page.getByTestId('workflow-template-chooser')).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 680 });
   await page.getByTestId('workflow-preset-intent').click();
+  await expect(page.getByTestId('step-reply_1')).toBeInViewport({
+    ratio: 0.98,
+  });
+  await expect(page.getByTestId('step-reply_2')).toBeInViewport({
+    ratio: 0.98,
+  });
   await expect(page.getByTestId('step-classify_1')).toBeVisible();
   await expect(page.locator('.react-flow__edge-sequence')).toHaveCount(4);
 });
@@ -729,6 +738,28 @@ test('a workflow file cannot enable sandbox sharing on import', async ({
   expect(calls.saved?.graph).not.toHaveProperty('share_sandbox');
 });
 
+test('workflow viewers can inspect the canvas and history without saving or running', async ({
+  page,
+}) => {
+  const viewer = makeWorkspaceEntry('workspace-viewer', 'Viewer', 'local');
+  viewer.membership.role = 'viewer';
+  viewer.permissions = ['workspace.view', 'resource.view'];
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [viewer],
+  });
+  await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const header = page.locator('header').first();
+  await expect(
+    header.getByRole('button', { name: /^(Save|Test run|Edit with AI)$/ }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId('workflow-template-chooser')).toHaveCount(0);
+  await header.getByRole('tab').nth(1).click();
+  await expect(page).toHaveURL(/tab=logs/);
+  await expect(page.getByTestId('workflow-canvas')).toBeHidden();
+});
+
 test('workflow editors without runtime permission cannot change sandbox sharing', async ({
   page,
 }) => {
@@ -837,6 +868,19 @@ test.describe('on a phone', () => {
     const card = (await page.getByTestId('step-answer').boundingBox())!;
     expect(card.y).toBeGreaterThanOrEqual(above.y);
     expect(card.y).toBeLessThan(above.y + above.height);
+
+    const actions = page.getByTestId('step-actions');
+    await expect(actions).toBeInViewport({ ratio: 1 });
+    const dock = (await actions.boundingBox())!;
+    expect(dock.y).toBeGreaterThanOrEqual(above.y + above.height - 1);
+    expect(dock.y + dock.height).toBeLessThanOrEqual(panel.y + 1);
+    expect(card.y + card.height).toBeLessThanOrEqual(dock.y);
+    await expect(page.getByTestId('add-start')).toBeInViewport({ ratio: 1 });
+    await actions.getByRole('button', { name: 'Add the next step' }).tap();
+    const search = page.getByPlaceholder('Search steps');
+    await expect(search).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveCount(0);
 
     // One pane at a time.
     await testRun.tap();
@@ -984,4 +1028,174 @@ test('schedule targets and the send step pick chats, or keep a variable', async 
   await expect(panel.getByTestId('template-field')).toHaveCount(2);
   await panel.getByRole('button', { name: 'Pick a chat' }).click();
   await expect(panel.getByTestId('template-field')).toHaveCount(1);
+});
+
+test('template filters clear the previous action and a phone-to-desktop resize keeps the canvas readable', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const start = step('start', 'start', { type: 'message' });
+  await mockWorkflow(page, { nodes: [start], edges: [] });
+  const item = {
+    workflow_id: 'welcome',
+    author: 'qa',
+    name: 'welcome',
+    label: { en_US: 'Welcome' },
+    description: { en_US: 'Welcome a member' },
+    version: 1,
+    use_count: 4,
+    summary: {
+      triggers: ['message'],
+      steps: ['reply'],
+      step_count: 2,
+      requirements: [],
+      settings: [],
+    },
+  };
+  let failDetail = true;
+  await page.route('**/api/v1/space-share/workflows/library**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/qa/welcome')) {
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: failDetail
+            ? {}
+            : {
+                workflow: {
+                  ...item,
+                  graph: {
+                    nodes: [
+                      start,
+                      step('welcome', 'reply', { text: 'Hello' }, 0, 205),
+                    ],
+                    edges: [{ from: 'start', to: 'welcome' }],
+                  },
+                },
+              },
+        },
+      });
+    }
+    const workflows = url.searchParams.get('q') ? [] : [item];
+    return route.fulfill({ json: { code: 0, data: { workflows } } });
+  });
+  await page.goto('/home/workflows?id=workflow-1');
+  await page.getByTestId('workflow-market-browse').click();
+  const dialog = page.getByTestId('workflow-library-dialog');
+  const apply = dialog.getByTestId('workflow-market-use');
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(apply).toHaveCount(0);
+  failDetail = false;
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await expect(apply).toBeEnabled();
+  const search = dialog.getByTestId('workflow-market-search');
+  await search.fill('unavailable');
+  await expect(dialog.getByText('No templates found')).toBeVisible();
+  await expect(apply).toHaveCount(0);
+  await search.clear();
+  await expect(apply).toBeEnabled();
+  await page.setViewportSize({ width: 1440, height: 920 });
+  const startNode = page.getByTestId('step-start');
+  await expect
+    .poll(() => startNode.evaluate((el) => el.getBoundingClientRect().left))
+    .toBeGreaterThan(400);
+  const scale = () =>
+    startNode.evaluate(
+      (el) => el.getBoundingClientRect().width / el.clientWidth,
+    );
+  expect(await scale()).toBeLessThan(1.05);
+  await apply.click();
+  await expect(page.getByTestId('step-welcome')).toBeInViewport();
+  expect(await scale()).toBeLessThan(1.05);
+});
+
+test('a narrow workflow can jump to a named step and inspect replies supplied as message parts', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await installLangBotApiMocks(page, { authenticated: true });
+  const graph = twoFlows();
+  graph.nodes[3] = step(
+    'welcome',
+    'reply',
+    { content: [{ type: 'text', text: 'Welcome to the community!' }] },
+    400,
+    340,
+  );
+  await mockWorkflow(page, graph);
+  await openEditor(page);
+  const index = page.getByTestId('workflow-step-index');
+  await expect(index).toBeInViewport({ ratio: 1 });
+  await index.click();
+  await page.getByTestId('workflow-jump-welcome').click();
+  await expect(
+    page.getByTestId('step-panel').getByTestId('template-field').first(),
+  ).toHaveText('Welcome to the community!');
+  await expect(page.getByTestId('step-welcome')).toBeInViewport();
+});
+
+test('a narrow data table lets users inspect columns and cancel row deletion', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await installLangBotApiMocks(page, { authenticated: true });
+  await mockWorkflow(page, twoFlows());
+  let removed = 0;
+  await page.route('**/api/v1/workflows/_/tables**', async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === 'DELETE') removed++;
+    const table = {
+      uuid: 'inventory',
+      name: 'Store stock',
+      description: '',
+      columns: [
+        { key: 'product', label: 'Product', type: 'text' },
+        { key: 'stock', label: 'In stock', type: 'number' },
+        { key: 'date', label: 'Restock', type: 'date' },
+      ],
+    };
+    await route.fulfill({
+      json: {
+        code: 0,
+        data: url.pathname.endsWith('/rows/query')
+          ? {
+              total: 1,
+              rows: [
+                {
+                  id: 'row-1',
+                  values: { product: 'Mug', stock: 42, date: '2027-01-01' },
+                },
+              ],
+            }
+          : { tables: [table] },
+      },
+    });
+  });
+  await openEditor(page);
+  await page
+    .locator('header')
+    .first()
+    .getByRole('button', { name: 'More', exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: 'Data tables' }).click();
+  await page.getByRole('button', { name: 'Columns' }).click();
+  const editor = page.getByRole('dialog').last();
+  await expect(editor.locator('#table-name')).toHaveValue('Store stock');
+  await expect(editor.locator('input[value="product"]')).toBeInViewport({
+    ratio: 1,
+  });
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+  const row = page.getByRole('row').filter({ hasText: 'Mug' });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await expect(editor.locator('input[type="datetime-local"]')).toHaveValue(
+    '2027-01-01T00:00',
+  );
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+  await row.getByRole('button', { name: 'Delete' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('Mug');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(removed).toBe(0);
 });

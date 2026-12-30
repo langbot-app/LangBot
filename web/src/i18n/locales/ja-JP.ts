@@ -1441,6 +1441,8 @@ const jaJP = {
     },
   },
   common: {
+    messageAttachment: 'メッセージの添付ファイル',
+    preview: 'プレビュー',
     settingsChanged:
       '他の場所で設定が更新されたため、変更を保存できませんでした。最新の設定を確認してから再試行してください。',
     advancedSettings: '詳細設定',
@@ -3874,8 +3876,8 @@ const jaJP = {
     runnerUsageAgent: 'Agent / チャット',
     runnerUsageEvent: 'プラグインプロセッサー',
     searchPlaceholder: '拡張機能・機能・ユースケースを検索...',
-    noPlugins: '利用可能なプラグインがありません',
-    noResults: '関連するプラグインが見つかりません',
+    noPlugins: '利用可能な拡張機能がありません',
+    noResults: '条件に合う拡張機能が見つかりません',
     loadingMore: 'さらに読み込み中...',
     loading: '読み込み中...',
     allLoaded: 'すべての拡張機能を表示しました',
@@ -4623,10 +4625,9 @@ const jaJP = {
     retrieverMarketLink: 'こちらからインストールできます',
   },
   register: {
-    title: 'LangBot を初期化 👋',
-    description: 'これはLangBotの初回起動です',
+    title: '管理者アカウントの設定',
     adminAccountNote:
-      'ここで初期化されたアカウントは管理者アカウントとして使用されます',
+      '今後はこのアカウントでログインし、LangBot を管理します。',
     register: '登録',
     initWithSpace: 'LangBot アカウントで初期化',
     spaceRecommended:
@@ -5868,30 +5869,32 @@ const jaJP = {
     skipSaveError: 'スキップ状態の保存に失敗しました。もう一度お試しください。',
     completeSaveError: '完了状態の保存に失敗しました。もう一度お試しください。',
     step: {
+      scenario: 'シナリオ',
       platform: 'プラットフォーム',
       botConfig: 'ボット設定',
       aiEngine: 'AIエンジン',
+      setup: 'シナリオ設定',
       done: '完了',
     },
     platform: {
       title: 'プラットフォームを選択',
-      description:
-        'ボットが接続するメッセージングプラットフォームを選択してください。',
+      search: 'プラットフォームを検索',
     },
     botConfig: {
       title: 'ボットを設定',
-      description:
-        'ボットをセットアップし、正常に動作することを確認してから続行してください。',
       saveBot: '保存して有効化',
       resaveBot: '設定を再保存',
-      botSaved:
-        'ボット設定が保存され、有効になりました。ログを確認して接続を検証してください。',
+      testConnection: '接続テスト',
+      beforeTest:
+        'ボットを保存して有効にしたら、メッセージを送って接続を確認します。',
+      checkSettings:
+        'エラーが発生しました。設定または下のログを確認してください。',
+      awaitingTest: 'メッセージを待っています',
       waitingForMessage:
-        'ボットが有効になりました。続行するには IM からメッセージを送信してください。',
-      messageReceived:
-        'ボットが IM メッセージを受信しました。次のステップに進めます。',
+        'ボットが有効になりました。チャットアプリでボットにメッセージを送ってください。',
+      messageReceived: 'ボットがメッセージを受信しました。次に進めます。',
       messageReceivedLocalAccountWarning:
-        'ボット側の接続設定は正常で、IM メッセージを受信できています。LangBot Account でログインしていないためモデル呼び出しが失敗する場合がありますが、次のステップで独自のモデルを追加できます。',
+        'LangBot アカウントに未ログインのため、ボットが返信できない場合があります。次のステップで自分のモデルを追加できます。',
       pageBotPreviewFailed:
         'テストチャットを読み込めませんでした。設定を再保存してお試しください。',
       pageBotTestPrompt:
@@ -5909,9 +5912,6 @@ const jaJP = {
       httpTestMissingSecret:
         '受信署名シークレットを入力し、先に設定を保存してください。',
       httpTestFailed: 'テストメッセージの送信に失敗しました：{{error}}',
-      logsTitle: 'ボットログ',
-      logsDescription:
-        'ボットの活動を監視して、プラットフォーム接続が正常に動作していることを確認します。',
     },
     aiEngine: {
       defaultModelUnavailable:
@@ -5922,17 +5922,11 @@ const jaJP = {
       title: 'AIエンジンを選択',
       description:
         'ボットのインテリジェンスを駆動するAIエンジンを選択してください。',
-      optionalDescription:
-        '既定の AI は設定済みです。そのまま使うか、接続方法を変更できます。',
       externalTitle: '外部プラットフォームの Agent を接続',
-      externalDescription:
-        'ランナープラグインで Dify、n8n、Coze などの外部 Agent に接続します。',
+      externalDescription: 'Dify、n8n、Coze などに接続',
       ownModelTitle: '自分のモデルを使用',
-      ownModelDescription:
-        'プロバイダーを追加し、モデルをスキャンまたは手動入力して設定を完了します。',
+      ownModelDescription: 'プロバイダーを追加してモデルを選択',
       ownModelSetupTitle: '自分のモデルを追加',
-      ownModelSetupDescription:
-        'モデルプロバイダーを追加すると自動スキャンされます。モデル ID の手動入力も可能です。',
       addProviderTitle: 'プロバイダーを追加',
       addProviderDescription:
         '接続とモデルスキャンに使用するプロバイダー情報と API キーを入力します。',
@@ -5959,13 +5953,13 @@ const jaJP = {
       editProvider: 'プロバイダーを編集',
       rescanModels: 'モデルを再スキャン',
       moreFeaturesTitle: '既定の設定を使う',
-      moreFeaturesDescription:
-        'ローカル Agent と推奨モデルを使います。ツールやナレッジベースは後から追加できます。',
-      runnerDescription: '外部 Agent の Runner を選択し、接続を設定します。',
+      moreFeaturesDescription: '内蔵エージェントと推奨モデル',
+      runnerDescription: 'エージェントを設定したサービスを選んでください。',
       backToChoices: '選択肢に戻る',
       backToList: '一覧に戻る',
       createExternal: '作成して関連付ける',
       finishWithModel: '選択したモデルを使用して完了',
+      useModelAndContinue: '選択したモデルを使用して続行',
       openWorkbench: 'ワークベンチを開く',
       loadingCatalog: 'Runner 拡張機能を読み込んでいます...',
       catalogUnavailable: 'Runner カタログを読み込めません',
@@ -6002,6 +5996,78 @@ const jaJP = {
       description:
         'ボットが作成され、チャットに接続されました。ワークベンチから管理できます。',
       backToWorkbench: 'ワークベンチに戻る',
+    },
+    scenario: {
+      profile: {
+        who: '話せる人',
+        where: '返信する場所',
+        abilities: 'できること',
+        onlyYou: 'あなただけ',
+        everyone: 'すべての人',
+        groupsOnly: '{{count}} 個のグループのみ',
+        private: '個人チャット',
+        group: 'グループ',
+        atOnly: 'メンションされたとき',
+        atOrPrefix: 'メンションまたは「{{prefix}}」で始まるとき',
+        knowledge: 'ナレッジ',
+        knowledgeOnly: 'ナレッジの内容だけで回答',
+        tools: 'プラグインとツール',
+        config: 'LangBot の設定変更',
+        sandbox: 'サンドボックス',
+        web: 'ウェブ検索',
+      },
+      title: 'ボットに何をさせますか？',
+      loadError: 'シナリオを読み込めませんでした。',
+      chatPerson: '個人チャット',
+      chatGroup: 'グループチャット',
+      externalTitle: '外部サービスと連携',
+      externalDescription:
+        'Dify、n8n、Codex、Claude などで設定済みのエージェントを接続します。',
+      exploreTitle: '自分で試す',
+      exploreDescription: 'ワークスペースを開き、後で設定します。',
+      ownerHintTitle:
+        '自分のアカウントからボットに個人メッセージを送ってください',
+      setupTitle: '{{scenario}}を設定',
+      optional: '（任意）',
+      ownerLabel: '所有者',
+      ownerEmpty:
+        'まだ個人メッセージがありません。先に自分のアカウントからボットに送るか、person_<ユーザー ID> を入力してください。',
+      ownerPlaceholder: '自分の個人チャットを選択',
+      groupsLabel: '返信するグループ',
+      groupsAdd: 'グループを追加',
+      knowledgeLabel: 'ナレッジベース',
+      knowledgeEmpty: 'ナレッジベースはまだありません。後で関連付けられます。',
+      noQuestions: 'このシナリオでは追加の情報は不要です。',
+      previewTitle: '変更内容',
+      dangerAcknowledge:
+        '私の依頼で LangBot のリソースを変更・削除できることを理解しました。',
+      apply: '適用',
+      applyError: 'シナリオを適用できませんでした',
+      doneDescription:
+        'ボットを「{{scenario}}」として設定しました。さっそくチャットで試してみましょう。',
+      factNoOperations: 'LangBot の設定は変更できません。',
+      factOperations:
+        '依頼に応じて LangBot を操作できます（{{count}} 件の操作）。',
+      factGroupAt: 'グループでは @ されたときだけ返信します。',
+      factGroupsOnly:
+        '選択した {{count}} 個のグループでのみ返信し、個人チャットには返信しません。',
+      factKnowledge:
+        '選択した {{count}} 個のナレッジベースを参照して答えます。',
+      factKnowledgeOnly: 'ナレッジ検索のみを使い、他のツールは使いません。',
+      errors: {
+        owner: '所有者の個人チャットを選択してください。',
+        groups: '具体的なグループを選択してください。',
+        answer: '「{{field}}」を入力してください。',
+        generic: 'プレビューを作成できませんでした。',
+      },
+    },
+    onboarding: {
+      nextTitle: '次にできること',
+      refineTitle: 'アシスタントと機能を追加する',
+      refineRequest:
+        'ボット「{{bot}}」を接続しました。追加したい機能を聞いてから、設定方法を順に案内してください。',
+      templatesTitle: 'テンプレートから始める',
+      browseTemplates: 'すべてのテンプレート',
     },
   },
   addExtension: {
@@ -6154,7 +6220,9 @@ const jaJP = {
       empty: 'テンプレートが見つかりません',
       loadError: 'テンプレートマーケットに接続できません',
       use: 'このテンプレートを使う',
+      uses_one: '{{count}} 回使用',
       uses: '{{count}} 回使用',
+      steps_one: '{{count}} ステップ',
       steps: '{{count}} ステップ',
       requirementsTitle: '必要なもの：',
       settingsTitle: '調整できる設定：',
@@ -7326,6 +7394,7 @@ const jaJP = {
       rowCount: '{{count}} 行',
       addRow: '行を追加',
       editRow: '行を編集',
+      deleteRowTitle: 'この行を削除しますか？',
       columns: '列',
       noRows: 'まだ行がありません。',
       deleteTitle: 'テーブル「{{name}}」を削除しますか？',
@@ -7531,6 +7600,7 @@ const jaJP = {
     loadFailed: 'プロンプトライブラリの読み込みに失敗しました',
     favoriteFailed: 'お気に入りの更新に失敗しました',
     applied: '適用しました。保存すると反映されます。',
+    uses_one: '{{count}} 回使用',
     uses: '{{count}} 回使用',
     favorite: 'お気に入り',
     variablesHint: '変数：',
@@ -7601,6 +7671,7 @@ const jaJP = {
       '未保存の変更があります。共有されるのは保存済みの版なので、先に保存してください。',
     workflowCleared:
       'このワークスペースへの紐付けを {{count}} 件削除しました。利用者が自分で選びます',
+    workflowSteps_one: '{{count}} ステップ',
     workflowSteps: '{{count}} ステップ',
     modeNew: '新規として公開',
     modeUpdate: '既存を更新（{{count}}）',

@@ -9,7 +9,6 @@ const recovered = initial + 'Return';
 async function prepare(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem('langbot_language', 'en-US');
-    localStorage.setItem('langbot_sidebar_guide_v1', 'completed');
   });
 }
 
@@ -20,7 +19,7 @@ async function login(page: Page, password: string) {
   await page.getByPlaceholder('Enter email address').fill(owner);
   await page.getByPlaceholder('Enter password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Login with password' }).click();
-  await expect(page).toHaveURL(/\/(home|wizard)(?:[/?]|$)/);
+  await expect(page).toHaveURL(/\/(home\/bots|wizard)$/);
 }
 
 test('initialize the first owner from the registration form and sign in after restart', async ({
@@ -50,6 +49,9 @@ test('initialize the first owner from the registration form and sign in after re
     .getByRole('dialog', { name: 'Skip' })
     .getByRole('button', { name: 'OK', exact: true })
     .click();
+  await expect(page).toHaveURL('/home/bots');
+  await expect(page.getByTestId('start-bot')).toBeVisible();
+  await expect(page.getByTestId('sidebar-guide')).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: /owner@langbot\.test/i }),
   ).toBeVisible();

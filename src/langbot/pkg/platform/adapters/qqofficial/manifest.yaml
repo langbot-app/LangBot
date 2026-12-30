@@ -5,12 +5,12 @@ metadata:
   name: qqofficial-omni
   label:
     en_US: QQ Official API
-    zh_Hans: QQ 官方 API
-    zh_Hant: QQ 官方 API
+    zh_Hans: QQ 官方机器人
+    zh_Hant: QQ 官方機器人
   description:
     en_US: QQ Official API adapter with event-driven orchestration support, using Webhook or WebSocket mode.
-    zh_Hans: QQ 官方 API 适配器，支持事件驱动编排、Webhook 和 WebSocket 两种连接模式。
-    zh_Hant: QQ 官方 API 適配器，支援事件驅動編排、Webhook 和 WebSocket 兩種連線模式。
+    zh_Hans: 支持事件驱动编排，可通过 Webhook 或 WebSocket 连接 QQ 官方机器人。
+    zh_Hant: 支援事件驅動編排，可透過 Webhook 或 WebSocket 連接 QQ 官方機器人。
   icon: qqofficial.svg
 
 spec:

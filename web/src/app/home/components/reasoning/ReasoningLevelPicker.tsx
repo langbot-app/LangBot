@@ -1,4 +1,4 @@
-import { BrainCircuit, ChevronDown, ChevronRight } from 'lucide-react';
+import { BrainCircuit, ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ReasoningLevel } from '@/app/infra/entities/api';
 import { Button } from '@/components/ui/button';
@@ -64,37 +64,42 @@ export default function ReasoningLevelPicker({
           variant="outline"
           size="sm"
           disabled={disabled || safeLevels.length <= 1}
+          title={currentLabel}
           aria-label={`${t('models.reasoningLevel')}: ${currentLabel}`}
-          className="h-9 w-9 shrink-0 gap-1.5 px-2.5 text-xs font-normal sm:w-auto sm:max-w-52"
+          className="h-9 min-w-0 max-w-full gap-1.5 px-2.5 text-xs font-normal"
         >
           <BrainCircuit
             className={`size-4 shrink-0 ${isExplicit ? 'text-primary' : 'text-muted-foreground'}`}
           />
-          <span className="hidden min-w-0 truncate sm:block">
-            {currentLabel}
-          </span>
-          <ChevronDown className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
+          <span className="min-w-0 truncate">{currentLabel}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[272px] p-4">
+      <PopoverContent
+        align="end"
+        collisionPadding={16}
+        className="w-[272px] max-w-[calc(100vw-2rem)] space-y-3 p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-1 text-sm">
+          <span className="font-medium">{t('models.reasoningLevel')}</span>
+          {isExplicit && (
+            <span className="text-muted-foreground">{currentLabel}</span>
+          )}
+        </div>
         {safeLevels.includes('provider_default') && (
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="mb-3 w-full"
+            className="h-auto min-h-8 w-full whitespace-normal py-1 aria-pressed:border-ring aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link)"
             aria-pressed={safeValue === 'provider_default'}
             onClick={() => onChange('provider_default')}
           >
             {t(REASONING_LEVEL_LABEL_KEYS.provider_default)}
           </Button>
         )}
-        <div className="flex h-5 items-center gap-0.5 text-sm text-muted-foreground">
-          <span>{currentLabel}</span>
-          <ChevronRight className="size-3.5" />
-        </div>
         <Slider
-          className="mt-5"
+          className="h-7"
           min={0}
           max={Math.max(0, safeLevels.length - 1)}
           step={1}

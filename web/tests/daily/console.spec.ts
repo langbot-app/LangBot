@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { chooseWizardScenario } from '../e2e/fixtures/wizard';
 import { expect, test, type APIRequestContext, type Page } from './observed';
 import {
   api,
@@ -65,8 +66,8 @@ async function chat(page: Page, text: string, expected: string) {
 }
 
 // This is the only group that leaves onboarding to the browser. Finish it
-// before opening any dashboard links in this single-worker stack.
-test('cancel the first wizard exit then skip once and return to the dashboard after reload', async ({
+// before opening any workbench links in this single-worker stack.
+test('cancel the first wizard exit then skip once and return to bot setup after reload', async ({
   page,
   request,
 }) => {
@@ -93,7 +94,7 @@ test('cancel the first wizard exit then skip once and return to the dashboard af
   expect((await info()).wizard_status).toBe('none');
   await skip.click();
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(page).toHaveURL('/home');
+  await expect(page).toHaveURL('/home/bots');
   expect(await info()).toMatchObject({
     wizard_status: 'skipped',
     wizard_progress: {
@@ -103,12 +104,13 @@ test('cancel the first wizard exit then skip once and return to the dashboard af
     },
   });
   await page.reload();
-  await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
+  await expect(page).toHaveURL('/home/bots');
+  await expect(page.getByTestId('start-bot')).toBeVisible();
   expect(writes).toEqual(['skipped']);
   expect(await chatIds(request)).toEqual(chats);
 });
 
-test('a desktop launch opens the dashboard without a second sign-in', async ({
+test('a desktop launch opens the bot workbench without a second sign-in', async ({
   page,
 }) => {
   // Start in a clean browser without the authenticated openApp fixture.
@@ -122,10 +124,11 @@ test('a desktop launch opens the dashboard without a second sign-in', async ({
     '/auth/launcher?code=' + process.env.LANGBOT_TEST_LAUNCH_CODE,
   );
   expect((await redeemed).status()).toBe(200);
-  await expect(page).toHaveURL('/home');
-  await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
+  await expect(page).toHaveURL('/home/bots');
+  await expect(page.getByTestId('start-bot')).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
+  await expect(page).toHaveURL('/home/bots');
+  await expect(page.getByTestId('start-bot')).toBeVisible();
 });
 
 test('retry after a backend outage restores the bookmarked pipeline', async ({
@@ -153,7 +156,7 @@ test('retry after a backend outage restores the bookmarked pipeline', async ({
   await chat(page, 'after retry', 'e2e echo');
 });
 
-test('local account opens the dashboard and survives a fresh navigation', async ({
+test('local account can start the workspace tour, open the dashboard and navigate to a chat', async ({
   page,
 }) => {
   await page.addInitScript(() =>
@@ -162,6 +165,19 @@ test('local account opens the dashboard and survives a fresh navigation', async 
   await page.goto('/login');
   await page.getByPlaceholder('Enter email address').fill('admin@langbot.test');
   await page.getByPlaceholder('Enter password').fill('admin');
+  await page.getByRole('button', { name: 'Login with password' }).click();
+  await expect(page).toHaveURL('/home/bots');
+  await expect(page.getByTestId('start-bot')).toBeVisible();
+  const guide = page.getByTestId('sidebar-guide');
+  await expect(guide).toHaveCount(0);
+  await page.getByRole('button', { name: /admin@langbot\.test/i }).click();
+  await page.getByRole('menuitem', { name: 'Workspace tour' }).click();
+  await guide
+    .getByRole('dialog', { name: 'Review activity' })
+    .getByRole('button', { name: 'Skip' })
+    .click();
+  await expect(guide).toHaveCount(0);
+
   // The dashboard labels are visible before the corresponding data loads.
   const dashboard = ['data', 'executions', 'feedback', 'feedback/stats'].map(
     (path) =>
@@ -170,12 +186,8 @@ test('local account opens the dashboard and survives a fresh navigation', async 
           new URL(response.url()).pathname === '/api/v1/monitoring/' + path,
       ),
   );
-  await page.getByRole('button', { name: 'Login with password' }).click();
-  await page
-    .getByRole('dialog', { name: 'Review activity' })
-    .getByRole('button', { name: 'Skip' })
-    .click();
-  await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
+  await page.getByRole('button', { name: 'Dashboard' }).click();
+  await expect(page).toHaveURL('/home/monitoring');
   await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
   for (const response of await Promise.all(dashboard)) {
     expect((await response.json()).code).toBe(0);
@@ -409,7 +421,7 @@ test('an invited viewer returns to a bookmarked pipeline through workspace selec
   await page.getByPlaceholder('Enter email address').fill(email);
   await page.getByPlaceholder('Enter password').fill(password);
   await page.getByRole('button', { name: 'Login with password' }).click();
-  await expect(page).toHaveURL('/home');
+  await expect(page).toHaveURL('/home/bots');
 
   const bookmark = '/home/pipelines?id=' + pipelineId;
   const bootstrap = page.waitForResponse((r) =>
@@ -444,11 +456,12 @@ test('reload a wizard draft and skip setup without duplicating the disabled bot 
   };
   const originalBots = await ids(bots, 'bots');
   const originalChats = await ids(chats, 'pipelines');
-  const advance = async (label: string) => {
+  const advance = async (label: string, step: number) => {
     const saved = page.waitForResponse(
       (r) =>
         r.request().method() === 'PUT' &&
-        r.url().endsWith('/api/v1/system/wizard/progress'),
+        r.url().endsWith('/api/v1/system/wizard/progress') &&
+        r.request().postDataJSON().step === step,
     );
     await page.getByRole('button', { name: label, exact: true }).click();
     expect((await (await saved).json()).code).toBe(0);
@@ -457,10 +470,13 @@ test('reload a wizard draft and skip setup without duplicating the disabled bot 
   const create = 'Confirm, Create Bot';
   const setup = page.getByRole('heading', { name: 'Configure Your Bot' });
   await openApp(page, '/wizard');
-  await page.getByText('HTTP Bot', { exact: true }).click();
-  const draft = await advance(create);
+  await chooseWizardScenario(page, 'companion');
+  await page.getByRole('button', { name: 'HTTP Bot', exact: true }).click();
+  const draft = await advance(create, 2);
   expect(draft).toMatchObject({
-    step: 1,
+    flow: 'scenarios',
+    selected_scenario: 'companion',
+    step: 2,
     selected_adapter: 'http_bot',
     created_bot_uuid: expect.any(String),
     created_pipeline_uuid: expect.any(String),
@@ -469,15 +485,15 @@ test('reload a wizard draft and skip setup without duplicating the disabled bot 
   await expect(setup).toBeVisible();
   await page.reload();
   await expect(setup).toBeVisible();
-  expect((await advance('Previous')).step).toBe(0);
-  expect(await advance(create)).toMatchObject(draft);
+  expect((await advance('Previous', 1)).step).toBe(1);
+  expect(await advance(create, 2)).toMatchObject(draft);
   await expect(setup).toBeVisible();
   await page.getByRole('button', { name: 'Skip', exact: true }).click();
   await page
     .getByRole('dialog', { name: 'Skip' })
     .getByRole('button', { name: 'OK' })
     .click();
-  await expect(page).toHaveURL('/home');
+  await expect(page).toHaveURL('/home/bots');
   expect(
     (await api(request, 'GET', '/api/v1/system/info')).wizard_progress,
   ).toMatchObject({
@@ -947,7 +963,8 @@ test('resume the wizard and complete a real HTTP Bot test through the installed 
     const address = receiver.address();
     if (!address || typeof address === 'string')
       throw new Error('Missing callback address');
-    // Restore a saved Bot and the installed QA runner without marketplace setup.
+    // A draft from before scenario selection used step 1 for bot setup.
+    // Its installed QA runner must survive migration without marketplace setup.
     const bots = '/api/v1/platform/bots';
     const { uuid } = await api(request, 'POST', bots, {
       name: 'Wizard delivery',
@@ -981,7 +998,9 @@ test('resume the wizard and complete a real HTTP Bot test through the installed 
       name: 'Send Test Message',
       exact: true,
     });
-    const input = send.locator('..').locator('input');
+    const input = page.getByRole('textbox', {
+      name: 'Hello, this is a connection test message.',
+    });
     const next = page.getByRole('button', { name: 'Next', exact: true });
     await expect(next).toBeDisabled();
     await input.fill('  ');
@@ -1014,11 +1033,21 @@ test('resume the wizard and complete a real HTTP Bot test through the installed 
     const progress = async () =>
       (await api(request, 'GET', '/api/v1/system/info')).wizard_progress;
     await expect.poll(progress).toMatchObject({
-      step: 3,
+      flow: 'scenarios',
+      selected_scenario: 'custom',
+      step: 5,
       message_received: true,
       created_bot_uuid: uuid,
     });
     await page.reload();
+    await page.getByTestId('wizard-test-chat').click();
+    const trial = page.getByRole('dialog', { name: /Try a chat/ });
+    await expect(trial.getByRole('textbox')).toHaveValue(
+      'Hi! What can you help me with?',
+    );
+    await chat(page, 'try the saved chat', 'e2e echo');
+    await page.keyboard.press('Escape');
+    await expect(trial).toHaveCount(0);
     await page.getByRole('button', { name: 'Back to Workbench' }).click();
     await expect(page).toHaveURL('/home/bots');
     expect(await progress()).toMatchObject({

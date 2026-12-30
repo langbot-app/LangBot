@@ -38,6 +38,7 @@ test('quota-reached create actions are disabled and explain the current limit', 
       limitation: {
         max_bots: 2,
         max_pipelines: 3,
+        max_workflows: 0,
         max_extensions: 3,
         max_knowledge_bases: 2,
       },
@@ -282,6 +283,12 @@ for (const kind of ['plugin', 'skill'] as const) {
         page.getByText(`Installing ${kind}...`, { exact: true }),
       ).toBeVisible();
       await expect(confirm).toHaveCount(0);
+      await expect(
+        page.getByText(
+          kind === 'plugin' ? 'quota-test.lbpkg' : 'Quota Test Skill',
+          { exact: true },
+        ),
+      ).toBeVisible();
       await page.keyboard.press('Enter');
       expect(quotaChecks).toBe(1);
       expect(installRequests).toEqual([]);
@@ -290,10 +297,10 @@ for (const kind of ['plugin', 'skill'] as const) {
     }
 
     await expect(
-      page.getByText(
-        'Unable to verify the current workspace quota. Please try again.',
-      ),
-    ).toBeVisible();
+      page.getByRole('dialog', { name: 'Manual Add' }).getByRole('alert'),
+    ).toHaveText(
+      'Unable to verify the current workspace quota. Please try again.',
+    );
     expect(installRequests).toEqual([]);
     await expect(confirm).toBeEnabled();
 

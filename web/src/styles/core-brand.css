@@ -1,0 +1,181 @@
+@import './langbot.css';
+
+/* Same self-hosted UI subsets and licenses as the Space workspace. */
+@font-face {
+  font-family: 'DM Sans';
+  src: url('/brand/fonts/dm-sans-latin.woff2') format('woff2');
+  font-weight: 100 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Noto Sans SC';
+  src: url('/brand/fonts/body-sc.woff2') format('woff2');
+  font-weight: 400 600;
+  font-display: swap;
+}
+
+/* Brand controls sit on Core's familiar neutral workspace surfaces.
+   Use the shared button, card, link, selection and focus tokens unchanged. */
+:root {
+  --lb-primary-hover: var(--lb-blue-700);
+  --lb-page: #f6f7f9;
+  --lb-frame: #e2e4e8;
+  --lb-control-edge: #dce0e6;
+  --lb-raised: #ffffff;
+  --lb-field: #f4f5f7;
+  --lb-muted: #60636c;
+  --lb-border: #e2e4e8;
+  --lb-active-nav: var(--lb-blue-100);
+  --lb-nav-text: #41454d;
+  --lb-hover: #eceef1;
+}
+html.dark {
+  --lb-page: #0e0e10;
+  --lb-surface: #151517;
+  --lb-frame: #2b2b2f;
+  --lb-control-edge: #3c3c42;
+  --lb-raised: #1c1c1f;
+  --lb-text: #f4f4f5;
+  --lb-field: #232326;
+  --lb-muted: #a6a6af;
+  --lb-border: #323236;
+  --lb-active-nav: color-mix(in srgb, var(--lb-selection) 70%, var(--lb-page));
+  --lb-nav-text: #c4c5cb;
+  --lb-hover: #27272b;
+}
+:root,
+html.dark {
+  --background: var(--lb-surface);
+  --foreground: var(--lb-text);
+  --card: var(--lb-raised);
+  --card-foreground: var(--lb-text);
+  --popover: var(--lb-raised);
+  --popover-foreground: var(--lb-text);
+  --primary: var(--lb-primary);
+  --primary-foreground: var(--lb-on-primary);
+  --secondary: var(--lb-field);
+  --secondary-foreground: var(--lb-text);
+  --muted: var(--lb-field);
+  --muted-foreground: var(--lb-muted);
+  --accent: var(--lb-hover);
+  --accent-foreground: var(--lb-text);
+  --border: var(--lb-border);
+  --input: var(--lb-control-edge);
+  --ring: var(--lb-active-border);
+  --sidebar: var(--lb-page);
+  --sidebar-foreground: var(--lb-nav-text);
+  --sidebar-accent: var(--lb-hover);
+  --sidebar-accent-foreground: var(--lb-text);
+  --sidebar-border: var(--lb-border);
+  --sidebar-ring: var(--lb-active-border);
+  --sidebar-primary: var(--lb-primary);
+  --sidebar-primary-foreground: var(--lb-on-primary);
+}
+
+:root:lang(ja) {
+  --lb-font-ui:
+    'DM Sans', 'Hiragino Sans', 'Yu Gothic', 'Noto Sans JP', system-ui,
+    sans-serif;
+}
+:root:lang(ko) {
+  --lb-font-ui:
+    'DM Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+}
+:root:lang(zh-Hant) {
+  --lb-font-ui:
+    'DM Sans', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+}
+body {
+  font-family: var(--lb-font-ui);
+}
+.dark .text-primary:not(.bg-primary) {
+  color: var(--lb-link);
+}
+[data-sidebar-guide] > [data-sidebar='menu-button'] {
+  gap: 12px;
+  border-radius: var(--lb-radius-button);
+  height: 40px;
+  cursor: pointer;
+}
+[data-collapsible='icon'] [data-slot='sidebar-group-label'] {
+  display: none;
+}
+[data-collapsible='icon'] [data-slot='sidebar-group'] {
+  padding-block: 0;
+}
+[data-collapsible='icon'] [data-slot='sidebar-content'] {
+  gap: 16px;
+  padding-top: 12px;
+}
+[data-collapsible='icon'] [data-slot='sidebar-footer'] {
+  gap: 4px;
+}
+[data-collapsible='icon'] [data-slot='sidebar-menu-button'] {
+  border-radius: var(--lb-radius-button);
+}
+[data-collapsible='icon'] [data-slot='avatar'] {
+  width: 28px;
+  height: 28px;
+}
+[data-sidebar-guide] > [data-sidebar='menu-button'][data-active='true'] {
+  background-color: var(--lb-active-nav);
+  color: var(--lb-link);
+}
+[data-sidebar-guide] > [data-sidebar='menu-button'] > svg {
+  width: var(--lb-icon-nav);
+  height: var(--lb-icon-nav);
+}
+.brand-nav-icon {
+  display: grid;
+  flex: none;
+  width: var(--lb-icon-nav);
+  height: var(--lb-icon-nav);
+}
+.brand-nav-icon > span {
+  mask: center/contain no-repeat;
+  background: currentColor;
+}
+.brand-nav-icon > img,
+[data-active='true'] .brand-nav-icon > span {
+  display: none;
+}
+[data-active='true'] .brand-nav-icon > img {
+  display: block;
+  width: 100%;
+}
+[data-slot='sidebar-content'] {
+  overscroll-behavior: contain;
+}
+[data-slot='sidebar-menu-sub'] {
+  border: 0;
+}
+[data-slot='sidebar-menu-sub-button'][data-active='true'] {
+  color: var(--lb-link);
+  background-color: transparent;
+  font-weight: 500;
+}
+
+.auth-surface {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  padding: 24px 16px;
+  background: var(--lb-surface);
+}
+.auth-surface > [data-slot='card'] {
+  width: min(100%, 416px);
+  border: 0;
+  min-width: 0;
+}
+.auth-surface :is([data-slot='card-content'], [data-slot='card-header']) {
+  padding-inline: clamp(0px, 4vw, 16px);
+}
+.auth-surface
+  [data-slot='card-content']
+  :is([data-slot='input'], [data-slot='button'].w-full) {
+  min-height: 44px;
+  white-space: normal;
+  height: auto;
+}

@@ -21,7 +21,8 @@ import {
   DialogFooter,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { popupStyles } from '@/components/ui/control-styles';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
@@ -179,7 +180,6 @@ lbctl --endpoint ${cliEndpoint} bot list`;
       })) as { key: CreatedApiKey };
 
       setCreatedKey(response.key);
-      toast.success(t('common.apiKeyCreated'));
       setNewKeyName('');
       setNewKeyDescription('');
       setShowCreateDialog(false);
@@ -745,7 +745,7 @@ Authorization: Bearer <your-api-key>`}
             onClick={() => setDeleteKeyId(null)}
           />
           <AlertDialogPrimitive.Content
-            className="fixed left-[50%] top-[50%] z-[60] grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg"
+            className={`${popupStyles} fixed left-1/2 top-1/2 z-[60] grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 p-6 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95`}
             onEscapeKeyDown={() => setDeleteKeyId(null)}
           >
             <AlertDialogHeader>
@@ -759,6 +759,7 @@ Authorization: Bearer <your-api-key>`}
                 {t('common.cancel')}
               </AlertDialogCancel>
               <AlertDialogAction
+                className={buttonVariants({ variant: 'destructive' })}
                 onClick={() => deleteKeyId && handleDeleteApiKey(deleteKeyId)}
               >
                 {t('common.delete')}
@@ -776,7 +777,7 @@ Authorization: Bearer <your-api-key>`}
             onClick={() => setDeleteWebhookId(null)}
           />
           <AlertDialogPrimitive.Content
-            className="fixed left-[50%] top-[50%] z-[60] grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg"
+            className={`${popupStyles} fixed left-1/2 top-1/2 z-[60] grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 p-6 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95`}
             onEscapeKeyDown={() => setDeleteWebhookId(null)}
           >
             <AlertDialogHeader>
@@ -790,6 +791,7 @@ Authorization: Bearer <your-api-key>`}
                 {t('common.cancel')}
               </AlertDialogCancel>
               <AlertDialogAction
+                className={buttonVariants({ variant: 'destructive' })}
                 onClick={() =>
                   deleteWebhookId && handleDeleteWebhook(deleteWebhookId)
                 }

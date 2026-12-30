@@ -4,6 +4,7 @@ import { RouterProvider } from 'react-router-dom';
 import { router } from './router';
 
 import './app/global.css';
+import './styles/core-brand.css';
 import 'react-photo-view/dist/react-photo-view.css';
 
 import { ThemeProvider } from '@/components/providers/theme-provider';

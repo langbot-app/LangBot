@@ -1,3 +1,4 @@
+import { useLibraryDialogFocus } from '@/app/home/components/space-share/useLibraryDialogFocus';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -13,7 +14,6 @@ import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import {
   Collapsible,
@@ -90,7 +90,11 @@ export default function PluginPermissions({
   author,
   name,
   onChange,
+  installationView = false,
+  reviewRequested = false,
 }: {
+  installationView?: boolean;
+  reviewRequested?: boolean;
   author: string;
   name: string;
   onChange: () => void;
@@ -99,10 +103,14 @@ export default function PluginPermissions({
   const inputPrefix = useId();
   const [state, setState] = useState<PluginPermissionState | null>(null);
   const [draft, setDraft] = useState<Set<string>>(new Set());
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(reviewRequested);
+  useEffect(() => {
+    if (reviewRequested) setOpen(true);
+  }, [reviewRequested]);
   const [category, setCategory] = useState<PermissionCategory>('capabilities');
   const [query, setQuery] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const confirmationFocus = useLibraryDialogFocus();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const path = `/api/v1/plugins/${encodeURIComponent(author)}/${encodeURIComponent(name)}/permissions`;
@@ -208,9 +216,17 @@ export default function PluginPermissions({
 
   if (failed)
     return (
-      <Button variant="outline" onClick={() => void load()}>
-        {t('pluginPermissions.retry')}
-      </Button>
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-3 rounded-xl bg-muted p-3 text-sm"
+      >
+        <span className="grow">
+          {t('pluginPermissions.title')} · {t('common.loadFailedTitle')}
+        </span>
+        <Button size="sm" variant="outline" onClick={() => void load()}>
+          {t('pluginPermissions.retry')}
+        </Button>
+      </div>
     );
   if (!state) return null;
 
@@ -277,7 +293,8 @@ export default function PluginPermissions({
           ? `${t('pluginPermissions.failed')}: ${reason}`
           : t('pluginPermissions.failed'),
       );
-      // The grant may have been saved before the failure; show the real state.
+      // The server may have applied the grant. Discard the stale confirmation before reloading.
+      setConfirming(false);
       await load();
       onChange();
     } finally {
@@ -298,13 +315,25 @@ export default function PluginPermissions({
   const visibleItems = groups.flatMap(([, items]) => items);
 
   return (
-    <Card className="gap-0 py-0">
+    <section className="min-w-0">
       <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="flex items-center gap-2 px-4 py-3">
+        <div
+          data-testid={
+            pending && installationView
+              ? 'plugin-awaiting-permission'
+              : undefined
+          }
+          className={cn(
+            'flex flex-wrap items-center gap-2 rounded-(--lb-radius-button) px-4 py-3 transition-colors',
+            pending && installationView
+              ? 'bg-amber-500/10'
+              : 'bg-muted hover:bg-accent',
+          )}
+        >
           <CollapsibleTrigger asChild>
             <button
               type="button"
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              className="flex min-w-0 grow basis-40 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring"
             >
               {pending ? (
                 <ShieldAlert className="size-4 shrink-0 text-amber-600" />
@@ -316,7 +345,7 @@ export default function PluginPermissions({
               </span>
               <span
                 className={cn(
-                  'truncate text-xs tabular-nums',
+                  'text-xs tabular-nums wrap-anywhere',
                   pending
                     ? 'text-amber-700 dark:text-amber-400'
                     : 'text-muted-foreground',
@@ -332,24 +361,34 @@ export default function PluginPermissions({
               />
             </button>
           </CollapsibleTrigger>
-          {pending && canConfirm && (
-            <Button
-              size="sm"
-              className="h-7 shrink-0 px-2.5 text-xs"
-              disabled={busy}
-              onClick={submit}
-            >
-              {t('pluginPermissions.grant')}
+          {pending && installationView && !open ? (
+            <Button size="sm" className="ml-auto" onClick={() => setOpen(true)}>
+              {t('pluginPermissions.reviewLabel')}
             </Button>
+          ) : (
+            pending &&
+            canConfirm &&
+            (!installationView || total === 0) && (
+              <Button
+                size="sm"
+                className="min-h-8 shrink-0 px-3 text-sm"
+                disabled={busy}
+                onClick={submit}
+              >
+                {t('pluginPermissions.grant')}
+              </Button>
+            )
           )}
         </div>
         {pending && (
-          <p className="-mt-1.5 px-4 pb-3 pl-10 text-xs text-muted-foreground">
-            {t('pluginPermissions.pendingHint')}
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            {installationView
+              ? t('extensionUx.reviewHint')
+              : t('pluginPermissions.pendingHint')}
           </p>
         )}
         <CollapsibleContent>
-          <div className="space-y-3 border-t px-4 pb-3 pt-3">
+          <div className="space-y-4 pt-4 pb-3">
             {state.compatibility_mode && total > 0 && (
               <p className="text-xs text-muted-foreground">
                 {t('pluginPermissions.compatibilityNote')}
@@ -367,7 +406,7 @@ export default function PluginPermissions({
             ) : (
               <>
                 {visibleCategories.length > 1 && (
-                  <div className="inline-flex w-full rounded-lg bg-muted p-1">
+                  <div className="inline-flex w-full rounded-(--lb-radius-button) bg-muted p-1">
                     {visibleCategories.map((key) => (
                       <button
                         key={key}
@@ -375,9 +414,9 @@ export default function PluginPermissions({
                         aria-pressed={activeCategory === key}
                         onClick={() => setCategory(key)}
                         className={cn(
-                          'flex-1 rounded-md px-2.5 py-1.5 text-sm transition-colors active:scale-[0.98]',
+                          'flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                           activeCategory === key
-                            ? 'bg-background font-medium shadow-sm'
+                            ? 'bg-background text-(--lb-link)'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
@@ -421,17 +460,14 @@ export default function PluginPermissions({
                   </label>
                 </div>
                 {groups.length === 0 ? (
-                  <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
+                  <p className="px-3 py-6 text-center text-xs text-muted-foreground">
                     {t('pluginPermissions.noResults')}
                   </p>
                 ) : (
-                  <div className="max-h-[26rem] overflow-y-auto rounded-md border">
-                    {groups.map(([group, items], index) => (
-                      <section
-                        key={group}
-                        className={cn(index > 0 && 'border-t')}
-                      >
-                        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                  <div className="max-h-[26rem] space-y-4 overflow-y-auto overscroll-contain rounded-xl border border-border bg-background p-1">
+                    {groups.map(([group, items]) => (
+                      <section key={group}>
+                        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
                           <span className="truncate">
                             {groupLabel(group)}
                             <span className="ml-1.5 font-normal tabular-nums">
@@ -451,7 +487,7 @@ export default function PluginPermissions({
                             aria-label={`${groupLabel(group)} · ${t('pluginPermissions.selectAll')}`}
                           />
                         </div>
-                        <ul className="divide-y">
+                        <ul className="space-y-1">
                           {items.map((item) => {
                             const { label, description } = labelFor(item);
                             const inputId = `${inputPrefix}-${item.id}`;
@@ -467,7 +503,7 @@ export default function PluginPermissions({
                               <li
                                 key={item.id}
                                 data-permission-id={item.id}
-                                className="flex items-start gap-2.5 px-3 py-2"
+                                className="flex items-start gap-2.5 rounded-lg px-3 py-2 transition-colors hover:bg-muted focus-within:bg-muted"
                               >
                                 <Checkbox
                                   id={inputId}
@@ -483,14 +519,14 @@ export default function PluginPermissions({
                                   className="min-w-0 flex-1"
                                   title={description || item.id}
                                 >
-                                  <span className="block truncate text-sm leading-5">
+                                  <span className="block wrap-anywhere text-sm leading-5">
                                     {label}
                                   </span>
-                                  <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                                  <span className="block wrap-anywhere font-mono text-[11px] text-muted-foreground">
                                     {item.id}
                                   </span>
                                   {item.same_as?.length ? (
-                                    <span className="block truncate text-[11px] text-muted-foreground">
+                                    <span className="block wrap-anywhere text-[11px] text-muted-foreground">
                                       {t('pluginPermissions.sameAs', {
                                         operations: item.same_as.join(', '),
                                       })}
@@ -507,7 +543,7 @@ export default function PluginPermissions({
                                 </label>
                                 <span
                                   className={cn(
-                                    'shrink-0 pt-0.5 text-xs',
+                                    'max-w-32 pt-0.5 text-right text-xs wrap-anywhere',
                                     change === 'add'
                                       ? 'text-emerald-600 dark:text-emerald-400'
                                       : change === 'remove'
@@ -533,44 +569,46 @@ export default function PluginPermissions({
                     ))}
                   </div>
                 )}
-                {(dirty || (pending && canConfirm)) && state.can_manage && (
-                  <div className="flex items-center justify-end gap-2">
-                    <span className="mr-auto text-xs text-muted-foreground">
-                      {!dirty
-                        ? t('pluginPermissions.selectedCount', {
-                            count: draft.size,
-                          })
-                        : t('pluginPermissions.pendingChanges', {
-                            added: added.length,
-                            removed: removed.length,
-                          })}
-                    </span>
-                    {dirty && (
+                {(dirty || (pending && canConfirm)) &&
+                  !(pending && compatibilityBlocked) &&
+                  state.can_manage && (
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <span className="mr-auto text-xs text-muted-foreground">
+                        {!dirty
+                          ? t('pluginPermissions.selectedCount', {
+                              count: draft.size,
+                            })
+                          : t('pluginPermissions.pendingChanges', {
+                              added: added.length,
+                              removed: removed.length,
+                            })}
+                      </span>
+                      {dirty && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="min-h-8 px-3 text-sm"
+                          disabled={busy}
+                          onClick={() =>
+                            setDraft(initialPermissionSelection(state))
+                          }
+                        >
+                          {t('common.cancel')}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
-                        variant="outline"
-                        className="h-7 px-2.5 text-xs"
-                        disabled={busy}
-                        onClick={() =>
-                          setDraft(initialPermissionSelection(state))
-                        }
+                        className="min-h-8 px-3 text-sm"
+                        disabled={busy || (added.length > 0 && !canConfirm)}
+                        onClick={submit}
                       >
-                        {t('common.cancel')}
+                        {busy && <Loader2 className="size-3.5 animate-spin" />}
+                        {needsConfirmation
+                          ? t('pluginPermissions.grant')
+                          : t('common.save')}
                       </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      className="h-7 px-2.5 text-xs"
-                      disabled={busy || (added.length > 0 && !canConfirm)}
-                      onClick={submit}
-                    >
-                      {busy && <Loader2 className="size-3.5 animate-spin" />}
-                      {needsConfirmation
-                        ? t('pluginPermissions.grant')
-                        : t('common.save')}
-                    </Button>
-                  </div>
-                )}
+                    </div>
+                  )}
               </>
             )}
           </div>
@@ -578,8 +616,11 @@ export default function PluginPermissions({
       </Collapsible>
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent
+          {...confirmationFocus}
+          className="flex max-h-[88dvh] flex-col overflow-hidden p-4 sm:max-w-lg sm:p-6"
+        >
+          <DialogHeader className="max-h-[30dvh] shrink-0 overflow-y-auto text-left">
             <DialogTitle>{t('pluginPermissions.confirmTitle')}</DialogTitle>
             <DialogDescription>
               {t(
@@ -589,39 +630,44 @@ export default function PluginPermissions({
               )}
             </DialogDescription>
           </DialogHeader>
-          {attention.length > 0 && (
-            <div className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-              <p>
-                {t('pluginPermissions.highlightedList', {
-                  items: attention
-                    .map((item) => labelFor(item).label)
-                    .join(t('pluginPermissions.listSeparator')),
-                })}
-              </p>
-            </div>
-          )}
-          <p className="text-sm font-medium">
-            {t('pluginPermissions.newGrants', { count: toGrant.length })}
-          </p>
-          <ul className="max-h-60 divide-y overflow-y-auto rounded-md border text-sm">
-            {toGrant.map((item) => (
-              <li key={item.id} className="flex items-center gap-2 px-3 py-1.5">
-                <span className="min-w-0 flex-1 truncate">
-                  {labelFor(item).label}
-                </span>
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                  {item.id}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {!state.compatibility_mode && removed.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {t('pluginPermissions.alsoRevoking', { count: removed.length })}
+          <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain wrap-anywhere">
+            {attention.length > 0 && (
+              <div className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300">
+                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                <p>
+                  {t('pluginPermissions.highlightedList', {
+                    items: attention
+                      .map((item) => labelFor(item).label)
+                      .join(t('pluginPermissions.listSeparator')),
+                  })}
+                </p>
+              </div>
+            )}
+            <p className="text-sm font-medium">
+              {t('pluginPermissions.newGrants', { count: toGrant.length })}
             </p>
-          )}
-          <DialogFooter>
+            <ul className="space-y-1 rounded-xl border border-border bg-muted/50 p-2 text-sm">
+              {toGrant.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5"
+                >
+                  <span className="min-w-0 grow basis-28 wrap-anywhere">
+                    {labelFor(item).label}
+                  </span>
+                  <span className="max-w-full wrap-anywhere font-mono text-[11px] text-muted-foreground">
+                    {item.id}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {!state.compatibility_mode && removed.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {t('pluginPermissions.alsoRevoking', { count: removed.length })}
+              </p>
+            )}
+          </div>
+          <DialogFooter className="shrink-0 flex-row flex-wrap justify-end">
             <Button
               variant="outline"
               disabled={busy}
@@ -636,6 +682,6 @@ export default function PluginPermissions({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </Card>
+    </section>
   );
 }

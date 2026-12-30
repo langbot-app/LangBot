@@ -288,7 +288,7 @@ export default function TestRunPanel({
                   <div className="flex">
                     <div
                       data-testid="test-reply"
-                      className="max-w-[85%] rounded-2xl rounded-tl-sm border bg-card px-3.5 py-2 text-sm whitespace-pre-wrap break-words"
+                      className="max-w-[85%] rounded-2xl rounded-tl-sm bg-card px-3.5 py-2 text-sm whitespace-pre-wrap break-words"
                     >
                       {reply}
                     </div>
@@ -400,7 +400,7 @@ export default function TestRunPanel({
         )}
         <div ref={bottom} />
       </div>
-      <div className="flex max-h-[85%] shrink-0 flex-col gap-2 border-t p-3 @max-3xl/editor:p-2">
+      <div className="flex max-h-[85%] shrink-0 flex-col gap-2 p-3 @max-3xl/editor:p-2">
         <div className="flex items-center justify-between gap-2">
           {starts.length > 1 ? (
             <OptionSelect

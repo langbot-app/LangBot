@@ -42,13 +42,10 @@ export function ActivitySettings({
     );
   };
   return (
-    <div
-      className="rounded-lg border px-4"
-      data-testid="chat-activity-settings"
-    >
+    <div className="space-y-2" data-testid="chat-activity-settings">
       {row('activity-enabled')}
       {activity['activity-enabled'] && (
-        <div className="mb-3 ml-3 border-l pl-4">
+        <div className="mb-3 pl-5">
           {row('activity-knowledge')}
           {row('activity-tool')}
           {row('activity-show-source')}

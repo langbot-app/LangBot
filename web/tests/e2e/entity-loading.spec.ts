@@ -100,20 +100,20 @@ const cases = [
     name: 'plugin documentation',
     url: '/home/extensions?id=qa/loading',
     endpoint: '/plugins/qa/loading/readme?**',
-    form: '[data-slot="card-title"]',
+    form: '[role="tabpanel"][data-state="active"]',
     readyText: 'Loaded documentation',
   },
   {
     name: 'bot adapters',
-    url: '/home/bots?id=bot-loading',
+    url: '/home/bots?id=bot-loading&tab=config',
     endpoint: '/platform/adapters',
     form: '#bot-form',
   },
   {
     name: 'processor run history',
-    url: '/home/agents?id=processor-loading',
+    url: '/home/agents?id=processor-loading&tab=logs',
     endpoint: '/agents/processor-loading/runs',
-    form: '#event-processor-form',
+    form: '[data-testid="processor-run-history"]',
   },
   {
     name: 'skill file list',
@@ -127,29 +127,29 @@ const cases = [
     name: 'bot details',
     url: '/home/bots?id=bot-loading',
     endpoint: '/platform/bots/bot-loading',
-    form: '#bot-form',
+    form: '[data-testid="bot-overview"]',
   },
   {
     name: 'agent details',
-    url: '/home/agents?id=agent-loading',
+    url: '/home/agents?id=agent-loading&tab=config',
     endpoint: '/agents/agent-loading',
     form: '#agent-form',
   },
   {
     name: 'pipeline details',
-    url: '/home/agents?id=pipeline-loading',
+    url: '/home/agents?id=pipeline-loading&tab=config',
     endpoint: '/pipelines/pipeline-loading',
     form: '#pipeline-form',
   },
   {
     name: 'legacy pipeline route',
-    url: '/home/pipelines?id=pipeline-loading',
+    url: '/home/pipelines?id=pipeline-loading&tab=config',
     endpoint: '/pipelines/pipeline-loading',
     form: '#pipeline-form',
   },
   {
     name: 'plugin processor details',
-    url: '/home/agents?id=processor-loading',
+    url: '/home/agents?id=processor-loading&tab=config',
     endpoint: '/agents/processor-loading',
     form: '#event-processor-form',
   },
@@ -175,23 +175,23 @@ const cases = [
     name: 'plugin details',
     url: '/home/extensions?id=qa/loading',
     endpoint: '/plugins/qa/loading',
-    form: '[data-slot="card-title"]',
+    form: '[role="tabpanel"][data-state="active"]',
   },
   {
     name: 'agent metadata after runtime health',
-    url: '/home/agents?id=agent-loading',
+    url: '/home/agents?id=agent-loading&tab=config',
     endpoint: '/agents/_/metadata',
     form: '#agent-form',
   },
   {
     name: 'pipeline metadata',
-    url: '/home/agents?id=pipeline-loading',
+    url: '/home/agents?id=pipeline-loading&tab=config',
     endpoint: '/pipelines/_/metadata',
     form: '#pipeline-form',
   },
   {
     name: 'processor metadata',
-    url: '/home/agents?id=processor-loading',
+    url: '/home/agents?id=processor-loading&tab=config',
     endpoint: '/agents/_/metadata',
     form: '#event-processor-form',
   },
@@ -203,7 +203,7 @@ const cases = [
   },
   {
     name: 'plugin configuration',
-    url: '/home/extensions?id=qa/loading',
+    url: '/home/extensions?id=qa/loading&tab=config',
     endpoint: '/plugins/qa/loading/config',
     form: 'textarea[name="support_text"]',
     readyValue: 'Restored plugin configuration',
@@ -302,7 +302,7 @@ test('completed empty metadata displays the genuine empty state', async ({
       },
     }),
   );
-  await page.goto('/home/agents?id=agent-empty');
+  await page.goto('/home/agents?id=agent-empty&tab=config');
   await expect(
     page.getByText('No runners are available', { exact: true }),
   ).toBeVisible();
@@ -343,16 +343,16 @@ test('switching bots resets the form and ignores an old response', async ({
     responded = true;
   });
   await page.goto('/home/bots?id=bot-first');
-  await expect(page.locator('#bot-form')).toBeVisible();
+  await expect(page.getByTestId('bot-overview')).toBeVisible();
   try {
     await page.locator('a[href="/home/bots?id=bot-second"]').click();
     await expect.poll(() => requested).toBe(true);
-    await expect(page.locator('#bot-form')).toHaveCount(0);
+    await expect(page.getByTestId('bot-overview')).toHaveCount(0);
     await expect(
       page.getByRole('status').filter({ hasText: 'Loading...' }),
     ).toBeVisible();
     await page.locator('a[href="/home/bots?id=bot-first"]').click();
-    await expect(page.locator('#bot-form')).toBeVisible();
+    await expect(page.getByTestId('bot-overview')).toBeVisible();
   } finally {
     release();
   }

@@ -49,7 +49,10 @@ export default function AgentExecutionTrace({
         step.kind === 'message' ? (
           <div key={index} className="space-y-3">
             {step.reasoning && (
-              <details open className="rounded-md border bg-muted/30 p-3">
+              <details
+                open
+                className="rounded-(--lb-radius-button) bg-muted/70 p-3"
+              >
                 <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                   <Brain className="mr-1.5 inline size-3.5" />
                   {t('agents.debugReasoning')}
@@ -72,7 +75,7 @@ export default function AgentExecutionTrace({
         ) : (
           <details
             key={index}
-            className="min-w-0 rounded-md border bg-background p-3"
+            className="min-w-0 rounded-(--lb-radius-button) bg-muted/70 p-3"
           >
             <summary className="cursor-pointer text-xs">
               <span className="min-w-0 break-all font-medium">

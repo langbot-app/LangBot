@@ -73,8 +73,8 @@ export default function ExtraArgsEditor({
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
+    <div className="@container/args space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-1">
         <div className="flex items-center gap-1">
           <Label>{t('models.extraParameters')}</Label>
           {modelType === 'rerank' && (
@@ -116,12 +116,14 @@ export default function ExtraArgsEditor({
           const isObject = arg.type === 'object';
           const jsonError = isObject && isInvalidJson(arg.value);
           return (
-            <div key={index} className="space-y-1">
-              <div className="flex gap-2 items-start">
+            <div key={index} className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Input
                   placeholder={t('models.keyName')}
                   value={arg.key}
-                  className={isObject ? 'flex-[2]' : 'flex-1'}
+                  aria-label={t('models.keyName')}
+                  title={arg.key}
+                  className="flex-1 @max-[18rem]/args:px-2 @max-[18rem]/args:text-sm"
                   disabled={disabled}
                   onChange={(e) => handleUpdate(index, 'key', e.target.value)}
                 />
@@ -130,7 +132,10 @@ export default function ExtraArgsEditor({
                   disabled={disabled}
                   onValueChange={(value) => handleUpdate(index, 'type', value)}
                 >
-                  <SelectTrigger className="w-24">
+                  <SelectTrigger
+                    className="w-26 @max-[18rem]/args:w-23 @max-[18rem]/args:gap-1 @max-[18rem]/args:px-2"
+                    aria-label={t('models.type')}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -146,7 +151,8 @@ export default function ExtraArgsEditor({
                   <Input
                     placeholder={t('models.value')}
                     value={arg.value}
-                    className="flex-1"
+                    aria-label={t('models.value')}
+                    className="order-last basis-full @sm/args:order-none @sm/args:flex-1"
                     disabled={disabled}
                     onChange={(e) =>
                       handleUpdate(index, 'value', e.target.value)
@@ -159,6 +165,7 @@ export default function ExtraArgsEditor({
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8 flex-shrink-0"
+                    aria-label={`${t('common.delete')} ${arg.key || t('models.keyName')}`}
                     onClick={() => handleRemove(index)}
                   >
                     <X className="h-4 w-4" />
@@ -168,6 +175,8 @@ export default function ExtraArgsEditor({
               {isObject && (
                 <Textarea
                   placeholder={t('models.objectJsonPlaceholder')}
+                  aria-label={t('models.value')}
+                  aria-invalid={jsonError}
                   value={arg.value}
                   className={`w-full font-mono text-xs min-h-[96px] resize-y ${
                     jsonError ? 'border-destructive' : ''

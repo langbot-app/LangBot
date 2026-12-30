@@ -1,3 +1,4 @@
+import type { KnowledgeBase } from '@/app/infra/entities/api';
 import { createContext, useContext } from 'react';
 
 // Lightweight entity item for sidebar display
@@ -10,12 +11,24 @@ export interface SidebarEntityItem {
   updatedAt?: string; // ISO timestamp for sorting by most recently edited
   // Knowledge bases
   supportsDocumentEditing?: boolean;
+  retrievalMode?: KnowledgeBase['retrieval_mode'];
+  initialized?: boolean;
+  engineName?: string;
   // Bot-specific fields
   enabled?: boolean;
+  platform?: string;
+  chatId?: string;
+  // Include disabled and conditional routes when reporting shared edits.
+  replyIds?: string[];
+  // Route targets include disabled and conditional rules, not just direct replies.
+  processorIds?: string[];
+  incoming?: import('../../bots/bound-processors').IncomingBindings;
+  eventPatterns?: string[];
   legacyAdapter?: boolean;
   // MCP-specific fields
   runtimeStatus?: 'connecting' | 'connected' | 'error';
   // Plugin-specific fields
+  pendingConfirmation?: boolean;
   installSource?: string;
   installInfo?: Record<string, unknown>;
   hasUpdate?: boolean;
@@ -50,6 +63,10 @@ export interface SidebarDataContextValue {
   skills: SidebarEntityItem[];
   pluginPages: PluginPageItem[];
   quotaDataLoaded: boolean;
+  listStatus: Record<
+    'bots' | 'pipelines' | 'knowledgeBases',
+    'loading' | 'ready' | 'error'
+  >;
   refreshBots: () => Promise<void>;
   refreshPipelines: () => Promise<void>;
   refreshKnowledgeBases: () => Promise<void>;

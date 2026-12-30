@@ -9,11 +9,11 @@ Knowledge bases are powered by Knowledge Engine plugins, with different Knowledg
 
 ## Creating a Knowledge Base
 
-On the knowledge base page, click the `Create Knowledge Base` button:
-
-1. Enter a name, select **LangRAG** and leave **Enable vector search** off for full-text search.
-2. Choose a **Chunking Strategy**. Expand **Advanced Settings** to adjust chunk size and overlap. Both full-text and vector searches use these settings. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Set overlap to `0` to index adjacent chunks without repeating text. Click **Save** to open your documents. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
-3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
+1. In the sidebar, open **Resources → Knowledge** and select **Create Knowledge Base**. Enter a name and, optionally, describe which questions the documents should answer.
+2. Select **LangRAG** or another installed engine. You can install one here if needed. Select the engine after installation. This choice is permanent.
+3. Review the settings. LangRAG starts with full-text search and does not keep original uploads by default. Expand **Indexing** to change these settings or choose a **Chunking Strategy**. Under **Advanced Settings**, adjust the chunk size and overlap for both full-text and vector search. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Set overlap to `0` to avoid repeating text. Chunking settings become read-only after initialization.
+4. Click **Create**. If the button says **Create draft**, finish the engine settings on the next page and save them first.
+5. Upload a document. Once indexing finishes, search for a keyword from the document. Chat still needs a language model.
 
 Settings are grouped by basic information, knowledge engine, indexing and retrieval. The available controls depend on the engine. After initialization, open **Knowledge base settings** at the top right of the knowledge base page to adjust **Top K**, query rewriting and reranking under **Retrieval Settings**.
 
@@ -60,6 +60,8 @@ If the upload dialog reports an error, check which step failed and why. If valid
 If you use LangRAG’s QA index strategy, it expects a JSON array with a text question and answer in each entry. Bracketed text in those fields is preserved, and entries without a valid text question and answer are skipped. This applies when generating the index, not to previously generated entries.
 
 ## Reading documents
+
+You can upload files directly to an empty knowledge base. When editing is supported, you can also create a document. The directory shows processing progress. Search by file name or display name, or select **Needs attention** to isolate failed and interrupted imports. Open **Retrieve Test** to try a question and follow a result back to its source.
 
 Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer.
 

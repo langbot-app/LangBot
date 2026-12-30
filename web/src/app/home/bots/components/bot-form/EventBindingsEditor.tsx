@@ -11,7 +11,8 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
-import styles from './EventBindingsEditor.module.css';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { findCatchAllRouteIndex, findRouteConflicts } from './route-order';
 import { appendMessageRoutingTemplate } from './message-routing-template';
 import { policyAdmitsAll, routeConditionSummary } from './message-policy';
 import type { TFunction } from 'i18next';
@@ -20,7 +21,6 @@ import {
   Activity,
   AlertCircle,
   Ban,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
@@ -29,7 +29,6 @@ import {
   ListChecks,
   MessageSquare,
   Plus,
-  Play,
   RefreshCw,
   Shield,
   Settings2,
@@ -38,7 +37,6 @@ import {
   UserMinus,
   UserPlus,
   Workflow,
-  XCircle,
 } from 'lucide-react';
 import ProcessorCommand from '@/app/home/components/entity-select/ProcessorCommand';
 import { ProcessorOption } from '@/app/home/components/entity-select/EntityOptions';
@@ -63,7 +61,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -104,22 +101,21 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { RouteDryRunDialog } from './RouteDryRunDialog';
 import {
   EventBinding,
   Agent,
-  BotRouteDryRunResult,
-  BotRouteDryRunTarget,
   BotEventRouteStatus,
   BotRouteCounts,
 } from '@/app/infra/entities/api';
 import { backendClient } from '@/app/infra/http';
 import AgentCreateContent from '@/app/home/agents/components/AgentCreateContent';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
-import { policyItemLabel } from '@/app/home/monitoring/components/executions/ExecutionTable';
+import { eventDescription, localizedFailureReason } from './route-labels';
 import { toast } from 'sonner';
 import {
   eventGroupLabel,
+  eventPatternLabel as eventLabel,
   eventNamespaces,
   eventPatternCovers,
   groupEventPatterns,
@@ -142,6 +138,7 @@ export interface RouteDraft {
 interface EventBindingsEditorProps {
   form: UseFormReturn<any>;
   botId?: string;
+  selectedRuleId?: string | null;
   routeDraft?: RouteDraft | null;
   onRouteDraftApplied?: () => void;
   supportedEvents: string[];
@@ -233,138 +230,10 @@ function isMessageEventPattern(p: string) {
   return p === 'message.received';
 }
 
-interface RouteConflict {
-  winnerIndex: number;
-  shadowedIndex: number;
-}
-
-function bindingFilters(binding: EventBinding) {
-  return binding.filters ?? [];
-}
-
-function filtersEqual(a: EventBinding, b: EventBinding) {
-  return (
-    JSON.stringify(bindingFilters(a)) === JSON.stringify(bindingFilters(b))
-  );
-}
-
-function routePrecedes(
-  a: EventBinding,
-  aIndex: number,
-  b: EventBinding,
-  bIndex: number,
-) {
-  const aPriority = Number.isFinite(a.priority) ? a.priority : 0;
-  const bPriority = Number.isFinite(b.priority) ? b.priority : 0;
-  return aPriority === bPriority ? aIndex < bIndex : aPriority > bPriority;
-}
-
-function findRouteConflicts(bindings: EventBinding[]): RouteConflict[] {
-  const enabled = bindings
-    .map((binding, index) => ({ binding, index }))
-    .filter(({ binding }) => binding.enabled ?? true);
-  const conflicts: RouteConflict[] = [];
-
-  for (let left = 0; left < enabled.length; left += 1) {
-    for (let right = left + 1; right < enabled.length; right += 1) {
-      const a = enabled[left];
-      const b = enabled[right];
-      const [winner, shadowed] = routePrecedes(
-        a.binding,
-        a.index,
-        b.binding,
-        b.index,
-      )
-        ? [a, b]
-        : [b, a];
-
-      if (
-        !eventPatternCovers(
-          winner.binding.event_pattern,
-          shadowed.binding.event_pattern,
-        )
-      ) {
-        continue;
-      }
-
-      if (
-        bindingFilters(winner.binding).length === 0 ||
-        filtersEqual(winner.binding, shadowed.binding)
-      ) {
-        conflicts.push({
-          winnerIndex: winner.index,
-          shadowedIndex: shadowed.index,
-        });
-      }
-    }
-  }
-
-  return conflicts;
-}
-
-function findCatchAllRouteIndex(bindings: EventBinding[]) {
-  const candidates = bindings
-    .map((binding, index) => ({ binding, index }))
-    .filter(
-      ({ binding }) =>
-        (binding.enabled ?? true) &&
-        binding.event_pattern === '*' &&
-        bindingFilters(binding).length === 0,
-    );
-  candidates.sort((a, b) =>
-    routePrecedes(a.binding, a.index, b.binding, b.index) ? -1 : 1,
-  );
-  return candidates[0]?.index ?? -1;
-}
-
 function agentSupportsEventPattern(agent: Agent, pattern: string) {
   const patterns = agent.supported_event_patterns ??
     agent.capability?.supported_event_patterns ?? ['*'];
   return patterns.some((p) => eventPatternCovers(p, pattern));
-}
-
-// Localized label for an event pattern. Concrete events look up
-// `bots.eventNames.<event_with_underscores>`, falling back to the raw
-// string when no translation exists (e.g. custom/unknown events).
-function eventLabel(event: string, t: TFunction) {
-  if (event === '*') return t('bots.eventWildcard');
-  if (event.endsWith('.*'))
-    return t('bots.eventNamespaceWildcard', {
-      namespace: event.replace('.*', ''),
-    });
-  const key = `bots.eventNames.${event.replace(/\./g, '_')}`;
-  const label = t(key);
-  return label === key ? event : label;
-}
-
-function eventDescription(event: string, t: TFunction) {
-  if (event === '*') return t('bots.eventDescriptions.all');
-  if (event.endsWith('.*')) {
-    const group = event.slice(0, -2);
-    const key = `bots.eventDescriptions.namespace_${group}`;
-    const description = t(key);
-    return description === key
-      ? t('bots.eventDescriptions.namespace', { group })
-      : description;
-  }
-  const key = `bots.eventDescriptions.${event.replace(/\./g, '_')}`;
-  const description = t(key);
-  return description === key ? t('bots.eventDescriptions.custom') : description;
-}
-
-function targetLabel(agent: Agent) {
-  return `${agent.emoji ? `${agent.emoji} ` : ''}${agent.name}`;
-}
-
-function targetTypeLabel(
-  type: BotRouteDryRunTarget['target_type'] | undefined,
-  t: TFunction,
-) {
-  if (type === 'plugin_command') return t('bots.targetCommand');
-  if (type === 'pipeline') return t('bots.targetPipeline');
-  if (type === 'workflow') return t('workflows.title');
-  if (type === 'discard') return t('bots.targetDiscard');
-  return t('bots.targetAgent');
 }
 
 function routeStatusLabel(
@@ -392,33 +261,6 @@ function routeStatusBadgeClass(
   return 'border-border bg-muted/40 text-muted-foreground';
 }
 
-/** Policy rule name from a drop reason such as `bot:<uuid>: trigger.group-respond-rules`. */
-function policyReasonLabel(reason: string | null | undefined, t: TFunction) {
-  const item = (reason ?? '').split(': ').pop()?.split('.').slice(1).join('.');
-  return policyItemLabel(item || reason, t);
-}
-
-function localizedFailureReason(
-  failureCode: string | null | undefined,
-  fallback: string | null | undefined,
-  t: TFunction,
-) {
-  if (!failureCode) return fallback || '';
-  if (failureCode === 'message_policy') {
-    return t('bots.routeFailure.message_policy', {
-      rule: policyReasonLabel(fallback, t),
-    });
-  }
-  const key = `bots.routeFailure.${failureCode}`;
-  const label = t(key);
-  if (label === key) return fallback || failureCode;
-  // The backend lists the fields the event does have.
-  if (failureCode === 'unknown_filter_field' && fallback) {
-    return `${label} ${fallback}`;
-  }
-  return label;
-}
-
 function routeStatusDetail(
   status: BotEventRouteStatus | undefined,
   t: TFunction,
@@ -435,79 +277,9 @@ function routeStatusDetail(
   return status.reason || formatRouteStatusTime(status.timestamp);
 }
 
-function diagnosticDetailLabel(
-  detail: Record<string, unknown>,
-  fallbackIndex: number,
-  t: TFunction,
-) {
-  const order =
-    typeof detail.binding_index === 'number'
-      ? detail.binding_index
-      : typeof detail.order === 'number'
-        ? detail.order
-        : fallbackIndex;
-  if (detail.step === 'message_policy') {
-    if (detail.group_rules === 'bypassed_by_command') {
-      return t('bots.dryRunGroupRulesBypassed');
-    }
-    return localizedFailureReason(
-      'message_policy',
-      typeof detail.reason === 'string' ? detail.reason : null,
-      t,
-    );
-  }
-  const route = t('bots.dryRunRuleIndex', { index: order + 1 });
-  if (detail.selected) {
-    return t('bots.dryRunDiagnosticSelected', { route });
-  }
-  const failureCode =
-    typeof detail.failure_code === 'string' ? detail.failure_code : null;
-  const reason = localizedFailureReason(
-    failureCode,
-    typeof detail.reason === 'string' ? detail.reason : null,
-    t,
-  );
-  if (detail.matched) {
-    return t('bots.dryRunDiagnosticMatched', { route, reason });
-  }
-  return t('bots.dryRunDiagnosticSkipped', { route, reason });
-}
-
 function formatRouteStatusTime(timestamp: number | null | undefined) {
   if (!timestamp) return '';
   return new Date(timestamp * 1000).toLocaleString(uiLocale());
-}
-
-function samplePayloadForEvent(eventType: string): Record<string, unknown> {
-  if (eventType === 'message.received') {
-    return {
-      message_text: 'Hello',
-      chat_type: 'person',
-      chat_id: 'test-user',
-      user_id: 'test-user',
-    };
-  }
-  if (eventType === 'group.member_joined') {
-    return {
-      group_id: 'test-group',
-      group_name: 'Test Group',
-      user_id: 'test-user',
-      user_name: 'Test User',
-    };
-  }
-  if (eventType === 'group.member_left') {
-    return {
-      group_id: 'test-group',
-      group_name: 'Test Group',
-      user_id: 'test-user',
-      user_name: 'Test User',
-      is_kicked: false,
-    };
-  }
-  if (eventType === 'platform.specific') {
-    return { action: 'test', data: {} };
-  }
-  return {};
 }
 
 // ── target combobox (type + target merged, with search + groups) ───────────────
@@ -660,8 +432,10 @@ function TargetCombobox({
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
+            type="button"
             variant="outline"
             role="combobox"
+            aria-label={t('bots.routeCard.target')}
             aria-expanded={open}
             className={cn(
               'h-8 w-full justify-between text-sm font-normal px-3',
@@ -709,7 +483,7 @@ function TargetCombobox({
       </Popover>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent
-          className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col overflow-y-auto sm:max-w-6xl"
+          className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col overflow-y-auto sm:max-w-3xl"
           onSubmit={(event) => event.stopPropagation()}
         >
           <DialogHeader>
@@ -813,12 +587,15 @@ function FilterConditionsPanel({
         </p>
       )}
       {filters.map((f, i) => (
-        <div key={i} className="flex items-center gap-2">
+        <div
+          key={i}
+          className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-2 @xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]"
+        >
           <Select
             value={f.field}
             onValueChange={(v) => update(i, { field: v as FilterField })}
           >
-            <SelectTrigger className="h-8 w-[130px] text-xs">
+            <SelectTrigger className="h-8 min-w-0 w-full text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -842,7 +619,7 @@ function FilterConditionsPanel({
             value={f.operator}
             onValueChange={(v) => update(i, { operator: v as FilterOperator })}
           >
-            <SelectTrigger className="h-8 w-[110px] text-xs">
+            <SelectTrigger className="h-8 min-w-0 w-full text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -859,7 +636,7 @@ function FilterConditionsPanel({
               value={String(f.value)}
               onValueChange={(v) => update(i, { value: v === 'true' })}
             >
-              <SelectTrigger className="h-8 w-[90px] text-xs">
+              <SelectTrigger className="h-8 min-w-0 w-full text-xs col-span-2 @xl:col-span-1">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -872,7 +649,7 @@ function FilterConditionsPanel({
               value={String(f.value)}
               onValueChange={(v) => update(i, { value: v })}
             >
-              <SelectTrigger className="h-8 w-[90px] text-xs">
+              <SelectTrigger className="h-8 min-w-0 w-full text-xs col-span-2 @xl:col-span-1">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -889,7 +666,7 @@ function FilterConditionsPanel({
               value={String(f.value)}
               onValueChange={(v) => update(i, { value: v })}
             >
-              <SelectTrigger className="h-8 w-[100px] text-xs">
+              <SelectTrigger className="h-8 min-w-0 w-full text-xs col-span-2 @xl:col-span-1">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -902,7 +679,7 @@ function FilterConditionsPanel({
             </Select>
           ) : (
             <Input
-              className="h-8 w-[160px] text-xs"
+              className="h-8 min-w-0 w-full text-xs col-span-2 @xl:col-span-1"
               placeholder={
                 f.field === 'chat_id'
                   ? t('bots.ruleValueLauncherIdPlaceholder')
@@ -917,7 +694,8 @@ function FilterConditionsPanel({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0"
+            className="col-start-3 row-start-1 h-7 w-7 shrink-0 @xl:col-start-4"
+            aria-label={t('common.delete')}
             onClick={() => remove(i)}
           >
             <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
@@ -988,7 +766,7 @@ function AdapterCapabilitySummary({
                   {group.patterns.map((event) => (
                     <div
                       key={event}
-                      className="min-w-0 rounded-md border bg-muted/20 p-2"
+                      className="min-w-0 rounded-xl bg-muted/70 p-2"
                     >
                       <div className="flex min-w-0 items-center justify-between gap-2">
                         <span className="truncate text-xs font-medium">
@@ -1021,311 +799,6 @@ function AdapterCapabilitySummary({
   );
 }
 
-// ── route dry-run dialog ─────────────────────────────────────────────────────
-
-function RouteDryRunDialog({
-  botId,
-  bindings,
-  eventOptions,
-  agentOptions,
-}: {
-  botId?: string;
-  bindings: EventBinding[];
-  eventOptions: string[];
-  agentOptions: Agent[];
-}) {
-  const { t } = useTranslation();
-  const firstEvent = eventOptions[0] ?? DEFAULT_EVENTS[0];
-  const [open, setOpen] = useState(false);
-  const [eventType, setEventType] = useState(firstEvent);
-  const [payloadText, setPayloadText] = useState(() =>
-    JSON.stringify(samplePayloadForEvent(firstEvent), null, 2),
-  );
-  const [advancedPayloadOpen, setAdvancedPayloadOpen] = useState(false);
-  const [isRunning, setIsRunning] = useState(false);
-  const [payloadError, setPayloadError] = useState<string | null>(null);
-  const [runError, setRunError] = useState<string | null>(null);
-  const [result, setResult] = useState<BotRouteDryRunResult | null>(null);
-
-  useEffect(() => {
-    if (!eventOptions.includes(eventType)) {
-      setEventType(firstEvent);
-    }
-  }, [eventOptions, eventType, firstEvent]);
-
-  useEffect(() => {
-    setPayloadText(JSON.stringify(samplePayloadForEvent(eventType), null, 2));
-    setPayloadError(null);
-    setResult(null);
-  }, [eventType]);
-
-  function resolveTargetName(resultTarget?: BotRouteDryRunResult['target']) {
-    if (!resultTarget) return '';
-    if (resultTarget.target_name) return resultTarget.target_name;
-    if (resultTarget.target_type === 'discard') return t('bots.targetDiscard');
-    const agent = agentOptions.find((a) => a.uuid === resultTarget.target_uuid);
-    return agent ? targetLabel(agent) : (resultTarget.target_uuid ?? '');
-  }
-
-  function parsePayload(): Record<string, unknown> | null {
-    setPayloadError(null);
-    let payload: Record<string, unknown> = {};
-    if (payloadText.trim()) {
-      try {
-        const parsed = JSON.parse(payloadText);
-        if (
-          parsed === null ||
-          typeof parsed !== 'object' ||
-          Array.isArray(parsed)
-        ) {
-          setPayloadError(t('bots.dryRunPayloadObjectError'));
-          return null;
-        }
-        payload = parsed as Record<string, unknown>;
-      } catch {
-        setPayloadError(t('bots.dryRunPayloadJsonError'));
-        return null;
-      }
-    }
-    return payload;
-  }
-
-  async function runDryRun() {
-    setRunError(null);
-    setResult(null);
-
-    const payload = parsePayload();
-    if (payload === null) return;
-
-    if (!botId) {
-      setRunError(t('bots.dryRunNeedsSavedBot'));
-      return;
-    }
-
-    setIsRunning(true);
-    try {
-      const dryRunResult = await backendClient.dryRunBotEventRoute(botId, {
-        event_type: eventType,
-        payload,
-        event_bindings: bindings,
-      });
-      setResult({
-        ...dryRunResult,
-        diagnostic_steps: dryRunResult.diagnostic_steps ?? [],
-      });
-    } catch (error) {
-      const err = error as { msg?: string };
-      setRunError(err.msg || t('bots.dryRunFailed'));
-    } finally {
-      setIsRunning(false);
-    }
-  }
-
-  const targetName = result ? resolveTargetName(result.target) : '';
-
-  return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-8 px-2 text-xs"
-        onClick={() => setOpen(true)}
-      >
-        <Play className="mr-1 h-3.5 w-3.5" />
-        {t('bots.testRoute')}
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t('bots.dryRunTitle')}</DialogTitle>
-            <DialogDescription>{t('bots.dryRunDescription')}</DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <label className="text-sm font-medium">
-                    {t('bots.dryRunEventType')}
-                  </label>
-                  <Select value={eventType} onValueChange={setEventType}>
-                    <SelectTrigger
-                      className="h-auto min-h-9 w-full"
-                      aria-label={t('bots.dryRunEventType')}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
-                      {groupEventPatterns(eventOptions).map((group) => (
-                        <SelectGroup key={group.namespace}>
-                          <SelectLabel>
-                            {eventGroupLabel(group.namespace, t)}
-                          </SelectLabel>
-                          {group.patterns.map((event) => (
-                            <SelectItem
-                              key={event}
-                              value={event}
-                              description={eventDescription(event, t)}
-                              className="py-2"
-                            >
-                              <EventSelectOptionContent
-                                event={event}
-                                label={eventLabel(event, t)}
-                              />
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-9 shrink-0 self-start px-2 text-xs text-muted-foreground sm:self-auto"
-                  onClick={() => setAdvancedPayloadOpen((value) => !value)}
-                >
-                  {advancedPayloadOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                  {advancedPayloadOpen
-                    ? t('bots.dryRunHidePayload')
-                    : t('bots.dryRunEditPayload')}
-                </Button>
-              </div>
-              {advancedPayloadOpen && (
-                <div className="space-y-1.5 rounded-md border bg-muted/20 p-3">
-                  <label className="text-xs font-medium">
-                    {t('bots.dryRunPayload')}
-                  </label>
-                  <Textarea
-                    value={payloadText}
-                    onChange={(e) => setPayloadText(e.target.value)}
-                    className="min-h-[110px] font-mono text-xs"
-                    spellCheck={false}
-                    placeholder='{"message_text": "hello"}'
-                  />
-                  {payloadError ? (
-                    <p className="text-xs text-destructive">{payloadError}</p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      {t('bots.dryRunPayloadHint')}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {runError && (
-              <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" />
-                <AlertDescription>{runError}</AlertDescription>
-              </Alert>
-            )}
-
-            {result && (
-              <div className="rounded-lg border p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  {result.matched ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  ) : (
-                    <XCircle className="h-4 w-4 text-muted-foreground" />
-                  )}
-                  <span className="text-sm font-medium">
-                    {result.matched
-                      ? t('bots.dryRunMatched')
-                      : t('bots.dryRunNotMatched')}
-                  </span>
-                  {result.failure_code && (
-                    <Badge variant="outline" className="font-mono text-[10px]">
-                      {result.failure_code}
-                    </Badge>
-                  )}
-                </div>
-
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-md bg-muted/40 p-2">
-                    <p className="text-xs text-muted-foreground">
-                      {t('bots.dryRunTarget')}
-                    </p>
-                    <p className="mt-1 truncate text-sm font-medium">
-                      {result.target
-                        ? `${targetTypeLabel(result.target.target_type, t)}${
-                            targetName ? ` · ${targetName}` : ''
-                          }`
-                        : t('bots.dryRunNoTarget')}
-                    </p>
-                  </div>
-                  <div className="rounded-md bg-muted/40 p-2">
-                    <p className="text-xs text-muted-foreground">
-                      {t('bots.dryRunMatchedRule')}
-                    </p>
-                    <p className="mt-1 truncate text-sm font-medium">
-                      {result.matched_binding_index !== undefined &&
-                      result.matched_binding_index !== null
-                        ? t('bots.dryRunRuleIndex', {
-                            index: result.matched_binding_index + 1,
-                          })
-                        : result.matched_binding_id || t('bots.dryRunNoRule')}
-                    </p>
-                  </div>
-                </div>
-
-                {(result.diagnostic_details?.length ||
-                  result.diagnostic_steps.length > 0) && (
-                  <div className="mt-3">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <ListChecks className="h-3.5 w-3.5" />
-                      {t('bots.dryRunDiagnostics')}
-                    </div>
-                    <ol className="space-y-1 pl-5 text-xs text-muted-foreground">
-                      {result.diagnostic_details?.length
-                        ? result.diagnostic_details.map((detail, index) => (
-                            <li
-                              key={`${index}:${String(detail.binding_id ?? '')}`}
-                              className="list-decimal"
-                            >
-                              {diagnosticDetailLabel(detail, index, t)}
-                            </li>
-                          ))
-                        : result.diagnostic_steps.map((step, index) => (
-                            <li
-                              key={`${index}:${step}`}
-                              className="list-decimal"
-                            >
-                              {step}
-                            </li>
-                          ))}
-                    </ol>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setOpen(false)}
-            >
-              {t('common.close')}
-            </Button>
-            <Button type="button" onClick={runDryRun} disabled={isRunning}>
-              <Play className="h-4 w-4 mr-1" />
-              {isRunning ? t('bots.dryRunRunning') : t('bots.dryRunAction')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
 // ── single binding card ───────────────────────────────────────────────────────
 
 interface BindingCardProps {
@@ -1335,8 +808,9 @@ interface BindingCardProps {
   eventOptions: string[];
   agentOptions: Agent[];
   onAgentCreated: (agent: Agent) => void;
-  expandedIds: Set<string>;
-  onToggleExpand: (id: string) => void;
+  onlyRoute?: boolean;
+  expandedIds: Map<string, boolean>;
+  onToggleExpand: (id: string, expanded: boolean) => void;
   onUpdate: (globalIndex: number, patch: Partial<EventBinding>) => void;
   onRemove: (globalIndex: number) => void;
   dragHandleProps?: Record<string, unknown>;
@@ -1392,6 +866,7 @@ function BindingCardContent({
   eventOptions,
   agentOptions,
   onAgentCreated,
+  onlyRoute,
   expandedIds,
   onToggleExpand,
   onUpdate,
@@ -1403,9 +878,6 @@ function BindingCardContent({
   const { t } = useTranslation();
   const isEnabled = binding.enabled ?? true;
   const id = String(binding.id ?? globalIndex);
-  // Unsaved routes open for editing; saved ones start as a one-line summary.
-  // Toggling flips membership, so both states can be switched.
-  const isExpanded = binding.id ? expandedIds.has(id) : !expandedIds.has(id);
   const pipelineAllowed = isMessageEventPattern(binding.event_pattern);
   const filters = (binding.filters as FilterRow[] | undefined) ?? [];
 
@@ -1419,62 +891,91 @@ function BindingCardContent({
       ? t('bots.targetDiscard')
       : '';
   const note = binding.description?.trim();
-  const title = note || targetName || t('bots.routeCard.noTarget');
+  const title =
+    note || (!targetName ? t('bots.routeCard.noTarget') : undefined);
   const when = [
     eventLabel(binding.event_pattern, t),
     ...(filters.length > 0 ? [routeConditionSummary(binding, t)] : []),
   ].join(' · ');
-  const summary = note && targetName ? `${when} → ${targetName}` : when;
+  const summary = targetName ? `${when} → ${targetName}` : when;
   const missingTarget = !targetName;
+  // Some API responses omit the binding ID, even for an existing default route.
+  // A complete, simple rule only needs a target picker. Explicit edits, route
+  // drafts and incomplete targets must still expose the full editor.
+  const simple =
+    onlyRoute &&
+    pipelineAllowed &&
+    !filters.length &&
+    !!target &&
+    (target.kind === 'pipeline' || target.kind === 'agent');
+  const isExpanded = expandedIds.get(id) ?? (!binding.id && !simple);
+  const compact = simple && !isExpanded;
+  const targetPicker = (
+    <TargetCombobox
+      binding={binding}
+      agentOptions={agentOptions}
+      onAgentCreated={onAgentCreated}
+      onUpdate={(patch) => onUpdate(globalIndex, patch)}
+    />
+  );
 
   return (
     <div
-      className={`@container rounded-lg border ${isEnabled ? 'bg-card' : 'bg-muted/30 border-dashed'} ${
+      className={`@container rounded-(--lb-radius-card) ${isEnabled ? 'bg-muted/60' : 'bg-muted/25'} ${
         isOverlay ? 'pointer-events-none shadow-lg ring-1 ring-primary/20' : ''
       }`}
       data-drag-overlay={isOverlay ? 'true' : undefined}
       data-binding-expanded={isExpanded && !isOverlay ? 'true' : undefined}
     >
-      <div className="flex items-center gap-2 p-2.5">
-        {isEnabled ? (
-          <button
-            type="button"
-            className="cursor-grab active:cursor-grabbing shrink-0 text-muted-foreground hover:text-foreground touch-none"
-            aria-label={t('bots.dragEventRoute', {
-              index: globalIndex + 1,
-            })}
-            {...dragHandleProps}
-          >
-            <GripVertical className="h-4 w-4" />
-          </button>
-        ) : (
-          <span className="h-4 w-4 shrink-0" aria-hidden="true" />
-        )}
+      <div
+        className={cn('flex items-center gap-2 p-2.5', compact && 'flex-wrap')}
+      >
+        {!compact && (
+          <>
+            {isEnabled ? (
+              <button
+                type="button"
+                className="cursor-grab active:cursor-grabbing shrink-0 text-muted-foreground hover:text-foreground touch-none"
+                aria-label={t('bots.dragEventRoute', {
+                  index: globalIndex + 1,
+                })}
+                {...dragHandleProps}
+              >
+                <GripVertical className="h-4 w-4" />
+              </button>
+            ) : (
+              <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
 
-        <Badge
-          variant="secondary"
-          className="h-5 min-w-5 shrink-0 justify-center px-1 text-[10px]"
-          title={t('bots.dryRunRuleIndex', { index: globalIndex + 1 })}
-        >
-          {globalIndex + 1}
-        </Badge>
+            <Badge
+              variant="secondary"
+              className="h-5 min-w-5 shrink-0 justify-center px-1 text-[10px]"
+              title={t('bots.dryRunRuleIndex', { index: globalIndex + 1 })}
+            >
+              {globalIndex + 1}
+            </Badge>
+          </>
+        )}
 
         <Button
           type="button"
           variant="ghost"
           className="h-auto min-w-0 flex-1 flex-col items-stretch gap-0 rounded-md px-1 py-0.5 text-left font-normal hover:bg-muted/50"
-          onClick={() => onToggleExpand(id)}
+          onClick={() => onToggleExpand(id, !isExpanded)}
           aria-expanded={isExpanded}
+          data-binding-id={binding.id}
           data-testid="route-summary"
         >
           <span
-            className={`block truncate text-sm font-medium ${missingTarget ? 'text-destructive' : ''}`}
+            className={`block whitespace-normal wrap-anywhere text-sm font-medium ${missingTarget ? 'text-destructive' : ''}`}
           >
-            {title}
+            {compact ? note || when : title || summary}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {summary}
-          </span>
+          {(compact ? note : title) && (
+            <span className="block whitespace-normal wrap-anywhere text-xs text-muted-foreground">
+              {compact ? when : summary}
+            </span>
+          )}
           {!pipelineAllowed && binding.target_type === 'pipeline' && (
             <span className="block truncate text-xs text-destructive">
               {t('bots.unsupportedPipelineEvent')}
@@ -1485,6 +986,11 @@ function BindingCardContent({
           )}
         </Button>
 
+        {compact && (
+          <div className="order-last min-w-0 basis-full @md:order-none @md:basis-1/2">
+            {targetPicker}
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-1">
           <Switch
             checked={isEnabled}
@@ -1496,7 +1002,8 @@ function BindingCardContent({
             variant="ghost"
             size="icon"
             className="h-8 w-8"
-            onClick={() => onToggleExpand(id)}
+            onClick={() => onToggleExpand(id, !isExpanded)}
+            aria-expanded={isExpanded}
             aria-label={t('bots.routeCard.edit')}
             title={t('bots.routeCard.edit')}
           >
@@ -1506,21 +1013,23 @@ function BindingCardContent({
               <ChevronRight className="h-4 w-4" />
             )}
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => onRemove(globalIndex)}
-            aria-label={t('common.delete')}
-          >
-            <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-          </Button>
+          {!compact && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => onRemove(globalIndex)}
+              aria-label={t('common.delete')}
+            >
+              <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
+            </Button>
+          )}
         </div>
       </div>
 
       {isExpanded && (
-        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 border-t px-3 py-3 text-xs">
+        <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2 px-3 py-3 text-xs @xl:grid-cols-[4.5rem_minmax(0,1fr)] @xl:gap-y-3">
           <span className="pt-2 text-muted-foreground">
             {t('bots.routeCard.event')}
           </span>
@@ -1541,7 +1050,15 @@ function BindingCardContent({
             }}
           >
             <SelectTrigger className="h-auto min-h-9 w-full max-w-md">
-              <SelectValue placeholder={t('bots.eventPatternPlaceholder')} />
+              <SelectValue placeholder={t('bots.eventPatternPlaceholder')}>
+                {binding.event_pattern &&
+                !eventOptions.includes(binding.event_pattern) ? (
+                  <EventSelectOptionContent
+                    event={binding.event_pattern}
+                    label={eventLabel(binding.event_pattern, t)}
+                  />
+                ) : undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
               {groupEventPatterns(eventOptions).map((group) => (
@@ -1582,14 +1099,7 @@ function BindingCardContent({
           <span className="pt-2 text-muted-foreground">
             {t('bots.routeCard.target')}
           </span>
-          <div className="max-w-md">
-            <TargetCombobox
-              binding={binding}
-              agentOptions={agentOptions}
-              onAgentCreated={onAgentCreated}
-              onUpdate={(patch) => onUpdate(globalIndex, patch)}
-            />
-          </div>
+          <div className="min-w-0 max-w-md">{targetPicker}</div>
 
           <span className="pt-2 text-muted-foreground">
             {t('bots.routeNote.label')}
@@ -1653,17 +1163,49 @@ function SortableBindingCard({
 export default function EventBindingsEditor({
   form,
   botId,
+  selectedRuleId,
   routeDraft,
   onRouteDraftApplied,
   supportedEvents,
   agentOptions,
   onAgentCreated,
 }: EventBindingsEditorProps) {
+  const isMobile = useIsMobile();
   const { t } = useTranslation();
   const watchedBindings: EventBinding[] | undefined =
     form.watch('event_bindings');
   const bindings = useMemo(() => watchedBindings ?? [], [watchedBindings]);
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [expandedIds, setExpandedIds] = useState<Map<string, boolean>>(
+    new Map(),
+  );
+  // A saved rule link opens the matching editor without creating a draft.
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!selectedRuleId) return;
+    const button = Array.from(
+      editor.current?.querySelectorAll<HTMLButtonElement>(
+        '[data-binding-id]',
+      ) ?? [],
+    ).find((element) => element.dataset.bindingId === selectedRuleId);
+    if (!button) return;
+    setExpandedIds((previous) => new Map(previous).set(selectedRuleId, true));
+    const frame = requestAnimationFrame(() => {
+      button.focus({ preventScroll: true });
+      // Only scroll the editor. Scrolling all ancestors moves the bot header off screen.
+      const card = button.closest<HTMLElement>('[data-slot="card-content"]');
+      const panel =
+        card && card.scrollHeight > card.clientHeight
+          ? card
+          : button.closest<HTMLElement>('[data-bot-editor]');
+      if (panel) {
+        panel.scrollTop +=
+          button.getBoundingClientRect().top -
+          panel.getBoundingClientRect().top -
+          24;
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedRuleId]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [routeStatuses, setRouteStatuses] = useState<BotEventRouteStatus[]>([]);
@@ -1876,7 +1418,7 @@ export default function EventBindingsEditor({
         ),
       );
     }
-    setExpandedIds(new Set([expandKey]));
+    setExpandedIds(new Map([[expandKey, true]]));
     onRouteDraftApplied?.();
     requestAnimationFrame(() =>
       document
@@ -1898,16 +1440,8 @@ export default function EventBindingsEditor({
     updateBindings(next);
   }
 
-  function toggleExpand(id: string) {
-    setExpandedIds((prev) => {
-      const s = new Set(prev);
-      if (s.has(id)) {
-        s.delete(id);
-      } else {
-        s.add(id);
-      }
-      return s;
-    });
+  function toggleExpand(id: string, expanded: boolean) {
+    setExpandedIds((previous) => new Map(previous).set(id, expanded));
   }
 
   const sensors = useSensors(
@@ -1956,34 +1490,32 @@ export default function EventBindingsEditor({
     activeEnabledIdx >= 0 ? enabledBindings[activeEnabledIdx] : null;
   const activeGlobalIdx = activeBinding ? bindings.indexOf(activeBinding) : -1;
 
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-1">
-        <AdapterCapabilitySummary
-          supportedEvents={supportedEvents}
-          eventOptions={eventOptions}
-        />
-        <div className="flex flex-wrap items-center gap-1">
-          <RouteDryRunDialog
-            botId={botId}
-            bindings={bindings}
-            eventOptions={dryRunEventOptions}
-            agentOptions={agentOptions}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2 text-xs"
-            disabled={!botId}
-            onClick={() => setRecordsOpen(true)}
-          >
-            <ListChecks className="mr-1 size-3.5" />
-            {t('bots.matchRecords')}
-          </Button>
-        </div>
-      </div>
+  // A second menu cannot fit alongside the presets on a phone.
+  const otherEventItems = otherEventGroups.map((group, groupIndex) => (
+    <Fragment key={group.namespace}>
+      {groupIndex > 0 && <DropdownMenuSeparator />}
+      <DropdownMenuLabel className="px-2 py-1 text-xs font-normal text-muted-foreground">
+        {eventGroupLabel(group.namespace, t)}
+      </DropdownMenuLabel>
+      {group.patterns.map((event) => (
+        <DropdownMenuItem
+          key={event}
+          className="items-start py-2"
+          onClick={() => addBinding(event)}
+        >
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span>{eventLabel(event, t)}</span>
+            <span className="text-xs text-muted-foreground">
+              {eventDescription(event, t)}
+            </span>
+          </span>
+        </DropdownMenuItem>
+      ))}
+    </Fragment>
+  ));
 
+  return (
+    <div ref={editor} className="space-y-3">
       {routeConflicts.length > 0 && (
         <Alert className="border-amber-200 bg-amber-50/60 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">
           <AlertCircle className="h-4 w-4" />
@@ -2040,11 +1572,28 @@ export default function EventBindingsEditor({
           strategy={verticalListSortingStrategy}
         >
           <div className="space-y-2">
-            {bindings.length === 0 && (
-              <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">
-                {t('bots.noEventBindings')}
-              </div>
-            )}
+            {bindings.length === 0 &&
+              dryRunEventOptions.includes('message.received') && (
+                <button
+                  type="button"
+                  onClick={() => addBinding('message.received')}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-2xl bg-muted p-4 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <MessageSquare
+                    className="size-5 shrink-0 text-[var(--lb-link)]"
+                    aria-hidden
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">
+                      {t('bots.behaviorReplyMessages')}
+                    </span>
+                    <span className="mt-1 block text-sm text-muted-foreground">
+                      {t('bots.behaviorReplyMessagesDescription')}
+                    </span>
+                  </span>
+                  <Plus className="size-4 shrink-0" aria-hidden />
+                </button>
+              )}
             {enabledBindings.map((binding, sortIdx) => {
               const globalIdx = bindings.indexOf(binding);
               return (
@@ -2056,6 +1605,7 @@ export default function EventBindingsEditor({
                   eventOptions={eventOptions}
                   agentOptions={agentOptions}
                   onAgentCreated={onAgentCreated}
+                  onlyRoute={bindings.length === 1}
                   expandedIds={expandedIds}
                   onToggleExpand={toggleExpand}
                   onUpdate={updateBinding}
@@ -2075,6 +1625,7 @@ export default function EventBindingsEditor({
                 eventOptions={eventOptions}
                 agentOptions={agentOptions}
                 onAgentCreated={onAgentCreated}
+                onlyRoute={bindings.length === 1}
                 expandedIds={expandedIds}
                 onToggleExpand={toggleExpand}
                 onUpdate={updateBinding}
@@ -2104,14 +1655,7 @@ export default function EventBindingsEditor({
       <div className="flex flex-wrap gap-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={
-                bindings.length === 0 ? styles.emptyRouteHint : undefined
-              }
-            >
+            <Button type="button" variant="outline" size="sm">
               <Plus className="h-4 w-4 mr-1" />
               {t('bots.addBehavior')}
               <ChevronDown className="ml-1 h-3.5 w-3.5" />
@@ -2142,45 +1686,63 @@ export default function EventBindingsEditor({
             {otherEventGroups.length > 0 && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="items-start gap-2 py-2">
-                    <Workflow className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span className="flex min-w-0 flex-col gap-0.5 pr-2">
-                      <span>{t('bots.behaviorCustom')}</span>
-                      <span className="text-xs font-normal text-muted-foreground">
-                        {t('bots.behaviorCustomDescription')}
+                {isMobile ? (
+                  <>
+                    <DropdownMenuLabel>
+                      {t('bots.behaviorCustom')}
+                    </DropdownMenuLabel>
+                    {otherEventItems}
+                  </>
+                ) : (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="items-start gap-2 py-2">
+                      <Workflow className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span className="flex min-w-0 flex-col gap-0.5 pr-2">
+                        <span>{t('bots.behaviorCustom')}</span>
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {t('bots.behaviorCustomDescription')}
+                        </span>
                       </span>
-                    </span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="max-h-[min(70vh,32rem)] w-[320px] max-w-[90vw] overflow-y-auto">
-                    {otherEventGroups.map((group, groupIndex) => (
-                      <Fragment key={group.namespace}>
-                        {groupIndex > 0 && <DropdownMenuSeparator />}
-                        <DropdownMenuLabel className="px-2 py-1 text-xs font-normal text-muted-foreground">
-                          {eventGroupLabel(group.namespace, t)}
-                        </DropdownMenuLabel>
-                        {group.patterns.map((event) => (
-                          <DropdownMenuItem
-                            key={event}
-                            className="items-start py-2"
-                            onClick={() => addBinding(event)}
-                          >
-                            <span className="flex min-w-0 flex-col gap-0.5">
-                              <span>{eventLabel(event, t)}</span>
-                              <span className="text-xs text-muted-foreground">
-                                {eventDescription(event, t)}
-                              </span>
-                            </span>
-                          </DropdownMenuItem>
-                        ))}
-                      </Fragment>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="max-h-[min(70vh,32rem)] w-[320px] max-w-[90vw] overflow-y-auto">
+                      {otherEventItems}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                )}
               </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <AdapterCapabilitySummary
+          supportedEvents={supportedEvents}
+          eventOptions={eventOptions}
+        />
+        <div className="flex flex-wrap items-center gap-1">
+          <RouteDryRunDialog
+            botPolicy={form.watch('message_policy')}
+            botId={botId}
+            bindings={bindings}
+            eventOptions={dryRunEventOptions}
+            agentOptions={agentOptions}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 px-2 text-xs"
+            disabled={!botId}
+            onClick={() => setRecordsOpen(true)}
+          >
+            <ListChecks className="mr-1 size-3.5" />
+            {t('bots.matchRecords')}
+          </Button>
+        </div>
+      </div>
+
+      <div>
         <Dialog open={recordsOpen} onOpenChange={setRecordsOpen}>
           <DialogContent className="sm:max-w-2xl">
             <DialogHeader>
@@ -2189,7 +1751,12 @@ export default function EventBindingsEditor({
                 {t('bots.matchRecordsDescription')}
               </DialogDescription>
             </DialogHeader>
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {routeStatusError && (
+                <p role="alert" className="mr-auto text-sm text-destructive">
+                  {routeStatusError}
+                </p>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -2203,16 +1770,12 @@ export default function EventBindingsEditor({
                 {t('monitoring.refreshData')}
               </Button>
             </div>
-            {routeStatusError && (
-              <p role="alert" className="text-sm text-destructive">
-                {routeStatusError}
-              </p>
-            )}
+
             <div className="max-h-[60vh] space-y-3 overflow-y-auto">
               {routeStatuses.map((record, index) => (
                 <div
                   key={`${record.binding_id}:${record.seq_id}:${index}`}
-                  className="space-y-2 rounded-lg border p-3"
+                  className="space-y-2 rounded-xl bg-muted/50 p-3"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="flex-1 text-sm font-medium">
@@ -2252,7 +1815,7 @@ export default function EventBindingsEditor({
                   </details>
                 </div>
               ))}
-              {!routeStatuses.length && (
+              {!routeStatusError && !routeStatuses.length && (
                 <p className="py-8 text-center text-sm text-muted-foreground">
                   {t(
                     routeStatusLoading

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Bot,
@@ -65,11 +65,11 @@ export function ActionTile({
   return (
     <span
       className={cn(
-        'flex size-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400',
+        'flex size-10 shrink-0 items-center justify-center rounded-(--lb-radius-button) bg-muted text-foreground/75',
         className,
       )}
     >
-      <Icon className="size-4" />
+      <Icon aria-hidden className="size-5" />
     </span>
   );
 }
@@ -97,7 +97,10 @@ export function StateBadge({ task }: { task: ScheduledTask }) {
   const { t } = useTranslation();
   const state = taskState(task);
   return (
-    <Badge status={STATE_TONE[state]}>
+    <Badge
+      className="max-w-full whitespace-normal wrap-anywhere"
+      status={STATE_TONE[state]}
+    >
       {state === 'circuit'
         ? t('schedules.circuitOpen')
         : t(`schedules.statuses.${state}`)}
@@ -132,7 +135,7 @@ export function RunBadge({ status }: { status: string }) {
 const DOT_CLASS: Record<string, string> = {
   completed: 'bg-emerald-500',
   failed: 'bg-red-500',
-  running: 'bg-blue-500',
+  running: 'bg-(--lb-link)',
   warning: 'bg-amber-500',
   neutral: 'bg-muted-foreground/40',
 };
@@ -145,6 +148,9 @@ export function RunDots({ task }: { task: ScheduledTask }) {
     <div
       className="flex items-center gap-1"
       aria-label={t('schedules.recentRuns')}
+      aria-description={t('knowledgeTasks.runOrder')}
+      title={t('knowledgeTasks.runOrder')}
+      dir="ltr"
       role="list"
     >
       {Array.from({ length: 5 }, (_, index) => {
@@ -168,9 +174,10 @@ export function RunDots({ task }: { task: ScheduledTask }) {
               <span className="p-0.5">{dot}</span>
             </TooltipTrigger>
             <TooltipContent>
+              <span className="block">{t('knowledgeTasks.runOrder')}</span>
               {t(`schedules.runStatuses.${status}`, { defaultValue: status })}
               {run.scheduled_for
-                ? ` · ${formatDateTime(run.scheduled_for)}`
+                ? ` · ${formatDateTime(run.scheduled_for, task.timezone)}`
                 : ''}
             </TooltipContent>
           </Tooltip>
@@ -318,19 +325,47 @@ export function Field({
   hint,
   children,
   htmlFor,
+  error,
 }: {
   label: string;
   hint?: ReactNode;
   children: ReactNode;
   htmlFor?: string;
+  error?: string;
 }) {
+  const field = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!error) return;
+    field.current?.scrollIntoView({ block: 'nearest' });
+    field.current
+      ?.querySelector<HTMLElement>('input,textarea,[role="combobox"]')
+      ?.focus({ preventScroll: true });
+  }, [error]);
   return (
-    <div className="grid gap-1.5">
+    <div
+      ref={field}
+      className={cn(
+        'grid min-w-0 grid-cols-1 gap-1.5 wrap-anywhere scroll-my-4',
+        error &&
+          '[&_input]:border-destructive [&_textarea]:border-destructive [&_[role=combobox]]:border-destructive',
+      )}
+    >
       <label htmlFor={htmlFor} className="text-sm font-medium">
         {label}
       </label>
       {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {error && (
+        <p
+          id={htmlFor ? htmlFor + '-error' : undefined}
+          role="status"
+          className="text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+      {hint && !error && (
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      )}
     </div>
   );
 }

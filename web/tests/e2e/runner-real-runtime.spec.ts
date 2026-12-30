@@ -15,7 +15,11 @@ test('real backend and SDK: save, copy and execute with extensions off', async (
   const token = process.env.LANGBOT_RUNNER_TOKEN!;
   const runnerId = 'plugin:e2e/agent-runner-qa/default';
   const headers = { Authorization: `Bearer ${token}` };
-  await openRunnerPage(page, token, `/home/pipelines?id=${pipelineId}`);
+  await openRunnerPage(
+    page,
+    token,
+    `/home/pipelines?id=${pipelineId}&tab=config`,
+  );
   await page.getByRole('button', { name: 'Skip', exact: true }).click();
   await page
     .getByRole('dialog')
@@ -24,7 +28,7 @@ test('real backend and SDK: save, copy and execute with extensions off', async (
   await expect(
     page.getByRole('dialog', { name: 'Skip', exact: true }),
   ).not.toBeVisible();
-  await page.goto(`/home/pipelines?id=${pipelineId}`, {
+  await page.goto(`/home/pipelines?id=${pipelineId}&tab=config`, {
     waitUntil: 'domcontentloaded',
   });
   await expect(
@@ -74,7 +78,7 @@ test('real backend and SDK: save, copy and execute with extensions off', async (
     });
     expect(stored.extensions_preferences.enable_all_plugins).toBe(false);
     expect(stored.extensions_preferences.plugins).toEqual([]);
-    await page.goto(`/home/pipelines?id=${id}`, {
+    await page.goto(`/home/pipelines?id=${id}&tab=config`, {
       waitUntil: 'domcontentloaded',
     });
     const input = page.getByPlaceholder('Send Private Chat message...');

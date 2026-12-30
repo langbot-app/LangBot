@@ -2,6 +2,8 @@ import copy
 import asyncio
 import json
 import logging
+import os
+from uuid import uuid4
 import socket
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -23,6 +25,7 @@ from langbot.pkg.entity.persistence.bot import Bot
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
+from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
 from langbot.pkg.persistence.mgr import PersistenceManager
 from langbot.pkg.pipeline.cntfilter.cntfilter import ContentFilterStage
@@ -33,8 +36,20 @@ from tests.integration.api.test_application_foundation import context
 
 
 @pytest.fixture
-async def write_foundation(tmp_path):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "writes.db"}')
+async def write_foundation(tmp_path, request):
+    postgres = getattr(request, 'param', 'sqlite') == 'postgres'
+    admin = None
+    if postgres:
+        url = os.environ.get('TEST_POSTGRES_URL')
+        if not url:
+            pytest.skip('TEST_POSTGRES_URL is not configured')
+        schema = 'onboarding_' + uuid4().hex
+        admin = create_async_engine(url)
+        async with admin.begin() as connection:
+            await connection.execute(sa.schema.CreateSchema(schema))
+        engine = create_async_engine(url, connect_args={'server_settings': {'search_path': schema}})
+    else:
+        engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "writes.db"}')
     try:
         async with engine.begin() as connection:
             await connection.run_sync(
@@ -42,7 +57,7 @@ async def write_foundation(tmp_path):
                     sync,
                     tables=[
                         model.__table__
-                        for model in (Workspace, WorkspaceExecutionState, WorkspaceMetadata, LegacyPipeline, Bot)
+                        for model in (User, Workspace, WorkspaceExecutionState, WorkspaceMetadata, LegacyPipeline, Bot)
                     ],
                 )
             )
@@ -70,6 +85,10 @@ async def write_foundation(tmp_path):
         yield ApplicationAPI(ap), ap, engine
     finally:
         await engine.dispose()
+        if admin:
+            async with admin.begin() as connection:
+                await connection.execute(sa.schema.DropSchema(schema, cascade=True))
+            await admin.dispose()
 
 
 class SpeechRequiringStage(ContentFilterStage):

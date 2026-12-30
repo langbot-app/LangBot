@@ -115,7 +115,7 @@ export function RowList({
       {rows.map((row, index) => (
         <div
           key={String(row.id ?? index)}
-          className="space-y-2 rounded-lg border p-3"
+          className="space-y-2 rounded-(--lb-radius-button) border border-border/75 bg-card p-3"
         >
           {rows.length > minRows && (
             <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -188,7 +188,7 @@ export function PairRow({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="space-y-1.5 rounded-lg border p-2">
+    <div className="space-y-2 py-2">
       <div className="flex items-center gap-1">
         {name}
         <Button
@@ -322,7 +322,7 @@ function OptionSwitch({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <Label className="flex items-center justify-between gap-4 rounded-lg border px-3 py-2.5 font-normal">
+    <Label className="flex items-center justify-between gap-4 py-2.5 font-normal">
       <span className="min-w-0 space-y-1">
         <span className="block font-medium">{label}</span>
         <span className="block text-xs leading-normal text-muted-foreground">
@@ -1204,7 +1204,7 @@ export function OutputsPreview({ step }: { step: WorkflowStep }) {
   const outputs = outputKeys(step);
   if (!outputs.length) return null;
   return (
-    <div className="space-y-1.5 border-t pt-4">
+    <div className="space-y-2 pt-4">
       <p className="text-sm font-medium">{t('workflows.form.outputs')}</p>
       <div className="flex flex-wrap gap-1.5">
         {outputs.map((key) => (

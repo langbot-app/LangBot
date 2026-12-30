@@ -321,20 +321,37 @@ test('Page UI follows the host theme and fits a narrow sandbox', async ({
   expect(sdkRequests.sort()).toEqual(['page-sdk.js', 'page-ui.css']);
 
   // An opaque iframe needs its own copy of the WebUI theme tokens.
-  function themeTokens(element: Element, prefix: string) {
+  function themeTokens(element: Element, sdk: boolean) {
     const style = getComputedStyle(element);
-    return [
-      'background',
-      'foreground',
-      'card',
-      'muted',
-      'muted-foreground',
-      'border',
-      'input',
-      'destructive',
-      'ring',
-      'radius',
-    ].map((name) => style.getPropertyValue(prefix + name).trim());
+    // Production CSS minification changes spellings such as #FFFFFF to #fff.
+    // Parse both sides with the browser and fail on missing or invalid tokens.
+    function token(hostName: string, sdkName = hostName) {
+      const name = sdk ? `--lb-${sdkName}` : `--${hostName}`;
+      const property = hostName.includes('radius') ? 'border-radius' : 'color';
+      const probe = document.createElement('span').style;
+      probe.setProperty(property, style.getPropertyValue(name));
+      const value = probe.getPropertyValue(property);
+      if (!value) throw new Error(`Missing or invalid theme token ${name}`);
+      return value;
+    }
+    return {
+      background: token('background'),
+      foreground: token('foreground'),
+      card: token('card'),
+      muted: token('muted'),
+      mutedForeground: token('muted-foreground'),
+      border: token('border'),
+      input: token('input'),
+      destructive: token('destructive'),
+      ring: token('ring'),
+      radius: token('radius'),
+      primary: token('primary', 'action'),
+      primaryHover: token('lb-primary-hover', 'action-hover'),
+      accent: token('accent'),
+      link: token('lb-link', 'link'),
+      buttonRadius: token('lb-radius-button', 'radius-md'),
+      cardRadius: token('lb-radius-card', 'radius-card'),
+    };
   }
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') {
@@ -346,8 +363,8 @@ test('Page UI follows the host theme and fits a narrow sandbox', async ({
       await page.keyboard.press('Escape');
     }
     await expect(root).toHaveAttribute('data-theme', theme);
-    const host = await page.locator('html').evaluate(themeTokens, '--');
-    expect(await root.evaluate(themeTokens, '--lb-')).toEqual(host);
+    const host = await page.locator('html').evaluate(themeTokens, false);
+    expect(await root.evaluate(themeTokens, true)).toEqual(host);
     await expect(frame.locator('body')).toHaveCSS(
       'background-color',
       await page
@@ -483,7 +500,7 @@ for (const pendingAsset of [false, true]) {
       await page.goto('/home/plugin-pages?id=qa%2Fscoped-page%2Foverview');
       await page.getByRole('button', { name: /Alpha Workspace/ }).click();
       await expect(
-        page.getByRole('button', { name: 'Alpha page' }),
+        page.getByRole('button', { name: 'Alpha page', exact: true }),
       ).toBeVisible();
       await expect.poll(() => assetHeaders.length).toBeGreaterThan(0);
       let previousAssetUrl: string | null = null;
@@ -501,13 +518,13 @@ for (const pendingAsset of [false, true]) {
       await page.getByRole('button', { name: 'Switch Workspace' }).click();
       await page.getByRole('menuitem', { name: /Beta Workspace/ }).click();
       const switcher = page.getByRole('button', { name: 'Switch Workspace' });
-      await expect(page).toHaveURL('/home/monitoring');
+      await expect(page).toHaveURL('/home/bots');
       await expect(switcher).toContainText('Beta Workspace');
       await expect(
-        page.getByRole('button', { name: 'Beta page' }),
+        page.getByRole('button', { name: 'Beta page', exact: true }),
       ).toBeVisible();
       await expect(
-        page.getByRole('button', { name: 'Alpha page' }),
+        page.getByRole('button', { name: 'Alpha page', exact: true }),
       ).toHaveCount(0);
       await expect(page.locator('iframe')).toHaveCount(0);
       if (previousAssetUrl) {
@@ -524,7 +541,9 @@ for (const pendingAsset of [false, true]) {
       }
 
       const assetsBeforeBeta = assetHeaders.length;
-      await page.getByRole('button', { name: 'Beta page' }).click();
+      await page
+        .getByRole('button', { name: 'Beta page', exact: true })
+        .click();
       await expect
         .poll(() => assetHeaders.length)
         .toBeGreaterThan(assetsBeforeBeta);

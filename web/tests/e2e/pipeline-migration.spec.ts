@@ -490,11 +490,15 @@ async function actualAgentRoute(page: Page) {
 
 async function clickSidebarPipeline(page: Page) {
   const sidebar = page.locator('[data-slot="sidebar"]');
-  const entry = sidebar.getByText('Legacy one', { exact: true });
-  if (!(await entry.isVisible())) {
-    await sidebar.getByText('Processors', { exact: true }).click();
+  const toggle = sidebar.getByRole('button', {
+    name: 'Toggle Processors list',
+    exact: true,
+  });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') {
+    await toggle.click();
   }
-  await entry.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await sidebar.getByText('Legacy one', { exact: true }).click();
   await expect(page).toHaveURL(/\/home\/agents\?id=one$/);
 }
 
@@ -516,7 +520,7 @@ test('SPEC canonical empty current detail allows selecting and saving a runner',
       },
     });
   });
-  await page.goto('/home/agents?id=one');
+  await page.goto('/home/agents?id=one&tab=config');
   await expect(page.getByTestId('chat-config')).toBeVisible();
   const selector = page.getByRole('combobox', { name: 'Runner', exact: true });
   await selector.click();
@@ -543,6 +547,7 @@ test('SPEC actual legacy on second read remains guarded on the sidebar route', a
 }) => {
   const { state } = await actualAgentRoute(page);
   let reads = 0;
+  let legacy = false;
   await page.route('**/api/v1/pipelines/one', async (route) => {
     if (route.request().method() !== 'GET')
       state.writes.push(route.request().postDataJSON());
@@ -553,16 +558,21 @@ test('SPEC actual legacy on second read remains guarded on the sidebar route', a
         name: 'Legacy one',
         description: 'Preserved metadata',
         emoji: '⚙️',
-        config:
-          reads === 1
-            ? canonicalConfig
-            : { ai: { runner: { runner: 'local-agent' } } },
+        config: legacy
+          ? { ai: { runner: { runner: 'local-agent' } } }
+          : canonicalConfig,
       },
     });
   });
   await page.goto('/home');
   await clickSidebarPipeline(page);
-  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(page.getByTestId('processor-overview')).toBeVisible();
+  // StrictMode may mount the overview twice. Change the fixture only
+  // when opening the editor so its fresh read must enforce the gate.
+  const initialReads = reads;
+  legacy = true;
+  await page.getByTestId('processor-editor-tab').click();
+  await expect.poll(() => reads).toBeGreaterThan(initialReads);
   await expect(
     page.getByText(
       'Legacy configuration is read-only until migration. Save and debug are unavailable to prevent implicit conversion.',

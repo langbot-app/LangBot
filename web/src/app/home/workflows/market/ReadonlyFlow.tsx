@@ -1,4 +1,4 @@
-import { createElement, memo, useMemo } from 'react';
+import { createElement, memo, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Background,
@@ -9,6 +9,8 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useReactFlow,
+  useStore,
   type Edge,
   type Node,
   type NodeProps,
@@ -48,7 +50,7 @@ function StepNodeView({ data }: NodeProps<Node<StepData>>) {
           className={cn(
             'grid size-8 shrink-0 place-items-center rounded-lg',
             isStart
-              ? 'bg-[#2288ee]/10 text-[#2288ee]'
+              ? 'bg-(--lb-selection) text-(--lb-link)'
               : STEP_META[step.type]?.tone,
           )}
         >
@@ -80,6 +82,11 @@ function StepNodeView({ data }: NodeProps<Node<StepData>>) {
 
 const nodeTypes = { step: memo(StepNodeView) };
 
+const previewFit = {
+  padding: { top: '12%', bottom: '12%', left: '6%', right: '52px' },
+  maxZoom: 1,
+} as const;
+
 function Canvas({
   graph,
   resources,
@@ -89,6 +96,16 @@ function Canvas({
 }) {
   const { t } = useTranslation();
   const title = useStepTitle();
+  const { fitView } = useReactFlow();
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+
+  // The sidebar and the assistant can resize the pane without resizing the window.
+  useEffect(() => {
+    if (!width || !height) return;
+    const frame = requestAnimationFrame(() => void fitView(previewFit));
+    return () => cancelAnimationFrame(frame);
+  }, [fitView, width, height, graph]);
   const { nodes, edges } = useMemo(() => {
     const placed = normalize(graph);
     // Editor rows leave room for inputs and outputs; these nodes are short.
@@ -143,7 +160,7 @@ function Canvas({
       edges={edges}
       nodeTypes={nodeTypes}
       fitView
-      fitViewOptions={{ padding: 0.12, maxZoom: 1 }}
+      fitViewOptions={previewFit}
       minZoom={0.2}
       maxZoom={1.5}
       nodesDraggable={false}
@@ -154,7 +171,11 @@ function Canvas({
       proOptions={{ hideAttribution: true }}
     >
       <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
-      <Controls showInteractive={false} position="bottom-right" />
+      <Controls
+        showInteractive={false}
+        position="bottom-right"
+        className="!m-2 overflow-hidden rounded-(--lb-radius-button) border border-border/70 !bg-card"
+      />
     </ReactFlow>
   );
 }
@@ -172,7 +193,7 @@ export default function ReadonlyFlow({
   return (
     <div
       className={cn(
-        'relative overflow-hidden rounded-md border bg-[var(--workflow-canvas)]',
+        'relative overflow-hidden rounded-(--lb-radius-card) border border-border/70 bg-[var(--workflow-canvas)]',
         className,
       )}
       data-testid="workflow-readonly-canvas"

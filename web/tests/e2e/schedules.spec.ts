@@ -293,6 +293,25 @@ const shown = (date: string, timeZone = 'UTC') =>
 
 test.use({ timezoneId: 'UTC', locale: 'en-US' });
 
+test('phone task filters remain visible without scrolling beyond the list', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 350, height: 850 });
+  await openSchedules(page);
+  const tabs = page
+    .getByRole('tablist')
+    .filter({ has: page.getByRole('tab', { name: /Archived/i }) });
+  await expect(tabs.getByRole('tab')).toHaveCount(6);
+  expect(
+    await tabs.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await expect(tabs.getByRole('tab', { name: /Archived/i })).toBeInViewport();
+  await expect(row(page, 'Morning summary')).toHaveCSS(
+    'border-bottom-width',
+    '0px',
+  );
+});
+
 test('list reads cadences and five-dot histories without fetching runs per row', async ({
   page,
 }) => {
@@ -356,14 +375,14 @@ for (const kind of ['daily', 'interval', 'once'] as const) {
   test(`previews and creates a ${kind} Agent schedule`, async ({ page }) => {
     const requests = await openSchedules(page);
     await page.getByRole('button', { name: 'New schedule' }).click();
-    const dialog = page.getByRole('dialog', { name: 'New schedule' });
+    const flow = page.locator('[data-create-flow]');
+    const next = flow.getByRole('button', { name: 'Next', exact: true });
     const name = 'Created ' + kind;
-    await dialog.getByLabel('Name').fill(name);
-    await dialog.getByRole('radio', { name: /Run in the background/ }).click();
-    await choose(dialog, page, 'Agent', 'Summary writer');
-    await dialog.getByLabel('Task', { exact: true }).fill('Publish report');
+    await flow.getByLabel('Name').fill(name);
+    await flow.getByRole('radio', { name: /Run in the background/ }).click();
+    await next.click();
     const timezone = kind === 'daily' ? 'America/New_York' : 'UTC';
-    await dialog.getByRole('combobox', { name: 'Time zone' }).click();
+    await flow.getByRole('combobox', { name: 'Time zone' }).click();
     await page.getByPlaceholder('Search time zones').fill(timezone);
     await page.getByRole('option', { name: timezone, exact: true }).click();
     const cadence =
@@ -373,24 +392,31 @@ for (const kind of ['daily', 'interval', 'once'] as const) {
           ? { schedule_type: 'interval', interval_seconds: 900 }
           : { schedule_type: 'once', run_at: '2030-04-01T12:00:00.000Z' };
     if (kind === 'daily') {
-      await dialog.getByLabel('At', { exact: true }).fill('02:30');
+      await flow.getByLabel('At', { exact: true }).fill('02:30');
     } else if (kind === 'interval') {
-      await dialog.getByRole('radio', { name: 'Repeat' }).click();
-      await dialog.getByLabel('Every', { exact: true }).fill('15');
-      await choose(dialog, page, 'Unit', 'minutes');
+      await flow.getByRole('radio', { name: 'Repeat' }).click();
+      await flow.getByLabel('Every', { exact: true }).fill('15');
+      await choose(flow, page, 'Unit', 'minutes');
     } else {
-      await dialog.getByRole('radio', { name: 'Once' }).click();
-      await dialog.getByLabel('Run at').fill('2030-04-01T12:00');
+      await flow.getByRole('radio', { name: 'Once' }).click();
+      await flow.getByLabel('Run at').fill('2030-04-01T12:00');
     }
 
     await expect
       .poll(() => callsTo(requests, 'POST', '/preview').at(-1)?.postDataJSON())
       .toMatchObject({ timezone, count: 3, ...cadence });
     await expect(
-      dialog.getByTestId('schedule-preview').getByRole('listitem'),
+      flow.getByTestId('schedule-preview').getByRole('listitem'),
     ).toHaveText(previewDates[kind].map((date) => shown(date, timezone)));
-    if (kind === 'daily') await expect(dialog.getByText(warning)).toBeVisible();
-    await dialog.getByRole('button', { name: 'Save' }).click();
+    if (kind === 'daily') await expect(flow.getByText(warning)).toBeVisible();
+    await next.click();
+    await choose(flow, page, 'Agent', 'Summary writer');
+    await flow.getByLabel('Task', { exact: true }).fill('Publish report');
+    await next.click();
+    await expect(flow.getByText(timezone, { exact: true })).toBeVisible();
+    await expect(flow.getByText('Publish report')).toBeVisible();
+    expect(callsTo(requests, 'POST', '')).toHaveLength(0);
+    await flow.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(row(page, name)).toBeVisible();
     const creates = callsTo(requests, 'POST', '');
     expect(creates).toHaveLength(1);
@@ -416,25 +442,37 @@ test('background Agent schedules validate, save and clear a sandbox group', asyn
 }) => {
   const requests = await openSchedules(page);
   await page.getByRole('button', { name: 'New schedule' }).click();
-  const dialog = page.getByRole('dialog', { name: 'New schedule' });
-  await dialog.getByLabel('Name').fill('Shared reports');
-  const group = dialog.getByLabel('Shared sandbox group (optional)');
+  const flow = page.locator('[data-create-flow]');
+  const next = flow.getByRole('button', { name: 'Next', exact: true });
+  await flow.getByLabel('Name').fill('Shared reports');
+  const group = flow.getByLabel('Shared sandbox group (optional)');
   await expect(group).toHaveCount(0);
-  await dialog.getByRole('radio', { name: /Run in the background/ }).click();
-  await choose(dialog, page, 'Agent', 'Summary writer');
-  await dialog.getByLabel('Task', { exact: true }).fill('Publish report');
+  await flow.getByRole('radio', { name: /Run in the background/ }).click();
+  await next.click();
+  await next.click();
+  await choose(flow, page, 'Agent', 'Summary writer');
+  await flow.getByLabel('Task', { exact: true }).fill('Publish report');
   await group.fill('daily/bad');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog.getByRole('status')).toContainText('1–128');
+  await next.click();
+  await expect(flow.getByRole('status')).toContainText('1–128');
+  await expect(group).toBeFocused();
+  await expect(group).toHaveAttribute('aria-invalid', 'true');
+  await expect(group).toHaveAccessibleDescription(/1–128/);
   expect(callsTo(requests, 'POST', '')).toHaveLength(0);
   await group.fill(' reports.daily ');
-  await dialog.getByRole('button', { name: 'Save' }).click();
+  await next.click();
+  await flow.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(row(page, 'Shared reports')).toBeVisible();
   expect(
     callsTo(requests, 'POST', '')[0].postDataJSON().action_spec.sandbox_group,
   ).toBe('reports.daily');
   await menu(page, row(page, 'Shared reports'), 'Edit');
   const edit = page.getByRole('dialog', { name: 'Edit schedule' });
+  await expect(edit.getByRole('tab', { name: 'When' })).toHaveAttribute(
+    'data-state',
+    'active',
+  );
+  await edit.getByRole('tab', { name: 'What to do' }).click();
   const savedGroup = edit.getByLabel('Shared sandbox group (optional)');
   await expect(savedGroup).toHaveValue('reports.daily');
   await savedGroup.fill('');
@@ -481,17 +519,45 @@ test('saving explains what is missing instead of sending an incomplete task', as
 }) => {
   const requests = await openSchedules(page);
   await page.getByRole('button', { name: 'New schedule' }).click();
-  const dialog = page.getByRole('dialog', { name: 'New schedule' });
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog.getByRole('status')).toHaveText(
+  const flow = page.locator('[data-create-flow]');
+  const next = flow.getByRole('button', { name: 'Next', exact: true });
+  await next.click();
+  await expect(flow.getByRole('status')).toHaveText(
     'Give the schedule a name.',
   );
-  await dialog.getByLabel('Name').fill('Reminder');
-  await dialog.getByRole('radio', { name: /Send a fixed message/ }).click();
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog.getByRole('status')).toHaveText(
+  await flow.getByLabel('Name').fill('Reminder');
+  await flow.getByRole('radio', { name: /Send a fixed message/ }).click();
+  await next.click();
+  await next.click();
+  await expect(flow.getByRole('status')).toHaveText(
+    'Create a bot first to send messages.',
+  );
+  await expect(flow.getByRole('link', { name: 'Create Bot' })).toHaveAttribute(
+    'href',
+    '/home/bots?id=new',
+  );
+  await expect(next).toBeDisabled();
+  await expect(flow.getByRole('combobox', { name: 'Target ID' })).toHaveCount(
+    0,
+  );
+  await page.route('**/api/v1/platform/bots', (route) =>
+    reply(route, { bots: [{ uuid: 'bot', name: 'New bot', adapter: 'x' }] }),
+  );
+  await flow.getByRole('button', { name: 'Refresh' }).click();
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expect(flow.getByRole('status')).toHaveText(
     'Choose the bot that sends it.',
   );
+  await expect(flow.getByRole('combobox', { name: 'Bot' })).toBeFocused();
+  await expect(
+    flow.getByRole('combobox', { name: 'Target ID' }),
+  ).toBeDisabled();
+  await choose(flow, page, 'Bot', 'New bot');
+  await expect(flow.getByRole('combobox', { name: 'Target ID' })).toBeEnabled();
+  await flow.getByRole('button', { name: 'Back' }).click();
+  await flow.getByRole('button', { name: 'Back' }).click();
+  await expect(flow.getByLabel('Name')).toHaveValue('Reminder');
   expect(callsTo(requests, 'POST', '')).toHaveLength(0);
 });
 
@@ -559,6 +625,27 @@ test('pause, resume, run now, archive and delete operate on the chosen schedule'
     ['POST', api + '/summary/archive', {}],
     ['DELETE', api + '/summary', null],
   ]);
+});
+
+test('schedule tabs stay in place and keyboard focus follows the last run shortcut', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openSchedules(page);
+  await row(page, 'Annual export')
+    .getByRole('button', { name: 'Annual export' })
+    .click();
+  const sheet = page.getByRole('dialog', { name: /Annual export/ });
+  await expect(sheet.getByRole('button', { name: 'More' })).toHaveCount(0);
+  const runs = sheet.getByRole('tab', { name: 'Runs' });
+  const before = (await runs.boundingBox())!;
+  await sheet.getByRole('button', { name: /Last run/ }).press('Enter');
+  await expect(runs).toBeFocused();
+  await expect(runs).toHaveAttribute('aria-selected', 'true');
+  expect((await runs.boundingBox())!.y).toBeCloseTo(before.y, 0);
+  await runs.press('ArrowLeft');
+  await expect(sheet.getByRole('tab', { name: 'Overview' })).toBeFocused();
+  await expect(sheet.getByRole('button', { name: 'Edit' })).toBeVisible();
 });
 
 test('the runs tab fetches only the chosen history and pairs targets with their status', async ({
@@ -640,19 +727,23 @@ test('the chat to message is picked from the bot’s recent chats', async ({
   };
   const requests = await openSchedules(page, false, routes);
   await page.getByRole('button', { name: 'New schedule' }).click();
-  const dialog = page.getByRole('dialog', { name: 'New schedule' });
-  await dialog.getByLabel('Name').fill('Standup');
-  await dialog.getByRole('radio', { name: /Send a fixed message/ }).click();
-  await choose(dialog, page, 'Bot', 'Support bot');
-  await dialog.getByRole('combobox', { name: 'Target ID' }).click();
+  const flow = page.locator('[data-create-flow]');
+  const next = flow.getByRole('button', { name: 'Next', exact: true });
+  await flow.getByLabel('Name').fill('Standup');
+  await flow.getByRole('radio', { name: /Send a fixed message/ }).click();
+  await next.click();
+  await next.click();
+  await choose(flow, page, 'Bot', 'Support bot');
+  await flow.getByRole('combobox', { name: 'Target ID' }).click();
   const picker = page.getByTestId('session-picker');
   await expect(picker.getByRole('option')).toContainText('last: Ana');
   await picker.getByRole('option', { name: /Group engineering/ }).click();
-  await expect(
-    dialog.getByRole('combobox', { name: 'Target ID' }),
-  ).toContainText('group_engineering');
-  await dialog.getByLabel('Message').fill('Standup in 10 minutes');
-  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(flow.getByRole('combobox', { name: 'Target ID' })).toContainText(
+    'group_engineering',
+  );
+  await flow.getByLabel('Message').fill('Standup in 10 minutes');
+  await next.click();
+  await flow.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(row(page, 'Standup')).toBeVisible();
   expect(callsTo(requests, 'POST', '')[0].postDataJSON()).toMatchObject({
     action_spec: {
@@ -660,4 +751,116 @@ test('the chat to message is picked from the bot’s recent chats', async ({
       target: { target_type: 'group', target_id: 'engineering' },
     },
   });
+});
+
+test('a mobile shortcut keeps entries when stepping back and cancels without creating', async ({
+  page,
+}) => {
+  const requests = await openSchedules(page);
+  await page.setViewportSize({ width: 375, height: 780 });
+  await page.goto(path + '?action=create');
+  const flow = page.locator('[data-create-flow]');
+  const next = flow.getByRole('button', { name: 'Next', exact: true });
+  const back = flow.getByRole('button', { name: 'Back', exact: true });
+  await flow.getByLabel('Name').fill('Weekly report');
+  await flow.getByRole('radio', { name: /Run in the background/ }).click();
+  await next.click();
+  await flow.getByLabel('At', { exact: true }).fill('');
+  await next.click();
+  await expect(flow.getByRole('status')).toHaveText(
+    'These time settings are not valid.',
+  );
+  await flow.getByLabel('At', { exact: true }).fill('11:45');
+  await next.click();
+  await choose(flow, page, 'Agent', 'Summary writer');
+  await flow.getByLabel('Task', { exact: true }).fill('Weekly progress');
+  await next.click();
+  await expect(flow.getByText(/Every day at 11:45/)).toBeVisible();
+  await flow.getByRole('button', { name: 'Advanced' }).click();
+  await flow.getByLabel('Timeout (minutes)').fill('9');
+  await back.click();
+  await expect(flow.getByLabel('Task', { exact: true })).toHaveValue(
+    'Weekly progress',
+  );
+  await next.click();
+  await expect(flow.getByText('9', { exact: true })).toBeVisible();
+  expect(
+    await flow.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  await flow.getByRole('button', { name: 'Cancel' }).click();
+  await expect(flow).toHaveCount(0);
+  expect(callsTo(requests, 'POST', '')).toHaveLength(0);
+});
+
+test('read-only users cannot open the schedule creation shortcut', async ({
+  page,
+}) => {
+  await openSchedules(page, true);
+  await page.goto(path + '?action=create');
+  await expect(page).toHaveURL(path);
+  await expect(row(page, 'Morning summary')).toBeVisible();
+  await expect(page.locator('[data-create-flow]')).toHaveCount(0);
+});
+
+test('a new cadence clears old preview dates before requesting the next preview', async ({
+  page,
+}) => {
+  await openSchedules(page);
+  await page.route('**/api/v1/schedules/preview', (route) =>
+    reply(route, { next_runs: previewDates.daily }),
+  );
+  await page.getByRole('button', { name: 'New schedule' }).click();
+  const flow = page.locator('[data-create-flow]');
+  await flow.getByLabel('Name').fill('Check the preview');
+  await flow.getByRole('button', { name: 'Next', exact: true }).click();
+  const runs = flow.getByTestId('schedule-preview').getByRole('listitem');
+  await expect(runs).toHaveCount(3);
+  await page.route('**/api/v1/schedules/preview', (route) =>
+    reply(route, { next_runs: previewDates.once }),
+  );
+  await flow.getByLabel('At', { exact: true }).fill('15:12');
+  expect(await runs.count()).toBe(0);
+  await expect(runs).toHaveCount(1);
+});
+
+test('a workflow run shows the reply and retains its raw summary on demand', async ({
+  page,
+}) => {
+  const result = JSON.stringify({
+    workflow_uuid: 'report',
+    execution_uuid: 'execution-1',
+    replies: ['42 units available'],
+    steps: [],
+  });
+  await openSchedules(page, false, async () => {
+    await page.route('**/api/v1/schedules/export/runs**', (route) =>
+      reply(route, {
+        runs: [
+          {
+            uuid: 'output',
+            task_uuid: 'export',
+            status: 'completed',
+            result_summary: result,
+            targets: [{ target_index: 0, status: 'completed' }],
+          },
+          {
+            uuid: 'legacy',
+            task_uuid: 'export',
+            status: 'completed',
+            result_summary: 'Legacy output',
+          },
+        ],
+      }),
+    );
+  });
+  await menu(page, row(page, 'Annual export'), 'Runs');
+  const sheet = page.getByRole('dialog', { name: /Annual export/ });
+  await expect(
+    sheet.getByText('42 units available', { exact: true }),
+  ).toBeVisible();
+  await expect(sheet.getByText('Legacy output', { exact: true })).toBeVisible();
+  await expect(sheet.getByText(':', { exact: true })).toHaveCount(0);
+  await expect(sheet.getByText(result, { exact: true })).toBeHidden();
+  await sheet.getByText('Raw data', { exact: true }).click();
+  await expect(sheet.getByText(result, { exact: true })).toBeVisible();
 });

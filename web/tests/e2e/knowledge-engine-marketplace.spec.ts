@@ -10,16 +10,18 @@ test('the default knowledge engine is valid without clicking its card', async ({
   const selected = engine.getByRole('radio', {
     name: /Minimal Knowledge Engine/,
   });
-  await expect(selected).toBeChecked();
   await page.locator('input[name="name"]').fill('Handbook');
   await page.locator('input[name="description"]').focus();
+  const next = page.locator('#kb-form').getByRole('button', { name: 'Next' });
+  await next.click();
   await expect(selected).toBeChecked();
   await expect(engine.getByText('Knowledge engine is required')).toHaveCount(0);
   await expect(engine.locator('[data-slot="form-message"]')).toHaveCount(0);
   const creation = page.waitForRequest(
     (req) => req.method() === 'POST' && req.url().endsWith('/knowledge/bases'),
   );
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await next.click();
+  await page.getByRole('button', { name: 'Create draft', exact: true }).click();
   expect((await creation).postDataJSON().knowledge_engine_plugin_id).toBe(
     'builtin/minimal-knowledge',
   );
@@ -100,13 +102,14 @@ for (const reload of [false, true]) {
     await page.goto('/home/knowledge?id=new');
     await page.locator('input[name="name"]').fill('Engine choice test');
     await expect(page.locator('input[name="description"]')).toBeVisible();
+    const next = page.locator('#kb-form').getByRole('button', { name: 'Next' });
+    await next.click();
     const gallery = page.getByRole('radiogroup', {
       name: 'Knowledge Engine',
       exact: true,
     });
     const checked = gallery.locator('[role="radio"][aria-checked="true"]');
-    const save = page.getByRole('button', { name: 'Save', exact: true });
-    await expect(save).toBeDisabled();
+    await expect(next).toBeDisabled();
     const first = page.getByRole('button', {
       name: 'Install QA Engine',
       exact: true,
@@ -129,22 +132,26 @@ for (const reload of [false, true]) {
       await page.reload();
       await expect(page.locator('input[name="name"]')).toBeVisible();
       await page.locator('input[name="name"]').fill('Recovered engine choice');
+      await next.click();
       await expect(checked).toHaveCount(0);
     }
     finished = true;
     await expect(
-      page.getByText('QA Engine is installed and ready to select', {
-        exact: true,
-      }),
+      page
+        .getByRole('status')
+        .filter({ hasText: 'QA Engine is installed and ready to select' }),
     ).toBeVisible({ timeout: 15000 });
     await expect(checked).toHaveCount(0);
-    await expect(save).toBeDisabled();
+    await expect(next).toBeDisabled();
     const option = gallery.getByRole('radio', { name: /Installed QA Engine/ });
     await expect(
       option.getByText('Registered knowledge engine description'),
     ).toBeVisible();
     await option.click();
-    await expect(save).toBeEnabled();
+    await expect(
+      page.getByText('QA Engine is installed and ready to select'),
+    ).toHaveCount(0);
+    await expect(next).toBeEnabled();
     await expect(option).toHaveAttribute('aria-checked', 'true');
     await expect(checked).toHaveCount(1);
     await expect(
@@ -159,3 +166,84 @@ for (const reload of [false, true]) {
       });
   });
 }
+
+test('an installed engine that is unavailable links to its plugin and can be refreshed in place', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  let ready = false;
+  const metadata = {
+    author: 'qa',
+    name: 'library',
+    label: { en_US: 'QA Library' },
+    version: '1.0.0',
+  };
+  await page.route('**/api/v1/plugins', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          plugins: [
+            { manifest: { manifest: { metadata, spec: {} } }, enabled: false },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/marketplace/**/search', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          total: 1,
+          extensions: [
+            {
+              ...metadata,
+              type: 'plugin',
+              components: { KnowledgeEngine: 1 },
+              latest_version: '1.0.0',
+              install_count: 10,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/knowledge/engines', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          engines: ready
+            ? [
+                {
+                  plugin_id: 'qa/library',
+                  name: metadata.label,
+                  creation_schema: [],
+                  capabilities: [],
+                },
+              ]
+            : [],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=new');
+  await page.locator('input[name="name"]').fill('Sales handbook');
+  await page.locator('#kb-form').getByRole('button', { name: 'Next' }).click();
+  const installed = page.locator('[data-engine-group="installed"]');
+  await expect(installed.getByRole('link')).toHaveAttribute(
+    'href',
+    '/home/extensions?id=qa%2Flibrary',
+  );
+  await expect(installed.getByRole('radio')).toHaveCount(0);
+  ready = true;
+  await installed.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(
+    installed.getByRole('radio', { name: /QA Library/ }),
+  ).toBeChecked();
+  await page.locator('#kb-form').getByRole('button', { name: 'Back' }).click();
+  await expect(page.locator('input[name="name"]')).toHaveValue(
+    'Sales handbook',
+  );
+});

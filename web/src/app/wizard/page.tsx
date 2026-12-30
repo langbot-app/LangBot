@@ -1,6 +1,6 @@
 import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { UUID } from 'uuidjs';
 import { toast } from 'sonner';
@@ -15,30 +15,30 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Sparkles,
-  MessageSquare,
-  PartyPopper,
+  Search,
+  Info,
+  MessageCircle,
   Loader2,
-  X,
-  ExternalLink,
+  ArrowUpRight,
   Download,
   RefreshCw,
   CircleAlert,
   Copy,
   Send,
-  Webhook,
+  ScrollText,
 } from 'lucide-react';
 
 import {
   backendClient,
-  systemInfo,
   bootstrapWorkspaceSession,
-  initializeSystemInfo,
-  getCloudServiceClientSync,
   getCloudServiceClient,
+  getCloudServiceClientSync,
+  initializeSystemInfo,
+  systemInfo,
   userInfo,
 } from '@/app/infra/http';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
+import { getActiveWorkspaceUuid } from '@/app/infra/http/workspaceContext';
 import { Adapter, Bot, WizardProgress } from '@/app/infra/entities/api';
 import { IDynamicFormItemSchema } from '@/app/infra/entities/form/dynamic';
 import {
@@ -52,6 +52,7 @@ import {
 } from '@/app/home/components/dynamic-form/DynamicFormItemConfig';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 import { withNewChatRunnerDefaults } from '@/app/home/pipelines/new-chat-runner-defaults';
+import AdapterIcon from '@/app/home/bots/components/bot-form/AdapterIcon';
 import { BotLogListComponent } from '@/app/home/bots/components/bot-log/view/BotLogListComponent';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import {
@@ -75,6 +76,7 @@ import {
 import {
   LOCAL_AGENT_RUNNER_ID,
   configureLocalAgentPrimaryModel,
+  configureExternalRunner,
   ensureHttpBotSigningSecret,
   isRequiredRunnerConfigComplete,
   isWebhookModeEnabled,
@@ -83,6 +85,36 @@ import {
 import OwnModelSetup, {
   type OwnModelSelection,
 } from '@/app/wizard/components/OwnModelSetup';
+import {
+  WizardNextSteps,
+  useAssistantReady,
+} from '@/app/wizard/components/onboarding';
+import { ScenarioArt } from '@/app/wizard/components/scenario-art';
+import { BrandMark } from '@/components/brand-mark';
+import { canStartWizard } from '@/app/wizard/access';
+import { leaveWizard } from '@/app/wizard/leave';
+import { BotProfileCard } from '@/app/wizard/components/bot-profile';
+import { WizardTestChat } from './components/wizard-test-chat';
+import {
+  EXTERNAL_SCENARIO,
+  EXPLORE_SCENARIO,
+  ScenarioSummaryList,
+  StepScenario,
+  StepScenarioSetup,
+  missingScenarioInput,
+  previewHasDangerous,
+  scenarioRequest,
+  useOnboardingScenarios,
+  type ScenarioPreviewState,
+} from '@/app/wizard/components/scenarios';
+import type { WizardScenarioAnswers } from '@/app/infra/entities/api';
+import type {
+  OnboardingScenario,
+  OnboardingScenarioApplyResult,
+  OnboardingScenarioPreview,
+} from '@/app/infra/entities/onboarding';
+import { queueAssistantRequest } from '@/app/home/components/assistant/assistant-bridge';
+import type { LibraryWorkflow } from '@/app/infra/entities/space-share';
 import {
   prepareWizardBot,
   wizardBindingsIfMissing,
@@ -97,7 +129,6 @@ type AIChoice = 'more-features' | 'external' | 'own-model';
 
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import CommunityMaintainedBadge from '@/app/home/bots/components/bot-form/CommunityMaintainedBadge';
 import type { AsyncTask } from '@/app/infra/entities/api';
 import {
   InstallStage,
@@ -105,6 +136,11 @@ import {
 } from '@/app/home/plugins/components/plugin-install-task/PluginInstallTaskContext';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Input } from '@/components/ui/input';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   Card,
   CardContent,
@@ -128,7 +164,19 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
-const TOTAL_STEPS = 4;
+// Keep the old model-only path resumable without offering it to new users.
+const CUSTOM_SCENARIO = 'custom';
+
+/** Persisted IDs, independent of the order in which steps appear. */
+const STEP = {
+  scenario: 0,
+  platform: 1,
+  botConfig: 2,
+  aiEngine: 3,
+  setup: 4,
+  done: 5,
+} as const;
+const EMPTY_ANSWERS: WizardScenarioAnswers = { answers: {} };
 const WIZARD_RUNNER_INSTALL_SCOPE = 'wizard';
 
 function adapterSupportsMessages(adapter: Adapter) {
@@ -143,10 +191,11 @@ function adapterSupportsMessages(adapter: Adapter) {
 export default function WizardPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   // ---- Wizard state ----
   const [currentStep, setCurrentStep] = useState(0);
-  const [aiChoice, setAiChoice] = useState<AIChoice>('more-features');
+  const [modelChoice, setModelChoice] = useState<AIChoice>('more-features');
   const [ownModelSelection, setOwnModelSelection] =
     useState<OwnModelSelection | null>(null);
   const [preparingDefault, setPreparingDefault] = useState(false);
@@ -194,12 +243,83 @@ export default function WizardPage() {
     null,
   );
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isCreatingBot, setIsCreatingBot] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSavingBot, setIsSavingBot] = useState(false);
   const [botSaved, setBotSaved] = useState(false);
   const [pageBotPreviewRequest, setPageBotPreviewRequest] = useState(0);
   const [messageReceived, setMessageReceived] = useState(false);
+  const [selectedScenario, setSelectedScenario] = useState<string | null>(null);
+  const [scenarioAnswers, setScenarioAnswers] =
+    useState<WizardScenarioAnswers>(EMPTY_ANSWERS);
+  const [scenarioPreview, setScenarioPreview] = useState<ScenarioPreviewState>({
+    status: 'incomplete',
+  });
+  const [dangerAcknowledged, setDangerAcknowledged] = useState(false);
+  const [isApplyingScenario, setIsApplyingScenario] = useState(false);
+  const [appliedScenario, setAppliedScenario] =
+    useState<OnboardingScenarioApplyResult | null>(null);
+  const {
+    scenarios,
+    error: scenariosError,
+    retry: retryScenarios,
+  } = useOnboardingScenarios(!isLoading && !loadFailed);
+  const requestedScenario = searchParams.get('scenario');
+  useEffect(() => {
+    // Never replace an existing draft with the suggestion from a link.
+    if (
+      !requestedScenario ||
+      selectedScenario ||
+      !scenarios ||
+      currentStep !== STEP.scenario
+    )
+      return;
+    if (
+      requestedScenario === EXTERNAL_SCENARIO ||
+      requestedScenario === EXPLORE_SCENARIO ||
+      scenarios.some(({ id }) => id === requestedScenario)
+    ) {
+      setSelectedScenario(requestedScenario);
+    }
+  }, [requestedScenario, scenarios, currentStep, selectedScenario]);
+  const scenario: OnboardingScenario | null = useMemo(
+    () => scenarios?.find((item) => item.id === selectedScenario) ?? null,
+    [scenarios, selectedScenario],
+  );
+  const external = selectedScenario === EXTERNAL_SCENARIO;
+  const exploring = selectedScenario === EXPLORE_SCENARIO;
+  const aiChoice = external ? 'external' : modelChoice;
+  const usesScenario =
+    !external &&
+    !exploring &&
+    selectedScenario !== null &&
+    selectedScenario !== CUSTOM_SCENARIO;
+  const startStep = { step: STEP.scenario, label: t('wizard.step.scenario') };
+  const botSteps = [
+    { step: STEP.platform, label: t('wizard.step.platform') },
+    { step: STEP.botConfig, label: t('wizard.step.botConfig') },
+  ];
+  const doneStep = { step: STEP.done, label: t('wizard.step.done') };
+  const stepItems = exploring
+    ? [startStep]
+    : external
+      ? [
+          startStep,
+          { step: STEP.aiEngine, label: t('wizard.scenario.externalTitle') },
+          ...botSteps,
+          doneStep,
+        ]
+      : [
+          startStep,
+          ...botSteps,
+          { step: STEP.aiEngine, label: t('wizard.step.aiEngine') },
+          ...(selectedScenario === CUSTOM_SCENARIO
+            ? []
+            : [{ step: STEP.setup, label: t('wizard.step.setup') }]),
+          doneStep,
+        ];
+  const position = stepItems.findIndex(({ step }) => step === currentStep);
 
   const loadRunnerCatalog = useCallback(async () => {
     setIsRunnerCatalogLoading(true);
@@ -217,7 +337,7 @@ export default function WizardPage() {
   }, []);
 
   useEffect(() => {
-    if (currentStep !== 2 || aiChoice !== 'external') return;
+    if (currentStep !== STEP.aiEngine || aiChoice !== 'external') return;
     void loadRunnerCatalog();
     let cancelled = false;
     // Local status remains available even when the marketplace cannot be reached.
@@ -256,12 +376,27 @@ export default function WizardPage() {
     };
   }, [loadRunnerCatalog, currentStep, aiChoice]);
 
-  // ---- Helper: persist wizard progress to backend (fire-and-forget) ----
+  // Keep only the latest answers while a save is in flight. Completing or
+  // skipping must clear progress after, not before, that final write.
+  const lastSave = useRef(Promise.resolve());
+  const latestDraft = useRef<WizardProgress | null>(null);
+  const endWizard = useCallback(async (status: 'skipped' | 'completed') => {
+    await lastSave.current;
+    await leaveWizard(status);
+  }, []);
   const saveProgress = useCallback(
     (overrides: Partial<WizardProgress> = {}) => {
       const progress: WizardProgress = {
         step: overrides.step ?? currentStep,
-        selected_scenario: null,
+        flow: 'scenarios',
+        selected_scenario:
+          overrides.selected_scenario !== undefined
+            ? overrides.selected_scenario
+            : selectedScenario,
+        scenario_answers:
+          overrides.scenario_answers !== undefined
+            ? overrides.scenario_answers
+            : scenarioAnswers,
         selected_adapter:
           overrides.selected_adapter !== undefined
             ? overrides.selected_adapter
@@ -281,12 +416,26 @@ export default function WizardPage() {
             ? overrides.selected_runner
             : selectedRunner,
       };
-      backendClient.saveWizardProgress(progress).catch((err) => {
-        console.error('Failed to save wizard progress', err);
+      const workspace = getActiveWorkspaceUuid();
+      latestDraft.current = progress;
+      lastSave.current = lastSave.current.then(async () => {
+        if (
+          progress !== latestDraft.current ||
+          workspace !== getActiveWorkspaceUuid()
+        )
+          return;
+        try {
+          await backendClient.saveWizardProgress(progress);
+          systemInfo.wizard_progress = progress;
+        } catch (err) {
+          console.error('Failed to save wizard progress', err);
+        }
       });
     },
     [
       currentStep,
+      selectedScenario,
+      scenarioAnswers,
       selectedAdapter,
       createdBotUuid,
       createdPipelineUuid,
@@ -303,12 +452,23 @@ export default function WizardPage() {
       try {
         // Resolve the Account's Workspace before loading scoped wizard data.
         const workspaceResult = await bootstrapWorkspaceSession();
+        if (cancelled) return;
         if (workspaceResult.status === 'selection-required') {
-          navigate('/workspaces/select?returnTo=%2Fwizard', { replace: true });
+          const returnTo = requestedScenario
+            ? `/wizard?scenario=${encodeURIComponent(requestedScenario)}`
+            : '/wizard';
+          navigate(
+            `/workspaces/select?returnTo=${encodeURIComponent(returnTo)}`,
+            { replace: true },
+          );
           return;
         }
         if (workspaceResult.status === 'unavailable') {
           throw new Error('No Workspace is available for this Account');
+        }
+        if (!canStartWizard(workspaceResult.workspace)) {
+          navigate('/home/bots', { replace: true });
+          return;
         }
         await initializeSystemInfo({ throwOnError: true });
 
@@ -323,12 +483,46 @@ export default function WizardPage() {
 
         // Restore wizard progress if available
         const progress = systemInfo.wizard_progress;
+        // Drafts without a flow come from the platform-first wizard: no
+        // scenario step, and every later step sat one index lower.
+        const scenarioFlow = progress?.flow === 'scenarios';
+        const externalDraft =
+          scenarioFlow && progress?.selected_scenario === EXTERNAL_SCENARIO;
+        // Credentials belong to the pipeline, never to the wizard progress.
+        const draftRunner =
+          externalDraft &&
+          aiTab?.stages.find(
+            (stage) =>
+              stage.name === progress?.selected_runner &&
+              stage.name !== LOCAL_AGENT_RUNNER_ID,
+          );
+        if (draftRunner) {
+          setSelectedRunner(draftRunner.name);
+          setRunnerConfig(
+            withNewChatRunnerDefaults(
+              getDefaultValues(draftRunner.config),
+              draftRunner.config,
+            ),
+          );
+        }
+        if (progress && scenarioFlow && !progress.created_bot_uuid) {
+          if (progress.selected_scenario) {
+            setSelectedScenario(progress.selected_scenario);
+            setScenarioAnswers(progress.scenario_answers ?? EMPTY_ANSWERS);
+            setCurrentStep(
+              externalDraft && progress.step !== STEP.scenario
+                ? STEP.aiEngine
+                : Math.min(progress.step, STEP.platform),
+            );
+          }
+        }
         if (progress && progress.created_bot_uuid) {
           // Verify the bot still exists before restoring
           try {
-            // Scenario-based drafts may point at Agents. Leave those resources
-            // untouched and start a new message-only setup instead.
+            // Drafts of the retired Agent-based scenarios may point at
+            // Agents. Leave those resources untouched and start over.
             if (
+              !scenarioFlow &&
               progress.selected_scenario &&
               progress.selected_scenario !== 'message_reply'
             ) {
@@ -336,6 +530,19 @@ export default function WizardPage() {
                 'Scenario-based wizard draft is no longer supported',
               );
             }
+            // Old drafts have no Setup step: their last step (3) is Done.
+            const restoredStep = scenarioFlow
+              ? progress.step
+              : progress.step >= 3
+                ? STEP.done
+                : progress.step + 1;
+            setSelectedScenario(
+              scenarioFlow
+                ? (progress.selected_scenario ?? CUSTOM_SCENARIO)
+                : CUSTOM_SCENARIO,
+            );
+            if (scenarioFlow && progress.scenario_answers)
+              setScenarioAnswers(progress.scenario_answers);
             const botData = await backendClient.getBot(
               progress.created_bot_uuid,
             );
@@ -389,6 +596,12 @@ export default function WizardPage() {
                 !!aiTab?.stages.some((stage) => stage.name === id) &&
                 (id !== LOCAL_AGENT_RUNNER_ID ||
                   !!ai?.runner_config?.[id]?.model?.primary);
+              if (externalDraft) {
+                pipelineReady =
+                  !!draftRunner && draftRunner.name === id && pipelineReady;
+                if (pipelineReady && id && !cancelled)
+                  setRunnerConfig(ai?.runner_config?.[id] ?? {});
+              }
             }
             if (cancelled) return;
             setBotSaved(
@@ -397,7 +610,7 @@ export default function WizardPage() {
                 (progress.bot_saved ?? false),
             );
             setMessageReceived(progress.message_received ?? false);
-            setSelectedRunner(progress.selected_runner);
+            if (!externalDraft) setSelectedRunner(progress.selected_runner);
 
             // Restore bot name from fetched bot data
             setBotName(botData.bot.name);
@@ -411,14 +624,25 @@ export default function WizardPage() {
               (runtimeValues?.extra_webhook_full_url as string) || '',
             );
 
-            // Step 3 is resumable so a refresh cannot create a duplicate processor.
-            setCurrentStep(pipelineReady ? Math.min(progress.step, 3) : 1);
+            // Later steps are resumable so a refresh cannot create a duplicate processor.
+            setCurrentStep(
+              restoredStep === STEP.scenario
+                ? STEP.scenario
+                : pipelineReady
+                  ? Math.min(restoredStep, STEP.done)
+                  : externalDraft
+                    ? STEP.aiEngine
+                    : STEP.botConfig,
+            );
           } catch {
             // Clear stale or unsupported progress without modifying its resources.
-            backendClient
+            if (cancelled) return;
+            await backendClient
               .saveWizardProgress({
                 step: 0,
+                flow: 'scenarios',
                 selected_scenario: null,
+                scenario_answers: null,
                 selected_adapter: null,
                 created_bot_uuid: null,
                 created_pipeline_uuid: null,
@@ -431,15 +655,14 @@ export default function WizardPage() {
         }
       } catch (err) {
         console.error('Failed to load wizard data', err);
-        toast.error(t('wizard.loadError'));
-      } finally {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled) setLoadFailed(true);
       }
+      if (!cancelled) setIsLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [navigate, t]);
+  }, [navigate, requestedScenario]);
 
   // ---- Derived data ----
 
@@ -530,7 +753,7 @@ export default function WizardPage() {
           )
         : {};
       setRunnerConfig(defaults);
-      saveProgress({ step: 2, selected_runner: runner });
+      saveProgress({ step: STEP.aiEngine, selected_runner: runner });
     },
     [aiConfigTab, saveProgress],
   );
@@ -617,7 +840,8 @@ export default function WizardPage() {
   );
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || currentStep !== STEP.aiEngine || aiChoice !== 'external')
+      return;
     const pending = readPendingRunnerInstall(WIZARD_RUNNER_INSTALL_SCOPE);
     if (!pending) return;
 
@@ -664,6 +888,8 @@ export default function WizardPage() {
     };
   }, [
     handleSelectRunner,
+    currentStep,
+    aiChoice,
     isLoading,
     updateRunnerInstallProgress,
     finishRunnerProgress,
@@ -674,20 +900,42 @@ export default function WizardPage() {
 
   const canProceed = useCallback((): boolean => {
     switch (currentStep) {
-      case 0:
+      case STEP.scenario:
+        return (
+          selectedScenario === EXTERNAL_SCENARIO ||
+          selectedScenario === EXPLORE_SCENARIO ||
+          scenario !== null
+        );
+      case STEP.platform:
         return selectedAdapter !== null;
-      case 1:
+      case STEP.botConfig:
         return createdBotUuid !== null && botSaved && messageReceived;
-      case 2:
+      case STEP.aiEngine:
         if (aiChoice === 'own-model') return ownModelSelection !== null;
         if (aiChoice === 'external')
-          return selectedRunner !== null && isRunnerConfigComplete;
+          return (
+            selectedRunner !== null &&
+            isRunnerConfigComplete &&
+            !installingRunnerPluginId
+          );
         return createdPipelineUuid !== null;
+      case STEP.setup:
+        return (
+          scenario !== null &&
+          !missingScenarioInput(scenario, scenarioAnswers) &&
+          scenarioPreview.status === 'ready' &&
+          (!previewHasDangerous(scenarioPreview.preview) || dangerAcknowledged)
+        );
       default:
         return false;
     }
   }, [
     currentStep,
+    selectedScenario,
+    scenario,
+    scenarioAnswers,
+    scenarioPreview,
+    dangerAcknowledged,
     aiChoice,
     ownModelSelection,
     createdPipelineUuid,
@@ -697,25 +945,27 @@ export default function WizardPage() {
     messageReceived,
     selectedRunner,
     isRunnerConfigComplete,
+    installingRunnerPluginId,
   ]);
 
-  const goNext = useCallback(() => {
-    if (currentStep < TOTAL_STEPS - 1 && canProceed()) {
-      const nextStep = currentStep + 1;
-      setCurrentStep(nextStep);
-      saveProgress({ step: nextStep });
-    }
-  }, [currentStep, canProceed, saveProgress]);
+  function goNext() {
+    const next = stepItems[position + 1];
+    if (!next || !canProceed()) return;
+    // Revisit the enable step after editing the external connection.
+    const reconfigure = external && currentStep === STEP.aiEngine;
+    if (reconfigure) setBotSaved(false);
+    setCurrentStep(next.step);
+    saveProgress({ step: next.step, ...(reconfigure && { bot_saved: false }) });
+  }
 
-  const goPrev = useCallback(() => {
-    if (currentStep > 0) {
-      const prevStep = currentStep - 1;
-      setCurrentStep(prevStep);
-      saveProgress({ step: prevStep });
-    }
-  }, [currentStep, saveProgress]);
+  function goPrev() {
+    const prev = stepItems[position - 1];
+    if (!prev) return;
+    setCurrentStep(prev.step);
+    saveProgress({ step: prev.step });
+  }
 
-  // ---- Create Bot (Step 0) ----
+  // ---- Create Bot ----
   // Creates a disabled bot using the adapter label as name.
 
   const handleCreateBot = useCallback(async () => {
@@ -728,8 +978,8 @@ export default function WizardPage() {
         const existing = (await backendClient.getBot(createdBotUuid)).bot;
         if (existing.adapter === selectedAdapter) {
           // Returning to the platform step must retain unsaved form values too.
-          setCurrentStep(1);
-          saveProgress({ step: 1 });
+          setCurrentStep(STEP.botConfig);
+          saveProgress({ step: STEP.botConfig });
           return;
         }
       }
@@ -777,6 +1027,8 @@ export default function WizardPage() {
       setAdapterConfig(
         (resp.bot.adapter_config ?? initialConfig) as Record<string, unknown>,
       );
+      setBotSaved(false);
+      setMessageReceived(false);
       setCreatedBotUuid(resp.uuid);
       setCreatedPipelineUuid(botDraft.current.pipelineUuid);
 
@@ -793,19 +1045,18 @@ export default function WizardPage() {
         // Non-critical — webhook URL display is optional
       }
 
-      // Advance to Step 1
-      setCurrentStep(1);
+      // Advance to the bot step
+      setCurrentStep(STEP.botConfig);
 
       // Persist progress
       saveProgress({
-        step: 1,
-        selected_scenario: null,
+        step: STEP.botConfig,
         selected_adapter: selectedAdapter,
         created_bot_uuid: resp.uuid,
         created_pipeline_uuid: botDraft.current.pipelineUuid,
         bot_saved: false,
         message_received: false,
-        selected_runner: null,
+        selected_runner: external ? selectedRunner : null,
       });
     } catch (err) {
       const apiErr = err as { msg?: string };
@@ -816,14 +1067,26 @@ export default function WizardPage() {
       botOperationPending.current = false;
       setIsCreatingBot(false);
     }
-  }, [selectedAdapter, adapters, createdBotUuid, t, saveProgress]);
+  }, [
+    selectedAdapter,
+    adapters,
+    createdBotUuid,
+    external,
+    selectedRunner,
+    t,
+    saveProgress,
+  ]);
 
-  // ---- Save Bot Config & Enable (Step 1) ----
+  // ---- Save Bot Config & Enable ----
   // Updates the bot's adapter config and enables it.
 
   const handleSaveBot = useCallback(async () => {
     if (!createdBotUuid || !selectedAdapter || botOperationPending.current)
       return;
+    if (external && (!selectedRunner || !isRunnerConfigComplete)) {
+      setCurrentStep(STEP.aiEngine);
+      return;
+    }
     botOperationPending.current = true;
     setIsSavingBot(true);
     setBotSaved(false);
@@ -837,46 +1100,6 @@ export default function WizardPage() {
       );
       setAdapterConfig(configToSave);
 
-      setDefaultPreparationProgress(0);
-      setPreparingDefault(true);
-      const onDefaultInstallProgress = (task: AsyncTask) => {
-        const progress = asyncTaskToPluginInstallTask(task);
-        // Reserve the final 10% for registration, model setup and bot binding.
-        setDefaultPreparationProgress(
-          Math.min(90, Math.round(progress.overallProgress * 0.9)),
-        );
-      };
-      const metadata = await backendClient.getGeneralPipelineMetadata();
-      let configTab = metadata.configs.find((tab) => tab.name === 'ai');
-      if (
-        !configTab?.stages.some((stage) => stage.name === LOCAL_AGENT_RUNNER_ID)
-      ) {
-        const scope = 'wizard-default';
-        const pending = readPendingRunnerInstall(scope);
-        const installed = pending
-          ? await resumePendingRunnerInstall(scope, onDefaultInstallProgress)
-          : await installMarketplaceRunner(
-              (
-                await (
-                  await getCloudServiceClient()
-                ).getPluginDetail('langbot-team', 'LocalAgent')
-              ).plugin,
-              {
-                scope,
-                autoConfirmPermissions: true,
-                onProgress: onDefaultInstallProgress,
-              },
-            );
-        configTab = installed?.configTab;
-      }
-      const localStage = configTab?.stages.find(
-        (stage) => stage.name === LOCAL_AGENT_RUNNER_ID,
-      );
-      if (!localStage)
-        throw new Error(t('wizard.aiEngine.defaultRunnerUnavailable'));
-      setAiConfigTab(configTab ?? null);
-      setDefaultPreparationProgress(92);
-
       if (!previewPipelineUuid) {
         const pipelineResp = await backendClient.createPipeline({
           name: `${botName} ${t('agents.pipelineType')}`,
@@ -889,41 +1112,89 @@ export default function WizardPage() {
 
       const { pipeline } = await backendClient.getPipeline(previewPipelineUuid);
       const config = pipeline.config as unknown as Record<string, unknown>;
-      const ai = (config.ai ?? {}) as Record<string, unknown>;
-      const configs = (ai.runner_config ?? {}) as Record<
-        string,
-        Record<string, unknown>
-      >;
-      const localConfig = {
-        ...withNewChatRunnerDefaults(
-          getDefaultValues(localStage.config),
-          localStage.config,
-        ),
-        ...configs[LOCAL_AGENT_RUNNER_ID],
-      };
-      const model = localConfig.model as { primary?: string } | undefined;
-      const modelUuid =
-        model?.primary ||
-        (await backendClient.getWizardRecommendedModel()).uuid;
-      if (!modelUuid)
-        throw new Error(t('wizard.aiEngine.defaultModelUnavailable'));
-      setDefaultPreparationProgress(96);
-      await backendClient.updatePipeline(previewPipelineUuid, {
-        config: configureLocalAgentPrimaryModel(
-          {
-            ...config,
-            ai: {
-              ...ai,
-              runner_config: {
-                ...configs,
-                [LOCAL_AGENT_RUNNER_ID]: localConfig,
+      if (external && selectedRunner) {
+        await backendClient.updatePipeline(previewPipelineUuid, {
+          config: configureExternalRunner(config, selectedRunner, runnerConfig),
+        });
+      } else {
+        setDefaultPreparationProgress(0);
+        setPreparingDefault(true);
+        const onDefaultInstallProgress = (task: AsyncTask) => {
+          const progress = asyncTaskToPluginInstallTask(task);
+          // Reserve the final 10% for registration, model setup and bot binding.
+          setDefaultPreparationProgress(
+            Math.min(90, Math.round(progress.overallProgress * 0.9)),
+          );
+        };
+        const metadata = await backendClient.getGeneralPipelineMetadata();
+        let configTab = metadata.configs.find((tab) => tab.name === 'ai');
+        if (
+          !configTab?.stages.some(
+            (stage) => stage.name === LOCAL_AGENT_RUNNER_ID,
+          )
+        ) {
+          const scope = 'wizard-default';
+          const pending = readPendingRunnerInstall(scope);
+          const installed = pending
+            ? await resumePendingRunnerInstall(scope, onDefaultInstallProgress)
+            : await installMarketplaceRunner(
+                (
+                  await (
+                    await getCloudServiceClient()
+                  ).getPluginDetail('langbot-team', 'LocalAgent')
+                ).plugin,
+                {
+                  scope,
+                  autoConfirmPermissions: true,
+                  onProgress: onDefaultInstallProgress,
+                },
+              );
+          configTab = installed?.configTab;
+        }
+        const localStage = configTab?.stages.find(
+          (stage) => stage.name === LOCAL_AGENT_RUNNER_ID,
+        );
+        if (!localStage)
+          throw new Error(t('wizard.aiEngine.defaultRunnerUnavailable'));
+        setAiConfigTab(configTab ?? null);
+        setDefaultPreparationProgress(92);
+
+        const ai = (config.ai ?? {}) as Record<string, unknown>;
+        const configs = (ai.runner_config ?? {}) as Record<
+          string,
+          Record<string, unknown>
+        >;
+        const localConfig = {
+          ...withNewChatRunnerDefaults(
+            getDefaultValues(localStage.config),
+            localStage.config,
+          ),
+          ...configs[LOCAL_AGENT_RUNNER_ID],
+        };
+        const model = localConfig.model as { primary?: string } | undefined;
+        const modelUuid =
+          model?.primary ||
+          (await backendClient.getWizardRecommendedModel()).uuid;
+        if (!modelUuid)
+          throw new Error(t('wizard.aiEngine.defaultModelUnavailable'));
+        setDefaultPreparationProgress(96);
+        await backendClient.updatePipeline(previewPipelineUuid, {
+          config: configureLocalAgentPrimaryModel(
+            {
+              ...config,
+              ai: {
+                ...ai,
+                runner_config: {
+                  ...configs,
+                  [LOCAL_AGENT_RUNNER_ID]: localConfig,
+                },
               },
             },
-          },
-          modelUuid,
-        ),
-      });
-      setDefaultPreparationProgress(98);
+            modelUuid,
+          ),
+        });
+        setDefaultPreparationProgress(98);
+      }
 
       const botUpdate: Partial<Bot> = {
         name: botName,
@@ -967,7 +1238,7 @@ export default function WizardPage() {
 
       // Persist progress
       saveProgress({
-        step: 1,
+        step: STEP.botConfig,
         created_pipeline_uuid: previewPipelineUuid,
         bot_saved: true,
         message_received: false,
@@ -996,6 +1267,10 @@ export default function WizardPage() {
     botDescription,
     adapterConfig,
     createdPipelineUuid,
+    external,
+    selectedRunner,
+    runnerConfig,
+    isRunnerConfigComplete,
     t,
     saveProgress,
   ]);
@@ -1003,10 +1278,10 @@ export default function WizardPage() {
   const handleMessageReceived = useCallback(() => {
     if (messageReceived) return;
     setMessageReceived(true);
-    saveProgress({ step: 1, message_received: true });
+    saveProgress({ step: STEP.botConfig, message_received: true });
   }, [messageReceived, saveProgress]);
 
-  // ---- Create Pipeline & Link (Step 2 finish) ----
+  // ---- Apply a model choice to the connected pipeline ----
 
   const handleFinish = useCallback(async () => {
     if (!createdBotUuid || !createdPipelineUuid || !canProceed()) return;
@@ -1032,21 +1307,11 @@ export default function WizardPage() {
           createdModelUuid = model.uuid;
           updatedConfig = configureLocalAgentPrimaryModel(config, model.uuid);
         } else if (aiChoice === 'external' && selectedRunner) {
-          const ai = (config.ai ?? {}) as Record<string, unknown>;
-          updatedConfig = {
-            ...config,
-            ai: {
-              ...ai,
-              runner: {
-                ...(ai.runner as Record<string, unknown>),
-                id: selectedRunner,
-              },
-              runner_config: {
-                ...(ai.runner_config as Record<string, unknown>),
-                [selectedRunner]: runnerConfig,
-              },
-            },
-          };
+          updatedConfig = configureExternalRunner(
+            config,
+            selectedRunner,
+            runnerConfig,
+          );
         } else {
           return;
         }
@@ -1055,8 +1320,12 @@ export default function WizardPage() {
         });
         modelBound = true;
       }
-      setCurrentStep(3);
-      saveProgress({ step: 3, created_pipeline_uuid: createdPipelineUuid });
+      const nextStep = usesScenario ? STEP.setup : STEP.done;
+      setCurrentStep(nextStep);
+      saveProgress({
+        step: nextStep,
+        created_pipeline_uuid: createdPipelineUuid,
+      });
     } catch (err) {
       if (createdModelUuid && !modelBound) {
         try {
@@ -1077,6 +1346,83 @@ export default function WizardPage() {
     ownModelSelection,
     selectedRunner,
     runnerConfig,
+    usesScenario,
+    saveProgress,
+    t,
+  ]);
+
+  // ---- Scenario selection and application ----
+
+  const handleSelectScenario = useCallback(
+    (id: string) => {
+      if (id === selectedScenario) return;
+      setSelectedScenario(id);
+      setScenarioAnswers(EMPTY_ANSWERS);
+      setScenarioPreview({ status: 'incomplete' });
+      setDangerAcknowledged(false);
+      setAppliedScenario(null);
+      const switchEngine = external !== (id === EXTERNAL_SCENARIO);
+      if (switchEngine) setBotSaved(false);
+      setModelChoice('more-features');
+      setSelectedRunner(null);
+      setRunnerConfig({});
+      saveProgress({
+        selected_scenario: id,
+        scenario_answers: EMPTY_ANSWERS,
+        selected_runner: null,
+        ...(switchEngine && { bot_saved: false }),
+      });
+    },
+    [selectedScenario, external, saveProgress],
+  );
+
+  const handleScenarioAnswersChange = useCallback(
+    (value: WizardScenarioAnswers) => {
+      setScenarioAnswers(value);
+      setDangerAcknowledged(false);
+      saveProgress({ scenario_answers: value });
+    },
+    [saveProgress],
+  );
+
+  const handleApplyScenario = useCallback(async () => {
+    if (!scenario || !createdBotUuid || !createdPipelineUuid || !canProceed())
+      return;
+    setIsApplyingScenario(true);
+    try {
+      const result = await backendClient.applyOnboardingScenario(
+        scenario.id,
+        scenarioRequest(
+          scenario,
+          scenarioAnswers,
+          createdBotUuid,
+          createdPipelineUuid,
+        ),
+      );
+      // A personal agent may get a dedicated copy; later steps must use it.
+      setCreatedPipelineUuid(result.pipeline_uuid);
+      setAppliedScenario(result);
+      const answers = { ...scenarioAnswers, applied: true };
+      setScenarioAnswers(answers);
+      setCurrentStep(STEP.done);
+      saveProgress({
+        step: STEP.done,
+        created_pipeline_uuid: result.pipeline_uuid,
+        scenario_answers: answers,
+      });
+    } catch (err) {
+      toast.error(
+        `${t('wizard.scenario.applyError')}: ${getErrorMessage(err)}`,
+      );
+    } finally {
+      setIsApplyingScenario(false);
+    }
+  }, [
+    scenario,
+    createdBotUuid,
+    createdPipelineUuid,
+    canProceed,
+    scenarioAnswers,
     saveProgress,
     t,
   ]);
@@ -1088,21 +1434,7 @@ export default function WizardPage() {
   const handleSkipConfirm = useCallback(async () => {
     setIsSkipping(true);
     try {
-      if (systemInfo.wizard_status === 'none') {
-        await backendClient.updateWizardStatus('skipped');
-        systemInfo.wizard_status = 'skipped';
-      }
-      // Always clear persisted progress so re-entering starts fresh
-      await backendClient.saveWizardProgress({
-        step: 0,
-        selected_scenario: null,
-        selected_adapter: null,
-        created_bot_uuid: null,
-        created_pipeline_uuid: null,
-        bot_saved: false,
-        selected_runner: null,
-      });
-      systemInfo.wizard_progress = null;
+      await endWizard('skipped');
     } catch {
       toast.error(t('wizard.skipSaveError'));
       setIsSkipping(false);
@@ -1110,121 +1442,142 @@ export default function WizardPage() {
     }
     setIsSkipping(false);
     setShowSkipConfirm(false);
-    navigate('/home');
-  }, [navigate, t]);
+    navigate('/home', { replace: true });
+  }, [navigate, endWizard, t]);
 
   // ---- Render ----
 
-  if (isLoading) {
+  if (isLoading || loadFailed) {
     return (
       <div
         style={{ top: 'var(--cloud-banner-height, 0px)' }}
-        className="fixed inset-x-0 bottom-0 z-50 bg-background flex items-center justify-center"
+        className="fixed inset-x-0 bottom-0 z-50 bg-(--lb-page) flex items-center justify-center"
       >
-        <LoadingSpinner text={t('wizard.loading')} />
+        {loadFailed ? (
+          <div className="flex flex-col items-center gap-4 text-center">
+            <p role="alert">{t('wizard.loadError')}</p>
+            <Button onClick={() => window.location.reload()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        ) : (
+          <LoadingSpinner text={t('wizard.loading')} />
+        )}
       </div>
     );
   }
 
-  const stepLabels = [
-    t('wizard.step.platform'),
-    t('wizard.step.botConfig'),
-    t('wizard.step.aiEngine'),
-    t('wizard.step.done'),
-  ];
+  const platform = adapters.find((item) => item.name === selectedAdapter);
+  const platformDocs = getAdapterDocUrl(
+    platform?.spec.help_links,
+    i18n.language,
+  );
 
   return (
     <div
       style={{ top: 'var(--cloud-banner-height, 0px)' }}
-      className="fixed inset-x-0 bottom-0 z-50 bg-background flex flex-col"
+      className="fixed inset-x-0 bottom-0 z-50 flex flex-col bg-(--lb-page)"
     >
-      {/* Top bar: Skip button */}
-      <div className="shrink-0 flex items-center justify-between px-4 sm:px-6 py-3 border-b">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-primary" />
-          <span className="font-semibold text-base sm:text-lg">
+      <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3 sm:px-8 sm:py-4 lg:px-12 lg:py-[18px]">
+        <div className="flex min-w-0 items-center gap-4">
+          <BrandMark className="w-[92px] min-w-0 shrink sm:w-[110px]" />
+          <span className="hidden truncate pl-4 text-sm text-muted-foreground lg:block">
             {t('sidebar.quickStart')}
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <LanguageSelector />
-          {currentStep < 3 && (
+        <div
+          role="status"
+          aria-label={t('sidebar.quickStart')}
+          className="flex items-center gap-3 text-sm text-muted-foreground"
+        >
+          <span className="max-md:sr-only">{stepItems[position]?.label}</span>
+          <span aria-hidden className="flex gap-1 overflow-hidden rounded-full">
+            {stepItems.map(({ step, label }, index) => (
+              <span
+                key={step}
+                title={label}
+                className={cn(
+                  'h-[5px] w-[clamp(6px,3vw,22px)] transition-colors',
+                  index <= position
+                    ? 'bg-(--lb-active-border)'
+                    : 'bg-muted-foreground/15',
+                )}
+              />
+            ))}
+          </span>
+          <span className="whitespace-nowrap tabular-nums max-md:sr-only">
+            {position + 1} / {stepItems.length}
+          </span>
+        </div>
+        <div className="flex min-w-0 items-center justify-self-end gap-1 sm:gap-3">
+          <LanguageSelector triggerClassName="gap-1 border-0 bg-transparent px-1.5 text-muted-foreground shadow-none [&>svg]:mr-0 max-md:[&>svg:last-child]:hidden max-md:[&>span]:sr-only" />
+          {currentStep < STEP.done && (
             <Button
               variant="ghost"
               size="sm"
+              className="h-auto min-w-0 shrink px-1.5 whitespace-normal text-muted-foreground"
               onClick={() => setShowSkipConfirm(true)}
+              disabled={
+                isSkipping ||
+                isSubmitting ||
+                isCreatingBot ||
+                isSavingBot ||
+                isApplyingScenario ||
+                !!installingRunnerPluginId
+              }
             >
               {t('wizard.skip')}
-              <X className="w-4 h-4 ml-1" />
+              <ArrowRight className="max-sm:hidden" />
             </Button>
           )}
         </div>
-      </div>
-
-      {/* Stepper header */}
-      <div className="shrink-0 py-3 sm:py-4 px-4 sm:px-6">
-        <div className="flex items-center justify-center gap-1.5 sm:gap-2">
-          {stepLabels.map((label, idx) => (
-            <div key={label} className="flex items-center gap-1.5 sm:gap-2">
-              <div className="flex items-center gap-1 sm:gap-1.5">
-                <div
-                  className={cn(
-                    'w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center text-xs font-medium transition-colors',
-                    idx < currentStep
-                      ? 'bg-blue-600 text-white'
-                      : idx === currentStep
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-muted text-muted-foreground',
-                  )}
-                >
-                  {idx < currentStep ? (
-                    <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                  ) : (
-                    idx + 1
-                  )}
-                </div>
-                <span
-                  className={cn(
-                    'text-sm hidden sm:inline',
-                    idx === currentStep
-                      ? 'font-medium text-blue-600'
-                      : 'text-muted-foreground',
-                  )}
-                >
-                  {label}
-                </span>
-              </div>
-              {idx < TOTAL_STEPS - 1 && (
-                <div
-                  className={cn(
-                    'w-4 sm:w-8 h-px',
-                    idx < currentStep ? 'bg-blue-600' : 'bg-border',
-                  )}
-                />
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
+      </header>
 
       {/* Step content */}
       <div
+        key={currentStep}
         className={cn(
           'flex-1 min-h-0 px-4 sm:px-6 pb-4 sm:pb-6',
-          currentStep === 2 && aiChoice === 'external' && selectedRunner
+          currentStep === STEP.scenario
+            ? 'pt-[clamp(16px,3dvh,24px)] sm:pt-[clamp(20px,5dvh,42px)]'
+            : 'pt-5 sm:pt-8',
+          currentStep === STEP.aiEngine &&
+            aiChoice === 'external' &&
+            selectedRunner
             ? 'lg:flex lg:flex-col lg:overflow-hidden overflow-y-auto'
             : 'overflow-y-auto',
         )}
       >
-        {currentStep === 0 && (
+        {currentStep === STEP.scenario && (
+          <StepScenario
+            scenarios={scenarios}
+            loadError={scenariosError}
+            onRetry={retryScenarios}
+            selected={selectedScenario}
+            onSelect={handleSelectScenario}
+          >
+            <Button
+              size="lg"
+              className="h-11 w-full sm:max-w-[212px]"
+              onClick={exploring ? handleSkipConfirm : goNext}
+              disabled={isSkipping || !canProceed()}
+            >
+              {t('wizard.next')}
+              <ArrowRight className="size-4" />
+            </Button>
+          </StepScenario>
+        )}
+        {currentStep === STEP.platform && (
           <StepPlatform
             adapters={adapters}
             selected={selectedAdapter}
             onSelect={setSelectedAdapter}
           />
         )}
-        {currentStep === 1 && (
+        {currentStep === STEP.botConfig && (
           <StepBotConfig
+            external={external}
+            ownerBinding={!!scenario?.requires.owner_binding}
             adapterConfigItems={selectedAdapterConfig}
             adapterConfigValues={adapterConfig}
             onAdapterConfigChange={setAdapterConfig}
@@ -1237,17 +1590,17 @@ export default function WizardPage() {
             botSaved={botSaved}
             pageBotPreviewRequest={pageBotPreviewRequest}
             messageReceived={messageReceived}
-            requiresMessageVerification
             onMessageReceived={handleMessageReceived}
             onSaveBot={handleSaveBot}
             webhookUrl={webhookUrl}
             extraWebhookUrl={extraWebhookUrl}
           />
         )}
-        {currentStep === 2 && (
+        {currentStep === STEP.aiEngine && (
           <StepAIEngine
+            allowExternal={selectedScenario === CUSTOM_SCENARIO}
             choice={aiChoice}
-            onChoiceChange={setAiChoice}
+            onChoiceChange={setModelChoice}
             onOwnModelSelectionChange={setOwnModelSelection}
             runnerOptions={runnerOptions.filter(
               (runner) => runner.name !== LOCAL_AGENT_RUNNER_ID,
@@ -1273,24 +1626,111 @@ export default function WizardPage() {
             onRunnerConfigChange={setRunnerConfig}
           />
         )}
-        {currentStep === 3 && <StepDone />}
+        {currentStep === STEP.setup &&
+          scenario &&
+          createdBotUuid &&
+          createdPipelineUuid && (
+            <StepScenarioSetup
+              scenario={scenario}
+              botUuid={createdBotUuid}
+              pipelineUuid={createdPipelineUuid}
+              value={scenarioAnswers}
+              onChange={handleScenarioAnswersChange}
+              previewState={scenarioPreview}
+              onPreviewStateChange={setScenarioPreview}
+              acknowledged={dangerAcknowledged}
+              onAcknowledgedChange={setDangerAcknowledged}
+            />
+          )}
+        {currentStep === STEP.setup &&
+          !scenario &&
+          (scenarios === null ? (
+            <LoadingSpinner text={t('wizard.loading')} />
+          ) : (
+            <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-10 text-center text-sm">
+              <CircleAlert className="size-5 text-destructive" />
+              <p>{t('wizard.scenario.loadError')}</p>
+              <Button variant="outline" size="sm" onClick={retryScenarios}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ))}
+        {currentStep === STEP.done && (
+          <StepDone
+            endWizard={endWizard}
+            botUuid={createdBotUuid}
+            pipelineUuid={createdPipelineUuid}
+            scenario={usesScenario ? scenario : null}
+            applied={appliedScenario}
+            scenarioAnswers={scenarioAnswers}
+            preview={
+              scenarioPreview.status === 'ready'
+                ? scenarioPreview.preview
+                : null
+            }
+            botName={botName}
+            scenarioId={selectedScenario}
+          />
+        )}
       </div>
 
       {/* Footer navigation */}
-      {currentStep < 3 && (
-        <div className="shrink-0 flex justify-between items-center px-4 sm:px-6 py-3 sm:py-4 border-t">
+      {currentStep > STEP.scenario && currentStep < STEP.done && (
+        <div
+          className={cn(
+            'mx-auto flex w-full max-w-[1072px] shrink-0 items-center justify-between gap-2 px-4 py-3 sm:px-6 sm:py-4 [&>button]:h-auto [&>button]:min-h-11 [&>button]:shrink [&>button]:whitespace-normal',
+            currentStep === STEP.platform && 'max-sm:flex-wrap',
+          )}
+        >
           <Button
-            variant="outline"
+            variant="ghost"
             onClick={goPrev}
             disabled={
-              currentStep === 0 || isSavingBot || isSubmitting || isCreatingBot
+              isSavingBot ||
+              isSubmitting ||
+              isCreatingBot ||
+              isApplyingScenario ||
+              !!installingRunnerPluginId
             }
           >
-            <ArrowLeft className="w-4 h-4 mr-1.5" />
+            <ArrowLeft className="size-4" />
             {t('wizard.prev')}
           </Button>
 
-          {currentStep === 0 ? (
+          {currentStep === STEP.platform && platform && (
+            <span className="order-first flex w-full min-w-0 items-center justify-center gap-2 text-sm font-medium sm:order-none sm:w-auto">
+              <AdapterIcon
+                name={platform.name}
+                className="size-6 shrink-0 rounded-md object-contain"
+              />
+              <span className="truncate">
+                {extractI18nObject(platform.label)}
+              </span>
+              {platformDocs && (
+                <a
+                  href={platformDocs}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 text-xs text-(--lb-link) hover:underline"
+                >
+                  {t('bots.viewAdapterDocs')}
+                  <ArrowUpRight className="size-3.5" />
+                </a>
+              )}
+            </span>
+          )}
+          {currentStep === STEP.setup ? (
+            <Button
+              onClick={() => void handleApplyScenario()}
+              disabled={!canProceed() || isApplyingScenario}
+              data-testid="wizard-scenario-apply"
+            >
+              {isApplyingScenario && (
+                <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+              )}
+              {t('wizard.scenario.apply')}
+            </Button>
+          ) : currentStep === STEP.platform ? (
             <Button
               onClick={handleCreateBot}
               disabled={!canProceed() || isCreatingBot}
@@ -1301,7 +1741,7 @@ export default function WizardPage() {
               {t('wizard.confirmCreateBot')}
               <ArrowRight className="w-4 h-4 ml-1.5" />
             </Button>
-          ) : currentStep === 1 ? (
+          ) : currentStep === STEP.botConfig || external ? (
             <Button onClick={goNext} disabled={!canProceed()}>
               {t('wizard.next')}
               <ArrowRight className="w-4 h-4 ml-1.5" />
@@ -1314,11 +1754,15 @@ export default function WizardPage() {
               {isSubmitting && (
                 <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
               )}
-              {aiChoice === 'more-features'
-                ? t('wizard.step.done')
-                : aiChoice === 'own-model'
-                  ? t('wizard.aiEngine.finishWithModel')
-                  : t('wizard.finish')}
+              {usesScenario
+                ? aiChoice === 'own-model'
+                  ? t('wizard.aiEngine.useModelAndContinue')
+                  : t('wizard.next')
+                : aiChoice === 'more-features'
+                  ? t('wizard.step.done')
+                  : aiChoice === 'own-model'
+                    ? t('wizard.aiEngine.finishWithModel')
+                    : t('wizard.finish')}
             </Button>
           )}
         </div>
@@ -1339,13 +1783,13 @@ export default function WizardPage() {
               onClick={() => setShowSkipConfirm(false)}
               disabled={isSkipping}
             >
-              {t('wizard.prev')}
+              {t('common.cancel')}
             </Button>
             <Button onClick={handleSkipConfirm} disabled={isSkipping}>
               {isSkipping && (
                 <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
               )}
-              {t('wizard.skipConfirmOk')}
+              {t('wizard.skip')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1355,7 +1799,7 @@ export default function WizardPage() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 0: Select Platform
+// Platform selection
 // ---------------------------------------------------------------------------
 
 function StepPlatform({
@@ -1369,7 +1813,8 @@ function StepPlatform({
 }) {
   const { t } = useTranslation();
   const [showLegacy, setShowLegacy] = useState(false);
-
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
   const messageAdapters = useMemo(
     () =>
       Array.from(
@@ -1377,171 +1822,172 @@ function StepPlatform({
       ).filter(adapterSupportsMessages),
     [adapters],
   );
-  const activeAdapters = messageAdapters.filter(
-    (adapter) => !adapter.spec.legacy,
+  const matches = messageAdapters.filter((adapter) =>
+    [adapter.name, ...Object.values(adapter.label)].some((name) =>
+      name?.toLowerCase().includes(query),
+    ),
   );
-  const legacyAdapters = messageAdapters.filter(
-    (adapter) => adapter.spec.legacy,
+  const groups = groupByCategory(
+    matches
+      .filter((item) => !item.spec.legacy)
+      .map((item) => ({
+        ...item,
+        categories: item.spec.categories,
+      })),
   );
-
-  const groupedAdapters = useMemo(() => {
-    const withCategories = activeAdapters.map((a) => ({
-      ...a,
-      categories: a.spec.categories,
-    }));
-    return groupByCategory(withCategories);
-  }, [activeAdapters]);
-
-  return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <section className="space-y-5">
-        <div className="text-center">
-          <h2 className="text-xl font-semibold">
-            {t('wizard.platform.title')}
-          </h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            {t('wizard.platform.description')}
-          </p>
-        </div>
-        {groupedAdapters.map((group) => (
-          <div key={group.categoryId ?? 'uncategorized'} className="space-y-3">
-            {group.categoryId && (
-              <h3 className="text-sm font-medium text-muted-foreground">
-                {getCategoryLabel(t, group.categoryId)}
-              </h3>
+  const legacy = matches.filter((item) => item.spec.legacy);
+  const expanded = showLegacy || !!query;
+  const renderAdapters = (items: Adapter[]) => (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+      {items.map((adapter) => {
+        const active = selected === adapter.name;
+        const label = extractI18nObject(adapter.label);
+        const description = adapter.description
+          ? extractI18nObject(adapter.description).trim()
+          : '';
+        return (
+          <div
+            key={adapter.name}
+            className={cn(
+              'relative flex h-24 min-w-0 items-center rounded-2xl border border-transparent bg-muted px-2 sm:h-16 sm:gap-1 sm:pl-3 transition-colors hover:border-(--lb-active-border) focus-within:ring-2 focus-within:ring-ring',
+              active && 'border-(--lb-active-border) bg-(--lb-selection)',
             )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {group.items.map((adapter) => (
-                <Card
-                  key={adapter.name}
-                  className={cn(
-                    'cursor-pointer transition-all hover:shadow-md',
-                    selected === adapter.name
-                      ? 'ring-2 ring-primary shadow-md'
-                      : 'hover:border-primary/50',
-                  )}
-                  onClick={() => onSelect(adapter.name)}
-                >
-                  <CardHeader className="flex flex-row items-center gap-3 pb-2">
-                    <img
-                      src={backendClient.getAdapterIconURL(adapter.name)}
-                      alt=""
-                      className="w-10 h-10 rounded-lg shrink-0"
-                    />
-                    <div className="min-w-0 space-y-1">
-                      <CardTitle className="text-base truncate">
-                        {extractI18nObject(adapter.label)}
-                      </CardTitle>
-                      {adapter.spec.community_maintained && (
-                        <CommunityMaintainedBadge />
-                      )}
-                    </div>
-                    {selected === adapter.name && (
-                      <div className="ml-auto shrink-0">
-                        <div className="w-5 h-5 rounded-full bg-primary flex items-center justify-center">
-                          <Check className="w-3 h-3 text-primary-foreground" />
-                        </div>
-                      </div>
-                    )}
-                  </CardHeader>
-                  <CardContent>
-                    <p className="text-sm text-muted-foreground line-clamp-2">
-                      {extractI18nObject(adapter.description)}
-                    </p>
-                    {(() => {
-                      const docUrl = getAdapterDocUrl(
-                        adapter.spec.help_links,
-                        i18n.language,
-                      );
-                      return docUrl ? (
-                        <a
-                          href={docUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-2 inline-flex items-center text-xs text-primary hover:underline"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <ExternalLink className="mr-1 h-3 w-3" />
-                          {t('bots.viewAdapterDocs')}
-                        </a>
-                      ) : null;
-                    })()}
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </div>
-        ))}
-        {legacyAdapters.length > 0 && (
-          <div className="border-t pt-4 space-y-3">
+          >
             <button
               type="button"
-              className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
-              onClick={() => setShowLegacy((v) => !v)}
+              aria-description={description || undefined}
+              aria-pressed={active}
+              onClick={() => onSelect(adapter.name)}
+              className="flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-2 text-sm font-medium outline-none after:absolute after:inset-0 sm:flex-row sm:gap-2.5 sm:text-left"
             >
-              {showLegacy ? (
-                <ChevronDown className="h-4 w-4" />
-              ) : (
-                <ChevronRight className="h-4 w-4" />
+              <AdapterIcon
+                name={adapter.name}
+                className={cn(
+                  'size-8 shrink-0 rounded-lg object-contain',
+                  adapter.spec.legacy && 'grayscale',
+                )}
+              />
+              <span className="max-w-full truncate">{label}</span>
+              {active && (
+                <span className="absolute -top-1 -left-1 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground">
+                  <Check className="size-3.5" strokeWidth={3} />
+                </span>
               )}
-              {t('bots.legacyAdapters')}
-              <span className="rounded bg-muted px-1.5 py-0.5 text-xs">
-                {legacyAdapters.length}
-              </span>
             </button>
-            {showLegacy && (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  {t('bots.legacyAdaptersHint')}
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 opacity-60">
-                  {legacyAdapters.map((adapter) => (
-                    <Card
-                      key={adapter.name}
-                      className={cn(
-                        'cursor-pointer transition-all hover:shadow-md',
-                        selected === adapter.name
-                          ? 'ring-2 ring-primary shadow-md'
-                          : 'hover:border-primary/50',
-                      )}
-                      onClick={() => onSelect(adapter.name)}
-                    >
-                      <CardHeader className="flex flex-row items-center gap-3 pb-2">
-                        <img
-                          src={backendClient.getAdapterIconURL(adapter.name)}
-                          alt=""
-                          className="w-10 h-10 rounded-lg shrink-0 grayscale"
-                        />
-                        <div className="min-w-0 space-y-1">
-                          <CardTitle className="text-base truncate">
-                            {extractI18nObject(adapter.label)}
-                          </CardTitle>
-                          {adapter.spec.community_maintained && (
-                            <CommunityMaintainedBadge />
-                          )}
-                        </div>
-                        {selected === adapter.name && (
-                          <div className="ml-auto shrink-0">
-                            <div className="w-5 h-5 rounded-full bg-primary flex items-center justify-center">
-                              <Check className="w-3 h-3 text-primary-foreground" />
-                            </div>
-                          </div>
-                        )}
-                      </CardHeader>
-                    </Card>
-                  ))}
-                </div>
-              </>
-            )}
+            <Tooltip delayDuration={150} disableHoverableContent>
+              <TooltipTrigger
+                type="button"
+                aria-label={label + ' · ' + t('common.description')}
+                onPointerDown={(event) => {
+                  // Let the shared trigger toggle on tap without Radix closing first.
+                  if (event.pointerType === 'touch') event.preventDefault();
+                }}
+                onPointerLeave={(event) => {
+                  if (event.pointerType === 'touch') event.preventDefault();
+                }}
+                className="absolute top-1 right-1 grid size-8 shrink-0 cursor-help place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:relative sm:inset-auto sm:size-6"
+              >
+                <Info className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent
+                sideOffset={5}
+                collisionPadding={12}
+                onPointerDownOutside={(event) => {
+                  // A second tap on the trigger is a toggle, not an outside dismissal.
+                  if (
+                    event.target instanceof Element &&
+                    event.target.closest('[data-slot="tooltip-trigger"]')
+                  )
+                    event.preventDefault();
+                }}
+                className="max-w-[min(18rem,calc(100vw-24px))] text-sm leading-5 [overflow-wrap:anywhere]"
+              >
+                <span className="mb-0.5 flex flex-wrap items-center gap-x-2">
+                  <span className="font-semibold">{label}</span>
+                  {adapter.spec.community_maintained && (
+                    <span className="rounded bg-current/15 px-1.5 text-xs">
+                      {t('bots.communityMaintainedBadge')}
+                    </span>
+                  )}
+                </span>
+                {description}
+              </TooltipContent>
+            </Tooltip>
           </div>
-        )}
-      </section>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5">
+      <h2 className="text-center text-2xl font-semibold tracking-tight">
+        {t('botUx.platform')}
+      </h2>
+      <div className="relative mx-auto max-w-md">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={t('wizard.platform.search')}
+          aria-label={t('wizard.platform.search')}
+          className="h-10 rounded-xl pl-9 shadow-none"
+        />
+      </div>
+      {!matches.length && (
+        <p
+          role="status"
+          className="py-8 text-center text-sm text-muted-foreground"
+        >
+          {t('bots.noMatchingAdapters')}
+        </p>
+      )}
+      {groups.map((group) => (
+        <section
+          key={group.categoryId ?? 'uncategorized'}
+          className="space-y-3"
+        >
+          {group.categoryId && (
+            <h3 className="text-sm font-medium text-muted-foreground">
+              {getCategoryLabel(t, group.categoryId)}
+            </h3>
+          )}
+          {renderAdapters(group.items)}
+        </section>
+      ))}
+      {legacy.length > 0 && (
+        <section className="space-y-3">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            disabled={!!query}
+            onClick={() => setShowLegacy((v) => !v)}
+            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground enabled:cursor-pointer"
+          >
+            {expanded ? (
+              <ChevronDown className="size-4" />
+            ) : (
+              <ChevronRight className="size-4" />
+            )}
+            {t('bots.legacyAdapters')} ({legacy.length})
+          </button>
+          {expanded && (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {t('bots.legacyAdaptersHint')}
+              </p>
+              {renderAdapters(legacy)}
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Step 1: Bot Configuration + Logs
+// Bot settings and connection test
 // ---------------------------------------------------------------------------
 
 function PageBotFloatingWidget({
@@ -1590,6 +2036,8 @@ function PageBotFloatingWidget({
 }
 
 function StepBotConfig({
+  external,
+  ownerBinding,
   adapterConfigItems,
   adapterConfigValues,
   onAdapterConfigChange,
@@ -1602,12 +2050,13 @@ function StepBotConfig({
   botSaved,
   pageBotPreviewRequest,
   messageReceived,
-  requiresMessageVerification,
   onMessageReceived,
   onSaveBot,
   webhookUrl,
   extraWebhookUrl,
 }: {
+  external: boolean;
+  ownerBinding: boolean;
   adapterConfigItems: IDynamicFormItemSchema[];
   adapterConfigValues: Record<string, unknown>;
   onAdapterConfigChange: (v: Record<string, unknown>) => void;
@@ -1620,7 +2069,6 @@ function StepBotConfig({
   botSaved: boolean;
   pageBotPreviewRequest: number;
   messageReceived: boolean;
-  requiresMessageVerification: boolean;
   onMessageReceived: () => void;
   onSaveBot: () => void;
   webhookUrl: string;
@@ -1643,10 +2091,23 @@ function StepBotConfig({
       Boolean(webhookUrl),
     [adapterConfigItems, adapterConfigValues, webhookUrl],
   );
-  const receivedMessageWithoutLangBotAccount =
-    messageReceived && userInfo?.account_type !== 'space';
-  const receivedMessageSuccessfully =
-    messageReceived && !receivedMessageWithoutLangBotAccount;
+  const verified = botSaved && messageReceived;
+  const privateMessage =
+    ownerBinding &&
+    selectedAdapterName !== 'web_page_bot' &&
+    selectedAdapterName !== 'http_bot';
+  const statusPanel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (botSaved && window.matchMedia('(max-width: 1023px)').matches) {
+      statusPanel.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [botSaved]);
+  const docUrl = getAdapterDocUrl(
+    adapters.find((a) => a.name === selectedAdapterName)?.spec.help_links,
+    i18n.language,
+  );
+  const logDetails = useRef<HTMLDetailsElement>(null);
+  const [hasLogError, setHasLogError] = useState(false);
 
   // Stable callback ref
   const onAdapterConfigRef = useRef(onAdapterConfigChange);
@@ -1698,159 +2159,232 @@ function StepBotConfig({
       )}
 
       <div className="text-center">
-        <h2 className="text-xl font-semibold">{t('wizard.botConfig.title')}</h2>
-        <p className="text-sm text-muted-foreground mt-1">
-          {t('wizard.botConfig.description')}
-        </p>
+        <h2 className="text-2xl font-semibold tracking-tight">
+          {t('wizard.botConfig.title')}
+        </h2>
       </div>
 
-      {botSaved && requiresMessageVerification && (
-        <div
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <Card className="min-w-0 gap-5 py-5">
+          <CardHeader className="flex items-center justify-between gap-2 px-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {selectedAdapterName && (
+                <AdapterIcon
+                  name={selectedAdapterName}
+                  className="size-8 shrink-0 rounded-lg"
+                />
+              )}
+              <CardTitle
+                title={adapterLabel}
+                className="truncate text-sm leading-snug sm:text-base"
+              >
+                {t('wizard.config.platformConfig', { platform: adapterLabel })}
+              </CardTitle>
+            </div>
+            {docUrl && (
+              <a
+                href={docUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 text-xs text-(--lb-link) hover:underline"
+              >
+                {t('bots.viewAdapterDocs')}
+                <ArrowUpRight className="size-3.5" />
+              </a>
+            )}
+          </CardHeader>
+          {adapterConfigItems.length > 0 && (
+            <CardContent className="px-4 sm:px-6">
+              <DynamicFormComponent
+                itemConfigList={adapterConfigItems}
+                initialValues={adapterConfigValues as Record<string, object>}
+                onSubmit={stableAdapterConfigCb}
+                systemContext={{
+                  is_wizard: true,
+                  webhook_url: webhookUrl,
+                  onebot_ws_url: webhookUrl
+                    ? webhookUrl.replace(/^http/, 'ws').replace(/\/$/, '') +
+                      '/onebot/v11/ws'
+                    : '',
+                  extra_webhook_url: extraWebhookUrl,
+                  outbound_ips: systemInfo.outbound_ips,
+                }}
+              />
+            </CardContent>
+          )}
+        </Card>
+
+        <aside
+          ref={statusPanel}
           className={cn(
-            'border px-4 py-3',
-            receivedMessageSuccessfully
-              ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/30'
-              : 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30',
+            'min-w-0 space-y-3 lg:sticky lg:top-0',
+            botSaved && 'order-first lg:order-none',
           )}
         >
-          <div className="flex items-start gap-3">
+          <Card className="gap-4 p-5">
             <div
-              className={cn(
-                'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full',
-                receivedMessageSuccessfully ? 'bg-green-500' : 'bg-amber-500',
-              )}
+              className="flex flex-col items-center gap-3 text-center"
+              role="status"
             >
-              {receivedMessageWithoutLangBotAccount ? (
-                <AlertTriangle className="size-3 text-white" />
-              ) : messageReceived ? (
-                <Check className="size-3 text-white" />
-              ) : selectedAdapterName === 'web_page_bot' ? (
-                <MessageSquare className="size-3 text-white" />
-              ) : selectedAdapterName === 'http_bot' ? (
-                <Send className="size-3 text-white" />
-              ) : webhookModeEnabled ? (
-                <Webhook className="size-3 text-white" />
+              {botSaved && !verified && privateMessage ? (
+                <ScenarioArt id="personal-agent" className="h-20" />
               ) : (
-                <Loader2 className="size-3 animate-spin text-white" />
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p
-                className={cn(
-                  'text-sm font-medium',
-                  receivedMessageSuccessfully
-                    ? 'text-green-800 dark:text-green-200'
-                    : 'text-amber-800 dark:text-amber-200',
-                )}
-              >
-                {messageReceived
-                  ? t(
-                      receivedMessageWithoutLangBotAccount
-                        ? 'wizard.botConfig.messageReceivedLocalAccountWarning'
-                        : 'wizard.botConfig.messageReceived',
-                    )
-                  : selectedAdapterName === 'web_page_bot'
-                    ? t('wizard.botConfig.pageBotTestPrompt')
-                    : selectedAdapterName === 'http_bot'
-                      ? t('wizard.botConfig.httpTestPrompt')
-                      : webhookModeEnabled
-                        ? t('wizard.botConfig.webhookTestPrompt')
-                        : t('wizard.botConfig.waitingForMessage')}
-              </p>
-
-              {!messageReceived && webhookModeEnabled && (
-                <div className="mt-3 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <code className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap border bg-background px-2.5 py-2 text-xs">
-                      {webhookUrl}
-                    </code>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="size-9 shrink-0"
-                      onClick={copyWebhookUrl}
-                      title={t('common.copy')}
-                    >
-                      <Copy className="size-4" />
-                    </Button>
-                  </div>
-
-                  {selectedAdapterName === 'http_bot' && (
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <Input
-                        value={testMessage}
-                        onChange={(event) => setTestMessage(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') void sendHttpBotTest();
-                        }}
-                        className="bg-background"
+                <div
+                  aria-hidden="true"
+                  className={cn(
+                    'flex h-20 sm:h-24 w-full items-center justify-center rounded-xl',
+                    verified
+                      ? 'bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
+                      : 'bg-(--lb-selection) text-(--lb-link)',
+                  )}
+                >
+                  {selectedAdapterName && (
+                    <div className="grid size-12 place-items-center rounded-2xl bg-muted">
+                      <AdapterIcon
+                        name={selectedAdapterName}
+                        className="size-8 rounded-lg"
                       />
-                      <Button
-                        type="button"
-                        onClick={() => void sendHttpBotTest()}
-                        disabled={isSendingTest || !testMessage.trim()}
-                        className="shrink-0"
-                      >
-                        {isSendingTest ? (
-                          <Loader2 className="mr-1.5 size-4 animate-spin" />
-                        ) : (
-                          <Send className="mr-1.5 size-4" />
-                        )}
-                        {t('wizard.botConfig.sendHttpTest')}
-                      </Button>
                     </div>
                   )}
+                  <span className="w-9 border-t-2 border-dotted border-current opacity-60" />
+                  <span className="grid size-8 place-items-center rounded-full bg-background">
+                    {verified ? (
+                      <Check className="size-5" strokeWidth={3} />
+                    ) : botSaved ? (
+                      <Loader2 className="size-4 motion-safe:animate-spin" />
+                    ) : (
+                      <MessageCircle className="size-4" />
+                    )}
+                  </span>
+                  <span className="w-9 border-t-2 border-dotted border-current opacity-60" />
+                  <BrandMark
+                    symbol
+                    className="size-12 rounded-2xl bg-card p-2"
+                  />
                 </div>
               )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="grid gap-6 grid-cols-1 lg:grid-cols-2">
-        {/* Left column: Adapter config form */}
-        <div className="space-y-4">
-          <Card>
-            <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <CardTitle className="text-base">
-                  {t('wizard.config.platformConfig', {
-                    platform: adapterLabel,
-                  })}
-                </CardTitle>
-                {selectedAdapterName &&
-                  (() => {
-                    const selectedAdapter = adapters.find(
-                      (a) => a.name === selectedAdapterName,
-                    );
-                    const docUrl = getAdapterDocUrl(
-                      selectedAdapter?.spec.help_links,
-                      i18n.language,
-                    );
-                    return docUrl ? (
-                      <a
-                        href={docUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center text-xs text-primary hover:underline"
-                      >
-                        <ExternalLink className="mr-1 h-3 w-3" />
-                        {t('bots.viewAdapterDocs')}
-                      </a>
-                    ) : null;
-                  })()}
+              <div className="space-y-1.5">
+                <h3
+                  className={cn(
+                    'font-semibold',
+                    verified && 'text-emerald-700 dark:text-emerald-400',
+                  )}
+                >
+                  {verified
+                    ? t('wizard.botConfig.messageReceived')
+                    : botSaved
+                      ? t('wizard.botConfig.awaitingTest')
+                      : t('wizard.botConfig.testConnection')}
+                </h3>
+                {!botSaved ? (
+                  <p className="text-balance text-sm leading-relaxed text-muted-foreground">
+                    {t('wizard.botConfig.beforeTest')}
+                  </p>
+                ) : (
+                  !verified &&
+                  (selectedAdapterName === 'web_page_bot' ? (
+                    <p className="text-sm">
+                      {t('wizard.botConfig.pageBotTestPrompt')}
+                    </p>
+                  ) : selectedAdapterName === 'http_bot' ? (
+                    <p className="text-sm">
+                      {t('wizard.botConfig.httpTestPrompt')}
+                    </p>
+                  ) : (
+                    <>
+                      {webhookModeEnabled && (
+                        <p className="text-sm">
+                          {t('wizard.botConfig.webhookTestPrompt')}
+                        </p>
+                      )}
+                      {privateMessage ? (
+                        <p data-testid="wizard-owner-hint" className="text-sm">
+                          {t('wizard.scenario.ownerHintTitle')}
+                        </p>
+                      ) : (
+                        !webhookModeEnabled && (
+                          <p className="text-sm">
+                            {t('wizard.botConfig.waitingForMessage')}
+                          </p>
+                        )
+                      )}
+                    </>
+                  ))
+                )}
               </div>
-              <p className="text-xs text-muted-foreground">
-                {t('wizard.aiEngine.autoConfirmPermissions')}
+            </div>
+            {botSaved && !verified && hasLogError && (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-lg bg-destructive/5 px-3 py-2 text-xs leading-relaxed text-destructive"
+              >
+                <CircleAlert className="mt-0.5 size-4 shrink-0" />
+                {t('wizard.botConfig.checkSettings')}
               </p>
+            )}
+            {verified && !external && userInfo?.account_type !== 'space' && (
+              <div className="flex gap-2 rounded-lg bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                <p>
+                  {t('wizard.botConfig.messageReceivedLocalAccountWarning')}
+                </p>
+              </div>
+            )}
+            {botSaved && !verified && webhookModeEnabled && (
+              <div className="mt-3 space-y-3">
+                <div className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-background px-2.5 py-2 text-xs">
+                    {webhookUrl}
+                  </code>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="size-9 shrink-0"
+                    onClick={copyWebhookUrl}
+                    title={t('common.copy')}
+                  >
+                    <Copy className="size-4" />
+                  </Button>
+                </div>
+
+                {selectedAdapterName === 'http_bot' && (
+                  <div className="flex flex-col gap-2 sm:flex-row lg:flex-col">
+                    <Input
+                      value={testMessage}
+                      onChange={(event) => setTestMessage(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') void sendHttpBotTest();
+                      }}
+                      aria-label={t('wizard.botConfig.httpTestDefaultMessage')}
+                      className="min-w-0 bg-background"
+                    />
+                    <Button
+                      type="button"
+                      onClick={() => void sendHttpBotTest()}
+                      disabled={isSendingTest || !testMessage.trim()}
+                      className="shrink-0"
+                    >
+                      {isSendingTest ? (
+                        <Loader2 className="mr-1.5 size-4 animate-spin" />
+                      ) : (
+                        <Send className="mr-1.5 size-4" />
+                      )}
+                      {t('wizard.botConfig.sendHttpTest')}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="space-y-2">
               <Button
-                size="sm"
+                variant={botSaved ? 'outline' : 'default'}
                 onClick={onSaveBot}
                 disabled={isSavingBot}
                 className={cn(
-                  'relative w-full shrink-0 overflow-hidden sm:w-auto',
-                  preparingDefault && 'disabled:opacity-100',
+                  'relative w-full shrink-0 overflow-hidden',
+                  preparingDefault &&
+                    'bg-primary text-primary-foreground disabled:opacity-100',
                 )}
                 aria-busy={isSavingBot}
                 aria-live="polite"
@@ -1880,67 +2414,53 @@ function StepBotConfig({
                   )}
                 </span>
               </Button>
-            </CardHeader>
-            {adapterConfigItems.length > 0 && (
-              <CardContent>
-                <DynamicFormComponent
-                  itemConfigList={adapterConfigItems}
-                  initialValues={adapterConfigValues as Record<string, object>}
-                  onSubmit={stableAdapterConfigCb}
-                  systemContext={{
-                    is_wizard: true,
-                    webhook_url: webhookUrl,
-                    onebot_ws_url: webhookUrl
-                      ? webhookUrl.replace(/^http/, 'ws').replace(/\/$/, '') +
-                        '/onebot/v11/ws'
-                      : '',
-                    extra_webhook_url: extraWebhookUrl,
-                    outbound_ips: systemInfo.outbound_ips,
+
+              {!botSaved && !external && (
+                <p className="text-center text-xs leading-relaxed text-muted-foreground">
+                  {t('wizard.aiEngine.autoConfirmPermissions')}
+                </p>
+              )}
+            </div>
+          </Card>
+          {createdBotUuid && (
+            <details
+              ref={logDetails}
+              className="group/log rounded-xl bg-muted/50"
+            >
+              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+                <ScrollText className="size-4" />
+                {t('bots.viewDetailedLogs')}
+                <ChevronDown className="ml-auto size-4 group-open/log:rotate-180" />
+              </summary>
+              {/* Keep the listener mounted while details are closed so verification continues. */}
+              <div className="h-[min(35vh,22rem)] px-3 pb-3 [overflow-wrap:anywhere]">
+                <BotLogListComponent
+                  key={createdBotUuid}
+                  botId={createdBotUuid}
+                  autoExpandImages
+                  hideToolbar
+                  onMessageReceived={onMessageReceived}
+                  onLogUpdate={({ error, imageId }) => {
+                    setHasLogError(error);
+                    if (
+                      imageId !== undefined &&
+                      !verified &&
+                      logDetails.current
+                    )
+                      logDetails.current.open = true;
                   }}
                 />
-              </CardContent>
-            )}
-          </Card>
-
-          {/* Bot saved indicator */}
-          {botSaved && !requiresMessageVerification && (
-            <div className="flex items-center gap-2 px-4 py-3 rounded-lg border border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/30">
-              <div className="w-5 h-5 rounded-full bg-green-500 flex items-center justify-center shrink-0">
-                <Check className="w-3 h-3 text-white" />
               </div>
-              <span className="text-sm text-green-700 dark:text-green-300">
-                {t('wizard.botConfig.botSaved')}
-              </span>
-            </div>
+            </details>
           )}
-        </div>
-
-        {/* Right column: Bot logs */}
-        {createdBotUuid && (
-          <Card className="flex flex-col min-h-[400px]">
-            <CardHeader className="shrink-0">
-              <CardTitle>{t('wizard.botConfig.logsTitle')}</CardTitle>
-              <CardDescription>
-                {t('wizard.botConfig.logsDescription')}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex-1 min-h-0 overflow-hidden">
-              <BotLogListComponent
-                botId={createdBotUuid}
-                autoExpandImages
-                hideToolbar
-                onMessageReceived={onMessageReceived}
-              />
-            </CardContent>
-          </Card>
-        )}
+        </aside>
       </div>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Step 2: Select & Configure AI Engine
+// AI engine selection and configuration
 // ---------------------------------------------------------------------------
 
 const RUNNER_INSTALL_STAGE_LABELS: Record<InstallStage, string> = {
@@ -1987,7 +2507,7 @@ function InstalledRunnerIcon({
 
   if (!iconURL) {
     return (
-      <Blocks className="size-10 shrink-0 rounded-md border bg-muted p-2 text-muted-foreground" />
+      <Blocks className="size-10 shrink-0 rounded-xl bg-muted p-2 text-muted-foreground" />
     );
   }
 
@@ -1995,12 +2515,13 @@ function InstalledRunnerIcon({
     <img
       src={iconURL}
       alt=""
-      className="size-10 shrink-0 rounded-md border bg-muted object-cover"
+      className="size-10 shrink-0 rounded-xl bg-muted object-cover"
     />
   );
 }
 
 function StepAIEngine({
+  allowExternal,
   choice,
   onChoiceChange,
   onOwnModelSelectionChange,
@@ -2022,6 +2543,7 @@ function StepAIEngine({
   runnerConfigValues,
   onRunnerConfigChange,
 }: {
+  allowExternal: boolean;
   choice: AIChoice;
   onChoiceChange: (choice: AIChoice) => void;
   onOwnModelSelectionChange: (selection: OwnModelSelection | null) => void;
@@ -2106,7 +2628,7 @@ function StepAIEngine({
     runnerOptions,
   ]);
 
-  const choices = [
+  const allChoices = [
     {
       id: 'more-features' as const,
       icon: Blocks,
@@ -2126,6 +2648,10 @@ function StepAIEngine({
       description: t('wizard.aiEngine.ownModelDescription'),
     },
   ];
+  // Scenario presets configure the built-in agent; external Runners skip them.
+  const choices = allowExternal
+    ? allChoices
+    : allChoices.filter((item) => item.id !== 'external');
 
   if (choice === 'own-model') {
     return (
@@ -2145,16 +2671,11 @@ function StepAIEngine({
     return (
       <div
         key="ai-engine-choices"
-        className="mx-auto max-w-4xl space-y-6 animate-in fade-in-0 slide-in-from-left-4 duration-300 ease-out motion-reduce:animate-none"
+        className="mx-auto flex min-h-full max-w-4xl flex-col justify-center gap-7 py-4 md:pb-16"
       >
-        <div className="text-center">
-          <h2 className="text-xl font-semibold">
-            {t('wizard.aiEngine.title')}
-          </h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            {t('wizard.aiEngine.optionalDescription')}
-          </p>
-        </div>
+        <h2 className="text-center text-2xl font-semibold tracking-tight">
+          {t('wizard.aiEngine.title')}
+        </h2>
         <ToggleGroup
           type="single"
           value={choice}
@@ -2164,7 +2685,12 @@ function StepAIEngine({
           aria-label={t('wizard.aiEngine.title')}
           variant="outline"
           spacing={3}
-          className="grid w-full grid-cols-1 items-stretch gap-3 md:grid-cols-3"
+          className={cn(
+            'grid w-full grid-cols-1 items-stretch gap-3',
+            choices.length === 3
+              ? 'md:grid-cols-3'
+              : 'mx-auto max-w-xl md:grid-cols-2',
+          )}
         >
           {choices.map((item) => {
             const Icon = item.icon;
@@ -2173,18 +2699,24 @@ function StepAIEngine({
                 key={item.id}
                 value={item.id}
                 aria-label={item.title}
-                className="h-auto min-h-28 w-full items-start justify-start gap-3 rounded-lg border px-4 py-4 text-left whitespace-normal shadow-none hover:bg-muted/40 data-[state=on]:border-[#2288ee]/50 data-[state=on]:bg-blue-50/60 data-[state=on]:text-foreground data-[state=on]:shadow-none dark:data-[state=on]:border-blue-500/50 dark:data-[state=on]:bg-blue-500/10"
+                className="group relative h-auto w-full cursor-pointer justify-start gap-4 rounded-2xl border border-transparent bg-muted p-5 pr-9 text-left whitespace-normal shadow-none hover:border-(--lb-active-border) md:pr-5 hover:bg-card hover:text-foreground data-[state=on]:border-(--lb-active-border) data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-(--lb-shadow-selected-card) md:min-h-48 md:flex-col md:justify-center md:text-center dark:data-[state=on]:bg-card"
               >
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-background text-[#2288ee] shadow-xs">
-                  <Icon className="size-4" />
+                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-muted text-muted-foreground group-data-[state=on]:bg-(--lb-selection) group-data-[state=on]:text-(--lb-link)">
+                  <Icon className="size-6" />
                 </span>
                 <span className="min-w-0 space-y-1.5">
-                  <span className="block text-sm font-medium text-foreground">
+                  <span className="block text-base font-semibold">
                     {item.title}
                   </span>
-                  <span className="block text-sm font-normal leading-relaxed text-muted-foreground">
+                  <span className="block text-sm font-normal text-muted-foreground">
                     {item.description}
                   </span>
+                </span>
+                <span
+                  aria-hidden
+                  className="absolute top-3 right-3 hidden size-5 items-center justify-center rounded-full bg-primary text-primary-foreground group-data-[state=on]:flex"
+                >
+                  <Check className="size-3.5" strokeWidth={3} />
                 </span>
               </ToggleGroupItem>
             );
@@ -2230,7 +2762,7 @@ function StepAIEngine({
       )}
 
       {isRunnerCatalogLoading && marketplaceRunners.length === 0 && (
-        <div className="flex min-h-32 items-center justify-center rounded-md border border-dashed">
+        <div className="flex min-h-32 items-center justify-center rounded-xl bg-muted/60">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
             {t('wizard.aiEngine.loadingCatalog')}
@@ -2280,17 +2812,17 @@ function StepAIEngine({
               <Card
                 key={pluginId}
                 className={cn(
-                  'flex flex-col gap-3 py-4 shadow-none',
+                  'flex flex-col gap-3 border border-transparent bg-muted py-4 shadow-none',
                   !selected && 'min-h-52',
                   isSelected &&
-                    'border-[#2288ee]/50 bg-blue-50/60 dark:border-blue-500/50 dark:bg-blue-500/10',
+                    'border-(--lb-active-border) bg-(--lb-selection)',
                 )}
               >
                 <CardHeader className="flex flex-row items-start gap-3 px-4">
                   <img
                     src={iconUrl}
                     alt=""
-                    className="size-10 shrink-0 rounded-md border bg-muted object-cover"
+                    className="size-10 shrink-0 rounded-xl bg-muted object-cover"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -2389,17 +2921,16 @@ function StepAIEngine({
             <Card
               key={opt.name}
               className={cn(
-                'flex flex-col gap-3 py-4 shadow-none',
+                'flex flex-col gap-3 border border-transparent bg-muted py-4 shadow-none',
                 !selected && 'min-h-52',
-                isSelected &&
-                  'border-[#2288ee]/50 bg-blue-50/60 dark:border-blue-500/50 dark:bg-blue-500/10',
+                isSelected && 'border-(--lb-active-border) bg-(--lb-selection)',
               )}
             >
               <CardHeader className="flex flex-row items-start gap-3 px-4">
                 {author && name ? (
                   <InstalledRunnerIcon author={author} name={name} />
                 ) : (
-                  <Blocks className="size-10 shrink-0 rounded-md border bg-muted p-2 text-muted-foreground" />
+                  <Blocks className="size-10 shrink-0 rounded-xl bg-muted p-2 text-muted-foreground" />
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -2445,7 +2976,7 @@ function StepAIEngine({
         marketplaceRunners.length === 0 &&
         standaloneRunnerOptions.length === 0 &&
         !runnerCatalogError && (
-          <div className="rounded-md border border-dashed p-6 text-center">
+          <div className="rounded-xl bg-muted/60 p-6 text-center">
             <p className="font-medium">
               {t('wizard.aiEngine.noMarketplaceRunners')}
             </p>
@@ -2466,7 +2997,7 @@ function StepAIEngine({
             rel="noopener noreferrer"
           >
             {t('wizard.aiEngine.browseRunners')}
-            <ExternalLink className="size-4" />
+            <ArrowUpRight className="size-4" />
           </a>
         </Button>
       </div>
@@ -2483,29 +3014,27 @@ function StepAIEngine({
           {t('wizard.aiEngine.externalTitle')}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {t(
-            selected
-              ? 'wizard.aiEngine.description'
-              : 'wizard.aiEngine.runnerDescription',
-          )}
+          {t('wizard.aiEngine.runnerDescription')}
         </p>
       </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="shrink-0 self-start"
-        onClick={() => {
-          if (selected) onSelect(null);
-          else onChoiceChange('more-features');
-        }}
-      >
-        <ArrowLeft className="size-4 mr-1.5" />
-        {t(
-          selected
-            ? 'wizard.aiEngine.backToList'
-            : 'wizard.aiEngine.backToChoices',
-        )}
-      </Button>
+      {(selected || allowExternal) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0 self-start"
+          onClick={() => {
+            if (selected) onSelect(null);
+            else onChoiceChange('more-features');
+          }}
+        >
+          <ArrowLeft className="size-4 mr-1.5" />
+          {t(
+            selected
+              ? 'wizard.aiEngine.backToList'
+              : 'wizard.aiEngine.backToChoices',
+          )}
+        </Button>
+      )}
       {selected ? (
         <div className="flex min-h-0 flex-col gap-6 lg:flex-1 lg:flex-row">
           <div className="w-full shrink-0 lg:w-[300px] lg:overflow-y-auto lg:pr-2">
@@ -2542,100 +3071,148 @@ function StepAIEngine({
 }
 
 // ---------------------------------------------------------------------------
-// Step 3: Done
+// Completion and test chat
 // ---------------------------------------------------------------------------
 
-function StepDone() {
+function StepDone({
+  endWizard,
+  botUuid,
+  pipelineUuid,
+  scenarioId,
+  scenario,
+  applied,
+  scenarioAnswers,
+  preview,
+  botName,
+}: {
+  endWizard: typeof leaveWizard;
+  botUuid: string | null;
+  pipelineUuid: string | null;
+  scenarioId: string | null;
+  scenario: OnboardingScenario | null;
+  applied: OnboardingScenarioApplyResult | null;
+  scenarioAnswers: WizardScenarioAnswers;
+  /** What was applied, as last previewed; gone after a reload. */
+  preview: OnboardingScenarioPreview | null;
+  botName: string;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
 
-  const [particles] = useState(() =>
-    Array.from({ length: 30 }, (_, i) => ({
-      id: i,
-      left: Math.random() * 100,
-      delay: Math.random() * 2,
-      duration: 2 + Math.random() * 2,
-      size: 4 + Math.random() * 6,
-      color: [
-        'bg-purple-400',
-        'bg-pink-400',
-        'bg-orange-400',
-        'bg-blue-400',
-        'bg-green-400',
-        'bg-yellow-400',
-      ][Math.floor(Math.random() * 6)],
-    })),
-  );
-
+  const assistantReady = useAssistantReady();
   const [isCompleting, setIsCompleting] = useState(false);
 
-  const handleBack = useCallback(async () => {
-    setIsCompleting(true);
-    try {
-      if (systemInfo.wizard_status === 'none') {
-        await backendClient.updateWizardStatus('completed');
-        systemInfo.wizard_status = 'completed';
+  const botPage = botUuid
+    ? `/home/bots?id=${encodeURIComponent(botUuid)}`
+    : '/home/bots';
+
+  const complete = useCallback(
+    async (target: string, assistantRequest?: string) => {
+      setIsCompleting(true);
+      try {
+        await endWizard('completed');
+      } catch {
+        toast.error(t('wizard.completeSaveError'));
+        setIsCompleting(false);
+        return;
       }
-      // Always clear persisted progress so re-entering starts fresh
-      await backendClient.saveWizardProgress({
-        step: 0,
-        selected_scenario: null,
-        selected_adapter: null,
-        created_bot_uuid: null,
-        created_pipeline_uuid: null,
-        bot_saved: false,
-        selected_runner: null,
-      });
-      systemInfo.wizard_progress = null;
-    } catch {
-      toast.error(t('wizard.completeSaveError'));
+      if (assistantRequest) queueAssistantRequest(assistantRequest);
       setIsCompleting(false);
-      return;
-    }
-    setIsCompleting(false);
-    navigate('/home/bots');
-  }, [navigate, t]);
+      navigate(target, {
+        replace: true,
+        state: assistantRequest
+          ? { assistantHandoff: true }
+          : target === '/home/bots'
+            ? { onboardedBot: botUuid }
+            : null,
+      });
+    },
+    [navigate, botUuid, endWizard, t],
+  );
+
+  const handleBack = useCallback(() => void complete('/home/bots'), [complete]);
+  const bot = scenario
+    ? [botName, extractI18nObject(scenario.label)].join(' · ')
+    : botName;
+  const handleAskAssistant = () =>
+    void complete(botPage, t('wizard.onboarding.refineRequest', { bot }));
+  const handleDiagnose = () =>
+    void complete(botPage, t('wizardUx.diagnoseRequest', { bot }));
+  const handleUseTemplate = useCallback(
+    (item: LibraryWorkflow) =>
+      void complete(
+        `/home/use-workflow?workflow=${encodeURIComponent(item.author)}/${encodeURIComponent(item.name)}`,
+      ),
+    [complete],
+  );
 
   return (
-    <div className="relative flex flex-col items-center justify-center h-full min-h-[400px]">
-      {/* Confetti particles */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {particles.map((p) => (
-          <div
-            key={p.id}
-            className={cn('absolute rounded-full opacity-0', p.color)}
-            style={{
-              left: `${p.left}%`,
-              width: p.size,
-              height: p.size,
-              animation: `wizardConfetti ${p.duration}s ease-out ${p.delay}s forwards`,
-            }}
-          />
-        ))}
+    <div className="mx-auto max-w-lg space-y-4 text-center">
+      <div className="space-y-5 rounded-2xl bg-card p-5 sm:p-8">
+        <ScenarioArt id={scenarioId ?? 'custom'} className="w-36" />
+        <div className="space-y-2">
+          <h2 className="text-2xl font-semibold">{t('wizard.done.title')}</h2>
+          <p className="text-sm text-balance text-muted-foreground">
+            {scenario
+              ? t('wizard.scenario.doneDescription', {
+                  scenario: extractI18nObject(scenario.label),
+                })
+              : t('wizard.done.description')}
+          </p>
+        </div>
+        <WizardTestChat
+          pipelineUuid={pipelineUuid}
+          scenarioId={scenarioId}
+          busy={isCompleting}
+          onDiagnose={assistantReady ? handleDiagnose : undefined}
+        />
+        <WizardNextSteps
+          assistantReady={assistantReady}
+          busy={isCompleting}
+          onAskAssistant={handleAskAssistant}
+          onUseTemplate={handleUseTemplate}
+        />
       </div>
-
-      <PartyPopper className="w-16 h-16 text-primary mb-4" />
-      <h2 className="text-2xl font-bold">{t('wizard.done.title')}</h2>
-      <p className="text-muted-foreground mt-2 text-center max-w-md">
-        {t('wizard.done.description')}
-      </p>
-      <Button className="mt-6" onClick={handleBack} disabled={isCompleting}>
-        {isCompleting && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+      {scenario && applied && (
+        <details data-testid="wizard-done-summary" className="group text-left">
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-2 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <Check className="size-4 shrink-0 text-(--lb-link)" />
+            <span className="truncate">{bot}</span>
+            <ChevronDown className="ml-auto size-4 shrink-0 group-open:rotate-180" />
+          </summary>
+          {preview ? (
+            <BotProfileCard
+              scenario={scenario}
+              preview={preview}
+              groups={scenarioAnswers.group_session_ids ?? []}
+              knowledgeCount={scenarioAnswers.knowledge_base_uuids?.length ?? 0}
+              botName={botName}
+              artClassName="h-20"
+            />
+          ) : (
+            <div className="rounded-(--lb-radius-card) bg-muted/60 p-4">
+              <ScenarioSummaryList
+                scenario={scenario}
+                preview={{ summary: applied.summary }}
+                groups={scenarioAnswers.group_session_ids ?? []}
+                knowledgeCount={
+                  scenarioAnswers.knowledge_base_uuids?.length ?? 0
+                }
+              />
+            </div>
+          )}
+        </details>
+      )}
+      <Button
+        variant="ghost"
+        className="h-11"
+        onClick={handleBack}
+        disabled={isCompleting}
+      >
+        {isCompleting && <Loader2 className="size-4 animate-spin" />}
         {t('wizard.done.backToWorkbench')}
+        <ArrowRight />
       </Button>
-
-      <style>{`
-        @keyframes wizardConfetti {
-          0% {
-            transform: translateY(100vh) rotate(0deg);
-            opacity: 1;
-          }
-          100% {
-            transform: translateY(-20vh) rotate(720deg);
-            opacity: 0;
-          }
-        }
-      `}</style>
     </div>
   );
 }

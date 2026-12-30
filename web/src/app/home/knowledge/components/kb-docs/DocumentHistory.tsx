@@ -160,7 +160,7 @@ export default function DocumentHistory({
         }}
         className="w-full gap-0 sm:max-w-[min(940px,90vw)]"
       >
-        <SheetHeader className="border-b px-6">
+        <SheetHeader className="px-6">
           <SheetTitle className="flex items-center gap-2 text-base">
             <History className="size-4 text-muted-foreground" />
             {t('knowledge.editor.history')}
@@ -180,7 +180,7 @@ export default function DocumentHistory({
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row-reverse">
             <nav
               aria-label={t('knowledge.editor.history')}
-              className="flex shrink-0 gap-1 overflow-x-auto border-b bg-muted/25 p-3 sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-s sm:border-b-0"
+              className="flex shrink-0 gap-1 mx-4 overflow-x-auto rounded-(--lb-radius-card) border border-border/70 bg-muted/60 p-2 sm:mb-4 sm:ms-0 sm:w-56 sm:flex-col sm:overflow-y-auto"
             >
               {versions.map((v, index) => (
                 <button
@@ -195,9 +195,9 @@ export default function DocumentHistory({
                     setSelected(v.version);
                   }}
                   className={cn(
-                    'shrink-0 rounded-lg px-3 py-2.5 text-start text-sm transition-colors hover:bg-muted',
+                    'shrink-0 rounded-lg px-3 py-2.5 text-start text-sm transition-colors hover:bg-background/70',
                     selected === v.version &&
-                      'bg-accent text-accent-foreground',
+                      'bg-(--lb-selection) text-(--lb-link) hover:bg-(--lb-selection)',
                   )}
                 >
                   <span className="flex items-center justify-between gap-3 font-medium">
@@ -228,7 +228,7 @@ export default function DocumentHistory({
                 )}
               </div>
               {canRestore && (
-                <div className="flex justify-end border-t p-4">
+                <div className="flex justify-end border-t border-border/70 p-4">
                   <Button
                     size="sm"
                     disabled={restoring || markdown === null || versionFailed}

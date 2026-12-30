@@ -168,11 +168,8 @@ export function PrimaryBlock({
   children: ReactNode;
 }) {
   return (
-    <section
-      data-guide={guide}
-      className="flex gap-3 rounded-lg border bg-card p-4"
-    >
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background text-primary">
+    <section data-guide={guide} className="flex gap-3 py-2">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-(--lb-link)">
         <Icon className="size-4" />
       </span>
       <div className="min-w-0 flex-1 space-y-3">

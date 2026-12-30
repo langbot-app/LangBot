@@ -148,10 +148,10 @@ export default function TotpAdminResetDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : closeDialog())}
     >
-      <DialogContent className="sm:max-w-[460px]">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[460px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5" />
+          <DialogTitle className="flex items-start gap-2 text-left text-balance">
+            <ShieldCheck className="mt-0.5 size-5 shrink-0" />
             {step === 'confirm'
               ? t('account.totpAdminResetTitle', { user: accountUser })
               : t('account.totpRecoveryCodesTitle')}

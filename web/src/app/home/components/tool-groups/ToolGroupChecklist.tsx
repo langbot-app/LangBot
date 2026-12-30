@@ -107,13 +107,13 @@ export default function ToolGroupChecklist({
       </div>
 
       {tools.length === 0 ? (
-        <div className="flex h-24 items-center justify-center rounded-lg border-2 border-dashed border-border">
+        <div className="flex h-24 items-center justify-center rounded-xl bg-muted/50">
           <p className="text-sm text-muted-foreground">
             {emptyText ?? t('pipelines.runner.noToolsSelected')}
           </p>
         </div>
       ) : providerGroups.length === 0 ? (
-        <div className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+        <div className="rounded-xl bg-muted/50 px-4 py-8 text-center text-sm text-muted-foreground">
           {t('agents.apiToolsNoResults')}
         </div>
       ) : (
@@ -152,18 +152,18 @@ export default function ToolGroupChecklist({
                         onCheckedChange={(next) =>
                           toggleTool(tool.name, next === true)
                         }
-                        aria-label={`Select ${tool.name}`}
+                        aria-label={`${t('common.select')} ${tool.name}`}
                         className="mt-1"
                       />
                       <label
                         htmlFor={id}
                         className="min-w-0 flex-1 cursor-pointer"
                       >
-                        <span className="block truncate text-sm font-medium leading-5">
+                        <span className="block text-sm font-medium leading-5 wrap-anywhere">
                           {tool.name}
                         </span>
                         {tool.human_desc && (
-                          <span className="mt-0.5 block text-xs leading-normal text-muted-foreground">
+                          <span className="mt-0.5 block text-xs leading-normal wrap-anywhere text-muted-foreground">
                             {tool.human_desc}
                           </span>
                         )}

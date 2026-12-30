@@ -84,9 +84,20 @@ export function useFieldLabel() {
       // A whole list, as shown for a run, or a name of the step's own.
       if (
         index === undefined &&
-        ['cases', 'categories', 'fields', 'items', 'rows', 'input'].includes(
-          head,
-        ) &&
+        [
+          'cases',
+          'categories',
+          'fields',
+          'items',
+          'rows',
+          'input',
+          'mode',
+          'table',
+          'action',
+          'filters',
+          'limit',
+          'values',
+        ].includes(head) &&
         i18n.exists(`workflows.${step.type}.${head}`)
       )
         return t(`workflows.${step.type}.${head}`);

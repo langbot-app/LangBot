@@ -1,5 +1,6 @@
 import { spaceLink } from '@/lib/space-link';
 import {
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -32,7 +33,7 @@ import {
   RiCompass3Line,
   RiRobot2Line,
   RiMagicLine,
-  RiArrowRightUpLine,
+  RiArrowRightLine,
 } from '@remixicon/react';
 import styles from './workspace-assistant.module.css';
 import { useTranslation } from 'react-i18next';
@@ -86,11 +87,17 @@ import AssistantApprovalMode, {
 import AssistantPlan from './AssistantPlan';
 import AssistantQuotaNotice from './AssistantQuotaNotice';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
+import { useReportAssistantReady } from './assistant-availability';
 import { ShellBarContext } from '../app-shell/shell-bar';
 import ExternalAgentDialog from './ExternalAgentDialog';
 import AssistantSandbox from './AssistantSandbox';
 import AssistantTurn from './AssistantTurn';
-import { onAskAssistant, onStopAssistant } from './assistant-bridge';
+import {
+  onAskAssistant,
+  onStopAssistant,
+  takeQueuedAssistantRequest,
+} from './assistant-bridge';
+import { usableAssistantModels } from './assistant-models';
 import PageChip, { useMessagePage } from './PageChip';
 import type { ApprovalMode, Conversation, Rating, TurnFeedback } from './types';
 import { useAssistantChanges } from './useAssistantChanges';
@@ -123,10 +130,15 @@ export default function WorkspaceAssistant() {
 
 function AssistantEntry({ storageKey }: { storageKey: string }) {
   const { t } = useTranslation();
+  const reportReady = useReportAssistantReady();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [models, setModels] = useState<ModelRef[]>([]);
   const [localModel, setLocalModel] = useState<ModelRef | undefined>();
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    reportReady(available === true && !failed);
+    return () => reportReady(false);
+  }, [available, failed, reportReady]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [section, setSection] = useState<SettingsSection>('models');
   const [loginBusy, setLoginBusy] = useState(false);
@@ -140,15 +152,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
       try {
         const { models } = await backendClient.getProviderLLMModels();
         if (active && currentCheck === latestCheck) {
-          const usableModels = models.filter(
-            (model) =>
-              !!model.uuid?.trim() &&
-              model.abilities?.includes('func_call') &&
-              (model.provider?.requester !==
-                LANGBOT_MODELS_PROVIDER_REQUESTER ||
-                (userInfo?.account_type === 'space' &&
-                  !systemInfo.disable_models_service)),
-          );
+          const usableModels = usableAssistantModels(models);
           setAvailable(usableModels.length > 0);
           setModels(
             usableModels.map(({ uuid, name, provider }) => ({
@@ -206,7 +210,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
           setSettingsOpen(true);
         }}
         setup={
-          <div className="mx-4 mb-2 shrink-0 border-t pt-3">
+          <div className="mx-4 mb-2 shrink-0 pt-3">
             <p
               className="text-[13px] leading-relaxed text-muted-foreground"
               role={failed ? 'alert' : undefined}
@@ -409,10 +413,10 @@ function AssistantPanel({
         setQrDialogOpen(true);
       } else {
         toast.info(t('assistant.openBotConfig'));
-        navigate(`/home/bots?id=${botId}`);
+        navigate(`/home/bots?id=${botId}&tab=config`);
       }
     } catch {
-      navigate(`/home/bots?id=${botId}`);
+      navigate(`/home/bots?id=${botId}&tab=config`);
     } finally {
       setQrLoadingBotId(null);
     }
@@ -449,7 +453,19 @@ function AssistantPanel({
   const resizeWidth = (width: number) =>
     setPanelWidth(Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, width))));
   const closeTimer = useRef<number | null>(null);
-  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [conversation, setSnapshot] = useState<Conversation | null>(null);
+  // A poll can lag behind a completed stream. Equal revisions still carry
+  // progress for a running turn, so reject only strictly older snapshots.
+  const latestConversation = useRef<Conversation | null>(null);
+  const setConversation = useCallback((next: Conversation) => {
+    const current = latestConversation.current;
+    if (!next?.uuid || !Array.isArray(next.messages)) return false;
+    if (current?.uuid === next.uuid && next.revision < current.revision)
+      return false;
+    latestConversation.current = next;
+    setSnapshot(next);
+    return true;
+  }, []);
   /** Ratings given here, ahead of the next read; null is a rating taken back. */
   const [localFeedback, setLocalFeedback] = useState<
     Record<string, TurnFeedback | null>
@@ -589,18 +605,32 @@ function AssistantPanel({
       window.requestAnimationFrame(() => input.current?.focus());
   }
 
-  useEffect(
-    () =>
-      onAskAssistant((request) => {
-        setText(request);
-        expand();
-        window.requestAnimationFrame(() => {
-          input.current?.focus();
-          input.current?.setSelectionRange(request.length, request.length);
-        });
-      }),
-    [],
-  );
+  useEffect(() => {
+    function fill(request: string) {
+      // Keep a question the user already started when adding a suggestion.
+      setText((draft) =>
+        !draft.trim() || draft === request
+          ? request
+          : draft.endsWith('\n' + request) ||
+              draft.length + request.length + 1 > 8000
+            ? draft
+            : draft + '\n' + request,
+      );
+      expand();
+      window.requestAnimationFrame(() => {
+        input.current?.focus();
+        input.current?.setSelectionRange(
+          input.current.value.length,
+          input.current.value.length,
+        );
+      });
+    }
+    const stop = onAskAssistant(fill);
+    // Handed over by the quick start before the workbench existed.
+    const queued = takeQueuedAssistantRequest();
+    if (queued) fill(queued);
+    return stop;
+  }, []);
 
   useAssistantChanges(conversation);
   const { place, page, leaveOut } = useMessagePage();
@@ -666,7 +696,7 @@ function AssistantPanel({
     }
     void initialize();
     return () => abort.abort();
-  }, [storageKey, canUseModels, initialModelUuid]);
+  }, [storageKey, canUseModels, initialModelUuid, setConversation]);
 
   const panelShown = open && !closing;
   const conversationRunning = conversation?.status === 'running';
@@ -708,8 +738,11 @@ function AssistantPanel({
             url: `/api/v1/assistant/conversations/${conversation.uuid}`,
             signal: controller.current.signal,
           });
-          if (active) {
-            setConversation(latest);
+          if (
+            active &&
+            latest?.uuid === conversation.uuid &&
+            setConversation(latest)
+          ) {
             if (latest.draft) applyDraft(latest.draft);
             setLiveText(latest.progress?.text ?? '');
             setPhase(latest.progress?.phase ?? null);
@@ -736,7 +769,13 @@ function AssistantPanel({
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [conversation?.uuid, sending, panelShown, conversationRunning]);
+  }, [
+    conversation?.uuid,
+    sending,
+    panelShown,
+    conversationRunning,
+    setConversation,
+  ]);
 
   // Switching only changes the policy; a waiting batch still needs its own answer.
   async function changeApprovalMode(mode: ApprovalMode) {
@@ -1190,17 +1229,17 @@ function AssistantPanel({
             ref={expandButton}
             variant={open && !closing ? 'secondary' : 'ghost'}
             size="sm"
-            className="h-7 gap-1.5 px-2 text-xs font-normal"
+            className="h-8 gap-2 px-3 text-[13px] font-medium text-(--lb-link)"
             aria-expanded={open && !closing}
             aria-controls={panelId}
             onClick={open && !closing ? collapse : expand}
           >
             {working ? (
-              <LoaderCircle className="size-3.5 animate-spin text-[#2288ee]" />
+              <img src="/brand/breath-chat.svg" width="18" height="18" alt="" />
             ) : (
               <RiMagicLine
                 aria-hidden="true"
-                className="size-3.5 text-[#2288ee]"
+                className="size-3.5 text-(--lb-link)"
               />
             )}
             {t('assistant.ask')}
@@ -1289,10 +1328,10 @@ function AssistantPanel({
             />
           </div>
           <div className={styles.content}>
-            <header className="flex shrink-0 items-center gap-1.5 px-4 pb-2 pt-3">
+            <header className="@container/assistantbar flex shrink-0 items-center gap-1.5 px-4 pb-2 pt-3">
               <h2
                 id={`${panelId}-title`}
-                className="min-w-0 flex-1 truncate text-sm font-medium"
+                className="min-w-0 flex-1 truncate text-sm font-medium @max-md/assistantbar:sr-only"
               >
                 {t('assistant.title')}
               </h2>
@@ -1304,7 +1343,7 @@ function AssistantPanel({
               >
                 <SelectTrigger
                   aria-label={t('assistant.sessions')}
-                  className="w-32 min-w-0 bg-background px-2 text-xs data-[size=default]:h-7"
+                  className="w-44 min-w-0 bg-background px-2 text-xs data-[size=default]:h-8 @max-md/assistantbar:flex-1"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -1381,47 +1420,49 @@ function AssistantPanel({
             >
               {!conversation?.messages.length && !pendingText && (
                 <div className={styles.welcome}>
-                  <h3 className="text-base font-medium tracking-tight">
+                  <img src="/brand/chat.svg" width="36" height="36" alt="" />
+                  <h3 className="text-base font-semibold tracking-tight">
                     {t('assistant.subtitle')}
                   </h3>
                   <p className="max-w-lg text-[13px] leading-relaxed text-muted-foreground">
                     {t('assistant.welcome')}
                   </p>
                   <div className="-mx-2 grid gap-1 pt-2">
-                    {(['discover', 'build', 'buildWorkflow'] as const).map(
-                      (key) => (
-                        <Button
-                          key={key}
-                          type="button"
-                          variant="ghost"
-                          disabled={busy || !canUseModels}
-                          className={starterClass}
-                          onClick={() => {
-                            setText(t(`assistant.${key}`));
-                            input.current?.focus();
-                          }}
-                        >
-                          {key === 'discover' ? (
-                            <RiCompass3Line
+                    {!text &&
+                      (['discover', 'build', 'buildWorkflow'] as const).map(
+                        (key) => (
+                          <Button
+                            key={key}
+                            type="button"
+                            variant="ghost"
+                            disabled={busy || !canUseModels}
+                            className={starterClass}
+                            onClick={() => {
+                              setText(t(`assistant.${key}`));
+                              input.current?.focus();
+                            }}
+                          >
+                            {key === 'discover' ? (
+                              <RiCompass3Line
+                                aria-hidden="true"
+                                className="text-(--lb-link)"
+                              />
+                            ) : (
+                              <RiMagicLine
+                                aria-hidden="true"
+                                className="text-(--lb-link)"
+                              />
+                            )}
+                            <span className="flex-1">
+                              {t(`assistant.${key}`)}
+                            </span>
+                            <RiArrowRightLine
+                              className="opacity-60"
                               aria-hidden="true"
-                              className="text-[#2288ee]"
                             />
-                          ) : (
-                            <RiMagicLine
-                              aria-hidden="true"
-                              className="text-[#2288ee]"
-                            />
-                          )}
-                          <span className="flex-1">
-                            {t(`assistant.${key}`)}
-                          </span>
-                          <RiArrowRightUpLine
-                            className="opacity-60"
-                            aria-hidden="true"
-                          />
-                        </Button>
-                      ),
-                    )}
+                          </Button>
+                        ),
+                      )}
                     <ExternalAgentDialog
                       onApiIntegration={
                         workspace?.permissions.includes('api_key.manage')
@@ -1436,12 +1477,12 @@ function AssistantPanel({
                       >
                         <RiRobot2Line
                           aria-hidden="true"
-                          className="text-[#2288ee]"
+                          className="text-(--lb-link)"
                         />
                         <span className="flex-1">
                           {t('assistant.externalAgent.title')}
                         </span>
-                        <RiArrowRightUpLine
+                        <RiArrowRightLine
                           className="opacity-60"
                           aria-hidden="true"
                         />
@@ -1519,7 +1560,7 @@ function AssistantPanel({
                 </div>
               ))}
               {conversation && awaitingApproval && (
-                <Card className="gap-3 rounded-xl py-3 shadow-none">
+                <Card className="gap-3 py-3">
                   <CardHeader className="px-3">
                     <CardTitle className="text-sm leading-snug">
                       {conversation.status !== 'checkpoint'
@@ -1559,10 +1600,10 @@ function AssistantPanel({
                         <div
                           key={index}
                           data-testid="assistant-approval-item"
-                          className={`space-y-2 rounded-lg border p-3 ${
+                          className={`space-y-2 rounded-xl p-3 ${
                             isDangerous
-                              ? 'border-destructive/40 bg-destructive/5'
-                              : 'bg-muted/30'
+                              ? 'border border-destructive/40 bg-destructive/5'
+                              : 'bg-muted/70'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -1790,7 +1831,7 @@ function AssistantPanel({
             </div>
             {canUseModels ? (
               <form
-                className={`mx-3 mb-1 flex shrink-0 flex-col gap-1 rounded-xl p-1.5 md:mx-4 ${styles.composer}`}
+                className={`mx-3 mb-1 flex shrink-0 flex-col gap-1 rounded-(--lb-radius-card) p-1.5 md:mx-4 ${styles.composer}`}
                 onSubmit={(event) => {
                   event.preventDefault();
                   void submit();
@@ -1817,7 +1858,7 @@ function AssistantPanel({
                   </div>
                 )}
                 {draggingFiles && (
-                  <div className="rounded-md border border-dashed p-2 text-center text-xs text-muted-foreground">
+                  <div className="rounded-xl bg-muted p-3 text-center text-xs text-muted-foreground">
                     {t('assistant.dropFiles')}
                   </div>
                 )}
@@ -1832,7 +1873,7 @@ function AssistantPanel({
                         <div
                           key={`${file.name}-${index}`}
                           data-testid="assistant-attachment-card"
-                          className="flex h-6 w-36 flex-none min-w-0 items-center gap-1 overflow-hidden rounded-md border bg-background px-1 py-1 text-xs"
+                          className="flex h-6 w-36 flex-none min-w-0 items-center gap-1 overflow-hidden rounded-lg border bg-muted px-1 py-1 text-xs"
                         >
                           {file.preview ? (
                             <img
@@ -1888,7 +1929,7 @@ function AssistantPanel({
                       void submit();
                     }
                   }}
-                  className="max-h-40 min-h-12 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+                  className="[field-sizing:content] max-h-40 min-h-12 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
                 <div className="@container flex w-full items-center gap-1.5">
                   <input
@@ -1995,7 +2036,7 @@ function AssistantPanel({
                     <Button
                       type="submit"
                       size="icon"
-                      className={`size-7 rounded-lg ${styles.send}`}
+                      className="size-8"
                       aria-label={t('assistant.send')}
                       disabled={
                         loading ||

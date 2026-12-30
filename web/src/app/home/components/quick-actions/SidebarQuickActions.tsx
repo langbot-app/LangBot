@@ -40,9 +40,9 @@ function CreateTile({
       data-create-option={option.id}
       onClick={() => onPick(option)}
       className={cn(
-        'group/tile flex w-full items-center rounded-lg text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+        'group/tile flex w-full items-center rounded-lg text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40',
         primary
-          ? 'flex-col justify-center gap-1.5 border border-border/60 px-2 py-3'
+          ? 'flex-col justify-center gap-1.5 bg-muted px-2 py-3'
           : 'flex-col justify-center gap-1 px-1 py-2',
       )}
     >
@@ -127,19 +127,19 @@ export default function SidebarQuickActions({
   const searchButton = (
     <Button
       type="button"
-      variant="outline"
+      variant={collapsed ? 'ghost' : 'outline'}
       size="icon"
       aria-label={t('sidebar.search')}
       aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
       data-testid="sidebar-search-button"
       onClick={() => setSearchOpen(true)}
       className={cn(
-        'size-8 shrink-0 text-muted-foreground hover:text-foreground',
+        'size-9 shrink-0 bg-background text-muted-foreground hover:text-foreground group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:hover:bg-sidebar-accent group-data-[collapsible=icon]:size-10',
         !canCreate &&
-          'w-full justify-start gap-2 px-2.5 group-data-[collapsible=icon]:w-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
+          'w-full justify-start gap-2 px-2.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
       )}
     >
-      <Search className="size-4" />
+      <Search className="size-4 group-data-[collapsible=icon]:size-5" />
       {!canCreate && (
         <>
           <span className="text-sm group-data-[collapsible=icon]:hidden">
@@ -156,7 +156,7 @@ export default function SidebarQuickActions({
   return (
     <>
       <div
-        className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0"
+        className="flex items-center gap-2 px-3 py-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0"
         data-testid="sidebar-quick-actions"
       >
         <Tooltip>
@@ -172,12 +172,13 @@ export default function SidebarQuickActions({
             <PopoverTrigger asChild>
               <Button
                 type="button"
-                variant="outline"
+                variant={collapsed ? 'ghost' : 'outline'}
                 aria-label={t('sidebar.create')}
+                title={collapsed ? t('sidebar.create') : undefined}
                 data-testid="sidebar-create-button"
-                className="h-8 min-w-0 flex-1 justify-center gap-1.5 px-2.5 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:px-0"
+                className="h-9 min-w-0 flex-1 justify-center gap-1.5 bg-background px-2.5 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:hover:bg-sidebar-accent group-data-[collapsible=icon]:size-10 group-data-[collapsible=icon]:data-[state=open]:bg-sidebar-accent group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:px-0"
               >
-                <Plus className="size-4 text-blue-500" />
+                <Plus className="size-4 text-(--lb-link) group-data-[collapsible=icon]:size-5" />
                 <span className="truncate group-data-[collapsible=icon]:hidden">
                   {t('sidebar.create')}
                 </span>
@@ -199,7 +200,6 @@ export default function SidebarQuickActions({
                 <>
                   <div className="my-2 flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
                     <span>{t('sidebar.extensions')}</span>
-                    <span className="h-px flex-1 bg-border" />
                   </div>
                   <div className="grid grid-cols-3 gap-1">
                     {extensions.map((option) => (

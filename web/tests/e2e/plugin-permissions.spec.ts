@@ -181,7 +181,7 @@ test('strict installation supports partial grants and a second confirmation', as
     .click();
   await expect(page).toHaveURL(/id=qa%2Fpermissions/);
   await expect(page.getByText('Needs approval', { exact: true })).toBeVisible();
-  await openPermissions(page);
+  // The installed card goes straight to the requested permission list.
   // Capabilities and workspace operations are separate, searchable tabs.
   await expect(permission(page, 'sandbox')).toBeChecked();
   await page.getByPlaceholder('Search by name or ID…').fill('sandbox');
@@ -346,15 +346,18 @@ test('ungrantable strict permissions are disabled; compatibility cannot partiall
 }) => {
   await mockPermissions(page, { blocked: true });
   await page.goto('/home/extensions?id=qa%2Fpermissions');
+  await page
+    .getByRole('button', { name: 'Review permissions', exact: true })
+    .click();
   await expect(
     page.getByRole('button', { name: 'Grant', exact: true }),
   ).toBeEnabled();
-  await openPermissions(page);
   await expect(permission(page, 'sandbox')).toBeDisabled();
   await expect(permission(page, 'sandbox')).not.toBeChecked();
   await mockPermissions(page, { compatibility: true, blocked: true });
   await page.reload();
   await expect(page.getByText('Needs approval', { exact: true })).toBeVisible();
+  await openPermissions(page);
   await expect(
     page.getByRole('button', { name: 'Grant', exact: true }),
   ).toHaveCount(0);
@@ -363,7 +366,7 @@ test('ungrantable strict permissions are disabled; compatibility cannot partiall
 test('completed installation remains pending instead of claiming activation', async ({
   page,
 }, testInfo) => {
-  await mockPermissions(page);
+  const { writes } = await mockPermissions(page);
   await page.route('**/api/v1/system/tasks?**', (route) =>
     route.fulfill({
       json: {
@@ -406,6 +409,22 @@ test('completed installation remains pending instead of claiming activation', as
   });
   // The review is confirmed in place instead of on another page.
   await expect(dialog.getByTestId('install-permission-review')).toBeVisible();
+  await expect(
+    dialog.getByRole('heading', { name: 'qa/permissions', exact: true }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 690 });
+  const grant = dialog
+    .getByRole('button', { name: 'Grant', exact: true })
+    .first();
+  await grant.click();
+  await expect(
+    page.getByRole('button', { name: /^Grant \d+$/ }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(grant).toBeFocused();
+  expect(writes).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });
 
 test('a confirmation that outlasts the default request timeout still succeeds', async ({
@@ -432,7 +451,6 @@ test('a confirmation that outlasts the default request timeout still succeeds', 
     .getByRole('region', { name: 'Permission confirmation required' })
     .getByRole('button', { name: 'Review permissions', exact: true })
     .click();
-  await openPermissions(page);
   await page.getByRole('button', { name: 'Grant', exact: true }).last().click();
   await page
     .getByRole('dialog')
@@ -468,14 +486,93 @@ test('a failed confirmation shows the backend reason and reloads the saved state
     .getByRole('button', { name: 'Review permissions', exact: true })
     .click();
   await expect(page.getByText('Needs approval', { exact: true })).toBeVisible();
-  await openPermissions(page);
   await page.getByRole('button', { name: 'Grant', exact: true }).last().click();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: /^Grant \d+$/ })
     .click();
   await expect(page.getByText(/plugin environment build failed/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('Needs approval', { exact: true })).toHaveCount(
     0,
   );
+});
+
+test('pending extensions respect filters and wait for approval before querying logs', async ({
+  page,
+}) => {
+  await mockPermissions(page);
+  const calls: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/qa/permissions/logs?')) calls.push(req.url());
+  });
+  await page.goto('/home/extensions');
+  const region = page.getByRole('region', {
+    name: 'Permission confirmation required',
+  });
+  await expect(region).toBeVisible();
+  await expect(page.getByText('qa/permissions', { exact: true })).toHaveCount(
+    1,
+  );
+  await page.getByRole('tab', { name: 'MCP' }).click();
+  await expect(region).toHaveCount(0);
+  await page.getByRole('tab', { name: 'All' }).click();
+  const search = page.getByRole('textbox', {
+    name: 'Search installed extensions',
+  });
+  await search.fill('missing-extension');
+  await expect(region).toHaveCount(0);
+  await search.fill('qa/permissions');
+  await region.getByRole('button', { name: 'Review permissions' }).click();
+  await expect(page.getByText('Needs approval', { exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Logs' })).toHaveCount(0);
+  await expect(permission(page, 'sandbox')).toBeVisible();
+  await page.getByRole('tab', { name: 'Configuration' }).click();
+  await page
+    .getByRole('tabpanel', { name: 'Configuration' })
+    .getByRole('button', { name: 'Review permissions', exact: true })
+    .click({ timeout: 5000 });
+  await expect(permission(page, 'sandbox')).toBeVisible();
+  await expect(
+    page.getByRole('tab', { name: 'Documentation' }),
+  ).toHaveAttribute('aria-selected', 'true');
+  expect(calls).toEqual([]);
+});
+
+test('a plugin page awaiting permission links to its review before loading assets', async ({
+  page,
+}) => {
+  await mockPermissions(page);
+  const plugin = {
+    permission_status: { pending_confirmation: true },
+    manifest: {
+      manifest: {
+        metadata: {
+          author: 'qa',
+          name: 'permissions',
+          label: { en_US: 'Permission fixture' },
+          version: '1.0.0',
+        },
+        spec: {
+          pages: [
+            {
+              id: 'overview',
+              label: { en_US: 'Overview' },
+              path: 'overview.html',
+            },
+          ],
+        },
+      },
+    },
+  };
+  await page.route('**/api/v1/plugins', (route) =>
+    route.fulfill({ json: { code: 0, data: { plugins: [plugin] } } }),
+  );
+  await page.goto('/home/plugin-pages?id=qa%2Fpermissions%2Foverview');
+  await expect(
+    page.getByRole('heading', { name: /Needs approval/ }),
+  ).toBeVisible();
+  await expect(page.locator('iframe')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Review permissions' }).click();
+  await expect(permission(page, 'sandbox')).toBeVisible();
 });

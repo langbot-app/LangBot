@@ -15,27 +15,25 @@ export type NextStepTone = 'success' | 'attention';
  */
 const TONE: Record<
   NextStepTone,
-  { banner: string; title: string; icon: string; list: string; row: string }
+  { banner: string; title: string; icon: string; row: string }
 > = {
   success: {
     banner:
       'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/30',
     title: 'text-green-700 dark:text-green-300',
     icon: 'text-green-600 dark:text-green-400',
-    list: 'divide-green-200 border-green-200 dark:divide-green-900 dark:border-green-900',
-    row: 'text-green-800 hover:bg-green-100/80 focus-visible:ring-green-500 dark:text-green-200 dark:hover:bg-green-900/30',
+    row: 'rounded-lg text-foreground hover:bg-muted focus-visible:ring-ring',
   },
   attention: {
     banner: 'border-amber-500/50 bg-amber-500/5',
     title: 'text-amber-800 dark:text-amber-300',
     icon: 'text-amber-600',
-    list: 'divide-amber-500/20 border-amber-500/20',
     row: 'text-amber-800 hover:bg-amber-500/10 focus-visible:ring-amber-500 dark:text-amber-300',
   },
 };
 
 /**
- * Result banner: a status line, then its actions as rows under a divider.
+ * Show a status line with related actions below.
  * Same shape as the pending-permissions section on the extensions page.
  */
 export function NextStepBanner({
@@ -71,19 +69,17 @@ export function NextStepBanner({
 }
 
 /**
- * Divided list of rows for the bottom of a {@link NextStepBanner}.
+ * Related actions for the bottom of a {@link NextStepBanner}.
  */
 export function NextStepList({
-  tone,
   label,
   children,
 }: {
-  tone: NextStepTone;
   label?: string;
   children: ReactNode;
 }) {
   return (
-    <ul className={cn('divide-y border-t', TONE[tone].list)} aria-label={label}>
+    <ul className="space-y-1 pb-1" aria-label={label}>
       {children}
     </ul>
   );
@@ -179,10 +175,7 @@ export default function PluginInstallFollowUp({
   if (kinds.length === 0) return null;
 
   return (
-    <NextStepList
-      tone="success"
-      label={t('plugins.installProgress.followUp.nextSteps')}
-    >
+    <NextStepList label={t('plugins.installProgress.followUp.nextSteps')}>
       {kinds.map((kind) => {
         const { to, icon: Icon, i18nKey } = FOLLOW_UP_PRESENTATION[kind];
         return (

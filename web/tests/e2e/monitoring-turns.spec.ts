@@ -330,22 +330,32 @@ test.describe('monitoring request contracts', () => {
     page,
   }) => {
     await installLangBotApiMocks(page, { authenticated: true });
-    const pending: Route[] = [];
+    // StrictMode replays the initial effect in development. Match requests
+    // by their actual time window so this also covers the production build.
+    const daily: Route[] = [];
+    const weekly: Route[] = [];
     await page.route('**/api/v1/monitoring/executions?*', (route) => {
-      pending.push(route);
+      const params = new URL(route.request().url()).searchParams;
+      const span =
+        Date.parse(params.get('endTime')!) -
+        Date.parse(params.get('startTime')!);
+      if (span === 24 * 60 * 60 * 1000) daily.push(route);
+      else if (span === 7 * 24 * 60 * 60 * 1000) weekly.push(route);
+      else throw new Error('Unexpected monitoring window');
     });
     await page.goto('/home/monitoring');
-    await expect.poll(() => pending.length).toBe(2);
+    await expect.poll(() => daily.length).toBeGreaterThan(0);
     await page.locator('#monitoring-filter-time').click();
     await page.getByRole('option', { name: /Last 7 days/i }).click();
-    await expect.poll(() => pending.length).toBe(3);
-    await respond(pending[2], 'Latest filter data');
+    await expect.poll(() => weekly.length).toBe(1);
+    await respond(weekly[0], 'Latest filter data');
     // The message-turn view now lives behind its own tab.
     await expect(
       page.getByText('Latest filter data', { exact: true }).first(),
     ).toBeVisible();
-    await respond(pending[0], 'Obsolete filter data');
-    await respond(pending[1], 'Obsolete filter data');
+    for (const route of daily.splice(0)) {
+      await respond(route, 'Obsolete filter data');
+    }
     await page.evaluate(
       () =>
         new Promise<void>((resolve) =>
@@ -358,18 +368,18 @@ test.describe('monitoring request contracts', () => {
     await page
       .getByRole('button', { name: 'Refresh Data', exact: true })
       .click();
-    await expect.poll(() => pending.length).toBe(4);
+    await expect.poll(() => weekly.length).toBe(2);
     await expect(
       page.getByText('Obsolete filter data', { exact: true }),
     ).toHaveCount(0);
     await page.locator('#monitoring-filter-time').click();
     await page.getByRole('option', { name: /Last 24 hours/i }).click();
-    await expect.poll(() => pending.length).toBe(5);
-    await respond(pending[4], 'Current result');
+    await expect.poll(() => daily.length).toBe(1);
+    await respond(daily[0], 'Current result');
     await expect(
       page.getByText('Current result', { exact: true }).first(),
     ).toBeVisible();
-    await pending[3].fulfill({
+    await weekly[1].fulfill({
       status: 500,
       json: { code: 500, msg: 'old failure' },
     });

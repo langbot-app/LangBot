@@ -113,6 +113,11 @@ export default function MonitoringFilters({
   const workspace = useCurrentWorkspace()?.workspace.uuid;
   const [bots, setBots] = useState<Bot[]>([]);
   const [processors, setProcessors] = useState<Processor[]>([]);
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const matchingProcessors = processors.filter((item) =>
+    item.name?.toLowerCase().includes(query),
+  );
   const [loadingBots, setLoadingBots] = useState(false);
   const [loadingProcessors, setLoadingProcessors] = useState(false);
 
@@ -285,7 +290,7 @@ export default function MonitoringFilters({
   ];
   const changed = active.length > 0 || timeRange !== 'last24Hours';
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 @max-md/monitoring:flex-nowrap @max-xs/monitoring:gap-1">
       <Select
         value={timeRange === 'custom' ? '' : timeRange}
         onValueChange={handleTimeRangeChange}
@@ -293,7 +298,7 @@ export default function MonitoringFilters({
         <SelectTrigger
           id="monitoring-filter-time"
           aria-label={t('monitoring.filters.timeRange')}
-          className="h-9 w-auto max-w-48 min-w-0 gap-2 @max-md/monitoring:max-w-28 @max-md/monitoring:px-2.5 [&>svg]:shrink-0"
+          className="h-9 w-auto max-w-48 min-w-0 gap-2 @max-md/monitoring:max-w-36 @max-md/monitoring:px-2 @max-md/monitoring:gap-1 [&>svg]:shrink-0"
           title={
             timeRange === 'custom' && customDateRange
               ? `${customDateRange.from.toLocaleString(uiLocale())} – ${customDateRange.to.toLocaleString(uiLocale())}`
@@ -472,13 +477,17 @@ export default function MonitoringFilters({
             >
               {t('monitoring.filters.processor')}
             </Label>
-            <Popover>
+            <Popover
+              onOpenChange={(open) => {
+                if (!open) setSearch('');
+              }}
+            >
               <PopoverTrigger asChild>
                 <Button
                   id="monitoring-filter-processor"
                   variant="outline"
                   disabled={loadingProcessors}
-                  className="h-9 w-full justify-between font-normal"
+                  className="h-9 w-full justify-between bg-muted font-normal"
                 >
                   <span className="truncate">
                     {selectedPipelines.length
@@ -493,69 +502,95 @@ export default function MonitoringFilters({
               <PopoverContent
                 align="start"
                 aria-label={t('monitoring.filters.processor')}
-                className="max-h-96 w-72 overflow-y-auto p-2"
+                collisionPadding={8}
+                className="flex max-h-[min(24rem,var(--radix-popover-content-available-height))] w-[min(20rem,calc(100vw-1rem))] flex-col gap-1 p-2"
               >
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="mb-1 w-full justify-start"
-                  onClick={() => onPipelinesChange([])}
-                >
-                  {t('monitoring.filters.allProcessors')}
-                </Button>
-                {['pipeline', 'agent', 'workflow', 'event_processor'].map(
-                  (kind) => {
-                    const group = processors.filter(
-                      (item) => item.kind === kind,
-                    );
-                    if (!group.length) return null;
-                    const selected = group.filter((item) =>
-                      selectedPipelines.includes(item.uuid),
-                    ).length;
-                    return (
-                      <div key={kind} className="border-t py-2">
-                        <label className="mb-1 flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted">
-                          <Checkbox
-                            checked={
-                              selected === group.length
-                                ? true
-                                : selected
-                                  ? 'indeterminate'
-                                  : false
-                            }
-                            onCheckedChange={(checked) =>
-                              toggleProcessors(
-                                group.map((item) => item.uuid),
-                                checked === true,
-                              )
-                            }
-                          />
-                          <span className="flex-1">
-                            {t(
-                              `monitoring.execution.kind.${kind === 'event_processor' ? 'processor' : kind}`,
-                            )}
-                          </span>
-                          <span>{t('agents.apiToolsSelectAll')}</span>
-                        </label>
-                        {group.map((item) => (
-                          <label
-                            key={item.uuid}
-                            className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-muted"
-                          >
+                {processors.length > 5 && (
+                  <Input
+                    type="search"
+                    aria-label={t('common.search')}
+                    placeholder={t('common.search')}
+                    className="h-9 shrink-0"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                )}
+                <div className="min-h-0 overflow-y-auto">
+                  {query && !matchingProcessors.length && (
+                    <p
+                      role="status"
+                      className="py-6 text-center text-sm text-muted-foreground"
+                    >
+                      {t('sidebar.searchEmpty')}
+                    </p>
+                  )}
+                  {!query && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="mb-1 w-full justify-start"
+                      onClick={() => onPipelinesChange([])}
+                    >
+                      {t('monitoring.filters.allProcessors')}
+                    </Button>
+                  )}
+                  {['pipeline', 'agent', 'workflow', 'event_processor'].map(
+                    (kind) => {
+                      const group = matchingProcessors.filter(
+                        (item) => item.kind === kind,
+                      );
+                      if (!group.length) return null;
+                      const selected = group.filter((item) =>
+                        selectedPipelines.includes(item.uuid),
+                      ).length;
+                      return (
+                        <div key={kind} className="py-2">
+                          <label className="mb-1 flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted">
                             <Checkbox
-                              checked={selectedPipelines.includes(item.uuid)}
+                              checked={
+                                selected === group.length
+                                  ? true
+                                  : selected
+                                    ? 'indeterminate'
+                                    : false
+                              }
                               onCheckedChange={(checked) =>
-                                toggleProcessors([item.uuid], checked === true)
+                                toggleProcessors(
+                                  group.map((item) => item.uuid),
+                                  checked === true,
+                                )
                               }
                             />
-                            <span aria-hidden="true">{item.emoji}</span>
-                            <span className="truncate">{item.name}</span>
+                            <span className="flex-1">
+                              {t(
+                                `monitoring.execution.kind.${kind === 'event_processor' ? 'processor' : kind}`,
+                              )}
+                            </span>
+                            <span>{t('agents.apiToolsSelectAll')}</span>
                           </label>
-                        ))}
-                      </div>
-                    );
-                  },
-                )}
+                          {group.map((item) => (
+                            <label
+                              key={item.uuid}
+                              className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-muted"
+                            >
+                              <Checkbox
+                                checked={selectedPipelines.includes(item.uuid)}
+                                onCheckedChange={(checked) =>
+                                  toggleProcessors(
+                                    [item.uuid],
+                                    checked === true,
+                                  )
+                                }
+                              />
+                              <span aria-hidden="true">{item.emoji}</span>
+                              <span className="truncate">{item.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      );
+                    },
+                  )}
+                </div>
               </PopoverContent>
             </Popover>
           </div>

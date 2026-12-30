@@ -58,13 +58,13 @@ export default function AssistantOverlay({
           role="status"
           data-testid="workflow-draft"
           className={cn(
-            'absolute bottom-6 left-1/2 max-w-[calc(100%-2rem)] -translate-x-1/2 flex-row items-center gap-2.5 rounded-full py-1.5 pr-1.5 pl-4 text-sm whitespace-nowrap shadow-lg',
+            'absolute bottom-6 left-1/2 max-w-[calc(100%-2rem)] -translate-x-1/2 flex-row items-center gap-2.5 py-1.5 pr-1.5 pl-4 text-sm whitespace-nowrap shadow-(--lb-shadow-popup)',
             styles.pill,
           )}
         >
           <RiMagicLine
             aria-hidden="true"
-            className={cn('size-4 shrink-0 text-[#2288ee]', styles.mark)}
+            className={cn('size-4 shrink-0 text-(--lb-link)', styles.mark)}
           />
           <span className="min-w-0 truncate">
             <span className="font-medium">
@@ -88,7 +88,7 @@ export default function AssistantOverlay({
             type="button"
             variant="secondary"
             size="sm"
-            className="h-8 shrink-0 rounded-full px-3 text-xs @max-3xl/editor:h-9"
+            className="h-8 shrink-0 px-3 text-xs @max-3xl/editor:h-9"
             onClick={onStop}
           >
             <Square className="size-3 fill-current" />

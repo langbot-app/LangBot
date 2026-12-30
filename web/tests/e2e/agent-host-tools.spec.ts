@@ -68,7 +68,7 @@ test('ordinary Agent follows new tools after unrelated saves and remembers exclu
     await page.getByRole('button', { name: /^Plugins/ }).click();
     await page.getByPlaceholder('Search tools…').fill('powercontext');
   }
-  await page.goto('/home/agents?id=agent-host-tools');
+  await page.goto('/home/agents?id=agent-host-tools&tab=config');
   await page
     .getByRole('switch', { name: 'Can set reminders', exact: true })
     .click();

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { installLangBotApiMocks } from './fixtures/langbot-api';
+import { chooseWizardScenario } from './fixtures/wizard';
 
 const qrPlatforms = [
   {
@@ -86,8 +87,11 @@ async function createDraftBot(page: Page, adapterLabel: string) {
     .getByRole('button', { name: new RegExp(adapterLabel) })
     .click();
   await page.locator('input[name="name"]').fill(`${adapterLabel} Bot`);
-  await page.getByRole('button', { name: /^Submit$/ }).click();
+  await page.getByRole('button', { name: /^Create draft$/ }).click();
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+  await expect(page.getByTestId('bot-overview')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Start$/ })).toHaveCount(0);
+  await page.getByTestId('open-platform').click();
 }
 
 test.describe('wizard and QR platform regressions', () => {
@@ -131,9 +135,7 @@ test.describe('wizard and QR platform regressions', () => {
       });
     });
     await page.goto('/wizard');
-    await expect(
-      page.getByRole('heading', { name: 'Select a Platform' }),
-    ).toBeVisible();
+    await chooseWizardScenario(page);
     await expect(
       page.getByRole('button', {
         name: /Reply to messages|Welcome new members/,
@@ -151,6 +153,116 @@ test.describe('wizard and QR platform regressions', () => {
     await expect(
       page.getByRole('button', { name: 'Confirm, Create Bot' }),
     ).toBeEnabled();
+  });
+
+  test('searches translated platform names and supports keyboard selection on mobile', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installLangBotApiMocks(page, { authenticated: true });
+    const adapter = adapterWithQrLogin('lark', 'Lark', 'feishu');
+    adapter.label.zh_Hans = '飞书';
+    await page.route('**/api/v1/platform/adapters', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: ok({
+          adapters: [
+            adapter,
+            adapterWithQrLogin('other', 'Other platform', 'weixin'),
+          ],
+        }),
+      }),
+    );
+    await page.goto('/wizard');
+    const personal = page.getByTestId('wizard-scenario-personal-agent');
+    await expect(personal).toBeInViewport();
+    await expect(page.getByTestId('wizard-scenario-explore')).toBeInViewport();
+    await personal.press('Space');
+    await expect(page.getByTestId('wizard-scenario-highlights')).toContainText(
+      'Only the owner',
+    );
+    const next = page.getByRole('button', { name: 'Next' });
+    await expect(next).toBeInViewport();
+    await next.click();
+
+    const search = page.getByRole('searchbox', { name: 'Search platforms' });
+    await search.fill('unknown');
+    await expect(page.getByText('No matching adapters found')).toBeVisible();
+    await search.fill(' 飞书 ');
+    await expect(page.getByText('Other platform')).toHaveCount(0);
+    const lark = page.getByRole('button', { name: 'Lark', exact: true });
+    await lark.press('Enter');
+    await expect(lark).toHaveAttribute('aria-pressed', 'true');
+    await search.clear();
+    await expect(lark).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      page.getByRole('button', { name: 'Confirm, Create Bot' }),
+    ).toBeEnabled();
+  });
+
+  test('shows adapter descriptions on hover and focus without selecting the adapter', async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { authenticated: true });
+    const adapter = adapterWithQrLogin('lark', 'Lark', 'feishu');
+    Object.assign(adapter.spec, { community_maintained: true });
+    await page.route('**/api/v1/platform/adapters', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: ok({ adapters: [adapter] }),
+      }),
+    );
+    await page.goto('/wizard');
+    await chooseWizardScenario(page);
+    const info = page.getByRole('button', { name: 'Lark · Description' });
+    const tooltip = page.getByRole('tooltip');
+    const select = page.getByRole('button', { name: 'Lark', exact: true });
+    await expect(tooltip).toHaveCount(0);
+    await expect(page.getByText('Community maintained')).toHaveCount(0);
+    await info.hover();
+    await expect(tooltip.getByText('Community maintained')).toBeVisible();
+    await expect(tooltip).toContainText(adapter.description.en_US);
+    await expect(select).toHaveAttribute('aria-pressed', 'false');
+    await select.hover();
+    await expect(tooltip).toHaveCount(0);
+    await select.click();
+    await info.focus();
+    await expect(tooltip).toContainText(adapter.description.en_US);
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toHaveCount(0);
+    await expect(select).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test.describe('touch platform picker', () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+    test('tapping the info icon toggles the full name and description without selecting', async ({
+      page,
+    }) => {
+      await installLangBotApiMocks(page, { authenticated: true });
+      const label = 'Long platform name that does not fit on a small phone';
+      const adapter = adapterWithQrLogin('lark', label, 'feishu');
+      await page.route('**/api/v1/platform/adapters', (route) =>
+        route.fulfill({
+          contentType: 'application/json',
+          body: ok({ adapters: [adapter] }),
+        }),
+      );
+      await page.goto('/wizard');
+      await chooseWizardScenario(page);
+      const name = page.getByText(label, { exact: true });
+      await expect(name).toHaveCSS('white-space', 'nowrap');
+      const info = page.getByRole('button', { name: label + ' · Description' });
+      const tooltip = page.getByRole('tooltip');
+      await info.tap();
+      await expect(tooltip).toContainText(label);
+      await expect(tooltip).toContainText(adapter.description.en_US);
+      await info.tap();
+      await expect(tooltip).toHaveCount(0);
+      await expect(
+        page.getByRole('button', { name: 'Confirm, Create Bot' }),
+      ).toBeDisabled();
+    });
   });
 
   test('old non-message drafts start fresh without modifying their Agent or bot', async ({
@@ -187,9 +299,11 @@ test.describe('wizard and QR platform regressions', () => {
       }
     });
     await page.goto('/wizard');
+    // A retired-scenario draft is dropped; the wizard starts over.
     await expect(
-      page.getByRole('heading', { name: 'Select a Platform' }),
+      page.getByRole('heading', { name: 'What should your bot do?' }),
     ).toBeVisible();
+    await chooseWizardScenario(page);
     await expect(
       page.getByRole('button', { name: 'Confirm, Create Bot' }),
     ).toBeDisabled();
@@ -298,6 +412,7 @@ test.describe('wizard and QR platform regressions', () => {
     });
 
     await page.goto('/wizard');
+    await chooseWizardScenario(page);
     await page.getByText('Page Bot', { exact: true }).click();
     await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
 
@@ -506,6 +621,7 @@ test.describe('wizard and QR platform regressions', () => {
     );
 
     await page.goto('/wizard');
+    await chooseWizardScenario(page);
     await page.getByText('HTTP Bot', { exact: true }).click();
     await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
     await page
@@ -528,7 +644,7 @@ test.describe('wizard and QR platform regressions', () => {
   });
 
   for (const accountType of ['local', 'space'] as const) {
-    test(`creates only a message pipeline after message verification and valid Runner configuration for ${accountType}`, async ({
+    test(`configures an external runner before enabling the bot and verifying a message for ${accountType}`, async ({
       page,
     }) => {
       await installLangBotApiMocks(page, {
@@ -647,51 +763,115 @@ test.describe('wizard and QR platform regressions', () => {
         });
       });
 
-      await page.goto('/wizard');
-      await page.getByText('Playwright Adapter', { exact: true }).click();
-      await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
-      await page.getByRole('button', { name: 'Save & Enable Bot' }).click();
-      await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled();
-      messageReceived = true;
-      await expect(
-        page.getByRole('button', { name: 'Next', exact: true }),
-      ).toBeEnabled();
-      const localWarning = page.getByText(
-        'The bot-side connection is configured correctly and received an IM message. Because you are not signed in with a LangBot Account, model calls may fail; continue to the next step to add your own model.',
-        { exact: true },
+      let draft: Record<string, unknown> | null = null;
+      await page.route('**/api/v1/system/wizard/progress', async (route) => {
+        draft = route.request().postDataJSON();
+        await route.fulfill({ contentType: 'application/json', body: ok({}) });
+      });
+      await page.route('**/api/v1/system/info', (route) =>
+        route.fulfill({
+          contentType: 'application/json',
+          body: ok({
+            version: 'frontend-smoke',
+            edition: 'community',
+            wizard_status: 'none',
+            cloud_service_url: 'https://space.langbot.app',
+            enable_marketplace: true,
+            wizard_progress: draft,
+          }),
+        }),
       );
-      if (accountType === 'local') await expect(localWarning).toBeVisible();
-      else await expect(localWarning).toHaveCount(0);
-      await page.getByRole('button', { name: 'Next' }).click();
+      const unexpected: string[] = [];
+      page.on('request', (r) => {
+        if (
+          /recommended-model|onboarding\/scenarios\/.*\/(apply|preview)|plugins\/install\/marketplace/.test(
+            r.url(),
+          )
+        )
+          unexpected.push(r.url());
+      });
+      await page.goto('/wizard');
+      await page.getByTestId('wizard-scenario-external').click();
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      await next.click();
       await expect(
         page.getByText('Use the default setup', { exact: true }),
-      ).toBeVisible();
-      await page
-        .getByText('Connect an External Agent', { exact: true })
-        .click();
+      ).toHaveCount(0);
+      await expect(next).toBeDisabled();
       await page
         .locator('[data-slot="card"]')
         .filter({ has: page.getByText('External Runner', { exact: true }) })
         .getByRole('button', { name: 'Use This Runner' })
         .click();
 
-      const deployButton = page.getByRole('button', {
-        name: 'Create & Deploy',
-      });
-      await expect(deployButton).toBeDisabled();
-      await page.getByRole('textbox').fill('app-real-api-key');
-      await expect(deployButton).toBeEnabled();
+      await expect(next).toBeDisabled();
+      const key = page.locator('input[name="api-key"]');
+      await key.fill('app-real-api-key');
+      await next.click();
+      await expect
+        .poll(() => draft)
+        .toMatchObject({
+          step: 1,
+          selected_scenario: 'external',
+          selected_runner: 'external-runner',
+        });
+      expect(JSON.stringify(draft)).not.toContain('app-real-api-key');
+      if (accountType === 'local') {
+        // Back navigation keeps the in-memory form. Reload requires re-entering unsaved secrets.
+        await page.getByRole('button', { name: 'Previous' }).click();
+        await expect(key).toHaveValue('app-real-api-key');
+        await next.click();
+        await expect.poll(() => draft).toMatchObject({ step: 1 });
+        await page.reload();
+        await expect(key).not.toHaveValue('app-real-api-key');
+        await expect(next).toBeDisabled();
+        await key.fill('app-real-api-key');
+        await next.click();
+      }
+      await page.getByText('Playwright Adapter', { exact: true }).click();
+      await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
       const bindingRequest = page.waitForRequest(
         (request) =>
           request.method() === 'PUT' &&
           new URL(request.url()).pathname === '/api/v1/pipelines/pipeline-1',
       );
-      await deployButton.click();
+      await page.getByRole('button', { name: 'Save & Enable Bot' }).click();
+      await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled();
+      await expect(
+        page.getByText(
+          'The bot is enabled. Send it a message in your chat app.',
+          { exact: true },
+        ),
+      ).toBeVisible();
+      messageReceived = true;
+      await expect(
+        page.getByRole('button', { name: 'Next', exact: true }),
+      ).toBeEnabled();
       const body = (await bindingRequest).postDataJSON();
       expect(body.config.ai.runner.id).toBe('external-runner');
       expect(body.config.ai.runner_config['external-runner']['api-key']).toBe(
         'app-real-api-key',
       );
+      await expect(
+        page.getByText(/Your bot may not reply without/),
+      ).toHaveCount(0);
+      await expect
+        .poll(() => draft)
+        .toMatchObject({
+          step: 2,
+          bot_saved: true,
+          message_received: true,
+          selected_runner: 'external-runner',
+        });
+      if (accountType === 'space') {
+        await page.reload();
+        await expect(
+          page.getByRole('button', { name: 'Re-save Configuration' }),
+        ).toBeVisible();
+        await expect(next).toBeEnabled();
+      }
+      await next.click();
+      expect(unexpected).toEqual([]);
       await expect(
         page.getByRole('button', { name: 'Back to Workbench' }),
       ).toBeVisible();
@@ -724,7 +904,7 @@ test.describe('wizard and QR platform regressions', () => {
       await page.route(`**${qrPlatform.apiBase}`, async (route) => {
         expect(route.request().method()).toBe('POST');
         expect(new URL(route.request().url()).origin).toBe(
-          'http://127.0.0.1:4173',
+          new URL(page.url()).origin,
         );
         expect(route.request().headers()['authorization']).toBe(
           'Bearer playwright-token',
@@ -753,7 +933,7 @@ test.describe('wizard and QR platform regressions', () => {
         });
       });
 
-      await page.goto('/home/bots?id=new');
+      await page.goto('/home/bots?id=new&manual=1');
       await createDraftBot(page, qrPlatform.label);
       await page.getByRole('button', { name: /^Start$/ }).click();
 
@@ -791,7 +971,7 @@ test.describe('wizard and QR platform regressions', () => {
       await route.fulfill({ status: 503, body: 'unavailable' });
     });
 
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await createDraftBot(page, qrPlatform.label);
     await page.getByRole('button', { name: /^Start$/ }).click();
 

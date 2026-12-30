@@ -365,7 +365,7 @@ export default function ProviderForm({
                       }
                       aria-expanded={isOpen}
                       className={cn(
-                        'flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
+                        'flex h-10 w-full items-center justify-between rounded-(--lb-radius-button) border border-input bg-muted px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
                         isOpen && 'ring-2 ring-ring ring-offset-2',
                       )}
                     >
@@ -406,7 +406,7 @@ export default function ProviderForm({
                       }}
                     >
                       {/* Search input */}
-                      <div className="flex shrink-0 items-center border-b px-3">
+                      <div className="flex shrink-0 items-center px-3">
                         <Search className="mr-2 h-4 w-4 shrink-0 opacity-50" />
                         <input
                           ref={searchInputRef}
@@ -551,7 +551,8 @@ export default function ProviderForm({
           {providerId && mutableProviderLoaded && onProviderDeleted && (
             <Button
               type="button"
-              variant="destructive"
+              variant="ghost"
+              className="px-2 text-destructive hover:bg-destructive/10 hover:text-destructive"
               disabled={
                 isDeleting ||
                 form.formState.isSubmitting ||
@@ -565,7 +566,15 @@ export default function ProviderForm({
               {t('common.delete')}
             </Button>
           )}
-          <div className="ml-auto flex flex-col gap-2 sm:flex-row">
+          <div className="ml-auto flex max-w-full flex-wrap justify-end gap-2 only:w-full only:flex-col-reverse sm:only:w-auto sm:only:flex-row">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isDeleting}
+              onClick={onFormCancel}
+            >
+              {t('common.cancel')}
+            </Button>
             {(!isCodex || !savedProviderId || login.phase === 'connected') && (
               <Button
                 type="submit"
@@ -584,14 +593,6 @@ export default function ProviderForm({
                   : t('common.save')}
               </Button>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isDeleting}
-              onClick={onFormCancel}
-            >
-              {t('common.cancel')}
-            </Button>
           </div>
         </DialogFooter>
         <AlertDialog
@@ -605,6 +606,9 @@ export default function ProviderForm({
               <AlertDialogHeader>
                 <AlertDialogTitle>{t('common.delete')}</AlertDialogTitle>
                 <AlertDialogDescription>
+                  <span className="mb-1 block font-medium text-foreground wrap-anywhere">
+                    {form.formState.defaultValues?.name}
+                  </span>
                   {t('models.deleteProviderCascadeConfirmation')}
                 </AlertDialogDescription>
               </AlertDialogHeader>

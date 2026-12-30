@@ -128,11 +128,16 @@ async function mockPluginConfig(
     return route.fulfill({ json: { code: 0, data: { deleted: true } } });
   });
   await page.goto('/home/extensions?id=qa%2Ffiles');
+  await expect(
+    page.getByRole('tab', { name: 'Documentation' }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('input[name="name"]')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Configuration' }).click();
   await expect(page.getByText('old_logo.png')).toBeVisible();
   return { saves, deletes, detailReads, revisions };
 }
 
-test('a restarting plugin opens its configuration automatically without a write', async ({
+test('a restarting plugin opens the requested configuration after loading without a write', async ({
   page,
 }) => {
   const { saves, deletes, detailReads } = await mockPluginConfig(page, {
@@ -142,6 +147,19 @@ test('a restarting plugin opens its configuration automatically without a write'
   await expect(page.locator('input[name="name"]')).toHaveValue('demo');
   expect(saves).toEqual([]);
   expect(deletes).toEqual([]);
+});
+
+test('checking documentation preserves the plugin draft without writing it', async ({
+  page,
+}) => {
+  const { saves } = await mockPluginConfig(page);
+  const name = page.locator('input[name="name"]');
+  await name.fill('Draft name');
+  await page.getByRole('tab', { name: 'Documentation' }).click();
+  await expect(name).toBeHidden();
+  await page.getByRole('tab', { name: 'Configuration' }).click();
+  await expect(name).toHaveValue('Draft name');
+  expect(saves).toEqual([]);
 });
 
 async function upload(page: Page, field: string, name: string) {

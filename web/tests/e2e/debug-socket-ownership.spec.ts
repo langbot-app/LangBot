@@ -144,7 +144,7 @@ test('a cancelled native handshake cannot disable the replacement debug session'
     });
     await installLangBotApiMocks(page, { authenticated: true });
     await page.goto(
-      `http://127.0.0.1:${frontendPort}/home/pipelines?id=pipeline-workbench`,
+      `http://127.0.0.1:${frontendPort}/home/pipelines?id=pipeline-workbench&tab=config`,
     );
     const debug = page.getByRole('region', { name: 'Debug Chat' });
     await expect.poll(() => authenticated).toEqual(['person']);
@@ -202,7 +202,7 @@ test('an attachment stays in the chat that started the upload', async ({
       json: { code: 0, data: { file_id: 'private-key' } },
     });
   });
-  await page.goto('/home/pipelines?id=pipeline-workbench');
+  await page.goto('/home/pipelines?id=pipeline-workbench&tab=config');
   const chat = page.getByRole('region', { name: 'Debug Chat' });
   const group = chat.getByRole('button', { name: 'Group Chat' });
   const text = chat.locator('textarea');

@@ -23,28 +23,36 @@ const KNOWN_CAPABILITIES = [
 
 export function EngineIcon({
   pluginId,
+  marketplaceURL,
   className = 'size-5',
 }: {
   pluginId?: string | null;
+  marketplaceURL?: string;
   className?: string;
 }) {
   const [author, name] = (pluginId ?? '').split('/');
-  const url = useInstalledPluginIcon(author, name);
-  const [failed, setFailed] = useState<string>();
-  if (url && url !== failed)
-    return (
-      <img
-        src={url}
-        alt=""
-        onError={() => setFailed(url)}
-        className={`${className} shrink-0 rounded object-cover`}
-      />
-    );
+  const url = useInstalledPluginIcon(author, name, marketplaceURL);
+  const [loaded, setLoaded] = useState<string>();
+  const ready = !!url && url === loaded;
   return (
-    <BookOpen
-      className={`${className} shrink-0 text-muted-foreground`}
+    <span
+      className={`${className} grid shrink-0 place-items-center overflow-hidden`}
       aria-hidden="true"
-    />
+    >
+      {!ready && (
+        <BookOpen className="col-start-1 row-start-1 size-full text-muted-foreground" />
+      )}
+      {url && (
+        <img
+          key={url}
+          src={url}
+          alt=""
+          onLoad={() => setLoaded(url)}
+          onError={() => setLoaded(undefined)}
+          className={`col-start-1 row-start-1 size-full min-h-0 min-w-0 rounded object-contain ${ready ? '' : 'invisible'}`}
+        />
+      )}
+    </span>
   );
 }
 

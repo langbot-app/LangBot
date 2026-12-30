@@ -90,7 +90,10 @@ export default function VectorIndexSettings({
         </p>
       )}
       {running && (
-        <div role="status" className="space-y-1 text-sm text-muted-foreground">
+        <div
+          role="status"
+          className="space-y-2 rounded-xl bg-muted p-3 text-sm text-muted-foreground"
+        >
           <p>
             {state.status === 'enabling'
               ? t('knowledge.vectorIndex.building', {
@@ -101,7 +104,7 @@ export default function VectorIndexSettings({
           </p>
           {state.status === 'enabling' && state.total > 0 && (
             <progress
-              className="h-1.5 w-full"
+              className="block h-1.5 w-full overflow-hidden rounded-full appearance-none bg-border accent-primary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-border [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary"
               value={state.processed}
               max={state.total}
               aria-label={t('knowledge.enableVectors')}
@@ -110,7 +113,7 @@ export default function VectorIndexSettings({
         </div>
       )}
       {state.status === 'failed' && !choice && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-destructive/5 px-3 py-2 text-sm">
           <span role="alert" className="text-destructive">
             {t('knowledge.vectorIndex.failed')}
           </span>

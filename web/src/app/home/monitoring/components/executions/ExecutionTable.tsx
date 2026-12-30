@@ -1,3 +1,4 @@
+import './run-list.css';
 import React, { useContext } from 'react';
 import {
   Bot,
@@ -140,7 +141,7 @@ export function useWorkflowName(): (uuid: string) => string | undefined {
 }
 
 const PLUGIN_BADGE =
-  'border-violet-200/70 bg-violet-50/70 text-violet-700 dark:border-violet-800/50 dark:bg-violet-950/30 dark:text-violet-300';
+  'bg-violet-50/70 text-violet-700 dark:bg-violet-950/30 dark:text-violet-300';
 
 export function ExecutionKindBadge({ row }: { row: ExecutionRow }) {
   const { t } = useTranslation();
@@ -168,7 +169,7 @@ export function ExecutionKindBadge({ row }: { row: ExecutionRow }) {
     return (
       <Badge
         variant="outline"
-        className="gap-1 whitespace-nowrap border-indigo-200/70 bg-indigo-50/70 text-indigo-700 dark:border-indigo-800/50 dark:bg-indigo-950/30 dark:text-indigo-300"
+        className="gap-1 whitespace-nowrap bg-indigo-50/70 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-300"
         data-testid="execution-kind-workflow"
       >
         <Network className="size-3 shrink-0" aria-hidden="true" />
@@ -185,10 +186,10 @@ export function ExecutionKindBadge({ row }: { row: ExecutionRow }) {
           : Puzzle;
     const color =
       row.handling === 'command'
-        ? 'border-sky-200/70 bg-sky-50/70 text-sky-700 dark:border-sky-800/50 dark:bg-sky-950/30 dark:text-sky-300'
+        ? 'bg-sky-50/70 text-sky-700 dark:bg-sky-950/30 dark:text-sky-300'
         : row.handling === 'policy'
-          ? 'border-amber-200/70 bg-amber-50/70 text-amber-700 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-300'
-          : 'border-violet-200/70 bg-violet-50/70 text-violet-700 dark:border-violet-800/50 dark:bg-violet-950/30 dark:text-violet-300';
+          ? 'bg-amber-50/70 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300'
+          : 'bg-violet-50/70 text-violet-700 dark:bg-violet-950/30 dark:text-violet-300';
     return (
       <Badge variant="outline" className={`gap-1 whitespace-nowrap ${color}`}>
         <Icon className="size-3 shrink-0" aria-hidden="true" />
@@ -206,12 +207,12 @@ export function ExecutionKindBadge({ row }: { row: ExecutionRow }) {
           : CircleDashed;
   const color =
     row.target_kind === 'pipeline'
-      ? 'border-blue-200/70 bg-blue-50/70 text-blue-700 dark:border-blue-800/50 dark:bg-blue-950/30 dark:text-blue-300'
+      ? 'bg-blue-50/70 text-blue-700 dark:bg-blue-950/30 dark:text-blue-300'
       : row.target_kind === 'agent'
-        ? 'border-emerald-200/70 bg-emerald-50/70 text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-300'
+        ? 'bg-emerald-50/70 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300'
         : ['processor', 'event_processor'].includes(row.target_kind)
-          ? 'border-amber-200/70 bg-amber-50/70 text-amber-700 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-300'
-          : 'border-border bg-muted/40 text-muted-foreground';
+          ? 'bg-amber-50/70 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300'
+          : 'bg-muted/40 text-muted-foreground';
   return (
     <Badge variant="outline" className={`gap-1 whitespace-nowrap ${color}`}>
       <Icon className="size-3 shrink-0" aria-hidden="true" />
@@ -265,7 +266,7 @@ function FilteredStageBadge({ stage }: { stage: string }) {
     <Badge
       variant="outline"
       title={stage}
-      className="whitespace-nowrap border-amber-200/70 bg-amber-50/70 text-amber-700 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-300"
+      className="whitespace-nowrap bg-amber-50/70 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300"
     >
       {stage
         ? t('monitoring.execution.filteredByStage', { stage: label })
@@ -301,7 +302,7 @@ export function PluginHandledBadge({
     <Badge
       variant="outline"
       title={hook ?? undefined}
-      className="whitespace-nowrap border-violet-200/70 bg-violet-50/70 text-violet-700 dark:border-violet-800/50 dark:bg-violet-950/30 dark:text-violet-300"
+      className="whitespace-nowrap bg-violet-50/70 text-violet-700 dark:bg-violet-950/30 dark:text-violet-300"
     >
       {hook
         ? t('monitoring.execution.badges.pluginIntercepted', {
@@ -323,11 +324,11 @@ export function policyItemLabel(
 }
 
 const POLICY_BADGE =
-  'whitespace-nowrap border-amber-200/70 bg-amber-50/70 text-amber-700 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-300';
+  'whitespace-nowrap bg-amber-50/70 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300';
 const COMMAND_BADGE =
-  'whitespace-nowrap border-sky-200/70 bg-sky-50/70 text-sky-700 dark:border-sky-800/50 dark:bg-sky-950/30 dark:text-sky-300';
+  'whitespace-nowrap bg-sky-50/70 text-sky-700 dark:bg-sky-950/30 dark:text-sky-300';
 const DENIED_BADGE =
-  'whitespace-nowrap border-red-200/70 bg-red-50/70 text-red-700 dark:border-red-800/50 dark:bg-red-950/30 dark:text-red-300';
+  'whitespace-nowrap bg-red-50/70 text-red-700 dark:bg-red-950/30 dark:text-red-300';
 
 /**
  * How the bot handled the message: system/plugin command, permission denial,
@@ -406,18 +407,27 @@ export default function ExecutionTable({
     // The page hands this table a fixed-height region: the table's own scroll
     // container takes that height so the header stays sticky while rows scroll
     // under it.
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border">
-      <Table containerClassName="min-h-0 flex-1 overflow-y-auto">
-        <TableHeader className="bg-card sticky top-0 z-10">
+    <div
+      data-testid="run-list"
+      className="run-list flex h-full min-h-0 flex-col overflow-hidden rounded-xl"
+    >
+      <Table containerClassName="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:auto]">
+        <TableHeader className="bg-muted sticky top-0 z-10">
           <TableRow>
-            <TableHead>{t('monitoring.execution.columns.time')}</TableHead>
-            <TableHead>{t('monitoring.execution.columns.target')}</TableHead>
+            <TableHead className="run-time">
+              {t('monitoring.execution.columns.time')}
+            </TableHead>
+            <TableHead className="run-target">
+              {t('monitoring.execution.columns.target')}
+            </TableHead>
             <TableHead>{t('monitoring.unified.inputs')}</TableHead>
-            <TableHead>{t('monitoring.execution.columns.status')}</TableHead>
-            <TableHead className="text-right">
+            <TableHead className="run-status">
+              {t('monitoring.execution.columns.status')}
+            </TableHead>
+            <TableHead className="run-duration text-right">
               {t('monitoring.execution.columns.duration')}
             </TableHead>
-            <TableHead className="text-right">
+            <TableHead className="run-tokens text-right">
               {t('monitoring.execution.columns.tokens')}
             </TableHead>
           </TableRow>
@@ -425,6 +435,16 @@ export default function ExecutionTable({
         <TableBody>
           {rows.map((row) => {
             const selected = selectedId === row.id;
+            const timestamp =
+              row.created_at_ms == null
+                ? null
+                : formatDateTime(new Date(row.created_at_ms));
+            const trigger = executionTargetLabel(row, t);
+            const message = row.input_preview || trigger || '—';
+            const target =
+              row.source === 'event'
+                ? eventRowTitle(row, t, workflowName)
+                : executionProcessorLabel(row);
             return (
               <TableRow
                 key={`${row.source}-${row.id}`}
@@ -432,7 +452,7 @@ export default function ExecutionTable({
                 tabIndex={0}
                 aria-pressed={selected}
                 data-state={selected ? 'selected' : undefined}
-                className="cursor-pointer data-[state=selected]:bg-muted"
+                className="cursor-pointer data-[state=selected]:bg-(--lb-selection)"
                 onClick={() => onSelect(row)}
                 onKeyDown={(
                   event: React.KeyboardEvent<HTMLTableRowElement>,
@@ -443,39 +463,38 @@ export default function ExecutionTable({
                   }
                 }}
               >
-                <TableCell className="whitespace-nowrap text-muted-foreground">
-                  {row.created_at_ms == null
-                    ? '—'
-                    : formatDateTime(new Date(row.created_at_ms))}
+                <TableCell className="run-time text-[13px] tabular-nums text-muted-foreground">
+                  {timestamp ?? '—'}
                 </TableCell>
-                <TableCell>
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
+                <TableCell className="run-target">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <div className="flex min-w-0 items-center gap-2">
                       <ExecutionKindBadge row={row} />
-                      <span className="truncate font-medium">
-                        {row.source === 'event'
-                          ? eventRowTitle(row, t, workflowName)
-                          : executionProcessorLabel(row)}
+                      <span className="truncate font-medium" title={target}>
+                        {target}
                       </span>
                     </div>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {t('monitoring.execution.triggeredBy', {
-                        trigger: executionTargetLabel(row, t),
-                      })}
-                    </span>
+                    {trigger && message !== trigger && (
+                      <span
+                        className="truncate text-xs text-muted-foreground"
+                        title={trigger}
+                      >
+                        {t('monitoring.execution.triggeredBy', { trigger })}
+                      </span>
+                    )}
                   </div>
                 </TableCell>
-                <TableCell className="max-w-xs">
-                  <div className="line-clamp-2 break-words text-sm">
-                    {row.input_preview || executionTargetLabel(row, t) || '—'}
+                <TableCell className="run-input">
+                  <div className="line-clamp-2 text-sm wrap-anywhere">
+                    {message}
                   </div>
-                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                  <div className="mt-1 truncate text-xs text-muted-foreground empty:hidden">
                     {[row.bot_name, row.user_name || row.user_id]
                       .filter(Boolean)
                       .join(' · ')}
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell className="run-status">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge status={row.status_group}>
                       {executionStatusLabel(row, t)}
@@ -488,15 +507,23 @@ export default function ExecutionTable({
                     <ExecutionHandlingBadge row={row} />
                   </div>
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="run-duration text-right tabular-nums">
                   {row.duration_ms == null
                     ? '—'
                     : formatRunDuration(row.duration_ms)}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {row.usage?.total_tokens != null
-                    ? row.usage.total_tokens.toLocaleString(uiLocale())
-                    : '—'}
+                <TableCell className="run-tokens text-right tabular-nums">
+                  {row.usage?.total_tokens != null ? (
+                    <>
+                      {row.usage.total_tokens.toLocaleString(uiLocale())}
+                      <span className="run-unit">
+                        {' '}
+                        {t('monitoring.execution.columns.tokens')}
+                      </span>
+                    </>
+                  ) : (
+                    '—'
+                  )}
                 </TableCell>
               </TableRow>
             );

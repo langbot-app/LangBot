@@ -113,20 +113,22 @@ export function FeedbackStatsCards({ stats, loading }: FeedbackStatsProps) {
     },
     {
       title: t('monitoring.feedback.satisfactionRate'),
-      value: stats ? `${stats.satisfactionRate}%` : '0%',
+      value: stats?.totalFeedback ? `${stats.satisfactionRate}%` : '—',
       icon: <Smile className="h-4 w-4" />,
       // The rate is the one feedback metric that is good or bad on its own, so
       // its tile keeps encoding the verdict (as it did before the restyle).
-      variant: (stats && stats.satisfactionRate >= 80
-        ? 'success'
-        : stats && stats.satisfactionRate >= 50
-          ? 'warning'
-          : 'danger') as 'success' | 'warning' | 'danger',
+      variant: (!stats?.totalFeedback
+        ? 'default'
+        : stats.satisfactionRate >= 80
+          ? 'success'
+          : stats.satisfactionRate >= 50
+            ? 'warning'
+            : 'danger') as FeedbackCardProps['variant'],
     },
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 rounded-(--lb-radius-card) bg-muted/60 p-1 @4xl/monitoring:grid-cols-4">
       {cards.map((card, index) => (
         <FeedbackCard
           key={index}

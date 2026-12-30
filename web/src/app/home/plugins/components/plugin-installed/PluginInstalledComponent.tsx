@@ -1,5 +1,6 @@
 import {
   useState,
+  useRef,
   useEffect,
   useCallback,
   forwardRef,
@@ -12,9 +13,13 @@ import PluginSpaceUploadDialog from './PluginSpaceUploadDialog';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import styles from '@/app/home/plugins/plugins.module.css';
-import { backendClient, getCloudServiceClientSync } from '@/app/infra/http';
+import {
+  backendClient,
+  getCloudServiceClientSync,
+  useCurrentWorkspace,
+} from '@/app/infra/http';
+import LoadErrorState from '@/components/LoadErrorState';
 import { isNewerVersion } from '@/app/utils/versionCompare';
 import {
   Dialog,
@@ -39,7 +44,6 @@ import {
   Search,
   Server,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -113,7 +117,7 @@ const PluginInstalledComponent = forwardRef<
 >(({ searchQuery = '', onClearSearch }, ref) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { addTask, setSelectedTaskId } = usePluginInstallTasks();
+  const { addTask, selectedTask, setSelectedTaskId } = usePluginInstallTasks();
   const [filterType, setFilterType] = useState<FilterType>('all');
   const {
     refreshPlugins,
@@ -125,7 +129,11 @@ const PluginInstalledComponent = forwardRef<
   const { refresh: refreshTombstones, restore: restorePlugin } =
     usePluginTombstone();
   const [extensionList, setExtensionList] = useState<ExtensionCardVO[]>([]);
+  const canManage =
+    !!useCurrentWorkspace()?.permissions.includes('resource.manage');
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const operationTrigger = useRef<HTMLButtonElement>(null);
   const [showOperationModal, setShowOperationModal] = useState(false);
   const [operationType, setOperationType] = useState<ExtensionOperationType>(
     ExtensionOperationType.DELETE,
@@ -155,7 +163,7 @@ const PluginInstalledComponent = forwardRef<
         const client = getCloudServiceClientSync();
 
         const [extensionsResp, marketplacePlugins] = await Promise.all([
-          backendClient.getExtensions().catch(() => ({ extensions: [] })),
+          backendClient.getExtensions(),
           client.getAllMarketplacePlugins().catch(() => []),
         ]);
 
@@ -218,7 +226,14 @@ const PluginInstalledComponent = forwardRef<
                 author: '',
                 label: server.name.replace(/__/g, '/'),
                 name: server.name,
-                description: '',
+                description:
+                  server.readme
+                    ?.trim()
+                    .split('\n')
+                    .find(
+                      (line: string) => line.trim() && !line.startsWith('#'),
+                    )
+                    ?.trim() ?? '',
                 version: '',
                 enabled: server.enable,
                 type: 'mcp',
@@ -247,13 +262,17 @@ const PluginInstalledComponent = forwardRef<
           }
         }
 
+        setLoadError(false);
         setExtensionList(sortExtensionsWithDebugFirst(extensions));
         // Keep the unloaded-plugin summary in step with the list (e.g. after
         // an unloaded plugin was deleted).
         if (!silent) void refreshTombstones();
       } catch (error) {
         console.error('Failed to fetch extension list:', error);
-        if (!silent) setExtensionList([]);
+        if (!silent) {
+          setExtensionList([]);
+          setLoadError(true);
+        }
       } finally {
         if (!silent) setLoading(false);
       }
@@ -289,11 +308,20 @@ const PluginInstalledComponent = forwardRef<
       navigate(`/home/skills?id=${encodeURIComponent(extension.id)}`);
     } else {
       const extensionId = `${extension.author}/${extension.name}`;
-      navigate(`/home/extensions?id=${encodeURIComponent(extensionId)}`);
+      const review = extension.permission_status?.pending_confirmation
+        ? '&tab=permissions'
+        : '';
+      navigate(
+        `/home/extensions?id=${encodeURIComponent(extensionId)}${review}`,
+      );
     }
   }
 
-  function handleExtensionDelete(extension: ExtensionCardVO) {
+  function handleExtensionDelete(
+    extension: ExtensionCardVO,
+    trigger: HTMLButtonElement | null,
+  ) {
+    operationTrigger.current = trigger;
     setTargetExtension(extension);
     setOperationType(ExtensionOperationType.DELETE);
     setShowOperationModal(true);
@@ -301,7 +329,11 @@ const PluginInstalledComponent = forwardRef<
     asyncTask.reset();
   }
 
-  function handleExtensionUpdate(extension: ExtensionCardVO) {
+  function handleExtensionUpdate(
+    extension: ExtensionCardVO,
+    trigger: HTMLButtonElement | null,
+  ) {
+    operationTrigger.current = trigger;
     setTargetExtension(extension);
     setOperationType(ExtensionOperationType.UPDATE);
     setShowOperationModal(true);
@@ -381,7 +413,7 @@ const PluginInstalledComponent = forwardRef<
   const matches = extensionList.filter(
     (ext) =>
       !normalizedQuery ||
-      [ext.label, ext.name, ext.author, ext.description].some((field) =>
+      [ext.id, ext.label, ext.name, ext.author, ext.description].some((field) =>
         field?.toLowerCase().includes(normalizedQuery),
       ),
   );
@@ -399,7 +431,7 @@ const PluginInstalledComponent = forwardRef<
       )
     : FilterOptions.filter(({ value }) => value === filterType);
 
-  const getDeleteConfirmMessage = () => {
+  const getOperationConfirmMessage = () => {
     if (!targetExtension) return '';
     if (targetExtension.type === 'mcp') {
       return t('mcp.confirmDeleteServer');
@@ -407,40 +439,62 @@ const PluginInstalledComponent = forwardRef<
     if (targetExtension.type === 'skill') {
       return t('skills.deleteConfirmation');
     }
-    return t('plugins.confirmDeletePlugin', {
-      author: targetExtension.author,
-      name: targetExtension.name,
-    });
+    return t(
+      operationType === ExtensionOperationType.UPDATE
+        ? 'plugins.confirmUpdatePlugin'
+        : 'plugins.confirmDeletePlugin',
+      {
+        author: targetExtension.author,
+        name: targetExtension.name,
+      },
+    );
   };
 
-  const pendingPermissionExtensions = extensionList.filter(
+  // Review is a state of an installation. Keep it in the current filter and
+  // render each card once, even when a batch of legacy plugins needs review.
+  const pendingPermissionExtensions = filteredExtensions.filter(
     (extension) => extension.permission_status?.pending_confirmation,
+  );
+  const renderCard = (vo: ExtensionCardVO) => (
+    <ExtensionCardComponent
+      key={vo.type + ':' + vo.id}
+      cardVO={vo}
+      canManage={canManage}
+      onCardClick={() => handleExtensionClick(vo)}
+      onDeleteClick={handleExtensionDelete}
+      onUpgradeClick={vo.type === 'plugin' ? handleExtensionUpdate : undefined}
+      onUploadToSpace={() => setSpaceUploadTarget(vo)}
+      onRestoreClick={() => void restorePlugin(vo.author, vo.name)}
+    />
   );
 
   return (
     <>
-      <div className="mx-3 mb-4 flex shrink-0 items-center justify-between gap-2 border-b">
+      <div className="mx-1 mb-4 flex shrink-0 items-center justify-between gap-2 @lg:mx-5">
         <Tabs
           value={filterType}
           onValueChange={(value) => setFilterType(value as FilterType)}
           className="min-w-0"
         >
           <TabsList
-            className="h-10 gap-3 rounded-none bg-transparent p-0 @[30rem]:gap-6"
+            className={
+              styles.catalogChoices +
+              ' max-w-full justify-start overflow-x-auto bg-transparent p-0'
+            }
             aria-label={t('market.filters.technicalType')}
           >
             {FilterOptions.map(({ value, labelKey, icon: Icon }) => (
               <TabsTrigger
                 key={value}
                 value={value}
-                className={styles.formatTab}
+                className="flex-none gap-1 px-1.5 text-xs @[22rem]:gap-1.5 @[22rem]:px-2 @[22rem]:text-sm @[36rem]:px-3"
               >
                 {Icon && <Icon className="hidden size-4 @[34rem]:block" />}
                 {t(labelKey)}
                 {!loading && (
                   <span
                     aria-hidden
-                    className="hidden rounded-md bg-muted px-1.5 text-xs font-normal tabular-nums text-muted-foreground @[26rem]:inline"
+                    className="hidden text-xs font-normal tabular-nums text-muted-foreground @[26rem]:inline"
                   >
                     {byType[value].length}
                   </span>
@@ -466,7 +520,7 @@ const PluginInstalledComponent = forwardRef<
         <Button
           variant={showGrouped ? 'secondary' : 'ghost'}
           size="icon"
-          className="size-8 @[46rem]:hidden"
+          className="size-8 aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link) @[46rem]:hidden"
           aria-label={t('plugins.groupByType')}
           title={t('plugins.groupByType')}
           aria-pressed={showGrouped}
@@ -476,67 +530,11 @@ const PluginInstalledComponent = forwardRef<
           <Layers3 />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-4 @lg:px-5">
         <div className="mb-4 flex flex-col gap-3 empty:hidden">
           <PluginTombstoneSummary />
           <PluginIdlePolicyNotice />
         </div>
-        {pendingPermissionExtensions.length > 0 && (
-          <section
-            aria-label={t('pluginPermissions.pending')}
-            className="mb-4 rounded-lg border border-amber-500/50 bg-amber-500/5"
-          >
-            <div className="flex items-center gap-2 px-4 pt-3 pb-2">
-              <ShieldAlert className="size-4 text-amber-600" />
-              <h2 className="text-sm font-semibold">
-                {t('pluginPermissions.pending')}
-              </h2>
-              <span className="text-xs text-muted-foreground">
-                {t('pluginPermissions.pendingCount', {
-                  count: pendingPermissionExtensions.length,
-                })}
-              </span>
-            </div>
-            <ul className="divide-y divide-amber-500/20 border-t border-amber-500/20">
-              {pendingPermissionExtensions.map((extension) => (
-                <li
-                  key={extension.id}
-                  className="flex items-center justify-between gap-3 px-4 py-2"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-sm font-medium">
-                      {extension.label}
-                    </span>
-                    <span className="truncate font-mono text-xs text-muted-foreground">
-                      {extension.author}/{extension.name}
-                    </span>
-                    {extension.permission_status?.compatibility_mode && (
-                      <Badge
-                        variant="outline"
-                        className="h-5 shrink-0 border-amber-500/60 px-1.5 text-[11px] text-amber-700 dark:text-amber-400"
-                      >
-                        {t('pluginPermissions.undeclared')}
-                      </Badge>
-                    )}
-                  </div>
-                  <Button
-                    size="sm"
-                    className="group shrink-0 bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-amber-950 dark:hover:bg-amber-400"
-                    onClick={() => handleExtensionClick(extension)}
-                    aria-label={t('pluginPermissions.reviewLabel')}
-                  >
-                    <ShieldCheck aria-hidden="true" />
-                    {t('pluginPermissions.review')}
-                    <ArrowRight
-                      className="transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
-                      aria-hidden="true"
-                    />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
         <Dialog
           open={showOperationModal}
           onOpenChange={(open) => {
@@ -547,55 +545,72 @@ const PluginInstalledComponent = forwardRef<
             }
           }}
         >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
+          <DialogContent
+            className="max-h-[85dvh] overflow-y-auto sm:max-w-md"
+            onCloseAutoFocus={(event) => {
+              if (operationTrigger.current?.isConnected && !selectedTask) {
+                event.preventDefault();
+                operationTrigger.current.focus();
+              }
+            }}
+          >
+            <DialogHeader className="text-left">
+              <DialogTitle className="pr-6 leading-snug wrap-anywhere">
                 {operationType === ExtensionOperationType.DELETE
                   ? t('plugins.deleteConfirm')
                   : t('plugins.updateConfirm')}
               </DialogTitle>
             </DialogHeader>
-            <DialogDescription>
-              {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-                <div className="flex flex-col gap-4">
-                  <div>{getDeleteConfirmMessage()}</div>
-                  {operationType === ExtensionOperationType.DELETE &&
-                    targetExtension?.type === 'plugin' && (
-                      <div className="flex items-center space-x-2">
-                        <Checkbox
-                          id="delete-data"
-                          checked={deleteData}
-                          onCheckedChange={(checked) =>
-                            setDeleteData(checked === true)
-                          }
-                        />
-                        <label
-                          htmlFor="delete-data"
-                          className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
-                        >
-                          {t('plugins.deleteDataCheckbox')}
-                        </label>
-                      </div>
-                    )}
-                </div>
-              )}
-              {asyncTask.status === AsyncTaskStatus.RUNNING && (
-                <div>
-                  {operationType === ExtensionOperationType.DELETE
-                    ? t('plugins.deleting')
-                    : t('plugins.updating')}
-                </div>
-              )}
-              {asyncTask.status === AsyncTaskStatus.ERROR && (
-                <div>
-                  {operationType === ExtensionOperationType.DELETE
-                    ? t('plugins.deleteError')
-                    : t('plugins.updateError')}
-                  <div className="text-red-500">{asyncTask.error}</div>
-                </div>
-              )}
+            <DialogDescription asChild>
+              <div className="min-w-0 wrap-anywhere">
+                {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      {targetExtension && targetExtension.type !== 'plugin' && (
+                        <span className="mb-1 block font-medium text-foreground">
+                          {targetExtension.label || targetExtension.name}
+                        </span>
+                      )}
+                      {getOperationConfirmMessage()}
+                    </div>
+                    {operationType === ExtensionOperationType.DELETE &&
+                      targetExtension?.type === 'plugin' && (
+                        <div className="flex items-center space-x-2">
+                          <Checkbox
+                            id="delete-data"
+                            checked={deleteData}
+                            onCheckedChange={(checked) =>
+                              setDeleteData(checked === true)
+                            }
+                          />
+                          <label
+                            htmlFor="delete-data"
+                            className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
+                          >
+                            {t('plugins.deleteDataCheckbox')}
+                          </label>
+                        </div>
+                      )}
+                  </div>
+                )}
+                {asyncTask.status === AsyncTaskStatus.RUNNING && (
+                  <div>
+                    {operationType === ExtensionOperationType.DELETE
+                      ? t('plugins.deleting')
+                      : t('plugins.updating')}
+                  </div>
+                )}
+                {asyncTask.status === AsyncTaskStatus.ERROR && (
+                  <div>
+                    {operationType === ExtensionOperationType.DELETE
+                      ? t('plugins.deleteError')
+                      : t('plugins.updateError')}
+                    <div className="text-red-500">{asyncTask.error}</div>
+                  </div>
+                )}
+              </div>
             </DialogDescription>
-            <DialogFooter>
+            <DialogFooter className="flex-row flex-wrap justify-end">
               {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
                 <Button
                   variant="outline"
@@ -661,9 +676,11 @@ const PluginInstalledComponent = forwardRef<
             <Loader2 className="size-4 animate-spin" />
             {t('plugins.loadingExtensions')}
           </div>
+        ) : loadError ? (
+          <LoadErrorState onRetry={() => void getExtensionList()} />
         ) : filteredExtensions.length === 0 ? (
           <div className="flex min-h-[48vh] flex-col items-center justify-center gap-3 text-center">
-            <div className="rounded-xl border bg-muted/50 p-3 text-muted-foreground">
+            <div className="rounded-xl bg-muted p-3 text-muted-foreground">
               {normalizedQuery ? (
                 <Search className="size-6" />
               ) : (
@@ -677,6 +694,20 @@ const PluginInstalledComponent = forwardRef<
                   })
                 : t('plugins.noExtensionInstalled')}
             </p>
+            {!normalizedQuery && canManage && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  navigate(
+                    '/home/add-extension' +
+                      (filterType === 'all' ? '' : '?type=' + filterType),
+                  )
+                }
+              >
+                {t('plugins.marketplace')}
+                <ArrowRight />
+              </Button>
+            )}
             {normalizedQuery && (
               <Button variant="outline" size="sm" onClick={onClearSearch}>
                 {t('common.clear')}
@@ -685,38 +716,43 @@ const PluginInstalledComponent = forwardRef<
           </div>
         ) : (
           <div className="flex flex-col gap-6">
-            {groups.map(({ value, labelKey, icon: Icon }) => (
-              <div key={showGrouped ? value : 'flat'}>
-                {showGrouped && (
-                  <h3 className="mb-2.5 flex items-center gap-2 text-sm font-medium">
-                    {Icon && <Icon className="size-4 text-muted-foreground" />}
-                    {t(labelKey)}
-                    <span className="text-xs text-muted-foreground">
-                      {byType[value].length}
-                    </span>
-                  </h3>
-                )}
+            {pendingPermissionExtensions.length > 0 && (
+              <section aria-label={t('pluginPermissions.pending')}>
+                <h2 className="mb-3 flex items-center gap-2 text-sm font-medium">
+                  <ShieldAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                  {t('pluginPermissions.pendingCount', {
+                    count: pendingPermissionExtensions.length,
+                  })}
+                </h2>
                 <div className={styles.pluginListContainer}>
-                  {byType[value].map((vo) => (
-                    <ExtensionCardComponent
-                      key={vo.type + ':' + vo.id}
-                      cardVO={vo}
-                      onCardClick={() => handleExtensionClick(vo)}
-                      onDeleteClick={() => handleExtensionDelete(vo)}
-                      onUpgradeClick={
-                        vo.type === 'plugin'
-                          ? () => handleExtensionUpdate(vo)
-                          : undefined
-                      }
-                      onUploadToSpace={() => setSpaceUploadTarget(vo)}
-                      onRestoreClick={() =>
-                        void restorePlugin(vo.author, vo.name)
-                      }
-                    />
-                  ))}
+                  {pendingPermissionExtensions.map(renderCard)}
                 </div>
-              </div>
-            ))}
+              </section>
+            )}
+            {groups.map(({ value, labelKey, icon: Icon }) => {
+              const others = byType[value].filter(
+                (item) => !item.permission_status?.pending_confirmation,
+              );
+              if (!others.length) return null;
+              return (
+                <div key={showGrouped ? value : 'flat'}>
+                  {showGrouped && (
+                    <h2 className="mb-3 flex items-center gap-2 text-base font-semibold tracking-tight">
+                      {Icon && (
+                        <Icon className="size-4 text-muted-foreground" />
+                      )}
+                      {t(labelKey)}
+                      <span className="text-xs text-muted-foreground">
+                        {others.length}
+                      </span>
+                    </h2>
+                  )}
+                  <div className={styles.pluginListContainer}>
+                    {others.map(renderCard)}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

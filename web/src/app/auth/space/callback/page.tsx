@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import { consumeSpaceBindReturnPath } from '@/app/infra/space-bind-return';
 
 type SpaceOAuthLoginResult = {
@@ -370,14 +370,10 @@ function SpaceOAuthCallbackContent() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
-      <Card className="w-[400px] shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardHeader className="text-center">
-          <img
-            src={langbotIcon}
-            alt="LangBot"
-            className="w-16 h-16 mb-4 mx-auto"
-          />
+          <BrandMark className="mx-auto mb-5 h-9 w-40" />
           <CardTitle className="text-xl">
             {status === 'loading' && t('common.spaceLoginProcessing')}
             {status === 'confirm' && t('account.bindSpaceConfirmTitle')}
@@ -393,13 +389,24 @@ function SpaceOAuthCallbackContent() {
                   ? t('account.bindSpaceFailed')
                   : t('common.spaceLoginError'))}
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="wrap-anywhere">
             {status === 'loading' &&
               t('common.spaceLoginProcessingDescription')}
             {status === 'confirm' && t('account.bindSpaceConfirmDescription')}
             {status === 'success' && t('common.spaceLoginSuccessDescription')}
             {status === 'handoff' && t('common.desktopHandoffDescription')}
-            {status === 'error' && errorMessage}
+            {status === 'error' && (
+              <span
+                role="alert"
+                className="mt-2 flex items-start gap-2 rounded-xl bg-destructive/5 p-3 text-left text-destructive"
+              >
+                <AlertCircle
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0"
+                />
+                {errorMessage || t('common.spaceLoginError')}
+              </span>
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col items-center space-y-4">
@@ -407,12 +414,12 @@ function SpaceOAuthCallbackContent() {
           {status === 'confirm' && (
             <>
               <AlertTriangle className="h-12 w-12 text-yellow-500" />
-              <p className="text-sm text-center text-muted-foreground px-4">
+              <p className="max-w-full wrap-anywhere text-sm text-center text-muted-foreground px-4">
                 {t('account.bindSpaceWarning', {
                   localEmail: localEmail || '-',
                 })}
               </p>
-              <div className="flex gap-3 w-full">
+              <div className="flex w-full flex-wrap gap-3">
                 <Button
                   variant="outline"
                   className="flex-1"
@@ -439,7 +446,6 @@ function SpaceOAuthCallbackContent() {
           )}
           {status === 'error' && (
             <>
-              <AlertCircle className="h-12 w-12 text-red-500" />
               <Button
                 onClick={() => navigate(isBindMode ? '/home' : '/login')}
                 className="w-full mt-4"
@@ -456,8 +462,8 @@ function SpaceOAuthCallbackContent() {
 
 function LoadingFallback() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
-      <Card className="w-[400px] shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardContent className="flex flex-col items-center py-12">
           <LoadingSpinner size="lg" text="" />
         </CardContent>

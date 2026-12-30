@@ -64,9 +64,9 @@ function PlanIcon({ name }: { name?: string }) {
         )[`Ri${key}`]
       : undefined;
   return Icon ? (
-    <Icon className="size-4 shrink-0 text-blue-500" />
+    <Icon className="size-4 shrink-0 text-(--lb-link)" />
   ) : (
-    <Check className="size-4 shrink-0 text-blue-500" />
+    <Check className="size-4 shrink-0 text-(--lb-link)" />
   );
 }
 
@@ -139,7 +139,7 @@ function Benefits({
   const rows: Record<string, ReactNode> = {
     quota_summary: (
       <>
-        <Layers className="size-4 shrink-0 text-blue-500" />
+        <Layers className="size-4 shrink-0 text-(--lb-link)" />
         <span className="min-w-0 break-words">{quotaLabel}</span>
         <Help label={quotaLabel}>
           {text(config?.tooltips?.quota_summary) && (
@@ -462,6 +462,7 @@ export default function CloudPlansDialog({
               : { items: [] },
         }
       : null;
+  const showCatalog = !loading && !error && entries.length > 0;
   const subscribedOn = owned?.subscription_started_at
     ? t('planRevision.subscribedOn', {
         interpolation: { escapeValue: false },
@@ -479,7 +480,10 @@ export default function CloudPlansDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="flex max-h-[90dvh] flex-col gap-5 overflow-hidden sm:max-w-5xl"
+        className={cn(
+          'flex max-h-[90dvh] flex-col gap-5 overflow-hidden',
+          showCatalog ? 'sm:max-w-5xl' : 'sm:max-w-lg',
+        )}
         data-cloud-plans
       >
         <DialogHeader>
@@ -490,43 +494,41 @@ export default function CloudPlansDialog({
             })}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            className="inline-flex rounded-lg bg-muted p-1"
-            role="group"
-            aria-label={t('cloudPlans.billing')}
-          >
-            {(['monthly', 'annual'] as const).map((value) => (
-              <Button
-                key={value}
-                size="sm"
-                variant="ghost"
-                aria-pressed={cycle === value}
-                className={cn(cycle === value && 'bg-background shadow-sm')}
-                onClick={() => setCycle(value)}
-              >
-                {t(`cloudPlans.${value}`)}
-                {value === 'annual' && (
-                  <span
-                    className="rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-emerald-600 dark:text-emerald-400"
-                    data-annual-save
-                  >
-                    {t('cloudPlans.annualSave')}
-                  </span>
-                )}
-              </Button>
-            ))}
+        {showCatalog && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              className="inline-flex max-w-full rounded-(--lb-radius-button) bg-muted p-1"
+              role="group"
+              aria-label={t('cloudPlans.billing')}
+            >
+              {(['monthly', 'annual'] as const).map((value) => (
+                <Button
+                  key={value}
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={cycle === value}
+                  className="h-auto min-h-8 flex-wrap whitespace-normal rounded-lg aria-pressed:bg-background aria-pressed:text-(--lb-link)"
+                  onClick={() => setCycle(value)}
+                >
+                  {t(`cloudPlans.${value}`)}
+                  {value === 'annual' && (
+                    <span
+                      className="rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-emerald-600 dark:text-emerald-400"
+                      data-annual-save
+                    >
+                      {t('cloudPlans.annualSave')}
+                    </span>
+                  )}
+                </Button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
         <div className="min-h-0 overflow-y-auto [scrollbar-gutter:stable]">
-          {!loading && (
-            <>
-              {!workspace.current_plan && (
-                <p className="mb-4 text-sm" role="status">
-                  {t('planRevision.unknown')}
-                </p>
-              )}
-            </>
+          {!loading && !workspace.current_plan && (
+            <p className="mb-4 text-sm text-muted-foreground" role="status">
+              {t('planRevision.unknown')}
+            </p>
           )}
           {loading ? (
             <div
@@ -536,9 +538,12 @@ export default function CloudPlansDialog({
               <Loader2 className="size-6 animate-spin" />
               <span className="sr-only">{t('cloudPlans.loading')}</span>
             </div>
-          ) : error ? (
-            <div className="space-y-3 py-10 text-center" role="alert">
-              <p>{t('cloudPlans.error')}</p>
+          ) : error || !entries.length ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/60 px-4 py-3 text-sm"
+              role={error ? 'alert' : 'status'}
+            >
+              <p>{error ? t('cloudPlans.error') : t('cloudPlans.empty')}</p>
               <Button
                 variant="outline"
                 onClick={() => setAttempt((value) => value + 1)}
@@ -547,10 +552,6 @@ export default function CloudPlansDialog({
                 {t('cloudPlans.retry')}
               </Button>
             </div>
-          ) : !entries.length ? (
-            <p className="py-10 text-center text-muted-foreground">
-              {t('cloudPlans.empty')}
-            </p>
           ) : (
             <TooltipProvider delayDuration={200}>
               <div
@@ -582,10 +583,10 @@ export default function CloudPlansDialog({
                         key={plan.uuid}
                         data-owned-plan={ownedCard || undefined}
                         className={cn(
-                          'flex min-w-0 flex-col rounded-xl border p-5',
+                          'flex min-w-0 flex-col rounded-(--lb-radius-card) border border-transparent p-5',
                           current &&
                             !stacked &&
-                            'border-blue-500/50 bg-blue-500/5',
+                            'border-ring bg-(--lb-selection)',
                         )}
                         aria-label={name}
                       >
@@ -754,7 +755,7 @@ export default function CloudPlansDialog({
                 })}
                 <article
                   data-dedicated-plan
-                  className="flex min-w-0 flex-col rounded-xl border border-dashed p-5"
+                  className="flex min-w-0 flex-col rounded-(--lb-radius-card) bg-muted/60 p-5"
                   aria-label={t('cloudPlans.dedicated.title')}
                 >
                   <h3 className="flex items-center gap-2 font-semibold">
@@ -771,7 +772,7 @@ export default function CloudPlansDialog({
                           key={point}
                           className="flex items-start gap-2 break-words"
                         >
-                          <Check className="size-4 shrink-0 text-blue-500" />
+                          <Check className="size-4 shrink-0 text-(--lb-link)" />
                           <span className="min-w-0">
                             {t(`cloudPlans.dedicated.${point}`)}
                           </span>
@@ -797,9 +798,11 @@ export default function CloudPlansDialog({
             </TooltipProvider>
           )}
         </div>
-        <p className="text-xs text-muted-foreground">
-          {t('cloudPlans.handoff')}
-        </p>
+        {showCatalog && (
+          <p className="text-xs text-muted-foreground">
+            {t('cloudPlans.handoff')}
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );

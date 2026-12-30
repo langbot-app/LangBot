@@ -29,7 +29,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from 'react-i18next';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import {
   ExtraArg,
   ModelType,
@@ -173,18 +173,14 @@ export default function ProviderCard({
   const canDelete = !isLangBotModels && totalModels === 0;
 
   return (
-    <Card className="mb-4 gap-0 overflow-hidden py-0 shadow-none">
+    <Card className="mb-4 gap-0 overflow-hidden border py-0 shadow-none">
       <Collapsible open={isExpanded} onOpenChange={onToggle}>
         <CardHeader className="min-w-0 px-4 py-3.5 [&]:grid-cols-[minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               {isLangBotModels ? (
                 <div className="w-9 h-9 rounded-lg overflow-hidden flex-shrink-0">
-                  <img
-                    src={langbotIcon}
-                    alt="LangBot"
-                    className="w-full h-full object-cover"
-                  />
+                  <BrandMark symbol className="w-full h-full object-cover" />
                 </div>
               ) : (
                 <img
@@ -244,7 +240,7 @@ export default function ProviderCard({
                 </Button>
               )}
               {isLangBotModels && ownerSpaceBound && spaceCredits !== null && (
-                <div className="flex items-center gap-1 border rounded-md px-2 h-8 text-sm mr-2">
+                <div className="flex items-center gap-1 rounded-lg bg-muted px-2 h-8 text-sm mr-2">
                   <span>
                     {(spaceCredits / 5000).toFixed(2)} {t('models.credits')}
                   </span>
@@ -280,6 +276,7 @@ export default function ProviderCard({
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8"
+                    aria-label={t('models.editProvider')}
                     onClick={(e) => {
                       e.stopPropagation();
                       onEditProvider();
@@ -436,13 +433,13 @@ export default function ProviderCard({
           </div>
         </CardHeader>
         <CollapsibleContent>
-          <CardContent className="border-t px-0">
+          <CardContent className="px-0 pt-2">
             {isLoading ? (
               <p className="text-sm text-muted-foreground text-center py-4">
                 {t('common.loading')}...
               </p>
             ) : models ? (
-              <div className="divide-y">
+              <div className="space-y-1">
                 {(isLangBotModels
                   ? sortModelsByCatalog(models.llm, modelMetadata)
                   : models.llm

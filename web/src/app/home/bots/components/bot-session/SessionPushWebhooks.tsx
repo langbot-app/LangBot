@@ -111,7 +111,7 @@ function HookForm({
   const [value, setValue] = useState(initial);
   return (
     <form
-      className="space-y-3 rounded-md border bg-muted/30 p-3"
+      className="space-y-3 rounded-xl bg-muted/50 p-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (value.name.trim()) onSubmit(value);
@@ -194,7 +194,7 @@ function HookCard({
   return (
     <li
       className={cn(
-        'space-y-2 rounded-md border p-3',
+        'space-y-2 rounded-xl bg-muted/60 p-3',
         !hook.enabled && 'bg-muted/40',
       )}
       data-testid="session-push-hook"
@@ -214,7 +214,7 @@ function HookCard({
             onCheckedChange={onToggle}
           />
         ) : (
-          <span className="rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">
+          <span className="rounded-full bg-background px-2 py-0.5 text-[11px] text-muted-foreground">
             {t(hook.enabled ? 'sessionPush.enabled' : 'sessionPush.disabled')}
           </span>
         )}
@@ -278,7 +278,7 @@ function HookCard({
             hook.keywords.map((word) => (
               <span
                 key={word}
-                className="rounded border px-1.5 py-0.5 text-[11px]"
+                className="rounded bg-background px-1.5 py-0.5 text-[11px]"
               >
                 {word}
               </span>

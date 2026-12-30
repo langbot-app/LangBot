@@ -1435,6 +1435,8 @@ const viVN = {
     },
   },
   common: {
+    messageAttachment: 'Tệp đính kèm tin nhắn',
+    preview: 'Xem trước',
     settingsChanged:
       'Cài đặt đã thay đổi ở nơi khác. Thay đổi của bạn chưa được lưu. Hãy xem lại cài đặt mới nhất trước khi thử lại.',
     advancedSettings: 'Cài đặt nâng cao',
@@ -3840,8 +3842,8 @@ const viVN = {
     runnerUsageAgent: 'Agent / Chat',
     runnerUsageEvent: 'Bộ xử lý plugin',
     searchPlaceholder: 'Tìm kiếm tiện ích mở rộng, khả năng hoặc tình huống...',
-    noPlugins: 'Không có plugin nào',
-    noResults: 'Không tìm thấy plugin liên quan',
+    noPlugins: 'Không có tiện ích mở rộng nào',
+    noResults: 'Không tìm thấy tiện ích mở rộng phù hợp',
     loadingMore: 'Đang tải thêm...',
     loading: 'Đang tải...',
     allLoaded: 'Đã hiển thị tất cả tiện ích mở rộng',
@@ -4582,10 +4584,8 @@ const viVN = {
     retrieverMarketLink: 'đây',
   },
   register: {
-    title: 'Khởi tạo LangBot 👋',
-    description: 'Đây là lần đầu tiên bạn khởi động LangBot',
-    adminAccountNote:
-      'Tài khoản bạn sử dụng ở đây sẽ được đặt làm tài khoản quản trị viên',
+    title: 'Thiết lập tài khoản quản trị',
+    adminAccountNote: 'Dùng tài khoản này để đăng nhập và quản lý LangBot.',
     register: 'Đăng ký',
     initWithSpace: 'Khởi tạo bằng tài khoản LangBot',
     spaceRecommended:
@@ -5829,28 +5829,33 @@ const viVN = {
     skipSaveError: 'Lưu trạng thái bỏ qua thất bại. Vui lòng thử lại.',
     completeSaveError: 'Lưu trạng thái hoàn tất thất bại. Vui lòng thử lại.',
     step: {
+      scenario: 'Kịch bản',
       platform: 'Nền tảng',
       botConfig: 'Thiết lập Bot',
       aiEngine: 'Công cụ AI',
+      setup: 'Thiết lập',
       done: 'Hoàn tất',
     },
     platform: {
       title: 'Chọn nền tảng',
-      description: 'Chọn nền tảng nhắn tin mà Bot của bạn sẽ kết nối.',
+      search: 'Tìm nền tảng',
     },
     botConfig: {
       title: 'Cấu hình Bot của bạn',
-      description: 'Thiết lập Bot và xác minh hoạt động trước khi tiếp tục.',
       saveBot: 'Lưu & Bật Bot',
       resaveBot: 'Lưu lại cấu hình',
-      botSaved:
-        'Cấu hình Bot đã lưu và bật. Kiểm tra nhật ký để xác minh kết nối.',
+      testConnection: 'Kiểm tra kết nối',
+      beforeTest:
+        'Lưu và bật bot, sau đó gửi một tin nhắn để kiểm tra kết nối.',
+      checkSettings:
+        'Đã xảy ra lỗi. Kiểm tra cài đặt hoặc mở nhật ký bên dưới.',
+      awaitingTest: 'Đang chờ tin nhắn',
       waitingForMessage:
         'Bot đã được bật. Hãy gửi cho Bot một tin nhắn từ nền tảng nhắn tin để tiếp tục.',
       messageReceived:
         'Bot đã nhận được tin nhắn. Bạn có thể tiếp tục sang bước tiếp theo.',
       messageReceivedLocalAccountWarning:
-        'Kết nối phía Bot đã được cấu hình đúng và đã nhận được tin nhắn. Vì bạn không đăng nhập bằng tài khoản LangBot, lệnh gọi mô hình có thể thất bại; hãy tiếp tục sang bước tiếp theo để thêm mô hình của riêng bạn.',
+        'Bot có thể không trả lời nếu bạn chưa đăng nhập LangBot. Bạn có thể thêm mô hình của mình ở bước tiếp theo.',
       pageBotPreviewFailed:
         'Không thể tải cuộc trò chuyện thử nghiệm. Hãy lưu lại cấu hình để thử lại.',
       pageBotTestPrompt:
@@ -5868,9 +5873,6 @@ const viVN = {
       httpTestMissingSecret:
         'Hãy nhập khóa bí mật ký yêu cầu đến và lưu cấu hình trước.',
       httpTestFailed: 'Không thể gửi tin nhắn kiểm tra: {{error}}',
-      logsTitle: 'Nhật ký Bot',
-      logsDescription:
-        'Giám sát hoạt động Bot để xác minh kết nối nền tảng đang hoạt động.',
     },
     aiEngine: {
       defaultModelUnavailable: 'Chưa có mô hình mặc định. Vui lòng thử lại.',
@@ -5878,17 +5880,11 @@ const viVN = {
       preparingDefault: 'Đang chuẩn bị AI mặc định…',
       title: 'Cấu hình công cụ AI',
       description: 'Chọn công cụ AI sẽ cung cấp trí tuệ cho Bot của bạn.',
-      optionalDescription:
-        'AI mặc định đã sẵn sàng. Bạn có thể dùng ngay hoặc đổi cách kết nối.',
       externalTitle: 'Kết nối Agent từ nền tảng bên ngoài',
-      externalDescription:
-        'Kết nối Dify, n8n, Coze hoặc Agent bên ngoài qua plugin Runner.',
+      externalDescription: 'Kết nối Dify, n8n, Coze hoặc nền tảng khác',
       ownModelTitle: 'Sử dụng mô hình của riêng tôi',
-      ownModelDescription:
-        'Thêm nhà cung cấp, sau đó quét hoặc nhập mô hình thủ công để hoàn tất thiết lập.',
+      ownModelDescription: 'Thêm nhà cung cấp và chọn mô hình',
       ownModelSetupTitle: 'Thêm mô hình của riêng bạn',
-      ownModelSetupDescription:
-        'Thêm nhà cung cấp mô hình. Các mô hình trò chuyện sẽ được quét tự động, hoặc bạn có thể nhập ID mô hình thủ công.',
       addProviderTitle: 'Thêm nhà cung cấp',
       addProviderDescription:
         'Nhập thông tin nhà cung cấp và API Key dùng để kết nối và quét mô hình.',
@@ -5915,13 +5911,13 @@ const viVN = {
       editProvider: 'Chỉnh sửa nhà cung cấp',
       rescanModels: 'Quét lại mô hình',
       moreFeaturesTitle: 'Dùng cấu hình mặc định',
-      moreFeaturesDescription:
-        'Tiếp tục dùng Local Agent và mô hình đề xuất. Có thể thêm công cụ và cơ sở tri thức sau.',
-      runnerDescription: 'Chọn Runner cho Agent bên ngoài và cấu hình kết nối.',
+      moreFeaturesDescription: 'Agent tích hợp và mô hình đề xuất',
+      runnerDescription: 'Chọn nền tảng bạn đã dùng để thiết lập tác nhân.',
       backToChoices: 'Quay lại các tùy chọn',
       backToList: 'Quay lại danh sách',
       createExternal: 'Tạo và liên kết',
       finishWithModel: 'Sử dụng mô hình đã chọn và hoàn tất',
+      useModelAndContinue: 'Dùng mô hình đã chọn và tiếp tục',
       openWorkbench: 'Mở bàn làm việc',
       loadingCatalog: 'Đang tải tiện ích trình chạy...',
       catalogUnavailable: 'Danh mục trình chạy không khả dụng',
@@ -5957,6 +5953,76 @@ const viVN = {
       description:
         'Bot của bạn đã được tạo và kết nối với Chat AI. Bạn có thể quản lý nó từ bàn làm việc.',
       backToWorkbench: 'Quay lại bàn làm việc',
+    },
+    scenario: {
+      profile: {
+        who: 'Ai được trò chuyện',
+        where: 'Trả lời ở đâu',
+        abilities: 'Làm được gì',
+        onlyYou: 'Chỉ bạn',
+        everyone: 'Mọi người',
+        groupsOnly: 'Chỉ {{count}} nhóm',
+        private: 'Chat riêng',
+        group: 'Nhóm',
+        atOnly: 'Khi được @',
+        atOrPrefix: 'Khi được @ hoặc bắt đầu bằng "{{prefix}}"',
+        knowledge: 'Cơ sở tri thức',
+        knowledgeOnly: 'Chỉ trả lời từ cơ sở tri thức',
+        tools: 'Plugin và công cụ',
+        config: 'Đổi cài đặt LangBot',
+        sandbox: 'Sandbox',
+        web: 'Tìm kiếm web',
+      },
+      title: 'Bạn muốn bot làm gì?',
+      loadError: 'Không tải được danh sách kịch bản.',
+      chatPerson: 'Trò chuyện riêng',
+      chatGroup: 'Trò chuyện nhóm',
+      externalTitle: 'Kết nối nền tảng khác',
+      externalDescription:
+        'Dùng tác nhân đã thiết lập trên Dify, n8n, Codex, Claude hoặc nền tảng khác.',
+      exploreTitle: 'Tự khám phá',
+      exploreDescription: 'Đến không gian làm việc và thiết lập sau.',
+      ownerHintTitle: 'Nhắn riêng cho bot từ tài khoản của chính bạn',
+      setupTitle: 'Thiết lập {{scenario}}',
+      optional: ' (không bắt buộc)',
+      ownerLabel: 'Chủ nhân',
+      ownerEmpty:
+        'Chưa có tin nhắn riêng. Hãy nhắn cho bot từ tài khoản của bạn trước, hoặc nhập person_<ID người dùng của bạn>.',
+      ownerPlaceholder: 'Chọn cuộc trò chuyện riêng của bạn',
+      groupsLabel: 'Chỉ trả lời trong các nhóm này',
+      groupsAdd: 'Thêm nhóm',
+      knowledgeLabel: 'Cơ sở tri thức',
+      knowledgeEmpty: 'Chưa có cơ sở tri thức. Bạn có thể liên kết sau.',
+      noQuestions: 'Kịch bản này không cần thêm thông tin.',
+      previewTitle: 'Những gì sẽ thay đổi',
+      dangerAcknowledge:
+        'Tôi hiểu rằng nó có thể thay đổi và xóa tài nguyên LangBot khi tôi yêu cầu.',
+      apply: 'Áp dụng',
+      applyError: 'Không áp dụng được kịch bản',
+      doneDescription:
+        'Bot đã được thiết lập theo “{{scenario}}”. Hãy thử ngay trong cuộc trò chuyện.',
+      factNoOperations: 'Không thể thay đổi cài đặt LangBot.',
+      factOperations:
+        'Có thể thao tác LangBot khi bạn yêu cầu ({{count}} thao tác).',
+      factGroupAt: 'Trong nhóm chỉ trả lời khi được @.',
+      factGroupsOnly:
+        'Chỉ trả lời trong {{count}} nhóm đã chọn, không trả lời trò chuyện riêng.',
+      factKnowledge: 'Trả lời dựa trên {{count}} cơ sở tri thức đã chọn.',
+      factKnowledgeOnly: 'Chỉ dùng tìm kiếm tri thức, không dùng công cụ khác.',
+      errors: {
+        owner: 'Chọn cuộc trò chuyện riêng của chủ nhân.',
+        groups: 'Chọn các nhóm cụ thể.',
+        answer: 'Điền “{{field}}”.',
+        generic: 'Không tạo được bản xem trước.',
+      },
+    },
+    onboarding: {
+      nextTitle: 'Tiếp theo',
+      refineTitle: 'Nhờ trợ lý tùy chỉnh thêm tính năng',
+      refineRequest:
+        'Tôi vừa kết nối bot “{{bot}}”. Hãy hỏi tôi muốn thêm tính năng gì, sau đó hướng dẫn tôi từng bước.',
+      templatesTitle: 'Bắt đầu từ mẫu',
+      browseTemplates: 'Xem tất cả mẫu',
     },
   },
   addExtension: {
@@ -6112,7 +6178,9 @@ const viVN = {
       empty: 'Không tìm thấy mẫu',
       loadError: 'Hiện không truy cập được chợ mẫu',
       use: 'Dùng mẫu này',
+      uses_one: '{{count}} lượt dùng',
       uses: '{{count}} lượt dùng',
+      steps_one: '{{count}} bước',
       steps: '{{count}} bước',
       requirementsTitle: 'Cần:',
       settingsTitle: 'Cài đặt có thể chỉnh:',
@@ -7279,6 +7347,7 @@ const viVN = {
       rowCount: '{{count}} hàng',
       addRow: 'Thêm hàng',
       editRow: 'Sửa hàng',
+      deleteRowTitle: 'Xóa hàng này?',
       columns: 'Cột',
       noRows: 'Chưa có hàng nào.',
       deleteTitle: 'Xóa bảng "{{name}}"?',
@@ -7485,6 +7554,7 @@ const viVN = {
     loadFailed: 'Tải thư viện prompt thất bại',
     favoriteFailed: 'Không thể cập nhật yêu thích',
     applied: 'Đã áp dụng. Lưu để có hiệu lực.',
+    uses_one: '{{count}} lượt dùng',
     uses: '{{count}} lượt dùng',
     favorite: 'Yêu thích',
     variablesHint: 'Biến:',
@@ -7555,6 +7625,7 @@ const viVN = {
       'Có thay đổi chưa lưu. Hãy lưu trước: phiên bản đã lưu sẽ được chia sẻ.',
     workflowCleared:
       'Đã gỡ {{count}} liên kết tới không gian này; người dùng sẽ tự chọn',
+    workflowSteps_one: '{{count}} bước',
     workflowSteps: '{{count}} bước',
     modeNew: 'Đăng mới',
     modeUpdate: 'Cập nhật mục có sẵn ({{count}})',

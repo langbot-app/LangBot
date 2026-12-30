@@ -55,14 +55,15 @@ test('creates a configured processor, persists subscriptions separately and reus
     }
     return route.fulfill({ json: { code: 0, data: { agents: processors } } });
   });
-  await page.goto('/home/bots?id=new');
+  await page.goto('/home/bots?id=new&manual=1');
   await page
     .getByTestId('adapter-gallery')
     .getByRole('button', { name: /Playwright Adapter/ })
     .click();
   await page.locator('input[name="name"]').fill('Subscription Bot');
-  await page.getByRole('button', { name: /^Submit$/ }).click();
+  await page.getByRole('button', { name: /^Create draft$/ }).click();
   await expect(page).toHaveURL(/id=bot-1$/);
+  await page.getByTestId('open-advanced').click();
   await page.getByRole('tab', { name: 'Plugins' }).click();
   const section = page.getByRole('region', {
     name: 'Plugin processor',
@@ -99,6 +100,8 @@ test('creates a configured processor, persists subscriptions separately and reus
     return body;
   };
   const body = await save();
+  // Binding a processor should not bring an unfinished platform online.
+  expect(body.enable).toBe(false);
   expect(body.plugin_processors).toEqual([
     { processor_uuid: 'processor-new', enabled: true },
   ]);

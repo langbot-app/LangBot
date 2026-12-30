@@ -1,5 +1,6 @@
 import {
   useState,
+  useEffectEvent,
   useEffect,
   useCallback,
   useMemo,
@@ -7,6 +8,7 @@ import {
   Suspense,
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import styles from '../../plugins.module.css';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -16,6 +18,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  ArrowUpRight,
   Search,
   Puzzle,
   Server,
@@ -28,6 +31,7 @@ import {
   Bot,
   X,
   LayoutGrid,
+  Tag,
 } from 'lucide-react';
 import PluginMarketCardComponent from './plugin-market-card/PluginMarketCardComponent';
 import { PluginMarketCardVO } from './plugin-market-card/PluginMarketCardVO';
@@ -116,7 +120,9 @@ function MarketPageContent({
   const [componentFilter, setComponentFilter] = useState<string>(
     () =>
       getComponentFilterFromQuery(searchParams) ??
-      loadMarketFilters().componentFilter ??
+      (searchParams.has('type')
+        ? 'all'
+        : loadMarketFilters().componentFilter) ??
       'all',
   );
   const [runnerUsage, setRunnerUsage] = useState(() => {
@@ -138,8 +144,10 @@ function MarketPageContent({
     const saved = loadMarketFilters().typeFilter;
     return saved && MARKET_TYPE_VALUES.includes(saved) ? saved : 'all';
   });
-  const [selectedTags, setSelectedTags] = useState<string[]>(
-    () => loadMarketFilters().selectedTags ?? [],
+  const [selectedTags, setSelectedTags] = useState<string[]>(() =>
+    searchParams.has('type') || searchParams.has('component')
+      ? []
+      : (loadMarketFilters().selectedTags ?? []),
   );
   const [availableTags, setAvailableTags] = useState<PluginTag[]>([]);
   const [tagNames, setTagNames] = useState<Record<string, string>>({});
@@ -149,9 +157,10 @@ function MarketPageContent({
   // Installed extensions from the sidebar; used to mark market cards.
   const installedIndex = useMarketplaceInstalledIndex();
   const [plugins, setPlugins] = useState<PluginMarketCardVO[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [sortOption, setSortOption] = useState<string>(
     () => loadMarketFilters().sortOption ?? 'hot_score_desc',
@@ -175,6 +184,7 @@ function MarketPageContent({
   }, [typeFilter, componentFilter, selectedTags, sortOption]);
 
   const pageSize = 24; // 每页24个
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
@@ -239,13 +249,8 @@ function MarketPageContent({
     },
   ];
 
-  // 获取当前排序参数
-  const getCurrentSort = useCallback(() => {
-    const option = sortOptions.find((opt) => opt.value === sortOption);
-    return option
-      ? { sortBy: option.sortBy, sortOrder: option.sortOrder }
-      : { sortBy: 'hot_score', sortOrder: 'DESC' };
-  }, [sortOption]);
+  const { sortBy, sortOrder } =
+    sortOptions.find((option) => option.value === sortOption) ?? sortOptions[0];
 
   // 将API响应转换为VO对象
   const transformToVO = useCallback(
@@ -292,13 +297,14 @@ function MarketPageContent({
     ) => {
       const seq = page === 1 ? ++fetchSeq.current : fetchSeq.current;
       if (page === 1) {
+        setLoadFailed(false);
         setIsLoading(true);
+        scrollContainerRef.current?.scrollTo(0, 0);
       } else {
         setIsLoadingMore(true);
       }
 
       try {
-        const { sortBy, sortOrder } = getCurrentSort();
         const query = (queryOverride ?? searchQuery).trim();
 
         const response =
@@ -335,7 +341,14 @@ function MarketPageContent({
       } catch (error) {
         if (seq !== fetchSeq.current) return;
         console.error('Failed to fetch plugins:', error);
-        toast.error(t('market.loadFailed'));
+        if (page === 1) {
+          setPlugins([]);
+          setHasMore(false);
+          setLoadFailed(true);
+        } else {
+          setCurrentPage(page - 1);
+          toast.error(t('market.loadFailed'));
+        }
       } finally {
         if (seq === fetchSeq.current) {
           setIsLoading(false);
@@ -351,24 +364,36 @@ function MarketPageContent({
       pageSize,
       transformToVO,
       plugins.length,
-      getCurrentSort,
+      sortBy,
+      sortOrder,
+      t,
       typeFilter,
     ],
   );
 
-  // 初始加载
+  const [catalogReady, setCatalogReady] = useState(false);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   useEffect(() => {
-    // Resolve the cloud service base URL (from system info) before any
-    // marketplace fetch — otherwise the sync client may still hold the default
-    // URL and hit space.langbot.app instead of the configured instance.
-    (async () => {
-      await getCloudServiceClient();
-      fetchPlugins(1, false, true);
-      fetchAvailableTags();
-      fetchRecommendationLists();
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let active = true;
+    setIsLoading(true);
+    // Resolve the configured catalog endpoint before searching or loading metadata.
+    void getCloudServiceClient()
+      .then(() => {
+        if (!active) return;
+        setCatalogReady(true);
+        void fetchAvailableTags();
+        void fetchRecommendationLists();
+      })
+      .catch(() => {
+        if (active) {
+          setLoadFailed(true);
+          setIsLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [connectionAttempt]);
 
   // 获取推荐列表（精选，混合插件/MCP/Skill）
   const fetchRecommendationLists = async () => {
@@ -409,11 +434,12 @@ function MarketPageContent({
   const handleSearch = useCallback(
     (query: string) => {
       setSearchQuery(query);
+      if (!catalogReady) return;
       setCurrentPage(1);
       setPlugins([]);
       fetchPlugins(1, !!query.trim(), true, query);
     },
-    [fetchPlugins],
+    [fetchPlugins, catalogReady],
   );
 
   // 防抖搜索
@@ -448,9 +474,8 @@ function MarketPageContent({
   const handleTypeFilterChange = useCallback(
     (value: string) => {
       setTypeFilter(value);
-      if (value !== 'plugin') {
-        setComponentFilter('all');
-      }
+      setComponentFilter('all');
+      setRunnerUsage('all');
       setCurrentPage(1);
       setSelectedTags([]);
 
@@ -461,9 +486,8 @@ function MarketPageContent({
       } else {
         params.set('type', value);
       }
-      if (value !== 'plugin') {
-        params.delete('component');
-      }
+      params.delete('component');
+      params.delete('runner_usage');
       setSearchParams(params, { replace: true });
     },
     [searchParams, setSearchParams],
@@ -491,19 +515,24 @@ function MarketPageContent({
     [searchParams, setSearchParams],
   );
 
-  // 当排序选项或组件筛选或类型筛选变化时重新加载数据
+  // Only filters trigger immediate searches. Typed input is debounced separately.
+  const refreshCatalog = useEffectEvent(() => {
+    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+    setCurrentPage(1);
+    void fetchPlugins(1, !!searchQuery.trim(), true);
+  });
   useEffect(() => {
-    fetchPlugins(1, !!searchQuery.trim(), true);
-  }, [sortOption, componentFilter, typeFilter, activeRunnerUsage]);
-
-  // Tags 筛选变化时重新搜索
-  useEffect(() => {
-    if (!isLoading) {
-      setCurrentPage(1);
-      fetchPlugins(1, searchQuery.trim() !== '', true);
-    }
+    if (catalogReady) refreshCatalog();
+    // Effect events read the latest search text without bypassing the debounce.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTags]);
+  }, [
+    catalogReady,
+    sortOption,
+    componentFilter,
+    typeFilter,
+    activeRunnerUsage,
+    selectedTags,
+  ]);
 
   // 处理 tags 变化
   const handleTagsChange = useCallback((tags: string[]) => {
@@ -607,12 +636,19 @@ function MarketPageContent({
 
   // 加载更多
   const loadMore = useCallback(() => {
-    if (!isLoadingMore && hasMore) {
+    if (!isLoading && !isLoadingMore && hasMore) {
       const nextPage = currentPage + 1;
       setCurrentPage(nextPage);
       fetchPlugins(nextPage, !!searchQuery.trim());
     }
-  }, [currentPage, isLoadingMore, hasMore, fetchPlugins, searchQuery]);
+  }, [
+    currentPage,
+    isLoading,
+    isLoadingMore,
+    hasMore,
+    fetchPlugins,
+    searchQuery,
+  ]);
 
   // Check if content fills the viewport and load more if needed
   const checkAndLoadMore = useCallback(() => {
@@ -662,10 +698,6 @@ function MarketPageContent({
     return () => window.removeEventListener('resize', handleResize);
   }, [checkAndLoadMore]);
 
-  // 安装插件
-  // const handleInstallPlugin = (plugin: PluginV4) => {
-  // };
-
   const handleRunnerUsageChange = (value: string) => {
     setRunnerUsage(value);
     setCurrentPage(1);
@@ -675,171 +707,199 @@ function MarketPageContent({
     setSearchParams(params, { replace: true });
   };
 
+  const hasFilters =
+    !!searchQuery.trim() ||
+    typeFilter !== 'all' ||
+    componentFilter !== 'all' ||
+    selectedTags.length > 0;
+
   return (
-    <div className="h-full flex flex-col">
+    <div className="@container/market mx-auto flex h-full w-full min-w-0 max-w-[1104px] flex-col">
       {/* Fixed header section with search, sort, and status */}
-      <div className="flex-none px-3 sm:px-4 py-2 sm:py-4 space-y-4 sm:space-y-6 container mx-auto">
-        {/* 搜索、排序和筛选入口 */}
-        <div className="flex w-full items-center gap-2 sm:gap-3">
-          <div className="relative min-w-0 flex-1">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
-            <Input
-              placeholder={t('market.searchPlaceholder')}
-              value={searchQuery}
-              onChange={(e) => handleSearchInputChange(e.target.value)}
-              onCompositionStart={() => {
-                isComposingRef.current = true;
-              }}
-              onCompositionEnd={(e) => {
-                isComposingRef.current = false;
-                handleSearchInputChange((e.target as HTMLInputElement).value);
-              }}
-              onKeyPress={(e) => {
-                if (e.key === 'Enter') {
-                  if (searchTimeoutRef.current) {
-                    clearTimeout(searchTimeoutRef.current);
-                  }
-                  handleSearch(searchQuery);
-                }
-              }}
-              className="min-w-0 pl-10 pr-4 text-sm sm:text-base"
-            />
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <Select value={sortOption} onValueChange={handleSortChange}>
-              <SelectTrigger className="w-28 shrink-0 text-xs sm:w-40 sm:text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {sortOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {headerActions}
-          </div>
+      <div className="flex-none space-y-3 px-1 pt-3 pb-4 @lg/market:space-y-4 @lg/market:px-5 @lg/market:pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-[26px] font-semibold tracking-tight @lg/market:text-[30px]">
+            {t('plugins.marketplace')}
+          </h1>
+          {headerActions}
         </div>
-
-        {/* Extension types as peer tiles (LANG-439) */}
-        <MarketTypeTiles
-          options={[
-            {
-              value: 'all',
-              label: t('market.typeTiles.all'),
-              description: t('market.typeTiles.allDesc'),
-              icon: LayoutGrid,
-              tone: 'bg-background text-foreground ring-1 ring-inset ring-border',
-              activeTone:
-                'bg-blue-50 ring-blue-200 hover:bg-blue-50 dark:bg-blue-950/40 dark:ring-blue-900',
-              activeIcon: 'bg-blue-500 text-white',
-            },
-            {
-              value: 'plugin',
-              label: t('market.typePlugin'),
-              description: t('market.typeTiles.pluginDesc'),
-              icon: Puzzle,
-              tone: 'bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-300',
-              activeTone:
-                'bg-violet-50 ring-violet-200 hover:bg-violet-50 dark:bg-violet-950/40 dark:ring-violet-900',
-              activeIcon: 'bg-violet-500 text-white',
-            },
-            {
-              value: 'mcp',
-              label: t('market.typeMCP'),
-              description: t('market.typeTiles.mcpDesc'),
-              icon: Server,
-              tone: 'bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-300',
-              activeTone:
-                'bg-sky-50 ring-sky-200 hover:bg-sky-50 dark:bg-sky-950/40 dark:ring-sky-900',
-              activeIcon: 'bg-sky-500 text-white',
-            },
-            {
-              value: 'skill',
-              label: t('market.typeSkill'),
-              description: t('market.typeTiles.skillDesc'),
-              icon: Sparkles,
-              tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-300',
-              activeTone:
-                'bg-emerald-50 ring-emerald-200 hover:bg-emerald-50 dark:bg-emerald-950/40 dark:ring-emerald-900',
-              activeIcon: 'bg-emerald-500 text-white',
-            },
-          ]}
-          value={componentFilter !== 'all' ? 'plugin' : typeFilter}
-          onChange={(value) => {
-            if (componentFilter !== 'all') handleComponentFilterChange('all');
-            handleTypeFilterChange(value);
-          }}
-        />
-
-        {typeFilter === 'plugin' && (
-          <div className="space-y-2">
-            <MarketChipRow
-              options={componentOptions}
-              value={componentFilter}
-              onChange={handleComponentFilterChange}
-            />
-            {componentFilter === 'Runner' && (
-              <MarketChipRow
-                size="sm"
-                options={[
-                  { value: 'all', label: t('market.runnerUsageAll') },
-                  { value: 'agent', label: t('market.runnerUsageAgent') },
-                  { value: 'event', label: t('market.runnerUsageEvent') },
-                ]}
-                value={runnerUsage}
-                onChange={handleRunnerUsageChange}
+        <div
+          className={cn(
+            styles.catalogControls,
+            'flex w-full flex-col gap-2 @4xl/market:flex-row @4xl/market:items-center @4xl/market:gap-3',
+          )}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2 @lg/market:gap-3">
+            <div className="relative min-w-0 flex-1">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
+              <Input
+                ref={searchInputRef}
+                aria-label={t('market.searchPlaceholder')}
+                placeholder={t('market.searchPlaceholder')}
+                value={searchQuery}
+                onChange={(e) => handleSearchInputChange(e.target.value)}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  isComposingRef.current = false;
+                  handleSearchInputChange((e.target as HTMLInputElement).value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    if (searchTimeoutRef.current) {
+                      clearTimeout(searchTimeoutRef.current);
+                    }
+                    handleSearch(searchQuery);
+                  }
+                }}
+                className="min-w-0 pl-10 pr-9 placeholder:text-ellipsis"
               />
-            )}
-          </div>
-        )}
-
-        {/* 用真实标签做快速筛选 —— 始终单行横向滚动，避免标签变多时换行错位 */}
-        <div className="relative w-full">
-          <div className="scrollbar-hide flex items-center gap-1.5 overflow-x-auto pb-1 pr-6">
-            <Button
-              type="button"
-              variant={selectedTags.length === 0 ? 'secondary' : 'ghost'}
-              size="sm"
-              className="h-7 shrink-0 px-2.5 text-xs"
-              onClick={() => handleTagsChange([])}
-            >
-              {t('market.allExtensions')}
-            </Button>
-            {availableTags.map((tag) => {
-              const selected = selectedTags.includes(tag.tag);
-              return (
-                <Button
-                  key={tag.tag}
+              {searchQuery && (
+                <button
                   type="button"
-                  variant={selected ? 'secondary' : 'ghost'}
-                  size="sm"
-                  className="h-7 shrink-0 px-2.5 text-xs"
+                  aria-label={t('common.clear')}
+                  className="absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                   onClick={() => {
-                    const newTags = selected
-                      ? selectedTags.filter((t) => t !== tag.tag)
-                      : [...selectedTags, tag.tag];
-                    handleTagsChange(newTags);
+                    if (searchTimeoutRef.current)
+                      clearTimeout(searchTimeoutRef.current);
+                    handleSearch('');
+                    searchInputRef.current?.focus();
                   }}
                 >
-                  {tagNames[tag.tag] || tag.tag}
-                  {selected && <X className="h-3 w-3" />}
-                </Button>
-              );
-            })}
+                  <X className="size-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <Select value={sortOption} onValueChange={handleSortChange}>
+                <SelectTrigger
+                  aria-label={t('market.sortBy')}
+                  className="w-28 shrink-0 text-xs @lg/market:w-40 @lg/market:text-sm *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {sortOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-          {/* 右侧渐隐，提示还有更多标签可横向滚动查看 */}
-          <div className="pointer-events-none absolute right-0 top-0 bottom-1 w-8 bg-gradient-to-l from-background to-transparent" />
+
+          {/* Extension types as peer tiles (LANG-439) */}
+          <MarketTypeTiles
+            options={[
+              {
+                value: 'all',
+                label: t('market.typeTiles.all'),
+                description: t('market.typeTiles.allDesc'),
+                icon: LayoutGrid,
+              },
+              {
+                value: 'plugin',
+                label: t('market.typePlugin'),
+                description: t('market.typeTiles.pluginDesc'),
+                icon: Puzzle,
+              },
+              {
+                value: 'mcp',
+                label: t('market.typeMCP'),
+                description: t('market.typeTiles.mcpDesc'),
+                icon: Server,
+              },
+              {
+                value: 'skill',
+                label: t('market.typeSkill'),
+                description: t('market.typeTiles.skillDesc'),
+                icon: Sparkles,
+              },
+            ]}
+            value={componentFilter !== 'all' ? 'plugin' : typeFilter}
+            onChange={handleTypeFilterChange}
+            className="w-full @4xl/market:w-auto"
+          />
+        </div>
+        <div
+          className={cn(
+            styles.catalogChoices,
+            'flex min-w-0 items-center gap-4 overflow-x-auto empty:hidden',
+          )}
+        >
+          {typeFilter === 'plugin' && (
+            <div className="flex shrink-0 items-center gap-4">
+              <MarketChipRow
+                options={componentOptions}
+                value={componentFilter}
+                onChange={handleComponentFilterChange}
+              />
+              {componentFilter === 'Runner' && (
+                <MarketChipRow
+                  size="sm"
+                  options={[
+                    { value: 'all', label: t('market.runnerUsageAll') },
+                    { value: 'agent', label: t('market.runnerUsageAgent') },
+                    { value: 'event', label: t('market.runnerUsageEvent') },
+                  ]}
+                  value={runnerUsage}
+                  onChange={handleRunnerUsageChange}
+                />
+              )}
+            </div>
+          )}
+
+          {(availableTags.length > 0 || selectedTags.length > 0) && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 pl-1 pr-2 text-sm text-muted-foreground">
+                <Tag className="size-3.5" />
+                {t('market.tagLabel')}
+              </span>
+              {selectedTags.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0 px-2.5 text-sm text-primary"
+                  onClick={() => handleTagsChange([])}
+                >
+                  {t('market.tags.clearAll')}
+                </Button>
+              )}
+              {availableTags.map((tag) => {
+                const selected = selectedTags.includes(tag.tag);
+                return (
+                  <Button
+                    key={tag.tag}
+                    type="button"
+                    variant="ghost"
+                    aria-pressed={selected}
+                    size="sm"
+                    className="shrink-0 px-2.5 text-sm"
+                    onClick={() => {
+                      const newTags = selected
+                        ? selectedTags.filter((t) => t !== tag.tag)
+                        : [...selectedTags, tag.tag];
+                      handleTagsChange(newTags);
+                    }}
+                  >
+                    {tagNames[tag.tag] || tag.tag}
+                    {selected && <X className="h-3 w-3" />}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Scrollable extension list section */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto px-3 sm:px-4 pb-6 container mx-auto"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-6 @lg/market:px-5"
       >
         {/* 推荐列表（仅在无搜索/筛选时展示，混合插件/MCP/Skill） */}
         {!searchQuery &&
@@ -860,34 +920,86 @@ function MarketPageContent({
           <div className="flex items-center justify-center py-12">
             <LoadingSpinner text={t('market.loading')} />
           </div>
-        ) : plugins.length === 0 ? (
-          <div className="text-center text-muted-foreground py-12">
-            {searchQuery ? t('market.noResults') : t('market.noPlugins')}
-            {' · '}
-            <a
-              href="https://github.com/langbot-app/LangBot/issues/new?template=plugin-request.yml"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-primary hover:underline"
+        ) : loadFailed ? (
+          <div
+            role="alert"
+            className="space-y-3 py-12 text-center text-sm text-muted-foreground"
+          >
+            <p>{t('market.loadFailed')}</p>
+            <Button
+              variant="outline"
+              onClick={() =>
+                catalogReady
+                  ? handleSearch(searchQuery)
+                  : setConnectionAttempt((n) => n + 1)
+              }
             >
-              {t('market.requestPlugin')}
-            </a>
+              {t('common.retry')}
+            </Button>
+          </div>
+        ) : plugins.length === 0 ? (
+          <div className="flex min-h-[48dvh] flex-col items-center justify-center gap-3 py-6 text-center">
+            <div
+              className="rounded-xl bg-muted p-3 text-muted-foreground"
+              aria-hidden
+            >
+              {hasFilters ? (
+                <Search className="size-6" />
+              ) : (
+                <Puzzle className="size-6" />
+              )}
+            </div>
+            <p role="status" className="text-sm font-medium">
+              {hasFilters ? t('market.noResults') : t('market.noPlugins')}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {hasFilters && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setSearchQuery('');
+                    handleTypeFilterChange('all');
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  {t('market.typeTiles.all')}
+                </Button>
+              )}
+              <Button
+                asChild
+                variant={hasFilters ? 'ghost' : 'outline'}
+                size="sm"
+              >
+                <a
+                  href="https://github.com/langbot-app/LangBot/issues/new?template=plugin-request.yml"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t('market.requestPlugin')}
+                  <ArrowUpRight aria-hidden />
+                </a>
+              </Button>
+            </div>
           </div>
         ) : (
           <>
             <div
+              inert={isLoading}
               aria-busy={isLoading}
               className={cn(
-                'grid gap-6 mt-6 [grid-template-columns:repeat(auto-fill,minmax(min(100%,24rem),1fr))] transition-opacity duration-150',
+                styles.pluginListContainer,
+                'transition-opacity duration-150',
                 isLoading && 'pointer-events-none opacity-50',
               )}
             >
               {visiblePlugins.map((plugin) => (
                 <PluginMarketCardComponent
-                  key={plugin.pluginId}
+                  key={plugin.type + ':' + plugin.pluginId}
                   cardVO={plugin}
                   onInstall={handleInstallPlugin}
                   tagNames={tagNames}
+                  showTypeBadge={typeFilter === 'all'}
                   installDisabled={installDisabled}
                   installDisabledTooltip={installDisabledTooltip}
                 />
@@ -910,7 +1022,7 @@ function MarketPageContent({
                   href="https://github.com/langbot-app/LangBot/issues/new?template=plugin-request.yml"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-primary hover:underline"
+                  className="text-(--lb-link) hover:underline"
                 >
                   {t('market.requestPlugin')}
                 </a>
@@ -935,12 +1047,13 @@ export default function MarketPage({
   installDisabled?: boolean;
   installDisabledTooltip?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <Suspense
       fallback={
         <div className="container mx-auto px-4 py-6">
           <div className="flex items-center justify-center py-12">
-            <LoadingSpinner text="加载中..." />
+            <LoadingSpinner text={t('market.loading')} />
           </div>
         </div>
       }

@@ -47,25 +47,22 @@ export default function TrafficChart(props: TrafficChartProps) {
       }}
       asChild
     >
-      <Card className="gap-0 overflow-hidden py-0">
+      <Card className="min-w-0 gap-0 overflow-hidden border py-0">
         <CollapsibleTrigger asChild>
           <button
             type="button"
-            className="group flex w-full items-center gap-3 px-5 py-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="group flex w-full cursor-pointer flex-wrap items-center gap-2 px-4 py-4 @md/monitoring:px-5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
-              <BarChart3 className="size-4" />
-            </span>
-            <span className="flex-1 text-sm font-semibold">
+            <span className="flex-1 text-base font-semibold">
               {t('monitoring.trafficChart.title')}
             </span>
-            <span className="hidden items-center gap-4 text-xs text-muted-foreground sm:flex">
+            <span className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground @max-md/monitoring:order-last @max-md/monitoring:basis-full">
               <span className="flex items-center gap-1.5">
-                <span className="size-1.5 rounded-full bg-blue-500" />
+                <span className="h-1.5 w-4 rounded-full bg-(--lb-link)" />
                 {t('monitoring.trafficChart.messages')}
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="size-1.5 rounded-full bg-violet-500" />
+                <span className="h-1.5 w-4 rounded-full bg-(--lb-accent)" />
                 {t('monitoring.trafficChart.llmCalls')}
               </span>
             </span>
@@ -75,7 +72,7 @@ export default function TrafficChart(props: TrafficChartProps) {
           </button>
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="border-t px-3 pb-4 pt-4 sm:px-5">
+          <div className="px-2 pb-4 @md/monitoring:px-4">
             <TrafficChartContent {...props} />
           </div>
         </CollapsibleContent>
@@ -110,7 +107,7 @@ function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
   if (loading && !traffic) {
     return (
       <div>
-        <div className="h-[300px] flex items-center justify-center">
+        <div className="h-44 @md/monitoring:h-[246px] flex items-center justify-center">
           <Skeleton className="w-full h-full rounded" />
         </div>
       </div>
@@ -120,8 +117,8 @@ function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
   if (chartData.length === 0) {
     return (
       <div>
-        <div className="h-[300px] flex flex-col items-center justify-center text-muted-foreground gap-2">
-          <BarChart3 className="h-[3rem] w-[3rem]" />
+        <div className="h-44 @md/monitoring:h-[246px] flex flex-col items-center justify-center text-muted-foreground gap-2">
+          <BarChart3 className="size-8" />
           <div className="text-sm">
             {t(
               traffic
@@ -141,7 +138,7 @@ function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
           {t('monitoring.trafficChart.truncated')}
         </p>
       )}
-      <div className="h-[300px]">
+      <div className="h-44 @md/monitoring:h-[246px]">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
             data={chartData}
@@ -149,30 +146,47 @@ function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
           >
             <defs>
               <linearGradient id="colorMessages" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.05} />
+                <stop
+                  offset="5%"
+                  stopColor="var(--lb-link)"
+                  stopOpacity={0.2}
+                />
+                <stop
+                  offset="95%"
+                  stopColor="var(--lb-link)"
+                  stopOpacity={0.01}
+                />
               </linearGradient>
               <linearGradient id="colorLLMCalls" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.4} />
-                <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.05} />
+                <stop
+                  offset="5%"
+                  stopColor="var(--lb-accent)"
+                  stopOpacity={0.2}
+                />
+                <stop
+                  offset="95%"
+                  stopColor="var(--lb-accent)"
+                  stopOpacity={0.01}
+                />
               </linearGradient>
             </defs>
             <CartesianGrid
-              strokeDasharray="3 3"
+              strokeDasharray="4 4"
               stroke="var(--border)"
               vertical={false}
             />
             <XAxis
               dataKey="time"
+              minTickGap={24}
               tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }}
               tickLine={false}
-              axisLine={{ stroke: 'var(--border)' }}
-              dy={10}
+              axisLine={false}
+              dy={6}
             />
             <YAxis
               tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }}
               tickLine={false}
-              axisLine={{ stroke: 'var(--border)' }}
+              axisLine={false}
               width={40}
               allowDecimals={false}
             />
@@ -180,9 +194,8 @@ function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
               contentStyle={{
                 backgroundColor: 'var(--card)',
                 border: '1px solid var(--border)',
-                borderRadius: '12px',
-                boxShadow:
-                  '0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)',
+                borderRadius: 'var(--lb-radius-card)',
+                boxShadow: 'var(--lb-shadow-popup)',
                 fontSize: '13px',
                 padding: '12px',
                 color: 'var(--foreground)',
@@ -192,15 +205,15 @@ function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
                 marginBottom: '8px',
                 color: 'var(--foreground)',
               }}
-              itemStyle={{ padding: '4px 0' }}
+              itemStyle={{ padding: '4px 0', color: 'var(--foreground)' }}
             />
             <Area
               isAnimationActive={false}
               type="monotone"
               dataKey="messages"
               name={t('monitoring.trafficChart.messages')}
-              stroke="#3b82f6"
-              strokeWidth={2.5}
+              stroke="var(--lb-link)"
+              strokeWidth={2}
               fillOpacity={1}
               fill="url(#colorMessages)"
               dot={false}
@@ -211,8 +224,9 @@ function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
               type="monotone"
               dataKey="llmCalls"
               name={t('monitoring.trafficChart.llmCalls')}
-              stroke="#8b5cf6"
-              strokeWidth={2.5}
+              stroke="var(--lb-accent)"
+              strokeDasharray="6 3"
+              strokeWidth={2}
               fillOpacity={1}
               fill="url(#colorLLMCalls)"
               dot={false}

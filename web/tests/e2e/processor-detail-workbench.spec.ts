@@ -1,9 +1,198 @@
 import { expect, test } from '@playwright/test';
 
-import { installLangBotApiMocks } from './fixtures/langbot-api';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
 
 test.describe('processor detail workbench', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('Chat overview shows linked bots without opening the editor or a debug session', async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, {
+      authenticated: true,
+      withRunnerToolSelector: true,
+    });
+    await page.route('**/api/v1/platform/bots', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            bots: [
+              {
+                uuid: 'linked',
+                name: 'Support',
+                adapter: 'playwright-adapter',
+                enable: true,
+                event_bindings: [
+                  {
+                    target_type: 'pipeline',
+                    target_uuid: 'pipeline-workbench',
+                    enabled: false,
+                  },
+                ],
+              },
+              {
+                uuid: 'discard',
+                name: 'Discarded',
+                adapter: 'playwright-adapter',
+                enable: false,
+                event_bindings: [
+                  { target_type: 'discard', target_uuid: 'pipeline-workbench' },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const sessions: string[] = [];
+    page.on('websocket', (socket) => {
+      if (socket.url().includes('pipeline-workbench'))
+        sessions.push(socket.url());
+    });
+    await page.goto('/home/pipelines?id=pipeline-workbench');
+    const overview = page.getByTestId('processor-overview');
+    await expect(overview).toBeVisible();
+    await expect(
+      overview.getByRole('link', { name: /Support/ }),
+    ).toHaveAttribute(
+      'href',
+      '/home/bots?id=linked&tab=advanced&section=routes',
+    );
+    await expect(overview.getByText('Discarded')).toHaveCount(0);
+    await expect(overview.getByRole('link', { name: /Support/ })).toContainText(
+      'Disabled',
+    );
+    await expect(page.locator('#pipeline-form')).toHaveCount(0);
+    await expect(page.locator('[data-debug-composer]')).toHaveCount(0);
+    expect(sessions).toEqual([]);
+    await overview.getByTestId('processor-open-tools').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('chat-manage-tools')).toBeFocused();
+    await expect(page).toHaveURL(/tab=config&section=tools/);
+    await expect(
+      page.locator('[data-guide="pipeline-section-extensions"]'),
+    ).toBeInViewport();
+  });
+
+  test('Agent test and configuration are separate on phones and keep the unsent message', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await installLangBotApiMocks(page, {
+      authenticated: true,
+      withAdapterEvents: true,
+    });
+    await page.goto('/home/agents?id=agent-workbench');
+    await expect(page.getByTestId('processor-overview')).toBeVisible();
+    await expect(page.getByTestId('agent-config')).toHaveCount(0);
+    await page.getByTestId('processor-primary-action').focus();
+    await page.keyboard.press('Enter');
+    await expect(
+      page.locator('[data-guide="agent-form-debug"]:focus-within'),
+    ).toBeVisible();
+    const message = page.getByRole('textbox', { name: 'Message content' });
+    await message.fill('Draft to keep');
+    await expect(page.getByTestId('agent-config')).toBeHidden();
+    await page.getByTestId('processor-toggle-panel').click();
+    await expect(page.getByTestId('agent-config')).toBeVisible();
+    await expect(message).toBeHidden();
+    await page.getByTestId('processor-overview-tab').click();
+    await page.getByTestId('processor-primary-action').click();
+    await expect(message).toHaveValue('Draft to keep');
+  });
+
+  for (const [kind, url, form] of [
+    ['Chat', '/home/pipelines?id=pipeline-workbench', 'pipeline-form'],
+    ['Agent', '/home/agents?id=agent-workbench', 'agent-form'],
+    ['Plugin', '/home/agents?id=event-processor', 'event-processor-form'],
+    ['Command', '/home/agents?id=command-processor', 'command-processor-form'],
+  ]) {
+    test(
+      'viewers can inspect ' +
+        kind +
+        ' settings and logs without editing or debugging',
+      async ({ page }) => {
+        const viewer = makeWorkspaceEntry(
+          'workspace-viewer',
+          'Viewer',
+          'local',
+        );
+        viewer.membership.role = 'viewer';
+        viewer.permissions = ['workspace.view', 'resource.view'];
+        await installLangBotApiMocks(page, {
+          authenticated: true,
+          withAssistant: true,
+          storage: { 'langbot-assistant-open': 'false' },
+          workspaces: [viewer],
+        });
+        const id = url.split('=')[1];
+        if (kind === 'Plugin' || kind === 'Command') {
+          await page.route('**/api/v1/agents/' + id, (route) =>
+            route.fulfill({
+              json: {
+                code: 0,
+                data: {
+                  agent: {
+                    uuid: id,
+                    name: kind,
+                    kind: id.replace('-', '_'),
+                    config: {},
+                    supported_event_patterns: [],
+                  },
+                },
+              },
+            }),
+          );
+        }
+        if (kind !== 'Chat') {
+          await page.route('**/api/v1/agents/' + id + '/runs**', (route) =>
+            route.fulfill({
+              json: {
+                code: 0,
+                data: { items: [], has_more: false, next_cursor: null },
+              },
+            }),
+          );
+        }
+        await page.goto(url);
+        const overview = page.getByTestId('processor-overview');
+        await expect(overview).toBeVisible();
+        await expect(
+          overview.getByTestId('processor-primary-action'),
+        ).toHaveText('Configuration');
+        await expect(overview.getByTestId('assistant-configure')).toHaveCount(
+          0,
+        );
+        await expect(overview.locator('a[href="/home/bots"]')).toHaveCount(0);
+        await overview.getByTestId('processor-open-settings').click();
+        await expect(page.locator('#' + form)).toBeAttached();
+        await expect(page.locator('[data-guide$="-form-debug"]')).toHaveCount(
+          0,
+        );
+        await expect(page.getByTestId('assistant-configure')).toHaveCount(0);
+        await expect(
+          page.getByRole('button', {
+            name: /^(Save|Delete|Edit basic information)$/,
+          }),
+        ).toHaveCount(0);
+        await expect(
+          page
+            .locator('[data-guide$="-form-config"]')
+            .getByRole('combobox')
+            .first(),
+        ).toBeDisabled();
+        await page.getByRole('tab', { name: 'Run logs' }).click();
+        await expect(page).toHaveURL(/tab=logs/);
+        await expect(
+          page.getByRole('region', { name: 'Run logs' }),
+        ).toBeVisible();
+      },
+    );
+  }
 
   test('agent keeps debugging left of its orchestration settings', async ({
     page,
@@ -14,7 +203,7 @@ test.describe('processor detail workbench', () => {
       withRunnerToolSelector: true,
     });
 
-    await page.goto('/home/agents?id=agent-workbench');
+    await page.goto('/home/agents?id=agent-workbench&tab=config');
 
     const debugPanel = page.getByRole('region', { name: 'Debug' });
     const configPanel = page.getByRole('region', { name: 'Configuration' });
@@ -207,7 +396,7 @@ test.describe('processor detail workbench', () => {
       }
     });
 
-    await page.goto('/home/agents?id=agent-workbench');
+    await page.goto('/home/agents?id=agent-workbench&tab=config');
     await page.getByRole('button', { name: 'Edit basic information' }).click();
     const basicInfoDialog = page.getByRole('dialog');
     await expect(basicInfoDialog.getByLabel('Icon')).toBeVisible();
@@ -227,7 +416,7 @@ test.describe('processor detail workbench', () => {
     page,
   }) => {
     await installLangBotApiMocks(page, { authenticated: true });
-    await page.goto('/home/agents?id=agent-workbench');
+    await page.goto('/home/agents?id=agent-workbench&tab=config');
 
     const deleteRequest = page.waitForRequest(
       (request) =>
@@ -264,7 +453,7 @@ test.describe('processor detail workbench', () => {
       },
     );
 
-    await page.goto('/home/agents?id=agent-workbench');
+    await page.goto('/home/agents?id=agent-workbench&tab=config');
     await page.getByRole('textbox', { name: 'Message content' }).fill('Hello');
     await page.getByRole('button', { name: 'Run test' }).click();
 
@@ -342,7 +531,7 @@ test.describe('processor detail workbench', () => {
       });
     });
 
-    await page.goto('/home/pipelines?id=pipeline-workbench');
+    await page.goto('/home/pipelines?id=pipeline-workbench&tab=config');
 
     const debugPanel = page.getByRole('region', { name: 'Debug Chat' });
     const configPanel = page.getByRole('region', { name: 'Configuration' });
@@ -368,15 +557,36 @@ test.describe('processor detail workbench', () => {
     const groupChatButton = sessionToolbar.getByRole('button', {
       name: 'Group Chat',
     });
+    const selected = await sessionToolbar.evaluate((toolbar) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--lb-link)';
+      probe.style.backgroundColor = 'var(--lb-selection)';
+      toolbar.append(probe);
+      const { color, backgroundColor } = getComputedStyle(probe);
+      probe.remove();
+      return { color, backgroundColor };
+    });
     await expect(privateChatButton).toHaveAttribute('aria-pressed', 'true');
-    await expect(privateChatButton).toHaveClass(/bg-primary\/15/);
-    await expect(privateChatButton).toHaveClass(/text-primary/);
-    await expect(groupChatButton).not.toHaveClass(/bg-primary\/15/);
+    await expect(privateChatButton).toHaveCSS(
+      'background-color',
+      selected.backgroundColor,
+    );
+    await expect(privateChatButton).toHaveCSS('color', selected.color);
+    await expect(groupChatButton).not.toHaveCSS(
+      'background-color',
+      selected.backgroundColor,
+    );
     await groupChatButton.click();
     await expect(groupChatButton).toHaveAttribute('aria-pressed', 'true');
-    await expect(groupChatButton).toHaveClass(/bg-primary\/15/);
-    await expect(groupChatButton).toHaveClass(/text-primary/);
-    await expect(privateChatButton).not.toHaveClass(/bg-primary\/15/);
+    await expect(groupChatButton).toHaveCSS(
+      'background-color',
+      selected.backgroundColor,
+    );
+    await expect(groupChatButton).toHaveCSS('color', selected.color);
+    await expect(privateChatButton).not.toHaveCSS(
+      'background-color',
+      selected.backgroundColor,
+    );
     await privateChatButton.click();
 
     const composer = debugPanel.locator('[data-debug-composer="true"]');
@@ -556,7 +766,7 @@ test('merged runner page preserves both runner configurations when switching and
       },
     }),
   );
-  await page.goto('/home/agents?id=agent-switch');
+  await page.goto('/home/agents?id=agent-switch&tab=config');
   const config = page.getByRole('region', {
     name: 'Configuration',
     exact: true,
@@ -592,4 +802,28 @@ test('merged runner page preserves both runner configurations when switching and
     page.getByRole('button', { name: 'Save', exact: true }),
   ).toBeDisabled();
   await page.screenshot({ path: '../../.codex-run/agent-merged-config.png' });
+});
+
+test('detailed logs open records for this processor independently of dashboard filters', async ({
+  page,
+}) => {
+  const workspace = makeWorkspaceEntry('logs-workspace', 'Test', 'local');
+  const key = 'monitoring.filters.v1:' + workspace.workspace.uuid;
+  const saved = JSON.stringify({ selectedBots: ['unrelated'], mode: 'debug' });
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [workspace],
+    storage: { [key]: saved },
+  });
+  await page.goto('/home/pipelines?id=pipeline-workbench&tab=logs');
+  await page.getByRole('button', { name: 'Detailed Logs' }).click();
+  await expect(page).toHaveURL(
+    /view=records&from=processor&pipelineId=pipeline-workbench/,
+  );
+  await expect(
+    page.getByRole('heading', { name: 'Run history', exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe(
+    saved,
+  );
 });

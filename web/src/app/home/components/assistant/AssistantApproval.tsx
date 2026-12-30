@@ -139,7 +139,7 @@ export function WorkflowPreview({
                   key={step.id}
                   style={{ marginLeft: `${step.depth * 14}px` }}
                   className={cn(
-                    'flex items-start gap-2 rounded-md border bg-background p-1.5',
+                    'flex items-start gap-2 rounded-lg bg-background p-1.5',
                     step.change === 'kept' && data.updates && 'opacity-60',
                   )}
                 >
@@ -222,7 +222,7 @@ export function CallArguments({ args }: { args: unknown }) {
       : String(value);
   };
   return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-md border border-border/50 bg-background/80 p-2.5 text-xs">
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-lg border bg-background/80 p-2.5 text-xs">
       {entries.map(([key, value]) => (
         <div key={key} className="contents">
           <dt className="shrink-0 font-medium text-muted-foreground">

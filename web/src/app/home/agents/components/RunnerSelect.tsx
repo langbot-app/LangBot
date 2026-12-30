@@ -247,6 +247,7 @@ function MarketplaceRunnerContent({
 export default function RunnerSelect({
   options,
   label,
+  emptyLabel,
   value,
   onValueChange,
   installScope,
@@ -259,6 +260,7 @@ export default function RunnerSelect({
 }: {
   options: RunnerOption[];
   label: string;
+  emptyLabel?: string;
   value: string;
   onValueChange: (value: string) => void;
   installScope: string;
@@ -299,7 +301,7 @@ export default function RunnerSelect({
     return options.some((option) => option.name === value)
       ? null
       : ('missing' as const);
-  }, [value, options, usage]);
+  }, [value, options]);
 
   useEffect(() => {
     let cancelled = false;
@@ -567,12 +569,17 @@ export default function RunnerSelect({
       >
         <SelectTrigger
           aria-label={label}
-          className="w-full bg-[#ffffff] dark:bg-[#2a2a2e]"
+          className="w-full bg-background dark:bg-input/30"
         >
           {selectedOption ? (
             <InstalledRunnerContent option={selectedOption} usage={usage} />
           ) : value ? (
             <span className="truncate">{value}</span>
+          ) : emptyLabel && displayOptions.length === 0 ? (
+            <span className="inline-flex min-w-0 items-center gap-2 text-(--lb-link)">
+              <Store aria-hidden className="size-4 shrink-0" />
+              <span className="truncate">{emptyLabel}</span>
+            </span>
           ) : (
             <SelectValue placeholder={t(copy.placeholder)} />
           )}

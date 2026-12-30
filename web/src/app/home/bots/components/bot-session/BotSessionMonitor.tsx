@@ -1,6 +1,7 @@
 import { useCurrentWorkspace, backendClient } from '@/app/infra/http';
 import ChatReminders from '@/app/home/schedules/ChatReminders';
 import SessionPushWebhooks from './SessionPushWebhooks';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -536,7 +537,7 @@ const BotSessionMonitor = forwardRef<
         return (
           <span
             key={index}
-            className="inline-flex align-middle mx-0.5 px-1.5 py-0.5 bg-blue-200/60 dark:bg-blue-800/60 text-blue-700 dark:text-blue-300 rounded-md text-xs font-medium"
+            className="inline-flex align-middle mx-0.5 px-1.5 py-0.5 bg-(--lb-selection) text-(--lb-link) rounded-md text-xs font-medium"
           >
             @{displayName}
           </span>
@@ -547,7 +548,7 @@ const BotSessionMonitor = forwardRef<
         return (
           <span
             key={index}
-            className="inline-flex align-middle mx-0.5 px-1.5 py-0.5 bg-blue-200/60 dark:bg-blue-800/60 text-blue-700 dark:text-blue-300 rounded-md text-xs font-medium"
+            className="inline-flex align-middle mx-0.5 px-1.5 py-0.5 bg-(--lb-selection) text-(--lb-link) rounded-md text-xs font-medium"
           >
             @All
           </span>
@@ -835,14 +836,22 @@ const BotSessionMonitor = forwardRef<
 
   return (
     <>
-      <div className="flex flex-col md:flex-row h-full min-h-0 rounded-lg border overflow-hidden">
+      <div
+        className="@container/sessions flex h-full min-h-0 min-w-0 overflow-hidden rounded-(--lb-radius-card) border"
+        data-testid="bot-session-browser"
+      >
         {/* Left Panel: Session List */}
-        <div className="max-h-48 md:max-h-none md:w-60 flex-shrink-0 border-b md:border-b-0 md:border-r flex flex-col min-h-0">
+        <div
+          className={cn(
+            'flex min-h-0 w-full shrink-0 flex-col bg-muted/75 @3xl/sessions:w-[19.5rem] @3xl/sessions:border-r',
+            selectedSessionId && '@max-3xl/sessions:hidden',
+          )}
+        >
           {/* Admin header */}
-          <div className="px-2 py-1.5 border-b shrink-0 flex items-center justify-between gap-4">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-1">
             <button
               type="button"
-              className="inline-flex items-center gap-1.5 text-sm font-medium hover:text-foreground transition-colors"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md text-sm font-medium text-(--lb-link) transition-colors hover:underline"
               onClick={() => setAdminsDialogOpen(true)}
             >
               <ShieldCheck className="size-4" />
@@ -861,9 +870,9 @@ const BotSessionMonitor = forwardRef<
               })}
             </span>
           </div>
-          <div className="p-1.5 border-b shrink-0 space-y-1.5">
-            <div className="flex gap-1">
-              <input
+          <div className="shrink-0 space-y-2 px-3 py-3">
+            <div className="flex gap-2">
+              <Input
                 value={userQuery}
                 onChange={(event) => setUserQuery(event.target.value)}
                 onKeyDown={(event) =>
@@ -871,17 +880,19 @@ const BotSessionMonitor = forwardRef<
                 }
                 aria-label={t('bots.sessionMonitor.userSearch')}
                 placeholder={t('bots.sessionMonitor.userSearch')}
-                className="h-7 min-w-0 flex-1 rounded border bg-background px-2 text-xs"
+                className="h-9 min-w-0 flex-1 bg-background"
               />
-              <button
+              <Button
                 type="button"
                 onClick={applyUserSearch}
-                className="h-7 rounded border px-2 text-[11px] hover:bg-accent"
+                variant="outline"
+                size="sm"
+                className="h-9"
               >
                 {t('common.search')}
-              </button>
+              </Button>
             </div>
-            <div className="grid grid-cols-2 gap-1">
+            <div className="grid grid-cols-2 gap-2">
               <input
                 type="date"
                 value={startDate}
@@ -891,7 +902,7 @@ const BotSessionMonitor = forwardRef<
                   setStartDate(event.target.value);
                 }}
                 aria-label={t('bots.sessionMonitor.startDate')}
-                className="h-7 min-w-0 rounded border bg-background px-1 text-[10px]"
+                className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-2 text-xs focus-visible:outline-ring"
               />
               <input
                 type="date"
@@ -902,11 +913,11 @@ const BotSessionMonitor = forwardRef<
                   setEndDate(event.target.value);
                 }}
                 aria-label={t('bots.sessionMonitor.endDate')}
-                className="h-7 min-w-0 rounded border bg-background px-1 text-[10px]"
+                className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-2 text-xs focus-visible:outline-ring"
               />
             </div>
             {groupFilter && (
-              <div className="flex items-center gap-1 rounded border bg-muted/50 px-2 py-1 text-[11px]">
+              <div className="flex items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px]">
                 <Users className="size-3 shrink-0" />
                 <span className="min-w-0 flex-1 truncate" title={groupFilter}>
                   {t('bots.sessionMonitor.groupFilterActive', {
@@ -938,7 +949,12 @@ const BotSessionMonitor = forwardRef<
                 onRetry={loadSessions}
               />
             ) : sessions.length === 0 ? (
-              <div className="text-center text-muted-foreground py-12 text-sm">
+              <div
+                className={cn(
+                  'text-center text-muted-foreground py-12 text-sm',
+                  !selectedSessionId && '@3xl/sessions:hidden',
+                )}
+              >
                 {t('bots.sessionMonitor.noSessions')}
               </div>
             ) : (
@@ -950,13 +966,15 @@ const BotSessionMonitor = forwardRef<
                     session.session_id,
                   )?.groupId;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={session.session_id}
-                      role="button"
-                      tabIndex={0}
+                      aria-pressed={isSelected}
                       className={cn(
-                        'w-full text-left px-2.5 py-2 rounded-md transition-colors cursor-pointer',
-                        isSelected ? 'bg-accent' : 'hover:bg-accent/50',
+                        'w-full text-left px-3 py-3 rounded-[14px] transition-colors cursor-pointer focus-visible:outline-ring',
+                        isSelected
+                          ? 'bg-(--lb-selection) text-(--lb-link)'
+                          : 'hover:bg-background',
                       )}
                       onClick={() => {
                         setSelectedSessionId(session.session_id);
@@ -1012,48 +1030,76 @@ const BotSessionMonitor = forwardRef<
                           </>
                         );
                       })()}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             )}
           </ScrollArea>
-          <div className="h-8 border-t px-1.5 flex items-center justify-between shrink-0 text-[11px]">
-            <button
-              type="button"
-              aria-label={t('common.previous')}
-              disabled={sessionPage === 0 || loadingSessions}
-              onClick={() => setSessionPage((page) => Math.max(0, page - 1))}
-              className="p-1 rounded hover:bg-accent disabled:opacity-40"
-            >
-              <ChevronLeft className="size-3.5" />
-            </button>
-            <span className="tabular-nums text-muted-foreground">
-              {sessionPage + 1} / {sessionPageCount}
-            </span>
-            <button
-              type="button"
-              aria-label={t('common.next')}
-              disabled={sessionPage + 1 >= sessionPageCount || loadingSessions}
-              onClick={() => setSessionPage((page) => page + 1)}
-              className="p-1 rounded hover:bg-accent disabled:opacity-40"
-            >
-              <ChevronRight className="size-3.5" />
-            </button>
-          </div>
+          {(sessionPage > 0 || sessionPageCount > 1) && (
+            <div className="flex h-12 shrink-0 items-center justify-between px-3 text-xs">
+              <button
+                type="button"
+                aria-label={t('common.previous')}
+                disabled={sessionPage === 0 || loadingSessions}
+                onClick={() => setSessionPage((page) => Math.max(0, page - 1))}
+                className="cursor-pointer rounded-xl p-2 hover:bg-background disabled:opacity-40"
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <span className="tabular-nums text-muted-foreground">
+                {sessionPage + 1} / {sessionPageCount}
+              </span>
+              <button
+                type="button"
+                aria-label={t('common.next')}
+                disabled={
+                  sessionPage + 1 >= sessionPageCount || loadingSessions
+                }
+                onClick={() => setSessionPage((page) => page + 1)}
+                className="cursor-pointer rounded-xl p-2 hover:bg-background disabled:opacity-40"
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right Panel: Messages */}
-        <div className="flex-1 flex flex-col min-h-0 min-w-0">
+        <div
+          className={cn(
+            'flex flex-1 flex-col min-h-0 min-w-0',
+            !selectedSessionId && '@max-3xl/sessions:hidden',
+          )}
+        >
           {!selectedSessionId ? (
             <div className="text-center text-muted-foreground text-sm flex-1 flex items-center justify-center">
-              {t('bots.sessionMonitor.selectSession')}
+              {!sessionError && !loadingSessions && (
+                <div className="flex flex-col items-center gap-3">
+                  <img src="/brand/chat.svg" alt="" className="size-12" />
+                  {t(
+                    sessions.length
+                      ? 'bots.sessionMonitor.selectSession'
+                      : 'bots.sessionMonitor.noSessions',
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <>
-              {/* Chat Header */}
-              <div className="px-4 py-3 border-b shrink-0 flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-2">
+              {/* On phones and beside the assistant, only one pane needs the width. */}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="m-1 self-start @3xl/sessions:hidden"
+                onClick={() => setSelectedSessionId(null)}
+              >
+                <ChevronLeft />
+                {t('indexUx.backToSessions')}
+              </Button>
+              <div className="flex max-h-[45%] shrink-0 flex-wrap items-start gap-2 overflow-y-auto px-3 py-3">
+                <div className="min-w-0 flex-1 basis-56 space-y-2 wrap-anywhere">
                   <div className="flex flex-wrap items-center gap-2">
                     {selectedGroupId ? (
                       <Users className="size-4 text-muted-foreground" />
@@ -1075,7 +1121,7 @@ const BotSessionMonitor = forwardRef<
                     )}
                     {selectedGroupId && contextScope && (
                       <span
-                        className="rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground"
+                        className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
                         title={t(
                           contextScope === 'group'
                             ? 'bots.sessionMonitor.resetScopeGroup'
@@ -1090,7 +1136,7 @@ const BotSessionMonitor = forwardRef<
                       </span>
                     )}
                   </div>
-                  <dl className="grid grid-cols-[max-content_1fr] items-start gap-x-3 gap-y-1.5 text-xs">
+                  <dl className="grid grid-cols-[fit-content(38%)_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 text-xs">
                     {selectedGroupId && (
                       <>
                         <dt className="pt-0.5 text-muted-foreground">
@@ -1171,7 +1217,7 @@ const BotSessionMonitor = forwardRef<
                     {selectedSession?.pipeline_name && (
                       <>
                         <dt className="pt-0.5 text-muted-foreground">
-                          {t('bots.sessionMonitor.pipeline')}
+                          {t('monitoring.filters.processor')}
                         </dt>
                         <dd className="min-w-0 truncate pt-0.5">
                           {selectedSession.pipeline_name}
@@ -1255,7 +1301,7 @@ const BotSessionMonitor = forwardRef<
                         const detailsId = `tool-call-details-${call.id}`;
                         return (
                           <div key={item.id} className="flex justify-start">
-                            <div className="max-w-2xl rounded-xl rounded-bl-sm border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground">
+                            <div className="max-w-2xl rounded-xl rounded-bl-sm bg-muted/65 px-2.5 py-1.5 text-xs text-muted-foreground">
                               <button
                                 type="button"
                                 className={cn(
@@ -1286,7 +1332,7 @@ const BotSessionMonitor = forwardRef<
                                   <span className="min-w-0 max-w-[18rem] truncate text-[13px] font-medium text-foreground/75">
                                     {call.tool_name}
                                   </span>
-                                  <span className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
+                                  <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
                                     {call.tool_source}
                                   </span>
                                   <span
@@ -1384,7 +1430,7 @@ const BotSessionMonitor = forwardRef<
                             className={cn(
                               'max-w-3xl px-4 py-2.5 rounded-2xl text-sm',
                               isUser
-                                ? 'bg-primary/10 rounded-br-sm'
+                                ? 'bg-(--lb-selection) rounded-br-sm'
                                 : 'bg-muted rounded-bl-sm',
                               msg.status === 'error' &&
                                 'ring-1 ring-red-400/50',
@@ -1459,7 +1505,7 @@ const BotSessionMonitor = forwardRef<
                 </div>
               </ScrollArea>
               {messagePageCount > 1 && (
-                <div className="h-9 border-t px-3 flex items-center justify-center gap-3 shrink-0 text-xs">
+                <div className="h-9 px-3 flex items-center justify-center gap-3 shrink-0 text-xs">
                   <button
                     type="button"
                     disabled={messagePage === 0 || loadingMessages}

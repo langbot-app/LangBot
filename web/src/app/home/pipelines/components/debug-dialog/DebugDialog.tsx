@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { backendClient } from '@/app/infra/http';
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { popupStyles } from '@/components/ui/control-styles';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
@@ -61,6 +63,7 @@ const uploadFailureKeys = {
 interface DebugDialogProps {
   open: boolean;
   pipelineId: string;
+  trialMessage?: string;
   isEmbedded?: boolean;
   compact?: boolean;
   onConnectionStatusChange?: (isConnected: boolean) => void;
@@ -75,6 +78,7 @@ function AuthenticatedMessageImage({
   image: Image;
   onOpen: (imageUrl: string) => void;
 }) {
+  const { t } = useTranslation();
   const [downloadedUrl, setDownloadedUrl] = useState('');
   const directUrl =
     image.url ||
@@ -118,21 +122,25 @@ function AuthenticatedMessageImage({
   if (!imageUrl) return null;
 
   return (
-    <div className="my-2">
+    <button
+      type="button"
+      className="my-2 block max-w-full cursor-zoom-in rounded-lg transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={() => onOpen(imageUrl)}
+    >
       <img
         src={imageUrl}
-        alt="Image"
+        alt={t('knowledge.documentsTab.image')}
         data-debug-chat-message-image="true"
-        className="max-w-full max-h-96 rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
-        onClick={() => onOpen(imageUrl)}
+        className="max-h-96 max-w-full rounded-lg"
       />
-    </div>
+    </button>
   );
 }
 
 export default function DebugDialog({
   open,
   pipelineId,
+  trialMessage,
   isEmbedded = false,
   compact = false,
   onConnectionStatusChange,
@@ -149,7 +157,8 @@ export default function DebugDialog({
     const timer = setTimeout(() => setActivity(null), 30000);
     return () => clearTimeout(timer);
   }, [activity]);
-  const [inputValue, setInputValue] = useState('');
+  const trial = trialMessage !== undefined;
+  const [inputValue, setInputValue] = useState(trialMessage ?? '');
   const [showAtPopover, setShowAtPopover] = useState(false);
   const [hasAt, setHasAt] = useState(false);
   const [isHovering, setIsHovering] = useState(false);
@@ -933,7 +942,7 @@ export default function DebugDialog({
     <div className="flex flex-1 h-full min-h-0 flex-col">
       <div
         className={cn(
-          'flex shrink-0 flex-wrap items-center gap-1 border-b px-4 py-2',
+          'flex shrink-0 flex-wrap items-center gap-1 px-4 py-2',
           compact && 'px-3',
         )}
         data-debug-session-toolbar="true"
@@ -950,7 +959,7 @@ export default function DebugDialog({
           className={cn(
             'shadow-none',
             sessionType === 'person' &&
-              'bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary',
+              'bg-(--lb-selection) text-(--lb-link) hover:bg-(--lb-selection) hover:text-(--lb-link)',
           )}
           onClick={() => setSessionType('person')}
         >
@@ -966,7 +975,7 @@ export default function DebugDialog({
           className={cn(
             'shadow-none',
             sessionType === 'group' &&
-              'bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary',
+              'bg-(--lb-selection) text-(--lb-link) hover:bg-(--lb-selection) hover:text-(--lb-link)',
           )}
           onClick={() => setSessionType('group')}
         >
@@ -984,7 +993,14 @@ export default function DebugDialog({
           )}
         >
           <div className={compact ? 'space-y-3' : 'space-y-6'}>
-            {messages.length === 0 ? (
+            {messages.length === 0 && trial ? (
+              <div className="flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
+                <span className="rounded-2xl bg-(--lb-selection) p-3 text-(--lb-link)">
+                  <Send className="size-5" />
+                </span>
+                {t('workspaceUx.test')}
+              </div>
+            ) : messages.length === 0 ? (
               <div className="text-center text-muted-foreground py-12 text-lg">
                 {t('pipelines.debugDialog.noMessages')}
               </div>
@@ -1010,7 +1026,7 @@ export default function DebugDialog({
                           ? 'max-w-[92%] px-3 py-2 text-sm'
                           : 'max-w-3xl px-5 py-3',
                         message.role === 'user'
-                          ? 'user-message-bubble bg-primary/10 text-foreground rounded-br-none'
+                          ? 'user-message-bubble bg-(--lb-selection) text-foreground rounded-br-none'
                           : 'bg-muted text-foreground rounded-bl-none',
                       )}
                     >
@@ -1023,6 +1039,23 @@ export default function DebugDialog({
                         </p>
                       )}
                       {renderMessageContent(message)}
+                      {/* Trial dialogs have their own handoff. Only offer help
+                          on the last completed reply in the inline workbench. */}
+                      {isEmbedded &&
+                        !trial &&
+                        message === messages.at(-1) &&
+                        message.role === 'assistant' &&
+                        message.is_final !== false &&
+                        (message.error?.error_code || message.tool_failed) && (
+                          <AssistantAction
+                            task="diagnose"
+                            reference={
+                              message.tool_failed
+                                ? 'debug / tool_call'
+                                : 'debug'
+                            }
+                          />
+                        )}
                       <div
                         className={cn(
                           'text-xs mt-2 flex items-center justify-between gap-2',
@@ -1101,7 +1134,7 @@ export default function DebugDialog({
 
         {/* Quoted message preview */}
         {quotedMessage && (
-          <div className="px-4 py-2 bg-muted/50 border-t">
+          <div className="px-4 py-2 bg-muted/50">
             <div className="flex items-start gap-2">
               <div className="flex-1 pl-3 border-l-2 border-primary">
                 <div className="text-xs text-muted-foreground mb-1">
@@ -1139,10 +1172,10 @@ export default function DebugDialog({
                       src={image.preview}
                       alt={`preview-${index}`}
                       data-debug-chat-attachment-preview="true"
-                      className="w-20 h-20 object-cover rounded-lg border"
+                      className="w-20 h-20 object-cover rounded-lg"
                     />
                   ) : (
-                    <div className="w-36 h-20 px-2 rounded-lg border bg-muted/40 flex items-center gap-2 overflow-hidden">
+                    <div className="w-36 h-20 px-2 rounded-lg bg-card flex items-center gap-2 overflow-hidden">
                       {image.kind === 'voice' ? (
                         <Music className="size-5 shrink-0 text-muted-foreground" />
                       ) : (
@@ -1168,20 +1201,22 @@ export default function DebugDialog({
         )}
 
         <div
-          className={cn('shrink-0 border-t p-4', compact && 'p-3')}
+          className={cn('shrink-0 p-4', compact && 'p-3')}
           data-debug-composer="true"
         >
           <div className="mb-2 flex items-center gap-2">
-            <div className="flex items-center gap-1">
-              <span className="text-xs text-muted-foreground">
-                {t('pipelines.debugDialog.streamOutput')}
-              </span>
-              <Switch
-                checked={streamOutput}
-                onCheckedChange={setStreamOutput}
-                disabled={!isConnected}
-              />
-            </div>
+            {!trial && (
+              <div className="flex items-center gap-1">
+                <span className="text-xs text-muted-foreground">
+                  {t('pipelines.debugDialog.streamOutput')}
+                </span>
+                <Switch
+                  checked={streamOutput}
+                  onCheckedChange={setStreamOutput}
+                  disabled={!isConnected}
+                />
+              </div>
+            )}
             <input
               ref={fileInputRef}
               type="file"
@@ -1195,7 +1230,7 @@ export default function DebugDialog({
               size="icon"
               onClick={() => fileInputRef.current?.click()}
               disabled={!isConnected || isUploading}
-              className="w-10 h-10 rounded-md hover:bg-accent"
+              className="size-10"
               title={t('pipelines.debugDialog.uploadImage')}
             >
               <ImageIcon className="size-5" />
@@ -1236,13 +1271,16 @@ export default function DebugDialog({
                         : t('pipelines.debugDialog.groupChat'),
                   })}
                   disabled={!isConnected || isUploading}
-                  rows={1}
-                  className="h-11 min-h-11 max-h-32 resize-y rounded-md px-3 py-2 text-sm transition-none disabled:opacity-50"
+                  rows={trial ? 3 : 1}
+                  className="field-sizing-content h-auto min-h-11 max-h-32 resize-y px-3 py-2 text-sm transition-none disabled:opacity-50"
                 />
                 {showAtPopover && (
                   <div
                     ref={popoverRef}
-                    className="absolute bottom-full left-0 mb-2 w-auto rounded-md border bg-popover text-popover-foreground shadow-lg"
+                    className={cn(
+                      popupStyles,
+                      'absolute bottom-full left-0 mb-2 w-auto overflow-hidden',
+                    )}
                   >
                     <div
                       className={cn(
@@ -1272,7 +1310,7 @@ export default function DebugDialog({
                 isUploading
               }
               className={cn(
-                'h-11 shrink-0 rounded-md px-4 text-sm font-medium transition-none shadow-none disabled:opacity-50',
+                'h-11 shrink-0 px-4 text-sm font-medium transition-none shadow-none disabled:opacity-50',
                 !compact && 'px-6 text-base',
               )}
             >
@@ -1312,7 +1350,7 @@ export default function DebugDialog({
   // Dialog wrapper mode
   return (
     <>
-      <DialogContent className="!max-w-[70vw] max-w-6xl h-[70vh] p-6 flex flex-col rounded-2xl shadow-2xl">
+      <DialogContent className="h-[85dvh] flex flex-col p-3 sm:h-[70vh] sm:max-w-[70vw] sm:p-6">
         {renderContent()}
       </DialogContent>
       <ImagePreviewDialog

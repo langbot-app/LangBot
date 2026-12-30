@@ -1,0 +1,729 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import i18n from 'i18next';
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  Info,
+  Loader2,
+  ShieldAlert,
+} from 'lucide-react';
+
+import { backendClient } from '@/app/infra/http';
+import { extractI18nObject } from '@/i18n/I18nProvider';
+import type { KnowledgeBase } from '@/app/infra/entities/api';
+import type { WizardScenarioAnswers } from '@/app/infra/entities/api';
+import type {
+  OnboardingScenario,
+  OnboardingScenarioPreview,
+  OnboardingScenarioRequest,
+} from '@/app/infra/entities/onboarding';
+import {
+  SessionMultiSelector,
+  SessionSelector,
+} from '@/app/home/components/session-select/SessionSelect';
+import {
+  invalidateSessionCandidates,
+  useSessionCandidates,
+} from '@/app/home/components/session-select/useSessionCandidates';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+
+import { BotProfileCard, ProfileCardPlaceholder } from './bot-profile';
+import { ScenarioArt } from './scenario-art';
+
+// These are navigation choices, never server-side presets.
+export const EXTERNAL_SCENARIO = 'external';
+export const EXPLORE_SCENARIO = 'explore';
+
+export function useOnboardingScenarios(enabled: boolean) {
+  const [scenarios, setScenarios] = useState<OnboardingScenario[] | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    setError(false);
+    backendClient
+      .getOnboardingScenarios()
+      .then((res) => alive && setScenarios(res.scenarios))
+      .catch(() => {
+        if (!alive) return;
+        setScenarios([]);
+        setError(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [enabled, attempt]);
+  return { scenarios, error, retry: () => setAttempt((n) => n + 1) };
+}
+
+export function StepScenario({
+  scenarios,
+  loadError,
+  onRetry,
+  selected,
+  onSelect,
+  children,
+}: {
+  scenarios: OnboardingScenario[] | null;
+  loadError: boolean;
+  onRetry: () => void;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const chosen = scenarios?.find((scenario) => scenario.id === selected);
+  const shortcuts = [
+    {
+      id: EXTERNAL_SCENARIO,
+      label: t('wizard.scenario.externalTitle'),
+      description: t('wizard.scenario.externalDescription'),
+    },
+    {
+      id: EXPLORE_SCENARIO,
+      label: t('wizard.scenario.exploreTitle'),
+      description: t('wizard.scenario.exploreDescription'),
+    },
+  ];
+  const options = [
+    ...(scenarios ?? []).map((scenario) => ({
+      id: scenario.id,
+      label: extractI18nObject(scenario.label),
+      description: extractI18nObject(scenario.description),
+    })),
+    ...shortcuts,
+  ];
+  const shortcut = shortcuts.find((item) => item.id === selected);
+  return (
+    <div className="mx-auto flex max-w-[790px] flex-col items-center gap-[clamp(14px,2.4dvh,20px)] sm:gap-[clamp(16px,3.5dvh,28px)]">
+      <h2 className="text-center text-[22px] font-semibold tracking-tight text-balance sm:text-[28px]">
+        {t('wizard.scenario.title')}
+      </h2>
+
+      {loadError && (
+        <div className="flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-950/30">
+          <AlertTriangle className="size-4 shrink-0 text-amber-600" />
+          <span className="flex-1">{t('wizard.scenario.loadError')}</span>
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      )}
+
+      <ToggleGroup
+        type="single"
+        value={selected ?? ''}
+        onValueChange={(value) => value && onSelect(value)}
+        aria-label={t('wizard.scenario.title')}
+        variant="outline"
+        spacing={3}
+        className="grid w-full grid-cols-2 items-stretch gap-3 sm:grid-cols-3 sm:gap-[18px]"
+      >
+        {scenarios === null &&
+          Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-32 rounded-2xl sm:h-44" />
+          ))}
+        {options.map(({ id, label, description }) => (
+          <ToggleGroupItem
+            key={id}
+            value={id}
+            aria-label={label}
+            aria-description={description}
+            title={description}
+            data-testid={`wizard-scenario-${id}`}
+            className="group relative h-auto w-full cursor-pointer flex-col justify-start gap-1.5 isolate rounded-2xl border border-transparent bg-card px-2 pt-2.5 pb-3 text-center whitespace-normal shadow-none hover:bg-(--lb-selection) hover:text-foreground data-[state=on]:border-(--lb-active-border) data-[state=on]:bg-(--lb-selection) data-[state=on]:text-foreground data-[state=on]:shadow-(--lb-shadow-selected-card) sm:gap-2 sm:pt-3.5 sm:pb-4"
+          >
+            <ScenarioArt
+              id={id}
+              className="w-[min(76%,15dvh)] sm:w-[min(80%,21.6dvh,175px)]"
+            />
+            <span className="flex flex-1 items-center px-1 text-sm font-semibold text-balance [overflow-wrap:anywhere] sm:text-base">
+              {label}
+            </span>
+            <span
+              aria-hidden
+              className="absolute top-2 right-2 hidden size-4 items-center justify-center rounded-full bg-primary text-white group-data-[state=on]:flex sm:top-3 sm:right-3 sm:size-5"
+            >
+              <Check className="size-3.5" strokeWidth={3} />
+            </span>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+
+      <div
+        data-testid="wizard-scenario-highlights"
+        aria-live="polite"
+        aria-atomic="true"
+        className="flex min-h-[62px] flex-col justify-center gap-x-5 gap-y-1 text-xs text-muted-foreground sm:min-h-6 sm:flex-row sm:flex-wrap sm:items-center sm:text-sm"
+      >
+        {chosen ? (
+          chosen.highlights.map((highlight, index) => (
+            <span key={index} className="flex items-start gap-1.5">
+              <Check className="mt-px size-3.5 shrink-0 text-(--lb-link) sm:mt-0.5 sm:size-4" />
+              {extractI18nObject(highlight)}
+            </span>
+          ))
+        ) : shortcut ? (
+          <span className="text-center">{shortcut.description}</span>
+        ) : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Step: answer the scenario's questions and review the preview
+// ---------------------------------------------------------------------------
+
+export function missingScenarioInput(
+  scenario: OnboardingScenario,
+  value: WizardScenarioAnswers,
+): boolean {
+  if (scenario.requires.owner_binding && !value.owner_session_id) return true;
+  return scenario.questions.some(
+    (question) =>
+      question.required && !(value.answers[question.key] ?? '').trim(),
+  );
+}
+
+export function scenarioRequest(
+  scenario: OnboardingScenario,
+  value: WizardScenarioAnswers,
+  botUuid: string,
+  pipelineUuid: string,
+): OnboardingScenarioRequest {
+  const answers = Object.fromEntries(
+    scenario.questions.map((question) => [
+      question.key,
+      (value.answers[question.key] ?? question.default ?? '').trim(),
+    ]),
+  );
+  return {
+    bot_uuid: botUuid,
+    pipeline_uuid: pipelineUuid,
+    answers,
+    // The prompt is written in the language the bot is being set up in.
+    language: i18n.language.replace('-', '_'),
+    ...(scenario.requires.owner_binding && value.owner_session_id
+      ? { owner_session_id: value.owner_session_id }
+      : {}),
+    ...(scenario.requires.group_allowlist && value.group_session_ids?.length
+      ? { group_session_ids: value.group_session_ids }
+      : {}),
+    ...(scenario.requires.knowledge_base !== 'none' &&
+    value.knowledge_base_uuids?.length
+      ? { knowledge_base_uuids: value.knowledge_base_uuids }
+      : {}),
+  };
+}
+
+/** Whether the preview grants operations that can delete or overwrite resources. */
+export function previewHasDangerous(preview: OnboardingScenarioPreview | null) {
+  return Boolean(preview?.summary.some((item) => item.kind === 'dangerous'));
+}
+
+function useKnowledgeBases(enabled: boolean) {
+  const [bases, setBases] = useState<KnowledgeBase[] | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    backendClient
+      .getKnowledgeBases()
+      .then((res) => alive && setBases(res.bases ?? []))
+      .catch(() => alive && setBases([]));
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+  return bases;
+}
+
+function Field({
+  label,
+  hint,
+  required,
+  children,
+  htmlFor,
+}: {
+  label: string;
+  hint?: string;
+  required?: boolean;
+  children: ReactNode;
+  htmlFor?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={htmlFor} className="text-sm">
+        {label}
+        {!required && (
+          <span className="font-normal text-muted-foreground">
+            {t('wizard.scenario.optional')}
+          </span>
+        )}
+      </Label>
+      {children}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+export type ScenarioPreviewState =
+  | { status: 'incomplete' }
+  | { status: 'loading' }
+  | { status: 'ready'; preview: OnboardingScenarioPreview }
+  | { status: 'error'; message: string };
+
+export function StepScenarioSetup({
+  scenario,
+  botUuid,
+  pipelineUuid,
+  value,
+  onChange,
+  previewState,
+  onPreviewStateChange,
+  acknowledged,
+  onAcknowledgedChange,
+}: {
+  scenario: OnboardingScenario;
+  botUuid: string;
+  pipelineUuid: string;
+  value: WizardScenarioAnswers;
+  onChange: (value: WizardScenarioAnswers) => void;
+  previewState: ScenarioPreviewState;
+  onPreviewStateChange: (state: ScenarioPreviewState) => void;
+  acknowledged: boolean;
+  onAcknowledgedChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const label = extractI18nObject(scenario.label);
+  const usesKnowledge = scenario.requires.knowledge_base !== 'none';
+  const bases = useKnowledgeBases(usesKnowledge);
+
+  // The owner is whoever sent the private test message; pick the latest one.
+  const owners = useSessionCandidates({
+    botUuids: [botUuid],
+    types: ['person'],
+    enabled: scenario.requires.owner_binding,
+  });
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  useEffect(() => {
+    invalidateSessionCandidates();
+  }, []);
+  useEffect(() => {
+    const latest = owners.known[0];
+    if (
+      scenario.requires.owner_binding &&
+      latest &&
+      !valueRef.current.owner_session_id
+    )
+      onChange({ ...valueRef.current, owner_session_id: latest.session });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owners.known, scenario.requires.owner_binding]);
+
+  const setAnswer = (key: string, answer: string) =>
+    onChange({ ...value, answers: { ...value.answers, [key]: answer } });
+
+  // Preview whenever the inputs settle; it writes nothing.
+  const requestKey = JSON.stringify(
+    scenarioRequest(scenario, value, botUuid, pipelineUuid),
+  );
+  const incomplete = missingScenarioInput(scenario, value);
+  const onPreviewRef = useRef(onPreviewStateChange);
+  onPreviewRef.current = onPreviewStateChange;
+  useEffect(() => {
+    if (incomplete) {
+      onPreviewRef.current({ status: 'incomplete' });
+      return;
+    }
+    let alive = true;
+    onPreviewRef.current({ status: 'loading' });
+    const timer = window.setTimeout(() => {
+      backendClient
+        .previewOnboardingScenario(scenario.id, JSON.parse(requestKey))
+        .then(
+          (preview) =>
+            alive && onPreviewRef.current({ status: 'ready', preview }),
+        )
+        .catch((error: { code?: unknown; msg?: string }) => {
+          if (!alive) return;
+          onPreviewRef.current({
+            status: 'error',
+            message: previewErrorMessage(t, scenario, error),
+          });
+        });
+    }, 400);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [requestKey, incomplete, scenario, t]);
+
+  const preview = previewState.status === 'ready' ? previewState.preview : null;
+  const dangerous = previewHasDangerous(preview);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <h2 className="text-center text-2xl font-semibold tracking-tight">
+        {t('wizard.scenario.setupTitle', { scenario: label })}
+      </h2>
+
+      {/* Left: the questions. Right: the bot as it will be, live. */}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr]">
+        <div className="min-w-0 space-y-5 rounded-2xl bg-card p-4 sm:p-6">
+          {scenario.requires.owner_binding && (
+            <Field
+              label={t('wizard.scenario.ownerLabel')}
+              hint={
+                owners.known.length === 0 && !owners.loading
+                  ? t('wizard.scenario.ownerEmpty')
+                  : undefined
+              }
+              required
+            >
+              <SessionSelector
+                value={value.owner_session_id ?? ''}
+                onChange={(session) =>
+                  onChange({ ...value, owner_session_id: session || undefined })
+                }
+                botUuids={[botUuid]}
+                types={['person']}
+                ariaLabel={t('wizard.scenario.ownerLabel')}
+                placeholder={t('wizard.scenario.ownerPlaceholder')}
+              />
+            </Field>
+          )}
+
+          {scenario.questions.map((question) => {
+            const id = `wizard-scenario-${question.key}`;
+            const answer =
+              value.answers[question.key] ?? question.default ?? '';
+            const placeholder = question.placeholder
+              ? extractI18nObject(question.placeholder)
+              : undefined;
+            return (
+              <Field
+                key={question.key}
+                label={extractI18nObject(question.label)}
+                // Preset labels carry their own "optional" wording.
+                required
+                htmlFor={id}
+              >
+                {question.type === 'textarea' ? (
+                  <Textarea
+                    id={id}
+                    value={answer}
+                    placeholder={placeholder}
+                    onChange={(event) =>
+                      setAnswer(question.key, event.target.value)
+                    }
+                    rows={4}
+                  />
+                ) : question.type === 'select' && question.options?.length ? (
+                  <Select
+                    value={answer}
+                    onValueChange={(next) => setAnswer(question.key, next)}
+                  >
+                    <SelectTrigger id={id} className="w-full">
+                      <SelectValue placeholder={placeholder} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {question.options.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {extractI18nObject(option.label)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    id={id}
+                    value={answer}
+                    placeholder={placeholder}
+                    onChange={(event) =>
+                      setAnswer(question.key, event.target.value)
+                    }
+                  />
+                )}
+              </Field>
+            );
+          })}
+
+          {/* The profile card shows what picking groups changes. */}
+          {scenario.requires.group_allowlist && (
+            <Field label={t('wizard.scenario.groupsLabel')}>
+              <SessionMultiSelector
+                value={value.group_session_ids ?? []}
+                onChange={(groups) =>
+                  onChange({ ...value, group_session_ids: groups })
+                }
+                botUuids={[botUuid]}
+                types={['group']}
+                addLabel={t('wizard.scenario.groupsAdd')}
+              />
+            </Field>
+          )}
+
+          {usesKnowledge && (
+            <Field
+              label={t('wizard.scenario.knowledgeLabel')}
+              required={false}
+              hint={
+                bases?.length === 0
+                  ? t('wizard.scenario.knowledgeEmpty')
+                  : undefined
+              }
+            >
+              {bases === null ? (
+                <Skeleton className="h-9 w-full" />
+              ) : bases.length > 0 ? (
+                <div className="space-y-2 rounded-xl bg-muted/60">
+                  {bases.map((base) => {
+                    const uuid = base.uuid ?? '';
+                    const checked =
+                      value.knowledge_base_uuids?.includes(uuid) ?? false;
+                    return (
+                      <label
+                        key={uuid}
+                        className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm"
+                      >
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(next) =>
+                            onChange({
+                              ...value,
+                              knowledge_base_uuids: next
+                                ? [...(value.knowledge_base_uuids ?? []), uuid]
+                                : (value.knowledge_base_uuids ?? []).filter(
+                                    (item) => item !== uuid,
+                                  ),
+                            })
+                          }
+                        />
+                        <BookOpen className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 truncate">{base.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </Field>
+          )}
+
+          {scenario.questions.length === 0 &&
+            !scenario.requires.owner_binding &&
+            !usesKnowledge &&
+            !scenario.requires.group_allowlist && (
+              <p className="text-sm text-muted-foreground">
+                {t('wizard.scenario.noQuestions')}
+              </p>
+            )}
+        </div>
+
+        <ScenarioPreviewPanel
+          scenario={scenario}
+          state={previewState}
+          groups={value.group_session_ids ?? []}
+          knowledgeCount={value.knowledge_base_uuids?.length ?? 0}
+        />
+
+        {dangerous && (
+          <label
+            data-testid="wizard-scenario-acknowledge"
+            className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-950/30"
+          >
+            <Checkbox
+              className="mt-0.5"
+              checked={acknowledged}
+              onCheckedChange={(next) => onAcknowledgedChange(next === true)}
+            />
+            <span>{t('wizard.scenario.dangerAcknowledge')}</span>
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function previewErrorMessage(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  scenario: OnboardingScenario,
+  error: { code?: unknown; msg?: string },
+): string {
+  switch (error.code) {
+    case 'owner_session_required':
+      return t('wizard.scenario.errors.owner');
+    case 'invalid_group_sessions':
+      return t('wizard.scenario.errors.groups');
+    case 'scenario_answer_required': {
+      const question = scenario.questions.find((q) => q.key === error.msg);
+      return t('wizard.scenario.errors.answer', {
+        field: question ? extractI18nObject(question.label) : error.msg,
+      });
+    }
+    default:
+      return error.msg || t('wizard.scenario.errors.generic');
+  }
+}
+
+/** What applying will change, drawn as the bot it produces. */
+function ScenarioPreviewPanel({
+  scenario,
+  state,
+  groups,
+  knowledgeCount,
+}: {
+  scenario: OnboardingScenario;
+  state: ScenarioPreviewState;
+  groups: string[];
+  knowledgeCount: number;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="wizard-scenario-preview"
+      className="min-w-0 space-y-3 lg:sticky lg:top-2 lg:col-start-2 lg:row-span-2 lg:row-start-1"
+    >
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-medium">
+          {t('wizard.scenario.previewTitle')}
+        </h3>
+        {state.status === 'loading' && (
+          <Loader2 className="size-4 animate-spin text-muted-foreground" />
+        )}
+      </div>
+      {state.status === 'error' && (
+        <p className="flex items-start gap-2 text-sm text-destructive">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          {state.message}
+        </p>
+      )}
+      {(state.status === 'incomplete' || state.status === 'loading') && (
+        <ProfileCardPlaceholder
+          scenario={scenario}
+          pulse={state.status === 'loading'}
+        />
+      )}
+      {state.status === 'ready' && (
+        <BotProfileCard
+          scenario={scenario}
+          preview={state.preview}
+          groups={groups}
+          knowledgeCount={knowledgeCount}
+        />
+      )}
+    </div>
+  );
+}
+
+export function ScenarioSummaryList({
+  scenario,
+  preview,
+  groups,
+  knowledgeCount,
+}: {
+  scenario: OnboardingScenario;
+  preview: Pick<OnboardingScenarioPreview, 'summary'> &
+    Partial<OnboardingScenarioPreview>;
+  groups: string[];
+  knowledgeCount: number;
+}) {
+  const { t } = useTranslation();
+  const facts = useMemo(() => {
+    const lines: { key: string; text: string; tone?: 'danger' }[] = [];
+    for (const [index, item] of preview.summary.entries()) {
+      // Highlights repeat the scenario card; keep the concrete items.
+      if (item.kind === 'scenario') continue;
+      lines.push({
+        key: `${item.kind}-${index}`,
+        text: extractI18nObject(item.detail),
+        tone: item.kind === 'dangerous' ? 'danger' : undefined,
+      });
+    }
+    const ops = preview.extensions_preferences?.workspace_operations;
+    if (ops && ops.length === 0)
+      lines.push({
+        key: 'no-ops',
+        text: t('wizard.scenario.factNoOperations'),
+      });
+    else if (ops)
+      lines.push({
+        key: 'ops',
+        text: t('wizard.scenario.factOperations', { count: ops.length }),
+      });
+    const policy = preview.message_policy;
+    if (
+      scenario.chat_types.includes('group') &&
+      policy?.trigger?.['group-respond-rules']?.at
+    )
+      lines.push({ key: 'at', text: t('wizard.scenario.factGroupAt') });
+    if (groups.length > 0)
+      lines.push({
+        key: 'groups',
+        text: t('wizard.scenario.factGroupsOnly', { count: groups.length }),
+      });
+    if (knowledgeCount > 0)
+      lines.push({
+        key: 'kb',
+        text: t('wizard.scenario.factKnowledge', { count: knowledgeCount }),
+      });
+    if (
+      preview.pipeline_config?.onboarding &&
+      (preview.pipeline_config.onboarding as { knowledge_only?: boolean })
+        .knowledge_only
+    )
+      lines.push({
+        key: 'kb-only',
+        text: t('wizard.scenario.factKnowledgeOnly'),
+      });
+    return lines;
+  }, [preview, scenario, groups, knowledgeCount, t]);
+
+  return (
+    <div className="space-y-3">
+      <ul className="space-y-2">
+        {facts.map((fact) => (
+          <li key={fact.key} className="flex items-start gap-2 text-sm">
+            {fact.tone === 'danger' ? (
+              <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
+            ) : (
+              <Check className="mt-0.5 size-4 shrink-0 text-green-600" />
+            )}
+            <span>{fact.text}</span>
+          </li>
+        ))}
+      </ul>
+      {(preview.warnings?.length ?? 0) > 0 && (
+        <ul className="space-y-1.5 pt-3">
+          {preview.warnings!.map((warning, index) => (
+            <li
+              key={index}
+              className="flex items-start gap-2 text-xs text-muted-foreground"
+            >
+              <Info className="mt-0.5 size-3.5 shrink-0" />
+              {extractI18nObject(warning)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

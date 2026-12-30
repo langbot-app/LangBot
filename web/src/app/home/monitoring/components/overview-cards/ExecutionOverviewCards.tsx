@@ -1,40 +1,20 @@
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
+import { ArrowDownRight, BellRing, Info } from 'lucide-react';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Activity,
-  BellRing,
-  CheckCircle2,
-  Timer,
-  TriangleAlert,
-  Users,
-  Zap,
-} from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 import type { ExecutionSummary } from '@/app/infra/entities/api/monitoring-executions';
 import { formatRunDuration } from '@/app/home/agents/components/processor-run-timing';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
-import { MetricCard } from './MetricCard';
 
 import { uiLocale } from '@/i18n/locale';
-interface ExecutionOverviewCardsProps {
-  summary: ExecutionSummary | null;
-  loading?: boolean;
-  /** Active bot conversation sessions from the message rollup endpoint. */
-  activeSessions?: number | null;
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="space-y-1">
-      <div className="text-2xl font-bold tabular-nums text-foreground">
-        {value}
-      </div>
-      <div className="text-xs text-muted-foreground">{label}</div>
-    </div>
-  );
-}
-
 /**
  * Nudges admins toward alerts when the dashboard already shows failures but
  * the Workspace has not turned alerts on. Opens Settings → Alerts in place.
@@ -73,7 +53,7 @@ function EnableAlertsHint({ failed }: { failed: number }) {
         params.set('action', 'showAlerts');
         setSearchParams(params);
       }}
-      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-red-500/25 bg-red-500/5 px-2 py-1 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
+      className="inline-flex w-fit items-center gap-1.5 rounded-md bg-red-500/10 px-2 py-1 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
     >
       <BellRing className="size-3.5" />
       {t('alerts.enableHint')}
@@ -81,150 +61,211 @@ function EnableAlertsHint({ failed }: { failed: number }) {
   );
 }
 
+function Help({ label, description }: { label: string; description: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="inline-grid size-6 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+          aria-label={label}
+        >
+          <Info className="size-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-[min(20rem,calc(100vw-2rem))] text-sm leading-6">
+        {description}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+interface ExecutionOverviewProps {
+  summary: ExecutionSummary | null;
+  loading: boolean;
+  activeSessions?: number | null;
+  scope?: string;
+  onInspect: (target: 'failed' | 'tokens' | 'executions') => void;
+}
+
 export default function ExecutionOverviewCards({
   summary,
   loading,
   activeSessions,
-}: ExecutionOverviewCardsProps) {
+  scope,
+  onInspect,
+}: ExecutionOverviewProps) {
   const { t } = useTranslation();
-  const overview = summary?.executions ?? null;
-  const tokens = summary?.tokens ?? null;
-
-  // Bare cards, not a grid: the page owns the grid so every metric and the
-  // runtime status card land in the same rows.
+  const overview = summary?.executions;
+  const usage = summary?.tokens;
+  const number = (value?: number | null) =>
+    value == null ? '—' : value.toLocaleString(uiLocale());
+  const label = (name: string) => t('monitoring.execution.cards.' + name);
+  const cards = [
+    {
+      name: 'totalExecutions',
+      value: number(overview?.total),
+      link: 'executions',
+      hint: overview
+        ? t('monitoring.execution.cards.bySource', {
+            agent: number(overview.by_source.agent),
+            pipeline: number(overview.by_source.pipeline),
+          })
+        : null,
+    },
+    {
+      name: 'successRate',
+      value: overview?.success_rate != null ? `${overview.success_rate}%` : '—',
+      description: label('successRateHint'),
+      hint: overview
+        ? t('monitoring.execution.cards.denominator', {
+            completed: number(overview.completed),
+            denominator: number(overview.denominator),
+          })
+        : null,
+    },
+    {
+      name: 'failed',
+      value: number(overview?.failed),
+      link: 'failed',
+      hint: overview ? `${label('ignored')} ${number(overview.ignored)}` : null,
+    },
+    {
+      name: 'tokens',
+      value: number(usage?.total_tokens),
+      link: 'tokens',
+      description: label('tokensHint'),
+      hint: usage
+        ? t('monitoring.execution.cards.coverage', {
+            withUsage: number(usage.calls_with_usage),
+            calls: number(usage.calls),
+          })
+        : null,
+    },
+  ] as const;
+  const latency = (ms: number | null | undefined) =>
+    ms == null ? '—' : formatRunDuration(ms);
   return (
-    <>
-      <MetricCard
-        label={t('monitoring.execution.cards.totalExecutions')}
-        icon={<Activity className="h-4 w-4" />}
-        accent="#8b5cf6"
-        loading={loading}
-        value={(overview?.total ?? 0).toLocaleString(uiLocale())}
-        hint={t('monitoring.execution.cards.bySource', {
-          agent: (overview?.by_source.agent ?? 0).toLocaleString(uiLocale()),
-          pipeline: (overview?.by_source.pipeline ?? 0).toLocaleString(
-            uiLocale(),
-          ),
+    <section
+      data-testid="dashboard-metrics"
+      aria-label={t('monitoring.overview')}
+      className="min-w-0 rounded-(--lb-radius-card) bg-muted/80"
+    >
+      <div className="grid grid-cols-2 gap-y-4 py-4 @3xl/monitoring:grid-cols-4 @3xl/monitoring:py-5">
+        {cards.map((card) => {
+          const target = 'link' in card ? card.link : undefined;
+          return (
+            <div key={card.name} className="min-w-0 px-4 @3xl/monitoring:px-6">
+              <div className="flex min-h-6 items-center gap-1 text-sm font-medium text-muted-foreground">
+                {label(card.name)}
+                {'description' in card && (
+                  <Help
+                    label={label(card.name)}
+                    description={card.description}
+                  />
+                )}
+              </div>
+              {loading ? (
+                <Skeleton className="my-2 h-8 w-2/3 bg-border" />
+              ) : (
+                <div
+                  className={cn(
+                    'my-1.5 text-[clamp(1.375rem,3cqi,2rem)] font-semibold leading-tight tracking-tight tabular-nums wrap-anywhere',
+                    card.name === 'failed' &&
+                      !!overview?.failed &&
+                      'text-red-700 dark:text-red-400',
+                  )}
+                >
+                  {target && summary ? (
+                    <button
+                      className="group inline-flex max-w-full cursor-pointer items-center gap-1 rounded text-left hover:text-(--lb-link) focus-visible:outline-2 focus-visible:outline-ring"
+                      type="button"
+                      data-testid={`metric-${target}`}
+                      onClick={() => onInspect(target)}
+                      aria-label={`${label(card.name)} ${card.value}`}
+                    >
+                      <span className="min-w-0">{card.value}</span>
+                      <ArrowDownRight className="size-4 shrink-0 text-muted-foreground group-hover:text-(--lb-link)" />
+                    </button>
+                  ) : (
+                    card.value
+                  )}
+                </div>
+              )}
+              <p className="text-xs leading-5 text-muted-foreground">
+                {card.hint}
+              </p>
+              {card.name === 'totalExecutions' && !!overview?.debug && (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {t('monitoring.execution.cards.debugRuns', {
+                    count: overview.debug,
+                  })}
+                </p>
+              )}
+              {card.name === 'failed' && !!overview?.failed && (
+                <EnableAlertsHint failed={overview.failed} />
+              )}
+            </div>
+          );
         })}
-      >
-        {!!overview?.debug && (
-          <div className="text-xs text-muted-foreground">
-            {t('monitoring.execution.cards.debugRuns', {
-              count: overview.debug,
-            })}
-          </div>
-        )}
-      </MetricCard>
-
-      <MetricCard
-        label={t('monitoring.execution.cards.successRate')}
-        description={t('monitoring.execution.cards.successRateHint')}
-        icon={<CheckCircle2 className="h-4 w-4" />}
-        accent="#3b82f6"
-        loading={loading}
-        value={
-          overview?.success_rate != null ? `${overview.success_rate}%` : '—'
-        }
-        hint={t('monitoring.execution.cards.denominator', {
-          completed: (overview?.completed ?? 0).toLocaleString(uiLocale()),
-          denominator: (overview?.denominator ?? 0).toLocaleString(uiLocale()),
-        })}
-      />
-
-      <MetricCard
-        label={t('monitoring.execution.cards.running')}
-        icon={<Activity className="h-4 w-4" />}
-        accent="#06b6d4"
-        loading={loading}
-      >
-        <div className="grid grid-cols-3 gap-3">
-          <Stat
-            label={t('monitoring.execution.cards.running')}
-            value={(overview?.running ?? 0).toLocaleString(uiLocale())}
-          />
-          <Stat
-            label={t('monitoring.execution.cards.queued')}
-            value={(overview?.queued ?? 0).toLocaleString(uiLocale())}
-          />
-          <Stat
-            label={t('monitoring.execution.cards.waiting')}
-            value={(overview?.waiting ?? 0).toLocaleString(uiLocale())}
-          />
-        </div>
-      </MetricCard>
-
-      <MetricCard
-        label={t('monitoring.execution.cards.failed')}
-        icon={<TriangleAlert className="h-4 w-4" />}
-        accent="#ef4444"
-        loading={loading}
-        value={
-          <span className="flex items-center gap-3">
-            {(overview?.failed ?? 0).toLocaleString(uiLocale())}
-            <Badge variant="secondary">
-              {t('monitoring.execution.cards.ignored')}{' '}
-              {(overview?.ignored ?? 0).toLocaleString(uiLocale())}
-            </Badge>
+      </div>
+      <div className="mx-4 flex flex-wrap items-center gap-x-5 gap-y-1 pb-4 text-xs text-muted-foreground tabular-nums @3xl/monitoring:mx-6">
+        {[
+          [t('monitoring.activeSessions'), activeSessions],
+          [label('running'), overview?.running],
+          [label('queued'), overview?.queued],
+          [label('waiting'), overview?.waiting],
+        ].map(([name, value]) => (
+          <span key={name} className="inline-flex items-baseline gap-2">
+            {name}
+            <b className="text-sm font-medium text-foreground">
+              {number(value as number)}
+            </b>
           </span>
-        }
-      >
-        {!loading && <EnableAlertsHint failed={overview?.failed ?? 0} />}
-      </MetricCard>
-
-      <MetricCard
-        label={t('monitoring.execution.cards.latency')}
-        description={t('monitoring.execution.cards.latencyHint')}
-        icon={<Timer className="h-4 w-4" />}
-        accent="#f59e0b"
-        loading={loading}
-      >
-        <div className="grid grid-cols-2 gap-3">
-          <Stat
-            label={t('monitoring.execution.cards.p50')}
-            value={
-              overview?.p50_duration_ms != null
-                ? formatRunDuration(overview.p50_duration_ms)
-                : '—'
+        ))}
+        {overview && scope && !loading && overview.total > 0 && (
+          <AssistantAction
+            task="review"
+            className="px-0 text-xs"
+            reference={[
+              scope,
+              label('totalExecutions') + ' ' + number(overview.total),
+              label('failed') + ' ' + number(overview.failed),
+              label('successRate') +
+                ' ' +
+                (overview.success_rate == null
+                  ? '—'
+                  : overview.success_rate + '%'),
+              label('tokens') + ' ' + number(usage?.total_tokens),
+            ].join(' · ')}
+          />
+        )}
+        <span className="inline-flex flex-wrap items-center gap-x-2 @3xl/monitoring:ml-auto">
+          {label('latency')}
+          <span>
+            {label('p50')}{' '}
+            <b className="font-medium text-foreground">
+              {latency(overview?.p50_duration_ms)}
+            </b>
+          </span>
+          <span>
+            {label('p95')}{' '}
+            <b className="font-medium text-foreground">
+              {latency(overview?.p95_duration_ms)}
+            </b>
+          </span>
+          <Help
+            label={label('latency')}
+            description={
+              label('latencyHint') +
+              ' ' +
+              t('monitoring.execution.cards.sample', {
+                count: overview?.duration_sample ?? 0,
+              })
             }
           />
-          <Stat
-            label={t('monitoring.execution.cards.p95')}
-            value={
-              overview?.p95_duration_ms != null
-                ? formatRunDuration(overview.p95_duration_ms)
-                : '—'
-            }
-          />
-        </div>
-        {/* The sample size explains the percentiles above, so it stays under
-            them rather than in the card's hint slot. */}
-        <div className="text-xs text-muted-foreground">
-          {t('monitoring.execution.cards.sample', {
-            count: overview?.duration_sample ?? 0,
-          })}
-        </div>
-      </MetricCard>
-
-      <MetricCard
-        label={t('monitoring.execution.cards.tokens')}
-        description={t('monitoring.execution.cards.tokensHint')}
-        icon={<Zap className="h-4 w-4" />}
-        accent="#10b981"
-        loading={loading}
-        value={(tokens?.total_tokens ?? 0).toLocaleString(uiLocale())}
-        hint={t('monitoring.execution.cards.coverage', {
-          withUsage: (tokens?.calls_with_usage ?? 0).toLocaleString(uiLocale()),
-          calls: (tokens?.calls ?? 0).toLocaleString(uiLocale()),
-        })}
-      />
-
-      <MetricCard
-        label={t('monitoring.activeSessions')}
-        icon={<Users className="h-4 w-4" />}
-        accent="#6366f1"
-        loading={loading}
-        value={(activeSessions ?? 0).toLocaleString(uiLocale())}
-      />
-    </>
+        </span>
+      </div>
+    </section>
   );
 }

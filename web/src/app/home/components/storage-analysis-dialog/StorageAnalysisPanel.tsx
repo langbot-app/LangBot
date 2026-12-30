@@ -311,7 +311,7 @@ function StorageAnalysisSkeleton() {
         ))}
       </div>
       {Array.from({ length: 3 }).map((_, index) => (
-        <div key={index} className="space-y-3 rounded-lg border p-4">
+        <div key={index} className="space-y-3 rounded-xl bg-muted/60 p-4">
           <Skeleton className="h-5 w-40" />
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
@@ -326,8 +326,8 @@ function RuntimeStorageGroup({ process }: { process: RuntimeStorageProcess }) {
   const available = process.status === 'available';
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-card">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3">
+    <div className="overflow-hidden rounded-xl bg-card">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold">
@@ -369,7 +369,7 @@ function RuntimeStorageGroup({ process }: { process: RuntimeStorageProcess }) {
         </div>
       ) : (
         <div>
-          <div className="hidden grid-cols-[minmax(0,1fr)_100px_90px] gap-4 border-b px-4 py-2 text-xs text-muted-foreground sm:grid">
+          <div className="hidden grid-cols-[minmax(0,1fr)_100px_90px] gap-4 rounded-xl bg-muted px-4 py-2 text-xs text-muted-foreground sm:grid">
             <span>{t('storageAnalysis.directory')}</span>
             <span className="text-right">{t('storageAnalysis.size')}</span>
             <span className="text-right">{t('storageAnalysis.files')}</span>
@@ -377,7 +377,7 @@ function RuntimeStorageGroup({ process }: { process: RuntimeStorageProcess }) {
           {process.directories.map((directory) => (
             <div
               key={directory.key}
-              className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b px-4 py-3 text-sm last:border-b-0 sm:grid-cols-[minmax(0,1fr)_100px_90px] sm:gap-4"
+              className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-xl px-4 py-3 text-sm hover:bg-muted/60 sm:grid-cols-[minmax(0,1fr)_100px_90px] sm:gap-4"
             >
               <div
                 className={`min-w-0 ${
@@ -433,11 +433,11 @@ function LegacyStorageSections({ sections }: { sections: StorageSection[] }) {
       <h2 className="mb-2 text-sm font-medium">
         {t('storageAnalysis.sections')}
       </h2>
-      <div className="overflow-hidden rounded-lg border">
+      <div className="overflow-hidden rounded-xl">
         {sections.map((section) => (
           <div
             key={section.key}
-            className="grid grid-cols-[1fr_auto_auto_auto] gap-3 border-b px-3 py-2 text-sm last:border-b-0"
+            className="grid grid-cols-[1fr_auto_auto_auto] gap-3 rounded-xl px-3 py-2.5 text-sm hover:bg-muted/60"
           >
             <div className="min-w-0">
               <div className="font-medium">
@@ -479,7 +479,7 @@ function SummaryItem({
   meta?: string;
 }) {
   return (
-    <div className="rounded-lg border bg-card px-4 py-3">
+    <div className="rounded-xl bg-card px-4 py-3">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         {icon}
         {label}

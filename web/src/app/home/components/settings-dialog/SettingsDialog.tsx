@@ -325,7 +325,7 @@ export default function SettingsDialog({
         <SidebarProvider className="h-full min-h-0 flex-1">
           <Sidebar
             collapsible="none"
-            className="hidden w-48 shrink-0 border-r md:flex"
+            className="hidden w-48 shrink-0 border-r bg-muted/70 md:flex"
           >
             <SidebarHeader className="px-4 py-5">
               <div className="flex items-center gap-2 text-sm font-semibold">
@@ -349,7 +349,7 @@ export default function SettingsDialog({
                         isActive={category === group}
                         aria-current={category === group ? 'page' : undefined}
                         onClick={() => onSectionChange(group.id)}
-                        className="h-auto min-h-9 tracking-tight"
+                        className="h-auto min-h-10 rounded-(--lb-radius-button) px-3 tracking-tight data-[active=true]:bg-(--lb-selection) data-[active=true]:text-(--lb-link)"
                       >
                         {group.icon}
                         {group.label}
@@ -363,7 +363,7 @@ export default function SettingsDialog({
 
           {category && (
             <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              <div className="shrink-0 border-b px-3 py-2 pr-11 md:hidden">
+              <div className="shrink-0 px-3 py-2 pr-11 md:hidden">
                 <Select
                   value={category.id}
                   onValueChange={(value) =>
@@ -372,7 +372,7 @@ export default function SettingsDialog({
                 >
                   <SelectTrigger
                     aria-label={t('settingsDialog.title')}
-                    className="w-full border-0 shadow-none"
+                    className="w-full"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -398,7 +398,7 @@ export default function SettingsDialog({
                   }
                 >
                   <h2 className="sr-only">{selected?.title}</h2>
-                  <div className="shrink-0 border-b px-3 py-2.5 sm:pl-6 md:pr-12">
+                  <div className="shrink-0 px-3 py-2.5 sm:pl-6 md:pr-12">
                     <SettingsTabsList
                       label={category.label}
                       items={category.items}
@@ -419,7 +419,7 @@ export default function SettingsDialog({
                       category.id === 'apiIntegration' ||
                       category.id === 'supportLangBot'
                         ? 'sr-only'
-                        : 'hidden shrink-0 items-center gap-2 border-b px-6 py-4 pr-12 text-base font-semibold md:flex [&_svg]:size-4'
+                        : 'hidden shrink-0 items-center gap-2 px-6 py-4 pr-12 text-base font-semibold md:flex [&_svg]:size-4'
                     }
                   >
                     {category.icon}

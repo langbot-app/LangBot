@@ -134,7 +134,7 @@ export function ValueList({
   return (
     <div className={cn('min-w-0 space-y-1.5', className)}>
       <p className="text-xs text-muted-foreground">{title}</p>
-      <dl className="max-h-64 divide-y overflow-auto rounded-lg border bg-muted/20 text-xs">
+      <dl className="max-h-64 space-y-1 overflow-auto rounded-(--lb-radius-button) bg-muted/70 text-xs">
         {entries.map(([key, value]) => (
           <div
             key={key}

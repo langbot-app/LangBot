@@ -7,9 +7,8 @@ const SIDEBAR_STORAGE_KEY = 'sidebar_state';
 const ROOMY = 1100;
 
 /**
- * The application is one surface on an outer layer. The outer layer holds what
- * stays with the user on every page: the bar at the bottom and, beside the
- * surface, the assistant.
+ * Navigation, the assistant and the bottom bar share the workspace background.
+ * SidebarInset owns the only frame around the current page.
  */
 export default function AppShell({
   children,
@@ -56,11 +55,11 @@ export default function AppShell({
       remember={roomy}
       onOpenChange={roomy ? setPreferred : setOpenAnyway}
     >
-      <div className="relative flex min-h-0 flex-1 md:px-2 md:pt-2">
+      <div className="relative flex min-h-0 flex-1 md:pr-2 md:pt-2">
         <div
           ref={surface}
           data-slot="app-surface"
-          className="relative isolate flex min-w-0 flex-1 overflow-hidden border-b bg-background [--sidebar-accent:var(--accent)] [--sidebar:var(--background)] md:rounded-xl md:border md:shadow-sm"
+          className="relative isolate flex min-w-0 flex-1 overflow-hidden bg-sidebar"
         >
           {children}
         </div>

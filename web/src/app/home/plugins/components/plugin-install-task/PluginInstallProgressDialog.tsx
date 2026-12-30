@@ -160,7 +160,7 @@ function IncompatibleInstallRetry({
           {retryError}
         </p>
       )}
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {resubmit && (
           <span className="mr-auto text-xs text-muted-foreground">
             {retrying
@@ -334,33 +334,35 @@ function TaskProgressContent({
             ? t('pluginTombstone.restoreComplete')
             : t('plugins.installProgress.installComplete');
     return (
-      <NextStepBanner
-        tone={needsReview ? 'attention' : 'success'}
-        icon={needsReview ? ShieldAlert : CheckCircle2}
-        title={title}
-      >
-        {/* Confirm permissions right here; the next steps follow once done. */}
-        {needsReview && task.pluginName.includes('/') && (
-          <div className="border-t p-2" data-testid="install-permission-review">
-            <PluginPermissions
-              author={task.pluginName.split('/')[0]}
-              name={task.pluginName.split('/')[1]}
-              onChange={() => setGrantedHere(true)}
-            />
-          </div>
-        )}
-        {isRestore && (
-          <p className="-mt-1 px-3 pb-2.5 pl-10 text-xs text-muted-foreground">
-            {t('pluginTombstone.restoreCompleteDescription')}
-          </p>
-        )}
+      <div className="space-y-2">
+        <NextStepBanner
+          tone={needsReview ? 'attention' : 'success'}
+          icon={needsReview ? ShieldAlert : CheckCircle2}
+          title={title}
+        >
+          {/* Confirm permissions right here; the next steps follow once done. */}
+          {needsReview && task.pluginName.includes('/') && (
+            <div className="px-3 pb-3" data-testid="install-permission-review">
+              <PluginPermissions
+                author={task.pluginName.split('/')[0]}
+                name={task.pluginName.split('/')[1]}
+                onChange={() => setGrantedHere(true)}
+              />
+            </div>
+          )}
+          {isRestore && (
+            <p className="-mt-1 px-3 pb-2.5 pl-10 text-xs text-muted-foreground">
+              {t('pluginTombstone.restoreCompleteDescription')}
+            </p>
+          )}
+        </NextStepBanner>
         {isPlugin && !isRestore && !needsReview && (
           <PluginInstallFollowUp
             plugin={installedPlugin}
             onNavigate={() => setSelectedTaskId(null)}
           />
         )}
-      </NextStepBanner>
+      </div>
     );
   }
 
@@ -377,7 +379,7 @@ function TaskProgressContent({
             {t('plugins.installProgress.failed')}
           </p>
           {task.error && (
-            <p className="text-xs text-red-600 dark:text-red-400 break-all line-clamp-4">
+            <p className="text-xs text-red-600 dark:text-red-400 whitespace-pre-wrap wrap-anywhere">
               {task.error}
             </p>
           )}
@@ -391,17 +393,17 @@ function TaskProgressContent({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span className="flex items-center gap-2 min-w-0 text-blue-700 dark:text-blue-300 font-medium">
+        <span className="flex items-center gap-2 min-w-0 text-(--lb-link) font-medium">
           <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
           <span className="truncate">{statusLabel}</span>
         </span>
-        <span className="shrink-0 text-blue-600 dark:text-blue-400 font-medium">
+        <span className="shrink-0 text-(--lb-link) font-medium">
           {task.overallProgress}%
         </span>
       </div>
       <Progress
         value={task.overallProgress}
-        className="h-2 bg-blue-100 dark:bg-blue-900/30 [&>div]:bg-blue-500 dark:[&>div]:bg-blue-400"
+        className="h-2 bg-(--lb-selection)"
       />
       {detail && (
         <p className="text-xs text-muted-foreground break-words">{detail}</p>
@@ -412,10 +414,30 @@ function TaskProgressContent({
 
 export default function PluginInstallProgressDialog() {
   const { t } = useTranslation();
-  const { tasks, selectedTaskId, setSelectedTaskId, removeTask } =
+  const { selectedTask, setSelectedTaskId, removeTask } =
     usePluginInstallTasks();
 
-  const selectedTask = tasks.find((t) => t.id === selectedTaskId) || null;
+  const finished =
+    selectedTask?.stage === InstallStage.DONE ||
+    selectedTask?.stage === InstallStage.ERROR;
+
+  function taskTitle(task: PluginInstallTask) {
+    const name = task.pluginName;
+    if (task.operation === 'restore' && name === RESTORE_ALL_PLUGIN_NAME) {
+      return t(
+        finished
+          ? 'pluginTombstone.allPlugins'
+          : 'pluginTombstone.restoreAllTitle',
+      );
+    }
+    if (finished) return name || t('plugins.installProgress.titleGeneric');
+    if (task.operation === 'upgrade')
+      return t('plugins.installProgress.updateTitle', { name });
+    if (task.operation === 'restore')
+      return t('pluginTombstone.restoreTitle', { name });
+    return t('plugins.installProgress.title', { name });
+  }
+
   const TitleIcon =
     selectedTask?.operation === 'upgrade'
       ? RefreshCcw
@@ -429,48 +451,35 @@ export default function PluginInstallProgressDialog() {
   };
 
   const handleDismiss = () => {
-    if (selectedTask) {
-      if (
-        selectedTask.stage === InstallStage.DONE ||
-        selectedTask.stage === InstallStage.ERROR
-      ) {
-        removeTask(selectedTask.id);
-      }
-    }
+    if (selectedTask && finished) removeTask(selectedTask.id);
     setSelectedTaskId(null);
   };
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && handleClose()}>
       <DialogContent
-        className="sm:max-w-lg w-[90vw] max-h-[80vh] p-4 sm:p-6 bg-white dark:bg-[#1a1a1e] overflow-y-auto overflow-x-hidden"
+        className="flex max-h-[85dvh] w-[92vw] flex-col overflow-hidden p-4 sm:max-w-lg sm:p-6"
         hideCloseButton
       >
-        <DialogHeader>
-          <DialogTitle className="flex items-start gap-3">
-            <TitleIcon className="size-5 shrink-0 mt-0.5" />
-            <span className="break-words">
+        <DialogHeader className="max-h-[22dvh] shrink-0 overflow-y-auto">
+          <DialogTitle className="flex min-w-0 items-start gap-2 text-left leading-snug wrap-anywhere">
+            {!finished && <TitleIcon className="size-5 shrink-0 mt-0.5" />}
+            <span>
               {selectedTask
-                ? selectedTask.operation === 'upgrade'
-                  ? t('plugins.installProgress.updateTitle', {
-                      name: selectedTask.pluginName,
-                    })
-                  : selectedTask.operation === 'restore'
-                    ? selectedTask.pluginName === RESTORE_ALL_PLUGIN_NAME
-                      ? t('pluginTombstone.restoreAllTitle')
-                      : t('pluginTombstone.restoreTitle', {
-                          name: selectedTask.pluginName,
-                        })
-                    : t('plugins.installProgress.title', {
-                        name: selectedTask.pluginName,
-                      })
+                ? taskTitle(selectedTask)
                 : t('plugins.installProgress.titleGeneric')}
             </span>
           </DialogTitle>
         </DialogHeader>
 
         {selectedTask && (
-          <TaskProgressContent task={selectedTask} onDismiss={handleDismiss} />
+          <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1 wrap-anywhere">
+            <TaskProgressContent
+              key={selectedTask.id}
+              task={selectedTask}
+              onDismiss={handleDismiss}
+            />
+          </div>
         )}
 
         {/* The incompatible-install view renders its own single action row. */}
@@ -478,19 +487,13 @@ export default function PluginInstallProgressDialog() {
           selectedTask?.stage === InstallStage.ERROR &&
           selectedTask.incompatibility
         ) && (
-          <div className="flex justify-end gap-2 mt-2">
+          <div className="flex shrink-0 justify-end">
             <Button
               variant="default"
               size="sm"
-              onClick={
-                selectedTask?.stage === InstallStage.DONE ||
-                selectedTask?.stage === InstallStage.ERROR
-                  ? handleDismiss
-                  : handleClose
-              }
+              onClick={finished ? handleDismiss : handleClose}
             >
-              {selectedTask?.stage === InstallStage.DONE ||
-              selectedTask?.stage === InstallStage.ERROR
+              {finished
                 ? t('common.close')
                 : t('plugins.installProgress.background')}
             </Button>

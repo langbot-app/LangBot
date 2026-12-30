@@ -13,7 +13,7 @@ cases:
   - workspace-repository-contracts
   - agent-runner-release-preflight
   - webui-login-state
-  - wizard-scenario-routing
+  - wizard-onboarding-scenarios
   - bot-event-routing-product-flow
   - agent-runner-health-visibility
   - agent-runner-qa-debug-chat

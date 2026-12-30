@@ -196,6 +196,14 @@ export default function TokenMonitoring({
   const summary = stats.summary;
   const by_model = Array.isArray(stats.by_model) ? stats.by_model : [];
 
+  const columns = [
+    'calls',
+    'inputTokens',
+    'outputTokens',
+    'totalTokens',
+    'avgPerCall',
+    'avgLatency',
+  ] as const;
   return (
     <div className="space-y-6">
       {/* Data-quality warning: streamed calls that recorded 0 tokens */}
@@ -211,7 +219,7 @@ export default function TokenMonitoring({
       )}
 
       {/* Summary tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid min-w-0 grid-cols-2 gap-2 rounded-(--lb-radius-card) bg-muted/60 p-1 @lg/monitoring:grid-cols-3 @5xl/monitoring:grid-cols-6 [&>div]:min-w-0 [&>div]:wrap-anywhere @max-lg/monitoring:[&>div]:p-3">
         <MetricCard
           icon={<Coins className="h-4 w-4" />}
           label={t('monitoring.tokens.totalTokens')}
@@ -219,32 +227,30 @@ export default function TokenMonitoring({
           hint={t('monitoring.tokens.acrossCalls', {
             count: summary.total_calls,
           })}
-          accent="#8b5cf6"
+          accent="#3066ED"
         />
         <MetricCard
           icon={<ArrowDownToLine className="h-4 w-4" />}
           label={t('monitoring.tokens.inputTokens')}
           value={formatNumber(summary.total_input_tokens)}
-          accent="#3b82f6"
+          accent="#3066ED"
         />
         <MetricCard
           icon={<ArrowUpFromLine className="h-4 w-4" />}
           label={t('monitoring.tokens.outputTokens')}
           value={formatNumber(summary.total_output_tokens)}
-          accent="#10b981"
+          accent="#D97706"
         />
         <MetricCard
           icon={<TrendingUp className="h-4 w-4" />}
           label={t('monitoring.tokens.avgPerCall')}
           value={formatNumber(summary.avg_tokens_per_call)}
-          accent="#f59e0b"
         />
         <MetricCard
           icon={<Gauge className="h-4 w-4" />}
           label={t('monitoring.tokens.throughput')}
           value={`${summary.avg_tokens_per_second}`}
           hint={t('monitoring.tokens.tokensPerSec')}
-          accent="#06b6d4"
         />
         <MetricCard
           icon={<AlertTriangle className="h-4 w-4" />}
@@ -256,8 +262,8 @@ export default function TokenMonitoring({
       </div>
 
       {/* Token usage over time */}
-      <Card className="p-6">
-        <div className="flex items-center justify-between mb-6">
+      <Card className="min-w-0 gap-3 p-3 @lg/monitoring:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-semibold text-foreground">
             {t('monitoring.tokens.usageOverTime')}
           </h3>
@@ -284,8 +290,16 @@ export default function TokenMonitoring({
             >
               <defs>
                 <linearGradient id="tokTotal" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.03} />
+                  <stop
+                    offset="5%"
+                    stopColor="var(--lb-link)"
+                    stopOpacity={0.35}
+                  />
+                  <stop
+                    offset="95%"
+                    stopColor="var(--lb-link)"
+                    stopOpacity={0.03}
+                  />
                 </linearGradient>
               </defs>
               <CartesianGrid
@@ -326,26 +340,29 @@ export default function TokenMonitoring({
                 iconSize={10}
               />
               <Bar
+                isAnimationActive={false}
                 dataKey="input"
                 name={t('monitoring.tokens.inputTokens')}
                 stackId="io"
-                fill="#3b82f6"
+                fill="#8DB4FF"
                 radius={[0, 0, 0, 0]}
                 barSize={18}
               />
               <Bar
+                isAnimationActive={false}
                 dataKey="output"
                 name={t('monitoring.tokens.outputTokens')}
                 stackId="io"
-                fill="#10b981"
+                fill="#F2A146"
                 radius={[4, 4, 0, 0]}
                 barSize={18}
               />
               <Area
+                isAnimationActive={false}
                 type="monotone"
                 dataKey="total"
                 name={t('monitoring.tokens.totalTokens')}
-                stroke="#8b5cf6"
+                stroke="var(--lb-link)"
                 strokeWidth={2.5}
                 fill="url(#tokTotal)"
                 dot={false}
@@ -357,54 +374,26 @@ export default function TokenMonitoring({
       </Card>
 
       {/* Per-model breakdown */}
-      <Card className="p-6">
-        <h3 className="text-base font-semibold text-foreground mb-4">
+      <Card className="min-w-0 gap-3 p-3 @lg/monitoring:p-5">
+        <h3 className="text-base font-semibold text-foreground">
           {t('monitoring.tokens.byModel')}
         </h3>
         <Table>
-          <TableHeader>
+          <TableHeader className="@max-3xl/monitoring:sr-only">
             <TableRow>
               <TableHead>{t('monitoring.tokens.model')}</TableHead>
-              <TableHead className="text-right">
-                {t('monitoring.tokens.calls')}
-              </TableHead>
-              <TableHead className="text-right">
-                {t('monitoring.tokens.inputTokens')}
-              </TableHead>
-              <TableHead className="text-right">
-                {t('monitoring.tokens.outputTokens')}
-              </TableHead>
-              <TableHead className="text-right">
-                {t('monitoring.tokens.totalTokens')}
-              </TableHead>
-              <TableHead className="text-right">
-                {t('monitoring.tokens.avgPerCall')}
-              </TableHead>
-              <TableHead className="text-right">
-                {t('monitoring.tokens.avgLatency')}
-              </TableHead>
+              {columns.map((column) => (
+                <TableHead key={column} className="text-right">
+                  {t(`monitoring.tokens.${column}`)}
+                </TableHead>
+              ))}
             </TableRow>
           </TableHeader>
           <TableBody>
             {by_model.map((m) => {
-              const share =
-                summary.total_tokens > 0
-                  ? (m.total_tokens / summary.total_tokens) * 100
-                  : 0;
-              return (
-                <TableRow key={m.model_name}>
-                  <TableCell>
-                    <div className="font-medium text-foreground">
-                      {m.model_name}
-                    </div>
-                    <div className="mt-1 h-1.5 w-32 rounded-full bg-muted overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-violet-500"
-                        style={{ width: `${share}%` }}
-                      />
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
+              const values = {
+                calls: (
+                  <>
                     {m.calls}
                     {m.error_calls > 0 && (
                       <span className="text-destructive">
@@ -412,22 +401,48 @@ export default function TokenMonitoring({
                         ({m.error_calls}✕)
                       </span>
                     )}
+                  </>
+                ),
+                inputTokens: formatNumber(m.input_tokens),
+                outputTokens: formatNumber(m.output_tokens),
+                totalTokens: <strong>{formatNumber(m.total_tokens)}</strong>,
+                avgPerCall: formatNumber(m.avg_tokens_per_call),
+                avgLatency: `${m.avg_duration_ms} ms`,
+              };
+              const share =
+                summary.total_tokens > 0
+                  ? (m.total_tokens / summary.total_tokens) * 100
+                  : 0;
+              return (
+                <TableRow
+                  key={m.model_name}
+                  className="@max-3xl/monitoring:grid @max-3xl/monitoring:grid-cols-2 @max-3xl/monitoring:py-2"
+                >
+                  <TableCell className="col-span-2 max-w-60 whitespace-normal wrap-anywhere @max-3xl/monitoring:max-w-none">
+                    <div className="font-medium text-foreground">
+                      {m.model_name}
+                    </div>
+                    <div className="mt-1 h-1.5 w-full max-w-36 rounded-full bg-muted overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-primary"
+                        style={{ width: `${share}%` }}
+                      />
+                    </div>
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatNumber(m.input_tokens)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatNumber(m.output_tokens)}
-                  </TableCell>
-                  <TableCell className="text-right font-medium tabular-nums">
-                    {formatNumber(m.total_tokens)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatNumber(m.avg_tokens_per_call)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {m.avg_duration_ms}ms
-                  </TableCell>
+                  {columns.map((column) => (
+                    <TableCell
+                      key={column}
+                      className="text-right tabular-nums @max-3xl/monitoring:text-left @max-3xl/monitoring:whitespace-normal @max-3xl/monitoring:wrap-anywhere"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="mb-1 block text-xs text-muted-foreground @3xl/monitoring:hidden"
+                      >
+                        {t(`monitoring.tokens.${column}`)}
+                      </span>
+                      {values[column]}
+                    </TableCell>
+                  ))}
                 </TableRow>
               );
             })}

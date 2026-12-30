@@ -115,27 +115,30 @@ test('correct an incomplete schedule and send it to a recent group', async ({
   const name = 'Design review';
   await openApp(page, '/home/schedules');
   await page.getByRole('button', { name: 'New schedule' }).click();
-  const dialog = page.getByRole('dialog', { name: 'New schedule' });
-  await dialog.getByLabel('Name').fill(name);
-  await dialog.getByRole('radio', { name: /Send a fixed message/ }).click();
-  const save = dialog.getByRole('button', { name: 'Save' });
-  await save.click();
-  await expect(dialog.getByRole('status')).toContainText(
+  const flow = page.locator('[data-create-flow]');
+  await flow.getByLabel('Name').fill(name);
+  await flow.getByRole('radio', { name: /Send a fixed message/ }).click();
+  const next = flow.getByRole('button', { name: 'Next' });
+  await next.click();
+  await flow.getByText('Repeat', { exact: true }).click();
+  await next.click();
+  await next.click();
+  await expect(flow.getByRole('status')).toContainText(
     'Choose the bot that sends it.',
   );
   expect((await api(request, 'GET', schedules)).schedules).not.toContainEqual(
     expect.objectContaining({ name }),
   );
-  await dialog.getByText('Repeat', { exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Bot' }).click();
+  await flow.getByRole('combobox', { name: 'Bot' }).click();
   await page.getByRole('option', { name: /Delivery desk/ }).click();
-  await dialog.getByRole('combobox', { name: 'Target ID' }).click();
+  await flow.getByRole('combobox', { name: 'Target ID' }).click();
   await page
     .getByTestId('session-picker')
     .getByRole('option', { name: /design/ })
     .click();
-  await dialog.getByLabel('Message').fill('Review drawings');
-  await save.click();
+  await flow.getByLabel('Message').fill('Review drawings');
+  await next.click();
+  await flow.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(row(page, name)).toBeVisible();
   const tasks = (await api(request, 'GET', schedules)).schedules.filter(
     (t: { name: string }) => t.name === name,

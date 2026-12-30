@@ -22,7 +22,7 @@ import {
 import { copyToClipboard } from '@/app/utils/clipboard';
 import { getCloudServiceClientSync, systemInfo } from '@/app/infra/http';
 import { spaceLink } from '@/lib/space-link';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import {
   changelogLocaleFor,
   changelogPageUrl,
@@ -263,7 +263,7 @@ export default function SupportLangBotPanel({
   return (
     <PanelBody className="space-y-4 sm:py-4">
       <div className="flex flex-wrap items-center gap-3 md:pr-6">
-        <img src={langbotIcon} alt="" className="size-10 rounded-lg" />
+        <BrandMark symbol className="size-10 rounded-lg" />
         <div className="min-w-24 flex-1">
           <p className="text-base font-semibold">LangBot</p>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -319,7 +319,7 @@ export default function SupportLangBotPanel({
           {chinese ? github : afdian}
         </CardFooter>
       </Card>
-      <ItemGroup className="divide-y rounded-xl border">
+      <ItemGroup className="gap-1">
         <SupportRow
           icon={<ChatBubbleIcon />}
           title={t('supportLangBot.follow')}

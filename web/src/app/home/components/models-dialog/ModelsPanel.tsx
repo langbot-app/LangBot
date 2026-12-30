@@ -758,7 +758,7 @@ export default function ModelsPanel({
         </div>
 
         {otherProviders.length === 0 ? (
-          <div className="rounded-lg border bg-card">
+          <div className="rounded-xl bg-card">
             <SettingsEmpty icon={<Boxes />}>
               {t('models.noProviders')}
             </SettingsEmpty>

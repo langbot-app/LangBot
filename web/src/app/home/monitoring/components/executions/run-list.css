@@ -1,0 +1,133 @@
+.run-list {
+  container: run-list / inline-size;
+}
+
+.run-list table {
+  table-layout: fixed;
+}
+
+.run-list :is(td, th) {
+  padding-inline: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.run-list th {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.run-list td {
+  padding-block: 14px;
+}
+
+.run-list tr[role='button']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@container run-list (width >= 54rem) {
+  .run-list .run-time {
+    width: 16%;
+  }
+  .run-list .run-target {
+    width: 22%;
+  }
+  .run-list .run-status {
+    width: 17%;
+  }
+  .run-list .run-duration,
+  .run-list .run-tokens {
+    width: 10%;
+  }
+}
+.run-list .run-unit {
+  display: none;
+}
+
+.run-list [data-slot='badge'] {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.5;
+}
+
+@container run-list (width < 54rem) {
+  .run-list table,
+  .run-list tbody {
+    display: block;
+  }
+
+  .run-list thead {
+    display: none;
+  }
+
+  .run-list tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(3rem, auto);
+    align-items: center;
+    gap: 10px 14px;
+    padding: 16px 8px;
+  }
+
+  .run-list tr td {
+    min-width: 0;
+    width: auto;
+    padding: 0;
+  }
+
+  .run-list .run-target {
+    grid-column: 1 / 3;
+    grid-row: 1;
+  }
+
+  .run-list .run-status {
+    grid-column: 3;
+    grid-row: 1;
+    max-width: 10rem;
+  }
+
+  .run-list .run-status > div {
+    justify-content: end;
+  }
+  .run-list .run-input {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .run-list .run-unit {
+    display: inline;
+  }
+  .run-list :is(.run-duration, .run-time, .run-tokens) {
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+}
+
+@container run-list (width < 26rem) {
+  .run-list tbody tr {
+    padding-inline: 2px;
+    gap: 8px;
+  }
+
+  .run-list .run-status {
+    max-width: 6.25rem;
+  }
+  .run-list .run-target > div > div {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
+
+@container run-list (width < 19rem) {
+  .run-list tbody tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .run-list .run-status {
+    grid-column: 2;
+  }
+  .run-list .run-target {
+    grid-column: 1;
+  }
+  .run-list .run-time {
+    grid-column: 1 / -1;
+  }
+}

@@ -56,6 +56,7 @@ test('shows an actionable OAuth-required state after a transient MCP test', asyn
 
   await page.goto('/home/mcp?id=new');
   await page.locator('input[name="name"]').fill('oauth-protected-mcp');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page
     .locator('input[name="url"]')
     .fill('https://mcp.example.test/protected');

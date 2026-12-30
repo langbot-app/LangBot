@@ -216,6 +216,7 @@ test('select a plugin before creation and retain debug state while browsing run 
   });
   await page.goto('/home/agents?id=new');
   await page.locator('[data-processor-kind="event_processor"]').click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(
     page.getByRole('combobox', { name: 'Plugin processor' }),
   ).toHaveCount(0);
@@ -224,8 +225,10 @@ test('select a plugin before creation and retain debug state while browsing run 
     .fill('Welcome processor');
   await page.locator('#agent-create-form').getByRole('combobox').click();
   await page.getByRole('option').filter({ hasText: 'Welcome' }).click();
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page).toHaveURL(/id=processor-qa/);
+  await expect(page.getByTestId('processor-overview')).toBeVisible();
+  await page.getByTestId('processor-editor-tab').click();
   expect(creations).toHaveLength(1);
   expect(creations[0]).toMatchObject({
     kind: 'event_processor',
@@ -304,6 +307,9 @@ test('select a plugin before creation and retain debug state while browsing run 
   await configTab.click();
   await expect(panel.getByText('Debug handler invoked once')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 700 });
+  await expect(settings).toBeVisible();
+  await expect(panel).toBeHidden();
+  await page.getByTestId('processor-toggle-panel').click();
   await panel
     .getByRole('button', { name: 'Run test' })
     .scrollIntoViewIfNeeded();

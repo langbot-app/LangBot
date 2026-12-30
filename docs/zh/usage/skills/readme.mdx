@@ -37,13 +37,15 @@ lbctl skill push demo --dir ./demo --base-revision <revision>
 
 ### 从 LangBot Space（首选）
 
-[LangBot Space](https://space.langbot.app) 是 LangBot 的官方市场，已上架多种技能。在 WebUI 的 Skills 页面浏览并一键安装，无需自己编写 `SKILL.md` 或准备资源文件。
+[LangBot Space](https://space.langbot.app) 是 LangBot 的官方市场，已上架多种技能。在 WebUI 的 `添加扩展` 页面浏览并一键安装，无需自己编写 `SKILL.md` 或准备资源文件。
 
 适合大多数场景。需要自定义流程再走下面的方式。
 
 ### 自己创建技能
 
-**WebUI** — Skills 页面新建、上传 zip 包、从 GitHub 导入。
+**WebUI** — 在侧栏选择 `新建` → `技能`，填写目录名称和技能描述，点击 `下一步`，编写指令后点击 `保存`。已有技能可以直接选择本地目录导入，或在 `添加扩展` 中上传 ZIP 包、从 GitHub 导入。
+
+在「已安装」中打开技能，默认显示「文件」。选择 `SKILL.md` 或其他文件可以只读预览。要修改显示名称或描述，请切换到「配置」，编辑后点击「保存」。
 
 **沙箱 + `register_skill`**：
 1. 在沙箱 `/workspace` 下准备好目录和 `SKILL.md`

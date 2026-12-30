@@ -56,7 +56,7 @@ export function useCreateOptions(): {
       label: t('agents.title'),
       icon: <Workflow className={iconClass} />,
       route: '/home/agents?id=new',
-      quota: quota.pipelines,
+      quota: quota.processors,
     },
     {
       id: 'knowledge',

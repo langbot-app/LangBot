@@ -1,0 +1,56 @@
+id: wizard-onboarding-scenarios
+title: "Quick Start offers every scenario preset and each one applies"
+mode: agent-browser
+area: wizard
+type: feature
+priority: p0
+risk: high
+ci_eligible: false
+tags:
+  - wizard
+  - onboarding
+  - productization
+skills:
+  - langbot-env-setup
+  - langbot-testing
+env:
+  - LANGBOT_FRONTEND_URL
+  - LANGBOT_BACKEND_URL
+  - LANGBOT_BROWSER_PROFILE
+automation: scripts/e2e/wizard-onboarding-scenarios.mjs
+automation_env:
+  - LANGBOT_FRONTEND_URL
+  - LANGBOT_BACKEND_URL
+  - LANGBOT_BROWSER_PROFILE
+  - LANGBOT_CHROMIUM_EXECUTABLE
+preconditions:
+  - "The target is a local test instance where disabled temporary Bots and chat processors may be created and deleted."
+  - "LocalAgent is installed, so presets resolve their workspace operations."
+steps:
+  - "Read the scenario presets the instance serves."
+  - "Open Quick Start and confirm one card per preset plus the custom setup, at desktop and mobile widths."
+  - "Select each preset and confirm its highlights appear."
+  - "For every preset: create a disabled temporary HTTP Bot and processor, fill required answers, preview, apply, and read the Bot and processor back."
+  - "Delete every temporary Bot and processor, including dedicated copies an owner-only preset created."
+checks:
+  - "UI: Quick Start opens on the scenario step, with one card per served preset and a custom setup."
+  - "UI: Choosing a preset shows its highlights without changing the page height."
+  - "API: Every preset previews and applies with only its declared questions answered."
+  - "API: Owner-only presets restrict the Bot to the owner and register the owner as a Bot admin."
+  - "API: Presets that are not owner-only grant no workspace operations."
+  - "API: Knowledge-only presets leave the processor with no plugins, MCP servers or skills."
+  - "Console: No unexpected frontend errors appear during the flow."
+  - "Network: Scenario list, preview and apply return without a 5xx response."
+  - "Cleanup: Every temporary Bot and processor is deleted after evidence is collected."
+  - "Isolation: Wizard progress writes are stubbed in the browser and do not change backend state."
+evidence_required:
+  - ui
+  - screenshot
+  - console
+  - api_diagnostic
+diagnostics:
+  - "The case is generic over presets: a new YAML scenario in Core is covered without editing this case."
+  - "A preset that only works with answers the preset does not declare is a failure, not a fixture problem."
+troubleshooting:
+  - backend-not-listening
+  - proxy-env-mismatch

@@ -271,7 +271,7 @@ export default function PolicyTimeline({
   const steps = buildSteps(record, ingress, t, workflowName);
   return (
     <section
-      className="space-y-2 rounded-lg border p-3"
+      className="space-y-2 rounded-xl bg-muted/50 p-3"
       data-testid="policy-timeline"
     >
       <h3 className="text-sm font-semibold">
@@ -323,7 +323,7 @@ export default function PolicyTimeline({
                       <span
                         key={`${chip.label}-${chipIndex}`}
                         className={cn(
-                          'rounded-md border px-1.5 py-0.5 text-xs',
+                          'rounded-md px-1.5 py-0.5 text-xs',
                           chip.warn
                             ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
                             : 'bg-muted/40',

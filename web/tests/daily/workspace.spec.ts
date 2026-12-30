@@ -336,8 +336,10 @@ test('a new schedule inherits the saved workspace time zone', async ({
   ).toMatchObject({ timezone: zone, configured: true });
   await page.goto('/home/schedules');
   await page.getByLabel('New schedule', { exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'New schedule' });
-  await expect(dialog.getByRole('combobox', { name: 'Time zone' })).toHaveText(
+  const flow = page.locator('[data-create-flow]');
+  await flow.getByLabel('Name').fill('Time zone check');
+  await flow.getByRole('button', { name: 'Next' }).click();
+  await expect(flow.getByRole('combobox', { name: 'Time zone' })).toHaveText(
     zone,
   );
 });

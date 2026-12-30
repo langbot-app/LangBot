@@ -39,7 +39,7 @@ test('a failed tool remains distinguishable from a recovered chat answer', async
       }
     });
   });
-  await page.goto('/home/pipelines?id=pipeline-workbench');
+  await page.goto('/home/pipelines?id=pipeline-workbench&tab=config');
   const debug = page.getByRole('region', { name: 'Debug Chat' });
   await expect(debug.getByText('Connected', { exact: true })).toBeVisible();
   await debug.locator('textarea').fill('Calculate 123 + 456 using exec');

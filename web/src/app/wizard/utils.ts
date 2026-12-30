@@ -141,3 +141,22 @@ export function configureLocalAgentPrimaryModel(
     },
   };
 }
+
+export function configureExternalRunner(
+  config: Record<string, unknown>,
+  runnerId: string,
+  values: Record<string, unknown>,
+) {
+  const ai = (config.ai ?? {}) as Record<string, unknown>;
+  return {
+    ...config,
+    ai: {
+      ...ai,
+      runner: { ...(ai.runner as Record<string, unknown>), id: runnerId },
+      runner_config: {
+        ...(ai.runner_config as Record<string, unknown>),
+        [runnerId]: values,
+      },
+    },
+  };
+}

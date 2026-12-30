@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { Puzzle } from 'lucide-react';
 import { useAuthenticatedPluginIcon } from '@/hooks/useAuthenticatedPluginResource';
 import { cn } from '@/lib/utils';
 
@@ -18,15 +20,29 @@ export function AuthenticatedPluginIcon({
     Boolean(author && name),
   );
 
-  if (!icon.url || icon.error) {
+  const [failedUrl, setFailedUrl] = useState<string>();
+  if (!icon.url || icon.error || icon.url === failedUrl) {
     return (
       <span
         aria-hidden={alt ? undefined : true}
         aria-label={alt || undefined}
-        className={cn('inline-block bg-muted', className)}
-      />
+        role={alt ? 'img' : undefined}
+        className={cn(
+          'inline-flex items-center justify-center bg-muted text-muted-foreground',
+          className,
+        )}
+      >
+        <Puzzle className="h-3/5 w-3/5" aria-hidden="true" />
+      </span>
     );
   }
 
-  return <img src={icon.url} alt={alt} className={className} />;
+  return (
+    <img
+      src={icon.url}
+      alt={alt}
+      className={className}
+      onError={() => setFailedUrl(icon.url ?? undefined)}
+    />
+  );
 }

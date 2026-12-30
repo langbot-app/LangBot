@@ -76,9 +76,12 @@ export default function ChatReminders({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="max-h-80 w-80 overflow-y-auto p-2" align="end">
-        <ul className="divide-y" data-testid="chat-reminders">
+        <ul className="space-y-1" data-testid="chat-reminders">
           {tasks.map((task) => (
-            <li key={task.uuid} className="flex items-start gap-2 p-2 text-sm">
+            <li
+              key={task.uuid}
+              className="flex items-start gap-2 rounded-(--lb-radius-button) p-2 text-sm hover:bg-muted focus-within:bg-muted"
+            >
               <Link
                 to={`/home/schedules?task=${task.uuid}`}
                 className="min-w-0 flex-1 hover:underline"

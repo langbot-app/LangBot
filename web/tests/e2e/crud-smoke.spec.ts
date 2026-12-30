@@ -29,7 +29,7 @@ async function createPlaywrightBot(page: Page, name: string, description = '') {
   if (description) {
     await page.locator('input[name="description"]').fill(description);
   }
-  await submit(page);
+  await page.getByRole('button', { name: /^Create draft$/ }).click();
 }
 
 async function confirmDelete(page: Page, apiPath: string) {
@@ -109,9 +109,7 @@ test.describe('frontend CRUD smoke flows', () => {
     ).toContainText('聊天');
     await expect(
       page.locator('[data-processor-kind="pipeline"]'),
-    ).toContainText(
-      '聊天只处理消息事件，由 AI 直接生成回复，并提供知识库、插件等实用功能。',
-    );
+    ).toContainText('用 AI 回复消息，适合日常对话和知识问答。');
   });
 
   test('viewer keeps ordinary bot and pipeline monitoring access', async ({
@@ -127,7 +125,7 @@ test.describe('frontend CRUD smoke flows', () => {
       workspaces: [workspace],
     });
 
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await createPlaywrightBot(
       page,
       'Viewer Test Bot',
@@ -137,11 +135,12 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await page.goto('/home/agents?id=new');
     await page.getByRole('radio', { name: /^Chat/ }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.locator('#agent-create-form').getByRole('combobox').click();
     await page.getByRole('option', { name: /Local Agent/ }).click();
     await page.locator('input[name="name"]').fill('Viewer Pipeline');
 
-    await submit(page);
+    await page.locator('button[form="agent-create-form"]').click();
     await expect(page).toHaveURL(/\/home\/agents\?id=pipeline-1$/);
 
     workspace.membership.role = 'viewer';
@@ -171,7 +170,7 @@ test.describe('frontend CRUD smoke flows', () => {
   test('creates, edits, and deletes a bot', async ({ page }) => {
     await installLangBotApiMocks(page, { authenticated: true });
 
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     const createRequest = page.waitForRequest(
       (request) =>
         request.method() === 'POST' &&
@@ -211,7 +210,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await confirmDelete(page, '/api/v1/platform/bots/bot-1');
 
     await expect(page).toHaveURL(/\/home\/bots$/);
-    await expect(page.getByText('Select a bot from the sidebar')).toBeVisible();
+    await expect(page.getByText('Create your first bot')).toBeVisible();
     await page.reload();
     await expect(
       page.getByText('Support Bot Updated', { exact: true }),
@@ -232,6 +231,8 @@ test.describe('frontend CRUD smoke flows', () => {
       'data-slot',
       'toggle-group-item',
     );
+    await expect(page.getByTestId('pipeline-diagram')).toHaveCount(0);
+    await page.getByText('How it works', { exact: true }).click();
     await agentTypeCard.click();
     await expect(agentTypeCard).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('agent-diagram')).toBeVisible();
@@ -253,18 +254,19 @@ test.describe('frontend CRUD smoke flows', () => {
       '0.5',
     );
     await page.getByRole('radio', { name: /^Chat/ }).click();
-    await page.locator('#agent-create-form').getByRole('combobox').click();
-    await page.getByRole('option', { name: /Local Agent/ }).click();
     await expect(pipelineTypeCard).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('pipeline-diagram')).toBeVisible();
     await expect(
       page.getByTestId('pipeline-diagram').locator('[data-motion="flow"]'),
     ).toHaveAttribute('data-dash-cycle', '15');
     await expect(page.getByTestId('agent-diagram')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await page.locator('#agent-create-form').getByRole('combobox').click();
+    await page.getByRole('option', { name: /Local Agent/ }).click();
     await expect(page.locator('input[name="name"]')).toBeVisible();
     await page.locator('input[name="name"]').fill('Escalation Pipeline');
 
-    await submit(page);
+    await page.locator('button[form="agent-create-form"]').click();
 
     await expect(page).toHaveURL(/\/home\/agents\?id=pipeline-1$/);
     await page.reload();
@@ -286,6 +288,7 @@ test.describe('frontend CRUD smoke flows', () => {
     ).toHaveValue('Routes urgent customer issues to operators.');
     await page.keyboard.press('Escape');
 
+    await page.getByTestId('processor-editor-tab').click();
     await page
       .locator('[data-policy-setting="manage"]')
       .getByRole('button')
@@ -298,9 +301,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await confirmDelete(page, '/api/v1/pipelines/pipeline-1');
 
     await expect(page).toHaveURL(/\/home\/agents$/);
-    await expect(
-      page.getByText('Select a processor from the sidebar'),
-    ).toBeVisible();
+    await expect(page.getByText('No processors yet')).toBeVisible();
     await page.reload();
     await expect(
       page.getByText('Escalation Pipeline', { exact: true }),
@@ -312,7 +313,7 @@ test.describe('frontend CRUD smoke flows', () => {
   }) => {
     await installLangBotApiMocks(page, { authenticated: true });
 
-    await page.goto('/home/agents?id=pipeline-ai');
+    await page.goto('/home/agents?id=pipeline-ai&tab=config');
 
     await expect(
       page.getByRole('heading', { name: /pipeline-ai/ }),
@@ -344,7 +345,10 @@ test.describe('frontend CRUD smoke flows', () => {
     await page
       .locator('input[name="description"]')
       .fill('Source material for support answers.');
-    await save(page);
+    const next = page.locator('#kb-form').getByRole('button', { name: 'Next' });
+    await next.click();
+    await next.click();
+    await page.getByRole('button', { name: 'Create draft' }).click();
 
     await expect(page).toHaveURL(/\/home\/knowledge\?id=knowledge-1$/);
     await page.reload();
@@ -392,9 +396,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await confirmDelete(page, '/api/v1/knowledge/bases/knowledge-1');
 
     await expect(page).toHaveURL(/\/home\/knowledge$/);
-    await expect(
-      page.getByText('Select a knowledge base from the sidebar'),
-    ).toBeVisible();
+    await expect(page.getByText('No knowledge bases yet')).toBeVisible();
     await page.reload();
     await expect(
       page.getByText('Support Knowledge Updated', { exact: true }),
@@ -418,6 +420,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await expect(skill).toBeVisible();
 
     await page.locator('input[name="name"]').fill('alpha');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page
       .locator('input[name="url"]')
       .fill('https://mcp.example.test/sse');
@@ -435,6 +438,7 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page.locator('input[name="name"]')).toBeVisible();
     await page.locator('input[name="name"]').fill('playwright-mcp');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page
       .locator('input[name="url"]')
       .fill('https://mcp.example.test/sse');
@@ -442,13 +446,25 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page).toHaveURL(/\/home\/mcp\?id=playwright-mcp$/);
     await page.reload();
+    await expect(page.locator('input[name="url"]')).toBeHidden();
+    await page.getByRole('tab', { name: 'Configuration' }).click();
     await expect(page.locator('input[name="name"]')).toHaveValue(
       'playwright-mcp',
     );
 
+    const timeout = page.locator('input[name="timeout"]');
+    await expect(timeout).toBeHidden();
+    await page.locator('#mcp-form summary').click();
+    await timeout.fill('45');
     await page
       .locator('input[name="url"]')
       .fill('https://mcp.example.test/updated-sse');
+    await page.getByRole('tab', { name: /^Tools/ }).click();
+    await expect(page.locator('input[name="url"]')).toBeHidden();
+    await page.getByRole('tab', { name: 'Configuration' }).click();
+    await expect(page.locator('input[name="url"]')).toHaveValue(
+      'https://mcp.example.test/updated-sse',
+    );
     const update = page.waitForResponse(
       (response) =>
         response.request().method() === 'PUT' &&
@@ -458,7 +474,7 @@ test.describe('frontend CRUD smoke flows', () => {
     expect((await update).request().postDataJSON()).toMatchObject({
       name: 'playwright-mcp',
       mode: 'remote',
-      extra_args: { url: 'https://mcp.example.test/updated-sse' },
+      extra_args: { url: 'https://mcp.example.test/updated-sse', timeout: 45 },
     });
     await page.reload();
     await expect(page.locator('input[name="url"]')).toHaveValue(
@@ -468,10 +484,8 @@ test.describe('frontend CRUD smoke flows', () => {
     await page.getByRole('button', { name: /^Delete$/ }).click();
     await confirmDelete(page, '/api/v1/mcp/servers/playwright-mcp');
 
-    await expect(page).toHaveURL(/\/home\/mcp$/);
-    await expect(
-      page.getByText('Select an MCP server from the sidebar'),
-    ).toBeVisible();
+    await expect(page).toHaveURL(/\/home\/extensions$/);
+    await expect(page.getByText('No extensions installed')).toBeVisible();
     await page.reload();
     await expect(page.getByText('playwright-mcp', { exact: true })).toHaveCount(
       0,
@@ -486,6 +500,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await page.locator('#display_name').fill('Release Notes');
     await page.locator('#name').fill('release_notes');
     await page.locator('#description').fill('Drafts release notes.');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page
       .locator('#instructions')
       .fill('Summarize merged changes for the next release.');
@@ -493,6 +508,9 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page).toHaveURL(/\/home\/skills\?id=release_notes$/);
     await page.reload();
+    await expect(page.locator('#instructions')).toBeVisible();
+    await expect(page.locator('#description')).toBeHidden();
+    await page.getByRole('tab', { name: 'Configuration' }).click();
     await expect(page.locator('#description')).toHaveValue(
       'Drafts release notes.',
     );
@@ -515,8 +533,9 @@ test.describe('frontend CRUD smoke flows', () => {
     await page.getByRole('button', { name: /^Delete$/ }).click();
     await confirmDelete(page, '/api/v1/skills/release_notes');
 
-    await expect(page).toHaveURL(/\/home\/add-extension$/);
-    await page.goto('/home/skills');
+    await expect(page).toHaveURL(/\/home\/extensions$/);
+    await expect(page.getByText('No extensions installed')).toBeVisible();
+    await page.reload();
     await expect(page.getByText('Release Notes', { exact: true })).toHaveCount(
       0,
     );
@@ -601,10 +620,14 @@ test.describe('bot advanced flows', () => {
         }),
       });
     });
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await createPlaywrightBot(page, 'Route Status Bot');
 
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+    await expect(
+      page.getByRole('button', { name: /^Delete$/ }),
+    ).toBeInViewport();
+    await page.getByTestId('open-advanced').click();
     await expect(
       page.getByRole('button', { name: /Supported events/ }),
     ).toBeVisible();
@@ -619,15 +642,8 @@ test.describe('bot advanced flows', () => {
     const adapterCard = page.locator('[data-slot="card"]').filter({
       has: page.getByText('Adapter Configuration', { exact: true }),
     });
-    const routingBox = await routingCard.boundingBox();
-    const adapterBox = await adapterCard.boundingBox();
-    expect(routingBox).not.toBeNull();
-    expect(adapterBox).not.toBeNull();
-    expect(routingBox!.x).toBeGreaterThan(adapterBox!.x + adapterBox!.width);
-    expect(Math.abs(routingBox!.y - adapterBox!.y)).toBeLessThan(2);
-    await expect(
-      page.getByRole('button', { name: /^Delete$/ }),
-    ).toBeInViewport();
+    await expect(routingCard).toBeInViewport();
+    await expect(adapterCard).toHaveCount(0);
 
     await routingCard.getByRole('button', { name: /Supported events/ }).click();
     const eventsDialog = page.getByRole('dialog');
@@ -705,13 +721,21 @@ test.describe('bot advanced flows', () => {
     await page.keyboard.press('Escape');
 
     await routeDialog.getByRole('button', { name: 'View match' }).click();
-    await expect(routeDialog.getByText('Matched route')).toBeVisible();
+    const match = routeDialog.getByRole('status');
+    await expect(match).toContainText('Route matched');
+    await expect(match).toContainText('NewAgent');
+    await expect(match.getByText('Matched route 1')).toBeHidden();
     await expect(routeDialog.getByText('Internal server error')).toHaveCount(0);
     const dialogBox = await routeDialog.boundingBox();
     expect(dialogBox).not.toBeNull();
     expect(dialogBox!.height).toBeLessThan(500);
+    await match.locator('summary').click();
+    await expect(match.getByText('Matched route 1')).toBeVisible();
 
     await routeDialog.getByRole('button', { name: 'Close' }).first().click();
+    await page.getByRole('tab', { name: 'Platform connection' }).click();
+    await expect(adapterCard).toBeInViewport();
+    await expect(routingCard).toHaveCount(0);
     await expect(
       adapterCard.getByText('Test adapter configuration'),
     ).toHaveCount(0);
@@ -760,7 +784,7 @@ test.describe('bot advanced flows', () => {
     await installLangBotApiMocks(page, { authenticated: true });
 
     // Create a bot first
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await createPlaywrightBot(page, 'Toggle Test Bot');
 
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
@@ -834,13 +858,14 @@ test.describe('bot advanced flows', () => {
     });
 
     // Create a bot
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await createPlaywrightBot(page, 'Tab Test Bot');
 
-    // Verify we're on the Configuration tab
-    await expect(
-      page.getByRole('tab', { name: /Configuration/ }),
-    ).toHaveAttribute('data-state', 'active');
+    // Verify the bot opens on the overview
+    await expect(page.getByRole('tab', { name: /Overview/ })).toHaveAttribute(
+      'data-state',
+      'active',
+    );
     await expect(
       page.getByRole('button', { name: 'Edit basic information' }),
     ).toBeVisible();
@@ -867,8 +892,8 @@ test.describe('bot advanced flows', () => {
       page.getByText('Tab Session User', { exact: true }),
     ).toBeVisible();
 
-    // Switch back to Configuration
-    await page.getByRole('tab', { name: /Configuration/ }).click();
+    // Switch back to Overview
+    await page.getByRole('tab', { name: /Overview/ }).click();
     await expect(
       page.getByRole('button', { name: 'Edit basic information' }),
     ).toBeVisible();
@@ -879,14 +904,15 @@ test.describe('bot advanced flows', () => {
 
     await page.goto('/home/agents?id=new');
     await page.getByRole('radio', { name: /^Chat/ }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.locator('#agent-create-form').getByRole('combobox').click();
     await page.getByRole('option', { name: /Local Agent/ }).click();
     await page.locator('input[name="name"]').fill('Dirty state target');
-    await submit(page);
+    await page.locator('button[form="agent-create-form"]').click();
     await expect(page).toHaveURL(/\/home\/agents\?id=pipeline-1$/);
 
     // Create a bot
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await createPlaywrightBot(page, 'Clean Form Bot');
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
 
@@ -896,6 +922,7 @@ test.describe('bot advanced flows', () => {
       page.getByRole('heading', { name: 'Clean Form Bot' }),
     ).toBeVisible();
 
+    await page.getByTestId('open-advanced').click();
     // After loading, save button should be disabled (form is clean)
     const saveButton = page.getByRole('button', {
       name: /^Save(?: and enable)?$/,
@@ -907,15 +934,23 @@ test.describe('bot advanced flows', () => {
     await infoDialog.getByLabel('Description').fill('New description');
     await infoDialog.getByRole('button', { name: 'Save' }).click();
     await expect(saveButton).toBeDisabled();
-    await page.getByRole('button', { name: 'Add behavior' }).click();
-    await page.getByRole('menuitem', { name: /^Reply to messages/ }).click();
+    const destinations = page.getByRole('combobox', { name: 'Send to' });
+    await expect(destinations).toHaveCount(2);
+    for (let i = 0; i < 2; i++) {
+      await destinations.nth(i).click();
+      const option = page.getByRole('option', { name: /Dirty state target/ });
+      await option.click();
+      await expect(option).toHaveCount(0);
+    }
     await expect(
       page.getByRole('combobox').filter({ hasText: 'Dirty state target' }),
     ).toHaveCount(2);
     await expect(saveButton).toBeEnabled();
     await save(page);
     await expect(saveButton).toBeDisabled();
+    await expect(page.locator('#bot-enable-switch')).not.toBeChecked();
     await page.reload();
+    await expect(page.locator('#bot-enable-switch')).not.toBeChecked();
     await expect(
       page.getByRole('combobox').filter({ hasText: 'Dirty state target' }),
     ).toHaveCount(2);
@@ -924,15 +959,15 @@ test.describe('bot advanced flows', () => {
   test('shows validation error when bot name is empty', async ({ page }) => {
     await installLangBotApiMocks(page, { authenticated: true });
 
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
 
     // Select an adapter but leave the required name empty.
     await selectPlaywrightAdapter(page);
     await page.locator('input[name="name"]').fill('');
-    await submit(page);
+    await page.getByRole('button', { name: /^Create draft$/ }).click();
 
     await expect(page.getByText(/cannot be empty/i)).toBeVisible();
-    await expect(page).toHaveURL(/\/home\/bots\?id=new$/);
+    await expect(page).toHaveURL(/\/home\/bots\?id=new&manual=1$/);
   });
 });
 
@@ -952,7 +987,7 @@ test.describe('pipeline advanced flows', () => {
       requestedPaths.push(url.pathname);
     });
 
-    await page.goto('/home/agents?id=pipeline-scope');
+    await page.goto('/home/agents?id=pipeline-scope&tab=config');
     await expect(
       page.getByRole('button', { name: 'Edit tools' }),
     ).toBeVisible();
@@ -977,10 +1012,12 @@ test.describe('pipeline advanced flows', () => {
     // Create a pipeline
     await page.goto('/home/agents?id=new');
     await page.getByRole('radio', { name: /^Chat/ }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.locator('#agent-create-form').getByRole('combobox').click();
     await page.getByRole('option', { name: /Local Agent/ }).click();
     await page.locator('input[name="name"]').fill('Tab Test Pipeline');
-    await submit(page);
+    await page.locator('button[form="agent-create-form"]').click();
+    await page.getByTestId('processor-editor-tab').click();
 
     await expect(
       page.getByRole('region', { name: 'Configuration' }),
@@ -996,7 +1033,7 @@ test.describe('pipeline advanced flows', () => {
       .poll(async () => (await viewSwitcher.boundingBox())?.x)
       .toBe(switcherPosition?.x);
 
-    // Switch back to Configuration
+    // Switch back to Overview
     await page.getByRole('tab', { name: 'Configure & debug' }).click();
     await expect(
       page.getByRole('region', { name: 'Configuration' }),
@@ -1020,10 +1057,12 @@ test.describe('pipeline advanced flows', () => {
     // Create a pipeline
     await page.goto('/home/agents?id=new');
     await page.getByRole('radio', { name: /^Chat/ }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.locator('#agent-create-form').getByRole('combobox').click();
     await page.getByRole('option', { name: /Local Agent/ }).click();
     await page.locator('input[name="name"]').fill('Dirty Form Pipeline');
-    await submit(page);
+    await page.locator('button[form="agent-create-form"]').click();
+    await page.getByTestId('processor-editor-tab').click();
 
     const saveButton = page.getByRole('button', { name: /^Save$/ });
     await expect(saveButton).toBeDisabled();
@@ -1054,12 +1093,13 @@ test.describe('pipeline advanced flows', () => {
 
     await page.goto('/home/agents?id=new');
     await page.getByRole('radio', { name: /^Chat/ }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.locator('#agent-create-form').getByRole('combobox').click();
     await page.getByRole('option', { name: /Local Agent/ }).click();
 
     // Clear the name suggested by the selected runner.
     await page.locator('input[name="name"]').fill('');
-    await submit(page);
+    await page.locator('button[form="agent-create-form"]').click();
 
     // Should show validation error for name (zod validation)
     await expect(page.getByText(/cannot be empty/i)).toBeVisible();
@@ -1300,8 +1340,8 @@ test.describe('agent runner resource selectors', () => {
       );
       await page.goto(
         kind === 'agent'
-          ? '/home/agents?id=agent-empty'
-          : '/home/pipelines?id=agent-empty',
+          ? '/home/agents?id=agent-empty&tab=config'
+          : '/home/pipelines?id=agent-empty&tab=config',
       );
 
       const runnerSelect = page.getByRole('combobox', {
@@ -1440,7 +1480,7 @@ test.describe('agent runner resource selectors', () => {
         }),
     );
 
-    await page.goto('/home/agents?id=pipeline-runner-selector');
+    await page.goto('/home/agents?id=pipeline-runner-selector&tab=config');
 
     const runnerSelect = page.getByRole('combobox', { name: 'Runner' });
     await runnerSelect.click();
@@ -1483,7 +1523,7 @@ test.describe('agent runner resource selectors', () => {
       }
     });
 
-    await page.goto('/home/agents?id=agent-scope');
+    await page.goto('/home/agents?id=agent-scope&tab=config');
     await page.getByRole('button', { name: 'Edit tools' }).click();
 
     const dialog = page.getByRole('dialog');
@@ -1526,7 +1566,7 @@ test.describe('agent and pipeline save concurrency', () => {
       '/api/v1/agents/agent-save-race',
     );
 
-    await page.goto('/home/agents?id=agent-save-race');
+    await page.goto('/home/agents?id=agent-save-race&tab=config');
     const saveButton = page.getByRole('button', { name: /^Save$/ });
     const eventPatterns = page.getByRole('button', {
       name: 'Add event',
@@ -1578,7 +1618,7 @@ test.describe('agent and pipeline save concurrency', () => {
       '/api/v1/pipelines/pipeline-save-race',
     );
 
-    await page.goto('/home/agents?id=pipeline-save-race');
+    await page.goto('/home/agents?id=pipeline-save-race&tab=config');
     await page.getByRole('button', { name: 'Edit basic information' }).click();
     let infoDialog = page.getByRole('dialog');
     await infoDialog.getByLabel('Name').fill('Submitted Pipeline');
@@ -1620,9 +1660,10 @@ test.describe('cross-resource flows', () => {
       withAdapterEvents: true,
     });
 
-    await page.goto('/home/bots?id=new');
+    await page.goto('/home/bots?id=new&manual=1');
     await createPlaywrightBot(page, 'Routing Bot');
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+    await page.getByTestId('open-advanced').click();
 
     await page.getByRole('button', { name: 'Add behavior' }).click();
     await expect(
@@ -1702,36 +1743,31 @@ test.describe('cross-resource flows', () => {
     // Create a pipeline first
     await page.goto('/home/agents?id=new');
     await page.getByRole('radio', { name: /^Chat/ }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.locator('#agent-create-form').getByRole('combobox').click();
     await page.getByRole('option', { name: /Local Agent/ }).click();
     await page.locator('input[name="name"]').fill('Production Pipeline');
-    await submit(page);
+    await page.locator('button[form="agent-create-form"]').click();
     await expect(page).toHaveURL(/\/home\/agents\?id=pipeline-1$/);
 
-    // Create a bot
     await page.goto('/home/bots?id=new');
-    await createPlaywrightBot(page, 'Bound Bot');
+    await selectPlaywrightAdapter(page);
+    await page.locator('input[name="name"]').fill('Bound Bot');
+    await page.getByTestId('draft-replies').getByRole('combobox').click();
+    await page.getByRole('option', { name: /Production Pipeline/ }).click();
+    await page.getByRole('button', { name: 'Create draft' }).click();
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
-
-    // Wait for form to fully load
     await expect(
       page.getByRole('heading', { name: 'Bound Bot' }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: 'Add behavior' }).click();
-    await page.getByRole('menuitem', { name: /^Reply to messages/ }).click();
-    await expect(
-      page.getByRole('combobox').filter({ hasText: 'Production Pipeline' }),
-    ).toHaveCount(2);
-
-    // Save the bot
-    await save(page);
-
-    // Reload and verify binding persisted
-    await page.reload();
-    // The pipeline name should appear in the select trigger (not in sidebar or options)
-    await expect(
-      page.getByRole('combobox').filter({ hasText: 'Production Pipeline' }),
-    ).toHaveCount(2);
+    // Both routes already exist on the saved draft.
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      else await page.getByTestId('open-advanced').click();
+      await expect(
+        page.getByRole('combobox').filter({ hasText: 'Production Pipeline' }),
+      ).toHaveCount(2);
+    }
   });
 });

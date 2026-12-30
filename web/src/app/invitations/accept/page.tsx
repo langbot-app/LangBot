@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -268,28 +268,26 @@ export default function AcceptInvitationPage() {
     typeof window !== 'undefined' && Boolean(localStorage.getItem('token'));
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 p-4 dark:bg-neutral-900">
-      <Card className="w-full max-w-md shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardHeader>
           <div className="mb-4 flex items-center justify-between">
             <ThemeToggle />
             <LanguageSelector />
           </div>
-          <img
-            src={langbotIcon}
-            alt="LangBot"
-            className="mx-auto mb-3 size-14"
-          />
-          <CardTitle className="text-center">
+          <BrandMark className="mx-auto mb-7 h-9 w-40" />
+          <CardTitle className="text-center text-2xl">
             {t('workspace.acceptInvitation')}
           </CardTitle>
-          <CardDescription className="text-center">
-            {view
-              ? t('workspace.invitedToWorkspace', {
-                  workspace: view.workspace.name,
-                })
-              : t('workspace.checkingInvitation')}
-          </CardDescription>
+          {(view || status === 'loading') && (
+            <CardDescription className="text-center">
+              {view
+                ? t('workspace.invitedToWorkspace', {
+                    workspace: view.workspace.name,
+                  })
+                : t('workspace.checkingInvitation')}
+            </CardDescription>
+          )}
         </CardHeader>
         <CardContent className="space-y-4">
           {status === 'loading' && (

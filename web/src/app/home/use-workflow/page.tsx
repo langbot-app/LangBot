@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import TemplateImportError from '@/app/home/components/processor-detail/TemplateImportError';
 import { Loader2 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
@@ -14,7 +15,9 @@ import { bindTemplate, pickLocale } from '@/app/home/workflows/lib/market';
 import { normalize } from '@/app/home/workflows/lib/layout';
 
 function parseRef(value: string | null) {
-  const [author, name, ...rest] = (value ?? '').split('/');
+  const [author, name, ...rest] = (value ?? '')
+    .split('/')
+    .map((part) => part.trim());
   return author && name && rest.length === 0 ? { author, name } : null;
 }
 
@@ -29,6 +32,7 @@ export default function UseWorkflowPage() {
   const [searchParams] = useSearchParams();
   const ref = parseRef(searchParams.get('workflow'));
   const workspace = useCurrentWorkspace();
+  const [attempt, setAttempt] = useState(0);
   const canManage = workspace?.permissions.includes('resource.manage') ?? false;
   const { refreshPipelines } = useSidebarData();
   const [item, setItem] = useState<LibraryWorkflow | null>(null);
@@ -36,20 +40,23 @@ export default function UseWorkflowPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!ref) {
-      setError(t('workflows.market.notFound'));
-      return;
-    }
+    setItem(null);
+    setError('');
+    if (!ref) return;
     let alive = true;
     backendClient
       .getLibraryWorkflow(ref.author, ref.name)
-      .then((res) => alive && setItem(res.workflow))
-      .catch(() => alive && setError(t('workflows.market.notFound')));
+      .then((res) => {
+        if (!alive) return;
+        if (res?.workflow?.graph) setItem(res.workflow);
+        else setError(t('workflows.market.notFound'));
+      })
+      .catch(() => alive && setError(t('workflows.market.loadError')));
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ref?.author, ref?.name]);
+  }, [ref?.author, ref?.name, attempt]);
 
   const create = async () => {
     if (!item?.graph) return;
@@ -68,9 +75,11 @@ export default function UseWorkflowPage() {
       const { graph, unfilled } = bindTemplate(
         item.graph,
         templateModels({
-          models: llm.status === 'fulfilled' ? llm.value.models : [],
-          ttsModels: tts.status === 'fulfilled' ? tts.value.models : [],
-          asrModels: asr.status === 'fulfilled' ? asr.value.models : [],
+          models: llm.status === 'fulfilled' ? (llm.value?.models ?? []) : [],
+          ttsModels:
+            tts.status === 'fulfilled' ? (tts.value?.models ?? []) : [],
+          asrModels:
+            asr.status === 'fulfilled' ? (asr.value?.models ?? []) : [],
         }),
         runners,
       );
@@ -107,24 +116,31 @@ export default function UseWorkflowPage() {
     }
   };
 
+  if (!ref || error) {
+    return (
+      <TemplateImportError
+        title={ref ? t('common.loadFailedTitle') : t('usePrompt.invalidLink')}
+        description={error || t('workflows.market.notFound')}
+        onRetry={ref ? () => setAttempt((n) => n + 1) : undefined}
+      />
+    );
+  }
+
   return (
     <div
-      className="mx-auto flex h-full w-full max-w-5xl flex-col gap-4 p-4 md:p-6"
+      className="mx-auto flex h-full min-w-0 w-full max-w-5xl flex-col gap-4 overflow-y-auto p-4 md:p-6"
       data-testid="use-workflow-page"
     >
       <div>
         <h1 className="text-lg font-semibold">
           {t('workflows.market.useTitle')}
         </h1>
-        <p className="text-sm text-muted-foreground">
-          {t('workflows.market.useHint')}
-        </p>
+        {canManage && item && (
+          <p className="text-sm text-muted-foreground">
+            {t('workflows.market.useHint')}
+          </p>
+        )}
       </div>
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
       {!canManage && item && (
         <Alert>
           <AlertDescription>
@@ -132,7 +148,7 @@ export default function UseWorkflowPage() {
           </AlertDescription>
         </Alert>
       )}
-      {!error && !item && (
+      {!item && (
         <div className="grid flex-1 place-items-center">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>

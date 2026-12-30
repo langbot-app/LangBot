@@ -75,7 +75,7 @@ export function PanelToolbar({
   return (
     <div
       className={cn(
-        'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-3 sm:gap-3 sm:px-6',
+        'flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-6',
         className,
       )}
     >
@@ -104,7 +104,7 @@ export function PanelBody({
 }
 
 /**
- * A titled group of settings in one bordered card; rows inside are divided.
+ * Keep related settings together using alignment and a larger gap between groups.
  * Every settings panel builds on this and {@link SettingRow}, so all of them
  * read the same way: what it is on the left, how to change it on the right.
  */
@@ -144,7 +144,9 @@ export function SettingsGroup({
           )}
         </div>
       )}
-      <div className="divide-y rounded-lg border bg-card">{children}</div>
+      <div className="space-y-1 rounded-(--lb-radius-card) border bg-card">
+        {children}
+      </div>
     </section>
   );
 }
@@ -218,7 +220,7 @@ export function SettingsEmpty({
   );
 }
 
-/** Class for an `Item` listed inside a {@link SettingsGroup}: the card draws the borders. */
+/** Class for an `Item` listed inside a {@link SettingsGroup}: the group owns its outer edge. */
 export const SETTINGS_ITEM_CLASS = 'rounded-none border-0 px-4';
 
 /** A loading state for a whole panel. */

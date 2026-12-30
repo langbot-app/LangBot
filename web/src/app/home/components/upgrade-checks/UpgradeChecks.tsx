@@ -245,7 +245,7 @@ export default function UpgradeChecksBanner() {
   const renderItem = (item: UpgradeCheckItem) => (
     <li
       key={item.id}
-      className="space-y-2 rounded-lg border bg-card p-3"
+      className="space-y-2 rounded-xl bg-muted/60 p-3"
       data-testid={`upgrade-check-${item.code}`}
     >
       <div className="flex items-start gap-2">
@@ -337,7 +337,7 @@ export default function UpgradeChecksBanner() {
       )}
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
-          <SheetHeader className="border-b p-5">
+          <SheetHeader className="p-5">
             <SheetTitle>{t(k('title'))}</SheetTitle>
             <SheetDescription>{t(k('description'))}</SheetDescription>
           </SheetHeader>
@@ -345,7 +345,7 @@ export default function UpgradeChecksBanner() {
             <div className="space-y-4 p-5">
               {loading && !data && <Skeleton className="h-24 w-full" />}
               {openItems.length === 0 && data && (
-                <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                <p className="rounded-xl bg-muted/50 p-6 text-center text-sm text-muted-foreground">
                   {t(k('empty'))}
                 </p>
               )}
@@ -368,7 +368,7 @@ export default function UpgradeChecksBanner() {
             </div>
           </ScrollArea>
           {canManage && openItems.length > 0 && (
-            <SheetFooter className="border-t p-4">
+            <SheetFooter className="p-4">
               <Button disabled={busy !== null} onClick={confirmAll}>
                 {busy === 'all' && <Loader2 className="size-4 animate-spin" />}
                 {t(k('confirmAll'))}

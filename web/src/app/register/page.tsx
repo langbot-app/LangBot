@@ -29,7 +29,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
@@ -57,25 +57,19 @@ export default function Register() {
   });
 
   useEffect(() => {
-    getIsInitialized();
+    backendClient
+      .checkIfInited()
+      .then((res) => {
+        if (res.initialized) navigate('/login');
+      })
+      .catch(() => {});
     backendClient
       .getAccountInfo()
       .then((info) =>
         setPasswordRegistrationEnabled(info.password_login_enabled !== false),
       )
       .catch(() => setPasswordRegistrationEnabled(true));
-  }, []);
-
-  function getIsInitialized() {
-    backendClient
-      .checkIfInited()
-      .then((res) => {
-        if (res.initialized) {
-          navigate('/login');
-        }
-      })
-      .catch(() => {});
-  }
+  }, [navigate]);
 
   function onSubmit(values: z.infer<ReturnType<typeof formSchema>>) {
     handleRegister(values.email, values.password);
@@ -114,24 +108,18 @@ export default function Register() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
-      <Card className="w-[375px] shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardHeader>
           <div className="flex justify-between items-center mb-6">
             <ThemeToggle />
             <LanguageSelector />
           </div>
-          <img
-            src={langbotIcon}
-            alt="LangBot"
-            className="w-16 h-16 mb-4 mx-auto"
-          />
+          <BrandMark className="mx-auto mb-7 h-9 w-40" />
           <CardTitle className="text-2xl text-center">
             {t('register.title')}
           </CardTitle>
           <CardDescription className="text-center">
-            {t('register.description')}
-            <br />
             {t('register.adminAccountNote')}
           </CardDescription>
         </CardHeader>
@@ -155,9 +143,18 @@ export default function Register() {
               {t('register.spaceRecommended')}
               <Popover>
                 <PopoverTrigger asChild>
-                  <Info className="h-3.5 w-3.5 cursor-pointer hover:text-foreground transition-colors" />
+                  <button
+                    type="button"
+                    aria-label={t('register.spaceRecommended')}
+                    className="inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg hover:text-foreground focus-visible:outline-ring"
+                  >
+                    <Info className="size-3.5" />
+                  </button>
                 </PopoverTrigger>
-                <PopoverContent side="right" className="w-80 text-sm">
+                <PopoverContent
+                  side="bottom"
+                  className="w-80 max-w-[calc(100vw-2rem)] text-sm"
+                >
                   <ul className="space-y-2 list-disc list-inside text-muted-foreground">
                     <li>{t('register.spaceInfoTip1')}</li>
                     <li>{t('register.spaceInfoTip2')}</li>
@@ -175,7 +172,7 @@ export default function Register() {
                   <span className="w-full border-t" />
                 </div>
                 <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-white dark:bg-card px-2 text-muted-foreground">
+                  <span className="bg-card px-2 text-muted-foreground">
                     {t('common.or')}
                   </span>
                 </div>
@@ -195,7 +192,7 @@ export default function Register() {
                         <FormLabel>{t('common.email')}</FormLabel>
                         <FormControl>
                           <div className="relative">
-                            <Mail className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                            <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                             <Input
                               placeholder={t('common.enterEmail')}
                               className="pl-10"
@@ -216,7 +213,7 @@ export default function Register() {
                         <FormLabel>{t('common.password')}</FormLabel>
                         <FormControl>
                           <div className="relative">
-                            <Lock className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                            <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                             <Input
                               type="password"
                               placeholder={t('common.enterPassword')}

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Paperclip, AudioLines } from 'lucide-react';
 import {
   MessageChainComponent,
@@ -14,12 +15,15 @@ import ImagePreviewDialog from '@/app/home/pipelines/components/debug-dialog/Ima
 interface MessageContentRendererProps {
   content: string;
   maxLines?: number;
+  interactive?: boolean;
 }
 
 export function MessageContentRenderer({
   content,
   maxLines = 3,
+  interactive = true,
 }: MessageContentRendererProps) {
+  const { t } = useTranslation();
   const [previewImageUrl, setPreviewImageUrl] = useState<string>('');
   const [showImagePreview, setShowImagePreview] = useState(false);
 
@@ -83,20 +87,30 @@ export function MessageContentRenderer({
           );
         }
 
+        const thumbnail = (
+          <img
+            key={index}
+            src={imageUrl}
+            referrerPolicy="no-referrer"
+            alt={t('common.messageAttachment')}
+            className="inline-block size-20 rounded-lg object-cover align-middle"
+          />
+        );
+        if (!interactive) return thumbnail;
         return (
-          <span key={index} className="inline-block align-middle mx-1">
-            <img
-              src={imageUrl}
-              referrerPolicy="no-referrer"
-              alt="Message attachment"
-              className="w-20 h-20 object-cover rounded cursor-pointer hover:opacity-80 transition-opacity border"
-              onClick={(e) => {
-                e.stopPropagation();
-                setPreviewImageUrl(imageUrl);
-                setShowImagePreview(true);
-              }}
-            />
-          </span>
+          <button
+            key={index}
+            type="button"
+            aria-haspopup="dialog"
+            className="mx-1 cursor-pointer rounded-lg align-middle transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={(event) => {
+              event.stopPropagation();
+              setPreviewImageUrl(imageUrl);
+              setShowImagePreview(true);
+            }}
+          >
+            {thumbnail}
+          </button>
         );
       }
 

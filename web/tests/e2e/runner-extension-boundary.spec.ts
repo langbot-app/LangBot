@@ -26,7 +26,7 @@ test('independent Runner guidance remains visible with extensions disabled', asy
       },
     }),
   );
-  await page.goto('/home/pipelines?id=boundary');
+  await page.goto('/home/pipelines?id=boundary&tab=config');
   await page.locator('[data-guide="pipeline-section-ai"]').click();
   await expect(
     page.getByText(
@@ -134,7 +134,7 @@ for (const problem of ['missing', 'disabled', 'runtime'] as const) {
     await page.route('**/api/v1/pipelines/_/metadata', (route) =>
       route.fulfill({ json: { code: 0, data: metadata } }),
     );
-    await page.goto('/home/pipelines?id=diagnosis');
+    await page.goto('/home/pipelines?id=diagnosis&tab=config');
     await page.locator('[data-guide="pipeline-section-ai"]').click();
     const draft = page
       .getByRole('region', { name: 'Configuration', exact: true })

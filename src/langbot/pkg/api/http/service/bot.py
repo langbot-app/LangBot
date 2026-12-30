@@ -31,6 +31,7 @@ from ....platform.adapter_names import canonical_adapter_name
 from ....cloud.plan_policy import require_workspace_platform
 from ....agent.runner.errors import RunnerNotFoundError
 from ....message_policy import schema as message_policy_schema
+from ....pipeline.onboarding import personal_owner
 
 from ...application.contracts import ApplicationAPIError, ApplicationAPIException
 from ....i18n import t, language_scope
@@ -652,6 +653,7 @@ class BotService:
         # Serialize first-bot setup without retaining an unbounded lock per Workspace.
         async with self._default_pipeline_lock:
             pipelines = await self.ap.pipeline_service.get_pipelines(context)
+            pipelines = [pipeline for pipeline in pipelines if not personal_owner(pipeline.get('config'))]
             if pipelines:
                 selected = next((item for item in pipelines if item.get('is_default')), pipelines[0])
                 pipeline_uuid = selected.get('uuid')

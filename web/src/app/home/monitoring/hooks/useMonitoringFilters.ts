@@ -79,8 +79,19 @@ export function useMonitoringFilters() {
   const workspace = useCurrentWorkspace()?.workspace.uuid;
   const key = `monitoring.filters.v1:${workspace ?? 'pending'}`;
   const [searchParams, setSearchParams] = useSearchParams();
+  const linkedBot =
+    searchParams.get('from') === 'bot' && !!searchParams.get('botId');
+  const linkedResource =
+    linkedBot ||
+    (searchParams.get('from') === 'processor' &&
+      !!searchParams.get('pipelineId'));
   const [filterState, setFilters] = useState<FilterState>(() => {
-    const state = workspace ? restore(key) : defaults();
+    // Reproduce the referring resource query without replacing saved dashboard filters.
+    const state = workspace && !linkedResource ? restore(key) : defaults();
+    if (linkedBot) {
+      state.mode = 'real';
+      if (searchParams.get('status') === 'failed') state.statusGroup = 'failed';
+    }
     // Explicit links take precedence over saved resource filters.
     if (searchParams.has('botId'))
       state.selectedBots = searchParams.getAll('botId').filter(Boolean);
@@ -91,38 +102,34 @@ export function useMonitoringFilters() {
     return state;
   });
   useEffect(() => {
-    if (!workspace) return;
+    if (!workspace || linkedResource) return;
     try {
       localStorage.setItem(key, JSON.stringify(filterState));
     } catch {
       /* Storage may be disabled. */
     }
-  }, [key, workspace, filterState]);
-  const update = (value: Partial<FilterState>) =>
+  }, [key, workspace, filterState, linkedResource]);
+  const update = (value: Partial<FilterState>) => {
     setFilters((current) => ({ ...current, ...value }));
-  const clearLinkedFilter = (name: string) => {
-    if (!searchParams.has(name)) return;
     const next = new URLSearchParams(searchParams);
-    next.delete(name);
-    setSearchParams(next, { replace: true });
+    if (linkedResource) {
+      next.delete('from');
+      next.delete('status');
+    }
+    if (value.selectedBots) next.delete('botId');
+    if (value.selectedPipelines) next.delete('pipelineId');
+    if (next.toString() !== searchParams.toString())
+      setSearchParams(next, { replace: true });
   };
-  const resetFilters = () => {
-    setFilters(defaults());
-    const next = new URLSearchParams(searchParams);
-    next.delete('botId');
-    next.delete('pipelineId');
-    setSearchParams(next, { replace: true });
-  };
+  const resetFilters = () => update(defaults());
   return {
     ...filterState,
     filterState,
     setSelectedBots: (selectedBots: string[]) => {
       update({ selectedBots });
-      clearLinkedFilter('botId');
     },
     setSelectedPipelines: (selectedPipelines: string[]) => {
       update({ selectedPipelines });
-      clearLinkedFilter('pipelineId');
     },
     setTimeRange: (timeRange: TimeRangeOption) => update({ timeRange }),
     setCustomDateRange: (customDateRange: DateRange | null) =>

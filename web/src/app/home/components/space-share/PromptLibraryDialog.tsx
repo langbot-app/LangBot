@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
@@ -17,6 +17,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useLibraryDialogFocus } from './useLibraryDialogFocus';
+import LoadErrorState from '@/components/LoadErrorState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -95,6 +97,7 @@ export default function PromptLibraryDialog({
   onApply: (messages: PromptMessage[], mode: 'replace' | 'append') => void;
 }) {
   const { t, i18n } = useTranslation();
+  const dialogFocus = useLibraryDialogFocus();
   const [kind, setKind] = useState<PromptKind>(defaultKind);
   const [tab, setTab] = useState<Tab>('all');
   const [query, setQuery] = useState('');
@@ -102,7 +105,12 @@ export default function PromptLibraryDialog({
   const [prompts, setPrompts] = useState<LibraryPrompt[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState<LibraryPrompt | null>(null);
+  const [selectedId, setSelectedId] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  const searching = loading || submitted !== query.trim();
+  const selected = searching
+    ? null
+    : (prompts.find((p) => p.prompt_id === selectedId) ?? prompts[0] ?? null);
   // Apply the WebUI language's version by default (with fallback); the user
   // can pick another language before applying.
   const [chosenLanguage, setChosenLanguage] = useState<string | null>(null);
@@ -119,6 +127,7 @@ export default function PromptLibraryDialog({
   const [favoritesAvailable, setFavoritesAvailable] = useState(false);
   const { bind, binding } = useSpaceBind();
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const replaceButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -139,47 +148,58 @@ export default function PromptLibraryDialog({
     }
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      let list: LibraryPrompt[];
-      if (tab === 'favorites') {
-        list = (await loadFavorites()).filter((p) => p.kind === kind);
-        if (submitted) {
-          const q = submitted.toLowerCase();
-          list = list.filter((p) =>
-            JSON.stringify([p.label, p.description, p.name, p.tags])
-              .toLowerCase()
-              .includes(q),
-          );
-        }
-      } else {
-        const res = await backendClient.listLibraryPrompts({
-          kind,
-          q: submitted,
-          page_size: 40,
-        });
-        list = res.prompts || [];
-      }
-      setPrompts(list);
-      setSelected((prev) =>
-        prev && list.some((p) => p.prompt_id === prev.prompt_id)
-          ? prev
-          : (list[0] ?? null),
-      );
-    } catch (e) {
-      setError((e as { msg?: string })?.msg || t('promptLibrary.loadFailed'));
-      setPrompts([]);
-      setSelected(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [kind, tab, submitted, loadFavorites, t]);
+  useEffect(() => {
+    if (!open || submitted === query.trim()) return;
+    const timer = setTimeout(() => setSubmitted(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [open, query, submitted]);
 
   useEffect(() => {
-    if (open) void load();
-  }, [open, load]);
+    if (!open) return;
+    let alive = true;
+    async function load() {
+      setLoading(true);
+      setError('');
+      try {
+        let list: LibraryPrompt[];
+        if (tab === 'favorites') {
+          list = (await loadFavorites()).filter((p) => p.kind === kind);
+          if (submitted) {
+            const q = submitted.toLowerCase();
+            list = list.filter((p) =>
+              JSON.stringify([
+                p.label,
+                p.description,
+                p.name,
+                p.tags,
+                p.messages?.map((m) => m.content),
+              ])
+                .toLowerCase()
+                .includes(q),
+            );
+          }
+        } else {
+          const res = await backendClient.listLibraryPrompts({
+            kind,
+            q: submitted,
+            page_size: 40,
+          });
+          list = res.prompts || [];
+        }
+        if (alive) setPrompts(list);
+      } catch (e) {
+        if (!alive) return;
+        setError((e as { msg?: string })?.msg || t('promptLibrary.loadFailed'));
+        setPrompts([]);
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      alive = false;
+    };
+  }, [open, kind, tab, submitted, loadFavorites, t, attempt]);
 
   useEffect(() => {
     if (open) void loadFavorites();
@@ -204,7 +224,6 @@ export default function PromptLibraryDialog({
           ? list.filter((x) => x.prompt_id !== p.prompt_id)
           : list.map(patch),
       );
-      setSelected((s) => (s ? patch(s) : s));
     } catch (e) {
       toast.error(
         (e as { msg?: string })?.msg || t('promptLibrary.favoriteFailed'),
@@ -236,7 +255,10 @@ export default function PromptLibraryDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="flex h-[min(720px,88vh)] w-[min(1040px,94vw)] max-w-none flex-col gap-3 p-5 sm:max-w-none">
+        <DialogContent
+          {...dialogFocus}
+          className="flex h-[min(720px,90dvh)] w-[min(1040px,94vw)] max-w-none flex-col gap-3 overflow-y-auto p-3 sm:max-w-none sm:p-5"
+        >
           <DialogHeader>
             <DialogTitle>{t('promptLibrary.title')}</DialogTitle>
             <DialogDescription>
@@ -262,17 +284,18 @@ export default function PromptLibraryDialog({
               </ToggleGroupItem>
             </ToggleGroup>
             <form
-              className="relative min-w-[220px] flex-1"
+              className="relative min-w-0 flex-1 basis-55"
               onSubmit={(e) => {
                 e.preventDefault();
                 setSubmitted(query.trim());
               }}
             >
-              <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className="pl-8"
+                className="truncate pl-8"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                aria-label={t('promptLibrary.searchPlaceholder')}
                 placeholder={t('promptLibrary.searchPlaceholder')}
               />
             </form>
@@ -308,14 +331,34 @@ export default function PromptLibraryDialog({
             </div>
           )}
 
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <div className="min-h-0 overflow-y-auto rounded-lg border">
-              {loading ? (
+          <div
+            className={cn(
+              'grid min-h-0 flex-1 grid-cols-1 gap-3',
+              selected &&
+                'max-md:min-h-96 max-md:grid-rows-[minmax(6rem,1fr)_minmax(17rem,2fr)] md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]',
+            )}
+          >
+            <div
+              className={cn(
+                'min-h-0 overflow-y-auto rounded-(--lb-radius-button) p-1',
+                selected
+                  ? 'border border-border/70'
+                  : 'grid min-h-40 place-items-center bg-muted/40',
+              )}
+            >
+              {searching ? (
                 <div className="flex h-full items-center justify-center py-10">
                   <Loader2 className="size-5 animate-spin text-muted-foreground" />
                 </div>
               ) : error ? (
-                <div className="p-6 text-sm text-destructive">{error}</div>
+                <LoadErrorState
+                  compact
+                  title={t('promptLibrary.loadFailed')}
+                  description={
+                    error === t('promptLibrary.loadFailed') ? undefined : error
+                  }
+                  onRetry={() => setAttempt((n) => n + 1)}
+                />
               ) : prompts.length === 0 && tab === 'all' && !query.trim() ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-12 text-center">
                   <div className="flex size-12 items-center justify-center rounded-full bg-amber-50 text-amber-500 dark:bg-amber-950/40">
@@ -330,7 +373,7 @@ export default function PromptLibraryDialog({
                 </div>
               ) : prompts.length === 0 ? (
                 <div className="p-6 text-center text-sm text-muted-foreground">
-                  {tab === 'favorites'
+                  {tab === 'favorites' && !submitted
                     ? t('promptLibrary.noFavorites')
                     : t('promptLibrary.empty')}
                 </div>
@@ -341,17 +384,18 @@ export default function PromptLibraryDialog({
                     size="sm"
                     role="button"
                     tabIndex={0}
-                    aria-selected={selected?.prompt_id === p.prompt_id}
-                    onClick={() => setSelected(p)}
+                    aria-pressed={selected?.prompt_id === p.prompt_id}
+                    onClick={() => setSelectedId(p.prompt_id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setSelected(p);
+                        setSelectedId(p.prompt_id);
                       }
                     }}
                     className={cn(
-                      'cursor-pointer flex-nowrap rounded-none border-0 border-b px-3 py-2.5 last:border-b-0 hover:bg-muted/50',
-                      selected?.prompt_id === p.prompt_id && 'bg-muted',
+                      'cursor-pointer flex-nowrap rounded-md border-0 px-3 py-2.5 hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring',
+                      selected?.prompt_id === p.prompt_id &&
+                        'bg-(--lb-selection) hover:bg-(--lb-selection)',
                     )}
                   >
                     <ItemContent className="min-w-0 gap-0.5">
@@ -389,144 +433,145 @@ export default function PromptLibraryDialog({
               )}
             </div>
 
-            <div className="flex min-h-0 flex-col rounded-lg border">
-              {selected ? (
-                <>
-                  <div className="flex items-start justify-between gap-2 border-b p-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-medium">
-                          {extractI18nObject(selected.label) || selected.name}
-                        </span>
-                        <Badge variant="outline">
-                          {kindLabel[selected.kind]}
-                        </Badge>
+            {selected && (
+              <div className="flex min-h-0 flex-col rounded-(--lb-radius-button) border border-border/70 wrap-anywhere">
+                <div className="flex flex-wrap items-start justify-between gap-2 p-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-medium">
+                        {extractI18nObject(selected.label) || selected.name}
+                      </span>
+                      <Badge variant="outline">
+                        {kindLabel[selected.kind]}
+                      </Badge>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      @{selected.author} · v{selected.version}
+                    </div>
+                  </div>
+                  {favoritesAvailable ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void toggleFavorite(selected)}
+                      title={t('promptLibrary.favorite')}
+                    >
+                      <Star
+                        className={cn(
+                          'size-4',
+                          favoriteIds.has(selected.prompt_id) &&
+                            'fill-amber-500 text-amber-500',
+                        )}
+                      />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-auto whitespace-normal text-xs text-muted-foreground"
+                      disabled={binding}
+                      onClick={() => void bind()}
+                    >
+                      <Star className="size-3.5" />
+                      {t('promptLibrary.bindToFavorite')}
+                    </Button>
+                  )}
+                </div>
+                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+                  {versions.length > 1 && version && (
+                    <div className="flex justify-end">
+                      <Select
+                        value={version.language}
+                        onValueChange={setChosenLanguage}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-auto gap-1.5 text-xs"
+                        >
+                          <Languages className="size-3.5 text-muted-foreground" />
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent align="end">
+                          {versions.map((v) => (
+                            <SelectItem
+                              key={v.language}
+                              value={v.language}
+                              className="text-xs"
+                            >
+                              {v.language === 'und'
+                                ? t('promptLibrary.originalLanguage')
+                                : promptLanguageName(v.language)}
+                              {v.original && v.language !== 'und' && (
+                                <span className="ml-1 text-muted-foreground">
+                                  ({t('promptLibrary.originalLanguage')})
+                                </span>
+                              )}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                  {(version?.messages || selected.messages).map((m, i) => (
+                    <div key={i} className="rounded-md bg-muted/40 p-2.5">
+                      <div className="mb-1 text-[11px] font-medium uppercase text-muted-foreground">
+                        {m.role}
                       </div>
-                      <div className="text-xs text-muted-foreground">
-                        @{selected.author} · v{selected.version}
+                      <div className="whitespace-pre-wrap break-words text-sm">
+                        {highlight(m.content)}
                       </div>
                     </div>
-                    {favoritesAvailable ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void toggleFavorite(selected)}
-                        title={t('promptLibrary.favorite')}
-                      >
-                        <Star
-                          className={cn(
-                            'size-4',
-                            favoriteIds.has(selected.prompt_id) &&
-                              'fill-amber-500 text-amber-500',
-                          )}
-                        />
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="shrink-0 text-xs text-muted-foreground"
-                        disabled={binding}
-                        onClick={() => void bind()}
-                      >
-                        <Star className="size-3.5" />
-                        {t('promptLibrary.bindToFavorite')}
-                      </Button>
-                    )}
-                  </div>
-                  <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-                    {versions.length > 1 && version && (
-                      <div className="flex justify-end">
-                        <Select
-                          value={version.language}
-                          onValueChange={setChosenLanguage}
+                  ))}
+                  {selected.variables && selected.variables.length > 0 && (
+                    <div className="text-xs text-muted-foreground">
+                      {t('promptLibrary.variablesHint')}{' '}
+                      {selected.variables.map((v) => (
+                        <code
+                          key={v.name}
+                          className="mr-1 rounded bg-muted px-1"
                         >
-                          <SelectTrigger
-                            size="sm"
-                            className="h-7 w-auto gap-1.5 text-xs"
-                          >
-                            <Languages className="size-3.5 text-muted-foreground" />
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent align="end">
-                            {versions.map((v) => (
-                              <SelectItem
-                                key={v.language}
-                                value={v.language}
-                                className="text-xs"
-                              >
-                                {v.language === 'und'
-                                  ? t('promptLibrary.originalLanguage')
-                                  : promptLanguageName(v.language)}
-                                {v.original && v.language !== 'und' && (
-                                  <span className="ml-1 text-muted-foreground">
-                                    ({t('promptLibrary.originalLanguage')})
-                                  </span>
-                                )}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    )}
-                    {(version?.messages || selected.messages).map((m, i) => (
-                      <div key={i} className="rounded-md bg-muted/40 p-2.5">
-                        <div className="mb-1 text-[11px] font-medium uppercase text-muted-foreground">
-                          {m.role}
-                        </div>
-                        <div className="whitespace-pre-wrap break-words text-sm">
-                          {highlight(m.content)}
-                        </div>
-                      </div>
-                    ))}
-                    {selected.variables && selected.variables.length > 0 && (
-                      <div className="text-xs text-muted-foreground">
-                        {t('promptLibrary.variablesHint')}{' '}
-                        {selected.variables.map((v) => (
-                          <code
-                            key={v.name}
-                            className="mr-1 rounded bg-muted px-1"
-                          >
-                            {`{{${v.name}}}`}
-                            {v.description ? ` ${v.description}` : ''}
-                          </code>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex justify-end gap-2 border-t p-3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => apply('append')}
-                    >
-                      {t('promptLibrary.append')}
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() =>
-                        hasCurrentContent
-                          ? setConfirmReplace(true)
-                          : apply('replace')
-                      }
-                    >
-                      {t('promptLibrary.replace')}
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-                  {t('promptLibrary.selectHint')}
+                          {`{{${v.name}}}`}
+                          {v.description ? ` ${v.description}` : ''}
+                        </code>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+                <div className="flex flex-wrap justify-end gap-2 border-t border-border/60 p-3 max-md:[&>button]:h-auto max-md:[&>button]:min-h-10 max-md:[&>button]:flex-1 max-md:[&>button]:whitespace-normal">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => apply('append')}
+                  >
+                    {t('promptLibrary.append')}
+                  </Button>
+                  <Button
+                    type="button"
+                    ref={replaceButton}
+                    onClick={() =>
+                      hasCurrentContent
+                        ? setConfirmReplace(true)
+                        : apply('replace')
+                    }
+                  >
+                    {t('promptLibrary.replace')}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>
       <AlertDialog open={confirmReplace} onOpenChange={setConfirmReplace}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            if (!open || !replaceButton.current) return;
+            event.preventDefault();
+            replaceButton.current.focus();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t('promptLibrary.replaceTitle')}

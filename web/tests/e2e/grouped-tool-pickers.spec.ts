@@ -38,7 +38,7 @@ test('agent bot tools use collapsible groups with group select-all', async ({
       await route.fulfill({ json: { code: 0, data } });
     },
   );
-  await page.goto('/home/pipelines?id=pipeline-tools');
+  await page.goto('/home/pipelines?id=pipeline-tools&tab=config');
   await page.getByTestId('chat-manage-tools').click();
   await page.getByRole('button', { name: /Bot tools/ }).click();
 
@@ -76,7 +76,7 @@ test('runner tools dialog groups tools by provider with select-all and search', 
     authenticated: true,
     withRunnerToolSelector: true,
   });
-  await page.goto('/home/agents?id=agent-scope');
+  await page.goto('/home/agents?id=agent-scope&tab=config');
   await page.getByRole('button', { name: 'Edit tools' }).click();
 
   const dialog = page.getByRole('dialog');

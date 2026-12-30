@@ -110,11 +110,11 @@ function ProcessorIcon({ agent }: { agent?: Agent }) {
     <AuthenticatedPluginIcon
       author={plugin.author}
       name={plugin.name}
-      className="size-10 shrink-0 rounded-lg border bg-muted object-cover"
+      className="size-10 shrink-0 rounded-xl bg-muted object-cover"
     />
   ) : (
     <span
-      className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-muted text-2xl"
+      className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-2xl"
       aria-hidden="true"
     >
       {agent?.emoji || '🧩'}
@@ -245,7 +245,7 @@ export default function PluginProcessorBindings({
         {t('agents.eventProcessor.type')}
       </h3>
       {value.length === 0 && (
-        <div className="rounded-lg border border-dashed p-5 text-center">
+        <div className="rounded-xl bg-muted/50 p-5 text-center">
           <p className="text-xs text-muted-foreground">
             {t('bots.pluginSubscriptions.empty')}
           </p>
@@ -385,7 +385,7 @@ export default function PluginProcessorBindings({
                 {available.map((agent) => (
                   <label
                     key={agent.uuid}
-                    className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 hover:bg-accent"
+                    className="flex cursor-pointer items-center gap-3 rounded-xl p-3 hover:bg-accent"
                   >
                     <Checkbox
                       checked={selected.includes(agent.uuid!)}

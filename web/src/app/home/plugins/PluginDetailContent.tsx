@@ -9,17 +9,9 @@ import PluginComponentList from '@/app/home/plugins/components/plugin-installed/
 import PluginWebhooks from '@/app/home/plugins/components/plugin-installed/PluginWebhooks';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
-import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -28,7 +20,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { backendClient, getCloudServiceClient } from '@/app/infra/http';
+import {
+  backendClient,
+  getCloudServiceClient,
+  useCurrentWorkspace,
+} from '@/app/infra/http';
 import { installableVersion, Plugin } from '@/app/infra/entities/plugin';
 import { PluginCompatibilityWarning } from '@/app/home/plugins/components/plugin-compatibility/PluginCompatibilityNotice';
 import { extractI18nObject } from '@/i18n/I18nProvider';
@@ -39,9 +35,16 @@ import {
   Loader2,
   Puzzle,
   ShieldAlert,
-  Trash2,
   Upload,
 } from 'lucide-react';
+import {
+  ExtensionDelete,
+  ExtensionHeading,
+  ExtensionTabs,
+  PluginRuntimeStatus,
+  useExtensionTab,
+} from './components/extension-detail';
+import { AssistantAction } from '../components/assistant/AssistantAction';
 import { isNewerVersion } from '@/app/utils/versionCompare';
 import {
   pluginTaskKey,
@@ -61,28 +64,39 @@ import { toast } from 'sonner';
  */
 function PluginNotReady({
   awaitingPermission,
+  disabled,
+  onReview,
 }: {
   awaitingPermission: boolean;
+  disabled: boolean;
+  onReview: () => void;
 }) {
   const { t } = useTranslation();
   return awaitingPermission ? (
     <div
       role="status"
       data-testid="plugin-awaiting-permission"
-      className="flex items-start gap-3 rounded-lg border border-amber-300/60 bg-amber-50 p-4 text-sm dark:border-amber-500/40 dark:bg-amber-950/30"
+      className="flex flex-wrap items-center gap-3 rounded-(--lb-radius-card) bg-amber-500/10 p-4 text-sm"
     >
       <ShieldAlert className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" />
-      <div className="space-y-1">
-        <p className="font-medium">{t('plugins.notReady.awaitingTitle')}</p>
-        <p className="text-muted-foreground">
-          {t('plugins.notReady.awaitingDescription')}
-        </p>
-      </div>
+      <p className="min-w-0 grow basis-48 leading-relaxed">
+        {t('extensionUx.reviewHint')}
+      </p>
+      <Button type="button" size="sm" onClick={onReview}>
+        {t('pluginPermissions.reviewLabel')}
+      </Button>
     </div>
+  ) : disabled ? (
+    <p
+      role="status"
+      className="rounded-(--lb-radius-card) bg-muted p-4 text-sm text-muted-foreground"
+    >
+      {t('extensionUx.inactiveHint')}
+    </p>
   ) : (
     <div
       role="status"
-      className="flex items-center gap-2 rounded-lg border p-4 text-sm text-muted-foreground"
+      className="flex items-center gap-2 rounded-lg bg-muted p-4 text-sm text-muted-foreground"
     >
       <Loader2 className="size-4 animate-spin" />
       {t('plugins.notReady.starting')}
@@ -93,6 +107,14 @@ function PluginNotReady({
 export default function PluginDetailContent({ id }: { id: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canManage =
+    !!useCurrentWorkspace()?.permissions.includes('resource.manage');
+  const { tab, select } = useExtensionTab('docs');
+  const [configDirty, setConfigDirty] = useState(false);
+  const [openedSettings, setOpenedSettings] = useState(tab === 'config');
+  useEffect(() => {
+    if (tab === 'config') setOpenedSettings(true);
+  }, [tab]);
   const { plugins, setDetailEntityName, refreshPlugins } = useSidebarData();
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -102,6 +124,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   const [showSpaceUpload, setShowSpaceUpload] = useState(false);
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
   const [showUpdateConfirm, setShowUpdateConfirm] = useState(false);
+  const updateButton = useRef<HTMLButtonElement>(null);
   const [updateSubmitting, setUpdateSubmitting] = useState(false);
   // Bumped once a freshly confirmed plugin is running, so panels that load
   // their own data (settings form, readme, logs) fetch again.
@@ -109,6 +132,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   const {
     addTask,
     setSelectedTaskId,
+    selectedTask,
     registerOnTaskComplete,
     unregisterOnTaskComplete,
   } = usePluginInstallTasks();
@@ -122,6 +146,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   // Same rule as the installed-plugin card menu: debug, local and GitHub
   // installs can be uploaded to the marketplace as-is.
   const canUploadToSpace =
+    canManage &&
     !!plugin &&
     (plugin.debug ||
       plugin.installSource === 'local' ||
@@ -186,6 +211,11 @@ export default function PluginDetailContent({ id }: { id: string }) {
     };
   }, [pluginAuthor, pluginName, loadAttempt]);
 
+  const awaitingPermission = Boolean(
+    pluginInfo?.permission_status?.pending_confirmation,
+  );
+  const hasLogSource =
+    !!pluginInfo && !awaitingPermission && pluginInfo.status !== 'tombstoned';
   // Whether the runtime captures this plugin's output at all. Debug
   // (WebSocket) plugins and shared-worker slots have no per-plugin stderr,
   // so their logs tab would stay empty forever. `null` = runtime predates the
@@ -196,6 +226,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   useEffect(() => {
     let cancelled = false;
     setLogsSupportedByRuntime(null);
+    if (!hasLogSource) return;
     backendClient
       .getPluginLogs(pluginAuthor, pluginName, 1)
       .then((res) => {
@@ -207,7 +238,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [pluginAuthor, pluginName, panelsKey]);
+  }, [pluginAuthor, pluginName, panelsKey, hasLogSource]);
 
   // Confirming permissions starts the plugin in the background; poll until it
   // is initialized instead of showing a half-loaded page until a manual refresh.
@@ -271,7 +302,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
 
   useEffect(() => {
     const onComplete = (
-      _taskId: number,
+      taskId: number,
       success: boolean,
       error?: string,
       operation?: 'install' | 'upgrade' | 'restore',
@@ -283,16 +314,23 @@ export default function PluginDetailContent({ id }: { id: string }) {
       }
       if (operation !== 'upgrade') return;
       if (success) {
-        toast.success(t('plugins.updateSuccess'));
+        if (selectedTask?.taskId !== taskId)
+          toast.success(t('plugins.updateSuccess'));
         void refreshPlugins();
         setLoadAttempt((attempt) => attempt + 1);
-      } else {
+      } else if (selectedTask?.taskId !== taskId) {
         toast.error(t('plugins.updateError') + (error ?? ''));
       }
     };
     registerOnTaskComplete(onComplete);
     return () => unregisterOnTaskComplete(onComplete);
-  }, [registerOnTaskComplete, unregisterOnTaskComplete, refreshPlugins, t]);
+  }, [
+    registerOnTaskComplete,
+    unregisterOnTaskComplete,
+    refreshPlugins,
+    selectedTask?.taskId,
+    t,
+  ]);
 
   function executeUpdate() {
     setUpdateSubmitting(true);
@@ -336,37 +374,19 @@ export default function PluginDetailContent({ id }: { id: string }) {
       });
   }
 
-  const sourceBadge = plugin?.debug ? (
-    <Badge
-      variant="outline"
-      className="shrink-0 border-orange-400 text-[0.7rem] text-orange-400"
-    >
-      <Bug className="size-3.5" />
-      {t('plugins.debugging')}
-    </Badge>
-  ) : plugin?.installSource === 'github' ? (
-    <Badge
-      variant="outline"
-      className="shrink-0 border-blue-400 text-[0.7rem] text-blue-400"
-    >
-      {t('plugins.fromGithub')}
-    </Badge>
-  ) : plugin?.installSource === 'local' ? (
-    <Badge
-      variant="outline"
-      className="shrink-0 border-green-400 text-[0.7rem] text-green-400"
-    >
-      {t('plugins.fromLocal')}
-    </Badge>
-  ) : plugin?.installSource === 'marketplace' ? (
-    <Badge
-      variant="outline"
-      className="shrink-0 border-purple-400 text-[0.7rem] text-purple-400"
-    >
-      {t('plugins.fromMarketplace')}
-    </Badge>
-  ) : null;
-
+  const source =
+    pluginInfo?.debug || plugin?.debug ? (
+      <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+        <Bug className="size-3.5" />
+        {t('plugins.debugging')}
+      </span>
+    ) : installSource === 'github' ? (
+      t('plugins.fromGithub')
+    ) : installSource === 'local' ? (
+      t('plugins.fromLocal')
+    ) : installSource === 'marketplace' ? (
+      t('plugins.fromMarketplace')
+    ) : null;
   const componentBadges = pluginInfo && (
     <PluginComponentList
       components={pluginInfo.components.reduce<Record<string, number>>(
@@ -384,48 +404,11 @@ export default function PluginDetailContent({ id }: { id: string }) {
     />
   );
 
-  const dangerZone = (
-    <Card className="border-destructive/50">
-      <CardHeader>
-        <CardTitle className="text-destructive">
-          {t('plugins.dangerZone')}
-        </CardTitle>
-        <CardDescription>{t('plugins.dangerZoneDescription')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <p className="text-sm font-medium">{t('plugins.deletePlugin')}</p>
-            <p className="text-sm text-muted-foreground">
-              {t('plugins.confirmDeletePlugin', {
-                author: pluginAuthor,
-                name: pluginName,
-              })}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            onClick={() => setShowDeleteConfirm(true)}
-            className="shrink-0"
-          >
-            <Trash2 className="mr-1.5 size-4" />
-            {t('common.delete')}
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  );
-
   if (loadFailed)
     return (
       <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />
     );
   if (!pluginInfo) return <EntityLoadState />;
-  const awaitingPermission = Boolean(
-    pluginInfo.permission_status?.pending_confirmation,
-  );
   // Only a plugin that is not loaded at all is "starting"; once mounted its
   // own panels report their state (runtime: unmounted → mounted → initialized).
   const tombstone =
@@ -433,7 +416,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   const pluginReady =
     !tombstone && !awaitingPermission && pluginInfo.status !== 'unmounted';
   const logsSupported =
-    !tombstone && (logsSupportedByRuntime ?? !pluginInfo.debug);
+    hasLogSource && (logsSupportedByRuntime ?? !pluginInfo.debug);
   const tombstonePanel = tombstone && (
     <PluginTombstonedPanel
       author={pluginAuthor}
@@ -442,220 +425,274 @@ export default function PluginDetailContent({ id }: { id: string }) {
     />
   );
 
-  const docsPanel = tombstone ? (
-    <p className="text-sm text-muted-foreground">
-      {t('pluginTombstone.docsUnavailable')}
-    </p>
-  ) : pluginReady ? (
-    <PluginReadme
-      key={`readme-${panelsKey}`}
-      pluginAuthor={pluginAuthor}
-      pluginName={pluginName}
-    />
-  ) : (
-    <PluginNotReady awaitingPermission={awaitingPermission} />
+  const hasWebhooks =
+    pluginReady &&
+    pluginInfo.components.some(
+      (component) => component.manifest.manifest.kind === 'Webhook',
+    );
+  const tabs: [string, string][] = [
+    ['docs', t('plugins.tabDocs')],
+    ['config', t('bots.configuration')],
+  ];
+  if (hasWebhooks && !tombstone)
+    tabs.push(['webhooks', t('pluginWebhooks.title')]);
+  if (logsSupported) tabs.push(['logs', t('plugins.tabLogs')]);
+  const deleteContent = (
+    <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
+      <DialogHeader className="text-left">
+        <DialogTitle>{t('plugins.deleteConfirm')}</DialogTitle>
+        <DialogDescription className="wrap-anywhere">
+          {asyncTask.status === AsyncTaskStatus.RUNNING
+            ? t('plugins.deleting')
+            : t('plugins.confirmDeletePlugin', {
+                author: pluginAuthor,
+                name: pluginName,
+              })}
+        </DialogDescription>
+      </DialogHeader>
+      {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+        <div className="flex items-center space-x-2">
+          <Checkbox
+            id="delete-plugin-data"
+            checked={deleteData}
+            onCheckedChange={(checked) => setDeleteData(checked === true)}
+          />
+          <label
+            htmlFor="delete-plugin-data"
+            className="cursor-pointer text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+          >
+            {t('plugins.deleteDataCheckbox')}
+          </label>
+        </div>
+      )}
+      {asyncTask.status === AsyncTaskStatus.ERROR && (
+        <div className="text-sm text-destructive">{asyncTask.error}</div>
+      )}
+      <DialogFooter className="flex-row flex-wrap justify-end">
+        {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+          <Button variant="outline" onClick={() => setShowDeleteConfirm(false)}>
+            {t('common.cancel')}
+          </Button>
+        )}
+        {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+          <Button variant="destructive" onClick={executeDelete}>
+            {t('common.confirmDelete')}
+          </Button>
+        )}
+        {asyncTask.status === AsyncTaskStatus.RUNNING && (
+          <Button variant="destructive" disabled>
+            {t('plugins.deleting')}
+          </Button>
+        )}
+        {asyncTask.status === AsyncTaskStatus.ERROR && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setShowDeleteConfirm(false);
+              asyncTask.reset();
+            }}
+          >
+            {t('plugins.close')}
+          </Button>
+        )}
+      </DialogFooter>
+    </DialogContent>
   );
-
-  const hasWebhooks = pluginInfo.components.some(
-    (component) => component.manifest.manifest.kind === 'Webhook',
-  );
+  // Permission review is an expanded section of Documentation, not another tab.
+  const active = tabs.some(([value]) => value === tab) ? tab : 'docs';
 
   return (
     <>
-      <div className="flex h-full flex-col">
-        <div className="flex shrink-0 flex-col gap-2 pb-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <h1 className="truncate text-xl font-semibold">{title}</h1>
-            {canUploadToSpace && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="order-last ml-auto shrink-0"
-                onClick={() => setShowSpaceUpload(true)}
-              >
-                <Upload className="mr-1.5 size-4" />
-                {t('plugins.spaceUpload.menuAction')}
-              </Button>
-            )}
-            {hasUpdate && !tombstone && (
-              <Button
-                type="button"
-                size="sm"
-                className="order-last ml-auto shrink-0"
-                onClick={() => setShowUpdateConfirm(true)}
-              >
-                <ArrowUp className="mr-1.5 size-4" />
-                {t('plugins.updateToVersion', { version: latestVersion })}
-              </Button>
-            )}
-            <Badge variant="outline" className="shrink-0 text-[0.7rem]">
-              <Puzzle className="size-3.5" />
-              {t('market.typePlugin')}
-            </Badge>
-            {installedVersion && (
-              <Badge
-                variant="outline"
-                className="shrink-0 font-mono text-[0.7rem]"
-                title={t('plugins.installedVersion', {
-                  version: installedVersion,
-                })}
-              >
-                v{installedVersion}
-              </Badge>
-            )}
-            {sourceBadge}
-            {componentBadges}
-          </div>
-          {description && (
-            <p className="line-clamp-2 text-sm text-muted-foreground">
-              {description}
-            </p>
-          )}
+      <div className="@container mx-auto h-full min-w-0 w-full max-w-[1104px] overflow-y-auto overscroll-contain">
+        <div className="flex min-h-full min-w-0 flex-col px-1 pt-3 pb-6 @lg:px-5 @lg:pt-6">
+          <ExtensionHeading
+            title={title}
+            description={description}
+            type={t('market.typePlugin')}
+            icon={Puzzle}
+            iconUrl={plugin?.iconURL}
+            metadata={
+              <>
+                {installedVersion && (
+                  <span
+                    title={t('plugins.installedVersion', {
+                      version: installedVersion,
+                    })}
+                  >
+                    v{installedVersion}
+                  </span>
+                )}
+                {source}
+                {!awaitingPermission && !tombstone && (
+                  <PluginRuntimeStatus
+                    status={pluginInfo.status}
+                    enabled={pluginInfo.enabled}
+                  />
+                )}
+              </>
+            }
+            actions={
+              <>
+                {pluginReady && !configDirty && (
+                  <AssistantAction task="configure" />
+                )}
+                {canUploadToSpace && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowSpaceUpload(true)}
+                  >
+                    <Upload />
+                    {t('plugins.spaceUpload.menuAction')}
+                  </Button>
+                )}
+                {canManage && hasUpdate && !tombstone && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    ref={updateButton}
+                    onClick={() => setShowUpdateConfirm(true)}
+                  >
+                    <ArrowUp />
+                    {t('plugins.updateToVersion', { version: latestVersion })}
+                  </Button>
+                )}
+              </>
+            }
+          />
           <PluginCompatibilityWarning
             compatibility={pluginInfo.compatibility}
             context="installed"
-            className="mt-1"
+            className="mb-4"
           />
-        </div>
-
-        <div className="flex min-h-0 max-w-full flex-1 flex-col gap-6 overflow-y-auto overscroll-none md:flex-row md:overflow-hidden">
-          <div className="min-w-0 max-w-full space-y-4 pb-6 md:min-h-0 md:w-[380px] md:flex-shrink-0 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none xl:w-[420px]">
-            {tombstonePanel ||
-              (pluginReady ? (
-                <PluginForm
-                  key={`form-${panelsKey}`}
-                  pluginAuthor={pluginAuthor}
-                  pluginName={pluginName}
-                  onFormSubmit={handleFormSubmit}
-                />
-              ) : (
-                <PluginNotReady awaitingPermission={awaitingPermission} />
-              ))}
-            {hasWebhooks && !tombstone && (
-              <PluginWebhooks
-                key={`webhooks-${panelsKey}`}
-                pluginAuthor={pluginAuthor}
-                pluginName={pluginName}
+          <Tabs
+            value={active}
+            onValueChange={select}
+            className="min-w-0 flex-1 gap-0"
+          >
+            <ExtensionTabs tabs={tabs} />
+            <TabsContent
+              value="docs"
+              forceMount
+              className="min-w-0 space-y-4 data-[state=inactive]:hidden"
+            >
+              {tombstonePanel}
+              {active === 'docs' &&
+                !pluginReady &&
+                !tombstone &&
+                !awaitingPermission && (
+                  <PluginNotReady
+                    awaitingPermission={false}
+                    disabled={!pluginInfo.enabled}
+                    onReview={() => select('permissions')}
+                  />
+                )}
+              {!!pluginInfo.components.length && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {componentBadges}
+                </div>
+              )}
+              <PluginPermissions
+                installationView
+                reviewRequested={tab === 'permissions'}
+                author={pluginAuthor}
+                name={pluginName}
+                onChange={() => void reloadUntilMounted()}
               />
-            )}
-            <PluginPermissions
-              author={pluginAuthor}
-              name={pluginName}
-              onChange={() => void reloadUntilMounted()}
-            />
-            {dangerZone}
-          </div>
-          <div className="hidden w-px shrink-0 bg-border md:block" />
-          <div className="flex min-w-0 flex-1 flex-col pb-6 md:min-h-0 md:overflow-hidden">
-            {logsSupported ? (
-              <Tabs
-                defaultValue="docs"
-                className="flex min-h-0 flex-1 flex-col"
-              >
-                <TabsList className="mb-2 shrink-0">
-                  <TabsTrigger value="docs" className="flex-none px-4">
-                    {t('plugins.tabDocs')}
-                  </TabsTrigger>
-                  <TabsTrigger value="logs" className="flex-none px-4">
-                    {t('plugins.tabLogs')}
-                  </TabsTrigger>
-                </TabsList>
-                <TabsContent
-                  value="docs"
-                  className="min-h-0 flex-1 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none"
-                >
-                  {docsPanel}
-                </TabsContent>
-                <TabsContent
-                  value="logs"
-                  className="min-h-0 flex-1 md:overflow-hidden"
-                >
-                  <PluginLogs
-                    key={`logs-${panelsKey}`}
+              {tombstone ? (
+                <p className="text-sm text-muted-foreground">
+                  {t('pluginTombstone.docsUnavailable')}
+                </p>
+              ) : (
+                pluginReady &&
+                active === 'docs' && (
+                  <PluginReadme
+                    key={`readme-${panelsKey}`}
                     pluginAuthor={pluginAuthor}
                     pluginName={pluginName}
                   />
-                </TabsContent>
-              </Tabs>
-            ) : (
-              <div className="min-h-0 flex-1 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none">
-                {docsPanel}
-              </div>
+                )
+              )}
+            </TabsContent>
+            {/* Keep a visited editor alive while checking docs or logs. */}
+            <TabsContent
+              value="config"
+              forceMount
+              className="mx-auto w-full max-w-3xl space-y-6 data-[state=inactive]:hidden"
+            >
+              {active === 'config' && tombstonePanel}
+              {!pluginReady
+                ? active === 'config' &&
+                  !tombstone && (
+                    <PluginNotReady
+                      awaitingPermission={awaitingPermission}
+                      disabled={!pluginInfo.enabled}
+                      onReview={() => select('permissions')}
+                    />
+                  )
+                : (openedSettings || active === 'config') && (
+                    <fieldset className="min-w-0" disabled={!canManage}>
+                      <PluginForm
+                        key={`form-${panelsKey}`}
+                        pluginAuthor={pluginAuthor}
+                        pluginName={pluginName}
+                        onDirtyChange={setConfigDirty}
+                        onFormSubmit={handleFormSubmit}
+                      />
+                    </fieldset>
+                  )}
+              {canManage && (
+                <ExtensionDelete
+                  title={t('plugins.deletePlugin')}
+                  hint={t('plugins.dangerZoneDescription')}
+                  open={showDeleteConfirm}
+                  onOpenChange={(open) => {
+                    if (open) setDeleteData(false);
+                    setShowDeleteConfirm(open);
+                  }}
+                >
+                  {deleteContent}
+                </ExtensionDelete>
+              )}
+            </TabsContent>
+            {hasWebhooks && !tombstone && (
+              <TabsContent value="webhooks" className="min-w-0">
+                <PluginWebhooks
+                  key={`webhooks-${panelsKey}`}
+                  pluginAuthor={pluginAuthor}
+                  pluginName={pluginName}
+                />
+              </TabsContent>
             )}
-          </div>
+            {logsSupported && (
+              <TabsContent
+                value="logs"
+                className="h-[max(24rem,calc(100dvh-22rem))] min-w-0 flex-none overflow-hidden"
+              >
+                <PluginLogs
+                  key={`logs-${panelsKey}`}
+                  pluginAuthor={pluginAuthor}
+                  pluginName={pluginName}
+                />
+              </TabsContent>
+            )}
+          </Tabs>
         </div>
       </div>
 
-      <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('plugins.deleteConfirm')}</DialogTitle>
-            <DialogDescription>
-              {asyncTask.status === AsyncTaskStatus.RUNNING
-                ? t('plugins.deleting')
-                : t('plugins.confirmDeletePlugin', {
-                    author: pluginAuthor,
-                    name: pluginName,
-                  })}
-            </DialogDescription>
-          </DialogHeader>
-          {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-            <div className="flex items-center space-x-2">
-              <Checkbox
-                id="delete-plugin-data"
-                checked={deleteData}
-                onCheckedChange={(checked) => setDeleteData(checked === true)}
-              />
-              <label
-                htmlFor="delete-plugin-data"
-                className="cursor-pointer text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-              >
-                {t('plugins.deleteDataCheckbox')}
-              </label>
-            </div>
-          )}
-          {asyncTask.status === AsyncTaskStatus.ERROR && (
-            <div className="text-sm text-destructive">{asyncTask.error}</div>
-          )}
-          <DialogFooter>
-            {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-              <Button
-                variant="outline"
-                onClick={() => setShowDeleteConfirm(false)}
-              >
-                {t('common.cancel')}
-              </Button>
-            )}
-            {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-              <Button variant="destructive" onClick={executeDelete}>
-                {t('common.confirmDelete')}
-              </Button>
-            )}
-            {asyncTask.status === AsyncTaskStatus.RUNNING && (
-              <Button variant="destructive" disabled>
-                {t('plugins.deleting')}
-              </Button>
-            )}
-            {asyncTask.status === AsyncTaskStatus.ERROR && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setShowDeleteConfirm(false);
-                  asyncTask.reset();
-                }}
-              >
-                {t('plugins.close')}
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <Dialog open={showUpdateConfirm} onOpenChange={setShowUpdateConfirm}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            if (updateButton.current && !updateSubmitting) {
+              event.preventDefault();
+              updateButton.current.focus();
+            }
+          }}
+        >
+          <DialogHeader className="text-left">
             <DialogTitle>{t('plugins.updateConfirm')}</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="wrap-anywhere">
               {t('plugins.confirmUpdatePluginVersion', {
                 author: pluginAuthor,
                 name: pluginName,
@@ -664,7 +701,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
               })}
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter>
+          <DialogFooter className="flex-row flex-wrap justify-end">
             <Button
               variant="outline"
               onClick={() => setShowUpdateConfirm(false)}

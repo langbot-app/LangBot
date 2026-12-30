@@ -16,6 +16,7 @@ const CHANGES: [RegExp, List[]][] = [
     /^(agent|pipeline|workflow)\.|^(create|configure)_pipeline$|^(save|start)_workflow$/,
     ['processors'],
   ],
+  [/^onboarding\.scenario\.apply$/, ['bots', 'processors']],
   [/^bot\./, ['bots']],
   [/^knowledge\.|^create_knowledge_base$/, ['knowledge']],
   [/^plugin\./, ['plugins', 'processors']],

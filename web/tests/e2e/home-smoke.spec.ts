@@ -6,12 +6,12 @@ const appRoutes = [
   {
     path: '/home/bots',
     heading: 'Bots',
-    bodyText: 'Select a bot from the sidebar',
+    bodyText: 'Create your first bot',
   },
   {
     path: '/home/agents',
     heading: 'Processors',
-    bodyText: 'Select a processor from the sidebar',
+    bodyText: 'No processors yet',
   },
   {
     path: '/home/extensions',
@@ -19,18 +19,25 @@ const appRoutes = [
     bodyText: 'No extensions installed',
   },
   {
-    path: '/home/mcp',
-    heading: 'MCP',
-    bodyText: 'Select an MCP server from the sidebar',
-  },
-  {
     path: '/home/knowledge',
     heading: 'Knowledge',
-    bodyText: 'Select a knowledge base from the sidebar',
+    bodyText: 'No knowledge bases yet',
   },
 ];
 
 test.describe('authenticated app shell', () => {
+  for (const path of ['/home/mcp', '/home/plugin-pages']) {
+    test(`${path} opens the installed list without a selection on mobile`, async ({
+      page,
+    }) => {
+      await installLangBotApiMocks(page, { authenticated: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(path);
+      await expect(page).toHaveURL(/\/home\/extensions$/);
+      await expect(page.getByText('No extensions installed')).toBeVisible();
+    });
+  }
+
   for (const route of appRoutes) {
     test(`${route.path} renders without a backend process`, async ({
       page,
@@ -111,8 +118,9 @@ test.describe('authenticated app shell', () => {
     await expect(page.getByText('Import Local Skill Directory')).toBeVisible();
 
     const saveButton = page.getByRole('button', { name: 'Save' });
-    await expect(saveButton).toBeEnabled();
-    await saveButton.click();
+    await expect(page.locator('#instructions')).toBeHidden();
+    await expect(saveButton).toBeHidden();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(page.getByText('Skill name cannot be empty')).toBeVisible();
 
     await page.locator('#display_name').fill('Daily Summary');
@@ -120,6 +128,7 @@ test.describe('authenticated app shell', () => {
     await page
       .locator('#description')
       .fill('Summarizes the current conversation for handoff.');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page
       .locator('#instructions')
       .fill('Summarize the conversation in five concise bullet points.');
@@ -129,13 +138,19 @@ test.describe('authenticated app shell', () => {
     await expect(
       page.getByRole('heading', { name: 'Daily Summary' }),
     ).toBeVisible();
+    await expect(page.locator('#instructions')).toHaveValue(
+      'Summarize the conversation in five concise bullet points.',
+    );
+    await page.getByRole('tab', { name: 'Configuration' }).click();
     await expect(page.locator('#name')).toHaveValue('daily_summary');
     await expect(page.locator('#description')).toHaveValue(
       'Summarizes the current conversation for handoff.',
     );
-    await expect(page.locator('#instructions')).toHaveValue(
-      'Summarize the conversation in five concise bullet points.',
-    );
+    const remove = page.getByRole('button', { name: 'Delete', exact: true });
+    await remove.click();
+    await expect(page.getByRole('dialog')).toContainText('Daily Summary');
+    await page.keyboard.press('Escape');
+    await expect(remove).toBeFocused();
   });
 });
 

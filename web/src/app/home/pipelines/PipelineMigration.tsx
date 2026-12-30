@@ -369,84 +369,84 @@ export default function PipelineMigration({
         </Alert>
       )}
       <Dialog open={open} onOpenChange={changeOpen}>
-        <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-md">
-          <DialogHeader className="shrink-0 pr-5">
+        <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-md">
+          <DialogHeader className="pr-5">
             <DialogTitle>{t('pipelineMigration.title')}</DialogTitle>
             <DialogDescription>
               {t('pipelineMigration.autoDescription')}
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 space-y-3 overflow-y-auto py-2">
-            {!canManage && (
-              <p className="text-sm text-muted-foreground">
-                {t('pipelineMigration.readOnly')}
-              </p>
-            )}
-            {previewError && (
-              <p className="text-sm text-destructive">
-                {t('pipelineMigration.previewError')}
-              </p>
-            )}
-            {busy ? (
-              <div className="flex items-center gap-2 text-sm" role="status">
-                <Loader2 className="size-4 shrink-0 animate-spin" />
-                {t(`pipelineMigration.${phase}`)}
-              </div>
-            ) : status !== 'idle' ? (
-              <div className="space-y-2" role="status">
-                <p className="text-sm">{t(`pipelineMigration.${status}`)}</p>
-                {results.length > 0 && (
-                  <p className="text-sm text-muted-foreground">
-                    {t('pipelineMigration.summary', {
-                      migrated: results.filter((r) =>
-                        ['migrated', 'already_current'].includes(r.state),
-                      ).length,
-                      remaining: results.filter(
-                        (r) =>
-                          !['migrated', 'already_current'].includes(r.state),
-                      ).length,
-                    })}
-                  </p>
-                )}
-                {dataOnly && results.some((r) => r.state === 'migrated') && (
-                  <p className="text-sm text-muted-foreground">
-                    {t('pipelineMigration.dataOnlyHint')}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {t('pipelineMigration.detected', { count: attention })}
-              </p>
-            )}
-            <MigrationInstallProgress installations={installations} />
-            {busy && results.length > 0 && (
-              <p className="text-xs text-muted-foreground">
-                {t('pipelineMigration.processed', {
-                  completed: results.filter((r) => r.state !== 'pending')
-                    .length,
-                  total: results.length,
-                })}
-              </p>
-            )}
-            {(attention > 0 || results.length > 0) && (
-              <Collapsible>
-                <CollapsibleTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="group px-0 text-muted-foreground hover:bg-transparent"
-                  >
-                    <ChevronDown className="size-4 group-data-[state=open]:rotate-180" />
-                    {t('pipelineMigration.viewPipelines')}
-                  </Button>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <ScrollArea
-                    className="h-[min(35dvh,16rem)]"
-                    data-testid="migration-scroll-area"
-                  >
-                    <div className="space-y-3 pr-3">
+          <ScrollArea
+            className="min-h-0 max-h-[50dvh]"
+            data-testid="migration-scroll-area"
+          >
+            <div className="space-y-3 py-2 pr-3">
+              {!canManage && (
+                <p className="text-sm text-muted-foreground">
+                  {t('pipelineMigration.readOnly')}
+                </p>
+              )}
+              {previewError && (
+                <p className="text-sm text-destructive">
+                  {t('pipelineMigration.previewError')}
+                </p>
+              )}
+              {busy ? (
+                <div className="flex items-center gap-2 text-sm" role="status">
+                  <Loader2 className="size-4 shrink-0 animate-spin" />
+                  {t(`pipelineMigration.${phase}`)}
+                </div>
+              ) : status !== 'idle' ? (
+                <div className="space-y-2" role="status">
+                  <p className="text-sm">{t(`pipelineMigration.${status}`)}</p>
+                  {results.length > 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      {t('pipelineMigration.summary', {
+                        migrated: results.filter((r) =>
+                          ['migrated', 'already_current'].includes(r.state),
+                        ).length,
+                        remaining: results.filter(
+                          (r) =>
+                            !['migrated', 'already_current'].includes(r.state),
+                        ).length,
+                      })}
+                    </p>
+                  )}
+                  {dataOnly && results.some((r) => r.state === 'migrated') && (
+                    <p className="text-sm text-muted-foreground">
+                      {t('pipelineMigration.dataOnlyHint')}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {t('pipelineMigration.detected', { count: attention })}
+                </p>
+              )}
+              <MigrationInstallProgress installations={installations} />
+              {busy && results.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {t('pipelineMigration.processed', {
+                    completed: results.filter((r) => r.state !== 'pending')
+                      .length,
+                    total: results.length,
+                  })}
+                </p>
+              )}
+              {(attention > 0 || results.length > 0) && (
+                <Collapsible>
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="group px-0 text-muted-foreground hover:bg-transparent"
+                    >
+                      <ChevronDown className="size-4 group-data-[state=open]:rotate-180" />
+                      {t('pipelineMigration.viewPipelines')}
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="space-y-3">
                       {rows
                         .filter(
                           (item) =>
@@ -464,7 +464,7 @@ export default function PipelineMigration({
                           return (
                             <div
                               key={item.pipeline_uuid}
-                              className="space-y-1 border-b pb-3 text-sm"
+                              className="space-y-1 pb-4 text-sm"
                               data-testid={`migration-result-${item.pipeline_uuid}`}
                             >
                               <div className="flex items-start justify-between gap-2">
@@ -522,12 +522,12 @@ export default function PipelineMigration({
                           );
                         })}
                     </div>
-                  </ScrollArea>
-                </CollapsibleContent>
-              </Collapsible>
-            )}
-          </div>
-          <DialogFooter className="shrink-0 flex-col gap-2 sm:flex-col">
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
+            </div>
+          </ScrollArea>
+          <DialogFooter className="flex-col gap-2 sm:flex-col">
             {completed ? (
               <Button
                 className="w-full"

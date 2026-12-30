@@ -129,7 +129,7 @@ async function setup(
       },
     }),
   );
-  await page.goto('/home/pipelines?id=preserve');
+  await page.goto('/home/pipelines?id=preserve&tab=config');
   return { writes, raw, id };
 }
 for (const candidate of contract.cases) {

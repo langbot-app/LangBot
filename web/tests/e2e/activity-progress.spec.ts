@@ -17,7 +17,7 @@ test('debug chat shows activity separately and clears it on answer and session s
         ws.send(JSON.stringify({ type: 'connected', connection_id: 'test' }));
     });
   });
-  await page.goto('/home/pipelines?id=pipeline-workbench');
+  await page.goto('/home/pipelines?id=pipeline-workbench&tab=config');
   const debug = page.getByRole('region', { name: 'Debug Chat' });
   await expect(debug.getByText('Connected', { exact: true })).toBeVisible();
   const send = (type: string, content: string, extra = {}) =>

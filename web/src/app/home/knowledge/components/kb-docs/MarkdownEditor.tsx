@@ -269,7 +269,7 @@ function RichEditor({
           shift: { padding: 8 },
           offset: 6,
         }}
-        className="empty:hidden z-40 max-h-[min(320px,42dvh)] min-w-52 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg"
+        className="empty:hidden z-40 max-h-[min(320px,42dvh)] min-w-52 overflow-y-auto rounded-(--lb-radius-card) border border-(--lb-popup-border) bg-popover p-1 text-popover-foreground shadow-(--lb-shadow-popup)"
       >
         {open && (
           <div role="listbox" aria-label={t('knowledge.editor.commands')}>

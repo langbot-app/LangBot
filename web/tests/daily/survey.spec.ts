@@ -65,7 +65,11 @@ test('the twentieth reply opens one new survey which stays dismissed across rest
   await page.goto('about:blank');
   await restartCore();
   await openApp(page, '/home');
-  await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
+  await expect(page).toHaveURL('/home/bots');
+  await expect(
+    page.getByRole('main').getByRole('link', { name: /Milestone/ }),
+  ).toBeVisible();
+  await expect(page.locator('[data-survey-widget]')).toHaveCount(0);
   expect(await pending(page)).toBeNull();
   expect(await reply(request, bot, '560', 'after')).toBe('e2e echo: after');
 });

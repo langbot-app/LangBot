@@ -1,3 +1,6 @@
+import { boundProcessorIds } from '@/app/home/bots/bound-processors';
+import { singleChatId } from '@/app/home/bots/chat-readiness';
+import type { SidebarDataContextValue } from './sidebarDataStore';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { acquirePluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import {
@@ -35,6 +38,13 @@ export function SidebarDataProvider({
   const [mcpServers, setMCPServers] = useState<SidebarEntityItem[]>([]);
   const [skills, setSkills] = useState<SidebarEntityItem[]>([]);
   const [pluginPages, setPluginPages] = useState<PluginPageItem[]>([]);
+  const [listStatus, setListStatus] = useState<
+    SidebarDataContextValue['listStatus']
+  >({
+    bots: 'loading',
+    pipelines: 'loading',
+    knowledgeBases: 'loading',
+  });
   const [quotaDataLoaded, setQuotaDataLoaded] = useState(false);
   const refreshRequestIds = useRef({
     bots: 0,
@@ -54,6 +64,16 @@ export function SidebarDataProvider({
   });
   const setQuotaResourceLoaded = useCallback(
     (resource: keyof typeof quotaResourceLoaded.current, loaded: boolean) => {
+      if (
+        resource === 'bots' ||
+        resource === 'pipelines' ||
+        resource === 'knowledgeBases'
+      ) {
+        setListStatus((previous) => ({
+          ...previous,
+          [resource]: loaded ? 'ready' : 'error',
+        }));
+      }
       quotaResourceLoaded.current[resource] = loaded;
       setQuotaDataLoaded(
         Object.values(quotaResourceLoaded.current).every(Boolean),
@@ -100,21 +120,33 @@ export function SidebarDataProvider({
       ]);
       if (requestId !== refreshRequestIds.current.bots) return;
       setQuotaResourceLoaded('bots', true);
-      const legacyAdapterNames = new Set(
-        adaptersResp.adapters
-          .filter((adapter) => adapter.spec.legacy)
-          .map((adapter) => adapter.name),
-      );
+      const adapters = new Map(adaptersResp.adapters.map((a) => [a.name, a]));
       setBots(
-        resp.bots.map((bot) => ({
-          id: bot.uuid || '',
-          name: bot.name,
-          description: bot.description,
-          iconURL: backendClient.getAdapterIconURL(bot.adapter),
-          updatedAt: bot.updated_at,
-          enabled: bot.enable ?? true,
-          legacyAdapter: legacyAdapterNames.has(bot.adapter),
-        })),
+        resp.bots.map((bot) => {
+          const adapter = adapters.get(bot.adapter);
+          return {
+            id: bot.uuid || '',
+            name: bot.name,
+            description: bot.description,
+            iconURL: backendClient.getAdapterIconURL(bot.adapter),
+            updatedAt: bot.updated_at,
+            enabled: bot.enable ?? true,
+            legacyAdapter: !!adapter?.spec.legacy,
+            platform: adapter?.label
+              ? extractI18nObject(adapter.label)
+              : bot.adapter,
+            chatId: singleChatId(bot.event_bindings),
+            processorIds: boundProcessorIds(bot),
+            incoming: {
+              event_bindings: bot.event_bindings,
+              command_settings: bot.command_settings,
+              plugin_processors: bot.plugin_processors,
+            },
+            replyIds: (bot.event_bindings ?? [])
+              .filter((b) => b.target_type === 'pipeline')
+              .map((b) => b.target_uuid),
+          };
+        }),
       );
     } catch (error) {
       if (requestId !== refreshRequestIds.current.bots) return;
@@ -146,6 +178,15 @@ export function SidebarDataProvider({
           emoji: p.emoji ?? undefined,
           updatedAt: p.updated_at,
           kind: p.kind,
+          eventPatterns:
+            p.kind === 'workflow' && 'event_patterns' in p
+              ? p.event_patterns
+              : (('supported_event_patterns' in p
+                  ? p.supported_event_patterns
+                  : undefined) ??
+                ('capability' in p
+                  ? p.capability?.supported_event_patterns
+                  : undefined)),
         })),
       );
     } catch (error) {
@@ -167,6 +208,11 @@ export function SidebarDataProvider({
           name: kb.name,
           description: kb.description,
           emoji: kb.emoji,
+          initialized: kb.initialized,
+          retrievalMode: kb.retrieval_mode,
+          engineName: kb.knowledge_engine?.name
+            ? extractI18nObject(kb.knowledge_engine.name)
+            : undefined,
           updatedAt: kb.updated_at,
           supportsDocumentEditing:
             kb.initialized === true &&
@@ -252,6 +298,7 @@ export function SidebarDataProvider({
           id: compositeKey,
           name: extractI18nObject(meta.label),
           iconURL: urls[index] || '',
+          pendingConfirmation: plugin.permission_status?.pending_confirmation,
           installSource: plugin.install_source,
           installInfo: plugin.install_info,
           hasUpdate,
@@ -394,6 +441,7 @@ export function SidebarDataProvider({
         skills,
         pluginPages,
         quotaDataLoaded,
+        listStatus,
         refreshBots,
         refreshPipelines,
         refreshKnowledgeBases,

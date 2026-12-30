@@ -47,7 +47,7 @@ export interface StepMeta {
   defaults: () => Record<string, unknown>;
 }
 
-const AI = 'bg-blue-50 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300';
+const AI = 'bg-(--lb-selection) text-(--lb-link)';
 const LOGIC =
   'bg-violet-50 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300';
 const DATA = 'bg-zinc-100 text-zinc-600 dark:bg-zinc-400/15 dark:text-zinc-200';

@@ -91,8 +91,7 @@ test('loading a bot preserves saved command processor bindings and prefixes', as
       },
     }),
   );
-  await page.goto('/home/bots?id=command-bot');
-  await page.getByRole('tab', { name: 'Plugins' }).click({ timeout: 30_000 });
+  await page.goto('/home/bots?id=command-bot&section=plugins');
   // The saved binding shows as custom command settings on the plugin's row.
   const draw = page.locator('[data-plugin="qa/draw"]');
   await expect(draw).toContainText('!draw', { timeout: 15_000 });
@@ -169,7 +168,7 @@ test('the create page no longer offers command processors; existing ones stay ed
   ).toHaveCount(0);
 
   // An existing instance keeps its detail page for settings and logs.
-  await page.goto('/home/agents?id=command-qa');
+  await page.goto('/home/agents?id=command-qa&tab=config');
   await expect(page.locator('input[name="style"]')).toHaveValue('plain');
   await page.locator('input[name="style"]').fill('anime');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -251,7 +250,7 @@ test('debugs a command processor and shows its run logs', async ({ page }) => {
     await route.fulfill({ json: { code: 0, data } });
   });
 
-  await page.goto('/home/agents?id=command-debug');
+  await page.goto('/home/agents?id=command-debug&tab=config');
   await page.getByRole('textbox', { name: 'Arguments (optional)' }).fill('cat');
   await page.getByRole('button', { name: 'Run command' }).click();
   await expect(page.getByText('Here is your cat')).toBeVisible();

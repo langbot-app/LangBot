@@ -65,7 +65,7 @@ export default function PlatformCommandRegistration({
   }
   return (
     <section
-      className="space-y-3 rounded-lg border p-3"
+      className="space-y-3 py-3"
       aria-label={t('bots.platformCommands.title')}
     >
       <Label className="flex items-center justify-between gap-3 text-sm font-medium">
@@ -103,7 +103,7 @@ export default function PlatformCommandRegistration({
             {names.map((name) => (
               <Label
                 key={name}
-                className="flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs has-[[data-state=checked]]:border-primary/50 has-[[data-state=checked]]:bg-primary/5"
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-transparent bg-muted px-2 py-1 text-xs has-[[data-state=checked]]:border-primary/50 has-[[data-state=checked]]:bg-primary/5"
               >
                 <Checkbox
                   className="size-3.5"

@@ -133,6 +133,8 @@ class ResourcePolicy(pydantic.BaseModel):
     excluded_tool_names: list[str] = pydantic.Field(default_factory=list)
     """Names omitted from the live Host tool catalog, independent of platform selections."""
 
+    knowledge_only: bool = False
+
     allowed_kb_uuids: list[str] | None = None
     """Additional knowledge base UUID grants. None means no additional KB grants."""
 

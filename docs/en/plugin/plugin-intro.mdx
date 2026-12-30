@@ -36,9 +36,9 @@ A plugin contains one or more components:
 
 ### From the market
 
-Open **Extensions → Add Extension** in the sidebar, search or filter by type, then click an extension to install it.
+Open **Extensions → Add Extension** in the sidebar. Search for a capability, or filter by type and tag. Click a card to review the installation details and confirm. Cards for installed plugins and MCP servers open their details directly.
 
-<img width="800" src="/images/en/plugin/add-extension.png" alt="Browsing the extension market in LangBot" />
+If you’re unsure which extension to choose, select **Help me plan** and describe your goal before sending the request to the assistant. For example, “Which extension could summarize our group chat every day?”
 
 The market only lists plugins that work with your LangBot version, and installs the latest compatible release. You can also browse it on [LangBot Space](https://space.langbot.app/market).
 
@@ -59,11 +59,11 @@ If a manually installed plugin is not compatible with your LangBot version, you 
 
 ### 1. Configure it and grant permissions
 
-Click the plugin under **Extensions → Installed**, fill in its settings with the help of the documentation on the right, and save.
+In **Extensions → Installed**, plugins awaiting approval appear at the top. Click **Review** on a plugin card to open its requested permissions. Check what each permission allows, click **Grant** and confirm. The plugin stays inactive until you confirm.
 
-If the plugin asks for permissions and is waiting for approval, open **Plugin permissions** on the same page, select the permissions and click **Grant**. The plugin does not run until you do.
+Once the plugin starts, read the instructions under **Documentation**. Switch to **Configuration** to enter and save your settings. You can return to the instructions without losing unsaved changes.
 
-<img width="800" src="/images/en/plugin/plugin-detail.png" alt="Plugin detail page with settings on the left and documentation on the right" />
+If the plugin supports logs, open **Logs** to check its activity.
 
 ### 2. Enable it
 
@@ -71,7 +71,7 @@ After installing, choose where to use it:
 
 | What you want to use | Where to enable it |
 | --- | --- |
-| A plugin's commands and chat event hooks | Bot configuration → **Event Routing** → **Plugins & commands** |
+| A plugin's commands and chat event hooks | Bot configuration → **Advanced settings** → **Event Routing** → **Plugins & commands** |
 | Plugin tools, MCP servers and skills | **Extensions** in a chat, or the tool and skill settings of an Agent |
 | Runners | The runner option of a chat or Agent |
 | Knowledge engines | When creating a [knowledge base](/en/usage/knowledge/readme) |
@@ -83,7 +83,7 @@ With **Enable All Plugins** on, plugins you install later are enabled too. Turn 
 ## Manage extensions
 
 - **Update**: when a plugin installed from the market has a newer compatible version, an update button appears at the top right of its detail page.
-- **Delete**: click **⋯** at the bottom right of the extension's card in the **Installed** list.
+- **Delete** an extension from the **⋯** menu at the top right of its card under **Installed**.
 - **Incompatible after a LangBot upgrade**: you see a warning, but the plugin is not disabled automatically.
 - **Idle workspaces on Cloud**: if your plan has an inactivity limit, plugins stop once the workspace has been idle that long. Settings and data are kept. Restore plugins from the **Installed** list; incoming messages do not restore them.
 
