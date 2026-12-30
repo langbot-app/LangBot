@@ -242,31 +242,31 @@ def split_sections(text: str, filename: str, track_pages: bool = False) -> list[
         stripped_lines.append(raw_line.strip())
         line_offset += len(raw_line)
 
-    top_level_numbered_pattern = re.compile(r'^(\d+)\.\s+(.+)$', re.MULTILINE)
+    top_level_numbered_pattern = re.compile(r'^(\d+)\.[^\S\r\n]+(\S.*)$', re.MULTILINE)
 
     heading_patterns = [
         (
-            re.compile(r'^(#{1,6})\s+(.+)$', re.MULTILINE),
+            re.compile(r'^(#{1,6})[^\S\r\n]+(\S.*)$', re.MULTILINE),
             lambda m: len(m.group(1)),
             lambda m: m.group(2).strip(),
         ),
         (
-            re.compile(r'^第[一二三四五六七八九十百千\d]+[章篇部]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^第[一二三四五六七八九十百千\d]+[章篇部][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 1,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^第[一二三四五六七八九十百千\d]+[节]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^第[一二三四五六七八九十百千\d]+[节][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 2,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(\d+\.\d+\.\d+)\s+(.+)$', re.MULTILINE),
+            re.compile(r'^(\d+\.\d+\.\d+)[^\S\r\n]+(\S.*)$', re.MULTILINE),
             lambda m: 3,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(\d+\.\d+)\s+(.+)$', re.MULTILINE),
+            re.compile(r'^(\d+\.\d+)[^\S\r\n]+(\S.*)$', re.MULTILINE),
             lambda m: 2,
             lambda m: m.group(0).strip(),
         ),
@@ -276,17 +276,17 @@ def split_sections(text: str, filename: str, track_pages: bool = False) -> list[
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(?:Chapter|CHAPTER)\s+\w+\s*[.:：]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^(?:Chapter|CHAPTER)[^\S\r\n]+\w+[^\S\r\n]*[.:：][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 1,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(?:Section|SECTION)\s+\w+\s*[.:：]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^(?:Section|SECTION)[^\S\r\n]+\w+[^\S\r\n]*[.:：][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 2,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(?:Article|ARTICLE)\s+\w+\s*[.:：]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^(?:Article|ARTICLE)[^\S\r\n]+\w+[^\S\r\n]*[.:：][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 2,
             lambda m: m.group(0).strip(),
         ),

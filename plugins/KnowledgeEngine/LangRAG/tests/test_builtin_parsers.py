@@ -257,6 +257,16 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(text, prefix + expected + suffix)
                 self.assertEqual(stats["vision_failed_count"], int(ocr is None))
 
+    def test_incomplete_heading_does_not_consume_next_section(self):
+        for prefix in ("#", "1.", "2.1", "Chapter 1:"):
+            for newline in ("\n", "\r\n"):
+                with self.subTest(prefix=prefix, newline=newline):
+                    text = newline.join([prefix, "", "## Details", "Body"])
+                    sections = split_sections(text, "guide.md")
+                    self.assertEqual(sections[0].content, prefix)
+                    self.assertEqual(sections[1].heading, "Details")
+                    self.assertEqual(sections[1].level, 2)
+
     def test_split_sections_chinese_and_numbered_headings(self):
         text = "第一章 总则\n第一条说明。\n\n第一节 范围\n适用范围。\n"
         sections = split_sections(text, "policy.txt")
