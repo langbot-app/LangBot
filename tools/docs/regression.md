@@ -868,6 +868,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | Retrieval | Winning metadata for repeated chunk IDs, partial rerank results and page-by-page context from the current index generation |
 | Tools | Structured MCP results through the next model request, call IDs after out-of-order completions, partial failures and termination of a batch |
 | [Agent handoffs](../../tests/daily/semantic/test_handoffs.py) | Submission replay and conflicts, expired claims, cancellation versus delayed results, restart from durable events |
+| [Plugin delegation](../../tests/daily/semantic/test_delegated_runs.py) | AgentTeam submit retries across restarts, final replies through tool events and independent outcomes for simultaneous assignments |
 | [Handoff files](../../tests/daily/semantic/test_artifact_handoffs.py) | Runner attachment order and bytes after submission retry, shared schedule and queue references through cancellation, and cleanup after worker loss |
 | [Streams](../../tests/daily/semantic/test_streams.py) | Chunked and complete answers agree, tool rounds keep separate histories and usage snapshots, an interrupted stream stays incomplete |
 | [Chat history](../../tests/daily/semantic/test_conversations.py) | Busy and repeated resets, model history and search visibility across tabs and workspaces, text retry on interleaved threads |
