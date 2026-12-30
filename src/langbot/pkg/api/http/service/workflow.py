@@ -59,6 +59,27 @@ def _utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _check_once_times(values, stored=None):
+    """Reject new past occurrences before committing a definition or its history."""
+    if 'triggers' not in values and 'timezone' not in values:
+        return
+
+    def occurrences(definition):
+        return {
+            (trigger.get('start'), run_at_instant(trigger['run_at'], definition.get('timezone')))
+            for trigger in triggers_of(definition, 'schedule')
+            if trigger.get('run_at')
+        }
+
+    # An unchanged start may already have fired. A timezone edit alone can
+    # move the same wall clock to a different instant.
+    previous = stored or {}
+    now = datetime.now(timezone.utc)
+    for _, instant in occurrences({**previous, **values}) - occurrences(previous):
+        if instant <= now:
+            raise ValueError('once run_at must be in the future')
+
+
 def _notify_inflight(workspace):
     try:
         from ....utils.inflight import inflight_hub
@@ -222,6 +243,7 @@ class WorkflowService:
         values = self.definition_values(data)
         self.check_masked(values.get('graph'))
         self.check_grants(context, None, values.get('graph'))
+        _check_once_times(values)
         values.setdefault('name', 'New Workflow')
         values.setdefault('emoji', '🔄')
         async with self.ap.persistence_mgr.tenant_write_uow(workspace_uuid, operation='workflow.version'):
@@ -299,6 +321,7 @@ class WorkflowService:
         if 'graph' in values:
             self.check_masked(values['graph'])
             self.check_grants(context, stored['graph'], values['graph'])
+        _check_once_times(values, stored)
         if values:
             if {'graph', 'name', 'timezone'} & set(values):
                 # Workflows saved before version history get their current definition kept first.
