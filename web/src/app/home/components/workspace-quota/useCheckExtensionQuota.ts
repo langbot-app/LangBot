@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type { WorkspaceQuotaItem } from './useWorkspaceQuotaStatus';
 
 // Marketplace, MCP and Skill creation consume the same extension allowance.
@@ -18,9 +18,9 @@ export function useCheckExtensionQuota(extensionQuota: WorkspaceQuotaItem) {
     if (maxExtensions < 0) return true;
     try {
       const [pluginsResp, mcpResp, skillsResp] = await Promise.all([
-        httpClient.getPlugins(),
-        httpClient.getMCPServers(),
-        httpClient.getSkills(),
+        backendClient.getPlugins(),
+        backendClient.getMCPServers(),
+        backendClient.getSkills(),
       ]);
       const total =
         (pluginsResp.plugins?.length ?? 0) +

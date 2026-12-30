@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Cable } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { httpClient } from '@/app/infra/http';
+import { backendClient } from '@/app/infra/http';
 
 export default function AdapterIcon({
   name,
@@ -15,7 +15,7 @@ export default function AdapterIcon({
     <Cable aria-hidden className={cn(className, 'p-1 text-muted-foreground')} />
   ) : (
     <img
-      src={httpClient.getAdapterIconURL(name)}
+      src={backendClient.getAdapterIconURL(name)}
       alt=""
       className={className}
       onError={() => setFailed(name)}

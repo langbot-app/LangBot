@@ -28,16 +28,16 @@ import {
   ScrollText,
 } from 'lucide-react';
 
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import {
-  systemInfo,
+  backendClient,
   bootstrapWorkspaceSession,
-  initializeSystemInfo,
-  getCloudServiceClientSync,
   getCloudServiceClient,
+  getCloudServiceClientSync,
+  initializeSystemInfo,
+  systemInfo,
   userInfo,
 } from '@/app/infra/http';
+import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import { getActiveWorkspaceUuid } from '@/app/infra/http/workspaceContext';
 import { Adapter, Bot, WizardProgress } from '@/app/infra/entities/api';
 import { IDynamicFormItemSchema } from '@/app/infra/entities/form/dynamic';
@@ -341,7 +341,7 @@ export default function WizardPage() {
     void loadRunnerCatalog();
     let cancelled = false;
     // Local status remains available even when the marketplace cannot be reached.
-    void httpClient
+    void backendClient
       .getPlugins()
       .then(({ plugins }) => {
         if (cancelled) return;
@@ -425,7 +425,7 @@ export default function WizardPage() {
         )
           return;
         try {
-          await httpClient.saveWizardProgress(progress);
+          await backendClient.saveWizardProgress(progress);
           systemInfo.wizard_progress = progress;
         } catch (err) {
           console.error('Failed to save wizard progress', err);
@@ -473,8 +473,8 @@ export default function WizardPage() {
         await initializeSystemInfo({ throwOnError: true });
 
         const [adaptersResp, metadataResp] = await Promise.all([
-          httpClient.getAdapters(),
-          httpClient.getGeneralPipelineMetadata(),
+          backendClient.getAdapters(),
+          backendClient.getGeneralPipelineMetadata(),
         ]);
         if (cancelled) return;
         setAdapters(adaptersResp.adapters);
@@ -543,7 +543,9 @@ export default function WizardPage() {
             );
             if (scenarioFlow && progress.scenario_answers)
               setScenarioAnswers(progress.scenario_answers);
-            const botData = await httpClient.getBot(progress.created_bot_uuid);
+            const botData = await backendClient.getBot(
+              progress.created_bot_uuid,
+            );
             if (cancelled) return;
 
             const savedAdapter =
@@ -574,7 +576,7 @@ export default function WizardPage() {
             let pipelineReady = false;
             if (restoredPipelineUuid) {
               const { pipeline } =
-                await httpClient.getPipeline(restoredPipelineUuid);
+                await backendClient.getPipeline(restoredPipelineUuid);
               const config = pipeline.config as unknown as Record<
                 string,
                 unknown
@@ -635,7 +637,7 @@ export default function WizardPage() {
           } catch {
             // Clear stale or unsupported progress without modifying its resources.
             if (cancelled) return;
-            await httpClient
+            await backendClient
               .saveWizardProgress({
                 step: 0,
                 flow: 'scenarios',
@@ -973,7 +975,7 @@ export default function WizardPage() {
 
     try {
       if (createdBotUuid) {
-        const existing = (await httpClient.getBot(createdBotUuid)).bot;
+        const existing = (await backendClient.getBot(createdBotUuid)).bot;
         if (existing.adapter === selectedAdapter) {
           // Returning to the platform step must retain unsaved form values too.
           setCurrentStep(STEP.botConfig);
@@ -1012,7 +1014,7 @@ export default function WizardPage() {
         };
       }
       const resp = await prepareWizardBot(
-        httpClient,
+        backendClient,
         botDraft.current,
         bot,
         `${defaultName} ${t('agents.pipelineType')}`,
@@ -1032,7 +1034,7 @@ export default function WizardPage() {
 
       // Fetch runtime info to get webhook URL(s)
       try {
-        const botData = await httpClient.getBot(resp.uuid);
+        const botData = await backendClient.getBot(resp.uuid);
         const runtimeValues = botData.bot.adapter_runtime_values as
           Record<string, unknown> | undefined;
         setWebhookUrl((runtimeValues?.webhook_full_url as string) || '');
@@ -1099,7 +1101,7 @@ export default function WizardPage() {
       setAdapterConfig(configToSave);
 
       if (!previewPipelineUuid) {
-        const pipelineResp = await httpClient.createPipeline({
+        const pipelineResp = await backendClient.createPipeline({
           name: `${botName} ${t('agents.pipelineType')}`,
           description: botDescription || '',
           config: {},
@@ -1108,10 +1110,10 @@ export default function WizardPage() {
         createdPreviewPipelineUuid = pipelineResp.uuid;
       }
 
-      const { pipeline } = await httpClient.getPipeline(previewPipelineUuid);
+      const { pipeline } = await backendClient.getPipeline(previewPipelineUuid);
       const config = pipeline.config as unknown as Record<string, unknown>;
       if (external && selectedRunner) {
-        await httpClient.updatePipeline(previewPipelineUuid, {
+        await backendClient.updatePipeline(previewPipelineUuid, {
           config: configureExternalRunner(config, selectedRunner, runnerConfig),
         });
       } else {
@@ -1124,7 +1126,7 @@ export default function WizardPage() {
             Math.min(90, Math.round(progress.overallProgress * 0.9)),
           );
         };
-        const metadata = await httpClient.getGeneralPipelineMetadata();
+        const metadata = await backendClient.getGeneralPipelineMetadata();
         let configTab = metadata.configs.find((tab) => tab.name === 'ai');
         if (
           !configTab?.stages.some(
@@ -1171,11 +1173,12 @@ export default function WizardPage() {
         };
         const model = localConfig.model as { primary?: string } | undefined;
         const modelUuid =
-          model?.primary || (await httpClient.getWizardRecommendedModel()).uuid;
+          model?.primary ||
+          (await backendClient.getWizardRecommendedModel()).uuid;
         if (!modelUuid)
           throw new Error(t('wizard.aiEngine.defaultModelUnavailable'));
         setDefaultPreparationProgress(96);
-        await httpClient.updatePipeline(previewPipelineUuid, {
+        await backendClient.updatePipeline(previewPipelineUuid, {
           config: configureLocalAgentPrimaryModel(
             {
               ...config,
@@ -1200,7 +1203,7 @@ export default function WizardPage() {
         adapter_config: configToSave,
         enable: true,
       };
-      const currentBot = (await httpClient.getBot(createdBotUuid)).bot;
+      const currentBot = (await backendClient.getBot(createdBotUuid)).bot;
       Object.assign(
         botUpdate,
         wizardBindingsIfMissing(currentBot, previewPipelineUuid, {
@@ -1209,7 +1212,7 @@ export default function WizardPage() {
         }),
       );
 
-      await httpClient.updateBot(createdBotUuid, botUpdate);
+      await backendClient.updateBot(createdBotUuid, botUpdate);
       setDefaultPreparationProgress(100);
       if (previewPipelineUuid !== createdPipelineUuid) {
         setCreatedPipelineUuid(previewPipelineUuid);
@@ -1222,7 +1225,7 @@ export default function WizardPage() {
 
       // Re-fetch runtime info to get updated webhook URL(s)
       try {
-        const botData = await httpClient.getBot(createdBotUuid);
+        const botData = await backendClient.getBot(createdBotUuid);
         const runtimeValues = botData.bot.adapter_runtime_values as
           Record<string, unknown> | undefined;
         setWebhookUrl((runtimeValues?.webhook_full_url as string) || '');
@@ -1243,7 +1246,7 @@ export default function WizardPage() {
     } catch (err) {
       if (createdPreviewPipelineUuid) {
         try {
-          await httpClient.deletePipeline(createdPreviewPipelineUuid);
+          await backendClient.deletePipeline(createdPreviewPipelineUuid);
         } catch (rollbackError) {
           console.warn(
             'Failed to roll back wizard preview pipeline',
@@ -1288,11 +1291,12 @@ export default function WizardPage() {
     try {
       // The preview pipeline is already connected. Keeping the default requires no changes.
       if (aiChoice !== 'more-features') {
-        const { pipeline } = await httpClient.getPipeline(createdPipelineUuid);
+        const { pipeline } =
+          await backendClient.getPipeline(createdPipelineUuid);
         const config = pipeline.config as unknown as Record<string, unknown>;
         let updatedConfig: Record<string, unknown>;
         if (aiChoice === 'own-model' && ownModelSelection) {
-          const model = await httpClient.createProviderLLMModel({
+          const model = await backendClient.createProviderLLMModel({
             name: ownModelSelection.model.name,
             provider_uuid: ownModelSelection.providerUuid,
             abilities: ownModelSelection.model.abilities ?? [],
@@ -1311,7 +1315,7 @@ export default function WizardPage() {
         } else {
           return;
         }
-        await httpClient.updatePipeline(createdPipelineUuid, {
+        await backendClient.updatePipeline(createdPipelineUuid, {
           config: updatedConfig,
         });
         modelBound = true;
@@ -1325,7 +1329,7 @@ export default function WizardPage() {
     } catch (err) {
       if (createdModelUuid && !modelBound) {
         try {
-          await httpClient.deleteProviderLLMModel(createdModelUuid);
+          await backendClient.deleteProviderLLMModel(createdModelUuid);
         } catch (rollbackError) {
           console.warn('Failed to roll back wizard model', rollbackError);
         }
@@ -1386,7 +1390,7 @@ export default function WizardPage() {
       return;
     setIsApplyingScenario(true);
     try {
-      const result = await httpClient.applyOnboardingScenario(
+      const result = await backendClient.applyOnboardingScenario(
         scenario.id,
         scenarioRequest(
           scenario,
@@ -2000,7 +2004,7 @@ function PageBotFloatingWidget({
   const { t } = useTranslation();
   useEffect(() => {
     const script = document.createElement('script');
-    const backendUrl = httpClient.getBaseUrl().replace(/\/$/, '');
+    const backendUrl = backendClient.getBaseUrl().replace(/\/$/, '');
     script.src = `${backendUrl}/api/v1/embed/${botUuid}/widget.js?preview=wizard&v=${Date.now()}`;
     script.dataset.title = title || 'LangBot';
     script.dataset.testNotice = testNotice;
@@ -2123,7 +2127,10 @@ function StepBotConfig({
     if (!createdBotUuid || !testMessage.trim()) return;
     setIsSendingTest(true);
     try {
-      await httpClient.testHttpBotInbound(createdBotUuid, testMessage.trim());
+      await backendClient.testHttpBotInbound(
+        createdBotUuid,
+        testMessage.trim(),
+      );
       toast.success(t('wizard.botConfig.httpTestAccepted'));
     } catch (error) {
       toast.error(

@@ -45,7 +45,6 @@ import {
   userInfo,
 } from '@/app/infra/http';
 import { toast } from 'sonner';
-import { httpClient } from '@/app/infra/http/HttpClient';
 import { MODEL_CONFIGURATION_CHANGED } from '@/app/infra/http/modelConfigEvents';
 import SettingsDialog, {
   SettingsSection,
@@ -189,7 +188,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
   async function login() {
     setLoginBusy(true);
     try {
-      const response = await httpClient.getSpaceBindAuthorizeUrl(
+      const response = await backendClient.getSpaceBindAuthorizeUrl(
         `${window.location.origin}/auth/space/callback?mode=bind`,
       );
       window.location.href = spaceLink(response.authorize_url, 'assistant');

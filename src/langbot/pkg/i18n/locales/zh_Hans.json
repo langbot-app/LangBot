@@ -165,7 +165,6 @@
   "This edition supports one Workspace per instance": "此版本每个实例仅支持一个工作区",
   "Cloud Workspaces are created by the SaaS control plane": "云工作区由 SaaS 控制台创建",
   "Login with your LangBot Account to accept this invitation": "请登录 LangBot 账号以接受邀请",
-  "RAG migration is not needed": "无需迁移知识库",
   "New Agent": "新 Agent",
   "New Chat": "新聊天",
   "Provider {provider} does not support {model_type} models": "提供商 {provider} 不支持 {model_type} 模型",

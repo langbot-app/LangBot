@@ -140,8 +140,6 @@ class DailyJourneyTests(unittest.TestCase):
                 'pluginpages',
                 'editors',
                 'sequences',
-                'migration',
-                'dismissal',
                 'commands',
                 'devices',
                 'authenticator',
@@ -396,6 +394,8 @@ class DailyJourneyTests(unittest.TestCase):
         self.assertIn('--hypothesis-seed="$SEMANTIC_SEED"', semantic['run'])
         self.assertIn('.qa/journeys/semantic-seed.txt', semantic['run'])
         self.assertIn('tests/daily/semantic', semantic['run'])
+        self.assertEqual(semantic['env']['LANGBOT_GUIDANCE_DIR'], '.qa/journeys')
+        self.assertIn('python -m tests.daily.semantic.verify_guidance >> "$GITHUB_STEP_SUMMARY"', semantic['run'])
         self.assertFalse(semantic.get('continue-on-error'))
         verify = next(step for step in steps if 'tools/verify_junit.py' in step.get('run', ''))
         self.assertIn('.qa/journeys/semantic.xml', semantic['run'])

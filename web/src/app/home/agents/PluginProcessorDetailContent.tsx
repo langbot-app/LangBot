@@ -19,7 +19,7 @@ import type {
   ProcessorRun,
   ProcessorRunEvent,
 } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
@@ -201,7 +201,7 @@ export default function PluginProcessorDetailContent({
     setLoading(true);
     setFailed(false);
     try {
-      const metadata = await httpClient.getAgentMetadata();
+      const metadata = await backendClient.getAgentMetadata();
       setComponents(metadata.event_processors ?? []);
       setPlatformTools(metadata.platform_tools ?? []);
       setInitialLoadComplete(true);
@@ -228,7 +228,7 @@ export default function PluginProcessorDetailContent({
       setEvents([]);
       setEventCursor(null);
       try {
-        const page = await httpClient.getProcessorRunEvents(id, run.run_id);
+        const page = await backendClient.getProcessorRunEvents(id, run.run_id);
         if (version !== requestVersion.current) return;
         setSelected(page.run);
         setEvents(page.items);
@@ -257,7 +257,7 @@ export default function PluginProcessorDetailContent({
     const runId = selected.run_id;
     const version = requestVersion.current;
     try {
-      const page = await httpClient.getProcessorRunEvents(
+      const page = await backendClient.getProcessorRunEvents(
         id,
         runId,
         eventCursor,
@@ -280,7 +280,7 @@ export default function PluginProcessorDetailContent({
       if (busy || document.hidden) return;
       busy = true;
       try {
-        const page = await httpClient.getProcessorRuns(id);
+        const page = await backendClient.getProcessorRuns(id);
         if (cancelled) return;
         setRuns((current) =>
           [
@@ -295,7 +295,7 @@ export default function PluginProcessorDetailContent({
           !['completed', 'failed', 'cancelled'].includes(selected.status) &&
           eventCursor === null
         ) {
-          const trace = await httpClient.getProcessorRunEvents(
+          const trace = await backendClient.getProcessorRunEvents(
             id,
             selected.run_id,
             events.at(-1)?.sequence,
@@ -341,7 +341,7 @@ export default function PluginProcessorDetailContent({
     }
     setSaving(true);
     try {
-      await httpClient.updateAgent(id, {
+      await backendClient.updateAgent(id, {
         component_ref: componentRef,
         config: {
           ...agent.config,

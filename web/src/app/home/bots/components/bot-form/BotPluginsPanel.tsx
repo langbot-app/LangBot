@@ -20,7 +20,7 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type {
   Agent,
   BotCommandSettings,
@@ -208,7 +208,7 @@ export default function BotPluginsPanel({
 
   useEffect(() => {
     let cancelled = false;
-    httpClient
+    backendClient
       .getAgentMetadata()
       .then((metadata) => {
         if (!cancelled) setDescriptors(metadata.command_processors ?? []);
@@ -224,8 +224,8 @@ export default function BotPluginsPanel({
   const loadPlugins = useCallback(
     () =>
       Promise.all([
-        httpClient.getPlugins(),
-        httpClient
+        backendClient.getPlugins(),
+        backendClient
           .getBotPluginRegistrations(botId, { includeDisabled: true })
           .catch(() => ({ plugins: null })),
       ]),

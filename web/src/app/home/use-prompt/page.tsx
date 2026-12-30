@@ -39,8 +39,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { useCurrentWorkspace } from '@/app/infra/http';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
@@ -171,7 +170,7 @@ export default function UsePromptPage() {
     setPreviewOpen(false);
     if (!ref) return;
     let cancelled = false;
-    httpClient
+    backendClient
       .getLibraryPrompt(ref.author, ref.name)
       .then((res) => {
         if (cancelled) return;
@@ -197,8 +196,8 @@ export default function UsePromptPage() {
   useEffect(() => {
     let cancelled = false;
     Promise.allSettled([
-      httpClient.getGeneralPipelineMetadata(),
-      httpClient.getAgentMetadata(),
+      backendClient.getGeneralPipelineMetadata(),
+      backendClient.getAgentMetadata(),
     ]).then(([pipelineMeta, agentMeta]) => {
       if (cancelled) return;
       if (pipelineMeta.status === 'fulfilled') {
@@ -276,7 +275,7 @@ export default function UsePromptPage() {
     if (selectedId === NEW_TARGET || !schemaLoaded) return;
     let cancelled = false;
     setTargetLoading(true);
-    httpClient
+    backendClient
       .getAgent(selectedId)
       .then(({ agent }) => {
         if (cancelled) return;
@@ -349,7 +348,7 @@ export default function UsePromptPage() {
         getDefaultValues(stageOf(t0.runnerId)?.config ?? [])),
     };
     params[field] = mergePromptMessages(t0.current, messages, mode);
-    await httpClient.updateAgent(t0.id, {
+    await backendClient.updateAgent(t0.id, {
       config: withRunnerParams(targetKind, config, t0.runnerId, params),
     });
     return t0.id;
@@ -360,21 +359,21 @@ export default function UsePromptPage() {
     const stage = stageOf(newRunner);
     const field = promptFieldNames(stage)[0];
     if (targetKind === 'pipeline') {
-      const { uuid } = await httpClient.createAgent({
+      const { uuid } = await backendClient.createAgent({
         kind: 'pipeline',
         name,
         description: '',
         emoji: '⚙️',
         runner_id: newRunner,
       });
-      const { agent } = await httpClient.getAgent(uuid);
+      const { agent } = await backendClient.getAgent(uuid);
       const config = (agent.config ?? {}) as Config;
       const params: Config = {
         ...(runnerSection('pipeline', config).params ??
           getDefaultValues(stage?.config ?? [])),
         [field]: messages,
       };
-      await httpClient.updateAgent(uuid, {
+      await backendClient.updateAgent(uuid, {
         config: withRunnerParams('pipeline', config, newRunner, params),
       });
       return uuid;
@@ -383,7 +382,7 @@ export default function UsePromptPage() {
       ...getDefaultValues(stage?.config ?? []),
       [field]: messages,
     };
-    const { uuid } = await httpClient.createAgent({
+    const { uuid } = await backendClient.createAgent({
       kind: 'agent',
       name,
       description: '',
@@ -407,7 +406,7 @@ export default function UsePromptPage() {
       const id = isNew
         ? await createWithPrompt()
         : await applyToExisting(target as LoadedTarget);
-      void httpClient
+      void backendClient
         .trackLibraryPromptUse(prompt.author, prompt.name, prompt.kind)
         .catch(() => undefined);
       await refreshPipelines();

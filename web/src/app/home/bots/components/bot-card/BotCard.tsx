@@ -1,6 +1,6 @@
 import { BotCardVO } from '@/app/home/bots/components/bot-card/BotCardVO';
 import styles from './botCard.module.css';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -16,7 +16,7 @@ export default function BotCard({
   const { t } = useTranslation();
 
   function setBotEnable(enable: boolean) {
-    return httpClient.updateBot(botCardVO.id, {
+    return backendClient.updateBot(botCardVO.id, {
       name: botCardVO.name,
       description: botCardVO.description,
       adapter: botCardVO.adapter,

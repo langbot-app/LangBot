@@ -14,12 +14,12 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import styles from '@/app/home/plugins/plugins.module.css';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import LoadErrorState from '@/components/LoadErrorState';
 import {
+  backendClient,
   getCloudServiceClientSync,
   useCurrentWorkspace,
 } from '@/app/infra/http';
+import LoadErrorState from '@/components/LoadErrorState';
 import { isNewerVersion } from '@/app/utils/versionCompare';
 import {
   Dialog,
@@ -163,7 +163,7 @@ const PluginInstalledComponent = forwardRef<
         const client = getCloudServiceClientSync();
 
         const [extensionsResp, marketplacePlugins] = await Promise.all([
-          httpClient.getExtensions(),
+          backendClient.getExtensions(),
           client.getAllMarketplacePlugins().catch(() => []),
         ]);
 
@@ -237,7 +237,7 @@ const PluginInstalledComponent = forwardRef<
                 version: '',
                 enabled: server.enable,
                 type: 'mcp',
-                iconURL: httpClient.getPluginIconURL('mcp', server.name),
+                iconURL: backendClient.getPluginIconURL('mcp', server.name),
                 status: server.runtime_info?.status,
                 runtimeStatus: server.runtime_info?.status,
                 tools: server.runtime_info?.tool_count || 0,
@@ -256,7 +256,7 @@ const PluginInstalledComponent = forwardRef<
                 version: '',
                 enabled: true,
                 type: 'skill',
-                iconURL: httpClient.getPluginIconURL('skill', skill.name),
+                iconURL: backendClient.getPluginIconURL('skill', skill.name),
               }),
             );
           }
@@ -344,7 +344,7 @@ const PluginInstalledComponent = forwardRef<
     if (!targetExtension) return;
 
     if (targetExtension.type === 'mcp') {
-      httpClient
+      backendClient
         .deleteMCPServer(targetExtension.name)
         .then(() => {
           toast.success(t('mcp.deleteSuccess'));
@@ -359,7 +359,7 @@ const PluginInstalledComponent = forwardRef<
     }
 
     if (targetExtension.type === 'skill') {
-      httpClient
+      backendClient
         .deleteSkill(targetExtension.name)
         .then(() => {
           toast.success(t('skills.deleteSuccess'));
@@ -374,7 +374,7 @@ const PluginInstalledComponent = forwardRef<
     }
 
     if (operationType === ExtensionOperationType.UPDATE) {
-      httpClient
+      backendClient
         .upgradePlugin(targetExtension.author, targetExtension.name)
         .then((res) => {
           addTask({
@@ -397,7 +397,7 @@ const PluginInstalledComponent = forwardRef<
       return;
     }
 
-    httpClient
+    backendClient
       .removePlugin(targetExtension.author, targetExtension.name, deleteData)
       .then((res) => {
         asyncTask.startTask(res.task_id);

@@ -17,8 +17,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { systemInfo } from '@/app/infra/http';
+import { backendClient, systemInfo } from '@/app/infra/http';
 import { GetPipelineResponseData, Pipeline } from '@/app/infra/entities/api';
 import { PipelineConfigTab } from '@/app/infra/entities/pipeline';
 import { getDefaultValues } from '@/app/home/components/dynamic-form/DynamicFormItemConfig';
@@ -278,7 +277,7 @@ const PipelineFormComponent = forwardRef<
     setMetadataLoaded(false);
     setPipelineLoaded(!isEditMode);
     // get config schema from metadata
-    httpClient
+    backendClient
       .getGeneralPipelineMetadata()
       .then((resp) => {
         if (cancelled) return;
@@ -298,7 +297,7 @@ const PipelineFormComponent = forwardRef<
       });
 
     if (isEditMode) {
-      httpClient
+      backendClient
         .getPipeline(pipelineId || '')
         .then((resp: GetPipelineResponseData) => {
           if (cancelled) return;
@@ -413,7 +412,7 @@ const PipelineFormComponent = forwardRef<
     isSavingRef.current = true;
     setIsSaving(true);
     onSavingChange?.(true);
-    httpClient
+    backendClient
       .createPipeline(pipeline)
       .then((resp) => {
         onFinish();
@@ -469,7 +468,7 @@ const PipelineFormComponent = forwardRef<
     onSavingChange?.(true);
     try {
       const previous = revision.current;
-      const result = await httpClient.updatePipeline(
+      const result = await backendClient.updatePipeline(
         pipelineId || '',
         replyOnly ? { config: { ai: values.ai } } : pipeline,
         previous,
@@ -621,7 +620,7 @@ const PipelineFormComponent = forwardRef<
 
   const confirmDelete = () => {
     if (pipelineId) {
-      httpClient
+      backendClient
         .deletePipeline(pipelineId)
         .then(() => {
           onDeletePipeline?.();
@@ -640,7 +639,7 @@ const PipelineFormComponent = forwardRef<
 
   const confirmCopy = () => {
     if (pipelineId) {
-      httpClient
+      backendClient
         .copyPipeline(pipelineId)
         .then(() => {
           onFinish();

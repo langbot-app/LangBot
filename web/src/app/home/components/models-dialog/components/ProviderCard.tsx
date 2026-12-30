@@ -9,7 +9,7 @@ import {
   LogIn,
   Radar,
 } from 'lucide-react';
-import { httpClient, systemInfo } from '@/app/infra/http/HttpClient';
+import { backendClient, systemInfo } from '@/app/infra/http';
 import {
   LangBotModelAvailabilityItem,
   ModelProvider,
@@ -184,7 +184,7 @@ export default function ProviderCard({
                 </div>
               ) : (
                 <img
-                  src={httpClient.getProviderRequesterIconURL(
+                  src={backendClient.getProviderRequesterIconURL(
                     provider.requester,
                   )}
                   alt={provider.name}

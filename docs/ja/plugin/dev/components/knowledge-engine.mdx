@@ -192,7 +192,7 @@ class SimpleRag(KnowledgeEngine):
                 id=r.get('id', ''),
                 content=[ContentElement.from_text(r.get('metadata', {}).get('text', ''))],
                 metadata=r.get('metadata', {}),
-                distance=r.get('score', 0.0),
+                distance=r['distance'],
             )
             entries.append(entry)
 
@@ -410,7 +410,7 @@ async def vector_search(
         filters: オプションのメタデータフィルター
 
     Returns:
-        検索結果のリスト（id, score, metadataなどを含むdict）
+        検索結果のリスト（id, distance, metadataなどを含むdict）
     """
 
 # 使用例
@@ -419,11 +419,11 @@ results = await self.plugin.vector_search(
     query_vector=[0.1, 0.2, ...],
     top_k=5,
 )
-# 返却フォーマット: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# 返却フォーマット: [{"id": "chunk_0", "distance": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
 ```
 
 <Info>
-`vector_search`が返す各結果はdictで、`id`（ベクトルID）、`score`（距離スコア）、`metadata`（upsert時に提供したメタデータ）の3つのフィールドを含みます。検索結果にテキスト内容が必要な場合は、取り込み時にmetadataにテキストを保存してください。
+`vector_search`が返す各結果はdictで、`id`（ベクトルID）、`distance`（小さいほど類似度が高い）、`metadata`（upsert時に提供したメタデータ）の3つのフィールドを含みます。検索結果にテキスト内容が必要な場合は、取り込み時にmetadataにテキストを保存してください。
 </Info>
 
 ### ベクトルの削除

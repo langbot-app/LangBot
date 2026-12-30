@@ -17,12 +17,11 @@ import {
 import { Badge } from '@/components/ui/badge';
 import MCPForm from '@/app/home/mcp/components/mcp-form/MCPForm';
 import type { MCPFormHandle } from '@/app/home/mcp/components/mcp-form/MCPForm';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
 import { KeyRound, Server, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useCurrentWorkspace } from '@/app/infra/http';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 
 type MCPRuntimeState = 'connected' | 'connecting' | 'error';
@@ -122,10 +121,9 @@ export default function MCPDetailContent({ id }: { id: string }) {
     if (!isCreateMode) {
       setDetailRuntimeStatus(null);
       setLoadFailed(false);
-      httpClient
+      backendClient
         .getMCPServer(id)
-        .then((res) => {
-          const server = res.server ?? res;
+        .then(({ server }) => {
           setServerEnabled(server.enable ?? true);
           setDetailRuntimeStatus(server.runtime_info?.status ?? null);
           setServerMode(String(server.mode ?? ''));
@@ -141,7 +139,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
       const prev = serverEnabled;
       setToggling(true);
       try {
-        await httpClient.toggleMCPServer(id, checked);
+        await backendClient.toggleMCPServer(id, checked);
         setServerEnabled(checked);
         void refreshMCPServers();
       } catch {
@@ -156,8 +154,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
 
   function handleFormSubmit() {
     // Re-sync enable state after form save
-    httpClient.getMCPServer(id).then((res) => {
-      const server = res.server ?? res;
+    backendClient.getMCPServer(id).then(({ server }) => {
       setServerEnabled(server.enable ?? true);
       setPendingInputs(server.unfilled_inputs ?? []);
     });
@@ -179,7 +176,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
   }, [refreshMCPServers]);
 
   function confirmDelete() {
-    return httpClient
+    return backendClient
       .deleteMCPServer(id)
       .then(() => {
         toast.success(t('mcp.deleteSuccess'));

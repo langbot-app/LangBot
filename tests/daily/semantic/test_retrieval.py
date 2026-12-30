@@ -36,15 +36,15 @@ batch = st.tuples(st.integers(0, 9), distances)
 @semantic_examples
 @given(
     st.sampled_from(['multi_query', 'step_back']),
-    st.sampled_from(['distance', 'score']),
+    st.booleans(),
     st.integers(1, 5),
     batch,
     batch,
     batch,
 )
-@example('multi_query', 'distance', 2, (8, {1: 2}), (1, {2: 3}), (9, {}))
-@example('step_back', 'score', 2, (8, {1: 2}), (1, {2: 3}), (9, {}))
-async def test_rewrites_rank_distinct_chunks_with_the_winning_source(strategy, field, k, original, first, second):
+@example('multi_query', False, 2, (8, {1: 2}), (1, {2: 3}), (9, {}))
+@example('step_back', True, 2, (8, {1: 2}), (1, {2: 3}), (9, {}))
+async def test_rewrites_rank_distinct_chunks_with_the_winning_source(strategy, with_score, k, original, first, second):
     queries = {'original': original, 'first': first}
     if strategy == 'multi_query':
         queries['second'] = second
@@ -67,7 +67,11 @@ async def test_rewrites_rank_distinct_chunks_with_the_winning_source(strategy, f
             key = f'part-{index}'
             text = f'{key} from {query_text}'
             candidates.append((key, distance, query_text, text))
-            rows.append({'id': key, field: distance, 'metadata': {'source': query_text, 'text': text}})
+            row = {'id': key, 'distance': distance, 'metadata': {'source': query_text, 'text': text}}
+            if with_score:
+                # A similarity score orders the shared hits in the opposite direction to distance.
+                row['score'] = 1 - distance / 10
+            rows.append(row)
         return rows
 
     hits = await retrieve(
@@ -86,6 +90,7 @@ async def test_rewrites_rank_distinct_chunks_with_the_winning_source(strategy, f
         winners.setdefault(row[0], row)
     actual = [(hit.id, hit.distance, hit.metadata['source'], hit.content[0].text) for hit in hits]
     assert actual == list(winners.values())[:k]
+    assert all(hit.score == (1 - hit.distance / 10 if with_score else None) for hit in hits)
 
 
 @pytest.mark.contract('semantic_rerank_order')

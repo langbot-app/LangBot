@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { ProcessorRun } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 // Plugin and command processors share the same history endpoint. Reading a
 // processor or changing its settings must not depend on run history loading.
@@ -25,7 +25,7 @@ export function useProcessorHistory(
     setState('loading');
     setPagingRuns(false);
     try {
-      const page = await httpClient.getProcessorRuns(id);
+      const page = await backendClient.getProcessorRuns(id);
       if (version !== request.current) return;
       setRuns(page.items ?? []);
       setCursor(page.has_more ? page.next_cursor : null);
@@ -45,7 +45,7 @@ export function useProcessorHistory(
     const version = request.current;
     setPagingRuns(true);
     try {
-      const page = await httpClient.getProcessorRuns(id, cursor);
+      const page = await backendClient.getProcessorRuns(id, cursor);
       if (version !== request.current) return;
       setRuns((current) => [
         ...new Map(

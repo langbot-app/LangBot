@@ -650,7 +650,6 @@ def workspace_embed_ops(suite, row):
         require(api('GET', state)['language'] == original, 'Workspace language was not restored')
     client.missing('/api/v1/operations/nonexistent-id')
     require(isinstance(api('GET', '/api/v1/system/tasks')['tasks'], list), 'Missing task list')
-    require(isinstance(api('GET', '/api/v1/knowledge/migration/status')['needed'], bool), 'Invalid migration status')
     require(api('GET', PIPELINES + '/_/metadata')['configs'], 'Missing Pipeline metadata')
 
     _, logo = client.response('GET', '/api/v1/embed/logo', envelope=False)

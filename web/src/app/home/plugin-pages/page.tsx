@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { ShieldAlert } from 'lucide-react';
 import EntityLoadState from '@/components/EntityLoadState';
 import LoadErrorState from '@/components/LoadErrorState';
-import { useCurrentWorkspace } from '@/app/infra/http';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import {
   Link,
   Navigate,
@@ -17,7 +17,6 @@ import {
   useNavigate,
   useSearchParams,
 } from 'react-router-dom';
-import { httpClient } from '@/app/infra/http/HttpClient';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
@@ -245,7 +244,7 @@ function PluginPageIframe({
         )
           return;
         try {
-          const result = await httpClient.pluginPageApi(
+          const result = await backendClient.pluginPageApi(
             author,
             pluginName,
             pageId,

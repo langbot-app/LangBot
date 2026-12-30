@@ -1,5 +1,4 @@
-import { useCurrentWorkspace } from '@/app/infra/http';
-import { systemInfo } from '@/app/infra/http/HttpClient';
+import { useCurrentWorkspace, systemInfo } from '@/app/infra/http';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 
 export interface WorkspaceQuotaItem {

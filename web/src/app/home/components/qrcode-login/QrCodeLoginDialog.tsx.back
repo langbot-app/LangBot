@@ -15,7 +15,7 @@ import {
   ScanLine,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 export type QrLoginPlatform = 'feishu' | 'weixin';
 
@@ -267,7 +267,7 @@ export default function QrCodeLoginDialog({
         {/* Brand header */}
         <div className="flex items-center gap-3 px-6 pt-6 pb-2">
           <img
-            src={httpClient.getAdapterIconURL(platformConfig.adapterName)}
+            src={backendClient.getAdapterIconURL(platformConfig.adapterName)}
             alt={platform}
             className="h-10 w-10 rounded-lg"
           />

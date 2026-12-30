@@ -22,7 +22,7 @@ import BotSessionMonitor from '@/app/home/bots/components/bot-session/BotSession
 import WxoaMenuEditor from '@/app/home/bots/components/bot-menu/WxoaMenuEditor';
 import { MENU_PUBLISH_ACTION } from '@/app/home/bots/components/bot-menu/wxoa-menu-model';
 import type { BotSessionMonitorHandle } from '@/app/home/bots/components/bot-session/BotSessionMonitor';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
 import {
@@ -41,7 +41,6 @@ import {
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { showBotError } from './bot-error';
-import { useCurrentWorkspace } from '@/app/infra/http';
 import { singleChatId } from './chat-readiness';
 import BotOverview from './BotOverview';
 import AdapterIcon from './components/bot-form/AdapterIcon';
@@ -141,7 +140,7 @@ export default function BotDetailContent({ id }: { id: string }) {
     setSupportedEvents(undefined);
     if (!adapterName) return;
     let cancelled = false;
-    httpClient
+    backendClient
       .getAdapter(adapterName)
       .then((res) => {
         if (cancelled) return;
@@ -176,7 +175,7 @@ export default function BotDetailContent({ id }: { id: string }) {
   useEffect(() => {
     if (!isCreateMode) {
       setLoadFailed(false);
-      httpClient
+      backendClient
         .getBot(id)
         .then((res) => {
           setBot(res.bot);
@@ -194,7 +193,7 @@ export default function BotDetailContent({ id }: { id: string }) {
       setIsTogglingEnable(true);
       setBotEnabled(checked);
       try {
-        const result = await httpClient.updateBot(
+        const result = await backendClient.updateBot(
           id,
           { enable: checked },
           bot?.config_revision,
@@ -230,7 +229,7 @@ export default function BotDetailContent({ id }: { id: string }) {
 
   function handleFormSubmit() {
     // Re-sync enable state after form save (form may update enable too)
-    httpClient.getBot(id).then((res) => {
+    backendClient.getBot(id).then((res) => {
       setBot(res.bot);
       setBotEnabled(res.bot.enable ?? true);
     });
@@ -251,7 +250,7 @@ export default function BotDetailContent({ id }: { id: string }) {
 
   async function saveBasicInfo(values: EntityBasicInfoValues) {
     try {
-      const result = await httpClient.updateBot(
+      const result = await backendClient.updateBot(
         id,
         {
           name: values.name,
@@ -283,7 +282,7 @@ export default function BotDetailContent({ id }: { id: string }) {
   }
 
   function confirmDelete() {
-    httpClient
+    backendClient
       .deleteBot(id)
       .then(() => {
         setShowDeleteConfirm(false);

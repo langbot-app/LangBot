@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type { BotLog } from '@/app/infra/http/requestParam/bots/GetBotLogsResponse';
 
 const PAGE_SIZE = 50;
@@ -36,7 +36,7 @@ export function useBotLogs(botId: string, onMessageReceived?: () => void) {
     let current = true;
     async function refresh() {
       try {
-        const response = await httpClient.getBotLogs(botId, {
+        const response = await backendClient.getBotLogs(botId, {
           from_index: -1,
           max_count: PAGE_SIZE,
         });
@@ -71,7 +71,7 @@ export function useBotLogs(botId: string, onMessageReceived?: () => void) {
     setLoading(true);
     const request = ++pageRequest.current;
     try {
-      const response = await httpClient.getBotLogs(botId, {
+      const response = await backendClient.getBotLogs(botId, {
         from_index: last.seq_id - 1,
         max_count: PAGE_SIZE,
       });

@@ -127,7 +127,6 @@ import {
   ApiRespScannedProviderModels,
   ModelProvider,
   ApiRespKnowledgeEngines,
-  RagMigrationStatusResp,
   ApiRespTools,
   ApiRespToolDetail,
   ApiRespWorkflows,
@@ -2322,23 +2321,6 @@ export class BackendClient extends BaseHttpClient {
 
   public getPluginSystemStatus(): Promise<ApiRespPluginSystemStatus> {
     return this.get('/api/v1/system/status/plugin-system');
-  }
-
-  // ============ RAG Migration API ============
-  public getRagMigrationStatus(): Promise<RagMigrationStatusResp> {
-    return this.get('/api/v1/knowledge/migration/status');
-  }
-
-  public executeRagMigration(
-    installPlugin: boolean = true,
-  ): Promise<AsyncTaskCreatedResp> {
-    return this.post('/api/v1/knowledge/migration/execute', {
-      install_plugin: installPlugin,
-    });
-  }
-
-  public dismissRagMigration(): Promise<object> {
-    return this.post('/api/v1/knowledge/migration/dismiss');
   }
 
   public getPluginDebugInfo(): Promise<{

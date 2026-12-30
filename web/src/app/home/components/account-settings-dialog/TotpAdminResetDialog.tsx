@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import {
   Loader2,
   ShieldCheck,
@@ -64,7 +64,7 @@ export default function TotpAdminResetDialog({
 
   async function startReset() {
     try {
-      const res = await httpClient.adminBeginTotpEnroll(accountUuid);
+      const res = await backendClient.adminBeginTotpEnroll(accountUuid);
       setQrDataUrl(res.qr_code_data_url);
       setCode('');
     } catch (error) {
@@ -103,7 +103,7 @@ export default function TotpAdminResetDialog({
     }
     setLoading(true);
     try {
-      const res = await httpClient.adminConfirmTotpEnroll(
+      const res = await backendClient.adminConfirmTotpEnroll(
         accountUuid,
         code.trim(),
       );

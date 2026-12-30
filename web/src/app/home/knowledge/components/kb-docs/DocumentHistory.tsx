@@ -6,7 +6,7 @@ import type {
 } from '@/app/infra/entities/api';
 import type { CustomApiError } from '@/app/infra/entities/common';
 import { parseUTCTimestamp } from '@/app/home/monitoring/utils/dateUtils';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import { History, RotateCcw } from 'lucide-react';
@@ -66,7 +66,7 @@ export default function DocumentHistory({
     setVersions(null);
     setSelected(null);
     setMarkdown(null);
-    httpClient
+    backendClient
       .listKnowledgeDocumentVersions(kbId, fileId, {
         workspaceUuid,
         signal: controller.signal,
@@ -94,7 +94,7 @@ export default function DocumentHistory({
     const controller = new AbortController();
     setVersionFailed(false);
     setMarkdown(null);
-    httpClient
+    backendClient
       .getKnowledgeDocumentVersion(kbId, fileId, selected, {
         workspaceUuid,
         signal: controller.signal,
@@ -124,7 +124,7 @@ export default function DocumentHistory({
     setError('');
     try {
       onRestore(
-        await httpClient.restoreKnowledgeDocument(
+        await backendClient.restoreKnowledgeDocument(
           kbId,
           fileId,
           selected,

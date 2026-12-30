@@ -13,11 +13,10 @@ import {
   useExtensionTab,
 } from '../plugins/components/extension-detail';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import SkillForm from '@/app/home/skills/components/skill-form/SkillForm';
 import { Share2, Sparkles } from 'lucide-react';
 import ShareSkillDialog from '@/app/home/components/space-share/ShareSkillDialog';
-import { useCurrentWorkspace } from '@/app/infra/http';
 
 export default function SkillDetailContent({ id }: { id: string }) {
   const isCreateMode = id === 'new';
@@ -53,7 +52,7 @@ export default function SkillDetailContent({ id }: { id: string }) {
 
   async function confirmDelete() {
     try {
-      await httpClient.deleteSkill(id);
+      await backendClient.deleteSkill(id);
       toast.success(t('skills.deleteSuccess'));
       void refreshSkills();
       navigate('/home/extensions', { replace: true });

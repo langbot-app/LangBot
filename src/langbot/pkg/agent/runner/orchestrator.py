@@ -17,7 +17,6 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.api.entities.builtin.provider import prompt as provider_prompt
 from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 
-from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from .reply_stream import ReplyStreamRequest, ReplyStreamSession
 from .context_extensions import prepare_run_context, snapshot_turn_context
 from ..delegation import reusable_delegation_scope
@@ -480,7 +479,7 @@ class AgentRunOrchestrator:
         context['context']['available_apis']['run_outputs'] = can_register_outputs(
             context.get('delivery') or {}, resources.get('tools', []), publication
         )
-        context['context']['available_apis']['reply_stream'] = hasattr(PluginToRuntimeAction, 'REPLY_STREAM') and any(
+        context['context']['available_apis']['reply_stream'] = any(
             tool.get('tool_name') == 'event_reply' and tool.get('tool_type') == 'platform'
             for tool in resources.get('tools', [])
         )

@@ -51,7 +51,7 @@ import {
   CardDescription,
   CardHeader,
 } from '@/components/ui/card';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { ExtensionTabs } from '@/app/home/plugins/components/extension-detail';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import MCPLogs from '@/app/home/mcp/components/mcp-form/MCPLogs';
@@ -321,7 +321,7 @@ function ResourcesList({
     setLoadingContent(true);
 
     try {
-      const resp = await httpClient.readMCPServerResource(
+      const resp = await backendClient.readMCPServerResource(
         serverName,
         uri,
         65536,
@@ -701,8 +701,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   const loadServerForEdit = useCallback(
     async (serverName: string) => {
       try {
-        const resp = await httpClient.getMCPServer(serverName);
-        const server = resp.server ?? resp;
+        const { server } = await backendClient.getMCPServer(serverName);
 
         // Transport selection collapsed to two modes: 'stdio' (local) and
         // 'remote' (URL, auto-detected transport). Servers persisted under the
@@ -831,9 +830,9 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   const refreshRuntime = useCallback(async (name: string) => {
     const version = ++runtimeVersion.current;
     try {
-      const response = await httpClient.getMCPServer(name);
+      const { server } = await backendClient.getMCPServer(name);
       if (version === runtimeVersion.current)
-        setRuntimeInfo((response.server ?? response).runtime_info ?? null);
+        setRuntimeInfo(server.runtime_info ?? null);
     } catch {
       // A transient poll failure must not replace or reset the editor.
     }
@@ -922,13 +921,13 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       }
 
       if (isEditMode && initServerName) {
-        await httpClient.updateMCPServer(initServerName, serverConfig);
+        await backendClient.updateMCPServer(initServerName, serverConfig);
         toast.success(t('mcp.updateSuccess'));
         form.reset(form.getValues());
         void refreshRuntime(initServerName);
         onFormSubmit();
       } else {
-        await httpClient.createMCPServer(serverConfig);
+        await backendClient.createMCPServer(serverConfig);
         toast.success(t('mcp.createSuccess'));
         onNewServerCreated(value.name);
       }
@@ -1019,7 +1018,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
             extra_args: extraArgsData,
           } as MCPServer);
 
-      const { task_id } = await httpClient.testMCPServer(
+      const { task_id } = await backendClient.testMCPServer(
         testTarget,
         testPayload,
       );
@@ -1030,7 +1029,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
 
       const checkTest = async () => {
         try {
-          const taskResp = await httpClient.getAsyncTask(task_id);
+          const taskResp = await backendClient.getAsyncTask(task_id);
 
           if (version !== testVersion.current) return;
           if (taskResp.runtime?.done) {

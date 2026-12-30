@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KeyRound, Loader2 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type { MCPSharePreview } from '@/app/infra/entities/space-share';
 import { Input } from '@/components/ui/input';
 import ShareToSpaceDialog from './ShareToSpaceDialog';
@@ -32,7 +32,7 @@ export default function ShareMCPDialog({
     setPreview(null);
     setError('');
     setLabels({});
-    httpClient
+    backendClient
       .previewMCPShare(serverName)
       .then(setPreview)
       .catch((e) => setError((e as { msg?: string })?.msg || ''));
@@ -65,7 +65,7 @@ export default function ShareMCPDialog({
       defaultDescription={description}
       canSubmit={!!preview && !error}
       onSubmit={(meta) =>
-        httpClient.shareMCP(serverName, { ...meta, overrides })
+        backendClient.shareMCP(serverName, { ...meta, overrides })
       }
     >
       {error ? (

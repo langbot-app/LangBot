@@ -1,7 +1,7 @@
 import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { useState } from 'react';
 import { BotLog } from '@/app/infra/http/requestParam/bots/GetBotLogsResponse';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { PhotoProvider } from 'react-photo-view';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, ChevronRight, Copy } from 'lucide-react';
@@ -29,7 +29,7 @@ export function BotLogCard({
   allowDiagnosis?: boolean;
 }) {
   const { t } = useTranslation();
-  const baseURL = httpClient.getBaseUrl();
+  const baseURL = backendClient.getBaseUrl();
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(defaultExpanded);
 

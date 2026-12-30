@@ -5,8 +5,7 @@ import { AssistantAction } from '../components/assistant/AssistantAction';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { AlertTriangle, Trash2 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { useCurrentWorkspace, userInfo } from '@/app/infra/http';
+import { backendClient, useCurrentWorkspace, userInfo } from '@/app/infra/http';
 import { Agent, AgentPlatformTool } from '@/app/infra/entities/api';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import ProcessorDetailWorkbench from '@/app/home/components/processor-detail/ProcessorDetailWorkbench';
@@ -132,8 +131,8 @@ export default function AgentDetailContent({
     setLoading(true);
     setLoadFailed(false);
     Promise.all([
-      httpClient.getAgent(id),
-      httpClient.getAdapters().catch(() => ({ adapters: [] })),
+      backendClient.getAgent(id),
+      backendClient.getAdapters().catch(() => ({ adapters: [] })),
     ])
       .then(([resp, adaptersResp]) => {
         if (cancelled) return;
@@ -192,7 +191,7 @@ export default function AgentDetailContent({
 
   async function saveBasicInfo(values: EntityBasicInfoValues) {
     try {
-      await httpClient.updateAgent(id, values);
+      await backendClient.updateAgent(id, values);
       setAgent((current) => (current ? { ...current, ...values } : current));
       agentFormRef.current?.syncBasicInfo(values);
       await refreshPipelines();
@@ -210,7 +209,7 @@ export default function AgentDetailContent({
   async function deleteAgent() {
     setDeleting(true);
     try {
-      await httpClient.deleteAgent(id);
+      await backendClient.deleteAgent(id);
       toast.success(t('agents.deleteSuccess'));
       setDeleteConfirmOpen(false);
       await refreshPipelines();
@@ -238,7 +237,7 @@ export default function AgentDetailContent({
           onDelete={() => setDeleteConfirmOpen(true)}
           onEdit={() => setBasicInfoOpen(true)}
           onSaved={() => {
-            void httpClient
+            void backendClient
               .getAgent(id)
               .then((response) => setAgent(response.agent));
             void refreshPipelines();
@@ -255,7 +254,7 @@ export default function AgentDetailContent({
           onDelete={() => setDeleteConfirmOpen(true)}
           onEdit={() => setBasicInfoOpen(true)}
           onSaved={() => {
-            void httpClient
+            void backendClient
               .getAgent(id)
               .then((response) => setAgent(response.agent));
             void refreshPipelines();

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, Suspense, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { httpClient } from '@/app/infra/http/HttpClient';
 import {
+  backendClient,
   beginAuthenticatedSession,
   beginSupportAdminSession,
   bootstrapWorkspaceSession,
@@ -56,7 +56,7 @@ function getOrCreateSpaceOAuthLoginPromise(
     return pendingRequest;
   }
 
-  const requestPromise = httpClient
+  const requestPromise = backendClient
     .exchangeSpaceOAuthCode(
       authCode,
       state,
@@ -139,7 +139,7 @@ function SpaceOAuthCallbackContent() {
           let invitation;
           try {
             invitation =
-              await httpClient.acceptWorkspaceInvitation(invitationToken);
+              await backendClient.acceptWorkspaceInvitation(invitationToken);
           } catch (error) {
             const code = (error as { code?: string }).code;
             const path = code
@@ -217,7 +217,7 @@ function SpaceOAuthCallbackContent() {
     async (authCode: string, state: string) => {
       setIsProcessing(true);
       try {
-        const response = await httpClient.bindSpaceAccount(
+        const response = await backendClient.bindSpaceAccount(
           authCode,
           state,
           `${window.location.origin}/auth/space/callback?mode=bind`,

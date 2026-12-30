@@ -5,7 +5,7 @@ import type {
   Agent,
   CommandProcessorDescriptor,
 } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 import { Button } from '@/components/ui/button';
@@ -80,7 +80,7 @@ export default function CommandConfigDialog({
     };
     try {
       if (instance?.uuid) {
-        await httpClient.updateAgent(instance.uuid, {
+        await backendClient.updateAgent(instance.uuid, {
           component_ref: descriptor.id,
           config,
         });
@@ -95,7 +95,7 @@ export default function CommandConfigDialog({
           component_ref: descriptor.id,
           config,
         };
-        const result = await httpClient.createAgent(agent);
+        const result = await backendClient.createAgent(agent);
         onBind({ ...agent, uuid: result.uuid });
         toast.success(t('bots.pluginHooks.commandConfig.created'));
       }

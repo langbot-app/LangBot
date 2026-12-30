@@ -268,7 +268,7 @@ result = await self.plugin.invoke_parser(
 
 ## Upgrade Notes
 
-- Knowledge bases created in previous versions are **automatically migrated**. After updating, visit the Knowledge Base page to verify.
+- The migration tool introduced in v4.9.0 has been retired. If any internal or external knowledge bases still need migration, use a version that includes the tool and verify retrieval before upgrading.
 - The `KnowledgeRetriever` component is deprecated. Existing plugins need to migrate to `KnowledgeEngine`.
 - Browse the [Plugin Marketplace](https://space.langbot.app/market?category=KnowledgeEngine&utm_source=langbot_site&utm_medium=blog&utm_campaign=signup) for available RAG engine plugins.
 

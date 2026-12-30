@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText, Loader2 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type { ShareFinding } from '@/app/infra/entities/space-share';
 import ShareToSpaceDialog from './ShareToSpaceDialog';
 
@@ -30,7 +30,7 @@ export default function ShareSkillDialog({
     if (!open) return;
     setFiles(null);
     setError('');
-    httpClient
+    backendClient
       .previewSkillShare(skillName)
       .then((res) => {
         setFiles(res.files);
@@ -52,7 +52,7 @@ export default function ShareSkillDialog({
       findings={findings}
       canSubmit={!!files && !error}
       showChangelog
-      onSubmit={(meta) => httpClient.shareSkill(skillName, meta)}
+      onSubmit={(meta) => backendClient.shareSkill(skillName, meta)}
     >
       <div className="space-y-1.5">
         <div className="text-sm font-medium">

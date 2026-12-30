@@ -682,6 +682,7 @@ async def topic(ap, context, name, query=None) -> object:
                 'action': tool['name'],
                 'description': tool['description'].get('en_US'),
                 'params': tool['parameters'].get('properties') or {},
+                'required': tool['parameters'].get('required') or [],
             }
             for tool in platform_tool_catalog()
             if tool['name'] not in STEP_ONLY_TOOLS and wanted(tool['name'], tool['description'].get('en_US'))

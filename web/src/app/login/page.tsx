@@ -20,7 +20,7 @@ import {
   bootstrapWorkspaceSession,
   clearPendingInvitationToken,
   getPendingInvitationToken,
-  httpClient,
+  backendClient,
 } from '@/app/infra/http';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -95,7 +95,7 @@ export default function Login() {
       if (invitationToken) {
         try {
           const response =
-            await httpClient.acceptWorkspaceInvitation(invitationToken);
+            await backendClient.acceptWorkspaceInvitation(invitationToken);
           beginAuthenticatedSession(response.token, username);
           preferredWorkspaceUuid = response.workspace_uuid;
           clearPendingInvitationToken();
@@ -139,7 +139,7 @@ export default function Login() {
   const checkAccountInfo = useCallback(async () => {
     try {
       setLoadError(null);
-      const res = await httpClient.getAccountInfo();
+      const res = await backendClient.getAccountInfo();
       if (!res.initialized) {
         navigate('/register');
         return;
@@ -154,7 +154,7 @@ export default function Login() {
       setLoading(false);
 
       // Also check if already logged in
-      httpClient
+      backendClient
         .checkUserToken()
         .then(async (res) => {
           if (res.token) await finishLogin(res.token);
@@ -197,9 +197,12 @@ export default function Login() {
     setPasskeyLoading(true);
     try {
       const { options, challenge_token } =
-        await httpClient.getPasskeyAuthOptions(undefined);
+        await backendClient.getPasskeyAuthOptions(undefined);
       const authResp = await startAuthentication({ optionsJSON: options });
-      const res = await httpClient.verifyPasskeyAuth(challenge_token, authResp);
+      const res = await backendClient.verifyPasskeyAuth(
+        challenge_token,
+        authResp,
+      );
       // A rejected assertion answers with an error payload and no session, so a
       // missing token means the login failed rather than that the user cancelled.
       if (!res?.token) {
@@ -221,7 +224,7 @@ export default function Login() {
   }
 
   function handleLogin(username: string, password: string) {
-    httpClient
+    backendClient
       .authUser(username, password)
       .then(async (res) => {
         if (await finishLogin(res.token, username)) {
@@ -267,7 +270,7 @@ export default function Login() {
     setTotpLoading(true);
     try {
       // The same endpoint accepts both authenticator codes and recovery codes.
-      const res = await httpClient.verifyTotpLogin(
+      const res = await backendClient.verifyTotpLogin(
         pendingEmail,
         code,
         totpChallengeToken,
@@ -299,7 +302,7 @@ export default function Login() {
     try {
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback`;
-      const response = await httpClient.getSpaceAuthorizeUrl(redirectUri);
+      const response = await backendClient.getSpaceAuthorizeUrl(redirectUri);
       window.location.href = spaceLink(response.authorize_url, 'login');
     } catch {
       toast.error(t('common.spaceLoginFailed'));

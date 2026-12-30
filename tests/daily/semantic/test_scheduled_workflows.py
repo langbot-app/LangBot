@@ -49,7 +49,8 @@ ZONES = st.sampled_from(('UTC', 'Asia/Kathmandu', 'America/New_York', 'Australia
 
 
 @asynccontextmanager
-async def _services():
+async def _services(*, path=None):
+    fresh = path is None or not path.exists()
     async with storage(
         Workspace,
         WorkspaceExecutionState,
@@ -65,13 +66,15 @@ async def _services():
         WorkflowExecution,
         WorkflowExecutionStep,
         WorkflowMemory,
+        path=path,
     ) as manager:
-        await manager.execute_async(
-            sa.insert(Workspace).values(uuid=WORKSPACE, instance_uuid='instance', name='Reports', slug='reports')
-        )
-        await manager.execute_async(
-            sa.insert(WorkspaceExecutionState).values(workspace_uuid=WORKSPACE, instance_uuid='instance')
-        )
+        if fresh:
+            await manager.execute_async(
+                sa.insert(Workspace).values(uuid=WORKSPACE, instance_uuid='instance', name='Reports', slug='reports')
+            )
+            await manager.execute_async(
+                sa.insert(WorkspaceExecutionState).values(workspace_uuid=WORKSPACE, instance_uuid='instance')
+            )
         scheduler = SchedulerEngine(SchedulerRepository(manager), clock=FakeClock())
         app = SimpleNamespace(
             persistence_mgr=manager,

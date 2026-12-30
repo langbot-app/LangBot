@@ -64,7 +64,6 @@ from langbot.pkg.workspace.policy import CloudWorkspacePolicy
 from langbot.pkg.workspace.service import WorkspaceService
 from langbot.pkg.api.http.authz import Permission
 from langbot.pkg.api.http.controller import group as http_group
-from langbot.pkg.api.http.controller.groups.knowledge.migration import _CURRENT_KNOWLEDGE_BASE
 from langbot.pkg.api.http.controller.groups.system import SystemRouterGroup
 from langbot.pkg.api.http.controller.groups.webhooks import WebhookRouterGroup
 from langbot.pkg.api.http.context import ExecutionContext, RequestContext
@@ -637,57 +636,6 @@ class TestPostgreSQLMigrationUpgrade:
                 'timestamp',
             ]
             assert await connection.scalar(text('SELECT message_content FROM monitoring_messages')) == 'keep'
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('settings_type', ['TEXT', 'JSON'])
-    async def test_legacy_knowledge_restore_statement_accepts_historical_and_fresh_settings_types(
-        self,
-        postgres_engine,
-        clean_tables,
-        clean_alembic_version,
-        settings_type,
-    ):
-        timestamp = datetime.datetime(2026, 7, 20, 3, 0, 0, 123456)
-        async with postgres_engine.begin() as conn:
-            await conn.execute(
-                text(f"""
-                    CREATE TABLE knowledge_bases (
-                        uuid TEXT PRIMARY KEY,
-                        workspace_uuid TEXT NOT NULL,
-                        name TEXT,
-                        description TEXT,
-                        emoji TEXT,
-                        created_at TIMESTAMP,
-                        updated_at TIMESTAMP,
-                        knowledge_engine_plugin_id TEXT,
-                        collection_id TEXT,
-                        creation_settings {settings_type},
-                        retrieval_settings {settings_type}
-                    )
-                """)
-            )
-            await conn.execute(
-                _CURRENT_KNOWLEDGE_BASE.insert().values(
-                    uuid=f'kb-{settings_type.lower()}',
-                    workspace_uuid='workspace-a',
-                    name='Legacy KB',
-                    description='Compatibility probe',
-                    emoji='📚',
-                    created_at=timestamp,
-                    updated_at=timestamp,
-                    knowledge_engine_plugin_id='langbot-team/LangRAG',
-                    collection_id=f'kb-{settings_type.lower()}',
-                    creation_settings='{"embedding_model_uuid": "embedding-model"}',
-                    retrieval_settings='{"top_k": 5}',
-                )
-            )
-            row = (
-                await conn.execute(
-                    text('SELECT created_at, creation_settings::text AS creation_settings FROM knowledge_bases')
-                )
-            ).one()
-            assert row.created_at == timestamp
-            assert 'embedding_model_uuid' in row.creation_settings
 
 
 class TestPostgreSQLMigrationGetCurrent:

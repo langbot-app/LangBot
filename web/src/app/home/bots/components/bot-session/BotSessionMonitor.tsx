@@ -1,4 +1,4 @@
-import { useCurrentWorkspace } from '@/app/infra/http';
+import { useCurrentWorkspace, backendClient } from '@/app/infra/http';
 import ChatReminders from '@/app/home/schedules/ChatReminders';
 import SessionPushWebhooks from './SessionPushWebhooks';
 import { Input } from '@/components/ui/input';
@@ -22,7 +22,6 @@ import React, {
   useImperativeHandle,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { httpClient } from '@/app/infra/http/HttpClient';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import {
@@ -177,7 +176,7 @@ const BotSessionMonitor = forwardRef<
     if (!resetTarget || resetting) return;
     setResetting(true);
     try {
-      await httpClient.resetSessionContext(botId, resetTarget);
+      await backendClient.resetSessionContext(botId, resetTarget);
       toast.success(t('bots.sessionMonitor.resetSuccess'));
       setResetTarget(null);
     } catch {
@@ -255,10 +254,10 @@ const BotSessionMonitor = forwardRef<
         (a: BotAdmin) => a.launcher_type === type && a.launcher_id === lid,
       );
       if (existing) {
-        await httpClient.deleteBotAdmin(botId, existing.id);
+        await backendClient.deleteBotAdmin(botId, existing.id);
         toast.success(t('bots.admins.deleteSuccess'));
       } else {
-        await httpClient.addBotAdmin(botId, type, lid);
+        await backendClient.addBotAdmin(botId, type, lid);
         toast.success(t('bots.admins.addSuccess'));
       }
       await reloadAdmins();
@@ -280,7 +279,7 @@ const BotSessionMonitor = forwardRef<
     setSessionError(false);
     setSessions([]);
     try {
-      const response = await httpClient.getBotSessions(botId, {
+      const response = await backendClient.getBotSessions(botId, {
         limit: SESSION_PAGE_SIZE,
         offset: sessionPage * SESSION_PAGE_SIZE,
         startTime: startDate
@@ -326,7 +325,7 @@ const BotSessionMonitor = forwardRef<
       setFeedbackMap({});
       setExpandedToolCallIds({});
       try {
-        const messagesRes = await httpClient.getSessionMessages(
+        const messagesRes = await backendClient.getSessionMessages(
           sessionId,
           MESSAGE_PAGE_SIZE,
           page * MESSAGE_PAGE_SIZE,
@@ -341,7 +340,7 @@ const BotSessionMonitor = forwardRef<
         setMessageTotal(messagesRes.total ?? 0);
 
         try {
-          const analysisRes = await httpClient.getSessionAnalysis<{
+          const analysisRes = await backendClient.getSessionAnalysis<{
             tool_calls?: SessionToolCall[];
           }>(sessionId, botId, {
             startTime: sorted[0]?.timestamp,
@@ -363,7 +362,7 @@ const BotSessionMonitor = forwardRef<
 
         if (userMsgIds.size > 0) {
           // Fetch feedback for this bot, then match by stream_id locally
-          const feedbackRes = await httpClient.get<{
+          const feedbackRes = await backendClient.get<{
             feedback: SessionFeedback[];
           }>(
             `/api/v1/monitoring/feedback?botId=${encodeURIComponent(botId)}&limit=200`,
@@ -497,7 +496,7 @@ const BotSessionMonitor = forwardRef<
     retriedImageMessagesRef.current.add(messageId);
     if (imageRefreshRef.current) return;
     const requestId = messageRequestIdRef.current;
-    const request = httpClient
+    const request = backendClient
       .getSessionMessages(
         selectedSessionId,
         MESSAGE_PAGE_SIZE,
@@ -766,7 +765,7 @@ const BotSessionMonitor = forwardRef<
     setContextScope(null);
     if (!selectedGroupId || !selectedPipelineId) return;
     let cancelled = false;
-    httpClient
+    backendClient
       .getPipeline(selectedPipelineId)
       .then((resp) => {
         if (cancelled) return;
@@ -800,7 +799,7 @@ const BotSessionMonitor = forwardRef<
       setResetScope('member');
       return;
     }
-    httpClient
+    backendClient
       .getPipeline(session.pipeline_id)
       .then((resp) => {
         if (requestId !== resetScopeRequestRef.current) return;

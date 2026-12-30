@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { httpClient } from '@/app/infra/http/HttpClient';
 import {
+  backendClient,
   beginAuthenticatedSession,
   bootstrapWorkspaceSession,
 } from '@/app/infra/http';
@@ -34,7 +34,7 @@ export default function DesktopLauncherPage() {
 
     (async () => {
       try {
-        const session = await httpClient.redeemLauncherCode(code);
+        const session = await backendClient.redeemLauncherCode(code);
         beginAuthenticatedSession(session.token, session.user);
         const result = await bootstrapWorkspaceSession({
           preferredWorkspaceUuid: session.workspace_uuid,

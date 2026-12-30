@@ -34,7 +34,7 @@ from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.application.execution import ExecutionOperation
 from langbot.pkg.api.application.plugin_capabilities import LEGACY_CAPABILITIES
 from langbot.pkg.entity.persistence.plugin import PluginSetting
-from langbot.pkg.plugin.handler import RuntimeConnectionHandler, _plugin_runtime_action
+from langbot.pkg.plugin.handler import RuntimeConnectionHandler
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.sdk_core, pytest.mark.contract('execution_routing')]
@@ -386,11 +386,11 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
     # 2 application operations in 0.7.20 / LANG-227
     for app_act, payload in [
         (
-            _plugin_runtime_action('LIST_APPLICATION_OPERATIONS', 'list_application_operations'),
+            PluginToRuntimeAction.LIST_APPLICATION_OPERATIONS,
             {'run_id': 'run-123'},
         ),
         (
-            _plugin_runtime_action('CALL_APPLICATION_OPERATION', 'call_application_operation'),
+            PluginToRuntimeAction.CALL_APPLICATION_OPERATION,
             {'run_id': 'run-123', 'operation_id': 'bot.list', 'arguments': {}},
         ),
     ]:

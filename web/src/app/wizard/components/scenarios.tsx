@@ -10,7 +10,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 
-import { httpClient } from '@/app/infra/http';
+import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import type { KnowledgeBase } from '@/app/infra/entities/api';
 import type { WizardScenarioAnswers } from '@/app/infra/entities/api';
@@ -57,7 +57,7 @@ export function useOnboardingScenarios(enabled: boolean) {
     if (!enabled) return;
     let alive = true;
     setError(false);
-    httpClient
+    backendClient
       .getOnboardingScenarios()
       .then((res) => alive && setScenarios(res.scenarios))
       .catch(() => {
@@ -244,7 +244,7 @@ function useKnowledgeBases(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
-    httpClient
+    backendClient
       .getKnowledgeBases()
       .then((res) => alive && setBases(res.bases ?? []))
       .catch(() => alive && setBases([]));
@@ -357,7 +357,7 @@ export function StepScenarioSetup({
     let alive = true;
     onPreviewRef.current({ status: 'loading' });
     const timer = window.setTimeout(() => {
-      httpClient
+      backendClient
         .previewOnboardingScenario(scenario.id, JSON.parse(requestKey))
         .then(
           (preview) =>

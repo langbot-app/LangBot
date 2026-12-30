@@ -272,12 +272,6 @@
      "bindings": [{"profile": "scenarios", "case": "runtime_connectivity_readiness", "checks": ["runtime_plugin_ping", "runtime_box_ready", "runtime_plugins_initialized"]}],
      "routes": ["GET /api/v1/system/status/plugin-system", "GET /api/v1/box/runtime-status", "GET /api/v1/box/status", "GET /api/v1/plugins"]
     },
-    {"id": "storage.knowledge_migration",
-     "area": "storage", "kind": "blackbox", "priority": "P1",
-     "description": "The knowledge migration status and both no-work rejections preserve a fresh workspace",
-     "bindings": [{"profile": "scenarios", "case": "knowledge_migration", "checks": ["before_execute", "execute_not_needed", "before_dismiss", "dismiss_not_needed", "status_preserved"]}],
-     "routes": ["GET /api/v1/knowledge/migration/status", "POST /api/v1/knowledge/migration/execute", "POST /api/v1/knowledge/migration/dismiss"]
-    },
     {"id": "storage.pipeline_migration",
      "area": "storage", "kind": "blackbox", "priority": "P1",
      "description": "A confirmed legacy pipeline migration preserves its model and rejects replay of the consumed preview",

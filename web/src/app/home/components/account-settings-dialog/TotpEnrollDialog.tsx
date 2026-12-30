@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import {
   Loader2,
   ShieldCheck,
@@ -68,7 +68,7 @@ export default function TotpEnrollDialog({
   // request retry cannot invalidate the QR code already on screen.
   async function startEnroll(rotate = false) {
     try {
-      const res = await httpClient.beginTotpEnroll(rotate);
+      const res = await backendClient.beginTotpEnroll(rotate);
       setQrDataUrl(res.qr_code_data_url);
       setCode('');
     } catch (error) {
@@ -114,7 +114,7 @@ export default function TotpEnrollDialog({
     }
     setLoading(true);
     try {
-      const res = await httpClient.confirmTotpEnroll(code.trim());
+      const res = await backendClient.confirmTotpEnroll(code.trim());
       setRecoveryCodes(res.recovery_codes || []);
       changedRef.current = true;
       // Stay on the recovery step: the codes are shown exactly once.
@@ -133,7 +133,7 @@ export default function TotpEnrollDialog({
     }
     setLoading(true);
     try {
-      const res = await httpClient.regenerateTotpRecoveryCodes(code.trim());
+      const res = await backendClient.regenerateTotpRecoveryCodes(code.trim());
       setRecoveryCodes(res.recovery_codes || []);
       changedRef.current = true;
       setStep('recovery');
@@ -151,7 +151,7 @@ export default function TotpEnrollDialog({
     }
     setLoading(true);
     try {
-      await httpClient.disableTotp(code.trim());
+      await backendClient.disableTotp(code.trim());
       changedRef.current = true;
       toast.success(t('account.totpDisabledSuccess'));
       closeDialog();

@@ -59,6 +59,29 @@ def _utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _check_once_times(values, stored=None):
+    """Reject new past occurrences and identify starts whose old time is retired."""
+    if 'triggers' not in values and 'timezone' not in values:
+        return set()
+
+    def occurrences(definition):
+        return {
+            (trigger.get('start'), run_at_instant(trigger['run_at'], definition.get('timezone')))
+            for trigger in triggers_of(definition, 'schedule')
+            if trigger.get('run_at')
+        }
+
+    # An unchanged start may already have fired. A timezone edit alone can
+    # move the same wall clock to a different instant.
+    previous = stored or {}
+    before, after = occurrences(previous), occurrences({**previous, **values})
+    now = datetime.now(timezone.utc)
+    for _, instant in after - before:
+        if instant <= now:
+            raise ValueError('once run_at must be in the future')
+    return {key for key, _ in before - after}
+
+
 def _notify_inflight(workspace):
     try:
         from ....utils.inflight import inflight_hub
@@ -222,6 +245,7 @@ class WorkflowService:
         values = self.definition_values(data)
         self.check_masked(values.get('graph'))
         self.check_grants(context, None, values.get('graph'))
+        _check_once_times(values)
         values.setdefault('name', 'New Workflow')
         values.setdefault('emoji', '🔄')
         async with self.ap.persistence_mgr.tenant_write_uow(workspace_uuid, operation='workflow.version'):
@@ -262,13 +286,23 @@ class WorkflowService:
     async def update_workflow(self, context, workflow_uuid, workflow_data, *, note=None):
         workspace = require_workspace_uuid(context)
         model = persistence_workflow.Workflow
+        notify = None
         async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.version') as uow:
             await uow.execute(
                 sqlalchemy.update(model)
                 .where(model.workspace_uuid == workspace, model.uuid == workflow_uuid)
                 .values(updated_at=model.updated_at)
             )
-            stored, values = await self._update_definition(context, workflow_uuid, workflow_data, note)
+            stored, values, retired = await self._update_definition(context, workflow_uuid, workflow_data, note)
+            if retired:
+                from ....persistence.repositories.schedule import SchedulerRepository
+
+                repository = getattr(getattr(self.ap, 'scheduler_mgr', None), 'repository', None)
+                if repository is None:
+                    repository = SchedulerRepository(self.ap.persistence_mgr)
+                notify = await repository.retire_workflow_occurrences(uow, workspace, workflow_uuid, retired)
+        if notify:
+            await notify()
         changed = {key for key, value in values.items() if stored.get(key) != value}
         if changed - {'triggers'}:
             workflow_usage.workflow_saved(
@@ -299,6 +333,7 @@ class WorkflowService:
         if 'graph' in values:
             self.check_masked(values['graph'])
             self.check_grants(context, stored['graph'], values['graph'])
+        retired = _check_once_times(values, stored)
         if values:
             if {'graph', 'name', 'timezone'} & set(values):
                 # Workflows saved before version history get their current definition kept first.
@@ -315,7 +350,7 @@ class WorkflowService:
             )
             if {'graph', 'name', 'timezone'} & set(values):
                 await self._save_version(context, workflow_uuid, note=note)
-        return stored, values
+        return stored, values, retired
 
     # Version history
 
@@ -486,6 +521,7 @@ class WorkflowService:
         repository = getattr(scheduler_mgr, 'repository', None) if scheduler_mgr is not None else None
         if repository is None:
             return
+        from ....persistence.repositories.schedule import WorkflowProjectionSuperseded
         from ....schedule.reconciler import WorkflowScheduleReconciler
 
         nodes: list[dict] = []
@@ -535,7 +571,13 @@ class WorkflowService:
                     node['schedule_type'] = 'cron'
                     node['cron_expression'] = str(trigger['cron'])
                 nodes.append(node)
-        await WorkflowScheduleReconciler(repository).reconcile_workflow(workspace_uuid, workflow_uuid, nodes)
+        if workflow is not None and workflow.get('config_revision') is not None:
+            repository = repository.for_workflow_revision(workflow_uuid, workflow['config_revision'])
+        try:
+            await WorkflowScheduleReconciler(repository).reconcile_workflow(workspace_uuid, workflow_uuid, nodes)
+        except WorkflowProjectionSuperseded:
+            # The winning save (or deletion) reconciles the full set of starts.
+            return
 
     @staticmethod
     def check_masked(graph):

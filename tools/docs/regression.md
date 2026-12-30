@@ -877,6 +877,8 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Model providers](../../tests/daily/semantic/test_provider_lifecycle.py) | Default model references, stale edits across model families, rollback and cache eviction after a batch deletion |
 | [Model dispatch](../../tests/daily/semantic/test_model_dispatch.py) | Provider edits, model moves and rollback through Workflow requests, usage records, embeddings and reranking |
 | [Model import histories](../../tests/daily/semantic/test_catalog_sequences.py) | After each create, edit, delete, rollback, retry, endpoint change or restart, compare an independent catalog with stored rows, visible IDs, workflow requests and usage attribution |
+| [Index equivalence](../../tests/daily/semantic/test_index_equivalence.py) | Compare edited passages with the same final Markdown published directly, including ordered hits, citations and neighboring passages |
+| [Index histories](../../tests/daily/semantic/test_index_history.py) | Track revisions, published passage IDs and Agent-visible search after lost indexing replies, retries, restarts and same-name recreation |
 | [Index recovery](../../tests/daily/semantic/test_index_restart.py) | Reload after interrupted ingestion or a lost deletion reply, stale generations, and stable passage IDs across incremental edits |
 | [Library lifecycle](../../tests/daily/semantic/test_library_lifecycle.py) | Retrieval settings across warm Core instances, vector rebuilds after partial failures and late results after same-name recreation |
 | [Workspace search](../../tests/daily/semantic/test_search_settings.py) | Workspace provider changes between assistant rounds, connection probes with a warm or cold cache and recovery after unsuccessful responses |
@@ -887,13 +889,18 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Workspace Chats](../../tests/daily/semantic/test_workspace_chats.py) | Same-name Chats in separate workspaces, concurrent binding edits, live Query policies and retirement after the last bot moves |
 | [Workflow data](../../tests/daily/semantic/test_data_flow.py) | Item positions, missing and typed answers, import failures, branch priority and delivered text |
 | [Run recovery](../../tests/daily/semantic/test_run_lifecycle.py) | Completed tool results across event pages and which interrupted questions can be asked again |
+| [Retry equivalence](../../tests/daily/semantic/test_retry_equivalence.py) | Compare a structured text retry with undo followed by a fresh turn at the transcript and Runner boundaries |
+| [Retry histories](../../tests/daily/semantic/test_retry_history.py) | Check both users' transcripts and Runner requests after queue saturation, retry, undo, reset and restart |
 | [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
 | [Session metamorphic checks](../../tests/daily/semantic/test_session_relations.py) | Compare a conversation with its per-member partition, the live summaries with a resumed backfill, and the history before and after redelivery. A distinct message on a reused event must still add one credit. |
 | [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
+| [Reporting transformations](../../tests/daily/semantic/test_reporting_relations.py) | Compare assistant exports across equivalent time zones and page boundaries, recombine usage windows and check provider totals through Chat and Workflow calls |
 | [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
 | [Interrupted workflows](../../tests/daily/semantic/test_interrupted_workflows.py) | History cleanup during waits, local and elapsed memory expiry after a delay, interleaved messages and cancellation in a shared chat |
+| [One-time schedules](../../tests/daily/semantic/test_schedule_relations.py) | Express the same instant in different time zones and compare dispatch, receipts and restart behavior |
 | [Scheduled workflows](../../tests/daily/semantic/test_scheduled_workflows.py) | Local intervals after midnight, pause and restore, delivery to edited targets, version pins and receipts matched to persisted executions |
+| [Workflow schedule histories](../../tests/daily/semantic/test_workflow_schedule_history.py) | Match workflow edits and version restoration to scheduler identity, manual pause and resume during a save, restart and the exact set of dispatchable starts |
 | [Task receipts](../../tests/daily/semantic/test_task_publication.py) | Keyed redelivery on separate connections, competing run links and published file contents after restart |
 | Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
 | Schedules | Local clock changes and repeated times, missed intervals, remaining runs and delivery records |
@@ -905,6 +912,32 @@ ones on the same file. The workflow calls a local recording requester.
 Hypothesis reports adjacent actions as events and shrinks failing histories.
 Replay the same commit and seed with the command below, or run just
 `tests/daily/semantic/test_catalog_sequences.py` without the full-suite flag.
+
+Each guided state machine runs all 40 random histories before any replay.
+The planner records the shortest paths to reachable adjacent actions in
+its reference state, using the same step limit as the random test. It
+replays one regression first, then selects the path that covers the most
+missing pairs, breaking ties by length and name. It extends that path while
+a legal next action would close another gap. Each history starts with
+fresh storage and checks the same business invariants at every step.
+
+| State machine | Steps | Extra histories (maximum) | First replay |
+| --- | ---: | ---: | --- |
+| Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
+| Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
+| Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
+| Retry | 8 | 24 | Answer, reject a retry at capacity and retry after release |
+
+Set `LANGBOT_GUIDANCE_DIR` to an existing directory for local reports.
+Daily uploads one `<machine>-guidance.json` for each state machine. Each
+report contains the seed, commit, valid random hits, plan, completed count
+and remaining pairs. Slot numbers are zero-based within a machine. The
+legacy `LANGBOT_CATALOG_GUIDANCE` file still works for a catalog-only run.
+On a guided failure, `plan[completed]` identifies the failing history. Only
+completed histories close gaps. The job rejects a missing or inconsistent
+report but permits gaps when a budget is exhausted. Coverage measures
+adjacent business actions, including the first action, within the model
+and step limits. It does not measure source lines or all possible values.
 
 The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
 providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find
@@ -953,7 +986,6 @@ the account forms themselves.
 | [Concurrent bot and pipeline editors](../../web/tests/daily/editors.spec.ts) | Daily | Verify that an old description cannot undo a rename, stale routes and runner drafts cannot change live replies, and an old skill toggle cannot restore a disabled plugin preference. Tool preferences use a separate revision from the main form. |
 | [Concurrent resource editors](../../web/tests/daily/editors.spec.ts) | Daily | Two accounts edit the same model provider, knowledge base, workflow or schedule. Two tabs race on the same ID. Verify one winner, a retained draft, a reload and retry, and no extra history. Also lose an acknowledged response, pause and delete a task, recreate its name and confirm a restore against an outdated workflow. |
 | [Workspace assistant](../../web/tests/daily/assistant.spec.ts) | Daily | Verify the model input after a restart or model change, switch conversations, save an approval mode, export and retract feedback, and check unsent drafts and disabled sandbox status. |
-| [Knowledge migration](../../web/tests/daily/migration.spec.ts) and [dismissal](../../web/tests/daily/dismissal.spec.ts) | Daily | Use separate local databases for the two decisions. Closing the prompt defers it. Import two archives with different retrieval settings, reject a stale second submission and verify IDs after restart. Dismissal leaves the current library alone. |
 | [Idle plugin recovery](../../web/tests/daily/restore.spec.ts) | Daily | Dismiss an idle notice, restore one installation then the rest. Verify installation IDs, stored configuration, a real local delivery, FAQ data and a read-only upload preview. |
 | [Sharing previews](../../web/tests/daily/sharing.spec.ts) | Daily | Search a local prompt catalogue, cancel or save changes, then verify the model input after restart. Compare sharing previews to saved workflows and unsaved drafts. No publishing endpoint is provided. |
 | [Local registration](../../web/tests/daily/registration.spec.ts) | Daily | Create the first owner from the UI on an empty instance. Check password changes, recovery, and continuity of workspace identity across restart. |
@@ -1072,13 +1104,10 @@ Runner turn and unchanged notification settings. Only these requests declare
 run-local log expectations, one occurrence per fingerprint within the request
 window. Other failures still block the job.
 
-The knowledge migration and plugin recovery fixtures populate only their
-own disposable SQLite databases. They recreate the state left by an older
-installation or a completed idle sweep. The tests exercise recovery in the
-current product. They do not run a previous release or the idle sweeper.
-The prompt catalogue, execution model and plugin callback are local peers.
-All four features are Daily-only. Use `python tools/ci_core_tests.py suggest
---paths web/tests/daily/knowledge-migration.ts` to find both migration checks.
+The Daily plugin recovery fixture recreates the state left by a completed
+idle sweep in its own disposable SQLite database. It exercises recovery
+without running the idle sweeper. The prompt catalogue, execution model
+and plugin callback are local peers.
 
 #### Replaying generated browser actions
 

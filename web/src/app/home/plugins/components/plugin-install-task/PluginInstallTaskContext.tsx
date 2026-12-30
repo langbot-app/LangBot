@@ -6,7 +6,7 @@ import React, {
   useRef,
   useEffect,
 } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { showPluginEnablementHint } from './plugin-enablement-hint';
@@ -325,7 +325,7 @@ export function PluginInstallTaskProvider({
       if (intervalRefs.current.has(taskKey)) return;
 
       const interval = setInterval(() => {
-        httpClient
+        backendClient
           .getAsyncTask(taskId)
           .then((res: AsyncTask) => {
             // Ignore late responses from a dismissed or completed task.
@@ -452,7 +452,9 @@ export function PluginInstallTaskProvider({
    */
   const syncTasksFromBackend = useCallback(async () => {
     try {
-      const resp = await httpClient.getAsyncTasks({ kind: 'plugin-operation' });
+      const resp = await backendClient.getAsyncTasks({
+        kind: 'plugin-operation',
+      });
       const backendTasks = (resp.tasks || []).filter((t: AsyncTask) =>
         isPluginInstallTask(t.name),
       );

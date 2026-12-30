@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { httpClient } from '@/app/infra/http';
+import { backendClient } from '@/app/infra/http';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { appendMessageRoutingTemplate } from './message-routing-template';
@@ -21,7 +21,7 @@ export function useDraftReplies(creating: boolean) {
   useEffect(() => {
     if (!creating) return;
     let active = true;
-    httpClient
+    backendClient
       .getPipelines()
       .then(({ pipelines }) => {
         if (!active) return;
@@ -56,7 +56,7 @@ export function useDraftReplies(creating: boolean) {
     if (!choices?.length) return [];
     let id = selected;
     if (!id) {
-      const created = await httpClient.createPipeline({
+      const created = await backendClient.createPipeline({
         name,
         description: '',
         config: {},

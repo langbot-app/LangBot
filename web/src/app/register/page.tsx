@@ -21,7 +21,7 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { useEffect, useState } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { useNavigate } from 'react-router-dom';
 import { Mail, Lock, Loader2, Info, Layers } from 'lucide-react';
 import {
@@ -57,13 +57,13 @@ export default function Register() {
   });
 
   useEffect(() => {
-    httpClient
+    backendClient
       .checkIfInited()
       .then((res) => {
         if (res.initialized) navigate('/login');
       })
       .catch(() => {});
-    httpClient
+    backendClient
       .getAccountInfo()
       .then((info) =>
         setPasswordRegistrationEnabled(info.password_login_enabled !== false),
@@ -76,7 +76,7 @@ export default function Register() {
   }
 
   function handleRegister(username: string, password: string) {
-    httpClient
+    backendClient
       .initUser(username, password)
       .then(() => {
         toast.success(t('register.initSuccess'));
@@ -97,7 +97,7 @@ export default function Register() {
       const redirectUri = `${currentOrigin}/auth/space/callback`;
 
       // Get the authorization URL from backend
-      const response = await httpClient.getSpaceAuthorizeUrl(redirectUri);
+      const response = await backendClient.getSpaceAuthorizeUrl(redirectUri);
 
       // Redirect to Space authorization page
       window.location.href = spaceLink(response.authorize_url, 'register');

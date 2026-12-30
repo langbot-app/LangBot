@@ -15,7 +15,7 @@ import type {
   BuiltinCommandDescriptor,
   CommandPermission,
 } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
 import {
@@ -70,7 +70,7 @@ export function useBuiltinCommands() {
   useEffect(() => {
     if (cached) return;
     let cancelled = false;
-    httpClient
+    backendClient
       .getBuiltinCommands()
       .then(({ commands: list }) => {
         cached = list;

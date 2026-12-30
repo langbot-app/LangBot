@@ -7,6 +7,7 @@ Callers receive domain records and never need to inspect the active dialect.
 from __future__ import annotations
 
 import contextlib
+import copy
 import datetime
 import inspect
 import typing
@@ -22,6 +23,7 @@ from ...entity.persistence.schedule import (
     ScheduledTaskRunTarget,
     ScheduledWorkspaceCounter,
 )
+from ...entity.persistence.workflow import Workflow
 from ..datetime_utils import as_naive_utc
 from ..dialect import reserve_write_lock, upsert_insert
 from ..tenant_uow import TenantUnitOfWork
@@ -44,6 +46,10 @@ def _as_dict(value: typing.Any) -> dict[str, typing.Any]:
     raise TypeError('scheduled task values must be a mapping')
 
 
+class WorkflowProjectionSuperseded(Exception):
+    """A newer workflow definition now owns the schedule projection."""
+
+
 class SchedulerRepository:
     """CRUD, dispatch indexing, CAS claiming and run completion in one API."""
 
@@ -53,11 +59,37 @@ class SchedulerRepository:
             persistence.get_db_engine() if callable(getattr(persistence, 'get_db_engine', None)) else persistence
         )
         self._after_commit: list[typing.Callable[..., typing.Any]] = []
+        self._workflow_revision: tuple[str, str] | None = None
         if after_commit is not None:
             self._after_commit.append(after_commit)
 
     def register_after_commit(self, callback: typing.Callable[..., typing.Any]) -> None:
         self._after_commit.append(callback)
+
+    def for_workflow_revision(self, workflow_uuid: str, revision: str) -> SchedulerRepository:
+        """Bind a single projection without changing the shared scheduler."""
+        projection = copy.copy(self)
+        projection._workflow_revision = (workflow_uuid, revision)
+        return projection
+
+    @contextlib.asynccontextmanager
+    async def _edit_uow(self, workspace_uuid: str):
+        async with self._write_uow(workspace_uuid) as uow:
+            if self._workflow_revision is not None:
+                # A workflow can change after the reconciler snapshots its starts.
+                # Lock the source before the task, including new and archived starts.
+                workflow_uuid, expected = self._workflow_revision
+                await reserve_write_lock(
+                    uow, self.engine, Workflow, Workflow.workspace_uuid == workspace_uuid, sa.false()
+                )
+                current = await uow.execute(
+                    sa.select(Workflow.config_revision)
+                    .where(Workflow.workspace_uuid == workspace_uuid, Workflow.uuid == workflow_uuid)
+                    .with_for_update()
+                )
+                if current.scalar_one_or_none() != expected:
+                    raise WorkflowProjectionSuperseded
+            yield uow
 
     async def _notify(self, task: ScheduledTask | None) -> None:
         if task is None:
@@ -172,7 +204,21 @@ class SchedulerRepository:
         data.setdefault('schedule_version', 1)
         data.setdefault('recent_runs_json', [])
         self._normalize_values(data)
-        async with self._write_uow(workspace_uuid) as uow:
+        async with self._edit_uow(workspace_uuid) as uow:
+            if (
+                self._workflow_revision is not None
+                and data['owner_type'] == 'workflow'
+                and data.get('owner_ref') == self._workflow_revision[0]
+                and data.get('owner_key')
+            ):
+                # Two projections of the same revision may both have seen an empty list.
+                # Recheck under the source lock without resetting a pause or the next tick.
+                query = self._owner_query(workspace_uuid, 'workflow', data['owner_ref'], data['owner_key'])
+                existing = (await uow.execute(query.with_for_update())).scalar_one_or_none()
+                if existing is not None:
+                    if existing.status == 'archived':
+                        raise ScheduleChanged('Schedule was archived during projection')
+                    return existing
             task = ScheduledTask(**data)
             uow.session.add(task)
             await uow.flush()
@@ -193,20 +239,21 @@ class SchedulerRepository:
                 )
             ).scalar_one_or_none()
 
+    @staticmethod
+    def _owner_query(workspace_uuid: str, owner_type: str, owner_ref: str, owner_key: str):
+        return sa.select(ScheduledTask).where(
+            ScheduledTask.workspace_uuid == workspace_uuid,
+            ScheduledTask.owner_type == owner_type,
+            ScheduledTask.owner_ref == owner_ref,
+            ScheduledTask.owner_key == owner_key,
+        )
+
     async def get_task_by_owner_key(
         self, workspace_uuid: str, owner_type: str, owner_ref: str, owner_key: str
     ) -> ScheduledTask | None:
         async with self._read_uow(workspace_uuid) as uow:
-            return (
-                await uow.execute(
-                    sa.select(ScheduledTask).where(
-                        ScheduledTask.workspace_uuid == workspace_uuid,
-                        ScheduledTask.owner_type == owner_type,
-                        ScheduledTask.owner_ref == owner_ref,
-                        ScheduledTask.owner_key == owner_key,
-                    )
-                )
-            ).scalar_one_or_none()
+            query = self._owner_query(workspace_uuid, owner_type, owner_ref, owner_key)
+            return (await uow.execute(query)).scalar_one_or_none()
 
     async def list_tasks(self, workspace_uuid: str, *, include_archived: bool = False) -> list[ScheduledTask]:
         async with self._read_uow(workspace_uuid) as uow:
@@ -245,7 +292,7 @@ class SchedulerRepository:
         changes.update(kwargs)
         changes.pop('workspace_uuid', None)
         self._normalize_values(changes)
-        async with self._write_uow(workspace_uuid) as uow:
+        async with self._edit_uow(workspace_uuid) as uow:
             task = await self._locked_task(uow, workspace_uuid, task_uuid, expected_version)
             if task is None:
                 return None
@@ -274,6 +321,33 @@ class SchedulerRepository:
     async def pause_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
         return await self.update_task(workspace_uuid, task_uuid, manual_paused=True, status='paused', next_run_at=None)
 
+    async def retire_workflow_occurrences(self, uow, workspace_uuid, workflow_uuid, starts):
+        """Invalidate old one-shot versions before a concurrent resume can override a source edit."""
+        result = await uow.execute(
+            sa.select(ScheduledTask)
+            .where(
+                ScheduledTask.workspace_uuid == workspace_uuid,
+                ScheduledTask.owner_type == 'workflow',
+                ScheduledTask.owner_ref == workflow_uuid,
+                ScheduledTask.owner_key.in_(starts),
+                ScheduledTask.schedule_type == 'once',
+                ScheduledTask.status != 'archived',
+            )
+            .order_by(ScheduledTask.uuid)
+            .with_for_update()
+        )
+        rows = result.scalars().all()
+        # The normal projection reuses the identity and any manual pause.
+        changes = dict(self._archive('workflow_start_deleted'), user_overridden_schedule=False)
+        for task in rows:
+            await self._apply_update(uow, task, changes, None)
+
+        async def notify():
+            for task in rows:
+                await self._notify(task)
+
+        return notify
+
     async def resume_task(
         self,
         workspace_uuid: str,
@@ -293,7 +367,14 @@ class SchedulerRepository:
         }
         if run_at is not _UNSET:
             values['run_at'] = run_at
-        return await self.update_task(workspace_uuid, task_uuid, values, expected_version=expected_version)
+
+        async def mark_resume(_, task):
+            if task.owner_type == 'workflow' and task.schedule_type == 'once' and run_at is not _UNSET:
+                task.user_overridden_schedule = True
+
+        return await self.update_task(
+            workspace_uuid, task_uuid, values, expected_version=expected_version, before_commit=mark_resume
+        )
 
     @staticmethod
     def _archive(reason):

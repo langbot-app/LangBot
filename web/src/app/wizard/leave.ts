@@ -1,4 +1,4 @@
-import { httpClient, systemInfo } from '@/app/infra/http';
+import { backendClient, systemInfo } from '@/app/infra/http';
 
 /**
  * Record how the quick start ended and forget its progress, so re-entering it
@@ -6,10 +6,10 @@ import { httpClient, systemInfo } from '@/app/infra/http';
  */
 export async function leaveWizard(status: 'skipped' | 'completed') {
   if (systemInfo.wizard_status === 'none') {
-    await httpClient.updateWizardStatus(status);
+    await backendClient.updateWizardStatus(status);
     systemInfo.wizard_status = status;
   }
-  await httpClient.saveWizardProgress({
+  await backendClient.saveWizardProgress({
     step: 0,
     selected_scenario: null,
     selected_adapter: null,

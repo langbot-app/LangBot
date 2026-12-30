@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronDown, Loader2 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { getCurrentWorkspaceSnapshot } from '@/app/infra/http/currentWorkspaceStore';
 import MigrationInstallProgress from './MigrationInstallProgress';
 import { migrationIssueKey } from './pipeline-migration-issues';
@@ -98,7 +98,7 @@ export default function PipelineMigration({
       setLoading(true);
       setPreviewError(false);
       try {
-        const response = await httpClient.getPipelineMigrationPreview({
+        const response = await backendClient.getPipelineMigrationPreview({
           signal: controller.current?.signal,
         });
         if (!isCurrent() || generation !== previewGeneration.current) return;
@@ -227,7 +227,7 @@ export default function PipelineMigration({
     };
     try {
       const { task_id, pipeline_uuids } =
-        await httpClient.executePipelineMigration(
+        await backendClient.executePipelineMigration(
           { confirmed: true, all: true, install_plugins: installPlugins },
           { signal: controller.current?.signal },
         );
@@ -261,7 +261,7 @@ export default function PipelineMigration({
       const poll = async () => {
         if (!isCurrent()) return;
         try {
-          const task = await httpClient.getAsyncTask(task_id, {
+          const task = await backendClient.getAsyncTask(task_id, {
             signal: controller.current?.signal,
           });
           if (!isCurrent()) return;

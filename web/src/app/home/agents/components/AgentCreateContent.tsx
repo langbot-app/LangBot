@@ -17,8 +17,7 @@ import {
   SquareTerminal,
   Waypoints,
 } from 'lucide-react';
-import { useCurrentWorkspace, userInfo } from '@/app/infra/http';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient, useCurrentWorkspace, userInfo } from '@/app/infra/http';
 import type {
   AgentKind,
   GetAgentMetadataResponseData,
@@ -255,7 +254,7 @@ export default function AgentCreateContent({
   useEffect(() => {
     if (!loadMetadata) return;
     let cancelled = false;
-    httpClient
+    backendClient
       .getAgentMetadata()
       .then((data) => {
         if (!cancelled) setMetadata(data);
@@ -349,7 +348,7 @@ export default function AgentCreateContent({
     try {
       if (kind === 'workflow') {
         // The canvas offers templates for a new, empty graph.
-        const { workflow } = await httpClient.createWorkflow({
+        const { workflow } = await backendClient.createWorkflow({
           ...values,
           graph: presetGraph('blank', t),
         });
@@ -363,7 +362,7 @@ export default function AgentCreateContent({
       const permissions = runner.startsWith('plugin:')
         ? { allowed_workspace_operations: [] }
         : {};
-      const { uuid } = await httpClient.createAgent({
+      const { uuid } = await backendClient.createAgent({
         ...values,
         kind,
         ...(kind === 'pipeline'

@@ -25,8 +25,7 @@ import {
 } from '@/app/infra/entities/form/dynamic';
 import { UUID } from 'uuidjs';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { systemInfo } from '@/app/infra/http';
+import { backendClient, systemInfo } from '@/app/infra/http';
 import { useDraftReplies } from './use-draft-replies';
 import ManualBotFlow from './ManualBotFlow';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
@@ -520,7 +519,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         return;
       }
 
-      const { bot } = await httpClient.getBot(initBotId);
+      const { bot } = await backendClient.getBot(initBotId);
       if (signal.aborted) return;
       revision.current = bot.config_revision;
       // Reset the dirty baseline before applying a route draft from a deep link.
@@ -572,8 +571,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     // Only existing bots need processor and workflow choices for routing.
     if (initBotId) {
       const [agentsRes, workflowsRes] = await Promise.all([
-        httpClient.getAgents(),
-        httpClient.getWorkflows().catch(() => ({ workflows: [] })),
+        backendClient.getAgents(),
+        backendClient.getWorkflows().catch(() => ({ workflows: [] })),
       ]);
       if (signal.aborted) return;
       // Workflows are listed with the other processors so route cards can name them.
@@ -588,7 +587,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         })),
       ]);
     }
-    const adaptersRes = await httpClient.getAdapters();
+    const adaptersRes = await backendClient.getAdapters();
     if (signal.aborted) return;
     setCommandCapabilities(
       Object.fromEntries(
@@ -818,7 +817,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
 
     try {
       newBot.event_bindings = await replies.bindingsForDraft(newBot.name);
-      const res = await httpClient.createBot(newBot);
+      const res = await backendClient.createBot(newBot);
       void refreshPipelines();
       toast.success(t('bots.createSuccess'));
       onNewBotCreated(res.uuid);
@@ -868,7 +867,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
           adapter_config: values.adapter_config,
           enable: true,
         };
-    httpClient
+    backendClient
       .updateBot(initBotId, updateBot, revision.current)
       .then((result) => {
         revision.current = result?.revision ?? revision.current;

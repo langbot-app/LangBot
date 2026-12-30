@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 
 import ProviderForm from '@/app/home/components/models-dialog/component/provider-form/ProviderForm';
 import type { ScannedProviderModel } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -109,7 +109,7 @@ export default function OwnModelSetup({
       onSelectionChange(null);
 
       try {
-        const response = await httpClient.scanProviderModels(uuid, 'llm');
+        const response = await backendClient.scanProviderModels(uuid, 'llm');
         const availableModels = response.models.filter(
           (model) => model.type === 'llm' && !model.already_added,
         );

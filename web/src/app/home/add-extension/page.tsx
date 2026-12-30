@@ -44,11 +44,12 @@ import {
 } from '@/components/ui/tooltip';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useCurrentWorkspace } from '@/app/infra/http';
-import { httpClient, systemInfo } from '@/app/infra/http/HttpClient';
 import {
+  backendClient,
   getCloudServiceClient,
   getCloudServiceClientSync,
+  systemInfo,
+  useCurrentWorkspace,
 } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { toast } from 'sonner';
@@ -509,7 +510,7 @@ function AddExtensionContent() {
     if (extensionsReached) return;
     setPluginInstallStatus(PluginInstallStatus.INSTALLING);
     const pluginDisplayName = `${installInfo.plugin_author}/${installInfo.plugin_name}`;
-    httpClient
+    backendClient
       .installPluginFromMarketplace(
         installInfo.plugin_author,
         installInfo.plugin_name,
@@ -687,8 +688,8 @@ function AddExtensionContent() {
     // Releases need api.github.com, which is often unreachable from
     // mainland China; branches go through git info/refs and the mirrors.
     const [releasesResult, refsResult] = await Promise.allSettled([
-      httpClient.getGithubReleases(githubURL.trim()),
-      httpClient.getGithubRefs(githubURL.trim()),
+      backendClient.getGithubReleases(githubURL.trim()),
+      backendClient.getGithubRefs(githubURL.trim()),
     ]);
     setFetchingReleases(false);
 
@@ -809,7 +810,7 @@ function AddExtensionContent() {
     }
     const pluginDisplayName = `${githubOwner}/${githubRepo}@${selectedBranch}`;
     const install = (allowIncompatible: boolean) =>
-      httpClient.installPluginFromGithubBranch(
+      backendClient.installPluginFromGithubBranch(
         githubOwner,
         githubRepo,
         selectedBranch,
@@ -851,7 +852,7 @@ function AddExtensionContent() {
 
     try {
       const skillInfo = parseGithubSkillMdUrl(githubURL);
-      const result = await httpClient.previewSkillInstallFromGithub(
+      const result = await backendClient.previewSkillInstallFromGithub(
         githubURL.trim(),
         skillInfo.owner,
         skillInfo.repo,
@@ -882,7 +883,7 @@ function AddExtensionContent() {
     setGithubInstallError(null);
 
     try {
-      const result = await httpClient.getGithubReleaseAssets(
+      const result = await backendClient.getGithubReleaseAssets(
         githubOwner,
         githubRepo,
         release.id,
@@ -926,7 +927,7 @@ function AddExtensionContent() {
     const owner = githubOwner;
     const repo = githubRepo;
     const install = (allowIncompatible: boolean) =>
-      httpClient.installPluginFromGithub(
+      backendClient.installPluginFromGithub(
         asset.id,
         release.id,
         owner,
@@ -965,7 +966,7 @@ function AddExtensionContent() {
       return;
     }
     try {
-      await httpClient.installSkillFromGithub(
+      await backendClient.installSkillFromGithub(
         githubURL.trim(),
         githubSkillInfo.owner,
         githubSkillInfo.repo,
