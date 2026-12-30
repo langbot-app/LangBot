@@ -39,8 +39,8 @@ class RecordingRequester(LocalRequester):
 
 
 @asynccontextmanager
-async def _workflow():
-    async with _catalog({}) as ap:
+async def _workflow(*, path=None):
+    async with _catalog({}, path=path) as ap:
         ap.calls = []
         ap.monitoring_service = SimpleNamespace(record_llm_call=AsyncMock(), record_embedding_call=AsyncMock())
         ap.model_mgr.requester_dict['local'] = RecordingRequester

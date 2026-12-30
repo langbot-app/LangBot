@@ -875,6 +875,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Concurrent edits](../../tests/daily/semantic/test_revisions.py) | Stale workflow and schedule changes, rollback and retry, dispatch after commit, [knowledge initialization racing with a newer save](../../tests/daily/semantic/test_knowledge_revisions.py) |
 | [Model providers](../../tests/daily/semantic/test_provider_lifecycle.py) | Default model references, stale edits across model families, rollback and cache eviction after a batch deletion |
 | [Model dispatch](../../tests/daily/semantic/test_model_dispatch.py) | Provider edits, model moves and rollback through Workflow requests, usage records, embeddings and reranking |
+| [Model import histories](../../tests/daily/semantic/test_catalog_sequences.py) | After each create, edit, delete, rollback, retry, endpoint change or restart, compare an independent catalog with stored rows, visible IDs, workflow requests and usage attribution |
 | [Index recovery](../../tests/daily/semantic/test_index_restart.py) | Reload after interrupted ingestion or a lost deletion reply, stale generations, and stable passage IDs across incremental edits |
 | [Library lifecycle](../../tests/daily/semantic/test_library_lifecycle.py) | Retrieval settings across warm Core instances, vector rebuilds after partial failures and late results after same-name recreation |
 | [Workspace search](../../tests/daily/semantic/test_search_settings.py) | Workspace provider changes between assistant rounds, connection probes with a warm or cold cache and recovery after unsuccessful responses |
@@ -895,6 +896,14 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Task receipts](../../tests/daily/semantic/test_task_publication.py) | Keyed redelivery on separate connections, competing run links and published file contents after restart |
 | Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
 | Schedules | Local clock changes and repeated times, missed intervals, remaining runs and delivery records |
+
+The model import state machine chooses enabled actions from its reference
+catalog and the last retryable change. Each generated history has at most
+10 steps. Restart closes the model manager and SQLite engine and opens new
+ones on the same file. The workflow calls a local recording requester.
+Hypothesis reports adjacent actions as events and shrinks failing histories.
+Replay the same commit and seed with the command below, or run just
+`tests/daily/semantic/test_catalog_sequences.py` without the full-suite flag.
 
 The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
 providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find
