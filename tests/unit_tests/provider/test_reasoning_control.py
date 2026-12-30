@@ -638,6 +638,42 @@ async def test_anthropic_history_promotes_thinking_blocks_instead_of_reasoning_c
     assert 'provider_specific_fields' not in args['messages'][0]
 
 
+@pytest.mark.parametrize(
+    'model_name',
+    [
+        'bedrock/anthropic.claude-sonnet-5-6-v1:0',
+        'bedrock/us.anthropic.claude-sonnet-5-6-v1:0',
+        'bedrock/invoke/global.anthropic.claude-opus-5-6-v1:0',
+    ],
+)
+@pytest.mark.asyncio
+async def test_bedrock_claude_history_replays_thinking_blocks(model_name):
+    request = _requester('', 'litellm-chat')
+    model = _runtime_model(request, name=model_name)
+    model.provider.token_mgr.get_token = lambda: 'test-token'
+    thinking_blocks = [{'type': 'thinking', 'thinking': '', 'signature': 'sig'}]
+    history = [
+        provider_message.Message(
+            role='assistant',
+            content='',
+            provider_specific_fields={'thinking_blocks': thinking_blocks},
+        )
+    ]
+
+    args = await request._build_completion_args(model, history)
+
+    assert args['messages'][0]['thinking_blocks'] == thinking_blocks
+
+
+def test_non_claude_bedrock_models_stay_unclassified():
+    request = _requester('', 'litellm-chat')
+
+    assert request._infer_reasoning_family_from_model_name('bedrock/amazon.nova-pro-v1:0') == ''
+    assert request._infer_reasoning_family_from_model_name('bedrock/us.anthropic.claude-sonnet-5-6-v1:0') == (
+        'anthropic'
+    )
+
+
 @pytest.mark.asyncio
 async def test_non_stream_anthropic_thinking_blocks_are_preserved(monkeypatch):
     request = _requester('anthropic', 'anthropic-messages')
