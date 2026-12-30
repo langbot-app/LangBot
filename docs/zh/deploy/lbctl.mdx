@@ -27,6 +27,15 @@ lbctl runtime trust opencode --yes
 
 用 `lbctl runtime revoke opencode --yes` 撤销授权。改变授权集合会重连本地节点并中断其运行中的任务，请先等待任务结束。升级 CLI 后，已运行的实例可能需要重启一次以加载新功能。签名清单与自定义规格请使用显式策略。
 
+### 从 WebUI 添加运行时
+
+1. 在工作区打开「运行时」，添加运行时并命名。新配对默认仅本人可选，按需共享给工作区。机主绑定的 Agent 或聊天流水线仍会响应其已有事件，授权前请确认谁可以触发它、附件会送到哪里。
+2. 在装有 lbctl 的目标机器上核对 Core 的 HTTPS 地址，执行面板复制的一次性命令。配对码 5 分钟内有效，请勿转发。脚本可用 `--code-stdin` 从标准输入读取配对码。
+3. 核对本机程序路径和参数，输入允许执行的程序 ID。直接回车可先连接，稍后再批准。Codex 需要 `codex-acp`，Claude Code 需要 `claude-agent-acp`。面板显示程序状态，不显示凭据或本机路径。
+4. 从已批准的程序创建 Agent，或在现有 Agent、聊天流水线中选择机器和程序。保存后发送测试消息。两台机器都有同一个程序时，任务只会发往选定机器。离线会保留绑定，重连不会自动重放未完成的任务。
+
+配对命令在前台运行。按 Ctrl+C 断开，使用 `lbctl runtime connect` 重连。可在另一个终端用 `lbctl runtime paired` 查看状态，用 `lbctl runtime trust codex --profile default` 预览，确认后再加 `--yes`。程序或批准状态变化可能触发重连并中断任务。撤销前先检查关联的 Agent、聊天流水线和在途任务。先在面板撤销，再在执行机运行 `lbctl runtime unpair --yes` 清除本机连接，工作文件仍保留。
+
 使用多进程部署时，请将设备授权、控制连接（`/api/v1/runtimes/ws`）、运行回调（`/api/v1/runtimes/runs/`）以及触发和控制这些任务的事件交给同一个 Core 进程处理。不同进程不共享连接和待确认的授权。
 
 ### 高级用法：显式策略

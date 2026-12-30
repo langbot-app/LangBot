@@ -27,6 +27,15 @@ The supervisor connects to the instance's loopback port with its existing local 
 
 Use `lbctl runtime revoke opencode --yes` to remove access. Changing the approved set reconnects the local node and interrupts its active runs. Finish pending work first. A CLI upgrade may require one instance restart to load the new supervisor. Use an explicit policy for a signed catalog or custom spec.
 
+### Pair a runtime from the WebUI
+
+1. Open Runtimes in your workspace and add a named runtime. Only you can select a new pairing by default. You can share it with the workspace. Agents and Chat pipelines bound to a personal runtime still respond to their configured events. Review who can trigger them and where files will go.
+2. Install lbctl on the execution machine. Verify the HTTPS address of Core and run the command copied from the panel. Keep the single-use code private. It expires in five minutes. Scripts can use `--code-stdin`.
+3. Review the executable paths and arguments on the machine. Enter the program IDs to approve or press Enter to connect without approving any. Codex needs `codex-acp` and Claude Code needs `claude-agent-acp`. The panel shows program status without local paths or credentials.
+4. Create an Agent from an approved program or select the machine and program in an existing Agent or Chat pipeline. Save and send a test message. If two machines offer the same program, only the selected one runs it. Going offline preserves the binding. Reconnecting does not replay interrupted work.
+
+The command runs in the foreground. Press Ctrl+C to disconnect. Use `lbctl runtime connect` to reconnect. In another terminal, use `lbctl runtime paired` to inspect the profile and `lbctl runtime trust codex --profile default` to preview approval. Add `--yes` to approve. Program or approval changes may reconnect the runtime and interrupt active runs. Before revoking access, check affected Agents, Chat pipelines and active runs. Revoke in the panel first, then run `lbctl runtime unpair --yes` on the machine. Working files stay on disk.
+
 Route device authorization, the control connection (`/api/v1/runtimes/ws`), run callbacks (`/api/v1/runtimes/runs/`) and the events that start or control these runs to the same Core process. Workers do not share live connections or pending approvals.
 
 ### Advanced deployment with an explicit policy

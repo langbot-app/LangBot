@@ -1464,8 +1464,68 @@ const esES = {
   },
   runtimeMachines: {
     tab: 'Entornos de ejecución',
+    description:
+      'Conecta tu equipo o un servidor del equipo y crea agentes con los programas que autorices.',
+    empty: 'Aún no hay equipos conectados o vinculados.',
+    pair: 'Vincular equipo',
+    revoke: 'Desvincular',
+    revokeTitle: '¿Desvincular {{id}}?',
+    revokeHint:
+      'El equipo se desconectará y las tareas en curso se interrumpirán. Vuelve a vincularlo para recuperar el acceso.',
+    online: 'En línea',
+    offline: 'Sin conexión',
+    paired: 'Vinculado',
+    lastSeen: 'Última conexión {{time}}',
+    approved: 'Autorizado',
+    unapproved: 'Instalado sin autorización',
+    missing: 'No detectado',
+    trustHint:
+      'Usa un equipo y una cuenta del sistema de confianza. Los agentes usan los permisos de esa cuenta.',
+    commandHint:
+      'Ejecuta este comando en {{id}}. No lo compartas. Al cerrar la ventana se invalida el código sin usar.',
+    copy: 'Copiar comando',
+    remaining: 'El comando de un solo uso caduca en {{time}}',
+    cancelPair: 'Cancelar vinculación',
+    url: 'URL de Core',
+    urlHint:
+      'Usa una URL HTTPS de confianza accesible desde el equipo. HTTP solo se permite en direcciones de bucle local.',
+    generate: 'Generar comando',
+    expired: 'El código ha caducado. Genera otro comando.',
+    loadFailed:
+      'No se pudo actualizar la lista de equipos. Inténtalo de nuevo.',
+    pairFailed:
+      'No se pudo generar el código. Comprueba el nombre y los permisos.',
+    cancelFailed:
+      'No se ha confirmado la cancelación. No compartas el comando hasta que caduque.',
+    revokeFailed:
+      'No se pudo desvincular. Actualiza la lista e inténtalo de nuevo.',
+    nameHint: 'Usa entre 1 y 64 caracteres, sin caracteres de control.',
+    local: 'En el equipo de Core',
+    private: 'Personal',
+    shared: 'Compartido',
+    share: 'Compartir con el espacio de trabajo',
+    privateHint:
+      'Solo tú puedes configurar agentes y flujos para usar este equipo. Los eventos del espacio pueden activarlos.',
+    sharedHint:
+      'Los miembros con permisos de edición pueden configurar agentes y flujos para ejecutarse aquí.',
+    pending: 'Esperando vinculación',
+    revoked: 'Revocado',
+    expiredStatus: 'Vinculación caducada',
+    adapter: 'Falta el adaptador',
+    offlineHint:
+      'Las asignaciones se conservan. Las tareas no cambian de equipo. Comprueba la conexión local.',
+    trust:
+      'Revisa el acceso en el equipo con {{command}} y añade --yes para autorizarlo.',
+    choose:
+      'Comprueba las rutas y los argumentos en la terminal. Introduce los ID de los programas o pulsa Intro para vincular sin autorizar.',
+    impact: 'Agentes {{agents}} · Flujos {{pipelines}} · En curso {{runs}}',
+    create: 'Crear agente',
     location:
       'Se ejecuta en {{target}}. Los mensajes, adjuntos y recursos autorizados pueden enviarse a este equipo.',
+    inUse:
+      'Quita las asignaciones y espera a que terminen las tareas antes de volver al uso personal.',
+    cancelPairHint:
+      'Al cancelar se invalida el comando de vinculación sin usar.',
   },
   common: {
     settingsChanged:

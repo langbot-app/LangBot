@@ -736,6 +736,14 @@ export default function RunnerSelect({
               {t('agents.selectedRunnerUnavailable')}
             </p>
           )}
+          <a
+            href="/home/runtimes"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline"
+          >
+            {t('runtimeMachines.tab')} <ExternalLink className="size-3" />
+          </a>
         </div>
       )}
       {!diagnosing && runnerProblem && (

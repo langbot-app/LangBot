@@ -1436,8 +1436,67 @@ const enUS = {
   },
   runtimeMachines: {
     tab: 'Runtimes',
+    description:
+      'Connect your computer or a team server and create agents using the programs you approve there.',
+    empty: 'No runtimes connected or paired yet.',
+    pair: 'Pair runtime',
+    revoke: 'Revoke',
+    revokeTitle: 'Revoke {{id}}?',
+    revokeHint:
+      'This disconnects the machine and interrupts its active runs. Pair it again to restore access.',
+    online: 'Online',
+    offline: 'Offline',
+    paired: 'Paired',
+    lastSeen: 'Last connected {{time}}',
+    approved: 'Authorized',
+    unapproved: 'Installed, not authorized',
+    missing: 'Not detected',
+    trustHint:
+      'Use a trusted machine and OS account. Agents run with that account’s permissions.',
+    commandHint:
+      'Run this command on {{id}}. Keep it private. Closing this dialog invalidates the unused code.',
+    copy: 'Copy command',
+    remaining: 'One-time command expires in {{time}}',
+    cancelPair: 'Cancel pairing',
+    url: 'Core URL',
+    urlHint:
+      'Use a trusted HTTPS URL reachable from the machine. HTTP is allowed only for loopback addresses.',
+    generate: 'Generate command',
+    expired: 'This code expired. Generate a new command.',
+    loadFailed: 'Could not refresh the runtime list. Try again.',
+    pairFailed:
+      'Could not generate a code. Check the name and your permissions.',
+    cancelFailed:
+      'Could not confirm cancellation. Keep the command private until it expires.',
+    revokeFailed: 'Could not revoke access. Refresh the list and try again.',
+    nameHint: 'Use 1–64 characters without control characters.',
+    local: 'On the Core host',
+    private: 'Personal',
+    shared: 'Shared',
+    share: 'Share with workspace',
+    privateHint:
+      'Only you can configure agents and pipelines to use this machine. Workspace events can still trigger them.',
+    sharedHint:
+      'Members with editing access can configure agents and pipelines to run on this machine.',
+    pending: 'Awaiting pairing',
+    revoked: 'Revoked',
+    expiredStatus: 'Pairing expired',
+    adapter: 'Adapter missing',
+    offlineHint:
+      'Bindings are retained. Jobs stay on this machine. Check the connection there.',
+    trust:
+      'Preview access on the machine with {{command}}, then add --yes to approve.',
+    choose:
+      'Review the paths and arguments in the terminal. Enter program IDs to approve, or press Enter to pair only.',
+    impact:
+      'Agents {{agents}} · Pipelines {{pipelines}} · Active runs {{runs}}',
+    create: 'Create agent',
     location:
       'Runs on {{target}}. Messages, attachments and authorized resources may reach this machine.',
+    inUse:
+      'Remove bindings and wait for active runs to finish before making this runtime personal.',
+    cancelPairHint:
+      'Cancelling invalidates the unused pairing command immediately.',
   },
   common: {
     settingsChanged:

@@ -1,0 +1,119 @@
+export const api = '/api/v1/runtimes';
+
+export interface RuntimeBinding {
+  uuid: string;
+  name: string;
+}
+
+export interface RuntimeList {
+  can_pair: boolean;
+  items: RuntimeMachine[];
+}
+
+export interface RuntimeMachine {
+  runtime_id: string;
+  name: string;
+  mine: boolean;
+  shared: boolean;
+  manageable: boolean;
+  status: 'pending' | 'online' | 'offline' | 'revoked' | 'expired';
+  agents: RuntimeBinding[];
+  pipelines: RuntimeBinding[];
+  active_runs: number;
+  missing_adapters: string[];
+  online: boolean;
+  paired: boolean;
+  lbctl_version: string;
+  detected: string[];
+  harnesses: string[];
+  last_seen: string | null;
+}
+
+export interface Pairing {
+  runtime_id: string;
+  code: string;
+  expires_in: number;
+}
+
+export function validName(name: string) {
+  const trimmed = name.trim();
+  return (
+    !!trimmed &&
+    [...trimmed].length <= 64 &&
+    !/[\p{C}\p{Z}]/u.test(trimmed.replaceAll(' ', '')) &&
+    !/\p{Cc}/u.test(name)
+  );
+}
+
+export function hasBindings(item: RuntimeMachine) {
+  return !!(item.agents.length || item.pipelines.length || item.active_runs);
+}
+
+export const programs: Record<string, string> = {
+  codex: 'Codex',
+  'claude-code': 'Claude Code',
+  opencode: 'OpenCode',
+  gemini: 'Gemini CLI',
+  kimi: 'Kimi Code CLI',
+};
+
+export function programList(item: RuntimeMachine) {
+  const names = [
+    ...new Set([
+      ...item.harnesses,
+      ...item.detected,
+      ...item.missing_adapters,
+      ...Object.keys(programs),
+    ]),
+  ];
+  return names.map((id) => ({
+    id,
+    name: Object.hasOwn(programs, id) ? programs[id] : id,
+    status: item.harnesses.includes(id)
+      ? ('approved' as const)
+      : item.missing_adapters.includes(id)
+        ? ('adapter' as const)
+        : item.detected.includes(id)
+          ? ('unapproved' as const)
+          : ('missing' as const),
+  }));
+}
+
+// Only emit single shell arguments. URL parsing alone accepts credentials,
+// whitespace, and characters that are significant to a command interpreter.
+export function pairingEndpoint(raw: string) {
+  if (
+    !/^https?:\/\/(?:[\w.-]+|\[[a-f0-9:]+\])(?::\d+)?(?:\/[\w./~-]*)?$/i.test(
+      raw,
+    )
+  )
+    return null;
+  try {
+    const url = new URL(raw);
+    const loopback =
+      url.hostname === 'localhost' ||
+      url.hostname === '[::1]' ||
+      (url.hostname.startsWith('127.') &&
+        /^127(?:\.\d+){3}$/.test(url.hostname));
+    if (url.protocol === 'http:' && !loopback) return null;
+    if (
+      url.port === '0' ||
+      raw.split('/').some((segment) => segment === '.' || segment === '..')
+    )
+      return null;
+    return url.origin + url.pathname.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+export function pairingCommand(endpoint: string, code: string) {
+  const url = pairingEndpoint(endpoint);
+  if (!url || !/^lbp_[A-Za-z0-9_-]{32}$/.test(code)) return null;
+  return (
+    'lbctl runtime pair --endpoint ' +
+    (url.includes('[') ? '"' + url + '"' : url) +
+    ' --code ' +
+    code
+  );
+}

@@ -571,6 +571,11 @@ function NavItems({
     <>
       {sectionItems.map((config) => {
         if (!isEntityCategory(config.id)) {
+          if (
+            config.id === 'runtimes' &&
+            !currentWorkspace?.permissions.includes('resource.view')
+          )
+            return null;
           if (config.id === 'add-extension' && !canManageResources) {
             return null;
           }

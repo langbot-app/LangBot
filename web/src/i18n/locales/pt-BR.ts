@@ -1474,8 +1474,68 @@ const ptBR = {
   },
   runtimeMachines: {
     tab: 'Ambientes de execução',
+    description:
+      'Conecte seu computador ou um servidor da equipe e crie agentes com os programas que você autorizar.',
+    empty: 'Nenhuma máquina conectada ou vinculada.',
+    pair: 'Parear ambiente',
+    revoke: 'Desvincular',
+    revokeTitle: 'Desvincular {{id}}?',
+    revokeHint:
+      'A máquina será desconectada e as tarefas em execução serão interrompidas. Vincule-a novamente para restaurar o acesso.',
+    online: 'Online',
+    offline: 'Offline',
+    paired: 'Vinculada',
+    lastSeen: 'Última conexão em {{time}}',
+    approved: 'Autorizado',
+    unapproved: 'Instalado sem autorização',
+    missing: 'Não detectado',
+    trustHint:
+      'Use uma máquina e uma conta do sistema confiáveis. Os agentes usam as permissões dessa conta.',
+    commandHint:
+      'Execute este comando em {{id}}. Não o compartilhe. Fechar esta janela invalida o código não utilizado.',
+    copy: 'Copiar comando',
+    remaining: 'O comando de uso único expira em {{time}}',
+    cancelPair: 'Cancelar vínculo',
+    url: 'URL do Core',
+    urlHint:
+      'Use uma URL HTTPS confiável acessível pela máquina. HTTP é permitido apenas em endereços de loopback.',
+    generate: 'Gerar comando',
+    expired: 'O código expirou. Gere um novo comando.',
+    loadFailed:
+      'Não foi possível atualizar a lista de máquinas. Tente novamente.',
+    pairFailed:
+      'Não foi possível gerar o código. Confira o nome e suas permissões.',
+    cancelFailed:
+      'Não foi possível confirmar o cancelamento. Não compartilhe o comando até expirar.',
+    revokeFailed:
+      'Não foi possível desvincular. Atualize a lista e tente novamente.',
+    nameHint: 'Use de 1 a 64 caracteres, sem caracteres de controle.',
+    local: 'No host do Core',
+    private: 'Pessoal',
+    shared: 'Compartilhado',
+    share: 'Compartilhar com o espaço de trabalho',
+    privateHint:
+      'Só você pode configurar agentes e fluxos para usar esta máquina. Eventos do espaço ainda podem acioná-los.',
+    sharedHint:
+      'Membros com acesso de edição podem configurar agentes e fluxos para execução nesta máquina.',
+    pending: 'Aguardando pareamento',
+    revoked: 'Revogado',
+    expiredStatus: 'Pareamento expirado',
+    adapter: 'Adaptador ausente',
+    offlineHint:
+      'Os vínculos são mantidos. As tarefas não mudam de máquina. Verifique a conexão local.',
+    trust:
+      'Confira o acesso na máquina com {{command}} e adicione --yes para autorizar.',
+    choose:
+      'Confira os caminhos e argumentos no terminal. Informe os IDs dos programas ou pressione Enter para apenas parear.',
+    impact: 'Agentes {{agents}} · Fluxos {{pipelines}} · Em execução {{runs}}',
+    create: 'Criar agente',
     location:
       'Execução em {{target}}. Mensagens, anexos e recursos autorizados podem ser enviados para esta máquina.',
+    inUse:
+      'Remova os vínculos e aguarde o fim das execuções antes de voltar ao uso pessoal.',
+    cancelPairHint:
+      'Ao cancelar, o comando de pareamento ainda não usado perde a validade.',
   },
   common: {
     settingsChanged:

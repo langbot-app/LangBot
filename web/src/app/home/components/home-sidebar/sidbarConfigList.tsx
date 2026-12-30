@@ -3,6 +3,7 @@ import i18n from '@/i18n';
 import {
   Zap,
   LayoutDashboard,
+  MonitorCog,
   Bot,
   Workflow,
   BookMarked,
@@ -78,6 +79,19 @@ export const sidebarConfigList = [
       en_US: 'https://langbot.app/docs/en/usage/pipelines/readme',
       zh_Hans: 'https://langbot.app/docs/zh/usage/pipelines/readme',
       ja_JP: 'https://langbot.app/docs/ja/usage/pipelines/readme',
+    },
+    section: 'home',
+  }),
+  new SidebarChildVO({
+    id: 'runtimes',
+    name: t('runtimeMachines.tab'),
+    icon: <MonitorCog className="text-blue-500" />,
+    route: '/home/runtimes',
+    description: t('runtimeMachines.description'),
+    helpLink: {
+      en_US: 'https://langbot.app/docs/en/deploy/lbctl',
+      zh_Hans: 'https://langbot.app/docs/zh/deploy/lbctl',
+      ja_JP: 'https://langbot.app/docs/ja/deploy/lbctl',
     },
     section: 'home',
   }),

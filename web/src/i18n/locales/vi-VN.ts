@@ -1436,8 +1436,64 @@ const viVN = {
   },
   runtimeMachines: {
     tab: 'Môi trường chạy',
+    description:
+      'Kết nối máy cá nhân hoặc máy chủ nhóm và tạo Agent từ các chương trình bạn cho phép.',
+    empty: 'Chưa có máy nào kết nối hoặc ghép nối.',
+    pair: 'Ghép nối máy',
+    revoke: 'Hủy liên kết',
+    revokeTitle: 'Hủy liên kết với {{id}}?',
+    revokeHint:
+      'Máy sẽ ngắt kết nối và các tác vụ đang chạy sẽ dừng. Ghép nối lại để khôi phục quyền truy cập.',
+    online: 'Trực tuyến',
+    offline: 'Ngoại tuyến',
+    paired: 'Đã ghép nối',
+    lastSeen: 'Kết nối lần cuối {{time}}',
+    approved: 'Đã cấp quyền',
+    unapproved: 'Đã cài, chưa cấp quyền',
+    missing: 'Không tìm thấy',
+    trustHint:
+      'Sử dụng máy và tài khoản hệ điều hành đáng tin cậy. Tác nhân chạy với quyền của tài khoản đó.',
+    commandHint:
+      'Chạy lệnh sau trên {{id}}. Không chia sẻ lệnh. Đóng hộp thoại sẽ vô hiệu hóa mã chưa dùng.',
+    copy: 'Sao chép lệnh',
+    remaining: 'Lệnh dùng một lần hết hạn sau {{time}}',
+    cancelPair: 'Hủy ghép nối',
+    url: 'URL Core',
+    urlHint:
+      'Nhập URL HTTPS đáng tin cậy mà máy truy cập được. HTTP chỉ dùng cho địa chỉ vòng lặp cục bộ.',
+    generate: 'Tạo lệnh',
+    expired: 'Mã đã hết hạn. Hãy tạo lệnh mới.',
+    loadFailed: 'Không thể làm mới danh sách máy. Hãy thử lại.',
+    pairFailed: 'Không tạo được mã. Kiểm tra tên và quyền của bạn.',
+    cancelFailed:
+      'Không thể xác nhận việc hủy. Giữ kín lệnh cho đến khi hết hạn.',
+    revokeFailed: 'Không thể hủy liên kết. Hãy làm mới danh sách và thử lại.',
+    nameHint: 'Dùng 1–64 ký tự, không chứa ký tự điều khiển.',
+    local: 'Cùng máy với Core',
+    private: 'Cá nhân',
+    shared: 'Đã chia sẻ',
+    share: 'Chia sẻ với không gian làm việc',
+    privateHint:
+      'Chỉ bạn có thể cấu hình Agent và quy trình dùng máy này. Sự kiện của không gian làm việc vẫn có thể kích hoạt chúng.',
+    sharedHint:
+      'Thành viên có quyền chỉnh sửa có thể cấu hình Agent và quy trình chạy trên máy này.',
+    pending: 'Đang chờ ghép nối',
+    revoked: 'Đã thu hồi',
+    expiredStatus: 'Hết hạn ghép nối',
+    adapter: 'Thiếu bộ điều hợp',
+    offlineHint:
+      'Giữ nguyên liên kết và không chuyển việc sang máy khác. Kiểm tra kết nối trên máy.',
+    trust:
+      'Xem quyền trên máy bằng {{command}}, sau đó thêm --yes để cho phép.',
+    choose:
+      'Kiểm tra đường dẫn và đối số trong terminal. Nhập ID chương trình cần cho phép hoặc nhấn Enter để chỉ ghép nối.',
+    impact: 'Agent {{agents}} · Quy trình {{pipelines}} · Đang chạy {{runs}}',
+    create: 'Tạo Agent',
     location:
       'Chạy trên {{target}}. Tin nhắn, tệp đính kèm và tài nguyên được phép có thể được gửi đến máy này.',
+    inUse:
+      'Gỡ liên kết và chờ các tác vụ kết thúc trước khi chuyển về cá nhân.',
+    cancelPairHint: 'Hủy sẽ vô hiệu hóa ngay lệnh ghép nối chưa dùng.',
   },
   common: {
     settingsChanged:
