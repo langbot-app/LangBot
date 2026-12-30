@@ -202,6 +202,7 @@ REQUIRED_CONTRACTS = {
         'semantic_retry_turns',
         'semantic_rewrite_top_k',
         'semantic_schedule_dst',
+        'semantic_schedule_history',
         'semantic_schedule_misfire',
         'semantic_schedule_revisions',
         'semantic_search_probe',
