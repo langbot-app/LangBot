@@ -186,6 +186,8 @@ async def _next_plan(env, key):
         workspace_uuid=WS,
         placement_generation=context.placement_generation,
     )
+    # Delivery capabilities are read synchronously by the query bridge.
+    query.adapter.get_supported_apis = Mock(return_value=[])
     object.__setattr__(query, '_execution_context', context)
     # Observe the same Query the first stage receives after policy and plugin binding.
     with patch.object(pipeline, 'process_query', new_callable=AsyncMock) as first_stage:
