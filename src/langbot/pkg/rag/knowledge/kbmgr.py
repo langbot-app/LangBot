@@ -1764,8 +1764,8 @@ class RAGManager:
             runtime = self.knowledge_bases.get((execution_context.workspace_uuid, kb_uuid))
             if not runtime or not runtime._supports_markdown_index():
                 return runtime
-            # Other Core processes may have completed a transition. In-flight edits retain
-            # their captured epoch; new operations use fresh plugin settings.
+            # Other Core processes may have saved settings or completed an index
+            # transition. Keep the captured runtime intact for in-flight work.
             kb = persistence_rag.KnowledgeBase
             row = (
                 await self.ap.persistence_mgr.execute_async(
@@ -1778,7 +1778,8 @@ class RAGManager:
             return None
         prior = runtime.knowledge_base_entity
         if (
-            row.creation_settings != prior.creation_settings
+            row.config_revision != prior.config_revision
+            or row.creation_settings != prior.creation_settings
             or row.vector_operation != prior.vector_operation
             or row.retrieval_mode != prior.retrieval_mode
             or (row.vector_index_state or {}).get('epoch') != (prior.vector_index_state or {}).get('epoch')

@@ -17,6 +17,7 @@ from langbot.pkg.entity.persistence.rag import KnowledgeBase
 from langbot.pkg.plugin.errors import PluginNotInstalledError
 from langbot.pkg.rag.knowledge import document_images
 from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
+from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.workspace.entities import WorkspaceExecutionBinding
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
 
@@ -211,6 +212,30 @@ async def test_runtime_retrieve_carries_context_and_merges_settings_without_muta
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['full_text', 'hybrid'])
+async def test_retrieval_uses_a_peer_settings_edit_without_changing_an_admitted_query(mode):
+    app = _app()
+    manager = RAGManager(app)
+    original = _entity(plugin_id=LANGRAG_PLUGIN_ID)
+    original.retrieval_mode = mode
+    original.retrieval_settings = {'top_k': 5}
+    original.config_revision = 'initial'
+    admitted = await manager.load_knowledge_base(CONTEXT_A, original)
+
+    edited = _entity(plugin_id=LANGRAG_PLUGIN_ID)
+    edited.retrieval_mode = mode
+    edited.retrieval_settings = {'top_k': 1}
+    edited.config_revision = 'saved'
+    app.persistence_mgr.execute_async.return_value = _Result(first=edited)
+    current = await manager.get_knowledge_base_by_uuid(CONTEXT_A, 'kb-a')
+    await current.retrieve(CONTEXT_A, 'after')
+    await admitted.retrieve(CONTEXT_A, 'before')
+    calls = app.plugin_connector.call_rag_retrieve.await_args_list
+    assert [call.args[1]['retrieval_settings']['top_k'] for call in calls] == [1, 5]
+    assert await manager.get_knowledge_base_by_uuid(CONTEXT_A, 'kb-a') is current
+
+
+@pytest.mark.asyncio
 async def test_runtime_rejects_cross_workspace_and_stale_contexts():
     app = _app()
     runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
@@ -367,10 +392,12 @@ async def test_load_dict_filters_computed_fields_and_requires_matching_workspace
             'collection_id': 'kb-a',
             'creation_settings': {},
             'retrieval_settings': {},
+            'config_revision': 'saved',
             'knowledge_engine': {'computed': True},
         },
     )
     assert runtime.get_uuid() == 'kb-a'
+    assert runtime.knowledge_base_entity.config_revision == 'saved'
 
     with pytest.raises(WorkspaceNotFoundError):
         await manager.load_knowledge_base(CONTEXT_B, _entity())
