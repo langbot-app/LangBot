@@ -110,6 +110,15 @@ class WorkflowScheduleReconciler:
         if not schedule_type:
             raise ValueError(f'workflow start node {step_id!r} requires a schedule_type')
         now = dt.datetime.now(dt.timezone.utc)
+        # An explicit resume replaces the pending instant until the start is
+        # removed or its time changes in the workflow definition.
+        if (
+            schedule_type == 'once'
+            and _value(existing, 'schedule_type') == 'once'
+            and _value(existing, 'status') != 'archived'
+            and _value(existing, 'user_overridden_schedule')
+        ):
+            data['run_at'] = _value(existing, 'run_at')
         # An admitted occurrence may have elapsed since the last workflow save.
         # Only a new or rescheduled occurrence must still be in the future.
         same_once = (

@@ -321,6 +321,33 @@ class SchedulerRepository:
     async def pause_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
         return await self.update_task(workspace_uuid, task_uuid, manual_paused=True, status='paused', next_run_at=None)
 
+    async def retire_workflow_occurrences(self, uow, workspace_uuid, workflow_uuid, starts):
+        """Invalidate old one-shot versions before a concurrent resume can override a source edit."""
+        result = await uow.execute(
+            sa.select(ScheduledTask)
+            .where(
+                ScheduledTask.workspace_uuid == workspace_uuid,
+                ScheduledTask.owner_type == 'workflow',
+                ScheduledTask.owner_ref == workflow_uuid,
+                ScheduledTask.owner_key.in_(starts),
+                ScheduledTask.schedule_type == 'once',
+                ScheduledTask.status != 'archived',
+            )
+            .order_by(ScheduledTask.uuid)
+            .with_for_update()
+        )
+        rows = result.scalars().all()
+        # The normal projection reuses the identity and any manual pause.
+        changes = dict(self._archive('workflow_start_deleted'), user_overridden_schedule=False)
+        for task in rows:
+            await self._apply_update(uow, task, changes, None)
+
+        async def notify():
+            for task in rows:
+                await self._notify(task)
+
+        return notify
+
     async def resume_task(
         self,
         workspace_uuid: str,
@@ -340,7 +367,14 @@ class SchedulerRepository:
         }
         if run_at is not _UNSET:
             values['run_at'] = run_at
-        return await self.update_task(workspace_uuid, task_uuid, values, expected_version=expected_version)
+
+        async def mark_resume(_, task):
+            if task.owner_type == 'workflow' and task.schedule_type == 'once' and run_at is not _UNSET:
+                task.user_overridden_schedule = True
+
+        return await self.update_task(
+            workspace_uuid, task_uuid, values, expected_version=expected_version, before_commit=mark_resume
+        )
 
     @staticmethod
     def _archive(reason):
