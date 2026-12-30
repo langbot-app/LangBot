@@ -640,6 +640,39 @@ async def test_the_assistant_cannot_make_addresses_up(assistant, name, arguments
     assert 'not given by the user' in result['error']
 
 
+async def test_next_assistant_round_uses_the_search_provider_saved_during_the_turn(assistant, monkeypatch):
+    from langbot.pkg.api.application import search_settings
+
+    service, ap, provider = assistant
+    ctx = context()
+    ap.persistence_mgr.db = SimpleNamespace(name='sqlite')
+    ap.instance_config = SimpleNamespace(data={'system': {'jwt': {'secret': 'fixture-instance'}}})
+    ap.workspace_service = SimpleNamespace(
+        get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid=ctx.instance_uuid))
+    )
+    requests = answers(
+        monkeypatch,
+        web_operations,
+        lambda _: httpx.Response(200, json={'results': [{'url': 'https://news.example/guide', 'title': 'Guide'}]}),
+    )
+
+    async def switch_before_search():
+        settings = search_settings.Settings(services={'search': {'provider': 'deepseek', 'api_key': 'fixture-key'}})
+        await search_settings.update_settings(ap, ctx, settings)
+        return call('web_search', '{"query":"Guide"}')
+
+    seen = script(provider, switch_before_search, Message(role='assistant', content='Done'))
+    cid = await begin(service, ctx, text='Find the guide')
+    await ended(service, cid)
+    assert (await service.get(ctx, cid))['status'] == 'ready'
+    first, following = seen
+    assert 'Web searches use Space' in first[0].content
+    assert [str(request.url) for request in requests] == ['https://api.deepseek.com/v1/tools/search']
+    assert json.loads(following[-1].content)['results'][0]['title'] == 'Guide'
+    assert 'Web searches use the configured DeepSeek' in following[0].content
+    assert 'Web searches use Space' not in following[0].content
+
+
 async def test_the_assistant_reads_what_the_user_sent(assistant):
     service, ap, provider = assistant
     page = {'url': 'https://a.example/', 'content': 'Hello', 'links': [], 'title': 'A'}
