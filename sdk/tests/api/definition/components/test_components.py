@@ -84,6 +84,37 @@ def test_command_subcommand_default_aliases_should_not_be_shared():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["cat", "*"])
+async def test_command_returns_every_reply_of_a_subcommand(name):
+    command = Command()
+
+    async def handler(_self, _ctx):
+        yield CommandReturn(text="working")
+        yield CommandReturn(text="done")
+
+    command.subcommand(name)(handler)
+    ctx = SimpleNamespace(crt_params=["cat"], shift=lambda: None, crt_command="cat")
+
+    results = [result async for result in command._execute(ctx)]
+
+    assert [result.text for result in results] == ["working", "done"]
+
+
+@pytest.mark.asyncio
+async def test_command_wildcard_without_replies_is_not_an_unknown_command():
+    command = Command()
+
+    async def handler(_self, _ctx):
+        return
+        yield
+
+    command.subcommand("*")(handler)
+    ctx = SimpleNamespace(crt_params=["cat"])
+
+    assert [result async for result in command._execute(ctx)] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("params", [["missing"], []])
 async def test_command_unknown_subcommand_returns_not_found_error(params):
     command = Command()
