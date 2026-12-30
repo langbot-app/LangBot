@@ -710,11 +710,26 @@ test('save a search provider, discard its pending replacement and switch back wi
     const search = await chooseService(page, 'search', 'DeepSeek');
     const input = search.getByLabel('API key', { exact: true });
     const save = search.getByRole('button', { name: 'Save' });
+    async function saveProvider(provider: 'deepseek' | 'space') {
+      // Save is also disabled while the write is still in flight.
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            r.request().method() === 'PUT' &&
+            new URL(r.url()).pathname === path,
+        ),
+        save.click(),
+      ]);
+      expect(response.ok()).toBe(true);
+      const body = await response.json();
+      expect(body.code).toBe(0);
+      expect(body.data.services.search.provider).toBe(provider);
+    }
     await input.fill('   ');
     await expect(save).toBeDisabled();
     // Synthetic settings only. Never probe the third-party provider.
     await input.fill('daily-workspace-fixture');
-    await save.click();
+    await saveProvider('deepseek');
     await expect(input).toHaveValue('');
     await expect(input).toHaveAttribute(
       'placeholder',
@@ -729,7 +744,7 @@ test('save a search provider, discard its pending replacement and switch back wi
       (await api(request, 'GET', path)).services.search;
     expect(await current()).toEqual({ provider: 'deepseek', api_key: '***' });
     await chooseService(page, 'search', 'LangBot Space');
-    await save.click();
+    await saveProvider('space');
     await expect(save).toBeDisabled();
     expect(await current()).toEqual({ provider: 'space', api_key: '***' });
     await page.reload();

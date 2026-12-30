@@ -50,7 +50,9 @@ test('use a new passkey after restart and remove only the renamed entry', async 
     },
   );
   try {
-    await openApp(page, settings);
+    // Keep the virtual authenticator on this page without signing in again on navigation.
+    const onboarding = await openApp(page, settings);
+    await onboarding.dispose();
     await expect(page.getByText(empty)).toBeVisible();
     page.once('dialog', (d) => d.accept('Daily device'));
     const [registered] = await Promise.all([
@@ -76,7 +78,11 @@ test('use a new passkey after restart and remove only the renamed entry', async 
     await expect(page).toHaveURL('/login');
     await page.goto('about:blank');
     await restartCore();
-    await page.goto('/login');
+    const [session] = await Promise.all([
+      waitFor(page, 'check-token'),
+      page.goto('/login'),
+    ]);
+    expect(session.status()).toBe(401);
     const [signedIn] = await Promise.all([
       waitFor(page, 'passkey/auth/verify'),
       page.getByRole('button', { name: 'Sign in with Passkey' }).click(),
