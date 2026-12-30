@@ -49,7 +49,7 @@ export default function ErrorPage() {
           <Button variant="outline" onClick={() => navigate(-1)}>
             {t('errorPage.goBack')}
           </Button>
-          <Button onClick={() => navigate('/home/monitoring')}>
+          <Button onClick={() => navigate('/home/bots')}>
             {t('errorPage.backToHome')}
           </Button>
         </div>

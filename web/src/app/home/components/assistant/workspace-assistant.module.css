@@ -37,7 +37,7 @@
   padding: 6px 0;
 }
 .userMessage {
-  background: color-mix(in srgb, #2288ee 10%, var(--background));
+  background: color-mix(in srgb, var(--lb-primary) 10%, var(--background));
   border-bottom-right-radius: 0;
 }
 .assistantMessage {
@@ -103,14 +103,14 @@
   border: 1px solid var(--border);
 }
 .composer:focus-within {
-  border-color: color-mix(in srgb, #2288ee 50%, var(--border));
+  border-color: color-mix(in srgb, var(--lb-primary) 50%, var(--border));
 }
 .send {
-  background: #2288ee;
+  background: var(--lb-primary);
   box-shadow: none;
 }
 .send:hover:not(:disabled) {
-  background: #1878d8;
+  background: var(--lb-blue-700);
 }
 @keyframes assistant-widen {
   from {

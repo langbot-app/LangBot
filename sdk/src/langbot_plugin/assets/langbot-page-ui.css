@@ -1,27 +1,27 @@
 /*
  * Optional styles for sandboxed Plugin Pages. The iframe cannot inherit WebUI
- * variables. The browser suite checks theme parity with web/src/app/global.css.
+ * variables. The browser suite checks theme parity with the WebUI theme.
  * page-sdk.js sets data-theme and owns the separate legacy --langbot-* palette.
  */
 @layer langbot {
   :root {
-    --lb-background: oklch(1 0 0);
-    --lb-foreground: oklch(0.141 0.005 285.823);
-    --lb-card: oklch(1 0 0);
-    --lb-muted: oklch(0.967 0.001 286.375);
-    --lb-muted-foreground: oklch(0.552 0.016 285.938);
-    --lb-border: oklch(0.92 0.004 286.32);
-    --lb-input: oklch(0.92 0.004 286.32);
-    --lb-ring: oklch(0.705 0.015 286.067);
+    --lb-background: #FFFFFF;
+    --lb-foreground: #18191C;
+    --lb-card: #FFFFFF;
+    --lb-muted: #F5F6F8;
+    --lb-muted-foreground: #555962;
+    --lb-border: #E1E2E5;
+    --lb-input: #E1E2E5;
+    --lb-ring: #0645E5;
     --lb-destructive: oklch(0.577 0.245 27.325);
     --lb-success: #047857;
     --lb-warning: #92400e;
     --lb-danger: #b91c1c;
-    --lb-action: #2288ee;
+    --lb-action: #0645E5;
     --lb-radius: 0.625rem;
-    --lb-radius-md: calc(var(--lb-radius) - 2px);
+    --lb-radius-md: 14px;
     --lb-space: 0.25rem;
-    --lb-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 5%);
+    --lb-shadow-xs: none;
     --lb-font: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
     --lb-text-sm: 0.875rem;
     --lb-scheme: light;
@@ -29,14 +29,14 @@
   }
 
   :root[data-theme="dark"] {
-    --lb-background: oklch(0.17 0.003 285.823);
-    --lb-foreground: oklch(0.985 0 0);
-    --lb-card: oklch(0.16 0.004 285.885);
-    --lb-muted: oklch(0.27 0.005 286.033);
-    --lb-muted-foreground: oklch(0.705 0.015 286.067);
-    --lb-border: oklch(1 0 0 / 8%);
-    --lb-input: oklch(1 0 0 / 10%);
-    --lb-ring: oklch(0.552 0.016 285.938);
+    --lb-background: #1D1E21;
+    --lb-foreground: #F7F8FA;
+    --lb-card: #1D1E21;
+    --lb-muted: #111214;
+    --lb-muted-foreground: #B3B6C0;
+    --lb-border: #393B40;
+    --lb-input: #393B40;
+    --lb-ring: #578BFF;
     --lb-destructive: oklch(0.704 0.191 22.216);
     --lb-success: #6ee7b7;
     --lb-warning: #fcd34d;
@@ -79,7 +79,7 @@
   .lb-card, .lb-dialog {
     background: var(--lb-card);
     border: 1px solid var(--lb-border);
-    border-radius: calc(var(--lb-radius) + 4px);
+    border-radius: 16px;
     padding: clamp(1rem, 4vw, 1.5rem);
   }
 
@@ -147,8 +147,7 @@
   }
 
   .lb-button.lb-primary, .lb-button.lb-danger {
-    /* Deepen the action color for contrast with small white text. */
-    background-color: color-mix(in srgb, var(--lb-action) 84%, black);
+    background-color: var(--lb-action);
     border-color: transparent;
     color: white;
   }

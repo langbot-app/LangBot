@@ -12,7 +12,6 @@ import {
   Settings2,
   ShieldAlert,
   Users,
-  UserRound,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -23,7 +22,7 @@ import type {
 } from '@/app/infra/entities/onboarding';
 import { cn } from '@/lib/utils';
 
-import { SCENARIO_TEXT, ScenarioArt } from './scenario-art';
+import { ScenarioArt } from './scenario-art';
 
 const RUNNER = 'plugin:langbot-team/LocalAgent/default';
 
@@ -82,105 +81,69 @@ export function readProfile(
 function Row({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
-      <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-        {title}
-      </p>
-      {children}
+      <dt className="text-xs font-medium text-muted-foreground">{title}</dt>
+      <dd className="flex flex-wrap gap-x-5 gap-y-2">{children}</dd>
     </div>
   );
 }
 
-function Tile({
+function Fact({
   icon: Icon,
   label,
   note,
-  on,
-  tone,
+  danger,
 }: {
   icon: LucideIcon;
   label: string;
   note?: string;
-  on: boolean;
-  tone?: 'danger';
+  danger?: boolean;
 }) {
   return (
     <div
-      data-state={on ? 'on' : 'off'}
       className={cn(
-        'flex min-w-0 items-center gap-2 rounded-md border px-2.5 py-2',
-        on
-          ? tone === 'danger'
-            ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100'
-            : 'bg-background'
-          : 'border-transparent bg-muted/50 text-muted-foreground line-through',
+        'flex min-w-0 items-start gap-2 text-sm',
+        danger &&
+          'w-full rounded-xl bg-amber-500/10 p-3 text-amber-900 dark:text-amber-100',
       )}
     >
       <Icon
         className={cn(
-          'size-4 shrink-0',
-          on
-            ? tone === 'danger'
-              ? 'text-amber-600'
-              : 'text-[#2288ee]'
-            : 'text-muted-foreground/50',
+          'mt-0.5 size-4 shrink-0',
+          danger ? 'text-amber-600' : 'text-(--lb-link)',
         )}
       />
-      <span className="min-w-0">
-        <span className="block text-xs [overflow-wrap:anywhere]">{label}</span>
-        {note && (
-          <span className="mt-0.5 block text-xs [overflow-wrap:anywhere]">
-            {note}
-          </span>
-        )}
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {label}
+        {note && <span className="block text-xs leading-5">{note}</span>}
       </span>
     </div>
   );
 }
 
-/** The profile card's outline, shown until there is a preview to fill it. */
+/** Explain the selected preset while Core waits for required answers. */
 export function ProfileCardPlaceholder({
-  scenarioId,
+  scenario,
   pulse,
-  artClassName = 'h-20',
 }: {
-  scenarioId: string;
+  scenario: OnboardingScenario;
   pulse?: boolean;
-  artClassName?: string;
 }) {
-  const bar = cn('rounded bg-muted', pulse && 'animate-pulse');
-  const tile = cn(
-    'h-9 rounded-md border border-dashed',
-    pulse && 'animate-pulse bg-muted/40',
-  );
   return (
     <div
       data-testid="wizard-bot-profile-placeholder"
       aria-busy={pulse}
-      className="overflow-hidden rounded-xl border bg-card"
+      className="space-y-4 rounded-2xl border bg-card p-5 text-sm"
     >
-      <ScenarioArt
-        id={scenarioId}
-        className={cn(artClassName, 'opacity-50 grayscale')}
-      />
-      <div className="space-y-4 p-4">
-        <div className={cn(bar, 'h-5 w-1/3')} />
-        {[1, 2, 5].map((tiles) => (
-          <div key={tiles} className="space-y-2">
-            <div className={cn(bar, 'h-3 w-20')} />
-            <div className="grid grid-cols-2 gap-2">
-              {Array.from({ length: tiles }, (_, i) => (
-                <div
-                  key={i}
-                  className={cn(
-                    tile,
-                    tiles % 2 === 1 && i === 0 && 'col-span-2',
-                  )}
-                />
-              ))}
-            </div>
-          </div>
+      <ScenarioArt id={scenario.id} className="h-20" />
+      <p className="text-pretty">{extractI18nObject(scenario.description)}</p>
+      <ul className="space-y-2 text-muted-foreground">
+        {scenario.highlights.map((highlight, index) => (
+          <li className="flex items-start gap-2" key={index}>
+            <Info className="mt-0.5 size-4 shrink-0 text-(--lb-link)" />
+            {extractI18nObject(highlight)}
+          </li>
         ))}
-      </div>
+      </ul>
     </div>
   );
 }
@@ -214,91 +177,79 @@ export function BotProfileCard({
   return (
     <div
       data-testid="wizard-bot-profile"
-      className={cn('overflow-hidden rounded-xl border bg-card', className)}
+      className={cn(
+        'overflow-hidden rounded-2xl border bg-card pt-4',
+        className,
+      )}
     >
-      <ScenarioArt id={scenario.id} className={artClassName} />
-      <div className="space-y-4 p-4">
-        <div>
+      <div className="space-y-5 px-5 pb-5">
+        <div className="text-center">
+          <ScenarioArt id={scenario.id} className={artClassName} />
           {botName && (
-            <p
-              className={cn('text-xs font-medium', SCENARIO_TEXT[scenario.id])}
-            >
-              {label}
-            </p>
+            <p className="mt-2 text-xs font-medium text-(--lb-link)">{label}</p>
           )}
-          <p className="truncate text-base font-semibold">{botName || label}</p>
+          <p className="mt-1 truncate text-base font-semibold">
+            {botName || label}
+          </p>
         </div>
 
-        <Row title={k('who')}>
-          <div className="flex items-center gap-3">
-            <span className="flex -space-x-2">
-              {(p.who === 'owner' ? [0] : [0, 1, 2]).map((i) => (
-                <span
-                  key={i}
-                  className="grid size-8 place-items-center rounded-full border-2 border-card bg-muted"
-                >
-                  <UserRound className="size-4 text-muted-foreground" />
-                </span>
-              ))}
-            </span>
-            <span className="flex items-center gap-1.5 text-sm">
-              {p.who !== 'everyone' && (
-                <LockKeyhole className="size-3.5 text-[#2288ee]" />
-              )}
-              {p.who === 'owner'
-                ? k('onlyYou')
-                : p.who === 'groups'
-                  ? t('wizard.scenario.profile.groupsOnly', {
-                      count: p.groupCount,
-                    })
-                  : k('everyone')}
-            </span>
-          </div>
-        </Row>
-
-        <Row title={k('where')}>
-          <div className="grid grid-cols-2 gap-2">
-            <Tile icon={MessageCircle} label={k('private')} on={p.person} />
-            <Tile
-              icon={p.group ? AtSign : Users}
-              label={k('group')}
-              note={
-                p.group
-                  ? p.prefix.length
+        <dl className="space-y-5">
+          <Row title={k('who')}>
+            <Fact
+              icon={p.who === 'everyone' ? Users : LockKeyhole}
+              label={
+                p.who === 'owner'
+                  ? k('onlyYou')
+                  : p.who === 'groups'
+                    ? t('wizard.scenario.profile.groupsOnly', {
+                        count: p.groupCount,
+                      })
+                    : k('everyone')
+              }
+            />
+          </Row>
+          <Row title={k('where')}>
+            {p.person && <Fact icon={MessageCircle} label={k('private')} />}
+            {p.group && (
+              <Fact
+                icon={AtSign}
+                label={k('group')}
+                note={
+                  p.prefix.length
                     ? t('wizard.scenario.profile.atOrPrefix', {
                         prefix: p.prefix[0],
                       })
                     : k('atOnly')
-                  : undefined
-              }
-              on={p.group}
-            />
-          </div>
-        </Row>
-
-        <Row title={k('abilities')}>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="col-span-2">
-              <Tile
-                icon={p.dangerous ? ShieldAlert : Settings2}
-                label={k('config')}
-                note={p.dangerous ?? undefined}
-                on={p.config}
-                tone={p.dangerous ? 'danger' : undefined}
+                }
               />
-            </div>
-            <Tile
-              icon={BookOpen}
-              label={k('knowledge')}
-              note={p.knowledgeOnly ? k('knowledgeOnly') : undefined}
-              on={p.knowledge}
+            )}
+          </Row>
+          <Row title={k('abilities')}>
+            {!p.config && !p.knowledge && !p.tools && !p.sandbox && (
+              <Fact icon={MessageCircle} label={t('wizardUx.canAnswer')} />
+            )}
+            <Fact
+              icon={
+                p.dangerous ? ShieldAlert : p.config ? Settings2 : LockKeyhole
+              }
+              label={
+                p.config ? k('config') : t('wizard.scenario.factNoOperations')
+              }
+              note={p.dangerous ?? undefined}
+              danger={!!p.dangerous}
             />
-            <Tile icon={Puzzle} label={k('tools')} on={p.tools} />
-            <Tile icon={Box} label={k('sandbox')} on={p.sandbox} />
-            <Tile icon={Globe} label={k('web')} on={p.web} />
-          </div>
-        </Row>
-
+            {p.knowledge && (
+              <Fact
+                icon={BookOpen}
+                label={k('knowledge')}
+                note={p.knowledgeOnly ? k('knowledgeOnly') : undefined}
+              />
+            )}
+            {p.tools && <Fact icon={Puzzle} label={k('tools')} />}
+            {p.sandbox && <Fact icon={Box} label={k('sandbox')} />}
+            {p.web && <Fact icon={Globe} label={k('web')} />}
+          </Row>
+        </dl>
         {(preview.warnings?.length ?? 0) > 0 && (
           <ul className="space-y-1">
             {preview.warnings!.map((warning, index) => (

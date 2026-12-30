@@ -12,6 +12,8 @@ export interface SidebarEntityItem {
   supportsDocumentEditing?: boolean;
   // Bot-specific fields
   enabled?: boolean;
+  platform?: string;
+  chatId?: string;
   legacyAdapter?: boolean;
   // MCP-specific fields
   runtimeStatus?: 'connecting' | 'connected' | 'error';
@@ -50,6 +52,10 @@ export interface SidebarDataContextValue {
   skills: SidebarEntityItem[];
   pluginPages: PluginPageItem[];
   quotaDataLoaded: boolean;
+  listStatus: Record<
+    'bots' | 'pipelines' | 'knowledgeBases',
+    'loading' | 'ready' | 'error'
+  >;
   refreshBots: () => Promise<void>;
   refreshPipelines: () => Promise<void>;
   refreshKnowledgeBases: () => Promise<void>;

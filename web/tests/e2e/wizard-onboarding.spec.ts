@@ -2,6 +2,7 @@ import { expect, Page, test } from '@playwright/test';
 
 import {
   installLangBotApiMocks,
+  makeWorkspaceEntry,
   onboardingScenarios,
 } from './fixtures/langbot-api';
 
@@ -360,4 +361,120 @@ test('a scenario the wizard has never seen renders from its flags', async ({
   const profile = page.getByTestId('wizard-bot-profile');
   await expect(profile).toContainText('Night shift');
   await expect(profile).toContainText('Everyone');
+});
+
+test('a scenario link preselects without creating resources or replacing a saved draft', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() !== 'GET' &&
+      /wizard|platform\/bots|pipelines/.test(request.url())
+    )
+      writes.push(request.url());
+  });
+  await page.goto('/wizard?scenario=team-assistant');
+  await expect(
+    page.getByTestId('wizard-scenario-team-assistant'),
+  ).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('wizard-scenario-highlights')).toContainText(
+    'Uses team knowledge',
+  );
+  await scenarioDraft(page, 'companion', 5);
+  await page.reload();
+  await expect(page.getByTestId('wizard-test-chat')).toBeVisible();
+  await expect(
+    page.getByText('Hi! Say hello in your own style.'),
+  ).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('a workspace member without update rights cannot start the shared wizard', async ({
+  page,
+}) => {
+  const member = makeWorkspaceEntry('member', 'Shared', 'local');
+  member.permissions = member.permissions.filter(
+    (permission) => permission !== 'workspace.update',
+  );
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [member],
+  });
+  const endings = await freshWorkspace(page);
+  await page.goto('/wizard');
+  await expect(page).toHaveURL(/\/home\/bots$/);
+  await expect(page.getByTestId('wizard-scenario-personal-agent')).toHaveCount(
+    0,
+  );
+  expect(endings).toEqual([]);
+});
+
+test('trial uses the completed chat, waits for Send, and hands diagnosis over as an editable draft', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    withAssistant: true,
+  });
+  const endings = await freshWorkspace(page);
+  await scenarioDraft(page, 'companion', 5, endings);
+  const sent: string[] = [];
+  await page.route('**/ws/messages/person*', (route) =>
+    route.fulfill({ json: { code: 0, data: { messages: [] } } }),
+  );
+  await page.routeWebSocket(
+    '**/api/v1/pipelines/pipeline-1/ws/connect**',
+    (ws) => {
+      ws.onMessage((raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.type === 'authenticate') {
+          ws.send(
+            JSON.stringify({ type: 'connected', session_type: 'person' }),
+          );
+        } else if (frame.type === 'message') {
+          sent.push(String(raw));
+          ws.send(
+            JSON.stringify({
+              type: 'response',
+              session_type: 'person',
+              data: {
+                id: 2,
+                role: 'assistant',
+                content: 'Hello from your bot!',
+                message_chain: [
+                  { type: 'Plain', text: 'Hello from your bot!' },
+                ],
+                timestamp: '2026-01-02T03:04:05Z',
+                is_final: true,
+              },
+            }),
+          );
+        }
+      });
+    },
+  );
+  await page.goto('/wizard');
+  await page.getByTestId('wizard-test-chat').click();
+  const trial = page.getByRole('dialog', { name: /Try a chat/ });
+  const input = trial.getByRole('textbox');
+  await expect(input).toBeEnabled();
+  await expect(input).toHaveValue('Hi! Say hello in your own style.');
+  expect(sent).toEqual([]);
+  await input.fill('Custom test message');
+  await trial.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(trial.getByText('Hello from your bot!')).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain('Custom test message');
+  await trial.getByTestId('wizard-diagnose').click();
+  await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+  const draft = page
+    .getByRole('dialog', { name: 'Workspace assistant' })
+    .getByRole('textbox');
+  await expect(draft).toHaveValue(
+    /bot-1.*Chat companion.*model and reply settings/,
+  );
+  await expect(draft).not.toHaveValue(/Custom test message/);
+  expect(endings).toEqual(['completed']);
 });

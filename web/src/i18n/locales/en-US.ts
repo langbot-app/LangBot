@@ -4619,10 +4619,8 @@ const enUS = {
     },
   },
   register: {
-    title: 'Initialize LangBot 👋',
-    description: 'This is your first time starting LangBot',
-    adminAccountNote:
-      'The account you use here will be set as the administrator account',
+    title: 'Set up an admin account',
+    adminAccountNote: 'Use this account to sign in and manage LangBot.',
     register: 'Register',
     initWithSpace: 'Initialize with LangBot Account',
     spaceRecommended:

@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import { consumeSpaceBindReturnPath } from '@/app/infra/space-bind-return';
 
 type SpaceOAuthLoginResult = {
@@ -373,11 +373,7 @@ function SpaceOAuthCallbackContent() {
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
       <Card className="w-[400px] shadow-lg dark:shadow-white/10">
         <CardHeader className="text-center">
-          <img
-            src={langbotIcon}
-            alt="LangBot"
-            className="w-16 h-16 mb-4 mx-auto"
-          />
+          <BrandMark symbol className="w-16 h-16 mb-4 mx-auto" />
           <CardTitle className="text-xl">
             {status === 'loading' && t('common.spaceLoginProcessing')}
             {status === 'confirm' && t('account.bindSpaceConfirmTitle')}

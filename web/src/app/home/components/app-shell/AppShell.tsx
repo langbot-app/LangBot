@@ -60,7 +60,7 @@ export default function AppShell({
         <div
           ref={surface}
           data-slot="app-surface"
-          className="relative isolate flex min-w-0 flex-1 overflow-hidden border-b bg-background [--sidebar-accent:var(--accent)] [--sidebar:var(--background)] md:rounded-xl md:border md:shadow-sm"
+          className="relative isolate flex min-w-0 flex-1 overflow-hidden bg-background md:rounded-2xl"
         >
           {children}
         </div>

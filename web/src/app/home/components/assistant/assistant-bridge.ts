@@ -1,9 +1,13 @@
+import { getCurrentWorkspaceSnapshot } from '@/app/infra/http/currentWorkspaceStore';
+import { userInfo } from '@/app/infra/http';
+
 /** Lets pages hand something to the workspace assistant, and hear what it changed. */
 
 const OPEN = 'langbot:assistant-open';
 const STOP = 'langbot:assistant-stop';
 const WORKFLOW_SAVED = 'langbot:workflow-saved';
-const QUEUED = 'langbot-assistant-queued-request';
+// Stay in the same signed-in SPA session. Do not leave questions in browser storage.
+let queued: { account: string; workspace: string; text: string } | undefined;
 
 /** Open the assistant with a request to finish and send. */
 export function askAssistant(text: string) {
@@ -21,21 +25,21 @@ export function onAskAssistant(listener: (text: string) => void) {
  * (the full-screen quick start): it opens with it once the workbench loads.
  */
 export function queueAssistantRequest(text: string) {
-  try {
-    sessionStorage.setItem(QUEUED, text);
-  } catch {
-    // Without storage the workbench simply opens without it.
-  }
+  const account = userInfo?.account_uuid;
+  const workspace = getCurrentWorkspaceSnapshot()?.workspace.uuid;
+  queued = account && workspace ? { account, workspace, text } : undefined;
 }
 
 export function takeQueuedAssistantRequest(): string | null {
-  try {
-    const text = sessionStorage.getItem(QUEUED);
-    if (text !== null) sessionStorage.removeItem(QUEUED);
-    return text;
-  } catch {
+  const request = queued;
+  queued = undefined;
+  if (
+    !request ||
+    request.account !== userInfo?.account_uuid ||
+    request.workspace !== getCurrentWorkspaceSnapshot()?.workspace.uuid
+  )
     return null;
-  }
+  return request.text;
 }
 
 /** Stop what the assistant is doing. */

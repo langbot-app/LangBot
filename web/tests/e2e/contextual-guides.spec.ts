@@ -194,7 +194,7 @@ test('bot guide starts on the detail page after adapter-only creation', async ({
   await page
     .locator('input[name="description"]')
     .fill('Created before configuration.');
-  await page.getByRole('button', { name: /^Submit$/ }).click();
+  await page.getByRole('button', { name: /^Create draft$/ }).click();
 
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
   await expect(page.getByRole('heading', { name: 'Guided Bot' })).toBeVisible();
@@ -266,7 +266,7 @@ test('bot creation page never renders a contextual guide', async ({ page }) => {
       page.locator(`[data-adapter-category="${category}"]`),
     ).toBeVisible();
   }
-  await expect(page.getByRole('button', { name: /^提交$/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^创建草稿$/ })).toHaveCount(0);
 });
 
 test('bot adapter gallery keeps categories and fits desktop and mobile', async ({
@@ -335,7 +335,9 @@ test('bot adapter gallery keeps categories and fits desktop and mobile', async (
   await expect(
     gallery.getByRole('button', { name: /Popular Adapter/ }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: /^Submit$/ })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /^Create draft$/ }),
+  ).toBeVisible();
   await expect(page.locator('input[name="name"]')).toBeVisible();
   await expect
     .poll(() =>

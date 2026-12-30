@@ -427,7 +427,7 @@ The frontend lives in `web/` and is a Vite SPA using React Router 7, shadcn/ui, 
 
 In development, `pnpm dev` serves the UI on `:3000` and reads `VITE_API_BASE_URL` to call the backend on `:5300`. In production, the built frontend is packaged into the Python distribution and served by the backend.
 
-Keep frontend API behavior aligned with `pkg/api/http/service/` and route groups. User-facing strings must go through the existing i18n setup.
+Keep frontend API behavior aligned with `pkg/api/http/service/` and route groups. User-facing strings must go through the existing i18n setup. See the [WebUI design guidelines](dev-docs/architecture/webui-design.md) for shared tokens, navigation, setup and assistant interactions.
 
 ## Agent-Facing Surfaces
 

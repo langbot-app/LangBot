@@ -2204,6 +2204,58 @@ test('a new conversation starts in the mode picked last; older servers keep it r
   await expect(mode).toBeDisabled();
 });
 
+test('a stale poll cannot erase a streamed reply, and the same revision can still progress', async ({
+  page,
+}) => {
+  const state = await showChat(page, {});
+  const completed = {
+    ...state.current,
+    revision: 1,
+    messages: [
+      { role: 'user', content: 'Hello' },
+      { role: 'assistant', content: 'Saved reply' },
+    ],
+  };
+  let streamed = false;
+  let staleReads = 0;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      streamed = true;
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: completed }) + '\n',
+      });
+    },
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test',
+    (route) => {
+      if (streamed && state.current.revision === 0) {
+        staleReads++;
+        // An empty read must leave the last known reply intact as well.
+        if (staleReads === 1)
+          return route.fulfill({ json: { code: 0, data: {} } });
+      }
+      return route.fallback();
+    },
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await assistant.getByRole('textbox').fill('Hello');
+  await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+  // The next poll is scheduled only after the previous response was applied.
+  await expect
+    .poll(() => staleReads, { timeout: 10000 })
+    .toBeGreaterThanOrEqual(3);
+  await expect(assistant.getByText('Saved reply')).toBeVisible();
+  state.current = {
+    ...completed,
+    messages: [...completed.messages, { role: 'assistant', content: 'Update' }],
+  };
+  await expect(assistant.getByText('Update', { exact: true })).toBeVisible();
+});
+
 test('a checkpoint pause shows the plan and is approved like any batch', async ({
   page,
 }) => {

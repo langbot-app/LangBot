@@ -191,7 +191,8 @@ export default function AdapterEventDebugDialog({
     <>
       <Button
         type="button"
-        variant="outline"
+        variant="ghost"
+        className="text-muted-foreground"
         disabled={!botId}
         onClick={() => setOpen(true)}
         title={!botId ? t('bots.adapterEventNeedsSavedBot') : undefined}

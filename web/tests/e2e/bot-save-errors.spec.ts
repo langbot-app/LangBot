@@ -27,7 +27,7 @@ for (const failure of [
       .getByRole('button', { name: /Playwright Adapter/ })
       .click();
     await page.locator('input[name="name"]').fill('Error Test Bot');
-    await page.getByRole('button', { name: /^Submit$/ }).click();
+    await page.getByRole('button', { name: /^Create draft$/ }).click();
     await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
     await page.route('**/api/v1/platform/bots/bot-1', async (route) => {
       if (route.request().method() !== 'PUT') return route.fallback();

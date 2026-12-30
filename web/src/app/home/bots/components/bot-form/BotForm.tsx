@@ -1,3 +1,4 @@
+import AdapterIcon from './AdapterIcon';
 import ProactiveNotice from '@/app/home/components/proactive/ProactiveNotice';
 import EntityLoadState from '@/components/EntityLoadState';
 import { showBotError } from '../../bot-error';
@@ -5,6 +6,7 @@ import React, {
   forwardRef,
   useCallback,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -24,7 +26,10 @@ import {
 import { UUID } from 'uuidjs';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 import { httpClient } from '@/app/infra/http/HttpClient';
-import { systemInfo } from '@/app/infra/http';
+import { systemInfo, useCurrentWorkspace } from '@/app/infra/http';
+import { canStartWizard } from '@/app/wizard/access';
+import { WorkspaceQuotaTooltip } from '@/app/home/components/workspace-quota/WorkspaceQuotaTooltip';
+import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import {
   Agent,
@@ -36,8 +41,7 @@ import { getAdapterDocUrl } from '@/app/infra/entities/adapter-docs';
 import {
   Cable,
   TriangleAlert,
-  Check,
-  ExternalLink,
+  ArrowRight,
   ChevronDown,
   ChevronRight,
   Webhook,
@@ -50,7 +54,10 @@ import {
 import { cn } from '@/lib/utils';
 import { MENU_CONFIG_KEY } from '@/app/home/bots/components/bot-menu/wxoa-menu-model';
 import EventBindingsEditor, { type RouteDraft } from './EventBindingsEditor';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { singleChatId } from '../../chat-readiness';
+import { BotSetupHelp, ChatRunnerNotice } from './BotSetupHelp';
+import PlatformChoice from './PlatformChoice';
 import EventRoutingHelp from './EventRoutingHelp';
 import LegacyAdapterHelp from './LegacyAdapterHelp';
 import CommunityMaintainedBadge from './CommunityMaintainedBadge';
@@ -73,7 +80,6 @@ import { useTranslation } from 'react-i18next';
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -276,6 +282,7 @@ export interface BotFormHandle {
 
 interface BotFormProps {
   initBotId?: string;
+  enabled?: boolean;
   onFormSubmit: (value: z.infer<ReturnType<typeof getFormSchema>>) => void;
   onNewBotCreated: (botId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -286,6 +293,7 @@ interface BotFormProps {
 const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   {
     initBotId,
+    enabled,
     onFormSubmit,
     onNewBotCreated,
     onDirtyChange,
@@ -296,6 +304,10 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
 ) {
   const { t } = useTranslation();
   const { refreshPipelines } = useSidebarData();
+  const { bots: botQuota } = useWorkspaceQuotaStatus();
+  const allowWizard =
+    canStartWizard(useCurrentWorkspace()) &&
+    (!botQuota.disabled || !!systemInfo.wizard_progress?.created_bot_uuid);
   const formSchema = getFormSchema(t);
 
   const form = useForm<z.infer<typeof formSchema>>({
@@ -342,6 +354,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   // `routeChat=group:<id>` (from Sessions or an execution trace) asks the
   // routing editor to pre-create a rule for that chat once the bot is loaded.
   const [searchParams, setSearchParams] = useSearchParams();
+  // A contextual question already gives the user the next step.
+  const assistantHandoff = useLocation().state?.assistantHandoff;
   // `section=routes|plugins|policy` opens a routing page (upgrade checks).
   const requestedSection = searchParams.get('section');
   const [routingTab, setRoutingTab] = useState(
@@ -393,7 +407,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   const currentAdapter = form.watch('adapter');
   const adapterLabel =
     adapterNameList.find((adapter) => adapter.value === currentAdapter)
-      ?.label ?? '';
+      ?.label ??
+    currentAdapter ??
+    '';
   useEffect(() => {
     onAdapterLabelChange?.(adapterLabel);
   }, [adapterLabel, onAdapterLabelChange]);
@@ -433,6 +449,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     () => groupByCategory(activeAdapters),
     [activeAdapters],
   );
+  const setupPanel = useRef<HTMLDivElement>(null);
   const [adapterSearch, setAdapterSearch] = useState('');
   const [commandCapabilities, setCommandCapabilities] = useState<
     Record<
@@ -486,70 +503,74 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     },
   }));
 
-  useEffect(() => {
-    setBotFormValues();
-  }, [initBotId, loadAttempt]);
-
-  function setBotFormValues() {
+  const loadForm = useEffectEvent(async (signal: AbortSignal) => {
     setInitialDataLoaded(false);
     setLoadFailed(false);
     isInitializing.current = true;
-    initBotFormComponent()
-      .then(() => {
-        if (initBotId) {
-          return getBotConfig(initBotId)
-            .then((val) => {
-              // Use form.reset() to set values AND update the dirty baseline,
-              // so isDirty stays false after initial load.
-              form.reset({
-                name: val.name,
-                description: val.description,
-                adapter: val.adapter,
-                adapter_config: val.adapter_config,
-                enable: val.enable,
-                event_bindings: val.event_bindings || [],
-                message_policy: val.message_policy,
-                plugin_processors: val.plugin_processors || [],
-                command_settings: val.command_settings || {
-                  enabled: true,
-                  prefixes: ['/'],
-                  processors: [],
-                },
-              });
-              handleAdapterSelect(val.adapter, true);
+    try {
+      await initBotFormComponent(signal);
+      if (signal.aborted) return;
+      if (!initBotId) {
+        form.reset();
+        setWebhookUrl('');
+        setExtraWebhookUrl('');
+        return;
+      }
 
-              if (val.webhook_full_url) {
-                setWebhookUrl(val.webhook_full_url);
-              } else {
-                setWebhookUrl('');
-              }
-              setExtraWebhookUrl(val.extra_webhook_full_url || '');
-            })
-            .catch((err) => {
-              setLoadFailed(true);
-              toast.error(
-                t('bots.getBotConfigError') + (err as CustomApiError).msg,
-              );
-            })
-            .finally(() => {
-              isInitializing.current = false;
-            });
-        } else {
-          form.reset();
-          setWebhookUrl('');
-          setExtraWebhookUrl('');
-          isInitializing.current = false;
-        }
-      })
-      .catch(() => setLoadFailed(true))
-      .finally(() => setInitialDataLoaded(true));
-  }
+      const { bot } = await httpClient.getBot(initBotId);
+      if (signal.aborted) return;
+      revision.current = bot.config_revision;
+      // Reset the dirty baseline before applying a route draft from a deep link.
+      form.reset({
+        name: bot.name,
+        description: bot.description,
+        adapter: bot.adapter,
+        adapter_config: bot.adapter_config,
+        enable: bot.enable ?? true,
+        event_bindings: bot.event_bindings ?? [],
+        message_policy: bot.message_policy,
+        plugin_processors: bot.plugin_processors ?? [],
+        command_settings: bot.command_settings ?? {
+          enabled: true,
+          prefixes: ['/'],
+          processors: [],
+        },
+      });
+      handleAdapterSelect(bot.adapter, true);
+      const runtime = bot.adapter_runtime_values as
+        | { webhook_full_url?: string; extra_webhook_full_url?: string }
+        | undefined;
+      setWebhookUrl(runtime?.webhook_full_url ?? '');
+      setExtraWebhookUrl(runtime?.extra_webhook_full_url ?? '');
+    } catch (err) {
+      if (signal.aborted) return;
+      setLoadFailed(true);
+      toast.error(
+        t('bots.getBotConfigError') + ((err as CustomApiError)?.msg ?? ''),
+      );
+    } finally {
+      if (!signal.aborted) {
+        isInitializing.current = false;
+        setInitialDataLoaded(true);
+      }
+    }
+  });
 
-  async function initBotFormComponent() {
+  useEffect(() => {
+    // A late response from an earlier load must not overwrite edits or a route draft.
+    const controller = new AbortController();
+    void loadForm(controller.signal);
+    return () => controller.abort();
+    // This project’s hook linter predates stable useEffectEvent. Reload only on ID or retry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initBotId, loadAttempt]);
+
+  async function initBotFormComponent(signal: AbortSignal) {
     const [agentsRes, workflowsRes] = await Promise.all([
       httpClient.getAgents(),
       httpClient.getWorkflows().catch(() => ({ workflows: [] })),
     ]);
+    if (signal.aborted) return;
     // Workflows are listed with the other processors so route cards can name them.
     setAgentNameList([
       ...agentsRes.agents,
@@ -563,6 +584,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     ]);
 
     const adaptersRes = await httpClient.getAdapters();
+    if (signal.aborted) return;
     setCommandCapabilities(
       Object.fromEntries(
         adaptersRes.adapters.map((item) => [
@@ -642,42 +664,6 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     setAdapterNameToDynamicConfigMap(adapterNameToDynamicConfigMap);
   }
 
-  async function getBotConfig(botId: string): Promise<
-    z.infer<typeof formSchema> & {
-      webhook_full_url?: string;
-      extra_webhook_full_url?: string;
-    }
-  > {
-    return new Promise((resolve, reject) => {
-      httpClient
-        .getBot(botId)
-        .then((res) => {
-          const bot = res.bot;
-          revision.current = bot.config_revision;
-          const runtimeValues = bot.adapter_runtime_values as
-            Record<string, unknown> | undefined;
-          resolve({
-            adapter: bot.adapter,
-            description: bot.description,
-            name: bot.name,
-            adapter_config: bot.adapter_config,
-            enable: bot.enable ?? true,
-            event_bindings: bot.event_bindings ?? [],
-            message_policy: bot.message_policy,
-            plugin_processors: bot.plugin_processors ?? [],
-            command_settings: bot.command_settings,
-            webhook_full_url: runtimeValues?.webhook_full_url as
-              string | undefined,
-            extra_webhook_full_url: runtimeValues?.extra_webhook_full_url as
-              string | undefined,
-          });
-        })
-        .catch((err) => {
-          reject(err);
-        });
-    });
-  }
-
   function handleAdapterSelect(adapterName: string, preserveConfig = false) {
     if (adapterName) {
       const adapterConfig = adapterNameToDynamicConfigMap.get(adapterName);
@@ -712,7 +698,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   }
 
   function selectAdapter(adapterName: string) {
-    if (!form.getValues('name')?.trim()) {
+    // Keep an automatic name in sync until the user customizes it.
+    const name = form.getValues('name')?.trim();
+    if (!name || (!initBotId && name === adapterLabel)) {
       const selectedAdapter = adapterNameList.find(
         (adapter) => adapter.value === adapterName,
       );
@@ -728,6 +716,13 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       shouldValidate: true,
     });
     handleAdapterSelect(adapterName, false);
+    if (!initBotId) {
+      // On narrow screens the next step is above the list of platforms.
+      requestAnimationFrame(() => {
+        setupPanel.current?.focus({ preventScroll: true });
+        setupPanel.current?.scrollIntoView({ block: 'nearest' });
+      });
+    }
   }
 
   function handleConnectionModeChange(mode: ConnectionMode) {
@@ -814,7 +809,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   ]);
 
   async function createDraft() {
-    if (initBotId || !currentAdapter) return;
+    if (initBotId || !currentAdapter || !guideEnabled || botQuota.disabled)
+      return;
     setIsLoading(true);
     const newBot: Bot = {
       name: form.getValues('name'),
@@ -864,13 +860,13 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         onNewBotCreated(err.data.uuid);
         return;
       }
-      throw error;
     } finally {
       setIsLoading(false);
     }
   }
 
   function onDynamicFormSubmit() {
+    if (isLoading) return;
     if (!initBotId) {
       void createDraft();
       return;
@@ -928,6 +924,11 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   const routeCount = (form.watch('event_bindings') ?? []).length;
   const watchedBindings = (form.watch('event_bindings') ??
     []) as EventBinding[];
+  const chatId = singleChatId(watchedBindings);
+  const docs = getAdapterDocUrl(
+    adapterHelpLinks[currentAdapter],
+    i18n.language,
+  );
   const watchedPolicy = form.watch('message_policy') as
     MessagePolicy | undefined;
   const setBindings = (bindings: EventBinding[]) =>
@@ -948,7 +949,11 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     <Form {...form}>
       <form
         id="bot-form"
-        onSubmit={form.handleSubmit(onDynamicFormSubmit)}
+        onSubmit={(event) => {
+          // A nested dialog portal must never submit and enable the bot.
+          if (event.target === event.currentTarget)
+            void form.handleSubmit(onDynamicFormSubmit)(event);
+        }}
         aria-busy={isLoading}
         className={cn('w-full min-w-0 max-w-full', initBotId && 'lg:h-full')}
       >
@@ -957,86 +962,144 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
             'w-full min-w-0 max-w-full',
             initBotId
               ? 'grid gap-4 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)]'
-              : 'grid items-start gap-6 lg:grid-cols-[minmax(16rem,0.7fr)_minmax(0,2fr)]',
+              : currentAdapter || allowWizard
+                ? 'grid items-start gap-7 lg:grid-cols-[minmax(17rem,0.8fr)_minmax(0,2fr)] lg:gap-10'
+                : '',
           )}
           disabled={isLoading}
         >
           {/* Create: basic information and adapter selection */}
           {!initBotId ? (
             <>
-              <Card data-guide="bot-basic" className="lg:sticky lg:top-0">
-                <CardHeader>
-                  <CardTitle>{t('bots.basicInfo')}</CardTitle>
-                  <CardDescription>
-                    {t('bots.basicInfoDescription')}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <FormField
-                    control={form.control}
-                    name="name"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          {t('bots.botName')}
-                          <span className="text-destructive">*</span>
-                        </FormLabel>
-                        <FormControl>
-                          <Input {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="description"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('bots.botDescription')}</FormLabel>
-                        <FormControl>
-                          <Input {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </CardContent>
-              </Card>
+              {(currentAdapter || allowWizard) && (
+                <div
+                  ref={setupPanel}
+                  tabIndex={-1}
+                  data-guide="bot-basic"
+                  className="min-w-0 outline-none lg:sticky lg:top-0"
+                >
+                  {!currentAdapter ? (
+                    <section className="flex items-start gap-4 rounded-2xl bg-muted/60 p-5 lg:flex-col lg:p-6">
+                      <img
+                        src="/brand/bots.svg"
+                        alt=""
+                        className="size-9 shrink-0"
+                      />
+                      <div className="space-y-2">
+                        <h2 className="text-base font-semibold">
+                          {t('botUx.scenarioTitle')}
+                        </h2>
+                        <p className="text-sm leading-6 text-muted-foreground">
+                          {t('botUx.scenarioBody')}
+                        </p>
+                        <Link
+                          to="/wizard"
+                          className="inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-[var(--lb-link)] hover:underline"
+                        >
+                          {t('botUx.scenario')}{' '}
+                          <ArrowRight className="size-4" aria-hidden />
+                        </Link>
+                      </div>
+                    </section>
+                  ) : (
+                    <section className="min-w-0 space-y-5 rounded-2xl bg-muted/60 p-5 lg:p-6">
+                      <h2 className="flex min-w-0 items-center gap-3 text-lg font-semibold">
+                        <AdapterIcon
+                          name={currentAdapter}
+                          className="size-8 shrink-0 rounded-lg object-contain"
+                        />
+                        <span className="min-w-0 break-words">
+                          {adapterLabel}
+                        </span>
+                      </h2>
+                      <FormField
+                        control={form.control}
+                        name="name"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>
+                              {t('bots.botName')}
+                              <span className="text-destructive">*</span>
+                            </FormLabel>
+                            <FormControl>
+                              <Input {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="description"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('bots.botDescription')}</FormLabel>
+                            <FormControl>
+                              <Input {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <div className="space-y-3">
+                        <p
+                          id="bot-create-note"
+                          className="text-sm leading-6 text-muted-foreground"
+                        >
+                          {t('botUx.draft')}
+                        </p>
+                        {guideEnabled && (
+                          <div className="flex flex-col">
+                            <WorkspaceQuotaTooltip
+                              quota={botQuota}
+                              resource={t('bots.title')}
+                            >
+                              <Button
+                                type="submit"
+                                disabled={isLoading || botQuota.disabled}
+                                aria-describedby="bot-create-note"
+                                data-guide="bot-submit"
+                                className="w-full"
+                              >
+                                {t('botUx.createDraft')}{' '}
+                                <ArrowRight className="size-4" aria-hidden />
+                              </Button>
+                            </WorkspaceQuotaTooltip>
+                          </div>
+                        )}
+                        <BotSetupHelp platform={adapterLabel} docs={docs} />
+                      </div>
+                    </section>
+                  )}
+                </div>
+              )}
 
               <section
                 data-guide="bot-adapter"
                 data-testid="adapter-gallery"
-                className="min-w-0 space-y-8 py-2"
+                className="min-w-0 space-y-6"
               >
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-xl font-semibold">
-                      {t('guidedTour.bot.adapter.title')}
-                    </h2>
-                    <div className="relative w-full sm:w-64">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        type="search"
-                        value={adapterSearch}
-                        onChange={(event) =>
-                          setAdapterSearch(event.target.value)
-                        }
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') event.preventDefault();
-                        }}
-                        placeholder={t('bots.searchAdapters')}
-                        aria-label={t('bots.searchAdapters')}
-                        className="pl-9"
-                      />
-                    </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-xl font-semibold">
+                    {t('botUx.platform')}
+                  </h2>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      type="search"
+                      value={adapterSearch}
+                      onChange={(event) => setAdapterSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.preventDefault();
+                      }}
+                      placeholder={t('botUx.search')}
+                      aria-label={t('botUx.search')}
+                      className="pl-9"
+                    />
                   </div>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                    {t('guidedTour.bot.adapter.description')}
-                  </p>
                 </div>
 
-                <div className="space-y-8">
+                <div className="space-y-6">
                   {galleryGroups.length === 0 &&
                     galleryLegacyAdapters.length === 0 && (
                       <p
@@ -1060,45 +1123,16 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                             ? getCategoryLabel(t, group.categoryId)
                             : t('bots.selectAdapter')}
                         </h3>
-                        <span className="text-xs tabular-nums text-muted-foreground">
-                          {group.items.length}
-                        </span>
                       </div>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-2">
                         {group.items.map((item) => (
-                          <button
-                            key={`${group.categoryId ?? 'uncategorized'}:${item.value}`}
-                            type="button"
-                            onClick={() => selectAdapter(item.value)}
-                            aria-pressed={currentAdapter === item.value}
-                            className={cn(
-                              'group flex min-h-28 min-w-0 items-center gap-4 rounded-lg border bg-background p-4 text-left shadow-xs transition-colors hover:border-primary/50 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                              currentAdapter === item.value &&
-                                'border-primary bg-primary/5 ring-1 ring-primary',
-                            )}
-                          >
-                            <img
-                              src={httpClient.getAdapterIconURL(item.value)}
-                              alt=""
-                              className="size-11 shrink-0 rounded-md border bg-background object-contain p-1"
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-medium">
-                                {item.label}
-                              </span>
-                              {item.communityMaintained && (
-                                <CommunityMaintainedBadge className="mt-1" />
-                              )}
-                              <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted-foreground">
-                                {adapterDescriptionList[item.value]}
-                              </span>
-                            </span>
-                            {currentAdapter === item.value ? (
-                              <Check className="size-4 shrink-0 text-primary" />
-                            ) : (
-                              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-                            )}
-                          </button>
+                          <PlatformChoice
+                            key={item.value}
+                            adapter={item}
+                            description={adapterDescriptionList[item.value]}
+                            onSelect={selectAdapter}
+                            selected={currentAdapter === item.value}
+                          />
                         ))}
                       </div>
                     </section>
@@ -1131,46 +1165,15 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                         <LegacyAdapterHelp />
                       </div>
                       {(showLegacyAdapters || !!adapterQuery) && (
-                        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-2">
                           {galleryLegacyAdapters.map((item) => (
-                            <button
-                              key={`legacy:${item.value}`}
-                              type="button"
-                              onClick={() => selectAdapter(item.value)}
-                              aria-pressed={currentAdapter === item.value}
-                              className={cn(
-                                'group flex min-h-28 min-w-0 items-center gap-4 rounded-lg border bg-background p-4 text-left opacity-75 transition-colors hover:border-primary/50 hover:bg-accent/40 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                                currentAdapter === item.value &&
-                                  'border-primary bg-primary/5 opacity-100 ring-1 ring-primary',
-                              )}
-                            >
-                              <img
-                                src={httpClient.getAdapterIconURL(item.value)}
-                                alt=""
-                                className="size-11 shrink-0 rounded-md border bg-background object-contain p-1 grayscale"
-                              />
-                              <span className="min-w-0 flex-1">
-                                <span className="flex min-w-0 items-center gap-2">
-                                  <span className="truncate text-sm font-medium">
-                                    {item.label}
-                                  </span>
-                                  <span className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
-                                    {t('bots.legacyAdapterBadge')}
-                                  </span>
-                                </span>
-                                {item.communityMaintained && (
-                                  <CommunityMaintainedBadge className="mt-1" />
-                                )}
-                                <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted-foreground">
-                                  {adapterDescriptionList[item.value]}
-                                </span>
-                              </span>
-                              {currentAdapter === item.value ? (
-                                <Check className="size-4 shrink-0 text-primary" />
-                              ) : (
-                                <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-                              )}
-                            </button>
+                            <PlatformChoice
+                              key={item.value}
+                              adapter={item}
+                              description={adapterDescriptionList[item.value]}
+                              onSelect={selectAdapter}
+                              selected={currentAdapter === item.value}
+                            />
                           ))}
                         </div>
                       )}
@@ -1187,10 +1190,25 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
               )}
             >
               <CardHeader>
-                <CardTitle>{t('bots.adapterConfig')}</CardTitle>
-                <CardDescription>
-                  {t('bots.adapterConfigDescription')}
-                </CardDescription>
+                <CardTitle className="flex items-center gap-2">
+                  <Cable
+                    className="size-5 shrink-0 text-[var(--lb-link)]"
+                    aria-hidden
+                  />
+                  {t('bots.adapterConfig')}
+                </CardTitle>
+                {guideEnabled && (
+                  <CardDescription className="mt-1 leading-6">
+                    {enabled
+                      ? t('botUx.test', {
+                          sessions: t('bots.sessionMonitor.title'),
+                          platform:
+                            adapterLabel ||
+                            t('bots.adapterEventCurrentPlatform'),
+                        })
+                      : t('botUx.connect')}
+                  </CardDescription>
+                )}
               </CardHeader>
               <CardContent
                 className={cn(
@@ -1204,7 +1222,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                     name="adapter"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>
+                        <FormLabel className="sr-only">
                           {t('bots.platformAdapter')}
                           <span className="text-destructive">*</span>
                         </FormLabel>
@@ -1216,14 +1234,14 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                               }}
                               value={field.value}
                             >
-                              <SelectTrigger className="w-full min-w-0 overflow-hidden sm:w-[240px]">
+                              <SelectTrigger
+                                aria-label={t('bots.platformAdapter')}
+                                className="w-full min-w-0 overflow-hidden"
+                              >
                                 {field.value ? (
                                   <div className="flex min-w-0 items-center gap-2">
-                                    <img
-                                      src={httpClient.getAdapterIconURL(
-                                        field.value,
-                                      )}
-                                      alt=""
+                                    <AdapterIcon
+                                      name={field.value}
                                       className="h-5 w-5 shrink-0 rounded"
                                     />
                                     {(() => {
@@ -1272,11 +1290,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                         value={item.value}
                                       >
                                         <div className="flex min-w-0 w-full items-center gap-2">
-                                          <img
-                                            src={httpClient.getAdapterIconURL(
-                                              item.value,
-                                            )}
-                                            alt=""
+                                          <AdapterIcon
+                                            name={item.value}
                                             className="h-5 w-5 shrink-0 rounded"
                                           />
                                           <span className="min-w-0 truncate">
@@ -1333,11 +1348,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                               value={item.value}
                                             >
                                               <div className="flex min-w-0 w-full items-center gap-2 opacity-70">
-                                                <img
-                                                  src={httpClient.getAdapterIconURL(
-                                                    item.value,
-                                                  )}
-                                                  alt=""
+                                                <AdapterIcon
+                                                  name={item.value}
                                                   className="h-5 w-5 shrink-0 rounded grayscale"
                                                 />
                                                 <span className="min-w-0 truncate">
@@ -1359,32 +1371,13 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                 )}
                               </SelectContent>
                             </Select>
-                            {currentAdapter &&
-                              (() => {
-                                const docUrl = getAdapterDocUrl(
-                                  adapterHelpLinks[currentAdapter],
-                                  i18n.language,
-                                );
-                                return docUrl ? (
-                                  <a
-                                    href={docUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex shrink-0 items-center gap-1 text-xs text-primary hover:underline"
-                                  >
-                                    {t('bots.viewAdapterDocs')}
-                                    <ExternalLink className="h-3 w-3" />
-                                  </a>
-                                ) : null;
-                              })()}
                           </div>
                         </FormControl>
-                        {currentAdapter &&
-                          adapterDescriptionList[currentAdapter] && (
-                            <FormDescription>
-                              {adapterDescriptionList[currentAdapter]}
-                            </FormDescription>
-                          )}
+                        <BotSetupHelp
+                          platform={adapterLabel}
+                          enabled={enabled}
+                          docs={docs}
+                        />
                         <ProactiveNotice adapter={currentAdapter} />
                         <FormMessage />
                       </FormItem>
@@ -1393,18 +1386,10 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                 </div>
 
                 {currentAdapter && supportedConnectionModes.length > 1 && (
-                  <div
-                    data-guide="bot-connection-mode"
-                    className="space-y-3 rounded-md border bg-muted/20 p-4"
-                  >
-                    <div>
-                      <h3 className="text-sm font-medium">
-                        {t('bots.connectionMode')}
-                      </h3>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {t('bots.connectionModeDescription')}
-                      </p>
-                    </div>
+                  <div data-guide="bot-connection-mode" className="space-y-3">
+                    <h3 className="text-sm font-medium">
+                      {t('bots.connectionMode')}
+                    </h3>
                     <ToggleGroup
                       type="single"
                       value={connectionMode ?? ''}
@@ -1414,13 +1399,13 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                         }
                       }}
                       variant="outline"
-                      className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2"
+                      className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2"
                       spacing={3}
                     >
                       <ToggleGroupItem
                         value="webhook"
                         disabled={!supportedConnectionModes.includes('webhook')}
-                        className="h-auto min-h-20 justify-start gap-3 whitespace-normal px-4 py-3 text-left data-[state=on]:border-blue-500/50 data-[state=on]:bg-blue-50 dark:data-[state=on]:bg-blue-500/10"
+                        className="h-auto min-h-16 justify-start gap-2 whitespace-normal px-3 py-2 text-left data-[state=on]:border-[var(--lb-active-border)] data-[state=on]:bg-[var(--lb-selection)]"
                       >
                         <Webhook className="size-5 shrink-0 text-primary" />
                         <span>
@@ -1437,7 +1422,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                         disabled={
                           !supportedConnectionModes.includes('persistent')
                         }
-                        className="h-auto min-h-20 justify-start gap-3 whitespace-normal px-4 py-3 text-left data-[state=on]:border-blue-500/50 data-[state=on]:bg-blue-50 dark:data-[state=on]:bg-blue-500/10"
+                        className="h-auto min-h-16 justify-start gap-2 whitespace-normal px-3 py-2 text-left data-[state=on]:border-[var(--lb-active-border)] data-[state=on]:bg-[var(--lb-selection)]"
                       >
                         <Cable className="size-5 shrink-0 text-primary" />
                         <span>
@@ -1499,14 +1484,24 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                   <p>{t('botSetup.warning')}</p>
                 </div>
               )}
-              <CardHeader>
-                <CardTitle className="flex items-center gap-1.5">
+              <CardHeader className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                <CardTitle className="flex items-center gap-2">
+                  <Route
+                    className="size-5 shrink-0 text-[var(--lb-link)]"
+                    aria-hidden
+                  />
                   {t('bots.eventRouting')}
                   <EventRoutingHelp />
                 </CardTitle>
-                <CardDescription>
-                  {t('bots.eventRoutingDescription')}
-                </CardDescription>
+                {chatId && guideEnabled && !isDirty && (
+                  <ChatRunnerNotice
+                    chatId={chatId}
+                    platform={
+                      adapterLabel || t('bots.adapterEventCurrentPlatform')
+                    }
+                    enabled={enabled}
+                  />
+                )}
               </CardHeader>
               <CardContent
                 className={cn(
@@ -1519,7 +1514,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                   onValueChange={setRoutingTab}
                   className="gap-4"
                 >
-                  <TabsList>
+                  <TabsList className="min-w-0 max-w-full justify-start overflow-x-auto [&>[role=tab]]:flex-none">
                     <TabsTrigger value="routes" className="gap-1.5">
                       <Route className="size-4" />
                       {t('bots.routingTabs.routes')}
@@ -1539,9 +1534,6 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                     </TabsTrigger>
                   </TabsList>
                   <TabsContent value="routes" className="min-w-0">
-                    <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-                      {t('bots.routingLayers.rulesDescription')}
-                    </p>
                     <EventBindingsEditor
                       form={form}
                       onAgentCreated={(agent) =>
@@ -1687,7 +1679,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         </fieldset>
       </form>
       <GuidedTour
-        enabled={Boolean(initBotId) && guideEnabled}
+        enabled={Boolean(initBotId) && guideEnabled && !assistantHandoff}
         storageKey="langbot_bot_detail_guide_v1"
         steps={botGuideSteps}
         testId="bot-detail-guide"

@@ -251,15 +251,9 @@ export default function BotDetailContent({ id }: { id: string }) {
   if (isCreateMode) {
     return (
       <div className="flex h-full min-w-0 flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 shrink-0">
-          <h1 className="text-xl font-semibold">{t('bots.createBot')}</h1>
-          {canManage && adapterLabel && (
-            <Button type="submit" form="bot-form" data-guide="bot-submit">
-              {t('common.submit')}
-            </Button>
-          )}
-        </div>
+        <h1 className="shrink-0 pb-5 text-2xl font-semibold">
+          {t('bots.createBot')}
+        </h1>
 
         {/* Content */}
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
@@ -270,7 +264,6 @@ export default function BotDetailContent({ id }: { id: string }) {
                 onFormSubmit={handleFormSubmit}
                 onNewBotCreated={handleNewBotCreated}
                 guideEnabled={canManage}
-                onAdapterLabelChange={setAdapterLabel}
               />
             </fieldset>
           </div>
@@ -291,7 +284,7 @@ export default function BotDetailContent({ id }: { id: string }) {
       <div className="flex h-full min-w-0 flex-col">
         {/* Sticky Header: title + enable switch + save button */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
-          <div className="flex min-w-0 items-center gap-4">
+          <div className="flex min-w-0 max-w-full items-center gap-4">
             <div className="flex min-w-0 items-center gap-1">
               <h1 className="truncate text-xl font-semibold">
                 {bot?.name || t('bots.editBot')}
@@ -301,7 +294,7 @@ export default function BotDetailContent({ id }: { id: string }) {
               )}
             </div>
             {enableLoaded && (
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <Badge
                   status={
                     isTogglingEnable
@@ -344,7 +337,7 @@ export default function BotDetailContent({ id }: { id: string }) {
             )}
           </div>
           {canManage && (
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex max-w-full flex-wrap items-center gap-2">
               {activeTab === 'config' && (
                 <AdapterEventDebugDialog
                   key={id}
@@ -367,11 +360,14 @@ export default function BotDetailContent({ id }: { id: string }) {
               </Button>
               <Button
                 type="button"
-                variant="destructive"
+                variant="ghost"
+                size="icon"
+                title={t('common.delete')}
+                className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 onClick={() => setShowDeleteConfirm(true)}
               >
-                <Trash2 className="size-4" />
-                {t('common.delete')}
+                <Trash2 className="size-4" aria-hidden />
+                <span className="sr-only">{t('common.delete')}</span>
               </Button>
             </div>
           )}
@@ -389,7 +385,7 @@ export default function BotDetailContent({ id }: { id: string }) {
           className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
           <div className="flex shrink-0 items-center gap-1">
-            <TabsList>
+            <TabsList className="min-w-0 max-w-full justify-start overflow-x-auto [&>[role=tab]]:flex-none">
               <TabsTrigger value="config" className="gap-1.5">
                 <Settings className="size-3.5" />
                 {t('bots.configuration')}
@@ -450,6 +446,7 @@ export default function BotDetailContent({ id }: { id: string }) {
                 <BotForm
                   ref={botFormRef}
                   initBotId={id}
+                  enabled={botEnabled}
                   onFormSubmit={handleFormSubmit}
                   onNewBotCreated={handleNewBotCreated}
                   onDirtyChange={setFormDirty}

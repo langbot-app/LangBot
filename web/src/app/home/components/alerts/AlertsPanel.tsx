@@ -23,7 +23,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { rememberSpaceBindReturnPath } from '@/app/infra/space-bind-return';
 import {
@@ -125,11 +125,7 @@ function SignInCta() {
   return (
     <div className="mb-4 overflow-hidden rounded-lg border border-primary/25 bg-primary/[0.03]">
       <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:gap-5">
-        <img
-          src={langbotIcon}
-          alt=""
-          className="size-11 shrink-0 rounded-xl shadow-sm"
-        />
+        <BrandMark symbol className="size-11 shrink-0 rounded-xl shadow-sm" />
         <div className="min-w-0 flex-1 space-y-1.5">
           <p className="text-sm font-semibold">{t('alerts.cta.title')}</p>
           <ul className="space-y-1">

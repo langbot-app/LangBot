@@ -4330,11 +4330,10 @@ const zhHans = {
     },
   },
   register: {
-    title: '初始化 LangBot 👋',
-    description: '这是您首次启动 LangBot',
-    adminAccountNote: '您在此处初始化使用的账号将作为管理员账号',
+    title: '设置管理员账号',
+    adminAccountNote: '以后用这个账号登录并管理 LangBot。',
     register: '注册',
-    initWithSpace: '通过 LangBot 账号初始化',
+    initWithSpace: '使用 LangBot 账号',
     spaceRecommended: '推荐：使用官方模型 API、联网搜索等云服务',
     spaceInfoTip1: 'Space 提供统一的账户鉴权服务，不会上传您的任何敏感信息。',
     spaceInfoTip2:
@@ -4342,7 +4341,7 @@ const zhHans = {
     spaceInfoTip3:
       '登录方式不会影响其他功能，您在任何情况下都可以配置使用其他来源的模型。',
     registerLocal: '注册本地账号',
-    registerWithPassword: '通过邮箱密码组合注册',
+    registerWithPassword: '用邮箱和密码注册',
     initSuccess: '初始化成功 请登录',
     initFailed: '初始化失败：',
   },

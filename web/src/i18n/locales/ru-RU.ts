@@ -4655,10 +4655,8 @@ const ruRU = {
     },
   },
   register: {
-    title: 'Инициализация LangBot 👋',
-    description: 'Вы впервые запускаете LangBot',
-    adminAccountNote:
-      'Указанная учётная запись будет настроена как администратор',
+    title: 'Учётная запись администратора',
+    adminAccountNote: 'Используйте её для входа и управления LangBot.',
     register: 'Регистрация',
     initWithSpace: 'Инициализация с аккаунтом LangBot',
     spaceRecommended:

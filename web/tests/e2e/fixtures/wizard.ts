@@ -5,6 +5,6 @@ export async function chooseWizardScenario(page: Page, id = 'companion') {
   await page.getByTestId(`wizard-scenario-${id}`).click();
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(
-    page.getByRole('heading', { name: 'Select a Platform' }),
+    page.getByRole('heading', { name: 'Where will your bot run?' }),
   ).toBeVisible();
 }

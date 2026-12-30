@@ -1,15 +1,7 @@
+import { NavIcon } from '@/components/brand-mark';
 import { SidebarChildVO } from '@/app/home/components/home-sidebar/HomeSidebarChild';
 import i18n from '@/i18n';
-import {
-  Zap,
-  LayoutDashboard,
-  Bot,
-  Workflow,
-  BookMarked,
-  Puzzle,
-  PlusCircle,
-  CalendarClock,
-} from 'lucide-react';
+import { Zap, LayoutDashboard, PlusCircle } from 'lucide-react';
 
 const t = (key: string) => {
   return i18n.t(key);
@@ -20,7 +12,7 @@ export const sidebarConfigList = [
   new SidebarChildVO({
     id: 'wizard',
     name: t('sidebar.quickStart'),
-    icon: <Zap className="text-blue-500" />,
+    icon: <Zap />,
     route: '/wizard',
     description: t('wizard.sidebarDescription'),
     helpLink: {
@@ -32,33 +24,9 @@ export const sidebarConfigList = [
 
   // ── Home section ──
   new SidebarChildVO({
-    id: 'monitoring',
-    name: t('monitoring.title'),
-    icon: <LayoutDashboard className="text-blue-500" />,
-    route: '/home/monitoring',
-    description: t('monitoring.description'),
-    helpLink: {
-      en_US: '',
-      zh_Hans: '',
-    },
-    section: 'home',
-  }),
-  new SidebarChildVO({
-    id: 'schedules',
-    name: t('schedules.title'),
-    icon: <CalendarClock className="text-blue-500" />,
-    route: '/home/schedules',
-    description: t('schedules.description'),
-    helpLink: {
-      en_US: '',
-      zh_Hans: '',
-    },
-    section: 'home',
-  }),
-  new SidebarChildVO({
     id: 'bots',
     name: t('bots.title'),
-    icon: <Bot className="text-blue-500" />,
+    icon: <NavIcon name="bots" />,
     route: '/home/bots',
     description: t('bots.description'),
     helpLink: {
@@ -71,7 +39,7 @@ export const sidebarConfigList = [
   new SidebarChildVO({
     id: 'pipelines',
     name: t('agents.title'),
-    icon: <Workflow className="text-blue-500" />,
+    icon: <NavIcon name="chat" />,
     route: '/home/agents',
     description: t('agents.description'),
     helpLink: {
@@ -84,7 +52,7 @@ export const sidebarConfigList = [
   new SidebarChildVO({
     id: 'knowledge',
     name: t('knowledge.title'),
-    icon: <BookMarked className="text-blue-500" />,
+    icon: <NavIcon name="knowledge" />,
     route: '/home/knowledge',
     description: t('knowledge.description'),
     helpLink: {
@@ -94,11 +62,35 @@ export const sidebarConfigList = [
     },
     section: 'home',
   }),
+  new SidebarChildVO({
+    id: 'monitoring',
+    name: t('monitoring.title'),
+    icon: <LayoutDashboard />,
+    route: '/home/monitoring',
+    description: t('monitoring.description'),
+    helpLink: {
+      en_US: '',
+      zh_Hans: '',
+    },
+    section: 'home',
+  }),
+  new SidebarChildVO({
+    id: 'schedules',
+    name: t('schedules.title'),
+    icon: <NavIcon name="schedule" />,
+    route: '/home/schedules',
+    description: t('schedules.description'),
+    helpLink: {
+      en_US: '',
+      zh_Hans: '',
+    },
+    section: 'home',
+  }),
   // ── Extensions section ──
   new SidebarChildVO({
     id: 'plugins',
     name: t('sidebar.installedPlugins'),
-    icon: <Puzzle className="text-blue-500" />,
+    icon: <NavIcon name="extensions" />,
     route: '/home/extensions',
     description: t('plugins.description'),
     helpLink: {
@@ -111,7 +103,7 @@ export const sidebarConfigList = [
   new SidebarChildVO({
     id: 'add-extension',
     name: t('sidebar.addExtension'),
-    icon: <PlusCircle className="text-blue-500" />,
+    icon: <PlusCircle />,
     route: '/home/add-extension',
     description: t('plugins.description'),
     helpLink: {

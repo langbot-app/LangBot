@@ -61,6 +61,7 @@ const uploadFailureKeys = {
 interface DebugDialogProps {
   open: boolean;
   pipelineId: string;
+  trialMessage?: string;
   isEmbedded?: boolean;
   compact?: boolean;
   onConnectionStatusChange?: (isConnected: boolean) => void;
@@ -133,6 +134,7 @@ function AuthenticatedMessageImage({
 export default function DebugDialog({
   open,
   pipelineId,
+  trialMessage,
   isEmbedded = false,
   compact = false,
   onConnectionStatusChange,
@@ -149,7 +151,8 @@ export default function DebugDialog({
     const timer = setTimeout(() => setActivity(null), 30000);
     return () => clearTimeout(timer);
   }, [activity]);
-  const [inputValue, setInputValue] = useState('');
+  const trial = trialMessage !== undefined;
+  const [inputValue, setInputValue] = useState(trialMessage ?? '');
   const [showAtPopover, setShowAtPopover] = useState(false);
   const [hasAt, setHasAt] = useState(false);
   const [isHovering, setIsHovering] = useState(false);
@@ -984,7 +987,14 @@ export default function DebugDialog({
           )}
         >
           <div className={compact ? 'space-y-3' : 'space-y-6'}>
-            {messages.length === 0 ? (
+            {messages.length === 0 && trial ? (
+              <div className="flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
+                <span className="rounded-2xl bg-(--lb-selection) p-3 text-(--lb-link)">
+                  <Send className="size-5" />
+                </span>
+                {t('workspaceUx.test')}
+              </div>
+            ) : messages.length === 0 ? (
               <div className="text-center text-muted-foreground py-12 text-lg">
                 {t('pipelines.debugDialog.noMessages')}
               </div>
@@ -1172,16 +1182,18 @@ export default function DebugDialog({
           data-debug-composer="true"
         >
           <div className="mb-2 flex items-center gap-2">
-            <div className="flex items-center gap-1">
-              <span className="text-xs text-muted-foreground">
-                {t('pipelines.debugDialog.streamOutput')}
-              </span>
-              <Switch
-                checked={streamOutput}
-                onCheckedChange={setStreamOutput}
-                disabled={!isConnected}
-              />
-            </div>
+            {!trial && (
+              <div className="flex items-center gap-1">
+                <span className="text-xs text-muted-foreground">
+                  {t('pipelines.debugDialog.streamOutput')}
+                </span>
+                <Switch
+                  checked={streamOutput}
+                  onCheckedChange={setStreamOutput}
+                  disabled={!isConnected}
+                />
+              </div>
+            )}
             <input
               ref={fileInputRef}
               type="file"
@@ -1236,8 +1248,11 @@ export default function DebugDialog({
                         : t('pipelines.debugDialog.groupChat'),
                   })}
                   disabled={!isConnected || isUploading}
-                  rows={1}
-                  className="h-11 min-h-11 max-h-32 resize-y rounded-md px-3 py-2 text-sm transition-none disabled:opacity-50"
+                  rows={trial ? 3 : 1}
+                  className={cn(
+                    'min-h-11 max-h-32 resize-y rounded-md px-3 py-2 text-sm transition-none disabled:opacity-50',
+                    trial ? 'field-sizing-content h-auto' : 'h-11',
+                  )}
                 />
                 {showAtPopover && (
                   <div

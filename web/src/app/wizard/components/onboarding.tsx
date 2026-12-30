@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  ArrowRight,
-  ExternalLink,
+  ArrowUpRight,
+  ChevronDown,
   LayoutTemplate,
   Sparkles,
 } from 'lucide-react';
-import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
+import {
+  backendClient,
+  systemInfo,
+  userInfo,
+  useCurrentWorkspace,
+} from '@/app/infra/http';
 import type { LibraryWorkflow } from '@/app/infra/entities/space-share';
 import { usableAssistantModels } from '@/app/home/components/assistant/assistant-models';
 import MarketWorkflowCard from '@/app/home/workflows/market/MarketWorkflowCard';
@@ -17,7 +22,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 /** Whether the workspace assistant can take over here: it can run tools and has a model for it. */
 export function useAssistantReady(): boolean {
   const workspace = useCurrentWorkspace();
-  const allowed = workspace?.permissions.includes('runtime.operate') ?? false;
+  const allowed =
+    !!userInfo?.account_uuid &&
+    !!workspace?.permissions.includes('runtime.operate');
   const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!allowed) return;
@@ -51,9 +58,11 @@ export function WizardNextSteps({
 }) {
   const { t } = useTranslation();
   const spaceWebUrl = useSpaceWebUrl();
+  const [expanded, setExpanded] = useState(false);
   const [templates, setTemplates] = useState<LibraryWorkflow[] | null>(null);
 
   useEffect(() => {
+    if (!expanded || templates !== null) return;
     let alive = true;
     backendClient
       .listLibraryWorkflows({
@@ -66,60 +75,37 @@ export function WizardNextSteps({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [expanded, templates]);
 
-  const showTemplates = templates === null || templates.length > 0;
+  const showTemplates = systemInfo.enable_marketplace;
   if (!assistantReady && !showTemplates) return null;
 
   return (
-    <div
-      data-testid="wizard-next-steps"
-      className="relative w-full max-w-3xl space-y-4 text-left"
-    >
-      <h3 className="text-sm font-medium text-muted-foreground">
-        {t('wizard.onboarding.nextTitle')}
-      </h3>
-
+    <div data-testid="wizard-next-steps" className="space-y-2 text-left">
       {assistantReady && (
         <Button
           variant="outline"
-          className="h-auto w-full justify-start gap-3 rounded-xl p-4 text-left whitespace-normal"
+          className="h-auto min-h-11 w-full whitespace-normal"
           disabled={busy}
           onClick={onAskAssistant}
           data-testid="wizard-next-assistant"
         >
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-blue-500/10 text-blue-500">
-            <Sparkles className="size-4" />
-          </span>
+          <Sparkles className="size-4 text-(--lb-link)" />
           {t('wizard.onboarding.refineTitle')}
-          <ArrowRight className="ml-auto size-4" />
         </Button>
       )}
 
       {showTemplates && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <LayoutTemplate className="size-4 text-muted-foreground" />
-            <p className="text-sm font-medium">
-              {t('wizard.onboarding.templatesTitle')}
-            </p>
-            <Button
-              asChild
-              variant="link"
-              size="sm"
-              className="ml-auto h-auto p-0 text-xs"
-            >
-              <a
-                href={`${spaceWebUrl}/templates`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {t('wizard.onboarding.browseTemplates')}
-                <ExternalLink className="size-3" />
-              </a>
-            </Button>
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <details
+          className="group/templates"
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-center gap-2 pt-2 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <LayoutTemplate className="size-4" />
+            {t('wizard.onboarding.templatesTitle')}
+            <ChevronDown className="size-4 group-open/templates:rotate-180" />
+          </summary>
+          <div className="mt-3 grid gap-2">
             {templates === null
               ? Array.from({ length: FEATURED_TEMPLATES }, (_, i) => (
                   <Skeleton key={i} className="h-[74px] w-full" />
@@ -132,8 +118,23 @@ export function WizardNextSteps({
                     onClick={() => !busy && onUseTemplate(item)}
                   />
                 ))}
+            <Button
+              asChild
+              variant="link"
+              size="sm"
+              className="text-(--lb-link)"
+            >
+              <a
+                href={`${spaceWebUrl}/templates`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('wizard.onboarding.browseTemplates')}
+                <ArrowUpRight className="size-3.5" />
+              </a>
+            </Button>
           </div>
-        </div>
+        </details>
       )}
     </div>
   );

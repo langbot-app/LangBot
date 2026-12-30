@@ -47,35 +47,46 @@ export function useWorkspaceQuotaStatus(): WorkspaceQuotaStatus {
     mcpServers,
     skills,
     quotaDataLoaded,
+    listStatus,
   } = useSidebarData();
   const currentWorkspace = useCurrentWorkspace();
   const cloud = currentWorkspace?.workspace.source === 'cloud_projection';
   const limitation = cloud
     ? currentWorkspace.limitation
     : systemInfo.limitation;
-  const loaded = quotaDataLoaded && (!cloud || limitation != null);
+  // Keep creation available if an unrelated list (e.g. the extension market) is offline.
+  const limitsReady = !cloud || limitation != null;
+  const loaded = quotaDataLoaded && limitsReady;
 
-  const botQuota = quotaItem(bots.length, limitation?.max_bots, loaded);
+  const botQuota = quotaItem(
+    bots.length,
+    limitation?.max_bots,
+    limitsReady && listStatus.bots === 'ready',
+  );
   // Cloud plans sell one processor quota (pipelines.max) shared by pipelines
   // and workflows; self-hosted instances keep separate limits.
   const pipelineQuota = cloud
-    ? quotaItem(pipelines.length, limitation?.max_pipelines, loaded)
+    ? quotaItem(
+        pipelines.length,
+        limitation?.max_pipelines,
+        limitsReady && listStatus.pipelines === 'ready',
+      )
     : quotaItem(
         pipelines.filter((item) => item.kind !== 'workflow').length,
         limitation?.max_pipelines,
-        loaded,
+        limitsReady && listStatus.pipelines === 'ready',
       );
   const workflowQuota = cloud
     ? pipelineQuota
     : quotaItem(
         pipelines.filter((item) => item.kind === 'workflow').length,
         limitation?.max_workflows,
-        loaded,
+        limitsReady && listStatus.pipelines === 'ready',
       );
   const knowledgeBaseQuota = quotaItem(
     knowledgeBases.length,
     limitation?.max_knowledge_bases,
-    loaded,
+    limitsReady && listStatus.knowledgeBases === 'ready',
   );
   const extensionQuota = quotaItem(
     pluginCount + mcpServers.length + skills.length,

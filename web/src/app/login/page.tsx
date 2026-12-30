@@ -1,13 +1,7 @@
 import { spaceLink } from '@/lib/space-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { LanguageSelector } from '@/components/ui/language-selector';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -42,7 +36,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { startAuthentication } from '@simplewebauthn/browser';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
@@ -92,11 +86,57 @@ export default function Login() {
     },
   });
 
-  useEffect(() => {
-    checkAccountInfo();
-  }, []);
+  const finishLogin = useCallback(
+    async (token: string, username?: string): Promise<boolean> => {
+      beginAuthenticatedSession(token, username);
 
-  async function checkAccountInfo() {
+      const invitationToken = getPendingInvitationToken();
+      let preferredWorkspaceUuid: string | undefined;
+      if (invitationToken) {
+        try {
+          const response =
+            await httpClient.acceptWorkspaceInvitation(invitationToken);
+          beginAuthenticatedSession(response.token, username);
+          preferredWorkspaceUuid = response.workspace_uuid;
+          clearPendingInvitationToken();
+        } catch (error) {
+          const apiError = error as { code?: string };
+          const errorCode =
+            typeof apiError.code === 'string'
+              ? apiError.code
+              : 'invitation_accept_failed';
+          const invitationPath = TERMINAL_INVITATION_ERROR_CODES.has(errorCode)
+            ? `/invitations/accept?error=${encodeURIComponent(errorCode)}`
+            : '/invitations/accept';
+          navigate(invitationPath, { replace: true });
+          toast.error(
+            t(
+              errorCode === 'invitation_email_mismatch'
+                ? 'workspace.invitationEmailMismatch'
+                : 'workspace.invitationAcceptFailed',
+            ),
+          );
+          return false;
+        }
+      }
+
+      const result = await bootstrapWorkspaceSession({
+        preferredWorkspaceUuid,
+      });
+      if (result.status === 'selection-required') {
+        navigate('/workspaces/select?returnTo=%2Fhome', { replace: true });
+        return true;
+      }
+      if (result.status === 'unavailable') {
+        throw new Error('No Workspace is available for this Account');
+      }
+      navigate('/home');
+      return true;
+    },
+    [navigate, t],
+  );
+
+  const checkAccountInfo = useCallback(async () => {
     try {
       setLoadError(null);
       const res = await httpClient.getAccountInfo();
@@ -114,7 +154,12 @@ export default function Login() {
       setLoading(false);
 
       // Also check if already logged in
-      checkIfAlreadyLoggedIn();
+      httpClient
+        .checkUserToken()
+        .then(async (res) => {
+          if (res.token) await finishLogin(res.token);
+        })
+        .catch(() => {});
     } catch (err) {
       let detail = '';
       if (err instanceof Error) {
@@ -130,7 +175,11 @@ export default function Login() {
       setLoadError(detail || t('common.loginLoadError'));
       setLoading(false);
     }
-  }
+  }, [finishLogin, navigate, t]);
+
+  useEffect(() => {
+    void checkAccountInfo();
+  }, [checkAccountInfo]);
 
   async function handleRetry() {
     setRetrying(true);
@@ -138,67 +187,6 @@ export default function Login() {
     setLoadError(null);
     await checkAccountInfo();
     setRetrying(false);
-  }
-
-  function checkIfAlreadyLoggedIn() {
-    httpClient
-      .checkUserToken()
-      .then(async (res) => {
-        if (res.token) {
-          await finishLogin(res.token);
-        }
-      })
-      .catch(() => {});
-  }
-
-  async function finishLogin(
-    token: string,
-    username?: string,
-  ): Promise<boolean> {
-    beginAuthenticatedSession(token, username);
-
-    const invitationToken = getPendingInvitationToken();
-    let preferredWorkspaceUuid: string | undefined;
-    if (invitationToken) {
-      try {
-        const response =
-          await httpClient.acceptWorkspaceInvitation(invitationToken);
-        beginAuthenticatedSession(response.token, username);
-        preferredWorkspaceUuid = response.workspace_uuid;
-        clearPendingInvitationToken();
-      } catch (error) {
-        const apiError = error as { code?: string };
-        const errorCode =
-          typeof apiError.code === 'string'
-            ? apiError.code
-            : 'invitation_accept_failed';
-        const invitationPath = TERMINAL_INVITATION_ERROR_CODES.has(errorCode)
-          ? `/invitations/accept?error=${encodeURIComponent(errorCode)}`
-          : '/invitations/accept';
-        navigate(invitationPath, { replace: true });
-        toast.error(
-          t(
-            errorCode === 'invitation_email_mismatch'
-              ? 'workspace.invitationEmailMismatch'
-              : 'workspace.invitationAcceptFailed',
-          ),
-        );
-        return false;
-      }
-    }
-
-    const result = await bootstrapWorkspaceSession({
-      preferredWorkspaceUuid,
-    });
-    if (result.status === 'selection-required') {
-      navigate('/workspaces/select?returnTo=%2Fhome', { replace: true });
-      return true;
-    }
-    if (result.status === 'unavailable') {
-      throw new Error('No Workspace is available for this Account');
-    }
-    navigate('/home');
-    return true;
   }
 
   function onSubmit(values: z.infer<ReturnType<typeof formSchema>>) {
@@ -334,7 +322,7 @@ export default function Login() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
+      <div className="auth-surface">
         <LoadingSpinner />
       </div>
     );
@@ -343,20 +331,16 @@ export default function Login() {
   // Show error state when account info failed to load
   if (loadError) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
-        <Card className="w-[400px] shadow-lg dark:shadow-white/10">
+      <div className="auth-surface">
+        <Card>
           <CardHeader className="pb-2">
             <div className="flex justify-between items-center mb-6">
               <ThemeToggle />
               <LanguageSelector />
             </div>
-            <img
-              src={langbotIcon}
-              alt="LangBot"
-              className="w-16 h-16 mb-4 mx-auto"
-            />
+            <BrandMark className="mx-auto mb-7 h-9 w-40" />
             <CardTitle className="text-2xl text-center">
-              {t('common.welcome')}
+              {t('common.login')}
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -394,24 +378,17 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:dark:bg-neutral-900">
-      <Card className="w-[375px] shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardHeader>
           <div className="flex justify-between items-center mb-6">
             <ThemeToggle />
             <LanguageSelector />
           </div>
-          <img
-            src={langbotIcon}
-            alt="LangBot"
-            className="w-16 h-16 mb-4 mx-auto"
-          />
+          <BrandMark className="mx-auto mb-7 h-9 w-40" />
           <CardTitle className="text-2xl text-center">
-            {t('common.welcome')}
+            {t('common.login')}
           </CardTitle>
-          <CardDescription className="text-center">
-            {t('common.continueToLogin')}
-          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           {/* Second-factor challenge: shown once the password has been accepted. */}
@@ -467,7 +444,7 @@ export default function Login() {
               <div className="flex items-center justify-between text-xs">
                 <button
                   type="button"
-                  className="text-blue-500 cursor-pointer"
+                  className="text-(--lb-link) cursor-pointer"
                   onClick={() => {
                     setUseRecoveryCode((prev) => !prev);
                     setTotpCode('');
@@ -578,7 +555,7 @@ export default function Login() {
                             <FormLabel>{t('common.password')}</FormLabel>
                             <Link
                               to="/reset-password"
-                              className="text-sm text-blue-500"
+                              className="text-sm text-(--lb-link)"
                             >
                               {t('common.forgotPassword')}
                             </Link>

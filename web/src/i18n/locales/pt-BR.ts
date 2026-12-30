@@ -4717,10 +4717,8 @@ const ptBR = {
     },
   },
   register: {
-    title: 'Inicializar o LangBot 👋',
-    description: 'Esta é a primeira vez que você inicia o LangBot',
-    adminAccountNote:
-      'A conta usada aqui será definida como a conta de administrador',
+    title: 'Configurar a conta de administrador',
+    adminAccountNote: 'Use esta conta para entrar e gerenciar o LangBot.',
     register: 'Cadastrar',
     initWithSpace: 'Inicializar com a Conta LangBot',
     spaceRecommended:

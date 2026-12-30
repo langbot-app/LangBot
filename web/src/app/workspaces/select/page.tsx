@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowRight, Building2, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import {
   bootstrapWorkspaceSession,
   clearUserInfo,
@@ -27,7 +27,8 @@ function safeReturnPath(value: string | null): string {
     value &&
     value.startsWith('/') &&
     !value.startsWith('//') &&
-    (value === '/wizard' || value.startsWith('/home'))
+    (/^\/wizard(?:\?scenario=[\w-]+)?$/.test(value) ||
+      value.startsWith('/home'))
   ) {
     return value;
   }
@@ -99,11 +100,7 @@ export default function WorkspaceSelectPage() {
             <ThemeToggle />
             <LanguageSelector />
           </div>
-          <img
-            src={langbotIcon}
-            alt="LangBot"
-            className="mx-auto mb-4 size-16"
-          />
+          <BrandMark symbol className="mx-auto mb-4 size-16" />
           <CardTitle
             className="text-center text-2xl"
             role="heading"

@@ -11,7 +11,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
-import styles from './EventBindingsEditor.module.css';
 import { appendMessageRoutingTemplate } from './message-routing-template';
 import { policyAdmitsAll, routeConditionSummary } from './message-policy';
 import type { TFunction } from 'i18next';
@@ -660,8 +659,10 @@ function TargetCombobox({
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
+            type="button"
             variant="outline"
             role="combobox"
+            aria-label={t('bots.routeCard.target')}
             aria-expanded={open}
             className={cn(
               'h-8 w-full justify-between text-sm font-normal px-3',
@@ -813,12 +814,15 @@ function FilterConditionsPanel({
         </p>
       )}
       {filters.map((f, i) => (
-        <div key={i} className="flex items-center gap-2">
+        <div
+          key={i}
+          className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-2 @xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]"
+        >
           <Select
             value={f.field}
             onValueChange={(v) => update(i, { field: v as FilterField })}
           >
-            <SelectTrigger className="h-8 w-[130px] text-xs">
+            <SelectTrigger className="h-8 min-w-0 w-full text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -842,7 +846,7 @@ function FilterConditionsPanel({
             value={f.operator}
             onValueChange={(v) => update(i, { operator: v as FilterOperator })}
           >
-            <SelectTrigger className="h-8 w-[110px] text-xs">
+            <SelectTrigger className="h-8 min-w-0 w-full text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -859,7 +863,7 @@ function FilterConditionsPanel({
               value={String(f.value)}
               onValueChange={(v) => update(i, { value: v === 'true' })}
             >
-              <SelectTrigger className="h-8 w-[90px] text-xs">
+              <SelectTrigger className="h-8 min-w-0 w-full text-xs col-span-2 @xl:col-span-1">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -872,7 +876,7 @@ function FilterConditionsPanel({
               value={String(f.value)}
               onValueChange={(v) => update(i, { value: v })}
             >
-              <SelectTrigger className="h-8 w-[90px] text-xs">
+              <SelectTrigger className="h-8 min-w-0 w-full text-xs col-span-2 @xl:col-span-1">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -889,7 +893,7 @@ function FilterConditionsPanel({
               value={String(f.value)}
               onValueChange={(v) => update(i, { value: v })}
             >
-              <SelectTrigger className="h-8 w-[100px] text-xs">
+              <SelectTrigger className="h-8 min-w-0 w-full text-xs col-span-2 @xl:col-span-1">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -902,7 +906,7 @@ function FilterConditionsPanel({
             </Select>
           ) : (
             <Input
-              className="h-8 w-[160px] text-xs"
+              className="h-8 min-w-0 w-full text-xs col-span-2 @xl:col-span-1"
               placeholder={
                 f.field === 'chat_id'
                   ? t('bots.ruleValueLauncherIdPlaceholder')
@@ -917,7 +921,8 @@ function FilterConditionsPanel({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0"
+            className="col-start-3 row-start-1 h-7 w-7 shrink-0 @xl:col-start-4"
+            aria-label={t('common.delete')}
             onClick={() => remove(i)}
           >
             <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
@@ -1335,8 +1340,9 @@ interface BindingCardProps {
   eventOptions: string[];
   agentOptions: Agent[];
   onAgentCreated: (agent: Agent) => void;
-  expandedIds: Set<string>;
-  onToggleExpand: (id: string) => void;
+  onlyRoute?: boolean;
+  expandedIds: Map<string, boolean>;
+  onToggleExpand: (id: string, expanded: boolean) => void;
   onUpdate: (globalIndex: number, patch: Partial<EventBinding>) => void;
   onRemove: (globalIndex: number) => void;
   dragHandleProps?: Record<string, unknown>;
@@ -1392,6 +1398,7 @@ function BindingCardContent({
   eventOptions,
   agentOptions,
   onAgentCreated,
+  onlyRoute,
   expandedIds,
   onToggleExpand,
   onUpdate,
@@ -1403,9 +1410,6 @@ function BindingCardContent({
   const { t } = useTranslation();
   const isEnabled = binding.enabled ?? true;
   const id = String(binding.id ?? globalIndex);
-  // Unsaved routes open for editing; saved ones start as a one-line summary.
-  // Toggling flips membership, so both states can be switched.
-  const isExpanded = binding.id ? expandedIds.has(id) : !expandedIds.has(id);
   const pipelineAllowed = isMessageEventPattern(binding.event_pattern);
   const filters = (binding.filters as FilterRow[] | undefined) ?? [];
 
@@ -1426,6 +1430,25 @@ function BindingCardContent({
   ].join(' · ');
   const summary = note && targetName ? `${when} → ${targetName}` : when;
   const missingTarget = !targetName;
+  // Some API responses omit the binding ID, even for an existing default route.
+  // A complete, simple rule only needs a target picker. Explicit edits, route
+  // drafts and incomplete targets must still expose the full editor.
+  const simple =
+    onlyRoute &&
+    pipelineAllowed &&
+    !filters.length &&
+    !!target &&
+    (target.kind === 'pipeline' || target.kind === 'agent');
+  const isExpanded = expandedIds.get(id) ?? (!binding.id && !simple);
+  const compact = simple && !isExpanded;
+  const targetPicker = (
+    <TargetCombobox
+      binding={binding}
+      agentOptions={agentOptions}
+      onAgentCreated={onAgentCreated}
+      onUpdate={(patch) => onUpdate(globalIndex, patch)}
+    />
+  );
 
   return (
     <div
@@ -1435,46 +1458,54 @@ function BindingCardContent({
       data-drag-overlay={isOverlay ? 'true' : undefined}
       data-binding-expanded={isExpanded && !isOverlay ? 'true' : undefined}
     >
-      <div className="flex items-center gap-2 p-2.5">
-        {isEnabled ? (
-          <button
-            type="button"
-            className="cursor-grab active:cursor-grabbing shrink-0 text-muted-foreground hover:text-foreground touch-none"
-            aria-label={t('bots.dragEventRoute', {
-              index: globalIndex + 1,
-            })}
-            {...dragHandleProps}
-          >
-            <GripVertical className="h-4 w-4" />
-          </button>
-        ) : (
-          <span className="h-4 w-4 shrink-0" aria-hidden="true" />
-        )}
+      <div
+        className={cn('flex items-center gap-2 p-2.5', compact && 'flex-wrap')}
+      >
+        {!compact && (
+          <>
+            {isEnabled ? (
+              <button
+                type="button"
+                className="cursor-grab active:cursor-grabbing shrink-0 text-muted-foreground hover:text-foreground touch-none"
+                aria-label={t('bots.dragEventRoute', {
+                  index: globalIndex + 1,
+                })}
+                {...dragHandleProps}
+              >
+                <GripVertical className="h-4 w-4" />
+              </button>
+            ) : (
+              <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
 
-        <Badge
-          variant="secondary"
-          className="h-5 min-w-5 shrink-0 justify-center px-1 text-[10px]"
-          title={t('bots.dryRunRuleIndex', { index: globalIndex + 1 })}
-        >
-          {globalIndex + 1}
-        </Badge>
+            <Badge
+              variant="secondary"
+              className="h-5 min-w-5 shrink-0 justify-center px-1 text-[10px]"
+              title={t('bots.dryRunRuleIndex', { index: globalIndex + 1 })}
+            >
+              {globalIndex + 1}
+            </Badge>
+          </>
+        )}
 
         <Button
           type="button"
           variant="ghost"
           className="h-auto min-w-0 flex-1 flex-col items-stretch gap-0 rounded-md px-1 py-0.5 text-left font-normal hover:bg-muted/50"
-          onClick={() => onToggleExpand(id)}
+          onClick={() => onToggleExpand(id, !isExpanded)}
           aria-expanded={isExpanded}
           data-testid="route-summary"
         >
           <span
             className={`block truncate text-sm font-medium ${missingTarget ? 'text-destructive' : ''}`}
           >
-            {title}
+            {compact ? note || when : title}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {summary}
-          </span>
+          {(!compact || note) && (
+            <span className="block truncate text-xs text-muted-foreground">
+              {compact ? when : summary}
+            </span>
+          )}
           {!pipelineAllowed && binding.target_type === 'pipeline' && (
             <span className="block truncate text-xs text-destructive">
               {t('bots.unsupportedPipelineEvent')}
@@ -1485,6 +1516,11 @@ function BindingCardContent({
           )}
         </Button>
 
+        {compact && (
+          <div className="order-last min-w-0 basis-full @md:order-none @md:basis-1/2">
+            {targetPicker}
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-1">
           <Switch
             checked={isEnabled}
@@ -1496,7 +1532,8 @@ function BindingCardContent({
             variant="ghost"
             size="icon"
             className="h-8 w-8"
-            onClick={() => onToggleExpand(id)}
+            onClick={() => onToggleExpand(id, !isExpanded)}
+            aria-expanded={isExpanded}
             aria-label={t('bots.routeCard.edit')}
             title={t('bots.routeCard.edit')}
           >
@@ -1506,21 +1543,23 @@ function BindingCardContent({
               <ChevronRight className="h-4 w-4" />
             )}
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => onRemove(globalIndex)}
-            aria-label={t('common.delete')}
-          >
-            <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-          </Button>
+          {!compact && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => onRemove(globalIndex)}
+              aria-label={t('common.delete')}
+            >
+              <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
+            </Button>
+          )}
         </div>
       </div>
 
       {isExpanded && (
-        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 border-t px-3 py-3 text-xs">
+        <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2 border-t px-3 py-3 text-xs @xl:grid-cols-[4.5rem_minmax(0,1fr)] @xl:gap-y-3">
           <span className="pt-2 text-muted-foreground">
             {t('bots.routeCard.event')}
           </span>
@@ -1582,14 +1621,7 @@ function BindingCardContent({
           <span className="pt-2 text-muted-foreground">
             {t('bots.routeCard.target')}
           </span>
-          <div className="max-w-md">
-            <TargetCombobox
-              binding={binding}
-              agentOptions={agentOptions}
-              onAgentCreated={onAgentCreated}
-              onUpdate={(patch) => onUpdate(globalIndex, patch)}
-            />
-          </div>
+          <div className="min-w-0 max-w-md">{targetPicker}</div>
 
           <span className="pt-2 text-muted-foreground">
             {t('bots.routeNote.label')}
@@ -1663,7 +1695,9 @@ export default function EventBindingsEditor({
   const watchedBindings: EventBinding[] | undefined =
     form.watch('event_bindings');
   const bindings = useMemo(() => watchedBindings ?? [], [watchedBindings]);
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [expandedIds, setExpandedIds] = useState<Map<string, boolean>>(
+    new Map(),
+  );
   const [activeId, setActiveId] = useState<string | null>(null);
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [routeStatuses, setRouteStatuses] = useState<BotEventRouteStatus[]>([]);
@@ -1876,7 +1910,7 @@ export default function EventBindingsEditor({
         ),
       );
     }
-    setExpandedIds(new Set([expandKey]));
+    setExpandedIds(new Map([[expandKey, true]]));
     onRouteDraftApplied?.();
     requestAnimationFrame(() =>
       document
@@ -1898,16 +1932,8 @@ export default function EventBindingsEditor({
     updateBindings(next);
   }
 
-  function toggleExpand(id: string) {
-    setExpandedIds((prev) => {
-      const s = new Set(prev);
-      if (s.has(id)) {
-        s.delete(id);
-      } else {
-        s.add(id);
-      }
-      return s;
-    });
+  function toggleExpand(id: string, expanded: boolean) {
+    setExpandedIds((previous) => new Map(previous).set(id, expanded));
   }
 
   const sensors = useSensors(
@@ -1958,32 +1984,6 @@ export default function EventBindingsEditor({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-1">
-        <AdapterCapabilitySummary
-          supportedEvents={supportedEvents}
-          eventOptions={eventOptions}
-        />
-        <div className="flex flex-wrap items-center gap-1">
-          <RouteDryRunDialog
-            botId={botId}
-            bindings={bindings}
-            eventOptions={dryRunEventOptions}
-            agentOptions={agentOptions}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2 text-xs"
-            disabled={!botId}
-            onClick={() => setRecordsOpen(true)}
-          >
-            <ListChecks className="mr-1 size-3.5" />
-            {t('bots.matchRecords')}
-          </Button>
-        </div>
-      </div>
-
       {routeConflicts.length > 0 && (
         <Alert className="border-amber-200 bg-amber-50/60 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">
           <AlertCircle className="h-4 w-4" />
@@ -2040,11 +2040,28 @@ export default function EventBindingsEditor({
           strategy={verticalListSortingStrategy}
         >
           <div className="space-y-2">
-            {bindings.length === 0 && (
-              <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">
-                {t('bots.noEventBindings')}
-              </div>
-            )}
+            {bindings.length === 0 &&
+              dryRunEventOptions.includes('message.received') && (
+                <button
+                  type="button"
+                  onClick={() => addBinding('message.received')}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-2xl bg-muted p-4 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <MessageSquare
+                    className="size-5 shrink-0 text-[var(--lb-link)]"
+                    aria-hidden
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">
+                      {t('bots.behaviorReplyMessages')}
+                    </span>
+                    <span className="mt-1 block text-sm text-muted-foreground">
+                      {t('bots.behaviorReplyMessagesDescription')}
+                    </span>
+                  </span>
+                  <Plus className="size-4 shrink-0" aria-hidden />
+                </button>
+              )}
             {enabledBindings.map((binding, sortIdx) => {
               const globalIdx = bindings.indexOf(binding);
               return (
@@ -2056,6 +2073,7 @@ export default function EventBindingsEditor({
                   eventOptions={eventOptions}
                   agentOptions={agentOptions}
                   onAgentCreated={onAgentCreated}
+                  onlyRoute={bindings.length === 1}
                   expandedIds={expandedIds}
                   onToggleExpand={toggleExpand}
                   onUpdate={updateBinding}
@@ -2075,6 +2093,7 @@ export default function EventBindingsEditor({
                 eventOptions={eventOptions}
                 agentOptions={agentOptions}
                 onAgentCreated={onAgentCreated}
+                onlyRoute={bindings.length === 1}
                 expandedIds={expandedIds}
                 onToggleExpand={toggleExpand}
                 onUpdate={updateBinding}
@@ -2104,14 +2123,7 @@ export default function EventBindingsEditor({
       <div className="flex flex-wrap gap-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={
-                bindings.length === 0 ? styles.emptyRouteHint : undefined
-              }
-            >
+            <Button type="button" variant="outline" size="sm">
               <Plus className="h-4 w-4 mr-1" />
               {t('bots.addBehavior')}
               <ChevronDown className="ml-1 h-3.5 w-3.5" />
@@ -2181,6 +2193,35 @@ export default function EventBindingsEditor({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <AdapterCapabilitySummary
+          supportedEvents={supportedEvents}
+          eventOptions={eventOptions}
+        />
+        <div className="flex flex-wrap items-center gap-1">
+          <RouteDryRunDialog
+            botId={botId}
+            bindings={bindings}
+            eventOptions={dryRunEventOptions}
+            agentOptions={agentOptions}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 px-2 text-xs"
+            disabled={!botId}
+            onClick={() => setRecordsOpen(true)}
+          >
+            <ListChecks className="mr-1 size-3.5" />
+            {t('bots.matchRecords')}
+          </Button>
+        </div>
+      </div>
+
+      <div>
         <Dialog open={recordsOpen} onOpenChange={setRecordsOpen}>
           <DialogContent className="sm:max-w-2xl">
             <DialogHeader>

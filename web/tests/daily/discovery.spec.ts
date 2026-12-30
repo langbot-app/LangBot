@@ -1,3 +1,4 @@
+import { chooseWizardScenario } from '../e2e/fixtures/wizard';
 import { test, expect, type Page } from './observed';
 import { api, openApp, restartCore } from './stack';
 
@@ -129,7 +130,14 @@ test('the wizard chooses the first ranked model before enabling the HTTP Bot', a
   request,
 }) => {
   await openApp(page, '/wizard');
-  await page.getByText('HTTP Bot', { exact: true }).click();
+  await chooseWizardScenario(page);
+  await page.getByRole('button', { name: 'HTTP Bot', exact: true }).click();
+  const draft = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'PUT' &&
+      r.url().endsWith('/api/v1/system/wizard/progress') &&
+      !!r.request().postDataJSON().created_bot_uuid,
+  );
   await page
     .getByRole('button', { name: 'Confirm, Create Bot', exact: true })
     .click();
@@ -138,6 +146,7 @@ test('the wizard chooses the first ranked model before enabling the HTTP Bot', a
     exact: true,
   });
   await expect(enable).toBeVisible();
+  expect((await (await draft).json()).code).toBe(0);
   const progress = (await api(request, 'GET', '/api/v1/system/info'))
     .wizard_progress;
   const chat = '/api/v1/pipelines/' + progress.created_pipeline_uuid;

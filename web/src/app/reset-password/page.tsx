@@ -1,3 +1,4 @@
+import { BrandMark } from '@/components/brand-mark';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -144,7 +145,7 @@ export default function ResetPassword() {
   );
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
+    <div className="auth-surface">
       <Card className="w-[375px] shadow-lg dark:shadow-white/10">
         <CardHeader>
           <div className="flex justify-between items-center mb-6">
@@ -157,6 +158,7 @@ export default function ResetPassword() {
             </Link>
             <ThemeToggle />
           </div>
+          <BrandMark className="mx-auto mb-7 h-9 w-40" />
           <CardTitle className="text-2xl text-center">
             {t('resetPassword.title')}
           </CardTitle>

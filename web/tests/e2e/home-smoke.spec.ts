@@ -6,12 +6,12 @@ const appRoutes = [
   {
     path: '/home/bots',
     heading: 'Bots',
-    bodyText: 'Select a bot from the sidebar',
+    bodyText: 'What should your bot do?',
   },
   {
     path: '/home/agents',
     heading: 'Processors',
-    bodyText: 'Select a processor from the sidebar',
+    bodyText: 'No processors yet',
   },
   {
     path: '/home/extensions',
@@ -26,7 +26,7 @@ const appRoutes = [
   {
     path: '/home/knowledge',
     heading: 'Knowledge',
-    bodyText: 'Select a knowledge base from the sidebar',
+    bodyText: 'No knowledge bases yet',
   },
 ];
 

@@ -4521,9 +4521,8 @@ const thTH = {
     },
   },
   register: {
-    title: 'เริ่มต้น LangBot 👋',
-    description: 'นี่เป็นครั้งแรกที่คุณเริ่มใช้งาน LangBot',
-    adminAccountNote: 'บัญชีที่คุณใช้ที่นี่จะถูกตั้งเป็นบัญชีผู้ดูแลระบบ',
+    title: 'ตั้งค่าบัญชีผู้ดูแลระบบ',
+    adminAccountNote: 'ใช้บัญชีนี้เพื่อเข้าสู่ระบบและจัดการ LangBot',
     register: 'ลงทะเบียน',
     initWithSpace: 'เริ่มต้นด้วยบัญชี LangBot',
     spaceRecommended:

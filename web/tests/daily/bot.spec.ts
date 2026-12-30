@@ -90,7 +90,10 @@ test('create a disabled HTTP bot, correct an invalid name, rename and remove it'
     .getByRole('button', { name: /HTTP Bot/ })
     .click();
   const name = page.locator('input[name="name"]');
-  const submit = page.getByRole('button', { name: 'Submit', exact: true });
+  const submit = page.getByRole('button', {
+    name: 'Create draft',
+    exact: true,
+  });
   await name.fill('');
   await submit.click();
   await expect(page.getByText('Bot name cannot be empty')).toBeVisible();
@@ -181,10 +184,9 @@ test('retain a changed route after Core restart without redirecting the neighbor
     await api(request, 'GET', `/api/v1/pipelines/${pipelineId}`)
   ).pipeline.name;
   const routing = page.locator('[data-guide="bot-routing"]');
-  const summary = routing.getByTestId('route-summary');
-  await expect(summary).toContainText(originalName);
-  await summary.click();
-  await routing.getByRole('combobox').filter({ hasText: originalName }).click();
+  const destination = routing.getByRole('combobox', { name: 'Send to' });
+  await expect(destination).toContainText(originalName);
+  await destination.click();
   await page.getByRole('option', { name: /Escalations/ }).click();
   await save(page, bot);
   expect(await reply(request, bot, '502', 'applied')).toEqual(
@@ -193,7 +195,7 @@ test('retain a changed route after Core restart without redirecting the neighbor
   await expectTurns(request, bot, ['502', '502']);
   await restartCore();
   await page.reload();
-  await expect(summary).toContainText('Escalations');
+  await expect(destination).toContainText('Escalations');
   expect(await reply(request, bot, '502', 'after')).toEqual('routed: after');
   expect(await reply(request, control, '502', 'control')).toEqual(
     'e2e echo: control',

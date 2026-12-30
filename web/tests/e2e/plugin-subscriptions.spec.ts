@@ -61,7 +61,7 @@ test('creates a configured processor, persists subscriptions separately and reus
     .getByRole('button', { name: /Playwright Adapter/ })
     .click();
   await page.locator('input[name="name"]').fill('Subscription Bot');
-  await page.getByRole('button', { name: /^Submit$/ }).click();
+  await page.getByRole('button', { name: /^Create draft$/ }).click();
   await expect(page).toHaveURL(/id=bot-1$/);
   await page.getByRole('tab', { name: 'Plugins' }).click();
   const section = page.getByRole('region', {

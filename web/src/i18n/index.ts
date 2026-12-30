@@ -2,6 +2,9 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 
+import { botUx } from './bot-ux';
+import { wizardUx } from './wizard-ux';
+import { workspaceUx } from './workspace-ux';
 import enUS from './locales/en-US';
 import botSetup from './locales/bot-setup';
 import zhHans from './locales/zh-Hans';
@@ -13,44 +16,41 @@ import esES from './locales/es-ES';
 import ruRU from './locales/ru-RU';
 import ptBR from './locales/pt-BR';
 import koKR from './locales/ko-KR';
-import { toSupportedLanguage } from './supported-language';
+import { SUPPORTED_LANGUAGES, toSupportedLanguage } from './supported-language';
+
+const locales = {
+  'en-US': enUS,
+  'zh-Hans': zhHans,
+  'zh-Hant': zhHant,
+  'ja-JP': jaJP,
+  'th-TH': thTH,
+  'vi-VN': viVN,
+  'es-ES': esES,
+  'ru-RU': ruRU,
+  'pt-BR': ptBR,
+  'ko-KR': koKR,
+};
+
+const resources = Object.fromEntries(
+  SUPPORTED_LANGUAGES.map((locale) => [
+    locale,
+    {
+      translation: {
+        ...locales[locale],
+        botSetup: botSetup[locale],
+        botUx: botUx[locale],
+        wizardUx: wizardUx[locale],
+        workspaceUx: workspaceUx[locale],
+      },
+    },
+  ]),
+);
 
 i18n
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-    resources: {
-      'en-US': {
-        translation: { ...enUS, botSetup: botSetup['en-US'] },
-      },
-      'zh-Hans': {
-        translation: { ...zhHans, botSetup: botSetup['zh-Hans'] },
-      },
-      'zh-Hant': {
-        translation: { ...zhHant, botSetup: botSetup['zh-Hant'] },
-      },
-      'ja-JP': {
-        translation: { ...jaJP, botSetup: botSetup['ja-JP'] },
-      },
-      'th-TH': {
-        translation: { ...thTH, botSetup: botSetup['th-TH'] },
-      },
-      'vi-VN': {
-        translation: { ...viVN, botSetup: botSetup['vi-VN'] },
-      },
-      'es-ES': {
-        translation: { ...esES, botSetup: botSetup['es-ES'] },
-      },
-      'ru-RU': {
-        translation: { ...ruRU, botSetup: botSetup['ru-RU'] },
-      },
-      'pt-BR': {
-        translation: { ...ptBR, botSetup: botSetup['pt-BR'] },
-      },
-      'ko-KR': {
-        translation: { ...koKR, botSetup: botSetup['ko-KR'] },
-      },
-    },
+    resources,
     fallbackLng: 'zh-Hans',
     debug: process.env.NODE_ENV === 'development',
     interpolation: {
@@ -71,6 +71,8 @@ export { SUPPORTED_LANGUAGES, toSupportedLanguage } from './supported-language';
 // disagree with the visible UI, so pin it to a bundled locale.
 function pinSupportedLanguage() {
   const supported = toSupportedLanguage(i18n.language);
+  if (typeof document !== 'undefined')
+    document.documentElement.lang = supported;
   if (i18n.language !== supported) void i18n.changeLanguage(supported);
 }
 if (i18n.isInitialized) pinSupportedLanguage();

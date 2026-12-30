@@ -1,3 +1,5 @@
+import { singleChatId } from '@/app/home/bots/chat-readiness';
+import type { SidebarDataContextValue } from './sidebarDataStore';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { acquirePluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import {
@@ -35,6 +37,13 @@ export function SidebarDataProvider({
   const [mcpServers, setMCPServers] = useState<SidebarEntityItem[]>([]);
   const [skills, setSkills] = useState<SidebarEntityItem[]>([]);
   const [pluginPages, setPluginPages] = useState<PluginPageItem[]>([]);
+  const [listStatus, setListStatus] = useState<
+    SidebarDataContextValue['listStatus']
+  >({
+    bots: 'loading',
+    pipelines: 'loading',
+    knowledgeBases: 'loading',
+  });
   const [quotaDataLoaded, setQuotaDataLoaded] = useState(false);
   const refreshRequestIds = useRef({
     bots: 0,
@@ -54,6 +63,16 @@ export function SidebarDataProvider({
   });
   const setQuotaResourceLoaded = useCallback(
     (resource: keyof typeof quotaResourceLoaded.current, loaded: boolean) => {
+      if (
+        resource === 'bots' ||
+        resource === 'pipelines' ||
+        resource === 'knowledgeBases'
+      ) {
+        setListStatus((previous) => ({
+          ...previous,
+          [resource]: loaded ? 'ready' : 'error',
+        }));
+      }
       quotaResourceLoaded.current[resource] = loaded;
       setQuotaDataLoaded(
         Object.values(quotaResourceLoaded.current).every(Boolean),
@@ -100,21 +119,24 @@ export function SidebarDataProvider({
       ]);
       if (requestId !== refreshRequestIds.current.bots) return;
       setQuotaResourceLoaded('bots', true);
-      const legacyAdapterNames = new Set(
-        adaptersResp.adapters
-          .filter((adapter) => adapter.spec.legacy)
-          .map((adapter) => adapter.name),
-      );
+      const adapters = new Map(adaptersResp.adapters.map((a) => [a.name, a]));
       setBots(
-        resp.bots.map((bot) => ({
-          id: bot.uuid || '',
-          name: bot.name,
-          description: bot.description,
-          iconURL: httpClient.getAdapterIconURL(bot.adapter),
-          updatedAt: bot.updated_at,
-          enabled: bot.enable ?? true,
-          legacyAdapter: legacyAdapterNames.has(bot.adapter),
-        })),
+        resp.bots.map((bot) => {
+          const adapter = adapters.get(bot.adapter);
+          return {
+            id: bot.uuid || '',
+            name: bot.name,
+            description: bot.description,
+            iconURL: httpClient.getAdapterIconURL(bot.adapter),
+            updatedAt: bot.updated_at,
+            enabled: bot.enable ?? true,
+            legacyAdapter: !!adapter?.spec.legacy,
+            platform: adapter?.label
+              ? extractI18nObject(adapter.label)
+              : bot.adapter,
+            chatId: singleChatId(bot.event_bindings),
+          };
+        }),
       );
     } catch (error) {
       if (requestId !== refreshRequestIds.current.bots) return;
@@ -394,6 +416,7 @@ export function SidebarDataProvider({
         skills,
         pluginPages,
         quotaDataLoaded,
+        listStatus,
         refreshBots,
         refreshPipelines,
         refreshKnowledgeBases,

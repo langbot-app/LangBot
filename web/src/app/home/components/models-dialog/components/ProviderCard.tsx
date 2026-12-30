@@ -29,7 +29,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from 'react-i18next';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import {
   ExtraArg,
   ModelType,
@@ -180,11 +180,7 @@ export default function ProviderCard({
             <div className="flex min-w-0 flex-1 items-center gap-2">
               {isLangBotModels ? (
                 <div className="w-9 h-9 rounded-lg overflow-hidden flex-shrink-0">
-                  <img
-                    src={langbotIcon}
-                    alt="LangBot"
-                    className="w-full h-full object-cover"
-                  />
+                  <BrandMark symbol className="w-full h-full object-cover" />
                 </div>
               ) : (
                 <img

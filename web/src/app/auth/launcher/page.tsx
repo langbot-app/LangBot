@@ -8,7 +8,7 @@ import {
 } from '@/app/infra/http';
 import { Card, CardContent } from '@/components/ui/card';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 
 /**
  * Entry point of the LangBot Desktop window. The launcher signs in with the
@@ -62,7 +62,7 @@ export default function DesktopLauncherPage() {
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
       <Card className="w-[400px] shadow-lg dark:shadow-white/10">
         <CardContent className="flex flex-col items-center py-12 space-y-4">
-          <img src={langbotIcon} alt="LangBot" className="w-16 h-16" />
+          <BrandMark symbol className="w-16 h-16" />
           <LoadingSpinner size="lg" text="" />
           <p className="text-sm text-muted-foreground">
             {t('common.desktopLauncherOpening')}

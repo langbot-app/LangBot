@@ -4701,10 +4701,9 @@ const esES = {
     },
   },
   register: {
-    title: 'Inicializar LangBot 👋',
-    description: 'Es tu primera vez iniciando LangBot',
+    title: 'Configura la cuenta de administrador',
     adminAccountNote:
-      'La cuenta que uses aquí se establecerá como cuenta de administrador',
+      'Usa esta cuenta para iniciar sesión y administrar LangBot.',
     register: 'Registrarse',
     initWithSpace: 'Inicializar con una cuenta de LangBot',
     spaceRecommended:

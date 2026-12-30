@@ -47,7 +47,7 @@ test('terminal invitation errors refresh on a new fragment and allow account swi
 
   await page.getByRole('button', { name: 'Back to sign in' }).click();
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByText('Welcome')).toBeVisible();
+  await expect(page.getByText('Login', { exact: true })).toBeVisible();
   expect(
     await page.evaluate(() => ({
       token: localStorage.getItem('token'),
@@ -369,7 +369,7 @@ test('an authenticated Cloud Account can accept its invitation directly', async 
     page.getByRole('button', { name: 'Accept Invitation' }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Accept Invitation' }).click();
-  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/);
+  await expect(page).toHaveURL(/\/home\/bots$/);
   expect(acceptanceAuthorization).toBe('Bearer invited-account-token');
 });
 
@@ -442,7 +442,7 @@ test('Space OAuth accepts a pending invitation with the freshly authenticated ac
 
   await page.goto('/auth/space/callback?code=oauth-code&state=oauth-state');
 
-  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/, {
+  await expect(page).toHaveURL(/\/home\/bots$/, {
     timeout: 5_000,
   });
   expect(acceptanceAuthorization).toBe('Bearer fresh-invited-account-token');

@@ -197,6 +197,7 @@ export function makeWorkspaceEntry(
       'resource.view',
       'runtime.operate',
       'workspace.view',
+      'workspace.update',
     ],
     placement_generation: 1,
   };

@@ -1,3 +1,4 @@
+import { canStartWizard } from '@/app/wizard/access';
 import {
   useCallback,
   useEffect,
@@ -10,7 +11,7 @@ import { SidebarChildVO } from '@/app/home/components/home-sidebar/HomeSidebarCh
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { sidebarConfigList } from '@/app/home/components/home-sidebar/sidbarConfigList';
 import { HeartFilledIcon } from '@radix-ui/react-icons';
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark, NavIcon } from '@/components/brand-mark';
 import { systemInfo, httpClient } from '@/app/infra/http/HttpClient';
 import {
   clearUserInfo,
@@ -175,13 +176,7 @@ const CREATABLE_CATEGORIES: EntityCategoryId[] = [
 ];
 
 // Categories where clicking the parent only toggles collapse (no list page)
-const COLLAPSIBLE_ONLY_CATEGORIES: EntityCategoryId[] = [
-  'bots',
-  'pipelines',
-  'knowledge',
-  'mcp',
-  'skills',
-];
+const COLLAPSIBLE_ONLY_CATEGORIES: EntityCategoryId[] = ['mcp', 'skills'];
 
 function isEntityCategory(id: string): id is EntityCategoryId {
   return (ENTITY_CATEGORY_IDS as readonly string[]).includes(id);
@@ -557,12 +552,14 @@ function NavItems({
       if (!isEntityCategory(config.id)) return;
       const routePrefix = ENTITY_ROUTE_MAP[config.id];
       const active =
-        pathname === routePrefix || pathname.startsWith(routePrefix + '/');
+        (pathname === routePrefix || pathname.startsWith(routePrefix + '/')) &&
+        ((searchParams.has('id') && searchParams.get('id') !== 'new') ||
+          config.id === 'plugins');
       if (active && sectionOpenRef.current[config.id] === undefined) {
         onSectionToggle(config.id, true);
       }
     });
-  }, [pathname, sectionItems, onSectionToggle]);
+  }, [pathname, searchParams, sectionItems, onSectionToggle]);
 
   return (
     <>
@@ -576,6 +573,9 @@ function NavItems({
             <SidebarMenuItem key={config.id} data-sidebar-guide={config.id}>
               <SidebarMenuButton
                 isActive={selectedChild?.id === config.id}
+                aria-current={
+                  selectedChild?.id === config.id ? 'page' : undefined
+                }
                 onClick={() => onChildClick(config)}
                 tooltip={config.name}
               >
@@ -663,7 +663,12 @@ function NavItems({
           pathname.startsWith(routePrefix + '/');
 
         // Use stored open state if available, otherwise default to active state
-        const isOpen = sectionOpenState[categoryId] ?? isActive;
+        const isOpen =
+          sectionOpenState[categoryId] ??
+          (isActive &&
+            ((searchParams.has('id') && searchParams.get('id') !== 'new') ||
+              isPlugin ||
+              pathname === '/home/workflows'));
 
         // When sidebar is collapsed on desktop and category is collapse-only,
         // show a popover flyout instead of the hidden collapsible sub-items
@@ -1240,38 +1245,30 @@ function NavItems({
             <SidebarMenuItem data-sidebar-guide={config.id}>
               <SidebarMenuButton
                 asChild
-                isActive={false}
+                isActive={isActive}
                 tooltip={config.name}
-                className="group/category-header"
+                className="group/category-header relative"
               >
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (isCollapseOnly) {
-                      onSectionToggle(config.id, !isOpen);
-                    } else {
-                      onChildClick(config);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      if (isCollapseOnly) {
-                        onSectionToggle(config.id, !isOpen);
-                      } else {
-                        onChildClick(config);
-                      }
-                    }
-                  }}
-                >
-                  {config.icon}
-                  <span className="cursor-pointer select-none">
-                    {config.name}
-                  </span>
+                <div>
+                  <button
+                    type="button"
+                    aria-label={config.name}
+                    aria-current={isActive ? 'page' : undefined}
+                    aria-expanded={isCollapseOnly ? isOpen : undefined}
+                    className="flex min-w-0 items-center gap-3 text-left before:absolute before:inset-0 focus-visible:outline-2 focus-visible:outline-ring group-data-[collapsible=icon]:shrink-0"
+                    onClick={() => {
+                      if (isCollapseOnly) onSectionToggle(config.id, !isOpen);
+                      else onChildClick(config);
+                    }}
+                  >
+                    {config.icon}
+                    <span className="truncate group-data-[collapsible=icon]:hidden">
+                      {config.name}
+                    </span>
+                  </button>
                   {/* Group/refresh controls — left-aligned, hugging the title */}
-                  {(isAgents || isExtensionsCategory) && (
-                    <div className="flex items-center gap-0.5">
+                  {isOpen && (isAgents || isExtensionsCategory) && (
+                    <div className="relative flex items-center gap-0.5 group-data-[collapsible=icon]:hidden">
                       {isAgents && (
                         <button
                           type="button"
@@ -1331,7 +1328,7 @@ function NavItems({
                       )}
                     </div>
                   )}
-                  <div className="ml-auto flex items-center gap-0.5 -mr-1">
+                  <div className="relative ml-auto flex items-center gap-0.5 -mr-1 group-data-[collapsible=icon]:hidden">
                     {canCreate && (
                       <WorkspaceQuotaTooltip
                         quota={quota}
@@ -1449,6 +1446,9 @@ function NavItems({
                       <button
                         type="button"
                         className="p-1 rounded-sm hover:bg-sidebar-accent"
+                        aria-label={t('workspaceUx.toggleList', {
+                          name: config.name,
+                        })}
                         onClick={(e) => e.stopPropagation()}
                       >
                         <ChevronRight className="size-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -1884,13 +1884,13 @@ export default function HomeSidebar({
   const location = useLocation();
   const pathname = location.pathname;
   const [searchParams] = useSearchParams();
-  const { isMobile, state: sidebarState } = useSidebar();
-
+  const { isMobile, state: sidebarState, setOpenMobile } = useSidebar();
+  const [tour, setTour] = useState(0);
   useEffect(() => {
-    handleRouteChange(pathname);
-  }, [pathname]);
+    setOpenMobile(false);
+  }, [pathname, location.search, setOpenMobile]);
 
-  const [selectedChild, setSelectedChild] = useState<SidebarChildVO>();
+  const selectedChild = findSidebarChildForPath(pathname);
   const [sectionOpenState, setSectionOpenState] =
     useState<Record<string, boolean>>(loadSectionState);
   const { theme, setTheme } = useTheme();
@@ -1988,8 +1988,28 @@ export default function HomeSidebar({
   }
 
   useEffect(() => {
-    initSelect();
+    if (selectedChild) {
+      onSelectedChangeAction(selectedChild);
+    } else if (pathname.startsWith('/home')) {
+      // Keep settings links intact when resolving the landing page.
+      navigate(
+        {
+          pathname: '/home/bots',
+          search: settingsSection ? location.search : '',
+        },
+        { replace: true },
+      );
+    }
+  }, [
+    selectedChild,
+    pathname,
+    navigate,
+    settingsSection,
+    location.search,
+    onSelectedChangeAction,
+  ]);
 
+  useEffect(() => {
     const storedEmail = localStorage.getItem('userEmail');
     if (storedEmail) {
       setUserEmail(storedEmail);
@@ -2089,12 +2109,6 @@ export default function HomeSidebar({
     };
   }, []);
 
-  // Update selected state + notify parent without navigating
-  function selectChild(child: SidebarChildVO) {
-    setSelectedChild(child);
-    onSelectedChangeAction(child);
-  }
-
   // Toggle collapsible section open/closed with localStorage persistence
   function handleSectionToggle(id: string, open: boolean) {
     setSectionOpenState((prev) => {
@@ -2104,42 +2118,9 @@ export default function HomeSidebar({
     });
   }
 
-  // User click: update state AND navigate
   function handleChildClick(child: SidebarChildVO) {
-    selectChild(child);
+    setOpenMobile(false);
     navigate(child.route);
-  }
-
-  function initSelect() {
-    const currentPath = pathname;
-    const matchedChild = findSidebarChildForPath(currentPath);
-    if (matchedChild) {
-      // Route already matches — just select without navigating (preserves ?id= query params)
-      selectChild(matchedChild);
-    } else {
-      // No match — redirect to the first route under /home
-      const defaultChild =
-        sidebarConfigList.find((c) => c.route.startsWith('/home')) ??
-        sidebarConfigList[0];
-      selectChild(defaultChild);
-      // Keep /home?action=… settings links intact when resolving the landing page.
-      navigate(
-        {
-          pathname: defaultChild.route,
-          search: settingsSection ? location.search : '',
-        },
-        { replace: true },
-      );
-    }
-  }
-
-  function handleRouteChange(pathname: string) {
-    if (!pathname.startsWith('/home')) return;
-    const routeSelectChild = findSidebarChildForPath(pathname);
-    if (routeSelectChild) {
-      setSelectedChild(routeSelectChild);
-      onSelectedChangeAction(routeSelectChild);
-    }
   }
 
   function handleLogout() {
@@ -2177,11 +2158,7 @@ export default function HomeSidebar({
                       className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                     >
                       <span className="relative shrink-0">
-                        <img
-                          src={langbotIcon}
-                          alt="LangBot"
-                          className="size-8 rounded-lg"
-                        />
+                        <BrandMark symbol className="size-8 rounded-lg" />
                         {hasNewVersion && (
                           <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-sidebar bg-red-500" />
                         )}
@@ -2252,70 +2229,38 @@ export default function HomeSidebar({
           <SidebarHeader>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  size="lg"
-                  className="cursor-default hover:bg-transparent active:bg-transparent"
-                  tooltip="LangBot"
-                >
-                  <img
-                    src={langbotIcon}
-                    alt="LangBot"
-                    className="size-8 rounded-lg"
+                <div className="flex h-12 items-center gap-3 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+                  <BrandMark
+                    symbol
+                    className="hidden group-data-[collapsible=icon]:inline-grid"
                   />
-                  <div className="grid flex-1 text-left text-sm leading-tight">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate font-semibold">LangBot</span>
-                      <Badge
-                        variant="secondary"
-                        className={`shrink-0 px-1 py-0 h-3.5 text-[0.55rem] font-medium ${
-                          systemInfo?.edition === 'cloud'
-                            ? 'border-transparent bg-blue-500 text-white'
-                            : ''
-                        }`}
-                      >
-                        {systemInfo?.edition === 'cloud'
-                          ? t('sidebar.editionCloud')
-                          : t('sidebar.editionCommunity')}
-                      </Badge>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {systemInfo?.edition !== 'cloud' &&
-                      changelogReleases.length > 0 ? (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          title={t('version.whatsNewInCurrent')}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setVersionDialogOpen(true);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setVersionDialogOpen(true);
-                            }
-                          }}
-                          className="truncate text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline cursor-pointer"
-                        >
-                          {systemInfo?.version}
-                        </span>
-                      ) : (
-                        <span className="truncate text-xs text-muted-foreground">
-                          {systemInfo?.version}
-                        </span>
+                  <BrandMark className="h-7 w-[120px] group-data-[collapsible=icon]:hidden" />
+                  <button
+                    type="button"
+                    className="relative grid min-w-0 gap-0.5 text-left text-[11px] leading-tight text-muted-foreground enabled:cursor-pointer enabled:hover:text-(--lb-link) group-data-[collapsible=icon]:hidden"
+                    disabled={
+                      systemInfo.edition === 'cloud' ||
+                      (!changelogReleases.length && !hasNewVersion)
+                    }
+                    title={t('version.whatsNewInCurrent')}
+                    onClick={() => setVersionDialogOpen(true)}
+                  >
+                    <span className="truncate">
+                      {t(
+                        systemInfo.edition === 'cloud'
+                          ? 'sidebar.editionCloud'
+                          : 'sidebar.editionCommunity',
                       )}
-                      {hasNewVersion && (
-                        <Badge
-                          onClick={() => setVersionDialogOpen(true)}
-                          className="bg-red-500 hover:bg-red-600 text-white text-[0.55rem] px-1 py-0 h-3.5 cursor-pointer"
-                        >
-                          {t('plugins.new')}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                </SidebarMenuButton>
+                    </span>
+                    <span className="truncate">{systemInfo.version}</span>
+                    {hasNewVersion && (
+                      <span
+                        aria-label={t('plugins.new')}
+                        className="absolute -right-2 size-1.5 rounded-full bg-red-500"
+                      />
+                    )}
+                  </button>
+                </div>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarHeader>
@@ -2386,7 +2331,7 @@ export default function HomeSidebar({
                 onClick={() => openSettings('models')}
                 tooltip={t('models.title')}
               >
-                <Sparkles className="text-blue-500" />
+                <NavIcon name="models" />
                 <span>{t('models.title')}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -2402,7 +2347,7 @@ export default function HomeSidebar({
                   onClick={() => openSettings('apiIntegration')}
                   tooltip={t('common.apiIntegration')}
                 >
-                  <KeyRound className="size-4 text-blue-500" />
+                  <KeyRound />
                   <span>{t('common.apiIntegration')}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -2505,14 +2450,22 @@ export default function HomeSidebar({
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
                     <DropdownMenuItem
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        navigate('/wizard');
-                      }}
+                      onSelect={() => setTour((value) => value + 1)}
                     >
-                      <Zap className="text-blue-500" />
-                      {t('sidebar.quickStart')}
+                      <Lightbulb />
+                      {t('workspaceUx.tour')}
                     </DropdownMenuItem>
+                    {canStartWizard(currentWorkspace) && (
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          navigate('/wizard');
+                        }}
+                      >
+                        <Zap className="text-blue-500" />
+                        {t('sidebar.quickStart')}
+                      </DropdownMenuItem>
+                    )}
 
                     <DropdownMenuItem
                       onClick={() => {
@@ -2604,7 +2557,7 @@ export default function HomeSidebar({
         releases={changelogReleases}
         fallbackRelease={latestRelease}
       />
-      <SidebarGuide />
+      <SidebarGuide key={tour} start={tour > 0} />
     </>
   );
 }

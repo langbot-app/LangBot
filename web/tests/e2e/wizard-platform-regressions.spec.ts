@@ -87,7 +87,7 @@ async function createDraftBot(page: Page, adapterLabel: string) {
     .getByRole('button', { name: new RegExp(adapterLabel) })
     .click();
   await page.locator('input[name="name"]').fill(`${adapterLabel} Bot`);
-  await page.getByRole('button', { name: /^Submit$/ }).click();
+  await page.getByRole('button', { name: /^Create draft$/ }).click();
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
 }
 
@@ -901,7 +901,7 @@ test.describe('wizard and QR platform regressions', () => {
       await page.route(`**${qrPlatform.apiBase}`, async (route) => {
         expect(route.request().method()).toBe('POST');
         expect(new URL(route.request().url()).origin).toBe(
-          'http://127.0.0.1:4173',
+          new URL(page.url()).origin,
         );
         expect(route.request().headers()['authorization']).toBe(
           'Bearer playwright-token',

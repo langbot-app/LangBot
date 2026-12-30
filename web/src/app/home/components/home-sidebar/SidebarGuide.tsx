@@ -27,13 +27,13 @@ function loadStoredStep(): number | null {
 
   try {
     const stored = localStorage.getItem(SIDEBAR_GUIDE_STORAGE_KEY);
-    if (stored === 'completed') return null;
+    if (!stored || stored === 'completed') return null;
 
-    const parsed = Number.parseInt(stored ?? '0', 10);
+    const parsed = Number.parseInt(stored, 10);
     if (!Number.isFinite(parsed) || parsed < 0) return 0;
     return Math.min(parsed, GUIDE_STEP_IDS.length - 1);
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -64,10 +64,12 @@ function findAvailableStep(startIndex: number, direction = 1): number | null {
   return null;
 }
 
-export function SidebarGuide() {
+export function SidebarGuide({ start = false }: { start?: boolean }) {
   const { t } = useTranslation();
   const { isMobile, open, openMobile, setOpen, setOpenMobile } = useSidebar();
-  const [stepIndex, setStepIndex] = useState<number | null>(loadStoredStep);
+  const [stepIndex, setStepIndex] = useState<number | null>(
+    start ? 0 : loadStoredStep,
+  );
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
   const [popoverPosition, setPopoverPosition] =
     useState<PopoverPosition | null>(null);

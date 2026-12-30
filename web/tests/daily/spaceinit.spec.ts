@@ -26,7 +26,7 @@ test('Initialize an empty instance through Space and set the first password befo
     .getByRole('dialog', { name: 'Skip' })
     .getByRole('button', { name: 'OK', exact: true })
     .click();
-  await expect(page).toHaveURL('/home');
+  await expect(page).toHaveURL('/home/bots');
   const info = await account(page, owner);
   expect(info).toMatchObject({ account_type: 'space', has_password: false });
   writeFileSync(ownerPath(), info.account_uuid, { flag: 'wx' });

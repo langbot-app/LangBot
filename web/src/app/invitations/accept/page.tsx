@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import langbotIcon from '@/app/assets/langbot-logo.webp';
+import { BrandMark } from '@/components/brand-mark';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -275,11 +275,7 @@ export default function AcceptInvitationPage() {
             <ThemeToggle />
             <LanguageSelector />
           </div>
-          <img
-            src={langbotIcon}
-            alt="LangBot"
-            className="mx-auto mb-3 size-14"
-          />
+          <BrandMark symbol className="mx-auto mb-3 size-14" />
           <CardTitle className="text-center">
             {t('workspace.acceptInvitation')}
           </CardTitle>

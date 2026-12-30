@@ -1,0 +1,159 @@
+@import './langbot.css';
+
+/* Same self-hosted UI subsets and licenses as the Space workspace. */
+@font-face {
+  font-family: 'DM Sans';
+  src: url('/brand/fonts/dm-sans-latin.woff2') format('woff2');
+  font-weight: 100 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Noto Sans SC';
+  src: url('/brand/fonts/body-sc.woff2') format('woff2');
+  font-weight: 400 600;
+  font-display: swap;
+}
+
+:root,
+html.dark {
+  --background: var(--lb-surface);
+  --foreground: var(--lb-text);
+  --card: var(--lb-surface);
+  --card-foreground: var(--lb-text);
+  --popover: var(--lb-surface);
+  --popover-foreground: var(--lb-text);
+  --primary: var(--lb-primary);
+  --primary-foreground: var(--lb-on-primary);
+  --secondary: var(--lb-field);
+  --secondary-foreground: var(--lb-text);
+  --muted: var(--lb-field);
+  --muted-foreground: var(--lb-muted);
+  --accent: var(--lb-selection);
+  --accent-foreground: var(--lb-link);
+  --border: var(--lb-border);
+  --input: var(--lb-border);
+  --ring: var(--lb-active-border);
+  --sidebar: var(--lb-page);
+  --sidebar-foreground: var(--lb-text);
+  --sidebar-accent: var(--lb-selection);
+  --sidebar-accent-foreground: var(--lb-link);
+  --sidebar-border: var(--lb-border);
+  --sidebar-ring: var(--lb-active-border);
+  --sidebar-primary: var(--lb-primary);
+  --sidebar-primary-foreground: var(--lb-on-primary);
+}
+
+:root:lang(ja) {
+  --lb-font-ui:
+    'DM Sans', 'Hiragino Sans', 'Yu Gothic', 'Noto Sans JP', system-ui,
+    sans-serif;
+}
+:root:lang(ko) {
+  --lb-font-ui:
+    'DM Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+}
+:root:lang(zh-Hant) {
+  --lb-font-ui:
+    'DM Sans', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+}
+body {
+  font-family: var(--lb-font-ui);
+}
+.dark .text-primary:not(.bg-primary) {
+  color: var(--lb-link);
+}
+[data-slot='card'] {
+  border-radius: var(--lb-radius-card);
+  box-shadow: none;
+}
+:is(
+  [data-slot='dialog-content'],
+  [data-slot='alert-dialog-content'],
+  [data-slot='popover-content'],
+  [data-slot='select-content'],
+  [data-slot='dropdown-menu-content']
+) {
+  background-color: var(--lb-surface);
+  border-color: var(--lb-popup-border);
+  border-radius: var(--lb-radius-card);
+  box-shadow: var(--lb-shadow-popup);
+}
+[data-slot='select-item'],
+[data-slot='dropdown-menu-item'] {
+  min-height: 36px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+[data-slot='select-item'][data-state='checked'] {
+  color: var(--lb-link);
+  background-color: var(--lb-selection);
+}
+
+[data-sidebar-guide] > [data-sidebar='menu-button'] {
+  gap: 12px;
+  border-radius: 12px;
+  height: 40px;
+  cursor: pointer;
+}
+[data-sidebar-guide] > [data-sidebar='menu-button'][data-active='true'] {
+  background-color: var(--lb-selection);
+  color: var(--lb-link);
+}
+[data-sidebar-guide] > [data-sidebar='menu-button'] > svg {
+  width: var(--lb-icon-nav);
+  height: var(--lb-icon-nav);
+}
+.brand-nav-icon {
+  display: grid;
+  flex: none;
+  width: var(--lb-icon-nav);
+  height: var(--lb-icon-nav);
+}
+.brand-nav-icon > span {
+  mask: center/contain no-repeat;
+  background: currentColor;
+}
+.brand-nav-icon > img,
+[data-active='true'] .brand-nav-icon > span {
+  display: none;
+}
+[data-active='true'] .brand-nav-icon > img {
+  display: block;
+  width: 100%;
+}
+[data-slot='sidebar-content'] {
+  overscroll-behavior: contain;
+}
+[data-slot='sidebar-menu-sub'] {
+  border: 0;
+}
+[data-slot='sidebar-menu-sub-button'][data-active='true'] {
+  color: var(--lb-link);
+  background-color: transparent;
+  font-weight: 500;
+}
+
+.auth-surface {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  padding: 24px 16px;
+  background: var(--lb-surface);
+}
+.auth-surface > [data-slot='card'] {
+  width: min(100%, 416px);
+  border: 0;
+  min-width: 0;
+}
+.auth-surface :is([data-slot='card-content'], [data-slot='card-header']) {
+  padding-inline: clamp(0px, 4vw, 16px);
+}
+.auth-surface
+  [data-slot='card-content']
+  :is([data-slot='input'], [data-slot='button'].w-full) {
+  min-height: 44px;
+  white-space: normal;
+  height: auto;
+}

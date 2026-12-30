@@ -1,3 +1,4 @@
+import { canStartWizard } from '@/app/wizard/access';
 import HomeSidebar from '@/app/home/components/home-sidebar/HomeSidebar';
 import SurveyWidget from '@/app/home/components/survey/SurveyWidget';
 import InFlightMonitor from '@/app/home/components/inflight/InFlightMonitor';
@@ -202,10 +203,14 @@ export default function HomeLayout({
   // selected Workspace's wizard state.
   useEffect(() => {
     if (!identityReady) return;
-    if (systemInfo?.wizard_status === 'none' && !isSupportAdminSession()) {
+    if (
+      systemInfo?.wizard_status === 'none' &&
+      canStartWizard(currentWorkspace) &&
+      !isSupportAdminSession()
+    ) {
       navigate('/wizard', { replace: true });
     }
-  }, [identityReady, navigate]);
+  }, [identityReady, navigate, currentWorkspace]);
 
   // Same visual as the route-level Suspense fallback, so the hand-off from
   // chunk loading to Workspace bootstrap is seamless.
@@ -244,6 +249,9 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
     !canvas && !(pathname === '/home/extensions' && !searchParams.has('id'));
   const detailId = searchParams.get('id');
   const knowledgeRoute = useMatch('/home/knowledge');
+  const listLink =
+    detailId &&
+    ['/home/bots', '/home/agents', '/home/knowledge'].includes(pathname);
   const knowledgeDetail = !!knowledgeRoute && !!detailId && detailId !== 'new';
   const [pageHeader, setPageHeader] = useState<HTMLElement | null>(null);
   const { t } = useTranslation();
@@ -263,7 +271,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
   const sectionLabel = isExtensions
     ? t('sidebar.extensions')
     : t('sidebar.home');
-  const sectionLink = isExtensions ? '/home/extensions' : '/home/monitoring';
+  const sectionLink = isExtensions ? '/home/extensions' : '/home/bots';
 
   // Drive the browser tab title for the /home section. The type-level label
   // prefers the sidebar-provided `title`, falling back to a route-derived key on
@@ -289,9 +297,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
         <header
           className={cn(
             'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
-            canvas
-              ? '@container/header h-12 border-b'
-              : 'h-16 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12',
+            canvas ? '@container/header h-12 border-b' : 'h-14',
           )}
         >
           <div
@@ -308,12 +314,8 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                 canvas && '@max-3xl/header:hidden',
               )}
             />
-            <Breadcrumb
-              className={cn((canvas || knowledgeDetail) && 'min-w-0 shrink')}
-            >
-              <BreadcrumbList
-                className={cn((canvas || knowledgeDetail) && 'flex-nowrap')}
-              >
+            <Breadcrumb className="min-w-0 shrink">
+              <BreadcrumbList className="flex-nowrap">
                 <BreadcrumbItem
                   className={cn('hidden md:block', canvas && 'md:hidden')}
                 >
@@ -330,9 +332,9 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                     knowledgeDetail && 'shrink-0',
                   )}
                 >
-                  {knowledgeDetail ? (
+                  {listLink ? (
                     <BreadcrumbLink asChild>
-                      <Link to="/home/knowledge">{t('knowledge.title')}</Link>
+                      <Link to={pathname}>{title}</Link>
                     </BreadcrumbLink>
                   ) : (
                     <BreadcrumbPage>{title}</BreadcrumbPage>
@@ -351,7 +353,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                           'block truncate',
                           canvas
                             ? 'max-w-56 font-medium'
-                            : 'max-w-[38vw] md:max-w-none',
+                            : 'max-w-[34vw] md:max-w-[42vw]',
                         )}
                       >
                         {detailEntityName}

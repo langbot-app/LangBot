@@ -4599,10 +4599,8 @@ const viVN = {
     },
   },
   register: {
-    title: 'Khởi tạo LangBot 👋',
-    description: 'Đây là lần đầu tiên bạn khởi động LangBot',
-    adminAccountNote:
-      'Tài khoản bạn sử dụng ở đây sẽ được đặt làm tài khoản quản trị viên',
+    title: 'Thiết lập tài khoản quản trị',
+    adminAccountNote: 'Dùng tài khoản này để đăng nhập và quản lý LangBot.',
     register: 'Đăng ký',
     initWithSpace: 'Khởi tạo bằng tài khoản LangBot',
     spaceRecommended:

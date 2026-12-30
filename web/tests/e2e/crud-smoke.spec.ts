@@ -29,7 +29,7 @@ async function createPlaywrightBot(page: Page, name: string, description = '') {
   if (description) {
     await page.locator('input[name="description"]').fill(description);
   }
-  await submit(page);
+  await page.getByRole('button', { name: /^Create draft$/ }).click();
 }
 
 async function confirmDelete(page: Page, apiPath: string) {
@@ -211,7 +211,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await confirmDelete(page, '/api/v1/platform/bots/bot-1');
 
     await expect(page).toHaveURL(/\/home\/bots$/);
-    await expect(page.getByText('Select a bot from the sidebar')).toBeVisible();
+    await expect(page.getByText('What should your bot do?')).toBeVisible();
     await page.reload();
     await expect(
       page.getByText('Support Bot Updated', { exact: true }),
@@ -298,9 +298,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await confirmDelete(page, '/api/v1/pipelines/pipeline-1');
 
     await expect(page).toHaveURL(/\/home\/agents$/);
-    await expect(
-      page.getByText('Select a processor from the sidebar'),
-    ).toBeVisible();
+    await expect(page.getByText('No processors yet')).toBeVisible();
     await page.reload();
     await expect(
       page.getByText('Escalation Pipeline', { exact: true }),
@@ -392,9 +390,7 @@ test.describe('frontend CRUD smoke flows', () => {
     await confirmDelete(page, '/api/v1/knowledge/bases/knowledge-1');
 
     await expect(page).toHaveURL(/\/home\/knowledge$/);
-    await expect(
-      page.getByText('Select a knowledge base from the sidebar'),
-    ).toBeVisible();
+    await expect(page.getByText('No knowledge bases yet')).toBeVisible();
     await page.reload();
     await expect(
       page.getByText('Support Knowledge Updated', { exact: true }),
@@ -929,7 +925,7 @@ test.describe('bot advanced flows', () => {
     // Select an adapter but leave the required name empty.
     await selectPlaywrightAdapter(page);
     await page.locator('input[name="name"]').fill('');
-    await submit(page);
+    await page.getByRole('button', { name: /^Create draft$/ }).click();
 
     await expect(page.getByText(/cannot be empty/i)).toBeVisible();
     await expect(page).toHaveURL(/\/home\/bots\?id=new$/);

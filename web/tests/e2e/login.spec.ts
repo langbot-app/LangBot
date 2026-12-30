@@ -12,14 +12,16 @@ test('local account login reaches the authenticated home shell', async ({
 
   await page.goto('/login');
 
-  await expect(page.getByText('Welcome')).toBeVisible();
+  await expect(page.getByText('Login', { exact: true })).toBeVisible();
   await page.getByPlaceholder('Enter email address').fill('admin@example.com');
   await page.getByPlaceholder('Enter password').fill('password');
   await page.getByRole('button', { name: 'Login with password' }).click();
 
-  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/);
+  await expect(page).toHaveURL(/\/home\/bots$/);
   await expect(page.getByText('Home').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByTestId('start-bot')).toBeVisible();
+  await page.getByRole('button', { name: 'Dashboard' }).click();
   await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
   await expect(page.getByText('Unable to connect to server')).toHaveCount(0);
 });
@@ -37,7 +39,7 @@ test('an existing Account token bootstraps the singleton without a selector loop
   await installLangBotApiMocks(page, { authenticated: true });
   await page.goto('/login');
 
-  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/);
+  await expect(page).toHaveURL(/\/home\/bots$/);
   await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
   expect(bootstrapWorkspaceHeaders.length).toBeGreaterThan(0);
   expect(bootstrapWorkspaceHeaders.every((header) => !header)).toBe(true);
@@ -87,7 +89,7 @@ test('multi-Workspace login waits for an explicit selection', async ({
 
   await page.getByRole('button', { name: /Beta Workspace/ }).click();
 
-  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/);
+  await expect(page).toHaveURL(/\/home\/bots$/);
   const workspaceSwitcher = page
     .getByRole('button', {
       name: /Switch Workspace/,
@@ -120,7 +122,7 @@ test('Space OAuth bootstraps a singleton before entering home', async ({
   await installLangBotApiMocks(page);
   await page.goto('/auth/space/callback?code=oauth-code&state=oauth-state');
 
-  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/, {
+  await expect(page).toHaveURL(/\/home\/bots$/, {
     timeout: 5_000,
   });
   expect(selectedWorkspaceHeaders).toContain('workspace-playwright');
@@ -184,7 +186,7 @@ test('support-admin launch keeps its Workspace scope without Account bootstrap',
     `/auth/space/callback#workspace_uuid=${workspaceUuid}&launch_assertion=support-launch`,
   );
 
-  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/);
+  await expect(page).toHaveURL(/\/home\/bots$/);
   await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
   expect(currentWorkspaceRequests.length).toBeGreaterThan(0);
   for (const request of currentWorkspaceRequests) {

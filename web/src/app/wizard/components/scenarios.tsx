@@ -41,21 +41,20 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { cn } from '@/lib/utils';
 
 import { BotProfileCard, ProfileCardPlaceholder } from './bot-profile';
-import { SCENARIO_TEXT } from './scenario-art';
-import { ScenarioAvatar } from './scenario-avatar';
+import { ScenarioArt } from './scenario-art';
 
 // These are navigation choices, never server-side presets.
 export const EXTERNAL_SCENARIO = 'external';
 export const EXPLORE_SCENARIO = 'explore';
 
-export function useOnboardingScenarios() {
+export function useOnboardingScenarios(enabled: boolean) {
   const [scenarios, setScenarios] = useState<OnboardingScenario[] | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     setError(false);
     httpClient
@@ -69,7 +68,7 @@ export function useOnboardingScenarios() {
     return () => {
       alive = false;
     };
-  }, [attempt]);
+  }, [enabled, attempt]);
   return { scenarios, error, retry: () => setAttempt((n) => n + 1) };
 }
 
@@ -112,8 +111,8 @@ export function StepScenario({
   ];
   const shortcut = shortcuts.find((item) => item.id === selected);
   return (
-    <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center gap-3 py-2 sm:gap-5">
-      <h2 className="mb-2 text-center text-2xl font-semibold tracking-tight sm:text-3xl">
+    <div className="mx-auto flex max-w-[790px] flex-col items-center gap-[clamp(14px,2.4dvh,20px)] sm:gap-[clamp(16px,3.5dvh,28px)]">
+      <h2 className="text-center text-[22px] font-semibold tracking-tight text-balance sm:text-[28px]">
         {t('wizard.scenario.title')}
       </h2>
 
@@ -134,7 +133,7 @@ export function StepScenario({
         aria-label={t('wizard.scenario.title')}
         variant="outline"
         spacing={3}
-        className="grid w-full grid-cols-2 items-stretch gap-3 sm:gap-4 sm:grid-cols-3"
+        className="grid w-full grid-cols-2 items-stretch gap-3 sm:grid-cols-3 sm:gap-[18px]"
       >
         {scenarios === null &&
           Array.from({ length: 4 }, (_, i) => (
@@ -148,15 +147,18 @@ export function StepScenario({
             aria-description={description}
             title={description}
             data-testid={`wizard-scenario-${id}`}
-            className="group relative h-auto w-full flex-col justify-start gap-0 rounded-2xl border bg-card p-1.5 text-center whitespace-normal shadow-xs hover:border-blue-300 hover:bg-card hover:text-foreground data-[state=on]:border-[#2288ee] data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:ring-1 data-[state=on]:ring-[#2288ee] dark:data-[state=on]:bg-card"
+            className="group relative h-auto w-full cursor-pointer flex-col justify-start gap-1.5 rounded-2xl border bg-card px-2 pt-2.5 pb-3 text-center whitespace-normal shadow-none hover:border-(--lb-active-border) hover:bg-card hover:text-foreground data-[state=on]:border-(--lb-active-border) data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-(--lb-shadow-selected-card) sm:gap-2 sm:pt-3.5 sm:pb-4 dark:data-[state=on]:bg-card"
           >
-            <ScenarioAvatar id={id} />
-            <span className="flex flex-1 items-center px-1 pt-2 pb-1 text-sm font-semibold sm:pt-3 sm:pb-2 sm:text-base">
+            <ScenarioArt
+              id={id}
+              className="w-[min(76%,15dvh)] sm:w-[min(80%,21.6dvh,175px)]"
+            />
+            <span className="flex flex-1 items-center px-1 text-sm font-semibold text-balance [overflow-wrap:anywhere] sm:text-base">
               {label}
             </span>
             <span
               aria-hidden
-              className="absolute top-3 right-3 hidden size-5 items-center justify-center rounded-full bg-[#2288ee] text-white group-data-[state=on]:flex"
+              className="absolute top-2 right-2 hidden size-4 items-center justify-center rounded-full bg-primary text-white group-data-[state=on]:flex sm:top-3 sm:right-3 sm:size-5"
             >
               <Check className="size-3.5" strokeWidth={3} />
             </span>
@@ -168,17 +170,12 @@ export function StepScenario({
         data-testid="wizard-scenario-highlights"
         aria-live="polite"
         aria-atomic="true"
-        className="flex min-h-11 flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm lg:min-h-6 text-muted-foreground"
+        className="flex min-h-[62px] flex-col justify-center gap-x-5 gap-y-1 text-xs text-muted-foreground sm:min-h-6 sm:flex-row sm:flex-wrap sm:items-center sm:text-sm"
       >
         {chosen ? (
           chosen.highlights.map((highlight, index) => (
             <span key={index} className="flex items-start gap-1.5">
-              <Check
-                className={cn(
-                  'mt-0.5 size-4 shrink-0',
-                  SCENARIO_TEXT[chosen.id],
-                )}
-              />
+              <Check className="mt-px size-3.5 shrink-0 text-(--lb-link) sm:mt-0.5 sm:size-4" />
               {extractI18nObject(highlight)}
             </span>
           ))
@@ -391,7 +388,7 @@ export function StepScenarioSetup({
 
       {/* Left: the questions. Right: the bot as it will be, live. */}
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr]">
-        <div className="min-w-0 space-y-5 rounded-xl border bg-card p-4 sm:p-5">
+        <div className="min-w-0 space-y-5 rounded-2xl border bg-card p-4 sm:p-6">
           {scenario.requires.owner_binding && (
             <Field
               label={t('wizard.scenario.ownerLabel')}
@@ -619,10 +616,9 @@ function ScenarioPreviewPanel({
           {state.message}
         </p>
       )}
-      {/* Until the answers are in, the card is an outline waiting to fill. */}
       {(state.status === 'incomplete' || state.status === 'loading') && (
         <ProfileCardPlaceholder
-          scenarioId={scenario.id}
+          scenario={scenario}
           pulse={state.status === 'loading'}
         />
       )}

@@ -501,7 +501,7 @@ for (const pendingAsset of [false, true]) {
       await page.getByRole('button', { name: 'Switch Workspace' }).click();
       await page.getByRole('menuitem', { name: /Beta Workspace/ }).click();
       const switcher = page.getByRole('button', { name: 'Switch Workspace' });
-      await expect(page).toHaveURL('/home/monitoring');
+      await expect(page).toHaveURL('/home/bots');
       await expect(switcher).toContainText('Beta Workspace');
       await expect(
         page.getByRole('button', { name: 'Beta page' }),

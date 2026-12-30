@@ -4640,10 +4640,9 @@ const jaJP = {
     },
   },
   register: {
-    title: 'LangBot を初期化 👋',
-    description: 'これはLangBotの初回起動です',
+    title: '管理者アカウントの設定',
     adminAccountNote:
-      'ここで初期化されたアカウントは管理者アカウントとして使用されます',
+      '今後はこのアカウントでログインし、LangBot を管理します。',
     register: '登録',
     initWithSpace: 'LangBot アカウントで初期化',
     spaceRecommended:
