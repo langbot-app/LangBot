@@ -838,7 +838,8 @@ uv run --no-sync pytest --required-suite daily_postgres \
   tests/integration/persistence/test_media_reference_postgres.py tests/daily/test_postgres_refresh.py
 uv run --no-sync pytest --required-suite daily_journey \
   tests/daily/test_async_recovery.py tests/daily/test_upgrade_journey.py \
-  tests/daily/test_platform_delivery.py tests/daily/test_rag_quality.py
+  tests/daily/test_platform_delivery.py tests/daily/test_rag_quality.py \
+  tests/e2e/test_knowledge_customer_journey.py
 uv run --no-sync pytest --required-suite historical_escapes tests/daily/test_historical_escapes.py
 ```
 

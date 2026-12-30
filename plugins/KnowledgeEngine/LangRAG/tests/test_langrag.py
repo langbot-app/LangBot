@@ -511,7 +511,7 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
 
                 first, second = response.results
                 self.assertEqual([first.id, second.id], ["chunk-2", "chunk-0"])
-                # AgenticRAG merges distances across knowledge bases before applying top_k.
+                # LocalAgent merges distances across knowledge bases before applying top_k.
                 # A negative synthetic distance would displace another base's zero-distance hit.
                 self.assertGreaterEqual(first.distance, 0.0, "negative synthetic rerank distance")
                 self.assertLess(first.distance, second.distance)

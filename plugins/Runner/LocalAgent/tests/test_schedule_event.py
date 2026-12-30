@@ -149,7 +149,7 @@ async def test_schedule_only_searches_with_the_host_query(author):
         ctx.event.data.update(task_mode="internal", instruction="Example/PLAN/v1\nReturn JSON")
     ctx.context.query_text = "Deployment policy"
     ctx.config["knowledge-bases"] = ["kb", "unauthorized", "kb"]
-    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb")])
+    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb", operations=["retrieve"])])
     api.retrieve_knowledge.return_value = [{"content": "Release checklist"}]
     frame = await ContextAssembler(api, ctx).load_frame()
     api.retrieve_knowledge.assert_awaited_once_with(kb_id="kb", query_text="Deployment policy", top_k=5)
@@ -168,7 +168,7 @@ async def test_schedule_never_synthesizes_a_query_from_event_or_input(author, qu
     ctx.input.text = "Other input"
     if query is not None:
         ctx.context = ctx.context.model_copy(update={"query_text": query})
-    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb")])
+    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb", operations=["retrieve"])])
     await ContextAssembler(api, ctx).load_frame()
     api.retrieve_knowledge.assert_not_awaited()
 
@@ -178,7 +178,7 @@ async def test_chat_retrieval_falls_back_only_when_host_query_is_absent(query, e
     ctx = make_context(input_text="Chat message", config={"knowledge-bases": ["kb"]})
     if query is not None:
         ctx.context = ctx.context.model_copy(update={"query_text": query})
-    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb")])
+    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb", operations=["retrieve"])])
     api.retrieve_knowledge.return_value = []
     frame = await ContextAssembler(api, ctx).load_frame()
     assert frame.current[-1].content == "Chat message"

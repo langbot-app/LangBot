@@ -850,7 +850,7 @@ async def test_knowledge_editor_requires_explicit_agent_and_installation_grants(
     resources = await build(config)
     (tool,) = resources['tools']
     assert tool['tool_name'] == TOOL_NAME == 'knowledge_document'
-    assert {'knowledge', 'query_knowledge'}.isdisjoint({item['tool_name'] for item in resources['tools']})
+    assert {'knowledge'}.isdisjoint({item['tool_name'] for item in resources['tools']})
     assert tool['parameters']['properties']['kb_uuid']['enum'] == ['write']
     assert set(tool['parameters']['properties']['action']['enum']) == {'files', 'read', 'create', 'edit'}
     setting = SimpleNamespace(
@@ -862,3 +862,101 @@ async def test_knowledge_editor_requires_explicit_agent_and_installation_grants(
     setting.permission_grants = {'capabilities': []}
     builder.apply_installation_grants(resources, setting)
     assert resources['tools'] == [] and resources['knowledge_bases'] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['agent', 'pipeline'])
+async def test_host_lookup_uses_declared_selector_and_frozen_tool_source(app, kind):
+    from langbot.pkg.agent.runner.knowledge_lookup import lookup_config
+    from langbot.pkg.agent.runner.knowledge_tools import execute_knowledge_tool
+    from langbot.pkg.agent.runner.session_registry import get_session_registry
+
+    descriptor = make_descriptor(
+        capabilities={'knowledge_retrieval': True, 'tool_calling': True},
+        config_schema=[{'name': 'manuals', 'type': 'knowledge-base-multi-selector'}],
+    )
+    event = AgentEventEnvelope(
+        event_id='lookup',
+        event_type='message.received',
+        source='platform',
+        input=AgentInput(text='hello'),
+        delivery=DeliveryContext(surface='platform'),
+    )
+    config = {'manuals': ['selected'], 'knowledge-tool-enabled': True}
+    policy = ResourcePolicy(allowed_kb_uuids=['extra'], allowed_tool_names=[], allowed_tool_sources={})
+    binding = AgentBinding(
+        binding_id='bot:b',
+        runner_id=RUNNER_ID,
+        runner_config=config,
+        resource_policy=policy,
+        processor_type=kind,
+        processor_id='owner',
+    )
+    app.rag_mgr.get_knowledge_base_by_uuid.return_value = SimpleNamespace(
+        get_name=lambda: 'Manual', knowledge_base_entity=SimpleNamespace(kb_type='default')
+    )
+    builder = AgentResourceBuilder(app)
+
+    async def build():
+        return await builder.build_resources_from_binding(TEST_CONTEXT, event, binding, descriptor)
+
+    del binding.runner_config['knowledge-tool-enabled']
+    assert not (await build())['tools']  # No implicit opt-in for other Runners.
+    descriptor.config_schema.append({'name': 'knowledge-tool-enabled', 'type': 'boolean', 'default': True})
+    assert [tool['tool_name'] for tool in (await build())['tools']] == ['knowledge']
+    binding.runner_config['knowledge-tool-enabled'] = False
+    assert not (await build())['tools']
+    del binding.runner_config['knowledge-tool-enabled']
+    binding.resource_policy.excluded_tool_names = ['knowledge']
+    assert not (await build())['tools']
+    binding.resource_policy.excluded_tool_names = []
+    binding.resource_policy.allowed_tool_names = ['knowledge']
+    binding.resource_policy.allowed_tool_sources = {'knowledge': {'source': 'plugin', 'source_id': 'third/Lookup'}}
+    existing = (await build())['tools']
+    assert [(t['tool_name'], t['source_id']) for t in existing] == [('knowledge', 'third/Lookup')]
+    binding.resource_policy.allowed_tool_names = []
+    resources = await build()
+    (tool,) = resources['tools']
+    assert (tool['tool_name'], tool['source'], tool['source_id']) == ('knowledge', 'knowledge', 'knowledge')
+    assert [kb['kb_id'] for kb in resources['knowledge_bases']] == ['selected', 'extra']
+    registry = get_session_registry()
+    run = 'lookup-' + kind
+    await registry.register(
+        run,
+        RUNNER_ID,
+        None,
+        'test/runner',
+        resources,
+        workspace_id=TEST_CONTEXT.workspace_uuid,
+        knowledge_config=lookup_config(descriptor, config),
+    )
+    session = await registry.get(run)
+    try:
+        config['manuals'].append('extra')
+        assert await execute_knowledge_tool(app, TEST_CONTEXT, session, None, 'knowledge', {'action': 'list'}) == {
+            'bases': [{'kb_id': 'selected', 'name': 'Manual'}]
+        }
+        app.rag_mgr.get_knowledge_base_by_uuid.reset_mock()
+        result = await execute_knowledge_tool(
+            app,
+            TEST_CONTEXT,
+            session,
+            None,
+            'knowledge',
+            {'action': 'search', 'kb_ids': ['selected', 'extra'], 'query_text': 'question'},
+        )
+        assert 'error' in result
+        app.rag_mgr.get_knowledge_base_by_uuid.assert_not_awaited()
+        with pytest.raises(PermissionError):
+            await execute_knowledge_tool(
+                app, SimpleNamespace(workspace_uuid='other'), session, None, 'knowledge', {'action': 'list'}
+            )
+    finally:
+        await registry.unregister(run)
+    with pytest.raises(PermissionError):
+        await execute_knowledge_tool(app, TEST_CONTEXT, session, None, 'knowledge', {'action': 'list'})
+    revoked = SimpleNamespace(
+        permission_declaration={'capabilities': ['knowledge.read']}, permission_grants={'capabilities': []}
+    )
+    builder.apply_installation_grants(resources, revoked)
+    assert resources['tools'] == resources['knowledge_bases'] == []

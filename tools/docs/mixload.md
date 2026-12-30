@@ -154,7 +154,7 @@ return only its own receipt. Do not infer true model quality, memory
 consolidation quality, or parser throughput from this preset.
 
 Specialized checks stay separate: memory correction/expiry/deletion and
-runtime reload, LangRAG format and degradation cases, AgenticRAG tool
+runtime reload, LangRAG format and degradation cases, LocalAgent tool
 retrieval, and other stateful plugins such as EssentialCommands,
 GroupChatSummary, or external PowerContext. Adding a plugin to the install
 manifest is not business evidence.

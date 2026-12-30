@@ -1416,7 +1416,7 @@ class TestContextAssembler:
     async def test_rag_context_is_separate_from_current_user_message(self):
         """RAG chunks keep metadata internally while rendered context stays stable."""
         fake_api = FakeRunnerAPIProxy(
-            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],
+            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],
         )
         fake_api.retrieve_knowledge = AsyncMock(
             return_value=[
@@ -1433,7 +1433,7 @@ class TestContextAssembler:
                 "prompt": [{"role": "system", "content": "Static prompt"}],
                 "knowledge-bases": ["kb-1"],
             },
-            resources=AgentResources(knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")]),
+            resources=AgentResources(knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])]),
             input_text="current question",
         )
 
@@ -3401,7 +3401,7 @@ class TestDefaultRunner:
         """KB retrieval only calls authorized knowledge bases."""
         fake_api = FakeRunnerAPIProxy(
             models=[ModelResource(model_id="model-1")],
-            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],  # Only kb-1 authorized
+            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],  # Only kb-1 authorized
         )
 
         async def mock_stream(*args, **kwargs):
@@ -3419,7 +3419,7 @@ class TestDefaultRunner:
             },
             resources=AgentResources(
                 models=[ModelResource(model_id="model-1")],
-                knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],  # Only kb-1 authorized
+                knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],  # Only kb-1 authorized
             ),
         )
 
@@ -3472,7 +3472,7 @@ class TestDefaultRunner:
                 ModelResource(model_id="model-1"),
                 ModelResource(model_id="rerank-1", model_type="rerank"),
             ],
-            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],
+            knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],
         )
         fake_api.retrieve_knowledge = AsyncMock(
             return_value=[
@@ -3502,7 +3502,7 @@ class TestDefaultRunner:
                     ModelResource(model_id="model-1"),
                     ModelResource(model_id="rerank-1", model_type="rerank"),
                 ],
-                knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1")],
+                knowledge_bases=[KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"])],
             ),
             input_text="find sentinel",
         )
@@ -3843,8 +3843,8 @@ class TestDefaultRunner:
 async def test_retrieve_rag_chunks_deduplicates_identical_chunks_across_kbs():
     fake_api = FakeRunnerAPIProxy(
         knowledge_bases=[
-            KnowledgeBaseResource(kb_id="kb-1"),
-            KnowledgeBaseResource(kb_id="kb-2"),
+            KnowledgeBaseResource(kb_id="kb-1", operations=["retrieve"]),
+            KnowledgeBaseResource(kb_id="kb-2", operations=["retrieve"]),
         ]
     )
     fake_api.retrieve_knowledge = AsyncMock(

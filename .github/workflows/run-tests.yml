@@ -545,7 +545,8 @@ jobs:
           LANE: ${{ matrix.lane }}
         # P0 owns production-image upgrades, Artifact QA runs mixed acceptance,
         # Artifact accelerated soak owns long runs, and Full Daily owns
-        # two-Core Artifact persistence.
+        # two-Core Artifact persistence. The installed upgrade is a manual
+        # migration check that requires a pre-retirement checkout.
         run: |
           uv run --no-sync python -m tools.ci_startup "$LANE" tests/e2e -m "not local_agent and not p0_image" \
             --ignore=tests/e2e/test_external_runners_protocol_e2e.py \
@@ -559,6 +560,7 @@ jobs:
             --ignore=tests/e2e/test_artifact_persistence.py \
             --ignore=tests/e2e/test_deployed_content.py \
             --ignore=tests/e2e/test_network_file_plugin_runtime.py \
+            --ignore=tests/e2e/test_agentic_rag_upgrade.py \
             --ignore=tests/e2e/test_skill_legacy_upgrade.py \
             --ignore=tests/e2e/test_skill_network_runtime.py \
             --ignore=tests/e2e/test_skill_persistence_replicas.py \

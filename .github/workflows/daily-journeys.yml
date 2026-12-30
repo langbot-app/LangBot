@@ -44,6 +44,7 @@ jobs:
         run: |
           uv run --no-sync pytest -q --tb=short -rs --required-suite daily_journey \
             tests/daily/test_async_recovery.py tests/daily/test_upgrade_journey.py \
+            tests/e2e/test_knowledge_customer_journey.py \
             tests/daily/test_rag_quality.py tests/daily/test_platform_delivery.py \
             --junitxml=.qa/journeys/journeys.xml
       - name: Replay historical defects in an isolated copy

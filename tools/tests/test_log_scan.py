@@ -41,6 +41,41 @@ class LogScanTests(unittest.TestCase):
             ('InsecureKeyLengthWarning', 'api.py', 149, ['  return encode()']),
         )
 
+    def test_startup_output_and_litellm_diagnostics(self):
+        source = (Path(__file__).parents[2] / 'src/langbot/__main__.py').read_text(encoding='utf-8')
+        banner = (source.split('asciiart = r"""')[1].split('"""')[0] + '\n').splitlines()
+        lines = banner + [
+            'apply env override to config: env_key: API__PORT',
+            'LangBot edition: community',
+            'LangBot edition: community failed',
+            '11:20:52 - LiteLLM:WARNING: get_model_cost_map.py:395 - connection reset',
+            '11:20:53 - LiteLLM:ERROR: api.py:5 - unavailable',
+        ]
+        parsed = list(records(lines, 'langbot.stdout'))
+        self.assertEqual(len(parsed), len(lines))
+        self.assertTrue(all(r.level == 'INFO' for r in parsed[:-3]))
+        self.assertEqual([r.level for r in parsed[-3:]], ['', 'WARN', 'ERROR'])
+        self.assertEqual(classify(parsed[-2])[0], 'warn')
+        self.assertEqual(classify(parsed[-1])[0], 'error')
+        banner[2] = 'unexpected failure'
+        self.assertFalse(any(r.level for r in records(banner, 'langbot.stdout')))
+
+    def test_litellm_help_does_not_hide_provider_errors(self):
+        lines = [
+            NEW + 'provider failed',
+            '',
+            'Give Feedback / Get Help: https://github.com/BerriAI/litellm/issues/new',
+            "LiteLLM.Info: If you need to debug this error, use `litellm.turn_on_debug()'.",
+            '',
+        ]
+        parsed = list(records(lines, 'langbot.stdout'))
+        self.assertEqual(classify(parsed[0])[0], 'error')
+        self.assertEqual([r.level for r in parsed[1:]], ['INFO'] * 4)
+        lines[3] = NEW + 'unexpected failure'
+        parsed = list(records(lines, 'langbot.stdout'))
+        self.assertEqual(classify(parsed[3])[0], 'error')
+        self.assertEqual(parsed[3].log_line, 4)
+
     def test_mixed_log(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'langbot.log.wf'
