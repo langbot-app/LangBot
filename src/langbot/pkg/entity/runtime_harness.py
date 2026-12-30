@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 RUNTIME_NAME = r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}'
 IDENTIFIER = f'^{RUNTIME_NAME}$'
+RUNTIME_RUNNER_ID = re.compile(rf'runtime:({RUNTIME_NAME})/({RUNTIME_NAME})')
 
 
 class Signature(BaseModel):

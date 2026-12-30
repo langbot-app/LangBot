@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
-import re
 
-from ...entity.runtime_harness import RUNTIME_NAME
+from ...entity.runtime_harness import RUNTIME_RUNNER_ID
 
 
 @dataclasses.dataclass(frozen=True)
@@ -37,7 +36,7 @@ def parse_runner_id(runner_id: str) -> RunnerIdParts:
         ValueError: If runner_id format is invalid
     """
     if runner_id.startswith('runtime:'):
-        match = re.fullmatch(rf'runtime:({RUNTIME_NAME})/({RUNTIME_NAME})', runner_id)
+        match = RUNTIME_RUNNER_ID.fullmatch(runner_id)
         if not match:
             raise ValueError('Expected runtime:<node>/<harness>')
         return RunnerIdParts('runtime', 'runtime', *match.groups())
