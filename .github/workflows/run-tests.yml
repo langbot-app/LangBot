@@ -539,10 +539,25 @@ jobs:
         working-directory: web
         run: pnpm build
 
+      - name: Check out the pre-retirement stack for the installed upgrade
+        if: matrix.lane == 'startup'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 6d88ee253ff6f8a8fa4d39d077c78ff35ba9d230
+          path: .qa/pre-retirement
+          sparse-checkout: |
+            src
+            sdk/src
+            plugins/Runner/LocalAgent
+            plugins/KnowledgeEngine/LangRAG
+            plugins/misc/AgenticRAG
+
       - name: Run E2E startup tests
         if: needs.plan.outputs.full_e2e == 'true'
         env:
           LANE: ${{ matrix.lane }}
+          LANGBOT_LEGACY_ROOT: ${{ github.workspace }}/.qa/pre-retirement
         # P0 owns production-image upgrades, Artifact QA runs mixed acceptance,
         # Artifact accelerated soak owns long runs, and Full Daily owns
         # two-Core Artifact persistence.
