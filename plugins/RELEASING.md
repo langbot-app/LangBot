@@ -64,3 +64,5 @@ If GitHub release assets are also needed, use an explicit plugin namespace such
 as `plugins/HelloPlugin/v0.1.1` and upload only that plugin's package. Core release
 workflows reject plugin-prefixed release tags; they must not publish Core for a
 plugin release.
+
+For the knowledge lookup cutover, follow the [workspace migration, rollback and Marketplace checks](../dev-docs/architecture/agentic-rag-retirement.md) before changing the installed Runner or enabling traffic.

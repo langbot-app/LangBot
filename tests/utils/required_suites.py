@@ -234,6 +234,7 @@ REQUIRED_CONTRACTS = {
         'upgrade_journey',
         'rag_quality',
         'rag_revision_fallback',
+        'knowledge_lookup_modes',
         'async_unavailable',
         'async_edit',
         'async_pause',

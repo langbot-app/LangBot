@@ -77,24 +77,6 @@ class AgentResourceBuilder:
             selected = variables['_knowledge_base_uuids']
             if not isinstance(selected, list):
                 selected = []
-            # The preprocessor pins the legacy query tool. Recheck its actual
-            # source and call grant after the Runner installation filter.
-            source = (variables.get('_host_tool_source_refs') or {}).get('query_knowledge')
-            if (
-                variables.get('_host_query_knowledge_available') is True
-                and variables.get('_skip_automatic_knowledge_retrieval') is True
-                and isinstance(source, dict)
-                and source.get('source') == 'plugin'
-                and source.get('source_id')
-                and any(
-                    tool['tool_name'] == 'query_knowledge'
-                    and tool.get('source') == 'plugin'
-                    and tool.get('source_id') == source['source_id']
-                    and 'call' in tool['operations']
-                    for tool in resources.get('tools', [])
-                )
-            ):
-                selected = []
         elif not managed:
             return binding.runner_config
         return config_schema.project_automatic_knowledge_bases(

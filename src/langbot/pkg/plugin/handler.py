@@ -424,6 +424,22 @@ def _plugin_monitoring_variables(
     }
 
 
+def _model_tools(model, tools, session):
+    if 'func_call' in (model.model_entity.abilities or []):
+        return tools
+    # LocalAgent executes its own lookup against run-scoped KB grants. Never
+    # promote a similarly named Host tool or another runner's functions.
+    auth = (session or {}).get('authorization') or {}
+    resources = auth.get('resources') or {}
+    if (
+        (session or {}).get('runner_id') == 'plugin:langbot-team/LocalAgent/default'
+        and any('retrieve' in kb['operations'] for kb in resources.get('knowledge_bases', []))
+        and not any(t['tool_name'] == 'knowledge' for t in resources.get('tools', []))
+    ):
+        return [tool for tool in tools if tool.name == 'knowledge']
+    return []
+
+
 def _resolve_remove_think(data: dict[str, Any], query: Any | None) -> bool:
     """Resolve remove-think from the caller, then the pipeline's selected Runner config.
 
@@ -1852,7 +1868,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 query = _build_plugin_action_query(action_context, plugin_identity)
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             remove_think = _resolve_remove_think(data, query)
-            effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
+            effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
             if session and getattr(query, '_kb_hits', None):
                 messages = await knowledge_vision.with_knowledge_images(
@@ -1958,7 +1974,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             effective_extra_args = _merge_model_extra_args(llm_model, extra_args, llm_policy=True)
             remove_think = _resolve_remove_think(data, query)
-            effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
+            effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
             messages_obj = await knowledge_vision.with_knowledge_images(
                 self.ap,

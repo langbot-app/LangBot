@@ -41,7 +41,11 @@
 | `context-keep-recent-tokens` | `integer` | いいえ | `20000` |
 | `context-summary-tokens` | `integer` | いいえ | `8000` |
 
-`knowledge-tool-enabled` を有効にすると、自動検索を維持したまま、選択と許可の両方を満たすナレッジベースをモデルが追加で検索できます。対応する Core と SDK では、全文検索のヒット箇所の前後を読んだり、文書をページごとに読んだりできます。
+`knowledge-tool-enabled` を有効にすると、選択と許可の両方を満たすナレッジベースをモデルが追加で検索できます。対応する Core と SDK では、全文検索のヒット箇所の前後を読んだり、文書をページごとに読んだりできます。
+
+LocalAgent 0.2.24 の自動検索（`knowledge-auto-retrieve`）は既定でオンです。必要なときだけ検索するには、自動検索をオフにして `knowledge-tool-enabled` をオンにします。モデルが検索しなければ LocalAgent の検索回数はゼロです。両方をオンにすると自動検索と追加検索を併用でき、両方をオフにすると検索しません。他のプラグインによる記憶の取得は独立しています。
+
+`knowledge` では `list`、`search`、`read` が使えます。選択済みで許可されたベースから、単一の `kb_id` または重複のない空でない `kb_ids` 配列で検索対象を指定します。該当なしと判断する前に `failed_kb_ids` を確認してください。
 
 ## Host 権限
 

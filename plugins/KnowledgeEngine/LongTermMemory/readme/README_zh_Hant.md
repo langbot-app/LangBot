@@ -175,13 +175,13 @@ Milvus 和 pgvector 使用固定的列 schema，並會靜默捨棄它們不認�
 - 對於檢查和調試，可以使用 `!memory`、`!memory profile`、`!memory search`、`!memory list` 和 `!memory forget`
 - `!memory export` 僅匯出當前範圍的 L1 設定檔，用於備份或遷移
 
-## 與 AgenticRAG 的關係
+## 與 LocalAgent 的關係
 
-當 AgenticRAG 與 LongTermMemory 同時啟用時：
+當 LocalAgent 與 LongTermMemory 同時啟用時：
 
 - LongTermMemory 會從常規 RAG 預處理中移除自己的記憶知識庫
 - 自動 L2 回想仍由 LongTermMemory 自身處理
-- 同一個記憶知識庫仍可透過 AgenticRAG 的 `query_knowledge` 工具進行顯式查詢
+- 同一個記憶知識庫仍可透過 LocalAgent 的 `knowledge` 工具進行顯式查詢
 
 這避免了重複回想，同時保留了兩條路徑：
 
@@ -427,13 +427,13 @@ L2 排名不僅取決於向量相似度。它還應用了時間衰減，因此�
 
 在記憶控制台的「匯出」分頁選擇狀態並匯出片段記憶，或使用 `!memory export l2`。匯出範圍由目前的 `user_key` 決定。
 
-### Q9. 同時啟用 LongTermMemory 和 AgenticRAG 時會重複檢索嗎？
+### Q9. 同時啟用 LongTermMemory 和 LocalAgent 時會重複檢索嗎？
 
 不會，目前的設計正是為了避免這種重複：
 
 - LongTermMemory 移除自己的常規 RAG 預處理
 - 自動 L2 回想由 LongTermMemory 處理
-- 更深入的即時檢索仍可透過 AgenticRAG 進行
+- 更深入的即時檢索仍可透過 LocalAgent 進行
 
 ## 記憶控制台
 

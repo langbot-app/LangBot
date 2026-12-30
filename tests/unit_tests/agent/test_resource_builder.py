@@ -850,7 +850,7 @@ async def test_knowledge_editor_requires_explicit_agent_and_installation_grants(
     resources = await build(config)
     (tool,) = resources['tools']
     assert tool['tool_name'] == TOOL_NAME == 'knowledge_document'
-    assert {'knowledge', 'query_knowledge'}.isdisjoint({item['tool_name'] for item in resources['tools']})
+    assert {'knowledge'}.isdisjoint({item['tool_name'] for item in resources['tools']})
     assert tool['parameters']['properties']['kb_uuid']['enum'] == ['write']
     assert set(tool['parameters']['properties']['action']['enum']) == {'files', 'read', 'create', 'edit'}
     setting = SimpleNamespace(

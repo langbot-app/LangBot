@@ -125,7 +125,7 @@ With LangRAG’s parent-child index, **Context Window** counts parent chunks on 
 
 If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
 
-With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its neighboring passages or read the same document a page at a time. This works for knowledge bases indexed in the Core database and only within the knowledge bases bound to the current chat.
+With LocalAgent lookup enabled, the model can read nearby passages or page through a document in supported full-text bases.
 
 ## Using the Knowledge Base
 
@@ -133,7 +133,11 @@ Go to your Chat configuration, under the "AI" tab, choose `Local Agent` as the r
 
 On supported versions of LocalAgent, adding a knowledge base in the WebUI chat Agent editor turns on **Agent knowledge lookup** by default. If you turned it off, it stays off. This switch is in the knowledge section and applies to all bases selected for that Agent. Other configuration paths keep the runner’s defaults.
 
-With lookup enabled, the model can use `knowledge` to list authorized bases, run additional searches and read surrounding passages where supported. Automatic retrieval stays on. If `query_knowledge` is already available, LocalAgent skips adding `knowledge`.
+LocalAgent 0.2.24 adds **Automatic knowledge retrieval** (`knowledge-auto-retrieve`, on by default). For on-demand lookup, turn it off and turn on **Agent knowledge lookup** (`knowledge-tool-enabled`). If the model does not search, LocalAgent makes no search request. Leave both on for automatic search plus follow-up questions. Turn both off to disable both paths. Other plugins may still recall memories independently.
+
+Use `knowledge` with `list`, `search` or `read`. Search only selected, authorized bases. Pass one `kb_id` or a non-empty array of distinct `kb_ids`. Check `failed_kb_ids` before treating an empty result as a miss.
+
+For an existing installation of the retired AgenticRAG plugin, keep the old stack until your administrator has checked every route, drained active runs and backed up the workspace. Cloud operators and self-hosted administrators should follow the [cutover and rollback guide](https://github.com/langbot-app/LangBot/blob/master/dev-docs/architecture/agentic-rag-retirement.md). Do not import an old package into a new installation.
 
 If a `knowledge` search exceeds `max-tool-result-chars`, LocalAgent shortens snippets and marks the result as `truncated`. It can omit document names and then lower-ranked hits to make room for source IDs and the list of knowledge bases that failed. Reduce `top_k` or raise the character limit to see more of each hit. If even one source cannot fit, the tool reports a budget error. Below 19 characters, only a generic preview of the error fits the configured preview limit.
 

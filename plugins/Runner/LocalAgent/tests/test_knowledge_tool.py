@@ -37,7 +37,7 @@ def test_knowledge_tool_requires_explicit_opt_in(value):
 def test_knowledge_tool_requires_usable_grants_and_yields_to_existing_tools():
     api = FakeRunnerAPIProxy(knowledge_bases=[_base("kb", "retrieve"), _base("list-only", "list")])
     assert build_knowledge_tool(api, _config("kb"), {"knowledge"}) is None
-    assert build_knowledge_tool(api, _config("kb"), {"query_knowledge"}) is None
+    assert build_knowledge_tool(api, _config("kb"), {"other_lookup"}) is not None
     assert build_knowledge_tool(api, _config("list-only", "other"), set()) is None
     assert build_knowledge_tool(api, _config(), set()) is None
 
@@ -303,3 +303,42 @@ async def test_unsupported_reads_do_not_leak_host_details_and_cancellation_propa
     assert "search" in result["error"] and "private" not in result["error"]
     with pytest.raises(asyncio.CancelledError):
         await tool.func(action="read", kb_id="a", chunk_id="hit")
+
+
+async def test_subset_is_validated_before_any_lookup():
+    api = FakeRunnerAPIProxy(knowledge_bases=[_base(k, "retrieve") for k in "abcd"])
+    tool = build_knowledge_tool(api, _config("a", "b", "c"), set())
+    for ids in ([], ["a", "d"], ["a", "missing"], ["a", "a"], None, "a", [{}]):
+        assert "error" in await tool.func(action="search", query_text="q", kb_ids=ids)
+    assert "error" in await tool.func(action="search", query_text="q", kb_ids=["a"], kb_id="b")
+    api.retrieve_knowledge.assert_not_awaited()
+    api.retrieve_knowledge.side_effect = [[{"id": "c1", "content": "only C"}], TimeoutError()]
+    result = await tool.func(action="search", query_text="q", kb_ids=["c", "a"])
+    assert [c.kwargs["kb_id"] for c in api.retrieve_knowledge.await_args_list] == ["c", "a"]
+    assert result["failed_kb_ids"] == ["a"]
+    assert result["results"][0]["text"] == "only C"
+
+
+@pytest.mark.parametrize("auto,lookup", [(True, False), (True, True), (False, False), (False, True)])
+async def test_automatic_and_explicit_calls(auto, lookup):
+    bases = [_base("a", "retrieve"), _base("blocked", "list")]
+    models = [ModelResource(model_id="model-primary")]
+    api = FakeRunnerAPIProxy(models=models, knowledge_bases=bases)
+    api.retrieve_knowledge.return_value = []
+    ctx = make_context(
+        config={
+            **_config("a", "blocked"),
+            "model": {"primary": "model-primary"},
+            "box-enabled": False,
+            "knowledge-auto-retrieve": auto,
+            "knowledge-tool-enabled": lookup,
+        },
+        resources=AgentResources(models=models, knowledge_bases=bases),
+    )
+    loop = await AgentRunAssembler(api, ctx).assemble()
+    assert api.retrieve_knowledge.await_count == int(auto)
+    tools = [t for t in loop.tools if t.name == "knowledge"]
+    assert len(tools) == int(lookup)
+    if lookup:
+        await tools[0].func(action="search", kb_id="a", query_text="explicit")
+    assert [c.kwargs["kb_id"] for c in api.retrieve_knowledge.await_args_list] == ["a"] * (int(auto) + int(lookup))

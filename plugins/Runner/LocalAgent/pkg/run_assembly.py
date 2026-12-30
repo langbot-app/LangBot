@@ -129,7 +129,9 @@ class AgentRunAssembler:
         def model_context(model_id: str) -> ContextCompactor:
             hints = contexts.get(model_id, {})
             level = levels.get(model_id, "provider_default")
-            funcs = [] if hints.get("supports_tools") is False else tools
+            funcs = tools
+            if hints.get("supports_tools") is False:
+                funcs = [knowledge] if knowledge else []
             return ContextCompactor(
                 ContextBudget.from_context(self.ctx, hints),
                 summarizer=LLMContextSummarizer(
@@ -144,6 +146,7 @@ class AgentRunAssembler:
             self.ctx,
             budget=primary.budget,
             workspace_manager=workspace_manager,
+            knowledge_available=knowledge is not None,
             attachment_references=box.references if box else None,
         )
         initial_frame = await source.load_frame()

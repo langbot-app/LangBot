@@ -43,7 +43,7 @@
   },
   {
     "id": "langbot-team/LocalAgent",
-    "version": "0.2.23",
+    "version": "0.2.24",
     "category": "Runner",
     "path": "Runner/LocalAgent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent"
@@ -152,13 +152,6 @@
     "category": "misc",
     "path": "misc/AgentTeam",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam"
-  },
-  {
-    "id": "langbot-team/AgenticRAG",
-    "version": "0.1.8",
-    "category": "misc",
-    "path": "misc/AgenticRAG",
-    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgenticRAG"
   },
   {
     "id": "langbot-team/AutoTranslate",

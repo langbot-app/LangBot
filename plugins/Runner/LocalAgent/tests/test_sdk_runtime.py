@@ -617,14 +617,20 @@ async def test_real_sdk_cancels_while_waiting_for_tool(sdk_runtime):
 
 
 @pytest.mark.asyncio
-async def test_knowledge_tool_uses_run_scoped_sdk_for_search_then_passage(sdk_runtime):
+@pytest.mark.parametrize(
+    "streaming,automatic,fallback", [(False, True, False), (True, False, True), (False, False, True)]
+)
+async def test_knowledge_tool_uses_run_scoped_sdk_for_search_then_passage(sdk_runtime, streaming, automatic, fallback):
     """A run can read a passage by using an ID returned by the preceding search."""
     import json
 
     from langbot_plugin.api.entities.builtin.runner.resources import KnowledgeBaseResource
 
-    context = run_context(streaming=False)
-    context.config.update({"knowledge-bases": ["kb-a", "foreign"], "knowledge-tool-enabled": True})
+    context = run_context(streaming=streaming)
+    sdk_runtime.fail_primary = fallback
+    context.config.update(
+        {"knowledge-bases": ["kb-a", "foreign"], "knowledge-tool-enabled": True, "knowledge-auto-retrieve": automatic}
+    )
     context.resources.knowledge_bases = [
         KnowledgeBaseResource(kb_id=name, operations=["list", "retrieve"]) for name in ("kb-a", "unselected")
     ]
@@ -671,9 +677,15 @@ async def test_knowledge_tool_uses_run_scoped_sdk_for_search_then_passage(sdk_ru
     results = await sdk_runtime.run(context)
     assert results[-1].type == "run.completed"
     assert results[-2].data["message"]["content"] == "earlier"
+    expected = [("kb-a", "Fixture question")] if automatic else []
     assert [(d["kb_id"], d["query_text"]) for act, d in sdk_runtime.calls if act == "retrieve"] == [
-        ("kb-a", "Fixture question"),
+        *expected,
         ("kb-a", "new question"),
     ]
+    requests = [d for act, d in sdk_runtime.calls if act in {"stream", "invoke"}]
+    assert requests[-1]["llm_model_uuid"] == ("fallback" if fallback else "primary")
+    for request in requests:
+        assert [t["name"] for t in request["funcs"]].count("knowledge") == 1
+        assert json.dumps(request["messages"]).count("Prefer the `knowledge`") == int(not automatic)
     reads = [data for action, data in sdk_runtime.calls if action == "read"]
     assert reads == [{"run_id": context.run_id, "kb_id": "kb-a", "chunk_id": "hit"}]

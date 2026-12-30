@@ -3012,3 +3012,23 @@ async def test_plugin_actions_reach_real_platform_manager_websocket_proxy():
     assert info.data['bot']['workspace_uuid'] == 'workspace-a'
     assert info.data['bot']['adapter_runtime_values']['bot_account_id'] == 'websocketbot'
     app.persistence_mgr.execute_async.assert_not_awaited()
+
+
+def test_local_lookup_exception_is_bound_to_frozen_runner_and_kb():
+    from langbot.pkg.plugin.handler import _model_tools
+
+    model = SimpleNamespace(model_entity=SimpleNamespace(abilities=[]))
+    lookup = SimpleNamespace(name='knowledge')
+    tools = [lookup, SimpleNamespace(name='echo')]
+    resources = {'knowledge_bases': [{'kb_id': 'a', 'operations': ['retrieve']}], 'tools': []}
+    session = {'runner_id': 'plugin:langbot-team/LocalAgent/default', 'authorization': {'resources': resources}}
+    assert _model_tools(model, tools, session) == [lookup]
+    assert not _model_tools(model, tools, None)
+    assert not _model_tools(model, tools, {**session, 'runner_id': 'external'})
+    resources['tools'] = [{'tool_name': 'knowledge'}]
+    assert not _model_tools(model, tools, session)
+    resources['tools'] = []
+    resources['knowledge_bases'][0]['operations'] = ['list']
+    assert not _model_tools(model, tools, session)
+    model.model_entity.abilities = ['func_call']
+    assert _model_tools(model, tools, session) == tools
