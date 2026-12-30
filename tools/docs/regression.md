@@ -881,6 +881,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
 | [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
+| [Interrupted workflows](../../tests/daily/semantic/test_interrupted_workflows.py) | History cleanup during waits, local and elapsed memory expiry after a delay, interleaved messages and cancellation in a shared chat |
 | [Scheduled workflows](../../tests/daily/semantic/test_scheduled_workflows.py) | Local intervals after midnight, pause and restore, delivery to edited targets, version pins and receipts matched to persisted executions |
 | [Task receipts](../../tests/daily/semantic/test_task_publication.py) | Keyed redelivery on separate connections, competing run links and published file contents after restart |
 | Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
