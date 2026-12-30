@@ -54,12 +54,12 @@ export default function CommandPrefixPopover({
           variant="outline"
           size="sm"
           disabled={disabled}
-          className="h-7 gap-1 px-2 text-xs"
+          className="h-auto min-h-8 max-w-full gap-1 px-2 text-xs"
           data-testid="command-prefix-button"
           aria-label={t('bots.pluginCommands.prefixes')}
         >
           <Settings2 className="size-3.5" />
-          <span className="font-mono">{prefixes.join(' ')}</span>
+          <span className="truncate font-mono">{prefixes.join(' ')}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 space-y-2 p-3">

@@ -61,6 +61,14 @@ test('installed extension controls fit the content area and keep the group prefe
       true,
     );
   }
+  const notes = cards.filter({ hasText: 'Meeting notes' });
+  const actions = notes.getByRole('button', { name: 'Actions' });
+  await actions.click();
+  await page.getByRole('menuitem', { name: /Delete/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('Meeting notes');
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeFocused();
+
   const grouping = page.getByRole('switch', { name: 'Group by format' });
   await grouping.click();
   await expect(page.getByRole('heading', { name: /MCP/ })).toBeVisible();
@@ -200,4 +208,81 @@ test('a matching installed MCP card in the market opens tools instead of install
     'true',
   );
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('an empty market keeps requests available and clears all filters in one click', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installLangBotApiMocks(page, { authenticated: true });
+  await page.goto('/home/add-extension?type=mcp');
+  const search = page.getByRole('textbox', { name: /Search extensions/ });
+  await search.fill('not-in-catalog');
+  await search.press('Enter');
+  await expect(page.getByText('No matching extensions')).toBeVisible();
+  await page
+    .getByRole('button', { name: 'All extensions', exact: true })
+    .last()
+    .click();
+  await expect(page).toHaveURL(/\/home\/add-extension$/);
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await expect(page.getByText('No extensions available')).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Request Plugin' }),
+  ).toHaveAttribute('href', /plugin-request\.yml/);
+});
+
+test('manual GitHub installation preserves the address and branch when going back', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installLangBotApiMocks(page, { authenticated: true });
+  await page.route('**/api/v1/plugins/github/releases', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { owner: 'qa', repo: 'docs', releases: [] } },
+    }),
+  );
+  await page.route('**/api/v1/plugins/github/refs', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          owner: 'qa',
+          repo: 'docs',
+          default_branch: 'main',
+          source: { kind: 'direct', host: 'github.com', latency_ms: 12 },
+          branches: [
+            { name: 'main', commit_sha: '1234567' },
+            { name: 'preview', commit_sha: 'abcdef0' },
+          ],
+          tags: [],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/add-extension');
+  const manual = page.getByRole('button', { name: 'Manual Add' });
+  await manual.click();
+  const popover = page.locator('[data-slot="popover-content"]');
+  const github = popover.getByRole('button', { name: /Install from GitHub/ });
+  await github.press('Enter');
+  const url = 'https://github.com/qa/docs';
+  const input = popover.getByRole('textbox', { name: 'Paste a GitHub URL' });
+  await expect(input).toBeFocused();
+  await input.fill(url);
+  await input.press('Enter');
+  const branch = popover.getByRole('button', { name: /preview/ });
+  await branch.click();
+  await popover.getByRole('button', { name: 'Next' }).click();
+  await expect(popover.getByRole('button', { name: /Back/ })).toHaveCount(1);
+  await popover.getByRole('button', { name: 'Back to branches' }).click();
+  await expect(branch).toHaveAttribute('aria-pressed', 'true');
+  await popover.getByRole('button', { name: 'Back to repository URL' }).click();
+  await expect(input).toHaveValue(url);
+  await expect(input).toBeFocused();
+  await popover.getByRole('button', { name: 'Back' }).click();
+  await expect(github).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(manual).toBeFocused();
 });

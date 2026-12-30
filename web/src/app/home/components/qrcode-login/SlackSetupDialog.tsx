@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -169,10 +170,20 @@ export default function SlackSetupDialog({
       <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t('slackSetup.title')}</DialogTitle>
-          <DialogDescription>{t('slackSetup.description')}</DialogDescription>
+          <DialogDescription className="text-pretty">
+            {botId ? t('slackSetup.description') : t('slackSetup.saveFirst')}
+          </DialogDescription>
         </DialogHeader>
         {!botId ? (
-          <p>{t('slackSetup.saveFirst')}</p>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              {t('common.back')}
+            </Button>
+          </DialogFooter>
         ) : (
           <div className="space-y-4">
             {status === 'idle' && (

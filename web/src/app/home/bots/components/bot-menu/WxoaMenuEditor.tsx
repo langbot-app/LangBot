@@ -738,8 +738,8 @@ export default function WxoaMenuEditor({
           {/* Button editor */}
           <Card className="h-fit">
             <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 wrap-anywhere">
                   <CardTitle className="text-base">
                     {t('wxoaMenu.editor.title')}
                   </CardTitle>
@@ -904,7 +904,7 @@ function PhonePreview({
 
   return (
     <div className="mx-auto w-full max-w-[320px] rounded-[2.2rem] border border-zinc-300 bg-zinc-900 p-2.5 shadow-lg dark:border-zinc-700">
-      <div className="flex h-[560px] flex-col overflow-hidden rounded-[1.7rem] bg-[#ededed] text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100">
+      <div className="flex h-[clamp(18rem,43dvh,30rem)] lg:h-[560px] flex-col overflow-hidden rounded-[1.7rem] bg-[#ededed] text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100">
         {/* Title bar */}
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-black/5 bg-[#ededed] px-3 dark:border-white/10 dark:bg-zinc-800">
           <ChevronLeft className="size-5 opacity-70" />
@@ -1107,7 +1107,7 @@ function ButtonFields({
   return (
     <>
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <Label htmlFor="wxoa-menu-name">{t('wxoaMenu.editor.name')}</Label>
           <span
             className={cn(

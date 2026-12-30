@@ -1,3 +1,4 @@
+import { knowledgeErrorMessage } from '../../knowledge-error';
 import { spaceLink } from '@/lib/space-link';
 import {
   type ReactNode,
@@ -9,7 +10,6 @@ import {
 } from 'react';
 import { Check, ChevronRight, ExternalLink, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
 import type { KnowledgeEngine } from '@/app/infra/entities/api';
@@ -23,7 +23,6 @@ import {
 import MarketplaceInstallButton from '@/app/home/components/MarketplaceInstallButton';
 import {
   KnowledgeEngineMarketplaceError,
-  getKnowledgeEngineInstallError,
   installMarketplaceKnowledgeEngine,
   knowledgeEnginePluginId,
   loadKnowledgeEngineCatalog,
@@ -51,9 +50,7 @@ function installErrorMessage(
     }
     return t('knowledge.engineRegistrationTimeout');
   }
-  return (
-    getKnowledgeEngineInstallError(error) || t('knowledge.engineInstallFailed')
-  );
+  return knowledgeErrorMessage(error) || t('knowledge.engineInstallFailed');
 }
 
 export default function KnowledgeEngineGallery({
@@ -83,6 +80,7 @@ export default function KnowledgeEngineGallery({
   const [pendingInstall, setPendingInstall] = useState(() =>
     readPendingKnowledgeEngineInstall(installScope),
   );
+  const [installedLabel, setInstalledLabel] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const [installingPluginId, setInstallingPluginId] = useState<string | null>(
     null,
@@ -143,17 +141,12 @@ export default function KnowledgeEngineGallery({
         if (!engine || !mountedRef.current) return;
         onInstalled(engine);
         await loadCatalog();
-        toast.success(
-          t('knowledge.engineInstallSuccess', {
-            engine: pendingInstall.pluginLabel,
-          }),
-        );
+        setInstalledLabel(pendingInstall.pluginLabel);
       })
       .catch((error) => {
         if (!mountedRef.current) return;
         const message = installErrorMessage(error, t);
         setInstallError(message);
-        toast.error(message);
       })
       .finally(() => {
         if (!mountedRef.current) return;
@@ -187,6 +180,7 @@ export default function KnowledgeEngineGallery({
 
   const handleValueChange = useCallback(
     (nextValue: string) => {
+      setInstalledLabel(null);
       setInstallError(null);
       onValueChange(nextValue);
     },
@@ -200,6 +194,7 @@ export default function KnowledgeEngineGallery({
 
       activeInstallRef.current = true;
       setInstallingPluginId(pluginId);
+      setInstalledLabel(null);
       setInstallError(null);
       try {
         const installed = await installMarketplaceKnowledgeEngine(plugin, {
@@ -214,15 +209,10 @@ export default function KnowledgeEngineGallery({
         });
         onInstalled(installed);
         await loadCatalog();
-        toast.success(
-          t('knowledge.engineInstallSuccess', {
-            engine: extractI18nObject(plugin.label) || plugin.name,
-          }),
-        );
+        setInstalledLabel(extractI18nObject(plugin.label) || plugin.name);
       } catch (error) {
         const message = installErrorMessage(error, t);
         setInstallError(message);
-        toast.error(message);
         const current = readPendingKnowledgeEngineInstall(installScope);
         if (current) resumedTaskRef.current = current.taskId;
       } finally {
@@ -257,6 +247,15 @@ export default function KnowledgeEngineGallery({
             {engines.length}
           </span>
         </div>
+        {installedLabel && (
+          <p
+            role="status"
+            className="flex items-start gap-1.5 text-sm wrap-anywhere text-emerald-700 dark:text-emerald-400"
+          >
+            <Check className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            {t('knowledge.engineInstallSuccess', { engine: installedLabel })}
+          </p>
+        )}
         {engines.length === 0 ? (
           <p
             role="status"
@@ -376,15 +375,14 @@ export default function KnowledgeEngineGallery({
                   data-engine={pluginId}
                   className={cardClass}
                 >
-                  <img
-                    src={getCloudServiceClientSync().resolveMarketplaceIconURL(
+                  <EngineIcon
+                    marketplaceURL={getCloudServiceClientSync().resolveMarketplaceIconURL(
                       plugin.type,
                       plugin.author,
                       plugin.name,
                       plugin.icon,
                     )}
-                    alt=""
-                    className="size-10 shrink-0 rounded-xl bg-muted object-cover p-1"
+                    className="size-10 rounded-xl bg-muted p-1.5"
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-semibold wrap-anywhere">

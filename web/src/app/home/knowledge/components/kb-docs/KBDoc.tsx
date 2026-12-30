@@ -20,7 +20,7 @@ import type {
   KnowledgeDocument,
   KnowledgeEngineInfo,
 } from '@/app/infra/entities/api';
-import type { CustomApiError } from '@/app/infra/entities/common';
+import { knowledgeErrorMessage } from '../../knowledge-error';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -315,7 +315,7 @@ export default function KBDoc({
     } catch (error) {
       toast.error(
         t('knowledge.documentsTab.fileDeleteFailed') +
-          (error as CustomApiError).msg,
+          (knowledgeErrorMessage(error) || t('common.error')),
       );
     } finally {
       setDeleting(false);

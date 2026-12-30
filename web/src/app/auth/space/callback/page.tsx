@@ -373,7 +373,7 @@ function SpaceOAuthCallbackContent() {
     <div className="auth-surface">
       <Card>
         <CardHeader className="text-center">
-          <BrandMark symbol className="w-16 h-16 mb-4 mx-auto" />
+          <BrandMark className="mx-auto mb-5 h-9 w-40" />
           <CardTitle className="text-xl">
             {status === 'loading' && t('common.spaceLoginProcessing')}
             {status === 'confirm' && t('account.bindSpaceConfirmTitle')}
@@ -395,7 +395,18 @@ function SpaceOAuthCallbackContent() {
             {status === 'confirm' && t('account.bindSpaceConfirmDescription')}
             {status === 'success' && t('common.spaceLoginSuccessDescription')}
             {status === 'handoff' && t('common.desktopHandoffDescription')}
-            {status === 'error' && errorMessage}
+            {status === 'error' && (
+              <span
+                role="alert"
+                className="mt-2 flex items-start gap-2 rounded-xl bg-destructive/5 p-3 text-left text-destructive"
+              >
+                <AlertCircle
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0"
+                />
+                {errorMessage || t('common.spaceLoginError')}
+              </span>
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col items-center space-y-4">
@@ -435,7 +446,6 @@ function SpaceOAuthCallbackContent() {
           )}
           {status === 'error' && (
             <>
-              <AlertCircle className="h-12 w-12 text-red-500" />
               <Button
                 onClick={() => navigate(isBindMode ? '/home' : '/login')}
                 className="w-full mt-4"

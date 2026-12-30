@@ -37,7 +37,15 @@ Follow the grouping principle in the [LangBot website guidelines](https://github
 - Keep a single desktop page frame. Inside it, give an editor, independently scrolling pane, chart or group of editable settings one subtle edge where the boundary helps users understand what they can change. Avoid a second outline around the same group. Use whitespace for headings, descriptive copy and ordinary rows.
 - Give inputs, selectors and outline buttons a thin visible edge in both themes. Separate adjacent choices with spacing, a selection mark or a shared segmented control. Keep the focus ring, error outline and selected state distinct. A hover state alone cannot identify an input on a touch screen.
 - Keep the edges of menus, dialogs, resize handles, drag targets, workflow nodes and previews. Preserve authored content. Never remove all strokes with a global CSS override.
-- Check each route, tab, empty and populated view, editor, nested dialog and confirmation. Include translated labels, keyboard focus, the assistant open, the sidebar collapsed and widths down to 360px. Look for clipped content inside scroll containers as well as overflow on the page. Exercise destructive confirmations against fixtures and cancel before leaving the view.
+- Check each route, tab, empty and populated view, editor, nested dialog and confirmation. Include translated labels, keyboard focus, the assistant open, the sidebar collapsed and phone widths of 320px and 390px as well as short landscape screens. Look for clipped content inside scroll containers as well as overflow on the page. Exercise destructive confirmations against fixtures and cancel before leaving the view.
+
+### Inspect overlays and transitions
+
+- Check both the first visible frame and the settled view. Wait for the actual content and for entrance animations to finish before recording geometry. Review each screenshot visually. A paragraph squeezed to one word per line can pass every overflow assertion.
+- Reserve space for the close button when a title wraps. Let the body of a long form scroll while keeping its actions reachable. Keep a destructive action away from Save, identify its target in the confirmation, and return focus to the trigger after cancellation.
+- On a phone, stack long options below their explanation. Keep step controls outside the workflow graph while editing details. When a pane closes, restore the full canvas without magnifying its contents.
+- Present a result once, near the affected control. A transient message must leave the next action reachable. Keep missing metrics distinct from zero and clear stale previews when search results change.
+- Capture the before and after views with the same fixture when possible. Record the viewport, locale, state and any use of simulated responses. Test keyboard navigation, cancellation, retry and reopening separately from the screenshot review.
 
 ## Navigation and controls
 

@@ -189,6 +189,12 @@ test('the Cloud Workspace row shows its plan and opens plan upgrades in settings
     2,
   );
   await expect.poll(() => catalogs).toBeGreaterThan(0);
+  const catalog = page.locator('[data-cloud-plans]');
+  await expect(catalog.getByText('No plans available')).toBeVisible();
+  await expect(catalog.getByRole('button', { name: 'Monthly' })).toHaveCount(0);
+  const firstLoad = catalogs;
+  await catalog.getByRole('button', { name: /retry|try again/i }).click();
+  await expect.poll(() => catalogs).toBeGreaterThan(firstLoad);
 });
 
 test('monitoring uses infrastructure Box health independently of Plugin Runtime status', async ({

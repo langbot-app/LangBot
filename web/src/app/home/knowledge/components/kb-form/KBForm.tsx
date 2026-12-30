@@ -24,7 +24,7 @@ import { useForm, useWatch, useFormContext } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
 import { CreateFlow } from '@/app/home/components/create-flow';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
-import { WorkspaceQuotaTooltip } from '@/app/home/components/workspace-quota/WorkspaceQuotaTooltip';
+import { knowledgeErrorMessage } from '../../knowledge-error';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -145,7 +145,7 @@ function SettingsSection({
   return (
     <section
       data-guide={guide}
-      className="grid min-w-0 gap-4 py-6 first:pt-0 last:pb-0 @2xl/settings:grid-cols-[12rem_minmax(0,1fr)] @2xl/settings:gap-8"
+      className="grid min-w-0 gap-4 border-t border-border/60 py-4 first:border-0 first:pt-0 last:pb-0 @2xl/settings:border-0 @2xl/settings:grid-cols-[12rem_minmax(0,1fr)] @2xl/settings:gap-8"
     >
       <div className="space-y-1.5">
         <h3 className="flex items-start gap-2 text-sm font-semibold">
@@ -354,6 +354,11 @@ export default function KBForm({
     modelFields.length > 0;
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [indexingOpen, setIndexingOpen] = useState(false);
+  const [modelRequired, setModelRequired] = useState(false);
+  const missingModel =
+    (showModel && !locked && !configSettings.embedding_model_uuid) ||
+    (choice?.enabled && !choice.model);
+  const modelWarning = useRef<HTMLParagraphElement>(null);
 
   const draftRef = useRef({
     config: configSettings,
@@ -539,6 +544,7 @@ export default function KBForm({
 
   function toggleVectors(enabled: boolean) {
     setVectorEnabled(enabled);
+    setModelRequired(false);
     if (!enabled) {
       setConfigSettings((current) => ({
         ...current,
@@ -573,12 +579,20 @@ export default function KBForm({
     const feedback = { position: 'top-center' } as const;
     let settingsSaved = false;
     try {
-      if (
-        (showModel && !locked && !configSettings.embedding_model_uuid) ||
-        (choice?.enabled && !choice.model)
-      ) {
+      if (missingModel) {
         setIndexingOpen(true);
-        toast.error(t('knowledge.embeddingModelRequired'), feedback);
+        setModelRequired(true);
+        requestAnimationFrame(() => {
+          const warning = modelWarning.current;
+          const selector = warning
+            ?.closest('form')
+            ?.querySelector<HTMLElement>(
+              '[data-guide="knowledge-vector-model"] [role="combobox"]',
+            );
+          selector?.scrollIntoView({ block: 'nearest' });
+          warning?.scrollIntoView({ block: 'nearest' });
+          selector?.focus({ preventScroll: true });
+        });
         return;
       }
       if (
@@ -709,7 +723,7 @@ export default function KBForm({
           initKbId
             ? 'knowledge.updateKnowledgeBaseFailed'
             : 'knowledge.createKnowledgeBaseFailed',
-        ) + (err as CustomApiError).msg,
+        ) + (knowledgeErrorMessage(err) || t('common.error')),
         feedback,
       );
     } finally {
@@ -879,7 +893,10 @@ export default function KBForm({
           state={index}
           modelFields={modelFields}
           choice={choice}
-          onChange={setChoice}
+          onChange={(next) => {
+            setChoice(next);
+            setModelRequired(false);
+          }}
           loadFailed={indexFailed}
           onReload={() => setIndexRefresh((n) => n + 1)}
           onRetry={(next) => {
@@ -920,6 +937,7 @@ export default function KBForm({
               const model = (val as { embedding_model_uuid: string })
                 .embedding_model_uuid;
               if (model !== configSettings.embedding_model_uuid && !locked) {
+                setModelRequired(false);
                 setConfigSettings((current) => ({
                   ...current,
                   embedding_model_uuid: model,
@@ -928,6 +946,15 @@ export default function KBForm({
             }}
           />
         </fieldset>
+      )}
+      {modelRequired && missingModel && (
+        <p
+          ref={modelWarning}
+          role="alert"
+          className="-mt-2 scroll-my-4 text-sm text-destructive"
+        >
+          {t('knowledge.embeddingModelRequired')}
+        </p>
       )}
       <FormField
         control={form.control}
@@ -1252,28 +1279,35 @@ function CreateKnowledge({
         }
         actions={
           canManage && (
-            <WorkspaceQuotaTooltip
-              quota={quota}
-              resource={t('knowledge.title')}
+            <Button
+              type="submit"
+              disabled={disabled}
+              aria-describedby={quota.disabled ? 'knowledge-quota' : undefined}
+              data-guide={review ? 'knowledge-submit' : undefined}
             >
-              <Button
-                type="submit"
-                disabled={disabled}
-                data-guide={review ? 'knowledge-submit' : undefined}
-              >
-                {saving && (
-                  <Loader2 className="animate-spin" aria-hidden="true" />
-                )}
-                {saving
-                  ? t('common.saving')
-                  : review
-                    ? t(indexing ? 'common.create' : 'botUx.createDraft')
-                    : t('common.next')}
-              </Button>
-            </WorkspaceQuotaTooltip>
+              {saving && (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              )}
+              {saving
+                ? t('common.saving')
+                : review
+                  ? t(indexing ? 'common.create' : 'botUx.createDraft')
+                  : t('common.next')}
+            </Button>
           )
         }
       >
+        {canManage && quota.disabled && (
+          <p
+            id="knowledge-quota"
+            role="status"
+            className="mb-5 rounded-(--lb-radius-button) bg-muted px-4 py-3 text-sm leading-relaxed"
+          >
+            {quota.loading
+              ? t('limitation.quotaLoadingTooltip')
+              : t('knowledgeTasks.libraryLimit', { max: quota.max })}
+          </p>
+        )}
         {!canManage && (
           <p className="mb-4 text-sm text-muted-foreground">
             {t('usePrompt.noPermissionHint')}

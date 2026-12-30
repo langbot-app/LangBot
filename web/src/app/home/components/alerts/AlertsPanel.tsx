@@ -1,3 +1,4 @@
+import LoadErrorState from '@/components/LoadErrorState';
 import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -184,6 +185,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
   const [incidents, setIncidents] = useState<AlertIncident[]>([]);
   const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
 
@@ -195,17 +197,34 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
         backendClient.getAlertIncidents(),
         backendClient.getAlertDeliveries(),
       ]);
+      if (
+        !Array.isArray(settings?.settings?.extra_recipients) ||
+        !Array.isArray(settings.settings.muted_account_uuids) ||
+        !Array.isArray(settings.settings.webhook_ids) ||
+        !settings.channels?.instance ||
+        !Array.isArray(settings.channels.space?.accounts) ||
+        !settings.settings.rules ||
+        !Array.isArray(settings.recipients) ||
+        !Array.isArray(settings.rule_catalog) ||
+        !Array.isArray(settings.webhooks) ||
+        !Array.isArray(incidentResponse?.incidents) ||
+        !Array.isArray(deliveryResponse?.deliveries)
+      ) {
+        throw new Error('Invalid alert settings response');
+      }
+      setLoadFailed(false);
       setData(settings);
       setDraft(settings.settings);
       setExtraInput(settings.settings.extra_recipients.join(', '));
       setIncidents(incidentResponse.incidents);
       setDeliveries(deliveryResponse.deliveries);
     } catch (error) {
-      toast.error(t('alerts.loadFailed', { error: String(error) }));
+      console.error('Failed to load alert settings', error);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     if (active) void load();
@@ -289,7 +308,11 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
   if (!data || !draft) {
     return (
       <PanelBody className="flex items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        {loadFailed ? (
+          <LoadErrorState compact onRetry={load} busy={loading} />
+        ) : (
+          <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        )}
       </PanelBody>
     );
   }
@@ -430,6 +453,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
         </div>
       </PanelToolbar>
       <PanelBody className="space-y-6">
+        {loadFailed && <LoadErrorState compact onRetry={load} busy={loading} />}
         {!data.enabled_instance_wide && (
           <div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">
             <CircleAlert className="size-4 text-amber-500" />

@@ -19,11 +19,6 @@ const appRoutes = [
     bodyText: 'No extensions installed',
   },
   {
-    path: '/home/mcp',
-    heading: 'MCP',
-    bodyText: 'Select an MCP server from the sidebar',
-  },
-  {
     path: '/home/knowledge',
     heading: 'Knowledge',
     bodyText: 'No knowledge bases yet',
@@ -31,6 +26,18 @@ const appRoutes = [
 ];
 
 test.describe('authenticated app shell', () => {
+  for (const path of ['/home/mcp', '/home/plugin-pages']) {
+    test(`${path} opens the installed list without a selection on mobile`, async ({
+      page,
+    }) => {
+      await installLangBotApiMocks(page, { authenticated: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(path);
+      await expect(page).toHaveURL(/\/home\/extensions$/);
+      await expect(page.getByText('No extensions installed')).toBeVisible();
+    });
+  }
+
   for (const route of appRoutes) {
     test(`${route.path} renders without a backend process`, async ({
       page,
@@ -131,13 +138,19 @@ test.describe('authenticated app shell', () => {
     await expect(
       page.getByRole('heading', { name: 'Daily Summary' }),
     ).toBeVisible();
+    await expect(page.locator('#instructions')).toHaveValue(
+      'Summarize the conversation in five concise bullet points.',
+    );
+    await page.getByRole('tab', { name: 'Configuration' }).click();
     await expect(page.locator('#name')).toHaveValue('daily_summary');
     await expect(page.locator('#description')).toHaveValue(
       'Summarizes the current conversation for handoff.',
     );
-    await expect(page.locator('#instructions')).toHaveValue(
-      'Summarize the conversation in five concise bullet points.',
-    );
+    const remove = page.getByRole('button', { name: 'Delete', exact: true });
+    await remove.click();
+    await expect(page.getByRole('dialog')).toContainText('Daily Summary');
+    await page.keyboard.press('Escape');
+    await expect(remove).toBeFocused();
   });
 });
 

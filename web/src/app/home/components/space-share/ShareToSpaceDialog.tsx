@@ -26,6 +26,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Checkbox } from '@/components/ui/checkbox';
 import { httpClient } from '@/app/infra/http/HttpClient';
+import { useLibraryDialogFocus } from './useLibraryDialogFocus';
 import { useSpaceBind } from './useSpaceBind';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
@@ -134,6 +135,8 @@ export default function ShareToSpaceDialog({
   const [desc, setDesc] = useState('');
   const [changelog, setChangelog] = useState('');
   const [icon, setIcon] = useState('');
+  const targetPicker = useRef<HTMLButtonElement>(null);
+  const dialogFocus = useLibraryDialogFocus();
   const iconInput = useRef<HTMLInputElement>(null);
   const [ack, setAck] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -274,272 +277,301 @@ export default function ShareToSpaceDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] w-[min(720px,94vw)] max-w-none overflow-y-auto sm:max-w-none">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 pr-6 text-left wrap-anywhere">
-            <Upload className="size-4 shrink-0" />
+      <DialogContent
+        {...dialogFocus}
+        className="flex max-h-[90dvh] w-[min(720px,94vw)] max-w-none flex-col gap-0 overflow-hidden p-4 sm:max-w-none sm:p-6"
+      >
+        <DialogHeader className="mb-2 max-h-[24dvh] shrink-0 overflow-y-auto text-left">
+          <DialogTitle className="flex items-start gap-2 pr-6 text-left">
+            <Upload className="mt-1 size-4 shrink-0" />
             {title}
           </DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        <div className="-m-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1 wrap-anywhere">
+          <DialogDescription>{description}</DialogDescription>
 
-        {result ? (
-          <div className="flex flex-col items-center gap-3 py-6 text-center">
-            <CheckCircle2 className="size-10 text-emerald-500" />
-            <div className="font-medium">{t('spaceShare.submittedTitle')}</div>
-            <div className="text-sm text-muted-foreground">
-              {result.agent_review
-                ? t('spaceShare.submittedAgentReview', {
-                    id: result.submission.item_id,
-                  })
-                : t('spaceShare.submittedManualReview', {
-                    id: result.submission.item_id,
-                  })}
-            </div>
-            <Button asChild variant="outline">
-              <a href={reviewURL} target="_blank" rel="noreferrer">
-                {t('spaceShare.viewProgress')}
-                <ExternalLink className="ml-1 size-3.5" />
-              </a>
-            </Button>
-          </div>
-        ) : ctxLoading ? (
-          <div className="flex justify-center py-10">
-            <Loader2 className="size-5 animate-spin text-muted-foreground" />
-          </div>
-        ) : !ctx?.space_connected ? (
-          <Alert>
-            <AlertTriangle className="size-4" />
-            <AlertTitle>{t('spaceShare.needAccountTitle')}</AlertTitle>
-            <AlertDescription>
-              <p>{t('spaceShare.needAccount')}</p>
-              <Button
-                size="sm"
-                className="mt-2"
-                disabled={binding}
-                onClick={() => void bindAccount()}
-              >
-                {binding ? (
-                  <Loader2 className="mr-1 size-3.5 animate-spin" />
-                ) : (
-                  <ExternalLink className="mr-1 size-3.5" />
-                )}
-                {t('spaceShare.bindAccount')}
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : !ctx.has_creator_profile ? (
-          <Alert>
-            <AlertTriangle className="size-4" />
-            <AlertTitle>{t('spaceShare.needCreatorTitle')}</AlertTitle>
-            <AlertDescription>
-              <p>{t('spaceShare.needCreator')}</p>
-              <Button asChild size="sm" variant="outline" className="mt-2">
-                <a
-                  href={spaceLink(
-                    `${ctx.space_web_url}/profile?tab=creator`,
-                    'share',
-                  )}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {t('spaceShare.openCreator')}
+          {result ? (
+            <div className="flex flex-col items-center gap-3 py-6 text-center">
+              <CheckCircle2 className="size-10 text-emerald-500" />
+              <div className="font-medium">
+                {t('spaceShare.submittedTitle')}
+              </div>
+              <div className="text-sm text-muted-foreground">
+                {result.agent_review
+                  ? t('spaceShare.submittedAgentReview', {
+                      id: result.submission.item_id,
+                    })
+                  : t('spaceShare.submittedManualReview', {
+                      id: result.submission.item_id,
+                    })}
+              </div>
+              <Button asChild variant="outline">
+                <a href={reviewURL} target="_blank" rel="noreferrer">
+                  {t('spaceShare.viewProgress')}
                   <ExternalLink className="ml-1 size-3.5" />
                 </a>
               </Button>
-            </AlertDescription>
-          </Alert>
-        ) : (
-          <div className="space-y-4">
-            {children}
-            <FindingsList findings={findings} />
-            {warns && !blocking && (
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={ack}
-                  onCheckedChange={(v) => setAck(v === true)}
-                />
-                {t('spaceShare.acknowledgeWarnings')}
-              </label>
-            )}
-            {owned.length > 0 && (
-              <div className="space-y-2">
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
+            </div>
+          ) : ctxLoading ? (
+            <div className="flex justify-center py-10">
+              <Loader2 className="size-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : !ctx?.space_connected ? (
+            <Alert>
+              <AlertTriangle className="size-4" />
+              <AlertTitle>{t('spaceShare.needAccountTitle')}</AlertTitle>
+              <AlertDescription>
+                <p>{t('spaceShare.needAccount')}</p>
+                <Button
                   size="sm"
-                  value={mode}
-                  onValueChange={(v) => v && switchMode(v as 'new' | 'update')}
+                  className="mt-2"
+                  disabled={binding}
+                  onClick={() => void bindAccount()}
                 >
-                  <ToggleGroupItem value="new" className="px-3">
-                    {t('spaceShare.modeNew')}
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="update" className="px-3">
-                    {t('spaceShare.modeUpdate', { count: owned.length })}
-                  </ToggleGroupItem>
-                </ToggleGroup>
-                {mode === 'update' && (
-                  <Select
-                    value={target?.item_id}
-                    onValueChange={(id) => {
-                      const it = owned.find((x) => x.item_id === id);
-                      if (it) pickTarget(it);
-                    }}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder={t('spaceShare.pickExisting')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {owned.map((it) => (
-                        <SelectItem key={it.item_id} value={it.item_id}>
-                          <span className="truncate">
-                            {pickText(it.label || {}) || it.name}
-                          </span>
-                          <span className="ml-2 font-mono text-xs text-muted-foreground">
-                            @{it.item_id} · v{it.version}
-                            {it.status === 'unlisted'
-                              ? ` · ${t('spaceShare.unlisted')}`
-                              : ''}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
-            )}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>{t('spaceShare.displayName')}</Label>
-                <Input
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>{t('spaceShare.identifier')}</Label>
-                {mode === 'update' ? (
-                  <div className="flex min-h-10 items-center rounded-lg bg-muted px-3 py-1.5 wrap-anywhere font-mono text-sm text-muted-foreground">
-                    @{ctx.creator_slug}/{name}
-                    <span className="ml-auto pl-2 font-sans text-xs">
-                      v{target ? target.version + 1 : ''}
-                    </span>
-                  </div>
-                ) : (
-                  <>
-                    {/* Looks and behaves like a normal input; the creator
-                        prefix is fixed, the name after it is editable. */}
-                    <div className="flex h-10 items-center rounded-(--lb-radius-button) border border-input bg-background text-sm transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
-                      <span
-                        title={ctx.creator_slug ?? undefined}
-                        className="max-w-[60%] shrink-0 truncate select-none pl-3 font-mono text-muted-foreground"
-                      >
-                        @{ctx.creator_slug}/
-                      </span>
-                      <Input
-                        className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent pl-0 font-mono shadow-none focus-visible:ring-0 dark:bg-transparent"
-                        value={name}
-                        placeholder={`my-${itemType}`}
-                        onChange={(e) => setName(e.target.value.toLowerCase())}
-                      />
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      {t('spaceShare.identifierHint')}
-                    </p>
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label>{t('spaceShare.descriptionLabel')}</Label>
-              <Textarea
-                rows={2}
-                value={desc}
-                onChange={(e) => setDesc(e.target.value)}
-              />
-            </div>
-            {itemType !== 'prompt' && (
-              <div className="space-y-1.5">
-                <Label>{t('spaceShare.icon')}</Label>
-                <div className="flex items-center gap-3">
-                  {icon ? (
-                    <img
-                      src={icon}
-                      alt=""
-                      className="size-12 shrink-0 rounded-lg object-cover"
-                    />
+                  {binding ? (
+                    <Loader2 className="mr-1 size-3.5 animate-spin" />
                   ) : (
-                    <div className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                      <ImageIcon className="size-5" />
-                    </div>
+                    <ExternalLink className="mr-1 size-3.5" />
                   )}
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex gap-2">
-                      <Input
-                        ref={iconInput}
-                        type="file"
-                        accept={ICON_TYPES.join(',')}
-                        className="hidden"
-                        aria-label={t('spaceShare.chooseIcon')}
-                        onChange={(e) => {
-                          chooseIcon(e.target.files?.[0]);
-                          e.target.value = '';
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => iconInput.current?.click()}
+                  {t('spaceShare.bindAccount')}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : !ctx.has_creator_profile ? (
+            <Alert>
+              <AlertTriangle className="size-4" />
+              <AlertTitle>{t('spaceShare.needCreatorTitle')}</AlertTitle>
+              <AlertDescription>
+                <p>{t('spaceShare.needCreator')}</p>
+                <Button asChild size="sm" variant="outline" className="mt-2">
+                  <a
+                    href={spaceLink(
+                      `${ctx.space_web_url}/profile?tab=creator`,
+                      'share',
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t('spaceShare.openCreator')}
+                    <ExternalLink className="ml-1 size-3.5" />
+                  </a>
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <div className="space-y-4">
+              {children}
+              <FindingsList findings={findings} />
+              {warns && !blocking && (
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={ack}
+                    onCheckedChange={(v) => setAck(v === true)}
+                  />
+                  {t('spaceShare.acknowledgeWarnings')}
+                </label>
+              )}
+              {owned.length > 0 && (
+                <div className="space-y-2">
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    size="sm"
+                    value={mode}
+                    onValueChange={(v) =>
+                      v && switchMode(v as 'new' | 'update')
+                    }
+                  >
+                    <ToggleGroupItem value="new" className="px-3">
+                      {t('spaceShare.modeNew')}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="update" className="px-3">
+                      {t('spaceShare.modeUpdate', { count: owned.length })}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  {mode === 'update' && (
+                    <Select
+                      value={target?.item_id}
+                      onValueChange={(id) => {
+                        const it = owned.find((x) => x.item_id === id);
+                        if (it) pickTarget(it);
+                      }}
+                    >
+                      <SelectTrigger
+                        ref={targetPicker}
+                        aria-label={t('spaceShare.pickExisting')}
+                        className="w-full"
                       >
-                        {t('spaceShare.chooseIcon')}
-                      </Button>
-                      {icon && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setIcon('')}
-                        >
-                          {t('spaceShare.clearIcon')}
-                        </Button>
-                      )}
+                        <SelectValue
+                          placeholder={t('spaceShare.pickExisting')}
+                        />
+                      </SelectTrigger>
+                      <SelectContent
+                        onCloseAutoFocus={(event) => {
+                          const trigger = targetPicker.current;
+                          // The dialog may have reclaimed focus while the list was closing.
+                          if (
+                            trigger &&
+                            document.activeElement ===
+                              trigger.closest('[role="dialog"]')
+                          ) {
+                            event.preventDefault();
+                            trigger.focus();
+                          }
+                        }}
+                      >
+                        {owned.map((it) => (
+                          <SelectItem key={it.item_id} value={it.item_id}>
+                            <span className="truncate">
+                              {pickText(it.label || {}) || it.name}
+                            </span>
+                            <span className="ml-2 font-mono text-xs text-muted-foreground">
+                              @{it.item_id} · v{it.version}
+                              {it.status === 'unlisted'
+                                ? ` · ${t('spaceShare.unlisted')}`
+                                : ''}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>{t('spaceShare.displayName')}</Label>
+                  <Input
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>{t('spaceShare.identifier')}</Label>
+                  {mode === 'update' ? (
+                    <div className="flex min-h-10 items-center rounded-lg bg-muted px-3 py-1.5 wrap-anywhere font-mono text-sm text-muted-foreground">
+                      @{ctx.creator_slug}/{name}
+                      <span className="ml-auto pl-2 font-sans text-xs">
+                        v{target ? target.version + 1 : ''}
+                      </span>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      {t(
-                        mode === 'update'
-                          ? 'spaceShare.iconUpdateHint'
-                          : 'spaceShare.iconHint',
-                      )}
-                    </p>
-                  </div>
+                  ) : (
+                    <>
+                      {/* Looks and behaves like a normal input; the creator
+                        prefix is fixed, the name after it is editable. */}
+                      <div className="flex h-10 items-center rounded-(--lb-radius-button) border border-input bg-background text-sm transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
+                        <span
+                          title={ctx.creator_slug ?? undefined}
+                          className="max-w-[60%] shrink-0 truncate select-none pl-3 font-mono text-muted-foreground"
+                        >
+                          @{ctx.creator_slug}/
+                        </span>
+                        <Input
+                          className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent pl-0 font-mono shadow-none focus-visible:ring-0 dark:bg-transparent"
+                          value={name}
+                          placeholder={`my-${itemType}`}
+                          onChange={(e) =>
+                            setName(e.target.value.toLowerCase())
+                          }
+                        />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t('spaceShare.identifierHint')}
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
-            )}
-            {(showChangelog || mode === 'update') && (
               <div className="space-y-1.5">
-                <Label>{t('spaceShare.changelog')}</Label>
+                <Label>{t('spaceShare.descriptionLabel')}</Label>
                 <Textarea
                   rows={2}
-                  value={changelog}
-                  onChange={(e) => setChangelog(e.target.value)}
+                  value={desc}
+                  onChange={(e) => setDesc(e.target.value)}
                 />
               </div>
-            )}
-            <p className="text-xs text-muted-foreground">
-              {t('spaceShare.autoTranslateNotice')}{' '}
-              {t('spaceShare.reviewNotice')}
-            </p>
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </div>
-        )}
-
+              {itemType !== 'prompt' && (
+                <div className="space-y-1.5">
+                  <Label>{t('spaceShare.icon')}</Label>
+                  <div className="flex items-center gap-3">
+                    {icon ? (
+                      <img
+                        src={icon}
+                        alt=""
+                        className="size-12 shrink-0 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <div className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                        <ImageIcon className="size-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex gap-2">
+                        <Input
+                          ref={iconInput}
+                          type="file"
+                          accept={ICON_TYPES.join(',')}
+                          className="hidden"
+                          aria-label={t('spaceShare.chooseIcon')}
+                          onChange={(e) => {
+                            chooseIcon(e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => iconInput.current?.click()}
+                        >
+                          {t('spaceShare.chooseIcon')}
+                        </Button>
+                        {icon && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setIcon('')}
+                          >
+                            {t('spaceShare.clearIcon')}
+                          </Button>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {t(
+                          mode === 'update'
+                            ? 'spaceShare.iconUpdateHint'
+                            : 'spaceShare.iconHint',
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {(showChangelog || mode === 'update') && (
+                <div className="space-y-1.5">
+                  <Label>{t('spaceShare.changelog')}</Label>
+                  <Textarea
+                    rows={2}
+                    value={changelog}
+                    onChange={(e) => setChangelog(e.target.value)}
+                  />
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {t('spaceShare.autoTranslateNotice')}{' '}
+                {t('spaceShare.reviewNotice')}
+              </p>
+              {error && (
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              )}
+            </div>
+          )}
+        </div>
         {!result && (
-          <DialogFooter>
+          <DialogFooter className="mt-3 shrink-0 flex-row flex-wrap justify-end border-t border-border/70 pt-3 [&>button]:h-auto [&>button]:min-h-10 [&>button]:whitespace-normal">
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {t('common.cancel')}
             </Button>

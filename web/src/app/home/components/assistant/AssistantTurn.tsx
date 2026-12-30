@@ -91,7 +91,12 @@ function Feedback({
   return (
     <div className="-ml-1 flex items-center gap-0.5">
       {button('up')}
-      <Popover open={asking} onOpenChange={setAsking}>
+      <Popover
+        open={asking}
+        onOpenChange={(open) => {
+          if (!open) setAsking(false);
+        }}
+      >
         <PopoverTrigger asChild>{button('down')}</PopoverTrigger>
         <PopoverContent
           align="start"

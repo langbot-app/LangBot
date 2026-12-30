@@ -588,17 +588,19 @@ export default function Login() {
                 </Form>
               )}
 
-              <p className="text-xs text-center text-muted-foreground">
+              <p className="text-xs text-center text-balance leading-relaxed text-muted-foreground [&_a]:wrap-anywhere [&_a]:break-keep">
                 {t('common.agreementNotice')}{' '}
-                <a
-                  href="https://langbot.app/terms"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline hover:text-foreground transition-colors"
-                >
-                  {t('common.termsOfService')}
-                </a>
-                {/^(zh|ja)/.test(i18n.language) ? '、' : ', '}
+                <span className="inline-block max-w-full">
+                  <a
+                    href="https://langbot.app/terms"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline hover:text-foreground transition-colors"
+                  >
+                    {t('common.termsOfService')}
+                  </a>
+                  {/^(zh|ja)/.test(i18n.language) ? '、' : ','}
+                </span>{' '}
                 <a
                   href="https://langbot.app/privacy"
                   target="_blank"

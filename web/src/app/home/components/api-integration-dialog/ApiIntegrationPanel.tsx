@@ -180,7 +180,6 @@ lbctl --endpoint ${cliEndpoint} bot list`;
       })) as { key: CreatedApiKey };
 
       setCreatedKey(response.key);
-      toast.success(t('common.apiKeyCreated'));
       setNewKeyName('');
       setNewKeyDescription('');
       setShowCreateDialog(false);

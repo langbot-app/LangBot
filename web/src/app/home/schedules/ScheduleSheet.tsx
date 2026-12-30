@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import {
@@ -20,7 +26,7 @@ import {
 } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { backendClient } from '@/app/infra/http';
-import type { Agent, Bot } from '@/app/infra/entities/api';
+import { useScheduleResources } from './useScheduleResources';
 import type {
   ScheduledTask,
   ScheduledTaskRun,
@@ -39,40 +45,10 @@ import TaskActions, { type TaskOperations } from './TaskActions';
 const asRecord = (value: unknown) =>
   (value && typeof value === 'object' ? value : {}) as Record<string, any>;
 
-/** Names for the bots and Agents a task refers to, loaded once per sheet. */
-function useNames() {
-  const [agents, setAgents] = useState<Record<string, Agent>>({});
-  const [bots, setBots] = useState<Record<string, Bot>>({});
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([backendClient.getAgents(), backendClient.getBots()])
-      .then(([agentResponse, botResponse]) => {
-        if (cancelled) return;
-        setAgents(
-          Object.fromEntries(
-            (agentResponse.agents || []).map((agent) => [agent.uuid, agent]),
-          ),
-        );
-        setBots(
-          Object.fromEntries(
-            (botResponse.bots || []).map((bot) => [bot.uuid, bot]),
-          ),
-        );
-        setLoaded(true);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return { agents, bots, loaded };
-}
-
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[minmax(0,30%)_minmax(0,1fr)] gap-3 py-1.5 text-sm">
-      <span className="text-muted-foreground">{label}</span>
+      <span className="text-muted-foreground wrap-anywhere">{label}</span>
       <span className="min-w-0 wrap-anywhere">{children}</span>
     </div>
   );
@@ -95,19 +71,27 @@ function targetText(
 }
 
 /** What the task does, in sentences, for the sheet and the editor. */
-export function ActionSummary({ task }: { task: ScheduledTask }) {
+export function ActionSummary({
+  task,
+  resources,
+}: {
+  task: ScheduledTask;
+  resources: ReturnType<typeof useScheduleResources>;
+}) {
   const { t } = useTranslation();
-  const { agents, bots, loaded } = useNames();
-  // A reference that no longer resolves is named as such, not shown as an id.
-  const named = (name: string | undefined, uuid?: string) =>
-    name ||
-    (uuid
-      ? loaded
-        ? t('schedules.missingRef', { id: uuid.slice(0, 8) })
-        : '…'
-      : '—');
+  const { agents, bots } = resources;
+  // An unavailable catalog is different from a deleted reference.
+  const named = (items: typeof bots | typeof agents, uuid?: string) => {
+    if (!uuid) return '—';
+    if (items === undefined) return '…';
+    if (items === null) return t('common.loadFailedTitle');
+    return (
+      items.find((item) => item.uuid === uuid)?.name ||
+      t('schedules.missingRef', { id: uuid.slice(0, 8) })
+    );
+  };
   const action = asRecord(task.action_spec);
-  const botName = (uuid?: string) => named(uuid && bots[uuid]?.name, uuid);
+  const botName = (uuid?: string) => named(bots, uuid);
   if (task.action_type === 'conversation') {
     const processor = asRecord(action.processor);
     return (
@@ -118,14 +102,11 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
         </Detail>
         <Detail label={t('schedules.handledBy')}>
           {processor.mode === 'agent' || processor.mode === 'pipeline'
-            ? named(
-                agents[processor.agent_uuid ?? processor.pipeline_uuid]?.name,
-                processor.agent_uuid ?? processor.pipeline_uuid,
-              )
+            ? named(agents, processor.agent_uuid ?? processor.pipeline_uuid)
             : t('schedules.handledByRoute')}
         </Detail>
         <Detail label={t('schedules.prompt')}>
-          <span className="line-clamp-4 whitespace-pre-wrap">
+          <span className="block max-h-40 overflow-auto whitespace-pre-wrap">
             {action.instruction || '—'}
           </span>
         </Detail>
@@ -150,7 +131,7 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
     return (
       <div className="grid">
         <Detail label={t('schedules.agent')}>
-          {named(agents[action.agent_uuid]?.name, action.agent_uuid)}
+          {named(agents, action.agent_uuid)}
         </Detail>
         {task.can_edit_sandbox_group && action.sandbox_group && (
           <Detail label={t('schedules.sandboxGroup')}>
@@ -158,7 +139,7 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
           </Detail>
         )}
         <Detail label={t('schedules.prompt')}>
-          <span className="line-clamp-4 whitespace-pre-wrap">
+          <span className="block max-h-40 overflow-auto whitespace-pre-wrap">
             {action.prompt_template || '—'}
           </span>
         </Detail>
@@ -187,7 +168,7 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
           {targetText(action.target, t)}
         </Detail>
         <Detail label={t('schedules.message')}>
-          <span className="line-clamp-4 whitespace-pre-wrap">
+          <span className="block max-h-40 overflow-auto whitespace-pre-wrap">
             {chain.map((item) => asRecord(item).text || '').join('') || '—'}
           </span>
         </Detail>
@@ -280,14 +261,14 @@ function RunItem({
     targets.some((target) => target.status === 'failed');
   return (
     <li
-      className="grid min-w-0 gap-2.5 text-sm wrap-anywhere"
+      className="grid min-w-0 gap-2 text-sm wrap-anywhere py-4"
       data-testid="schedule-run"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <RunBadge status={run.status} />
-        <span className="text-sm tabular-nums">
+        <span className="text-sm font-medium tabular-nums">
           {formatDateTime(run.started_at || run.scheduled_for, timezone)}
         </span>
+        <RunBadge status={run.status} />
         <span className="text-xs text-muted-foreground">
           {t(`schedules.sources.${run.trigger_source || 'schedule'}`, {
             defaultValue: run.trigger_source,
@@ -309,12 +290,12 @@ function RunItem({
       </div>
       {reason && <p className="text-sm text-muted-foreground">{reason}</p>}
       {run.result_summary && (
-        <p className="max-h-48 overflow-auto whitespace-pre-wrap rounded-(--lb-radius-button) bg-muted p-3 text-sm">
+        <p className="max-h-48 overflow-auto whitespace-pre-wrap rounded-(--lb-radius-button) bg-muted/70 p-3 text-sm">
           {run.result_summary}
         </p>
       )}
       {targets.length > 0 && (
-        <ul className="grid min-w-0 gap-2 rounded-(--lb-radius-button) bg-muted p-3 text-sm">
+        <ul className="grid min-w-0 gap-2 rounded-(--lb-radius-button) bg-muted/70 p-3 text-sm">
           {targets.map((target) => (
             <li
               key={target.uuid || target.target_index}
@@ -383,6 +364,8 @@ export default function ScheduleSheet({
   } | null>(null);
   const [upcoming, setUpcoming] = useState<string[]>([]);
   const uuid = task?.uuid;
+  const runsTab = useRef<HTMLButtonElement>(null);
+  const resources = useScheduleResources(open && tab === 'overview');
   const runs = result && result.id === uuid ? result.history : null;
   const [failure, setFailure] = useState<{
     id: string;
@@ -466,7 +449,7 @@ export default function ScheduleSheet({
       >
         {task && (
           <>
-            <SheetHeader className="px-5 pt-6 pb-3">
+            <SheetHeader className="px-5 pt-6 pb-3 [@media(max-height:420px)]:py-2">
               <div className="flex items-start gap-3 pe-7">
                 <ActionTile type={task.action_type} />
                 <div className="min-w-0 flex-1">
@@ -475,27 +458,19 @@ export default function ScheduleSheet({
                     className="flex flex-wrap items-center gap-2 outline-none"
                   >
                     <span
-                      className="line-clamp-2 text-xl font-semibold wrap-anywhere"
+                      className="line-clamp-2 text-xl font-semibold wrap-anywhere [@media(max-height:420px)]:line-clamp-1 [@media(max-height:420px)]:text-base"
                       title={task.name}
                     >
                       {task.name}
                     </span>
                     <StateBadge task={task} />
                   </SheetTitle>
-                  <SheetDescription>
+                  <SheetDescription className="wrap-anywhere">
                     {scheduleDescription(task, t, task.timezone)} ·{' '}
                     {task.timezone}
                   </SheetDescription>
                 </div>
               </div>
-              {tab === 'overview' && (
-                <TaskActions
-                  task={task}
-                  canManage={canManage}
-                  operations={operations}
-                  variant="sheet"
-                />
-              )}
             </SheetHeader>
 
             <Tabs
@@ -505,12 +480,21 @@ export default function ScheduleSheet({
               }
               className="flex min-h-0 flex-1 flex-col gap-0"
             >
-              <div className="flex flex-wrap items-center justify-between gap-1 px-5 py-2">
-                <TabsList>
-                  <TabsTrigger value="overview">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-5 pt-1 pb-3 [@media(max-height:420px)]:py-1">
+                <TabsList className="h-auto min-h-10 max-w-[calc(100%-2.5rem)]">
+                  <TabsTrigger
+                    className="min-h-8 flex-auto whitespace-normal wrap-anywhere"
+                    value="overview"
+                  >
                     {t('schedules.overview')}
                   </TabsTrigger>
-                  <TabsTrigger value="runs">{t('schedules.runs')}</TabsTrigger>
+                  <TabsTrigger
+                    className="min-h-8 flex-auto whitespace-normal wrap-anywhere"
+                    ref={runsTab}
+                    value="runs"
+                  >
+                    {t('schedules.runs')}
+                  </TabsTrigger>
                 </TabsList>
                 {tab === 'runs' && (
                   <Button
@@ -527,8 +511,14 @@ export default function ScheduleSheet({
 
               <TabsContent
                 value="overview"
-                className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
               >
+                <TaskActions
+                  task={task}
+                  canManage={canManage}
+                  operations={operations}
+                  variant="sheet"
+                />
                 {task.status === 'needs_rebind' && (
                   <Notice>{t('schedules.needsRebindHint')}</Notice>
                 )}
@@ -541,7 +531,7 @@ export default function ScheduleSheet({
                   </Notice>
                 )}
                 {task.description && (
-                  <p className="mb-4 whitespace-pre-wrap text-sm text-muted-foreground">
+                  <p className="mb-4 whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground">
                     {task.description}
                   </p>
                 )}
@@ -567,7 +557,7 @@ export default function ScheduleSheet({
                   <button
                     type="button"
                     className="group min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline-ring"
-                    onClick={() => onTabChange('runs')}
+                    onClick={() => runsTab.current?.focus()}
                   >
                     <span className="mb-2 flex items-center gap-1.5 text-sm text-(--lb-link) group-hover:underline">
                       {t('schedules.lastRun')}
@@ -604,7 +594,7 @@ export default function ScheduleSheet({
                   )}
                 </section>
                 <Group title={t('schedules.sections.what')}>
-                  <ActionSummary task={task} />
+                  <ActionSummary task={task} resources={resources} />
                 </Group>
                 <div className="pb-2">
                   <Detail label={t('schedules.owner')}>
@@ -647,12 +637,12 @@ export default function ScheduleSheet({
 
               <TabsContent
                 value="runs"
-                className="min-h-0 flex-1 overflow-y-auto px-5"
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5"
               >
                 {runError && (
                   <div
                     role="alert"
-                    className="flex items-center justify-between gap-3 rounded-(--lb-radius-card) bg-muted p-4 text-sm wrap-anywhere"
+                    className="mt-4 flex items-center justify-between gap-3 rounded-(--lb-radius-card) bg-muted p-4 text-sm wrap-anywhere"
                   >
                     {runError}
                     <Button variant="outline" size="sm" onClick={reload}>
@@ -660,7 +650,7 @@ export default function ScheduleSheet({
                     </Button>
                   </div>
                 )}
-                {runs === null ? (
+                {runs === null || (runError && !runs.length) ? (
                   !runError && (
                     <div className="flex justify-center py-12">
                       <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -668,10 +658,10 @@ export default function ScheduleSheet({
                   )
                 ) : runs.length === 0 ? (
                   <p className="py-12 text-center text-sm text-muted-foreground">
-                    {t('schedules.noRuns')}
+                    {t('schedules.neverRan')}
                   </p>
                 ) : (
-                  <ul className="space-y-6 py-4">
+                  <ul className="divide-y divide-border/70 pb-4">
                     {runs.map((run) => (
                       <RunItem
                         key={run.uuid}

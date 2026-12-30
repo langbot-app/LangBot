@@ -1924,7 +1924,7 @@ test('the sandbox shows its state, is managed and says why it cannot be used', a
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('cannot be undone');
   expect(resets).toBe(0);
-  await confirm.getByRole('button', { name: 'Confirm' }).click();
+  await confirm.getByRole('button', { name: 'Empty the sandbox' }).click();
   await expect.poll(() => resets).toBe(1);
 
   for (const [state, label, reason] of [
@@ -1987,7 +1987,7 @@ test('Cloud keeps assistant files for a while and they can be emptied', async ({
   await panel.getByRole('button', { name: 'Empty the sandbox' }).click();
   await page
     .getByRole('alertdialog')
-    .getByRole('button', { name: 'Confirm' })
+    .getByRole('button', { name: 'Empty the sandbox' })
     .click();
   await expect.poll(() => resets).toBe(1);
   if (!(await panel.isVisible()))
@@ -2976,4 +2976,37 @@ test('the session list is polled only while the panel shows, and failures back o
   const collapsed = lists;
   await page.waitForTimeout(4000);
   expect(lists).toBe(collapsed);
+});
+
+test('removing a negative rating does not ask for another explanation', async ({
+  page,
+}) => {
+  await showChat(page, {
+    messages: [
+      { role: 'user', content: 'Check the bot' },
+      { role: 'assistant', turn: 'check-bot', content: 'The bot is ready.' },
+    ],
+  });
+  const ratings: Array<string | null> = [];
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/feedback',
+    (route) => {
+      ratings.push(route.request().postDataJSON().rating);
+      return route.fulfill({ json: { code: 0, data: {} } });
+    },
+  );
+  await page.goto('/home/bots');
+  const down = page.getByTestId('assistant-feedback-down');
+  await down.click();
+  const note = page.getByRole('textbox', {
+    name: 'What went wrong? (optional)',
+  });
+  await expect(note).toBeVisible();
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(note).toHaveCount(0);
+  await expect(down).toHaveAttribute('aria-pressed', 'true');
+  await down.click();
+  await expect.poll(() => ratings).toEqual(['down', null]);
+  await expect(down).toHaveAttribute('aria-pressed', 'false');
+  await expect(note).toHaveCount(0);
 });

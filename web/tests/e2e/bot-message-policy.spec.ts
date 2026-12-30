@@ -792,6 +792,24 @@ test('system commands are configured from a small entry in the command bar', asy
     .getByRole('radio', { name: 'Reply with a notice' })
     .click();
 
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 320, height: 780 });
+  const title = page.getByRole('heading', { name: 'Policy bot', exact: true });
+  await expect(title).toBeInViewport();
+  expect(await title.evaluate((el) => el.clientWidth)).toBeGreaterThan(60);
+  const denied = commandsSection.getByText('Without permission', {
+    exact: true,
+  });
+  const notice = commandsSection.getByRole('radio', {
+    name: 'Reply with a notice',
+  });
+  const description = await denied.locator('..').boundingBox();
+  expect((await notice.boundingBox())!.y).toBeGreaterThanOrEqual(
+    description!.y + description!.height - 1,
+  );
+  expect(
+    await commandsSection.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
   // System commands sheet lists only built-in commands.
   await entry.click();
   const sheet = page.getByTestId('system-commands-sheet');
@@ -799,6 +817,12 @@ test('system commands are configured from a small entry in the command bar', asy
   await sheet.getByRole('switch', { name: 'Enable /model' }).click();
   await sheet.getByRole('combobox', { name: 'Who may use /new' }).click();
   await page.getByRole('option', { name: 'Admins only' }).click();
+  expect(
+    await sheet.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await expect(
+    sheet.getByRole('switch', { name: 'Enable /model' }),
+  ).toBeInViewport({ ratio: 1 });
   await sheet.getByRole('button', { name: 'Close' }).click();
   await expect(sheet).toHaveCount(0);
   await expect(entry).toContainText('4/4');
@@ -814,7 +838,11 @@ test('system commands are configured from a small entry in the command bar', asy
     .getByRole('combobox', { name: 'Who may use /draw' })
     .click();
   await page.getByRole('option', { name: 'Admins only' }).click();
+  expect(
+    await pluginSheet.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
   await pluginSheet.getByRole('button', { name: 'Close' }).click();
+  await page.setViewportSize(viewport);
   await expect(
     commandsSection.getByTestId('plugin-commands-button'),
   ).toContainText('1 admins-only');
@@ -864,6 +892,26 @@ test('bot admins are picked from the bot’s private chats or typed as an ID', a
   await search.fill('31337');
   await search.press('Enter');
   await expect(dialog.getByRole('table')).toContainText('person_31337');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect
+    .poll(async () => (await dialog.boundingBox())?.width)
+    .toBeLessThanOrEqual(288);
+  await dialog.getByRole('button', { name: 'Add Admin' }).click();
+  await expect(picker).toBeVisible();
+  await expect
+    .poll(async () => {
+      const rect = await picker.boundingBox();
+      return rect && rect.x >= 15 && rect.x + rect.width <= 305;
+    })
+    .toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await expect(
+    dialog.getByRole('button', { name: /Remove admin.*31337/ }),
+  ).toBeInViewport();
+  expect(
+    await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
   expect(
     admins.map((admin) => [admin.launcher_type, admin.launcher_id]),
   ).toEqual([

@@ -171,3 +171,29 @@ test('file filters leave the open reader in place and failed imports can be diag
   await expect(draft).not.toHaveValue(/Private|Keep open/);
   expect(writes).toEqual([]);
 });
+
+test('retrying a data-only migration keeps the original choice and one visible error', async ({
+  page,
+}) => {
+  const { mock } = await workbench(page);
+  await mock('knowledge/migration/status', {
+    needed: true,
+    internal_kb_count: 1,
+    external_kb_count: 0,
+  });
+  const attempts: boolean[] = [];
+  await page.route('**/api/v1/knowledge/migration/execute', (route) => {
+    attempts.push(route.request().postDataJSON().install_plugin);
+    return route.fulfill({ json: { code: 0, data: { task_id: 60 } } });
+  });
+  await mock('system/tasks/60', {
+    runtime: { done: true, exception: 'Missing dependencies' },
+  });
+  await page.goto('/home/knowledge');
+  const dialog = page.getByRole('dialog', { name: 'Knowledge Base Migration' });
+  await dialog.getByRole('button', { name: 'Migrate Data Only' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Missing dependencies');
+  await expect(page.getByText(/Missing dependencies/)).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await expect.poll(() => attempts).toEqual([false, false]);
+});

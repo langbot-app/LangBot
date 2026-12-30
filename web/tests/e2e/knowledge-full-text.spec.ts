@@ -205,7 +205,9 @@ test('vector opt-in requires a model and initializes hybrid search in one save',
   ).toBeVisible();
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(
-    page.getByText('Embedding model is required for this engine'),
+    page
+      .locator('#kb-form')
+      .getByText('Embedding model is required for this engine'),
   ).toBeVisible();
   await page
     .locator('[data-guide="knowledge-vector-model"]')
@@ -553,7 +555,9 @@ test('an initialized LangRAG library builds, retries and removes its index from 
   await toggle.click();
   await saveButton.click();
   await expect(
-    page.getByText('Embedding model is required for this engine'),
+    page
+      .locator('#kb-form')
+      .getByText('Embedding model is required for this engine'),
   ).toBeVisible();
   await page
     .locator('[data-guide="knowledge-vector-model"]')
@@ -694,6 +698,9 @@ test('a direct creation link still enforces the knowledge base quota', async ({
   await page.goto('/home/knowledge?id=new');
   const form = page.locator('#kb-form');
   await form.locator('input[name=name]').fill('At the limit');
+  await expect(form.getByRole('status')).toContainText(
+    'knowledge base limit (0)',
+  );
   await expect(form.getByRole('button', { name: 'Next' })).toBeDisabled();
   await form.locator('input[name=name]').press('Enter');
   await expect(form.locator('[data-guide=knowledge-engine]')).toHaveCount(0);

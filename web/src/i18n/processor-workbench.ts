@@ -1,5 +1,7 @@
 export const processorWorkbench = {
   'zh-Hans': {
+    deleteProcessor: '确定删除处理器「{{name}}」吗？此操作无法撤销。',
+    backToProcessors: '返回处理器列表',
     linkedBots: '关联机器人',
     unused: '暂时没有机器人把事件交给这个处理器。',
     link: '去机器人设置路由',
@@ -11,6 +13,8 @@ export const processorWorkbench = {
     testCommand: '测试命令',
   },
   'zh-Hant': {
+    deleteProcessor: '確定刪除處理器「{{name}}」嗎？此操作無法復原。',
+    backToProcessors: '返回處理器清單',
     linkedBots: '關聯機器人',
     unused: '目前沒有機器人將事件交給這個處理器。',
     link: '前往機器人設定路由',
@@ -22,6 +26,8 @@ export const processorWorkbench = {
     testCommand: '測試指令',
   },
   'en-US': {
+    deleteProcessor: 'Delete processor “{{name}}”? This cannot be undone.',
+    backToProcessors: 'Back to processors',
     linkedBots: 'Linked bots',
     unused: 'No bots route events here yet.',
     link: 'Set up routing in Bots',
@@ -35,6 +41,9 @@ export const processorWorkbench = {
     testCommand: 'Test a command',
   },
   'ja-JP': {
+    deleteProcessor:
+      '処理「{{name}}」を削除しますか？この操作は元に戻せません。',
+    backToProcessors: '処理一覧に戻る',
     linkedBots: '関連するボット',
     unused: 'この処理にイベントを渡すボットはまだありません。',
     link: 'ボットでルーティングを設定',
@@ -48,6 +57,9 @@ export const processorWorkbench = {
     testCommand: 'コマンドをテスト',
   },
   'ko-KR': {
+    deleteProcessor:
+      '처리기 “{{name}}”을 삭제할까요? 이 작업은 되돌릴 수 없습니다.',
+    backToProcessors: '처리기 목록으로 돌아가기',
     linkedBots: '연결된 봇',
     unused: '아직 이 처리기로 이벤트를 보내는 봇이 없습니다.',
     link: '봇에서 라우팅 설정',
@@ -61,6 +73,9 @@ export const processorWorkbench = {
     testCommand: '명령어 테스트',
   },
   'es-ES': {
+    deleteProcessor:
+      '¿Eliminar el procesador «{{name}}»? Esta acción no se puede deshacer.',
+    backToProcessors: 'Volver a los procesadores',
     linkedBots: 'Bots vinculados',
     unused: 'Aún no hay bots que envíen eventos a este procesador.',
     link: 'Configurar rutas en Bots',
@@ -74,6 +89,9 @@ export const processorWorkbench = {
     testCommand: 'Probar un comando',
   },
   'pt-BR': {
+    deleteProcessor:
+      'Excluir o processador “{{name}}”? Esta ação não pode ser desfeita.',
+    backToProcessors: 'Voltar aos processadores',
     linkedBots: 'Bots vinculados',
     unused: 'Nenhum bot envia eventos para este processador ainda.',
     link: 'Configurar rotas em Bots',
@@ -86,6 +104,9 @@ export const processorWorkbench = {
     testCommand: 'Testar um comando',
   },
   'ru-RU': {
+    deleteProcessor:
+      'Удалить обработчик «{{name}}»? Это действие нельзя отменить.',
+    backToProcessors: 'К списку обработчиков',
     linkedBots: 'Связанные боты',
     unused: 'Боты ещё не направляют сюда события.',
     link: 'Настроить маршруты в разделе ботов',
@@ -99,6 +120,9 @@ export const processorWorkbench = {
     testCommand: 'Проверить команду',
   },
   'vi-VN': {
+    deleteProcessor:
+      'Xóa bộ xử lý “{{name}}”? Không thể hoàn tác thao tác này.',
+    backToProcessors: 'Quay lại danh sách bộ xử lý',
     linkedBots: 'Bot liên kết',
     unused: 'Chưa có bot nào gửi sự kiện đến đây.',
     link: 'Thiết lập định tuyến trong Bot',
@@ -112,6 +136,9 @@ export const processorWorkbench = {
     testCommand: 'Thử lệnh',
   },
   'th-TH': {
+    deleteProcessor:
+      'ลบตัวประมวลผล “{{name}}” หรือไม่ การดำเนินการนี้ไม่สามารถย้อนกลับได้',
+    backToProcessors: 'กลับไปที่รายการตัวประมวลผล',
     linkedBots: 'บอตที่เชื่อมโยง',
     unused: 'ยังไม่มีบอตส่งเหตุการณ์มาที่นี่',
     link: 'ตั้งค่าเส้นทางในหน้าบอต',

@@ -162,7 +162,7 @@ export function ProcessorOverview({
 
       <section className="space-y-2">
         <h2 className="font-semibold">{t('pipelines.configuration')}</h2>
-        <div className="space-y-1">
+        <div className="space-y-1 rounded-(--lb-radius-card) border border-border/70 bg-card p-1">
           {links.map(({ icon: RowIcon, title: rowTitle, value, focus }) => (
             <button
               type="button"
@@ -232,7 +232,7 @@ export function ProcessorOverview({
               )}
             </p>
             {bound.length > 0 && (
-              <div className="space-y-1">
+              <div className="space-y-1 rounded-(--lb-radius-card) border border-border/70 bg-card p-1">
                 {bound.map((bot) => (
                   <Link
                     key={bot.id}

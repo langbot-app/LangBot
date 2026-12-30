@@ -58,6 +58,8 @@ export default function TaskActions({
   const groupLocked = isSandboxGroupLocked(task);
   const editLocked = isSandboxEditLocked(task);
 
+  const showMenu = row || task.owner_type !== 'workflow';
+
   if (!canManage)
     return row ? (
       <Button
@@ -89,7 +91,9 @@ export default function TaskActions({
         }}
       >
         <Pause className="size-4" />
-        {!row && t('schedules.pause')}
+        {!row && (
+          <span className="max-[440px]:sr-only">{t('schedules.pause')}</span>
+        )}
       </Button>
     ) : task.status === 'paused' || task.status === 'completed' ? (
       <Button
@@ -109,7 +113,9 @@ export default function TaskActions({
         ) : (
           <Play className="size-4" />
         )}
-        {!row && t('schedules.resume')}
+        {!row && (
+          <span className="max-[440px]:sr-only">{t('schedules.resume')}</span>
+        )}
       </Button>
     ) : null;
 
@@ -118,7 +124,7 @@ export default function TaskActions({
       className={
         row
           ? 'flex items-center'
-          : 'mt-4 flex flex-wrap items-center gap-1 sm:gap-2'
+          : 'mb-5 flex flex-wrap items-center gap-1.5 sm:gap-2'
       }
       onClick={stop}
     >
@@ -142,61 +148,64 @@ export default function TaskActions({
           variant="outline"
           size="sm"
           disabled={editLocked}
+          title={t('common.edit')}
           onClick={() => operations.edit(task)}
         >
           <Pencil className="size-4" />
-          {t('common.edit')}
+          <span className="max-[440px]:sr-only">{t('common.edit')}</span>
         </Button>
       )}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            title={t('schedules.more')}
-            aria-label={t('schedules.more')}
-          >
-            <MoreHorizontal className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" onClick={stop}>
-          {row && !archived && (
-            <DropdownMenuItem
-              disabled={editLocked}
-              onSelect={() => operations.edit(task)}
+      {showMenu && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              title={t('schedules.more')}
+              aria-label={t('schedules.more')}
             >
-              <Pencil className="size-4" />
-              {t('common.edit')}
-            </DropdownMenuItem>
-          )}
-          {row && (
-            <DropdownMenuItem onSelect={() => operations.runs(task)}>
-              <History className="size-4" />
-              {t('schedules.runs')}
-            </DropdownMenuItem>
-          )}
-          {!archived && task.owner_type !== 'workflow' && (
-            <DropdownMenuItem onSelect={() => operations.archive(task)}>
-              <Archive className="size-4" />
-              {t('schedules.archive')}
-            </DropdownMenuItem>
-          )}
-          {/* A workflow's start step owns its task: remove the step instead. */}
-          {task.owner_type !== 'workflow' && (
-            <>
-              {(row || !archived) && <DropdownMenuSeparator />}
+              <MoreHorizontal className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" onClick={stop}>
+            {row && !archived && (
               <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => operations.remove(task)}
+                disabled={editLocked}
+                onSelect={() => operations.edit(task)}
               >
-                <Trash2 className="size-4" />
-                {t('common.delete')}
+                <Pencil className="size-4" />
+                {t('common.edit')}
               </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+            )}
+            {row && (
+              <DropdownMenuItem onSelect={() => operations.runs(task)}>
+                <History className="size-4" />
+                {t('schedules.runs')}
+              </DropdownMenuItem>
+            )}
+            {!archived && task.owner_type !== 'workflow' && (
+              <DropdownMenuItem onSelect={() => operations.archive(task)}>
+                <Archive className="size-4" />
+                {t('schedules.archive')}
+              </DropdownMenuItem>
+            )}
+            {/* A workflow's start step owns its task: remove the step instead. */}
+            {task.owner_type !== 'workflow' && (
+              <>
+                {(row || !archived) && <DropdownMenuSeparator />}
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => operations.remove(task)}
+                >
+                  <Trash2 className="size-4" />
+                  {t('common.delete')}
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

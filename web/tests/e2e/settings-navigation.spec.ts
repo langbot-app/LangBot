@@ -96,3 +96,54 @@ test('incomplete service data leaves the other settings accessible', async ({
     dialog.getByRole('tab', { name: 'Models', exact: true }),
   ).toHaveAttribute('aria-selected', 'true');
 });
+
+test('malformed alert settings leave a retry action inside the open panel', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  let available = false;
+  await page.route('**/api/v1/alerts/settings', (r) => {
+    return r.fulfill({
+      json: {
+        code: 0,
+        data: !available
+          ? {}
+          : {
+              enabled_instance_wide: true,
+              settings: {
+                enabled: true,
+                email_channel: 'off',
+                rules: {},
+                extra_recipients: [],
+                webhook_ids: [],
+                muted_account_uuids: [],
+                notify_resolved: true,
+              },
+              channels: {
+                instance: { configured: false, provider: null },
+                space: { supported: false, available: false, accounts: [] },
+                effective_email_channel: null,
+              },
+              rule_catalog: [],
+              recipients: [],
+              webhooks: [],
+            },
+      },
+    });
+  });
+  for (const resource of ['incidents', 'deliveries']) {
+    await page.route('**/api/v1/alerts/' + resource + '*', (r) =>
+      r.fulfill({ json: { code: 0, data: { [resource]: [] } } }),
+    );
+  }
+  await page.goto('/home/bots?action=showAlerts');
+  const dialog = page.getByRole('dialog');
+  const retry = dialog
+    .getByRole('alert')
+    .getByRole('button', { name: 'Retry' });
+  await expect(retry).toBeVisible();
+  available = true;
+  await retry.click();
+  await expect(dialog.locator('#alerts-enabled')).toBeChecked();
+  await expect(retry).toHaveCount(0);
+});

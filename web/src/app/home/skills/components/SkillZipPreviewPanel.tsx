@@ -175,7 +175,7 @@ export default function SkillZipPreviewPanel({
           )}
         >
           {previewSkills.length > 1 && (
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               {previewSkills.map((skill) => {
                 const path = previewPath(skill);
                 const displayPath = displayPreviewPath(skill);
@@ -183,22 +183,25 @@ export default function SkillZipPreviewPanel({
                 const active = activePath === path;
 
                 return (
-                  <button
+                  <div
                     key={`${path}:${skill.name}`}
-                    type="button"
                     className={cn(
                       'flex w-full items-start gap-2 rounded-md px-3 py-2 text-left transition-colors',
                       active ? 'bg-accent' : 'bg-muted/30 hover:bg-accent/70',
                     )}
-                    onClick={() => setActivePath(path)}
                   >
                     <Checkbox
                       checked={selected}
                       onCheckedChange={() => toggleSelection(path)}
-                      onClick={(event) => event.stopPropagation()}
+                      aria-label={skill.display_name || skill.name}
                       className="mt-0.5"
                     />
-                    <span className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setActivePath(path)}
+                      className="min-w-0 flex-1 cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring"
+                    >
                       <span className="block truncate text-sm font-medium">
                         {skill.display_name || skill.name}
                       </span>
@@ -207,18 +210,18 @@ export default function SkillZipPreviewPanel({
                           {displayPath}
                         </span>
                       )}
-                    </span>
-                  </button>
+                    </button>
+                  </div>
                 );
               })}
             </div>
           )}
 
           {activeSkill && (
-            <div className="min-w-0 space-y-3">
+            <div className="min-w-0 space-y-3 wrap-anywhere">
               <div className="flex flex-wrap items-center gap-2">
                 <BookOpen className="size-4 text-muted-foreground" />
-                <h3 className="min-w-0 truncate text-base font-semibold">
+                <h3 className="min-w-0 flex-1 text-base font-semibold">
                   {activeSkill.display_name || activeSkill.name}
                 </h3>
               </div>

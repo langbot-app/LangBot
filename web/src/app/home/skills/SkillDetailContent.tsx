@@ -8,16 +8,10 @@ import { Button } from '@/components/ui/button';
 import { AssistantAction } from '../components/assistant/AssistantAction';
 import {
   ExtensionDelete,
+  ExtensionDeletePrompt,
   ExtensionHeading,
   useExtensionTab,
 } from '../plugins/components/extension-detail';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import SkillForm from '@/app/home/skills/components/skill-form/SkillForm';
@@ -37,7 +31,6 @@ export default function SkillDetailContent({ id }: { id: string }) {
   const { refreshSkills, skills, setDetailEntityName } = useSidebarData();
   const { tab, select } = useExtensionTab('files');
   const [formDirty, setFormDirty] = useState(false);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const skill = skills.find((item) => item.id === id);
   useEffect(() => {
@@ -62,7 +55,6 @@ export default function SkillDetailContent({ id }: { id: string }) {
     try {
       await httpClient.deleteSkill(id);
       toast.success(t('skills.deleteSuccess'));
-      setShowDeleteConfirm(false);
       void refreshSkills();
       navigate('/home/extensions', { replace: true });
     } catch (error) {
@@ -87,8 +79,14 @@ export default function SkillDetailContent({ id }: { id: string }) {
     <ExtensionDelete
       title={t('skills.delete')}
       hint={t('skills.dangerZoneDescription')}
-      onDelete={() => setShowDeleteConfirm(true)}
-    />
+    >
+      <ExtensionDeletePrompt
+        title={t('skills.delete')}
+        name={skill?.name || id}
+        description={t('skills.deleteConfirmation')}
+        onConfirm={confirmDelete}
+      />
+    </ExtensionDelete>
   );
 
   return (
@@ -152,26 +150,6 @@ export default function SkillDetailContent({ id }: { id: string }) {
           </div>
         </div>
       </div>
-
-      <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <DialogContent className="max-h-[min(420px,80vh)] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{t('common.confirmDelete')}</DialogTitle>
-          </DialogHeader>
-          <div className="py-4">{t('skills.deleteConfirmation')}</div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setShowDeleteConfirm(false)}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button variant="destructive" onClick={confirmDelete}>
-              {t('common.confirmDelete')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

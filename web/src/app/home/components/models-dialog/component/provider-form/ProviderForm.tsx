@@ -551,7 +551,8 @@ export default function ProviderForm({
           {providerId && mutableProviderLoaded && onProviderDeleted && (
             <Button
               type="button"
-              variant="destructive"
+              variant="ghost"
+              className="px-2 text-destructive hover:bg-destructive/10 hover:text-destructive"
               disabled={
                 isDeleting ||
                 form.formState.isSubmitting ||
@@ -565,7 +566,15 @@ export default function ProviderForm({
               {t('common.delete')}
             </Button>
           )}
-          <div className="ml-auto flex flex-col gap-2 sm:flex-row">
+          <div className="ml-auto flex max-w-full flex-wrap justify-end gap-2 only:w-full only:flex-col-reverse sm:only:w-auto sm:only:flex-row">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isDeleting}
+              onClick={onFormCancel}
+            >
+              {t('common.cancel')}
+            </Button>
             {(!isCodex || !savedProviderId || login.phase === 'connected') && (
               <Button
                 type="submit"
@@ -584,14 +593,6 @@ export default function ProviderForm({
                   : t('common.save')}
               </Button>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isDeleting}
-              onClick={onFormCancel}
-            >
-              {t('common.cancel')}
-            </Button>
           </div>
         </DialogFooter>
         <AlertDialog
@@ -605,6 +606,9 @@ export default function ProviderForm({
               <AlertDialogHeader>
                 <AlertDialogTitle>{t('common.delete')}</AlertDialogTitle>
                 <AlertDialogDescription>
+                  <span className="mb-1 block font-medium text-foreground wrap-anywhere">
+                    {form.formState.defaultValues?.name}
+                  </span>
                   {t('models.deleteProviderCascadeConfirmation')}
                 </AlertDialogDescription>
               </AlertDialogHeader>

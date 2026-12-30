@@ -26,7 +26,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Toggle } from '@/components/ui/toggle';
 import {
   Tooltip,
@@ -1110,7 +1110,10 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void deleteWorkflow()}>
+            <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
+              onClick={() => void deleteWorkflow()}
+            >
               {t('common.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>

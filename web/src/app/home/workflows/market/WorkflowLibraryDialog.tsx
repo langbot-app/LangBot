@@ -1,5 +1,5 @@
 import { spaceLink } from '@/lib/space-link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, Loader2, Search } from 'lucide-react';
 import {
@@ -9,6 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useLibraryDialogFocus } from '@/app/home/components/space-share/useLibraryDialogFocus';
+import LoadErrorState from '@/components/LoadErrorState';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -65,10 +67,10 @@ export function MarketWorkflowPreview({
   const summary = item.summary;
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col gap-3 wrap-anywhere md:overflow-y-auto"
+      className="flex min-h-0 flex-1 flex-col gap-3 wrap-anywhere max-md:gap-2 md:overflow-y-auto"
       data-testid="workflow-market-preview"
     >
-      <div className="flex flex-wrap items-start gap-3">
+      <div className="flex flex-wrap items-start gap-3 max-md:gap-2">
         <span className="grid size-10 shrink-0 place-items-center rounded-(--lb-radius-button) bg-muted text-xl">
           {item.emoji || '🧭'}
         </span>
@@ -84,6 +86,7 @@ export function MarketWorkflowPreview({
         {onUse && (
           <Button
             type="button"
+            className="h-auto min-h-10 max-w-full whitespace-normal max-sm:w-full"
             disabled={busy || !item.graph}
             data-testid="workflow-market-use"
             onClick={onUse}
@@ -115,7 +118,10 @@ export function MarketWorkflowPreview({
         )}
       </div>
       {item.graph ? (
-        <ReadonlyFlow graph={item.graph} className="min-h-64 flex-1" />
+        <ReadonlyFlow
+          graph={item.graph}
+          className="min-h-56 flex-1 md:min-h-64"
+        />
       ) : (
         <div className="grid min-h-64 flex-1 place-items-center rounded-(--lb-radius-card) bg-muted/60 text-muted-foreground">
           <Loader2 className="size-5 animate-spin" />
@@ -154,18 +160,30 @@ export default function WorkflowLibraryDialog({
   initial?: LibraryWorkflow | null;
 }) {
   const { t } = useTranslation();
+  const dialogFocus = useLibraryDialogFocus();
   const [query, setQuery] = useState('');
   const [trigger, setTrigger] = useState('');
   const [items, setItems] = useState<LibraryWorkflow[] | null>(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<LibraryWorkflow | null>(null);
   const [busy, setBusy] = useState(false);
+  const [listAttempt, setListAttempt] = useState(0);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const preview = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setTrigger('');
+    setSelected(initial ?? null);
+  }, [open, initial]);
 
   useEffect(() => {
     if (!open) return;
     let alive = true;
+    setItems(null);
+    setError('');
     const timer = setTimeout(() => {
-      setError('');
       backendClient
         .listLibraryWorkflows({
           q: query.trim() || undefined,
@@ -177,40 +195,43 @@ export default function WorkflowLibraryDialog({
           if (!alive) return;
           setItems(res.workflows ?? []);
         })
-        .catch(() => alive && setError(t('workflows.market.loadError')));
+        .catch(() => {
+          if (!alive) return;
+          setSelected(null);
+          setError(t('workflows.market.loadError'));
+        });
     }, 250);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [open, query, trigger, t]);
+  }, [open, query, trigger, t, listAttempt]);
 
+  // Never apply a previous result while another template's graph is loading.
+  const shown = selected ?? items?.[0] ?? null;
+  const [loaded, setLoaded] = useState<LibraryWorkflow | null>(null);
+  const [detailError, setDetailError] = useState(false);
+  const detail =
+    loaded && shown && shown.workflow_id === loaded.workflow_id
+      ? loaded
+      : shown;
   useEffect(() => {
-    if (open) setSelected(initial ?? null);
-  }, [open, initial]);
-
-  // The list has no graphs; fetch the one being looked at.
-  const shown = useMemo(
-    () => selected ?? items?.[0] ?? null,
-    [selected, items],
-  );
-  const [detail, setDetail] = useState<LibraryWorkflow | null>(null);
-  useEffect(() => {
-    if (!open || !shown) return;
-    if (shown.graph) {
-      setDetail(shown);
-      return;
-    }
+    setDetailError(false);
+    setLoaded(null);
+    if (!open || !shown || shown.graph) return;
     let alive = true;
-    setDetail({ ...shown });
     backendClient
       .getLibraryWorkflow(shown.author, shown.name)
-      .then((res) => alive && setDetail(res.workflow))
-      .catch(() => alive && setError(t('workflows.market.loadError')));
+      .then((res) => {
+        if (!alive) return;
+        if (res?.workflow?.graph) setLoaded(res.workflow);
+        else setDetailError(true);
+      })
+      .catch(() => alive && setDetailError(true));
     return () => {
       alive = false;
     };
-  }, [open, shown, t]);
+  }, [open, shown, detailAttempt]);
 
   const use = async () => {
     if (!detail?.graph) return;
@@ -226,6 +247,7 @@ export default function WorkflowLibraryDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        {...dialogFocus}
         className="flex h-[min(46rem,90dvh)] w-[min(72rem,calc(100vw-2rem))] max-w-none flex-col gap-4 overflow-hidden max-md:p-4 sm:max-w-none"
         data-testid="workflow-library-dialog"
       >
@@ -239,9 +261,13 @@ export default function WorkflowLibraryDialog({
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                aria-label={t('workflows.market.search')}
+                onChange={(event) => {
+                  setSelected(null);
+                  setQuery(event.target.value);
+                }}
                 placeholder={t('workflows.market.search')}
-                className="pl-8"
+                className="truncate pl-8"
                 data-testid="workflow-market-search"
               />
             </div>
@@ -250,9 +276,10 @@ export default function WorkflowLibraryDialog({
               spacing={1}
               size="sm"
               value={trigger || 'all'}
-              onValueChange={(value) =>
-                setTrigger(!value || value === 'all' ? '' : value)
-              }
+              onValueChange={(value) => {
+                setSelected(null);
+                setTrigger(!value || value === 'all' ? '' : value);
+              }}
               className="flex w-full flex-wrap justify-start"
             >
               <ToggleGroupItem value="all" className="text-xs">
@@ -265,39 +292,59 @@ export default function WorkflowLibraryDialog({
               ))}
             </ToggleGroup>
             <div className="space-y-2 overflow-y-auto p-1 max-md:max-h-48 md:min-h-0 md:flex-1">
-              {error && (
-                <p className="p-4 text-center text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-              {!error && items === null && (
-                <div className="grid place-items-center p-6">
-                  <Loader2 className="size-5 animate-spin text-muted-foreground" />
-                </div>
-              )}
-              {!error && items?.length === 0 && (
-                <p className="p-4 text-center text-sm text-muted-foreground">
-                  {t('workflows.market.empty')}
-                </p>
-              )}
               {items?.map((item) => (
                 <MarketWorkflowCard
                   key={item.workflow_id}
                   item={item}
                   active={shown?.workflow_id === item.workflow_id}
-                  onClick={() => setSelected(item)}
+                  onClick={() => {
+                    setSelected(item);
+                    if (window.matchMedia('(max-width: 767px)').matches) {
+                      preview.current?.focus({ preventScroll: true });
+                      preview.current?.scrollIntoView({ block: 'start' });
+                    }
+                  }}
                 />
               ))}
             </div>
           </div>
-          <div className="flex min-w-0 flex-col max-md:shrink-0 md:min-h-0 md:flex-1">
-            {detail ? (
+          <div
+            ref={preview}
+            tabIndex={-1}
+            className="flex min-w-0 flex-col outline-none max-md:shrink-0 md:min-h-0 md:flex-1"
+          >
+            {error || detailError ? (
+              <LoadErrorState
+                compact
+                className="flex-1 px-0"
+                title={t('workflows.market.loadError')}
+                onRetry={() =>
+                  error
+                    ? setListAttempt((n) => n + 1)
+                    : setDetailAttempt((n) => n + 1)
+                }
+              />
+            ) : detail ? (
               <MarketWorkflowPreview
                 item={detail}
                 busy={busy}
                 onUse={() => void use()}
               />
-            ) : null}
+            ) : (
+              <div
+                role="status"
+                className="grid min-h-44 flex-1 place-items-center rounded-(--lb-radius-card) bg-muted/40 p-6 text-center text-sm text-muted-foreground"
+              >
+                {items === null ? (
+                  <Loader2
+                    className="size-5 animate-spin"
+                    aria-label={t('common.loading')}
+                  />
+                ) : (
+                  t('workflows.market.empty')
+                )}
+              </div>
+            )}
           </div>
         </div>
       </DialogContent>

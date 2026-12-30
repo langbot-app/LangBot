@@ -455,17 +455,21 @@ export default function WorkspaceMembersPanel({ active }: { active: boolean }) {
             <AlertDialogTitle>{t('workspace.removeMember')}</AlertDialogTitle>
             <AlertDialogDescription>
               {t('workspace.removeMemberConfirm')}
+              <span className="mt-2 block font-medium text-foreground wrap-anywhere">
+                {removing?.email || removing?.display_name}
+              </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={() => {
                 if (removing) void removeMember(removing);
                 setRemoving(null);
               }}
             >
-              {t('common.confirm')}
+              {t('workspace.removeMember')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

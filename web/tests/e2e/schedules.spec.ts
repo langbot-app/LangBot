@@ -455,6 +455,9 @@ test('background Agent schedules validate, save and clear a sandbox group', asyn
   await group.fill('daily/bad');
   await next.click();
   await expect(flow.getByRole('status')).toContainText('1–128');
+  await expect(group).toBeFocused();
+  await expect(group).toHaveAttribute('aria-invalid', 'true');
+  await expect(group).toHaveAccessibleDescription(/1–128/);
   expect(callsTo(requests, 'POST', '')).toHaveLength(0);
   await group.fill(' reports.daily ');
   await next.click();
@@ -526,10 +529,35 @@ test('saving explains what is missing instead of sending an incomplete task', as
   await flow.getByRole('radio', { name: /Send a fixed message/ }).click();
   await next.click();
   await next.click();
+  await expect(flow.getByRole('status')).toHaveText(
+    'Create a bot first to send messages.',
+  );
+  await expect(flow.getByRole('link', { name: 'Create Bot' })).toHaveAttribute(
+    'href',
+    '/home/bots?id=new',
+  );
+  await expect(next).toBeDisabled();
+  await expect(flow.getByRole('combobox', { name: 'Target ID' })).toHaveCount(
+    0,
+  );
+  await page.route('**/api/v1/platform/bots', (route) =>
+    reply(route, { bots: [{ uuid: 'bot', name: 'New bot', adapter: 'x' }] }),
+  );
+  await flow.getByRole('button', { name: 'Refresh' }).click();
+  await expect(next).toBeEnabled();
   await next.click();
   await expect(flow.getByRole('status')).toHaveText(
     'Choose the bot that sends it.',
   );
+  await expect(flow.getByRole('combobox', { name: 'Bot' })).toBeFocused();
+  await expect(
+    flow.getByRole('combobox', { name: 'Target ID' }),
+  ).toBeDisabled();
+  await choose(flow, page, 'Bot', 'New bot');
+  await expect(flow.getByRole('combobox', { name: 'Target ID' })).toBeEnabled();
+  await flow.getByRole('button', { name: 'Back' }).click();
+  await flow.getByRole('button', { name: 'Back' }).click();
+  await expect(flow.getByLabel('Name')).toHaveValue('Reminder');
   expect(callsTo(requests, 'POST', '')).toHaveLength(0);
 });
 
@@ -597,6 +625,27 @@ test('pause, resume, run now, archive and delete operate on the chosen schedule'
     ['POST', api + '/summary/archive', {}],
     ['DELETE', api + '/summary', null],
   ]);
+});
+
+test('schedule tabs stay in place and keyboard focus follows the last run shortcut', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openSchedules(page);
+  await row(page, 'Annual export')
+    .getByRole('button', { name: 'Annual export' })
+    .click();
+  const sheet = page.getByRole('dialog', { name: /Annual export/ });
+  await expect(sheet.getByRole('button', { name: 'More' })).toHaveCount(0);
+  const runs = sheet.getByRole('tab', { name: 'Runs' });
+  const before = (await runs.boundingBox())!;
+  await sheet.getByRole('button', { name: /Last run/ }).press('Enter');
+  await expect(runs).toBeFocused();
+  await expect(runs).toHaveAttribute('aria-selected', 'true');
+  expect((await runs.boundingBox())!.y).toBeCloseTo(before.y, 0);
+  await runs.press('ArrowLeft');
+  await expect(sheet.getByRole('tab', { name: 'Overview' })).toBeFocused();
+  await expect(sheet.getByRole('button', { name: 'Edit' })).toBeVisible();
 });
 
 test('the runs tab fetches only the chosen history and pairs targets with their status', async ({

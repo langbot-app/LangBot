@@ -37,7 +37,9 @@ export function BotOption({
           className="size-4 shrink-0 rounded-sm object-contain"
         />
       )}
-      <span className="truncate">{bot.name}</span>
+      <span className="min-w-0 whitespace-normal wrap-anywhere">
+        {bot.name}
+      </span>
     </span>
   );
 }
@@ -50,7 +52,9 @@ export function KnowledgeBaseOption({
   return (
     <span className="flex min-w-0 items-center gap-2">
       {base.emoji && <span className="shrink-0 text-sm">{base.emoji}</span>}
-      <span className="truncate">{base.name}</span>
+      <span className="min-w-0 whitespace-normal wrap-anywhere">
+        {base.name}
+      </span>
     </span>
   );
 }

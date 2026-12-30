@@ -221,7 +221,20 @@ export default function ResetPassword() {
                     <FormItem>
                       <FormLabel>{t('resetPassword.recoveryKey')}</FormLabel>
                       <FormDescription>
-                        {t('resetPassword.recoveryKeyDescription')}
+                        {t('resetPassword.recoveryKeyDescription')
+                          .split('`')
+                          .map((part, index) =>
+                            index % 2 ? (
+                              <code
+                                key={index}
+                                className="mx-0.5 rounded bg-muted px-1 text-[0.95em] text-foreground wrap-anywhere"
+                              >
+                                {part}
+                              </code>
+                            ) : (
+                              part
+                            ),
+                          )}
                       </FormDescription>
                       <FormControl>
                         {/* Recovery keys are case-sensitive base64url strings; send them verbatim */}

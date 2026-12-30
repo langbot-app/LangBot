@@ -283,6 +283,12 @@ for (const kind of ['plugin', 'skill'] as const) {
         page.getByText(`Installing ${kind}...`, { exact: true }),
       ).toBeVisible();
       await expect(confirm).toHaveCount(0);
+      await expect(
+        page.getByText(
+          kind === 'plugin' ? 'quota-test.lbpkg' : 'Quota Test Skill',
+          { exact: true },
+        ),
+      ).toBeVisible();
       await page.keyboard.press('Enter');
       expect(quotaChecks).toBe(1);
       expect(installRequests).toEqual([]);
@@ -291,10 +297,10 @@ for (const kind of ['plugin', 'skill'] as const) {
     }
 
     await expect(
-      page.getByText(
-        'Unable to verify the current workspace quota. Please try again.',
-      ),
-    ).toBeVisible();
+      page.getByRole('dialog', { name: 'Manual Add' }).getByRole('alert'),
+    ).toHaveText(
+      'Unable to verify the current workspace quota. Please try again.',
+    );
     expect(installRequests).toEqual([]);
     await expect(confirm).toBeEnabled();
 

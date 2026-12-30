@@ -1,5 +1,6 @@
 import {
   useState,
+  useRef,
   useEffect,
   useCallback,
   forwardRef,
@@ -118,7 +119,7 @@ const PluginInstalledComponent = forwardRef<
 >(({ searchQuery = '', onClearSearch }, ref) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { addTask, setSelectedTaskId } = usePluginInstallTasks();
+  const { addTask, selectedTask, setSelectedTaskId } = usePluginInstallTasks();
   const [filterType, setFilterType] = useState<FilterType>('all');
   const {
     refreshPlugins,
@@ -134,6 +135,7 @@ const PluginInstalledComponent = forwardRef<
     !!useCurrentWorkspace()?.permissions.includes('resource.manage');
   const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const operationTrigger = useRef<HTMLButtonElement>(null);
   const [showOperationModal, setShowOperationModal] = useState(false);
   const [operationType, setOperationType] = useState<ExtensionOperationType>(
     ExtensionOperationType.DELETE,
@@ -305,7 +307,11 @@ const PluginInstalledComponent = forwardRef<
     }
   }
 
-  function handleExtensionDelete(extension: ExtensionCardVO) {
+  function handleExtensionDelete(
+    extension: ExtensionCardVO,
+    trigger: HTMLButtonElement | null,
+  ) {
+    operationTrigger.current = trigger;
     setTargetExtension(extension);
     setOperationType(ExtensionOperationType.DELETE);
     setShowOperationModal(true);
@@ -313,7 +319,11 @@ const PluginInstalledComponent = forwardRef<
     asyncTask.reset();
   }
 
-  function handleExtensionUpdate(extension: ExtensionCardVO) {
+  function handleExtensionUpdate(
+    extension: ExtensionCardVO,
+    trigger: HTMLButtonElement | null,
+  ) {
+    operationTrigger.current = trigger;
     setTargetExtension(extension);
     setOperationType(ExtensionOperationType.UPDATE);
     setShowOperationModal(true);
@@ -411,7 +421,7 @@ const PluginInstalledComponent = forwardRef<
       )
     : FilterOptions.filter(({ value }) => value === filterType);
 
-  const getDeleteConfirmMessage = () => {
+  const getOperationConfirmMessage = () => {
     if (!targetExtension) return '';
     if (targetExtension.type === 'mcp') {
       return t('mcp.confirmDeleteServer');
@@ -419,10 +429,15 @@ const PluginInstalledComponent = forwardRef<
     if (targetExtension.type === 'skill') {
       return t('skills.deleteConfirmation');
     }
-    return t('plugins.confirmDeletePlugin', {
-      author: targetExtension.author,
-      name: targetExtension.name,
-    });
+    return t(
+      operationType === ExtensionOperationType.UPDATE
+        ? 'plugins.confirmUpdatePlugin'
+        : 'plugins.confirmDeletePlugin',
+      {
+        author: targetExtension.author,
+        name: targetExtension.name,
+      },
+    );
   };
 
   const pendingPermissionExtensions = extensionList.filter(
@@ -562,55 +577,72 @@ const PluginInstalledComponent = forwardRef<
             }
           }}
         >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
+          <DialogContent
+            className="max-h-[85dvh] overflow-y-auto sm:max-w-md"
+            onCloseAutoFocus={(event) => {
+              if (operationTrigger.current?.isConnected && !selectedTask) {
+                event.preventDefault();
+                operationTrigger.current.focus();
+              }
+            }}
+          >
+            <DialogHeader className="text-left">
+              <DialogTitle className="pr-6 leading-snug wrap-anywhere">
                 {operationType === ExtensionOperationType.DELETE
                   ? t('plugins.deleteConfirm')
                   : t('plugins.updateConfirm')}
               </DialogTitle>
             </DialogHeader>
-            <DialogDescription>
-              {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-                <div className="flex flex-col gap-4">
-                  <div>{getDeleteConfirmMessage()}</div>
-                  {operationType === ExtensionOperationType.DELETE &&
-                    targetExtension?.type === 'plugin' && (
-                      <div className="flex items-center space-x-2">
-                        <Checkbox
-                          id="delete-data"
-                          checked={deleteData}
-                          onCheckedChange={(checked) =>
-                            setDeleteData(checked === true)
-                          }
-                        />
-                        <label
-                          htmlFor="delete-data"
-                          className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
-                        >
-                          {t('plugins.deleteDataCheckbox')}
-                        </label>
-                      </div>
-                    )}
-                </div>
-              )}
-              {asyncTask.status === AsyncTaskStatus.RUNNING && (
-                <div>
-                  {operationType === ExtensionOperationType.DELETE
-                    ? t('plugins.deleting')
-                    : t('plugins.updating')}
-                </div>
-              )}
-              {asyncTask.status === AsyncTaskStatus.ERROR && (
-                <div>
-                  {operationType === ExtensionOperationType.DELETE
-                    ? t('plugins.deleteError')
-                    : t('plugins.updateError')}
-                  <div className="text-red-500">{asyncTask.error}</div>
-                </div>
-              )}
+            <DialogDescription asChild>
+              <div className="min-w-0 wrap-anywhere">
+                {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      {targetExtension && targetExtension.type !== 'plugin' && (
+                        <span className="mb-1 block font-medium text-foreground">
+                          {targetExtension.label || targetExtension.name}
+                        </span>
+                      )}
+                      {getOperationConfirmMessage()}
+                    </div>
+                    {operationType === ExtensionOperationType.DELETE &&
+                      targetExtension?.type === 'plugin' && (
+                        <div className="flex items-center space-x-2">
+                          <Checkbox
+                            id="delete-data"
+                            checked={deleteData}
+                            onCheckedChange={(checked) =>
+                              setDeleteData(checked === true)
+                            }
+                          />
+                          <label
+                            htmlFor="delete-data"
+                            className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
+                          >
+                            {t('plugins.deleteDataCheckbox')}
+                          </label>
+                        </div>
+                      )}
+                  </div>
+                )}
+                {asyncTask.status === AsyncTaskStatus.RUNNING && (
+                  <div>
+                    {operationType === ExtensionOperationType.DELETE
+                      ? t('plugins.deleting')
+                      : t('plugins.updating')}
+                  </div>
+                )}
+                {asyncTask.status === AsyncTaskStatus.ERROR && (
+                  <div>
+                    {operationType === ExtensionOperationType.DELETE
+                      ? t('plugins.deleteError')
+                      : t('plugins.updateError')}
+                    <div className="text-red-500">{asyncTask.error}</div>
+                  </div>
+                )}
+              </div>
             </DialogDescription>
-            <DialogFooter>
+            <DialogFooter className="flex-row flex-wrap justify-end">
               {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
                 <Button
                   variant="outline"
@@ -734,11 +766,9 @@ const PluginInstalledComponent = forwardRef<
                       cardVO={vo}
                       canManage={canManage}
                       onCardClick={() => handleExtensionClick(vo)}
-                      onDeleteClick={() => handleExtensionDelete(vo)}
+                      onDeleteClick={handleExtensionDelete}
                       onUpgradeClick={
-                        vo.type === 'plugin'
-                          ? () => handleExtensionUpdate(vo)
-                          : undefined
+                        vo.type === 'plugin' ? handleExtensionUpdate : undefined
                       }
                       onUploadToSpace={() => setSpaceUploadTarget(vo)}
                       onRestoreClick={() =>

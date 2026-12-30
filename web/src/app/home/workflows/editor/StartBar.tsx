@@ -69,34 +69,36 @@ export default function StartBar({
     <div
       role="group"
       aria-label={t('workflows.starts.handles')}
-      className="pointer-events-auto flex min-w-0 items-center gap-1 overflow-x-auto rounded-(--lb-radius-card) bg-card p-1 text-sm border border-border/70 shadow-(--lb-shadow-selected-card) [scrollbar-width:none]"
+      className="pointer-events-auto flex min-w-0 items-center gap-1 rounded-(--lb-radius-card) bg-card p-1 text-sm border border-border/70 shadow-(--lb-shadow-selected-card)"
       data-testid="start-bar"
     >
-      {starts.map((step) => {
-        const Icon = startIcon(step);
-        const color = startColor(graph, step.id);
-        const broken = issues.some(
-          (issue) => issue.node_id === step.id && issue.severity === 'error',
-        );
-        return (
-          <Button
-            key={step.id}
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid={`start-chip-${step.id}`}
-            className={cn(
-              'h-8 shrink-0 gap-1.5 rounded-(--lb-radius-button) px-3 text-sm font-medium @max-3xl/editor:h-9',
-              selected === step.id && 'bg-(--lb-selection) text-(--lb-link)',
-              broken && 'text-destructive',
-            )}
-            onClick={() => onFocus(step.id)}
-          >
-            <Icon className="size-3.5" style={{ color }} />
-            <span className="max-w-48 truncate">{title(step)}</span>
-          </Button>
-        );
-      })}
+      <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+        {starts.map((step) => {
+          const Icon = startIcon(step);
+          const color = startColor(graph, step.id);
+          const broken = issues.some(
+            (issue) => issue.node_id === step.id && issue.severity === 'error',
+          );
+          return (
+            <Button
+              key={step.id}
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid={`start-chip-${step.id}`}
+              className={cn(
+                'h-8 shrink-0 gap-1.5 rounded-(--lb-radius-button) px-3 text-sm font-medium @max-3xl/editor:h-9',
+                selected === step.id && 'bg-(--lb-selection) text-(--lb-link)',
+                broken && 'text-destructive',
+              )}
+              onClick={() => onFocus(step.id)}
+            >
+              <Icon className="size-3.5" style={{ color }} />
+              <span className="max-w-48 truncate">{title(step)}</span>
+            </Button>
+          );
+        })}
+      </div>
       {!readOnly && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -105,10 +107,15 @@ export default function StartBar({
               variant="ghost"
               size="sm"
               className="h-8 shrink-0 gap-1 rounded-(--lb-radius-button) px-2 text-sm text-muted-foreground @max-3xl/editor:h-9"
+              title={t('workflows.starts.add')}
               data-testid="add-start"
             >
               <Plus className="size-3.5" />
-              {t('workflows.starts.add')}
+              <span
+                className={starts.length > 1 ? '@max-md/canvas:sr-only' : ''}
+              >
+                {t('workflows.starts.add')}
+              </span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-72">

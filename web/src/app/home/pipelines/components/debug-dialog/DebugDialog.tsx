@@ -1272,10 +1272,7 @@ export default function DebugDialog({
                   })}
                   disabled={!isConnected || isUploading}
                   rows={trial ? 3 : 1}
-                  className={cn(
-                    'min-h-11 max-h-32 resize-y px-3 py-2 text-sm transition-none disabled:opacity-50',
-                    trial ? 'field-sizing-content h-auto' : 'h-11',
-                  )}
+                  className="field-sizing-content h-auto min-h-11 max-h-32 resize-y px-3 py-2 text-sm transition-none disabled:opacity-50"
                 />
                 {showAtPopover && (
                   <div

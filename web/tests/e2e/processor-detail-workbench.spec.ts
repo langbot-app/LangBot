@@ -66,7 +66,9 @@ test.describe('processor detail workbench', () => {
     await expect(page.locator('#pipeline-form')).toHaveCount(0);
     await expect(page.locator('[data-debug-composer]')).toHaveCount(0);
     expect(sessions).toEqual([]);
-    await overview.getByTestId('processor-open-tools').click();
+    await overview.getByTestId('processor-open-tools').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('chat-manage-tools')).toBeFocused();
     await expect(page).toHaveURL(/tab=config&section=tools/);
     await expect(
       page.locator('[data-guide="pipeline-section-extensions"]'),
@@ -84,7 +86,11 @@ test.describe('processor detail workbench', () => {
     await page.goto('/home/agents?id=agent-workbench');
     await expect(page.getByTestId('processor-overview')).toBeVisible();
     await expect(page.getByTestId('agent-config')).toHaveCount(0);
-    await page.getByTestId('processor-primary-action').click();
+    await page.getByTestId('processor-primary-action').focus();
+    await page.keyboard.press('Enter');
+    await expect(
+      page.locator('[data-guide="agent-form-debug"]:focus-within'),
+    ).toBeVisible();
     const message = page.getByRole('textbox', { name: 'Message content' });
     await message.fill('Draft to keep');
     await expect(page.getByTestId('agent-config')).toBeHidden();

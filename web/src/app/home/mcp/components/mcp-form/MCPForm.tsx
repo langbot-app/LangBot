@@ -1091,7 +1091,11 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
             <span className="text-destructive">*</span>
           </FormLabel>
           <FormControl>
-            <Input {...field} disabled={isEditMode} />
+            <Input
+              {...field}
+              autoFocus={!isEditMode && layout === 'stacked'}
+              disabled={isEditMode}
+            />
           </FormControl>
           <FormMessage />
         </FormItem>

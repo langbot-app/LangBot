@@ -58,6 +58,7 @@ import { resolveInstallVersion } from './resolve-install-version';
 import type { GithubRefsResp, Skill } from '@/app/infra/entities/api';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { usePluginInstallTasks } from '@/app/home/plugins/components/plugin-install-task';
+import { useLibraryDialogFocus } from '@/app/home/components/space-share/useLibraryDialogFocus';
 import MCPForm from '@/app/home/mcp/components/mcp-form/MCPForm';
 import type { MCPFormDraft } from '@/app/home/mcp/components/mcp-form/MCPForm';
 import SkillZipPreviewPanel from '@/app/home/skills/components/SkillZipPreviewPanel';
@@ -213,6 +214,7 @@ function AddExtensionContent() {
   const {
     addTask,
     setSelectedTaskId,
+    selectedTask,
     registerOnTaskComplete,
     unregisterOnTaskComplete,
     clearCompletedTasks,
@@ -261,6 +263,12 @@ function AddExtensionContent() {
   const [pluginUploadPreviewOpen, setPluginUploadPreviewOpen] = useState(false);
   const [pluginUploadPreviewFile, setPluginUploadPreviewFile] =
     useState<File | null>(null);
+  const installFocus = useLibraryDialogFocus();
+  const manualButtonRef = useRef<HTMLButtonElement>(null);
+  const githubHeadingRef = useRef<HTMLHeadingElement>(null);
+  const githubAddressRef = useRef<HTMLInputElement>(null);
+  const manualOptionsRef = useRef<HTMLDivElement>(null);
+  const previousView = useRef<PopoverView>('menu');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [mcpDraft, setMcpDraft] = useState<MCPFormDraft | undefined>();
 
@@ -435,9 +443,10 @@ function AddExtensionContent() {
   }, [searchParams, setSearchParams, t]);
 
   useEffect(() => {
-    const onComplete = (_taskId: number, success: boolean) => {
+    const onComplete = (taskId: number, success: boolean) => {
       if (success) {
-        toast.success(t('addExtension.installSuccess'));
+        if (selectedTask?.taskId !== taskId)
+          toast.success(t('addExtension.installSuccess'));
         // Refresh every sidebar extension list so the newly-installed
         // plugin / MCP / skill shows up immediately, regardless of type.
         refreshPlugins();
@@ -450,6 +459,7 @@ function AddExtensionContent() {
       unregisterOnTaskComplete(onComplete);
     };
   }, [
+    selectedTask?.taskId,
     registerOnTaskComplete,
     unregisterOnTaskComplete,
     refreshPlugins,
@@ -602,6 +612,27 @@ function AddExtensionContent() {
     [extensionsReached, uploadFile],
   );
 
+  // Each step replaces the control that opened it. Keep keyboard focus in the
+  // popover without focusing a confirmation button on the way in.
+  useEffect(() => {
+    if (!popoverOpen) return;
+    if (popoverView === 'github') {
+      (githubAddressRef.current ?? githubHeadingRef.current)?.focus();
+    } else if (popoverView === 'menu' && previousView.current !== 'menu') {
+      manualOptionsRef.current
+        ?.querySelector<HTMLButtonElement>(
+          `[data-manual-option="${previousView.current}"]`,
+        )
+        ?.focus();
+    }
+    previousView.current = popoverView;
+  }, [popoverOpen, popoverView, githubInstallStatus]);
+
+  function returnToManualButton(event: Event) {
+    event.preventDefault();
+    manualButtonRef.current?.focus();
+  }
+
   function handleMCPCreated(_serverName: string) {
     setMcpDraft(undefined);
     refreshMCPServers();
@@ -634,6 +665,7 @@ function AddExtensionContent() {
   }
 
   async function handleGithubAddressSubmit() {
+    if (fetchingReleases || fetchingSkillPreview || extensionsReached) return;
     if (isGithubSkillMdUrl(githubURL)) {
       await previewGithubSkillMd();
       return;
@@ -770,7 +802,8 @@ function AddExtensionContent() {
   async function handleGithubBranchConfirm() {
     if (!selectedBranch) return;
     setGithubInstallStatus(GithubInstallStatus.INSTALLING);
-    if (!(await checkExtensionsLimit())) {
+    setGithubInstallError(null);
+    if (!(await checkExtensionsLimit(setGithubInstallError))) {
       setGithubInstallStatus(GithubInstallStatus.ASK_CONFIRM);
       return;
     }
@@ -882,7 +915,8 @@ function AddExtensionContent() {
   async function handleGithubConfirm() {
     if (!selectedAsset || !selectedRelease) return;
     setGithubInstallStatus(GithubInstallStatus.INSTALLING);
-    if (!(await checkExtensionsLimit())) {
+    setGithubInstallError(null);
+    if (!(await checkExtensionsLimit(setGithubInstallError))) {
       setGithubInstallStatus(GithubInstallStatus.ASK_CONFIRM);
       return;
     }
@@ -925,7 +959,8 @@ function AddExtensionContent() {
   async function handleGithubSkillConfirm() {
     if (!githubSkillInfo) return;
     setGithubInstallStatus(GithubInstallStatus.SKILL_INSTALLING);
-    if (!(await checkExtensionsLimit())) {
+    setGithubInstallError(null);
+    if (!(await checkExtensionsLimit(setGithubInstallError))) {
       setGithubInstallStatus(GithubInstallStatus.SKILL_PREVIEW);
       return;
     }
@@ -966,6 +1001,21 @@ function AddExtensionContent() {
     }
   }
 
+  const installingPlugin =
+    githubInstallStatus === GithubInstallStatus.INSTALLING;
+  const installingSkill =
+    githubInstallStatus === GithubInstallStatus.SKILL_INSTALLING;
+  const confirmPlugin =
+    githubInstallStatus === GithubInstallStatus.ASK_CONFIRM || installingPlugin;
+  const confirmSkill =
+    githubInstallStatus === GithubInstallStatus.SKILL_PREVIEW ||
+    installingSkill;
+  const installFromGithub = confirmSkill
+    ? handleGithubSkillConfirm
+    : githubSourceType === 'branch'
+      ? handleGithubBranchConfirm
+      : handleGithubConfirm;
+
   const extensionActions = (
     <>
       <input
@@ -988,6 +1038,7 @@ function AddExtensionContent() {
         >
           <PopoverTrigger asChild>
             <Button
+              ref={manualButtonRef}
               variant="default"
               disabled={extensionsReached}
               aria-disabled={extensionsReached}
@@ -1001,6 +1052,9 @@ function AddExtensionContent() {
           </PopoverTrigger>
         </WorkspaceQuotaTooltip>
         <PopoverContent
+          ref={manualOptionsRef}
+          collisionPadding={{ left: 16, right: 16, top: 8, bottom: 8 }}
+          aria-label={t('addExtension.manualAdd')}
           forceMount
           className={`${getPopoverWidth()} max-h-[min(720px,80dvh,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain p-0`}
           align="end"
@@ -1053,6 +1107,7 @@ function AddExtensionContent() {
                   type="button"
                   disabled={extensionsReached}
                   className="group flex w-full cursor-pointer items-center gap-3 rounded-(--lb-radius-button) p-3 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+                  data-manual-option="mcp"
                   onClick={() => setPopoverView('mcp')}
                 >
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-(--lb-link)">
@@ -1073,6 +1128,7 @@ function AddExtensionContent() {
                   type="button"
                   disabled={extensionsReached}
                   className="group flex w-full cursor-pointer items-center gap-3 rounded-(--lb-radius-button) p-3 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+                  data-manual-option="github"
                   onClick={() => setPopoverView('github')}
                 >
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-(--lb-link)">
@@ -1133,20 +1189,25 @@ function AddExtensionContent() {
 
           {/* ===== GitHub Install View ===== */}
           {popoverView === 'github' && (
-            <div className="flex max-h-[min(720px,80vh)] flex-col">
+            <div className="flex max-h-[min(720px,80dvh,var(--radix-popover-content-available-height))] flex-col">
               <div className="flex items-center gap-2 px-4 pb-1 pt-3">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={() => {
-                    resetGithubState();
-                    setPopoverView('menu');
-                  }}
+                {githubInstallStatus === GithubInstallStatus.WAIT_INPUT && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8"
+                    aria-label={t('common.back')}
+                    disabled={fetchingReleases || fetchingSkillPreview}
+                    onClick={() => setPopoverView('menu')}
+                  >
+                    <ChevronLeft className="size-4" />
+                  </Button>
+                )}
+                <h4
+                  ref={githubHeadingRef}
+                  tabIndex={-1}
+                  className="py-1.5 text-sm font-medium leading-snug outline-none"
                 >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <h4 className="text-sm font-medium leading-none">
                   {t('addExtension.installFromGithub')}
                 </h4>
               </div>
@@ -1172,11 +1233,15 @@ function AddExtensionContent() {
                       </Tooltip>
                     </div>
                     <Input
+                      ref={githubAddressRef}
+                      aria-label={t('addExtension.githubUrlHelp')}
+                      readOnly={fetchingReleases || fetchingSkillPreview}
                       placeholder={t('addExtension.githubUrlPlaceholder')}
                       value={githubURL}
                       onChange={(e) => setGithubURL(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleGithubAddressSubmit();
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing)
+                          void handleGithubAddressSubmit();
                       }}
                     />
                     <Button
@@ -1208,7 +1273,8 @@ function AddExtensionContent() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-6 shrink-0 px-2 text-xs"
+                        disabled={fetchingAssets}
+                        className="h-8 shrink-0 px-2 text-xs"
                         onClick={() => {
                           setGithubInstallStatus(
                             GithubInstallStatus.WAIT_INPUT,
@@ -1232,7 +1298,11 @@ function AddExtensionContent() {
                           <Tag className="size-3.5" />
                           {t('plugins.githubSourceRelease')}
                         </TabsTrigger>
-                        <TabsTrigger value="branch" className="text-xs">
+                        <TabsTrigger
+                          value="branch"
+                          disabled={fetchingAssets}
+                          className="text-xs"
+                        >
                           <GitBranch className="size-3.5" />
                           {t('plugins.githubSourceBranch')}
                         </TabsTrigger>
@@ -1266,13 +1336,14 @@ function AddExtensionContent() {
                                   type="button"
                                   key={release.id}
                                   className="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-2 text-left focus-visible:outline-2 focus-visible:outline-ring text-sm hover:bg-accent"
+                                  disabled={fetchingAssets}
                                   onClick={() => handleReleaseSelect(release)}
                                 >
                                   <span className="min-w-0 flex-1">
                                     <span className="block font-medium truncate text-xs">
                                       {release.name || release.tag_name}
                                     </span>
-                                    <span className="block text-[11px] text-muted-foreground">
+                                    <span className="block wrap-anywhere text-[11px] text-muted-foreground">
                                       {release.tag_name} &bull;{' '}
                                       {new Date(
                                         release.published_at,
@@ -1326,6 +1397,8 @@ function AddExtensionContent() {
                                   <button
                                     type="button"
                                     key={branch.name}
+                                    aria-pressed={selected}
+                                    title={branch.name}
                                     className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent ${
                                       selected ? 'bg-accent' : ''
                                     }`}
@@ -1424,14 +1497,14 @@ function AddExtensionContent() {
 
                 {githubInstallStatus === GithubInstallStatus.SELECT_ASSET && (
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
                       <p className="text-xs font-medium">
                         {t('plugins.selectAsset')}
                       </p>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-6 text-xs px-2"
+                        className="h-auto min-h-8 max-w-full whitespace-normal px-2 text-xs"
                         onClick={() => {
                           setGithubInstallStatus(
                             GithubInstallStatus.SELECT_RELEASE,
@@ -1445,7 +1518,7 @@ function AddExtensionContent() {
                       </Button>
                     </div>
                     {selectedRelease && (
-                      <div className="rounded-md bg-muted/40 px-2 py-1.5 text-[11px]">
+                      <div className="rounded-md bg-muted/40 px-2 py-1.5 text-[11px] wrap-anywhere">
                         <span className="font-medium">
                           {selectedRelease.name || selectedRelease.tag_name}
                         </span>
@@ -1469,83 +1542,30 @@ function AddExtensionContent() {
                   </div>
                 )}
 
-                {githubInstallStatus === GithubInstallStatus.ASK_CONFIRM &&
-                  githubSourceType === 'release' && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs font-medium">
-                          {t('plugins.confirmInstall')}
-                        </p>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 text-xs px-2"
-                          onClick={() => {
-                            setGithubInstallStatus(
-                              GithubInstallStatus.SELECT_ASSET,
-                            );
-                            setSelectedAsset(null);
-                          }}
-                        >
-                          <ChevronLeft className="w-3 h-3 mr-1" />
-                          {t('plugins.backToAssets')}
-                        </Button>
-                      </div>
-                      {selectedRelease && selectedAsset && (
-                        <div className="space-y-1 rounded-md bg-muted/40 px-2 py-2 text-xs wrap-anywhere">
-                          <div>
-                            <span className="font-medium">
-                              {t('market.repository')}{' '}
-                            </span>
-                            <span>
-                              {githubOwner}/{githubRepo}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="font-medium">
-                              {t('plugins.githubSourceRelease')}{' '}
-                            </span>
-                            <span>{selectedRelease.tag_name}</span>
-                          </div>
-                          <div>
-                            <span className="font-medium">
-                              {t('skills.files')}{' '}
-                            </span>
-                            <span>{selectedAsset.name}</span>
-                          </div>
-                        </div>
-                      )}
+                {confirmPlugin && githubSourceType === 'release' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <p className="text-xs font-medium">
+                        {t('plugins.confirmInstall')}
+                      </p>
                       <Button
-                        className="w-full"
-                        onClick={handleGithubConfirm}
-                        disabled={extensionsReached}
+                        variant="ghost"
+                        disabled={installingPlugin || installingSkill}
+                        size="sm"
+                        className="h-auto min-h-8 max-w-full whitespace-normal px-2 text-xs"
+                        onClick={() => {
+                          setGithubInstallError(null);
+                          setGithubInstallStatus(
+                            GithubInstallStatus.SELECT_ASSET,
+                          );
+                          setSelectedAsset(null);
+                        }}
                       >
-                        {t('common.confirm')}
+                        <ChevronLeft className="w-3 h-3 mr-1" />
+                        {t('plugins.backToAssets')}
                       </Button>
                     </div>
-                  )}
-
-                {githubInstallStatus === GithubInstallStatus.ASK_CONFIRM &&
-                  githubSourceType === 'branch' && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs font-medium">
-                          {t('plugins.confirmInstall')}
-                        </p>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-2 text-xs"
-                          onClick={() =>
-                            setGithubInstallStatus(
-                              GithubInstallStatus.SELECT_RELEASE,
-                            )
-                          }
-                        >
-                          <ChevronLeft className="mr-1 h-3 w-3" />
-                          {t('plugins.backToBranches')}
-                        </Button>
-                      </div>
+                    {selectedRelease && selectedAsset && (
                       <div className="space-y-1 rounded-md bg-muted/40 px-2 py-2 text-xs wrap-anywhere">
                         <div>
                           <span className="font-medium">
@@ -1557,50 +1577,93 @@ function AddExtensionContent() {
                         </div>
                         <div>
                           <span className="font-medium">
-                            {t('plugins.githubSourceBranch')}{' '}
+                            {t('plugins.githubSourceRelease')}{' '}
                           </span>
-                          <span>{selectedBranch}</span>
-                          {selectedBranchSha && (
-                            <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
-                              {selectedBranchSha.slice(0, 7)}
-                            </span>
-                          )}
+                          <span>{selectedRelease.tag_name}</span>
                         </div>
-                        {githubSubdir.trim() && (
-                          <div>
-                            <span className="font-medium">
-                              {t('storageAnalysis.directory')}{' '}
-                            </span>
-                            <span className="break-all font-mono">
-                              {githubSubdir.trim()}
-                            </span>
-                          </div>
-                        )}
+                        <div>
+                          <span className="font-medium">
+                            {t('skills.files')}{' '}
+                          </span>
+                          <span>{selectedAsset.name}</span>
+                        </div>
                       </div>
-                      {githubRefs && (
-                        <GithubSourceChip source={githubRefs.source} />
-                      )}
+                    )}
+                  </div>
+                )}
+
+                {confirmPlugin && githubSourceType === 'branch' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <p className="text-xs font-medium">
+                        {t('plugins.confirmInstall')}
+                      </p>
                       <Button
-                        className="w-full"
-                        onClick={handleGithubBranchConfirm}
-                        disabled={extensionsReached}
+                        variant="ghost"
+                        disabled={installingPlugin || installingSkill}
+                        size="sm"
+                        className="h-auto min-h-8 max-w-full whitespace-normal px-2 text-xs"
+                        onClick={() => {
+                          setGithubInstallError(null);
+                          setGithubInstallStatus(
+                            GithubInstallStatus.SELECT_RELEASE,
+                          );
+                        }}
                       >
-                        {t('common.confirm')}
+                        <ChevronLeft className="mr-1 h-3 w-3" />
+                        {t('plugins.backToBranches')}
                       </Button>
                     </div>
-                  )}
+                    <div className="space-y-1 rounded-md bg-muted/40 px-2 py-2 text-xs wrap-anywhere">
+                      <div>
+                        <span className="font-medium">
+                          {t('market.repository')}{' '}
+                        </span>
+                        <span>
+                          {githubOwner}/{githubRepo}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-medium">
+                          {t('plugins.githubSourceBranch')}{' '}
+                        </span>
+                        <span>{selectedBranch}</span>
+                        {selectedBranchSha && (
+                          <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
+                            {selectedBranchSha.slice(0, 7)}
+                          </span>
+                        )}
+                      </div>
+                      {githubSubdir.trim() && (
+                        <div>
+                          <span className="font-medium">
+                            {t('storageAnalysis.directory')}{' '}
+                          </span>
+                          <span className="break-all font-mono">
+                            {githubSubdir.trim()}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    {githubRefs && (
+                      <GithubSourceChip source={githubRefs.source} />
+                    )}
+                  </div>
+                )}
 
-                {githubInstallStatus === GithubInstallStatus.SKILL_PREVIEW && (
+                {confirmSkill && (
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
                       <p className="text-xs font-medium">
                         {t('addExtension.previewSkill')}
                       </p>
                       <Button
                         variant="ghost"
+                        disabled={installingPlugin || installingSkill}
                         size="sm"
-                        className="h-6 text-xs px-2"
+                        className="h-auto min-h-8 max-w-full whitespace-normal px-2 text-xs"
                         onClick={() => {
+                          setGithubInstallError(null);
                           setGithubInstallStatus(
                             GithubInstallStatus.WAIT_INPUT,
                           );
@@ -1662,29 +1725,6 @@ function AddExtensionContent() {
                         </div>
                       </div>
                     )}
-
-                    <Button
-                      className="w-full"
-                      onClick={handleGithubSkillConfirm}
-                      disabled={extensionsReached}
-                    >
-                      {t('common.confirm')}
-                    </Button>
-                  </div>
-                )}
-
-                {githubInstallStatus === GithubInstallStatus.INSTALLING && (
-                  <div className="flex items-center gap-2 text-sm text-(--lb-link)">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{t('plugins.installing')}</span>
-                  </div>
-                )}
-
-                {githubInstallStatus ===
-                  GithubInstallStatus.SKILL_INSTALLING && (
-                  <div className="flex items-center gap-2 text-sm text-(--lb-link)">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{t('skills.installing')}</span>
                   </div>
                 )}
 
@@ -1704,13 +1744,47 @@ function AddExtensionContent() {
                       variant="outline"
                       size="sm"
                       className="w-full"
-                      onClick={resetGithubState}
+                      onClick={() => {
+                        setGithubInstallError(null);
+                        setGithubInstallStatus(GithubInstallStatus.WAIT_INPUT);
+                      }}
                     >
                       {t('common.retry')}
                     </Button>
                   </div>
                 )}
               </div>
+              {(confirmPlugin || confirmSkill) && (
+                <div className="shrink-0 space-y-2 px-4 pb-4">
+                  {githubInstallError && (
+                    <p
+                      role="alert"
+                      className="text-sm text-destructive wrap-anywhere"
+                    >
+                      {githubInstallError}
+                    </p>
+                  )}
+                  {installingPlugin || installingSkill ? (
+                    <div
+                      role="status"
+                      className="flex min-h-10 items-center justify-center gap-2 rounded-(--lb-radius-button) bg-muted text-sm text-(--lb-link)"
+                    >
+                      <Loader2 className="size-4 animate-spin" />
+                      {installingSkill
+                        ? t('skills.installing')
+                        : t('plugins.installing')}
+                    </div>
+                  ) : (
+                    <Button
+                      className="w-full"
+                      onClick={installFromGithub}
+                      disabled={extensionsReached}
+                    >
+                      {t('common.confirm')}
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </PopoverContent>
@@ -1745,10 +1819,13 @@ function AddExtensionContent() {
           }
         }}
       >
-        <DialogContent className="w-[calc(100vw-2rem)] sm:w-[500px] sm:max-w-[500px] max-h-[80vh] p-4 sm:p-6 overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-4">
-              <Download className="size-6" />
+        <DialogContent
+          {...installFocus}
+          className="w-[calc(100vw-2rem)] sm:w-[500px] sm:max-w-[500px] max-h-[80vh] p-4 sm:p-6 overflow-y-auto"
+        >
+          <DialogHeader className="text-left">
+            <DialogTitle className="flex items-center gap-2 pr-6 text-left leading-snug">
+              <Download className="size-5 shrink-0" />
               <span>
                 {t('addExtension.installTitle', {
                   type: extensionTypeLabel(installExtensionType),
@@ -1758,8 +1835,8 @@ function AddExtensionContent() {
           </DialogHeader>
 
           {pluginInstallStatus === PluginInstallStatus.ASK_CONFIRM && (
-            <div className="mt-4 space-y-3">
-              <p>
+            <div className="min-w-0 space-y-3 wrap-anywhere">
+              <p className="text-sm leading-relaxed text-muted-foreground">
                 {t('addExtension.installConfirm', {
                   type: extensionTypeLabel(installExtensionType),
                   name: installInfo.plugin_label || installInfo.plugin_name,
@@ -1827,7 +1904,7 @@ function AddExtensionContent() {
             </p>
           )}
 
-          <DialogFooter>
+          <DialogFooter className="flex-row flex-wrap justify-end">
             {pluginInstallStatus === PluginInstallStatus.ASK_CONFIRM && (
               <>
                 <Button variant="outline" onClick={() => setModalOpen(false)}>
@@ -1870,8 +1947,11 @@ function AddExtensionContent() {
           }
         }}
       >
-        <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-xl max-h-[85vh] overflow-y-auto p-4 sm:p-6">
-          <DialogHeader>
+        <DialogContent
+          onCloseAutoFocus={returnToManualButton}
+          className="w-[calc(100vw-2rem)] sm:max-w-xl max-h-[85vh] overflow-y-auto p-4 sm:p-6"
+        >
+          <DialogHeader className="text-left">
             <DialogTitle className="flex items-center gap-2">
               <FileArchive className="size-5" />
               <span>{t('plugins.localPreview.title')}</span>
@@ -1905,8 +1985,11 @@ function AddExtensionContent() {
           }
         }}
       >
-        <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-3xl max-h-[85vh] overflow-y-auto p-4 sm:p-6">
-          <DialogHeader>
+        <DialogContent
+          onCloseAutoFocus={returnToManualButton}
+          className="w-[calc(100vw-2rem)] sm:max-w-3xl max-h-[85vh] overflow-y-auto p-4 sm:p-6"
+        >
+          <DialogHeader className="text-left">
             <DialogTitle className="flex items-center gap-2">
               <FileArchive className="size-5" />
               <span>{t('skills.uploadZip')}</span>

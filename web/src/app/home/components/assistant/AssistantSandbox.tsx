@@ -268,11 +268,12 @@ export default function AssistantSandbox() {
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={() =>
                 void change(() => backendClient.resetAssistantSandbox())
               }
             >
-              {t('common.confirm')}
+              {t('assistant.sandbox.reset')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

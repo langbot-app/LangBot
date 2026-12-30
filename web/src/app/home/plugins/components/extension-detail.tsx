@@ -3,6 +3,16 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { type LucideIcon, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 export function ExtensionHeading({
@@ -93,11 +103,15 @@ export function useExtensionTab(fallback: string) {
 export function ExtensionDelete({
   title,
   hint,
-  onDelete,
+  children,
+  open,
+  onOpenChange,
 }: {
   title: string;
   hint: string;
-  onDelete: () => void;
+  children: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -106,15 +120,69 @@ export function ExtensionDelete({
         <p className="text-sm font-medium">{title}</p>
         <p className="text-sm text-muted-foreground">{hint}</p>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        className="text-destructive hover:text-destructive"
-        onClick={onDelete}
-      >
-        <Trash2 />
-        {t('common.delete')}
-      </Button>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            className="text-destructive hover:text-destructive"
+          >
+            <Trash2 />
+            {t('common.delete')}
+          </Button>
+        </DialogTrigger>
+        {children}
+      </Dialog>
     </div>
+  );
+}
+
+export function ExtensionDeletePrompt({
+  title,
+  name,
+  description,
+  onConfirm,
+}: {
+  title: string;
+  name: string;
+  description: string;
+  onConfirm: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [pending, setPending] = useState(false);
+
+  return (
+    <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
+      <DialogHeader className="text-left">
+        <DialogTitle className="pr-6 leading-snug wrap-anywhere">
+          {title}
+        </DialogTitle>
+        <DialogDescription className="wrap-anywhere">
+          <span className="mb-1 block font-medium text-foreground">{name}</span>
+          {description}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter className="flex-row flex-wrap justify-end">
+        <DialogClose asChild>
+          <Button variant="outline" disabled={pending}>
+            {t('common.cancel')}
+          </Button>
+        </DialogClose>
+        <Button
+          variant="destructive"
+          disabled={pending}
+          onClick={async () => {
+            setPending(true);
+            try {
+              await onConfirm();
+            } finally {
+              setPending(false);
+            }
+          }}
+        >
+          {pending ? t('plugins.deleting') : t('common.confirmDelete')}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
   );
 }

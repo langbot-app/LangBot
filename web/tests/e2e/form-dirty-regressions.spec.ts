@@ -100,6 +100,7 @@ async function setup(page: Page, kind: 'agent' | 'pipeline' = 'agent') {
   await page.goto(
     `/home/${kind === 'agent' ? 'agents' : 'pipelines'}?id=${kind}-draft`,
   );
+  await page.getByTestId('processor-open-settings').click();
   const input = page.locator('textarea[name="instruction"]');
   await expect(input).toHaveValue('Original instruction');
   return {

@@ -1,6 +1,8 @@
 export const knowledgeTasks = {
   'zh-Hans': {
     task: '任务',
+    libraryLimit:
+      '当前工作区的知识库数量已达上限（{{max}} 个）。请联系工作区管理员调整额度。',
     runOrder: '最近五次运行，从左到右由早到晚',
     firstImport: '上传资料，处理完成后用「检索测试」试试能否找到答案。',
     full_text: '全文检索',
@@ -17,6 +19,8 @@ export const knowledgeTasks = {
   },
   'zh-Hant': {
     task: '任務',
+    libraryLimit:
+      '目前工作區的知識庫數量已達上限（{{max}} 個）。請聯絡工作區管理員調整額度。',
     runOrder: '最近五次執行，由左至右從舊到新',
     firstImport: '上傳資料，處理完成後用「檢索測試」試試能否找到答案。',
     full_text: '全文檢索',
@@ -33,6 +37,8 @@ export const knowledgeTasks = {
   },
   'en-US': {
     task: 'Task',
+    libraryLimit:
+      'This workspace has reached its knowledge base limit ({{max}}). Ask a workspace administrator to raise it.',
     runOrder: 'Last five runs, oldest on the left',
     firstImport:
       'Upload a document. Once it has been processed, use Retrieve Test to see what the knowledge base finds.',
@@ -50,6 +56,8 @@ export const knowledgeTasks = {
   },
   'ja-JP': {
     task: 'タスク',
+    libraryLimit:
+      'このワークスペースのナレッジベース数が上限（{{max}} 件）に達しました。管理者に上限の引き上げを依頼してください。',
     runOrder: '直近 5 回の実行。左から古い順',
     firstImport:
       '資料をアップロードし、処理が終わったら検索テストで内容を確認してください。',
@@ -67,6 +75,8 @@ export const knowledgeTasks = {
   },
   'ko-KR': {
     task: '작업',
+    libraryLimit:
+      '이 워크스페이스의 지식 베이스 수가 한도({{max}}개)에 도달했습니다. 워크스페이스 관리자에게 한도 상향을 요청하세요.',
     runOrder: '최근 5회 실행, 왼쪽부터 오래된 순서',
     firstImport:
       '문서를 업로드한 후 처리가 끝나면 검색 테스트에서 원하는 내용을 찾을 수 있는지 확인하세요.',
@@ -84,6 +94,8 @@ export const knowledgeTasks = {
   },
   'es-ES': {
     task: 'Tarea',
+    libraryLimit:
+      'Se ha alcanzado el límite de bases de conocimiento de este espacio ({{max}}). Pide al administrador que lo amplíe.',
     runOrder: 'Últimas cinco ejecuciones, de la más antigua a la más reciente',
     firstImport:
       'Sube un documento. Una vez procesado, prueba la búsqueda para comprobar los resultados.',
@@ -102,6 +114,8 @@ export const knowledgeTasks = {
   },
   'pt-BR': {
     task: 'Tarefa',
+    libraryLimit:
+      'O limite de bases de conhecimento deste espaço ({{max}}) foi atingido. Peça ao administrador para aumentar o limite.',
     runOrder: 'Últimas cinco execuções, da mais antiga à mais recente',
     firstImport:
       'Envie um documento. Após o processamento, teste a pesquisa para verificar os resultados.',
@@ -120,6 +134,8 @@ export const knowledgeTasks = {
   },
   'ru-RU': {
     task: 'Задача',
+    libraryLimit:
+      'Достигнут лимит баз знаний в рабочем пространстве ({{max}}). Попросите администратора увеличить лимит.',
     runOrder: 'Последние пять запусков, от старых к новым слева направо',
     firstImport:
       'Загрузите документ. После обработки воспользуйтесь тестовым поиском, чтобы проверить результаты.',
@@ -137,6 +153,8 @@ export const knowledgeTasks = {
   },
   'vi-VN': {
     task: 'Tác vụ',
+    libraryLimit:
+      'Không gian làm việc đã đạt giới hạn cơ sở tri thức ({{max}}). Hãy liên hệ với quản trị viên để tăng giới hạn.',
     runOrder: 'Năm lần chạy gần đây, cũ nhất ở bên trái',
     firstImport:
       'Tải tài liệu lên. Sau khi xử lý xong, hãy thử tìm kiếm để xem kết quả.',
@@ -154,6 +172,8 @@ export const knowledgeTasks = {
   },
   'th-TH': {
     task: 'งาน',
+    libraryLimit:
+      'จำนวนฐานความรู้ในพื้นที่ทำงานนี้ถึงขีดจำกัดแล้ว ({{max}}) โปรดขอให้ผู้ดูแลพื้นที่ทำงานเพิ่มขีดจำกัด',
     runOrder: 'การทำงานห้าครั้งล่าสุด เริ่มจากครั้งเก่าสุดด้านซ้าย',
     firstImport:
       'อัปโหลดเอกสาร เมื่อประมวลผลเสร็จแล้วให้ทดสอบการค้นหาเพื่อดูผลลัพธ์',

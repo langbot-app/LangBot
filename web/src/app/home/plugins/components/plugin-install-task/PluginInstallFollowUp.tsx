@@ -22,7 +22,7 @@ const TONE: Record<
       'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/30',
     title: 'text-green-700 dark:text-green-300',
     icon: 'text-green-600 dark:text-green-400',
-    row: 'text-green-800 hover:bg-green-100/80 focus-visible:ring-green-500 dark:text-green-200 dark:hover:bg-green-900/30',
+    row: 'rounded-lg text-foreground hover:bg-muted focus-visible:ring-ring',
   },
   attention: {
     banner: 'border-amber-500/50 bg-amber-500/5',

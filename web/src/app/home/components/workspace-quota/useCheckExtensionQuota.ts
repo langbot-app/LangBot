@@ -7,9 +7,11 @@ import type { WorkspaceQuotaItem } from './useWorkspaceQuotaStatus';
 // A different tab can fill the last slot while the user edits a draft.
 export function useCheckExtensionQuota(extensionQuota: WorkspaceQuotaItem) {
   const { t } = useTranslation();
-  return async function checkExtensionsLimit(): Promise<boolean> {
+  return async function checkExtensionsLimit(
+    reportError: (message: string) => void = toast.error,
+  ): Promise<boolean> {
     if (extensionQuota.loading) {
-      toast.error(t('limitation.quotaCheckFailed'));
+      reportError(t('limitation.quotaCheckFailed'));
       return false;
     }
     const maxExtensions = extensionQuota.max;
@@ -25,13 +27,13 @@ export function useCheckExtensionQuota(extensionQuota: WorkspaceQuotaItem) {
         (mcpResp.servers?.length ?? 0) +
         (skillsResp.skills?.length ?? 0);
       if (total >= maxExtensions) {
-        toast.error(
+        reportError(
           t('limitation.maxExtensionsReached', { max: maxExtensions }),
         );
         return false;
       }
     } catch {
-      toast.error(t('limitation.quotaCheckFailed'));
+      reportError(t('limitation.quotaCheckFailed'));
       return false;
     }
     return true;

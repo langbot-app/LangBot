@@ -1,10 +1,12 @@
 import { useTranslation } from 'react-i18next';
-import { Check } from 'lucide-react';
+import { Check, ExternalLink } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import type { Agent, Bot } from '@/app/infra/entities/api';
+import type { useScheduleResources } from './useScheduleResources';
 import {
   BotOption,
   ProcessorOption,
@@ -84,21 +86,67 @@ export function ActionKinds({
 export default function ActionFields({
   draft,
   set,
-  agents,
-  bots,
+  resources,
+  problem,
   canGroup,
   showKinds = true,
 }: {
   draft: ScheduleDraft;
   set: Set;
-  agents: Agent[];
-  bots: Bot[];
+  resources: ReturnType<typeof useScheduleResources>;
+  problem: string | null;
   canGroup: boolean;
   showKinds?: boolean;
 }) {
   const { t } = useTranslation();
   const inChat = draft.action_type !== 'agent';
-  const agentOptions = agents
+  const { agents, bots, refresh } = resources;
+  const error = (key: string) =>
+    problem === 'schedules.errors.' + key ? t(problem) : undefined;
+  const kinds = showKinds && <ActionKinds draft={draft} set={set} />;
+  const unavailable = (bot: boolean) => {
+    const items = bot ? bots : agents;
+    if (items === undefined)
+      return (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t('common.loading')}
+        </p>
+      );
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-(--lb-radius-card) bg-muted p-4">
+        <p role="status" className="basis-full text-sm">
+          {items === null
+            ? t('common.loadFailed')
+            : bot
+              ? t('schedules.noBots')
+              : t('bots.noTargetFound')}
+        </p>
+        {items !== null && (
+          <Button asChild variant="outline" size="sm">
+            <Link
+              to={bot ? '/home/bots?id=new' : '/home/agents?id=new'}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {bot ? t('bots.createBot') : t('processorUx.createAgent')}{' '}
+              <ExternalLink />
+            </Link>
+          </Button>
+        )}
+        <Button type="button" variant="ghost" size="sm" onClick={refresh}>
+          {t(items === null ? 'common.retry' : 'common.refresh')}
+        </Button>
+      </div>
+    );
+  };
+  if (inChat && !bots?.length)
+    return (
+      <>
+        {kinds}
+        {unavailable(true)}
+      </>
+    );
+  const agentOptions = (agents ?? [])
     .filter(
       (agent) => agent.kind === 'agent' || agent.kind === 'event_processor',
     )
@@ -112,8 +160,17 @@ export default function ActionFields({
         />
       ),
     }));
-  const agentPicker = (
-    <Field label={t('schedules.agent')}>
+  if (!inChat && !agentOptions.length)
+    return (
+      <>
+        {kinds}
+        {unavailable(false)}
+      </>
+    );
+  const agentPicker = !agentOptions.length ? (
+    unavailable(false)
+  ) : (
+    <Field label={t('schedules.agent')} error={error('agent')}>
       <Choice
         label={t('schedules.agent')}
         value={draft.agent_uuid}
@@ -126,27 +183,24 @@ export default function ActionFields({
 
   return (
     <>
-      {showKinds && <ActionKinds draft={draft} set={set} />}
+      {kinds}
 
-      {inChat && (
+      {inChat && bots && (
         <div className="grid gap-4">
-          <Field label={t('schedules.bot')}>
-            {bots.length ? (
-              <Choice
-                label={t('schedules.bot')}
-                value={draft.bot_uuid}
-                onChange={(value) => set('bot_uuid', value)}
-                placeholder={t('schedules.selectBot')}
-                options={bots.map((bot) => ({
-                  value: bot.uuid || '',
-                  label: <BotOption bot={bot} />,
-                }))}
-              />
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {t('schedules.noBots')}
-              </p>
-            )}
+          <Field label={t('schedules.bot')} error={error('bot')}>
+            <Choice
+              label={t('schedules.bot')}
+              value={draft.bot_uuid}
+              onChange={(value) => {
+                if (value !== draft.bot_uuid) set('target_id', '');
+                set('bot_uuid', value);
+              }}
+              placeholder={t('schedules.selectBot')}
+              options={bots.map((bot) => ({
+                value: bot.uuid || '',
+                label: <BotOption bot={bot} />,
+              }))}
+            />
           </Field>
           <ProactiveNotice
             adapter={bots.find((bot) => bot.uuid === draft.bot_uuid)?.adapter}
@@ -159,8 +213,10 @@ export default function ActionFields({
                 : t('schedules.sendTo')
             }
             hint={t('schedules.targetHint')}
+            error={error('target')}
           >
             <SessionSelector
+              disabled={!draft.bot_uuid}
               ariaLabel={t('schedules.targetId')}
               botUuids={draft.bot_uuid ? [draft.bot_uuid] : []}
               value={
@@ -206,10 +262,15 @@ export default function ActionFields({
         <Field
           label={t('schedules.sandboxGroup')}
           htmlFor="schedule-sandbox-group"
+          error={error('sandboxGroup')}
           hint={t('schedules.sandboxGroupHint')}
         >
           <Input
             id="schedule-sandbox-group"
+            aria-invalid={!!error('sandboxGroup')}
+            aria-describedby={
+              error('sandboxGroup') ? 'schedule-sandbox-group-error' : undefined
+            }
             value={draft.sandbox_group}
             onChange={(event) => set('sandbox_group', event.target.value)}
             autoComplete="off"
@@ -219,7 +280,11 @@ export default function ActionFields({
       )}
 
       {draft.action_type === 'bot_message' ? (
-        <Field label={t('schedules.message')} htmlFor="schedule-message">
+        <Field
+          label={t('schedules.message')}
+          htmlFor="schedule-message"
+          error={error('message')}
+        >
           <Textarea
             id="schedule-message"
             rows={4}
@@ -232,6 +297,7 @@ export default function ActionFields({
         <Field
           label={t('schedules.prompt')}
           htmlFor="schedule-prompt"
+          error={error('prompt')}
           hint={
             draft.action_type === 'conversation'
               ? t('schedules.instructionHint')

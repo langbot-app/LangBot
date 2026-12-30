@@ -170,7 +170,7 @@ export default function SystemStatusCard({
       </Card>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+        <DialogContent className="max-h-[85dvh] overflow-hidden flex flex-col max-sm:p-4 sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t('monitoring.systemStatus')}</DialogTitle>
           </DialogHeader>
@@ -282,12 +282,14 @@ export default function SystemStatusCard({
                               </span>
                             </p>
                           )}
-                          <p>
-                            {t('monitoring.boxProfile')}:{' '}
-                            <span className="text-foreground font-mono">
-                              {boxStatus.profile}
-                            </span>
-                          </p>
+                          {boxStatus.profile && (
+                            <p>
+                              {t('monitoring.boxProfile')}:{' '}
+                              <span className="text-foreground font-mono">
+                                {boxStatus.profile}
+                              </span>
+                            </p>
+                          )}
                           {boxOk && boxStatus.active_sessions !== undefined && (
                             <p>
                               {t('monitoring.boxSandboxes')}:{' '}

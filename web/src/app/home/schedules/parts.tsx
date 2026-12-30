@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Bot,
@@ -325,19 +325,47 @@ export function Field({
   hint,
   children,
   htmlFor,
+  error,
 }: {
   label: string;
   hint?: ReactNode;
   children: ReactNode;
   htmlFor?: string;
+  error?: string;
 }) {
+  const field = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!error) return;
+    field.current?.scrollIntoView({ block: 'nearest' });
+    field.current
+      ?.querySelector<HTMLElement>('input,textarea,[role="combobox"]')
+      ?.focus({ preventScroll: true });
+  }, [error]);
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-1.5 wrap-anywhere">
+    <div
+      ref={field}
+      className={cn(
+        'grid min-w-0 grid-cols-1 gap-1.5 wrap-anywhere scroll-my-4',
+        error &&
+          '[&_input]:border-destructive [&_textarea]:border-destructive [&_[role=combobox]]:border-destructive',
+      )}
+    >
       <label htmlFor={htmlFor} className="text-sm font-medium">
         {label}
       </label>
       {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {error && (
+        <p
+          id={htmlFor ? htmlFor + '-error' : undefined}
+          role="status"
+          className="text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+      {hint && !error && (
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      )}
     </div>
   );
 }

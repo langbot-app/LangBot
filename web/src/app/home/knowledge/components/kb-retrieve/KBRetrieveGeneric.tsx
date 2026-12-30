@@ -7,8 +7,7 @@ import type {
   KnowledgeBaseFile,
   RetrieveResult,
 } from '@/app/infra/entities/api';
-import { CustomApiError } from '@/app/infra/entities/common';
-import { toast } from 'sonner';
+import { knowledgeErrorMessage } from '../../knowledge-error';
 import { DocumentMarkdown } from '../kb-docs/DocumentReader';
 
 interface KBRetrieveGenericProps {
@@ -42,20 +41,28 @@ export default function KBRetrieveGeneric({
   const [results, setResults] = useState<RetrieveResult[]>([]);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState('');
 
   const handleRetrieve = async () => {
     if (disabled || loading || !query.trim()) return;
 
     setLoading(true);
+    setFailure('');
     try {
       setResults([]);
       setSearched(false);
       const response = await retrieveFunction(kbId, query);
+      if (!Array.isArray(response?.results)) {
+        setFailure(t('common.loadFailed'));
+        return;
+      }
       setResults(response.results);
       setSearched(true);
     } catch (error) {
-      console.error('Retrieve failed:', error);
-      toast.error(t('knowledge.retrieveError') + (error as CustomApiError).msg);
+      const detail = knowledgeErrorMessage(error);
+      setFailure(
+        detail ? t('knowledge.retrieveError') + detail : t('common.loadFailed'),
+      );
     } finally {
       setLoading(false);
     }
@@ -109,7 +116,10 @@ export default function KBRetrieveGeneric({
           aria-label={t('knowledge.queryPlaceholder')}
           disabled={disabled}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setFailure('');
+          }}
           placeholder={t('knowledge.queryPlaceholder')}
         />
         <Button type="submit" disabled={disabled || loading || !query.trim()}>
@@ -117,6 +127,12 @@ export default function KBRetrieveGeneric({
           {t('knowledge.query')}
         </Button>
       </form>
+
+      {failure && (
+        <p role="alert" className="text-sm text-destructive wrap-anywhere">
+          {failure}
+        </p>
+      )}
 
       <div aria-live="polite" className="space-y-6">
         {searched && results.length === 0 && !loading && (

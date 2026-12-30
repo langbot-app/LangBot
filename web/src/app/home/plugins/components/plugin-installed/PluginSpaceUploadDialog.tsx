@@ -1,5 +1,6 @@
 import { spaceLink } from '@/lib/space-link';
-import { useEffect, useMemo, useState } from 'react';
+import { useLibraryDialogFocus } from '@/app/home/components/space-share/useLibraryDialogFocus';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
@@ -190,6 +191,16 @@ export default function PluginSpaceUploadDialog({
 
   // Stepper state: 1 = Plugin Info Confirmation, 2 = Release Notes, 3 = Review & Upload
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
+  const dialogFocus = useLibraryDialogFocus();
+  const stepContent = useRef<HTMLDivElement>(null);
+  const previousStep = useRef(currentStep);
+  useEffect(() => {
+    if (open && previousStep.current !== currentStep && stepContent.current) {
+      stepContent.current.scrollTop = 0;
+      stepContent.current.focus({ preventScroll: true });
+    }
+    previousStep.current = currentStep;
+  }, [currentStep, open]);
 
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -363,9 +374,13 @@ export default function PluginSpaceUploadDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="sm:max-w-2xl p-0 gap-0 overflow-hidden flex flex-col h-[700px] max-h-[88vh]">
+      <DialogContent
+        {...dialogFocus}
+        hideCloseButton={busy}
+        className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+      >
         {/* Dialog Header */}
-        <DialogHeader className="px-6 pt-5 pb-2 shrink-0">
+        <DialogHeader className="max-h-[26dvh] shrink-0 overflow-y-auto px-4 pt-4 pb-2 text-left wrap-anywhere sm:px-6 sm:pt-5">
           <DialogTitle className="flex items-center gap-2 pr-6 text-base">
             <Upload className="size-4 text-primary" />
             {t('plugins.spaceUpload.title')}
@@ -382,7 +397,7 @@ export default function PluginSpaceUploadDialog({
 
         {/* Stepper Progress */}
         {prerequisitesMet && !loadingConfig && !loadError && (
-          <div className="px-6 pt-1 pb-3 shrink-0">
+          <div className="shrink-0 px-4 pt-1 pb-3 sm:px-6">
             <div className="flex items-center justify-center gap-4 sm:gap-9">
               {steps.map((step, idx) => {
                 const stepNum = idx + 1;
@@ -395,7 +410,13 @@ export default function PluginSpaceUploadDialog({
                   >
                     <button
                       type="button"
-                      disabled={busy || loadingConfig}
+                      disabled={
+                        busy ||
+                        loadingConfig ||
+                        isActive ||
+                        stepNum === 3 ||
+                        uploadStatus === 'success'
+                      }
                       onClick={() => {
                         if (stepNum === 1) {
                           setCurrentStep(1);
@@ -407,7 +428,7 @@ export default function PluginSpaceUploadDialog({
                         }
                       }}
                       aria-current={isActive ? 'step' : undefined}
-                      className="flex flex-col items-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors sm:flex-row"
+                      className="flex min-w-0 cursor-pointer flex-col items-center gap-2 wrap-anywhere transition-colors disabled:cursor-default sm:flex-row"
                     >
                       <div
                         className={cn(
@@ -446,7 +467,13 @@ export default function PluginSpaceUploadDialog({
         )}
 
         {/* Dialog Body Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 flex flex-col">
+        <div
+          ref={stepContent}
+          tabIndex={-1}
+          aria-label={steps[currentStep - 1].title}
+          role="region"
+          className="flex min-h-0 flex-auto flex-col overflow-y-auto overscroll-contain px-4 py-3 wrap-anywhere outline-none sm:px-6 sm:py-4"
+        >
           {loadingConfig ? (
             <div className="flex flex-col items-center justify-center flex-1 py-12 gap-2 text-muted-foreground">
               <Loader2 className="size-6 animate-spin text-primary" />
@@ -1151,10 +1178,7 @@ export default function PluginSpaceUploadDialog({
                           size="sm"
                           variant="outline"
                           className="text-xs"
-                          onClick={() => {
-                            onUploaded?.();
-                            onOpenChange(false);
-                          }}
+                          onClick={() => onOpenChange(false)}
                         >
                           {t('plugins.spaceUpload.finishAndClose')}
                         </Button>
@@ -1189,7 +1213,7 @@ export default function PluginSpaceUploadDialog({
                         </p>
                       </div>
 
-                      <div className="flex items-center justify-center gap-2 pt-2">
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                         {uploadError.type === 'pendingReview' ? (
                           <>
                             <Button
@@ -1278,7 +1302,7 @@ export default function PluginSpaceUploadDialog({
         </div>
 
         {/* Dialog Footer */}
-        <DialogFooter className="px-6 py-4 shrink-0">
+        <DialogFooter className="shrink-0 border-t border-border/70 px-4 py-3 empty:hidden sm:px-6 sm:py-4">
           {!prerequisitesMet && !loadingConfig && !loadError ? (
             <div className="flex items-center justify-end w-full gap-2">
               <Button
@@ -1304,29 +1328,13 @@ export default function PluginSpaceUploadDialog({
               </Button>
             </div>
           ) : currentStep === 3 ? (
-            <div className="flex items-center justify-between w-full text-xs text-muted-foreground">
-              <span className="text-[11px] text-muted-foreground">
-                {uploadStatus === 'uploading'
-                  ? t('plugins.spaceUpload.syncingHint')
-                  : ''}
+            uploadStatus === 'uploading' && (
+              <span className="text-xs text-muted-foreground">
+                {t('plugins.spaceUpload.syncingHint')}
               </span>
-              {uploadStatus !== 'uploading' && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="text-xs text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    if (uploadStatus === 'success') onUploaded?.();
-                    onOpenChange(false);
-                  }}
-                >
-                  {t('common.close')}
-                </Button>
-              )}
-            </div>
+            )
           ) : (
-            <div className="flex items-center justify-between w-full">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <div>
                 {currentStep === 2 && (
                   <Button
@@ -1342,7 +1350,7 @@ export default function PluginSpaceUploadDialog({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 <Button
                   type="button"
                   variant="outline"

@@ -132,9 +132,12 @@ export default function ProcessorDetailWorkbench({
     if (debug !== debugFirst) setFocus({ key: location.key, debug });
   }
   const panel = useRef<HTMLDivElement>(null);
+  const fromOverview = useRef(false);
   const section = searchParams.get('section');
 
   function selectTab(next: string, focus?: ProcessorFocus) {
+    fromOverview.current =
+      !!focus && !!document.activeElement?.matches(':focus-visible');
     setSearchParams(
       (current) => {
         const params = new URLSearchParams(current);
@@ -155,11 +158,29 @@ export default function ProcessorDetailWorkbench({
         ? '[data-guide$="-form-debug"]'
         : section === 'tools'
           ? '[data-guide="agent-sections"],[data-guide="pipeline-section-extensions"]'
-          : '[data-testid="agent-config"],[data-testid="chat-config"]';
+          : summary?.kind === 'agent' || summary?.kind === 'pipeline'
+            ? '[data-testid="agent-config"],[data-testid="chat-config"]'
+            : '[data-guide$="-form-config"]';
     // The runner form is rendered after its schema arrives.
     function reveal() {
       const element = root?.querySelector<HTMLElement>(target);
       if (!element) return false;
+      // The overview button unmounts on activation. Move keyboard navigation
+      // to the requested pane without taking focus from the tabs or a dialog.
+      if (
+        fromOverview.current &&
+        (document.activeElement === document.body ||
+          document.activeElement?.closest('[data-testid="processor-overview"]'))
+      ) {
+        const control = element.querySelector<HTMLElement>(
+          tab === 'debug'
+            ? 'textarea:enabled, input:enabled:not([type="file"]):not([type="hidden"])'
+            : 'button:enabled, input:enabled:not([type="hidden"])',
+        );
+        if (!control) element.tabIndex = -1;
+        (control ?? element).focus({ preventScroll: true });
+      }
+      fromOverview.current = false;
       element.scrollIntoView({ block: 'start' });
       return true;
     }

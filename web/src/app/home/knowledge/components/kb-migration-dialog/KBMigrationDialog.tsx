@@ -13,6 +13,7 @@ import { httpClient } from '@/app/infra/http/HttpClient';
 import { useAsyncTask, AsyncTaskStatus } from '@/hooks/useAsyncTask';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
+import { knowledgeErrorMessage } from '../../knowledge-error';
 
 interface KBMigrationDialogProps {
   open: boolean;
@@ -32,23 +33,30 @@ export default function KBMigrationDialog({
   const { t } = useTranslation();
   const [dismissing, setDismissing] = useState(false);
 
+  const [install, setInstall] = useState(true);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState('');
   const asyncTask = useAsyncTask({
     onSuccess: () => {
       toast.success(t('knowledge.migration.success'));
       onOpenChange(false);
       onMigrationComplete();
     },
-    onError: (error) => {
-      toast.error(`${t('knowledge.migration.error')}${error}`);
-    },
   });
 
   const handleMigration = async (installPlugin: boolean) => {
+    if (isRunning || dismissing) return;
+    setInstall(installPlugin);
+    setStarting(true);
+    setStartError('');
+    asyncTask.reset();
     try {
       const resp = await httpClient.executeRagMigration(installPlugin);
       asyncTask.startTask(resp.task_id);
-    } catch {
-      toast.error(t('knowledge.migration.error'));
+    } catch (cause) {
+      setStartError(knowledgeErrorMessage(cause) || t('common.error'));
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -64,18 +72,22 @@ export default function KBMigrationDialog({
     }
   };
 
-  const isRunning = asyncTask.status === AsyncTaskStatus.RUNNING;
-  const isError = asyncTask.status === AsyncTaskStatus.ERROR;
+  const isRunning = starting || asyncTask.status === AsyncTaskStatus.RUNNING;
+  const error = startError || asyncTask.error;
+  const isError = !!error || asyncTask.status === AsyncTaskStatus.ERROR;
   const totalCount = internalKbCount + externalKbCount;
 
   return (
     <Dialog
       open={open}
       onOpenChange={(v) => {
-        if (!isRunning) onOpenChange(v);
+        if (!isRunning && !dismissing) onOpenChange(v);
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-md">
+      <DialogContent
+        hideCloseButton={isRunning || dismissing}
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-md"
+      >
         <DialogHeader className="text-start">
           <DialogTitle className="pe-5">
             {t('knowledge.migration.title')}
@@ -104,13 +116,13 @@ export default function KBMigrationDialog({
           )}
 
           {isError && (
-            <div className="space-y-2">
+            <div role="alert" className="space-y-2">
               <p className="text-sm text-destructive">
                 {t('knowledge.migration.error')}
               </p>
-              {asyncTask.error && (
+              {error && (
                 <p className="max-h-36 overflow-y-auto rounded bg-muted p-2 text-xs wrap-anywhere text-muted-foreground">
-                  {asyncTask.error}
+                  {error}
                 </p>
               )}
             </div>
@@ -121,6 +133,7 @@ export default function KBMigrationDialog({
           {!isRunning && !isError && (
             <>
               <Button
+                disabled={dismissing}
                 onClick={() => handleMigration(true)}
                 className="h-auto min-h-10 w-full whitespace-normal wrap-anywhere"
               >
@@ -128,6 +141,7 @@ export default function KBMigrationDialog({
               </Button>
               <Button
                 variant="outline"
+                disabled={dismissing}
                 onClick={() => handleMigration(false)}
                 className="h-auto min-h-10 w-full whitespace-normal wrap-anywhere"
               >
@@ -140,7 +154,8 @@ export default function KBMigrationDialog({
           )}
           {isError && (
             <Button
-              onClick={() => handleMigration(true)}
+              disabled={dismissing}
+              onClick={() => handleMigration(install)}
               className="h-auto min-h-10 w-full whitespace-normal wrap-anywhere"
             >
               {t('knowledge.migration.retry')}

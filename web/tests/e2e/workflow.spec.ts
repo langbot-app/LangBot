@@ -862,6 +862,19 @@ test.describe('on a phone', () => {
     expect(card.y).toBeGreaterThanOrEqual(above.y);
     expect(card.y).toBeLessThan(above.y + above.height);
 
+    const actions = page.getByTestId('step-actions');
+    await expect(actions).toBeInViewport({ ratio: 1 });
+    const dock = (await actions.boundingBox())!;
+    expect(dock.y).toBeGreaterThanOrEqual(above.y + above.height - 1);
+    expect(dock.y + dock.height).toBeLessThanOrEqual(panel.y + 1);
+    expect(card.y + card.height).toBeLessThanOrEqual(dock.y);
+    await expect(page.getByTestId('add-start')).toBeInViewport({ ratio: 1 });
+    await actions.getByRole('button', { name: 'Add the next step' }).tap();
+    const search = page.getByPlaceholder('Search steps');
+    await expect(search).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveCount(0);
+
     // One pane at a time.
     await testRun.tap();
     await expect(testRun).toHaveAttribute('aria-pressed', 'true');
@@ -1008,4 +1021,84 @@ test('schedule targets and the send step pick chats, or keep a variable', async 
   await expect(panel.getByTestId('template-field')).toHaveCount(2);
   await panel.getByRole('button', { name: 'Pick a chat' }).click();
   await expect(panel.getByTestId('template-field')).toHaveCount(1);
+});
+
+test('template filters clear the previous action and a phone-to-desktop resize keeps the canvas readable', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const start = step('start', 'start', { type: 'message' });
+  await mockWorkflow(page, { nodes: [start], edges: [] });
+  const item = {
+    workflow_id: 'welcome',
+    author: 'qa',
+    name: 'welcome',
+    label: { en_US: 'Welcome' },
+    description: { en_US: 'Welcome a member' },
+    version: 1,
+    use_count: 4,
+    summary: {
+      triggers: ['message'],
+      steps: ['reply'],
+      step_count: 2,
+      requirements: [],
+      settings: [],
+    },
+  };
+  let failDetail = true;
+  await page.route('**/api/v1/space-share/workflows/library**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/qa/welcome')) {
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: failDetail
+            ? {}
+            : {
+                workflow: {
+                  ...item,
+                  graph: {
+                    nodes: [
+                      start,
+                      step('welcome', 'reply', { text: 'Hello' }, 0, 205),
+                    ],
+                    edges: [{ from: 'start', to: 'welcome' }],
+                  },
+                },
+              },
+        },
+      });
+    }
+    const workflows = url.searchParams.get('q') ? [] : [item];
+    return route.fulfill({ json: { code: 0, data: { workflows } } });
+  });
+  await page.goto('/home/workflows?id=workflow-1');
+  await page.getByTestId('workflow-market-browse').click();
+  const dialog = page.getByTestId('workflow-library-dialog');
+  const apply = dialog.getByTestId('workflow-market-use');
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(apply).toHaveCount(0);
+  failDetail = false;
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await expect(apply).toBeEnabled();
+  const search = dialog.getByTestId('workflow-market-search');
+  await search.fill('unavailable');
+  await expect(dialog.getByText('No templates found')).toBeVisible();
+  await expect(apply).toHaveCount(0);
+  await search.clear();
+  await expect(apply).toBeEnabled();
+  await page.setViewportSize({ width: 1440, height: 920 });
+  const startNode = page.getByTestId('step-start');
+  await expect
+    .poll(() => startNode.evaluate((el) => el.getBoundingClientRect().left))
+    .toBeGreaterThan(400);
+  const scale = () =>
+    startNode.evaluate(
+      (el) => el.getBoundingClientRect().width / el.clientWidth,
+    );
+  expect(await scale()).toBeLessThan(1.05);
+  await apply.click();
+  await expect(page.getByTestId('step-welcome')).toBeInViewport();
+  expect(await scale()).toBeLessThan(1.05);
 });

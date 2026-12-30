@@ -200,7 +200,7 @@ export default function TotpEnrollDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : closeDialog())}
     >
-      <DialogContent className="sm:max-w-[460px]">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[460px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5" />

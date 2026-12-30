@@ -23,13 +23,15 @@ const KNOWN_CAPABILITIES = [
 
 export function EngineIcon({
   pluginId,
+  marketplaceURL,
   className = 'size-5',
 }: {
   pluginId?: string | null;
+  marketplaceURL?: string;
   className?: string;
 }) {
   const [author, name] = (pluginId ?? '').split('/');
-  const url = useInstalledPluginIcon(author, name);
+  const url = useInstalledPluginIcon(author, name, marketplaceURL);
   const [failed, setFailed] = useState<string>();
   if (url && url !== failed)
     return (

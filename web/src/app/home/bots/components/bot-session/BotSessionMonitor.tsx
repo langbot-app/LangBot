@@ -950,7 +950,12 @@ const BotSessionMonitor = forwardRef<
                 onRetry={loadSessions}
               />
             ) : sessions.length === 0 ? (
-              <div className="text-center text-muted-foreground py-12 text-sm">
+              <div
+                className={cn(
+                  'text-center text-muted-foreground py-12 text-sm',
+                  !selectedSessionId && '@3xl/sessions:hidden',
+                )}
+              >
                 {t('bots.sessionMonitor.noSessions')}
               </div>
             ) : (
@@ -1032,29 +1037,33 @@ const BotSessionMonitor = forwardRef<
               </div>
             )}
           </ScrollArea>
-          <div className="flex h-12 shrink-0 items-center justify-between px-3 text-xs">
-            <button
-              type="button"
-              aria-label={t('common.previous')}
-              disabled={sessionPage === 0 || loadingSessions}
-              onClick={() => setSessionPage((page) => Math.max(0, page - 1))}
-              className="cursor-pointer rounded-xl p-2 hover:bg-background disabled:opacity-40"
-            >
-              <ChevronLeft className="size-3.5" />
-            </button>
-            <span className="tabular-nums text-muted-foreground">
-              {sessionPage + 1} / {sessionPageCount}
-            </span>
-            <button
-              type="button"
-              aria-label={t('common.next')}
-              disabled={sessionPage + 1 >= sessionPageCount || loadingSessions}
-              onClick={() => setSessionPage((page) => page + 1)}
-              className="cursor-pointer rounded-xl p-2 hover:bg-background disabled:opacity-40"
-            >
-              <ChevronRight className="size-3.5" />
-            </button>
-          </div>
+          {(sessionPage > 0 || sessionPageCount > 1) && (
+            <div className="flex h-12 shrink-0 items-center justify-between px-3 text-xs">
+              <button
+                type="button"
+                aria-label={t('common.previous')}
+                disabled={sessionPage === 0 || loadingSessions}
+                onClick={() => setSessionPage((page) => Math.max(0, page - 1))}
+                className="cursor-pointer rounded-xl p-2 hover:bg-background disabled:opacity-40"
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <span className="tabular-nums text-muted-foreground">
+                {sessionPage + 1} / {sessionPageCount}
+              </span>
+              <button
+                type="button"
+                aria-label={t('common.next')}
+                disabled={
+                  sessionPage + 1 >= sessionPageCount || loadingSessions
+                }
+                onClick={() => setSessionPage((page) => page + 1)}
+                className="cursor-pointer rounded-xl p-2 hover:bg-background disabled:opacity-40"
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right Panel: Messages */}
@@ -1066,10 +1075,16 @@ const BotSessionMonitor = forwardRef<
         >
           {!selectedSessionId ? (
             <div className="text-center text-muted-foreground text-sm flex-1 flex items-center justify-center">
-              <div className="flex flex-col items-center gap-3">
-                <img src="/brand/chat.svg" alt="" className="size-12" />
-                {t('bots.sessionMonitor.selectSession')}
-              </div>
+              {!sessionError && !loadingSessions && (
+                <div className="flex flex-col items-center gap-3">
+                  <img src="/brand/chat.svg" alt="" className="size-12" />
+                  {t(
+                    sessions.length
+                      ? 'bots.sessionMonitor.selectSession'
+                      : 'bots.sessionMonitor.noSessions',
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <>

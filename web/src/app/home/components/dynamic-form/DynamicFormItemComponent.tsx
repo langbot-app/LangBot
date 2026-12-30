@@ -172,6 +172,9 @@ export default function DynamicFormItemComponent({
   const [asrModels, setAsrModels] = useState<ASRModel[]>([]);
   const [ttsModels, setTtsModels] = useState<TTSModel[]>([]);
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
+  const [knowledgeState, setKnowledgeState] = useState<
+    'loading' | 'error' | 'ready'
+  >('loading');
   const [bots, setBots] = useState<Bot[]>([]);
   const [tools, setTools] = useState<PluginTool[]>([]);
   const [uploading, setUploading] = useState<boolean>(false);
@@ -374,16 +377,19 @@ export default function DynamicFormItemComponent({
       config.type === DynamicFormItemType.KNOWLEDGE_BASE_SELECTOR ||
       config.type === DynamicFormItemType.KNOWLEDGE_BASE_MULTI_SELECTOR
     ) {
+      setKnowledgeState('loading');
       httpClient
         .getKnowledgeBases()
         .then((resp) => {
           setKnowledgeBases(resp.bases.filter(hasUsableUuid));
+          setKnowledgeState('ready');
         })
         .catch((err) => {
+          setKnowledgeState('error');
           toast.error(t('knowledge.getKnowledgeBaseListError') + err.msg);
         });
     }
-  }, [config.type]);
+  }, [config.type, t]);
 
   useEffect(() => {
     if (config.type === DynamicFormItemType.BOT_SELECTOR) {
@@ -1685,7 +1691,7 @@ export default function DynamicFormItemComponent({
 
       return (
         <Select value={field.value} onValueChange={field.onChange}>
-          <SelectTrigger className="w-full min-w-0">
+          <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
             {field.value && field.value !== '__none__' ? (
               (() => {
                 const selectedKb = validKnowledgeBases.find(
@@ -1837,6 +1843,18 @@ export default function DynamicFormItemComponent({
                 <DialogTitle>{t('knowledge.selectKnowledgeBases')}</DialogTitle>
               </DialogHeader>
               <div className="flex-1 overflow-y-auto space-y-4 pr-2">
+                {validMultiKnowledgeBases.length === 0 && (
+                  <p
+                    role="status"
+                    className="rounded-(--lb-radius-button) bg-muted/60 px-4 py-5 text-sm leading-relaxed text-muted-foreground"
+                  >
+                    {knowledgeState === 'loading'
+                      ? t('common.loading')
+                      : knowledgeState === 'error'
+                        ? t('common.loadFailedHint')
+                        : t('workflows.knowledge.none')}
+                  </p>
+                )}
                 {Object.entries(multiKbsByEngine).map(([engineName, kbs]) => (
                   <div key={engineName} className="space-y-2">
                     <div className="px-2 text-sm font-semibold wrap-anywhere text-muted-foreground">
@@ -1890,6 +1908,7 @@ export default function DynamicFormItemComponent({
                   {t('common.cancel')}
                 </Button>
                 <Button
+                  disabled={validMultiKnowledgeBases.length === 0}
                   onClick={() => {
                     field.onChange(tempSelectedKBIds);
                     setKbDialogOpen(false);
@@ -1906,7 +1925,7 @@ export default function DynamicFormItemComponent({
     case DynamicFormItemType.BOT_SELECTOR:
       return (
         <Select value={field.value} onValueChange={field.onChange}>
-          <SelectTrigger className="w-full min-w-0">
+          <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
             <SelectValue placeholder={t('bots.selectBot')} />
           </SelectTrigger>
           <SelectContent>
@@ -2132,11 +2151,11 @@ export default function DynamicFormItemComponent({
             return (
               <div
                 key={index}
-                className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center"
+                className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex"
               >
                 {/* 角色选择 */}
                 {index === 0 ? (
-                  <div className="w-full shrink-0 rounded-(--lb-radius-button) bg-muted px-3 py-2 text-muted-foreground sm:w-[120px]">
+                  <div className="col-span-2 w-full shrink-0 rounded-(--lb-radius-button) bg-muted px-3 py-2 text-muted-foreground sm:w-[120px]">
                     system
                   </div>
                 ) : (
@@ -2161,7 +2180,7 @@ export default function DynamicFormItemComponent({
                 )}
                 {/* 内容输入 */}
                 <Textarea
-                  className="min-h-20 w-full min-w-0 flex-1 resize-y overflow-x-hidden break-all sm:w-[300px]"
+                  className="col-span-2 min-h-20 w-full min-w-0 flex-1 resize-y overflow-x-hidden break-all sm:w-[300px]"
                   value={item.content ?? ''}
                   onChange={(e) => {
                     const newValue = [...(field.value ?? promptItems)];
@@ -2176,7 +2195,8 @@ export default function DynamicFormItemComponent({
                 {index !== 0 && (
                   <button
                     type="button"
-                    className="p-2 hover:bg-gray-100 rounded"
+                    aria-label={t('common.delete')}
+                    className="col-start-2 row-start-1 rounded-lg p-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => {
                       const newValue = (field.value ?? promptItems).filter(
                         (_: any, i: number) => i !== index,
@@ -2184,7 +2204,7 @@ export default function DynamicFormItemComponent({
                       field.onChange(newValue);
                     }}
                   >
-                    <Trash2 className="w-5 h-5 text-red-500" />
+                    <Trash2 className="size-4" />
                   </button>
                 )}
               </div>

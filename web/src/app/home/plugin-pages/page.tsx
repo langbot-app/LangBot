@@ -5,10 +5,17 @@ import {
   rememberPluginPage,
   pluginPageReturn,
 } from './page-view';
+import { Button } from '@/components/ui/button';
 import EntityLoadState from '@/components/EntityLoadState';
 import LoadErrorState from '@/components/LoadErrorState';
 import { useCurrentWorkspace } from '@/app/infra/http';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
@@ -61,36 +68,31 @@ export default function PluginPagesPage() {
   }, [id, page, refreshPlugins]);
 
   if (!id) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground">
-        {t('pluginPages.selectFromSidebar')}
-      </div>
-    );
+    return <Navigate to="/home/extensions" replace />;
   }
 
   // Parse "author/name/pageId"
   const parts = id.split('/');
-  if (parts.length < 3) {
+  if (parts.length < 3 || (!page && lookupCompleteForId === id)) {
     return (
-      <div className="flex items-center justify-center h-full text-muted-foreground">
-        {t('pluginPages.invalidPage')}
+      <div
+        role="alert"
+        className="flex h-full flex-col items-center justify-center gap-3 text-center"
+      >
+        <p className="text-sm font-medium">{t('pluginPages.invalidPage')}</p>
+        <Button asChild variant="outline">
+          <Link to="/home/extensions" replace>
+            {t('plugins.installed')}
+          </Link>
+        </Button>
       </div>
     );
   }
 
+  if (!page) return <EntityLoadState />;
+
   const author = parts[0];
   const pluginName = parts[1];
-  if (!page) {
-    if (lookupCompleteForId === id) {
-      return (
-        <div className="flex items-center justify-center h-full text-muted-foreground">
-          {t('pluginPages.invalidPage')}
-        </div>
-      );
-    }
-    return <EntityLoadState />;
-  }
-
   const assetPath = page.path;
   const pageId = page.pageId;
 

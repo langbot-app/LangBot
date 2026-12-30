@@ -258,6 +258,7 @@ export function SessionPicker({
       <PopoverContent
         className="w-[min(26rem,calc(100vw-2rem))] p-0"
         align={align}
+        collisionPadding={16}
         data-testid="session-picker"
       >
         <Command shouldFilter={false} loop>

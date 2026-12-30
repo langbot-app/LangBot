@@ -1486,59 +1486,61 @@ function NavItems({
                 : t('plugins.updateConfirm')}
             </DialogTitle>
           </DialogHeader>
-          <DialogDescription>
-            {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-              <div className="flex flex-col gap-4">
-                <div>
-                  {(() => {
-                    const slashIdx = targetPluginItem?.id.indexOf('/') ?? -1;
-                    const author =
-                      slashIdx >= 0
-                        ? targetPluginItem!.id.substring(0, slashIdx)
-                        : '';
-                    const name =
-                      slashIdx >= 0
-                        ? targetPluginItem!.id.substring(slashIdx + 1)
-                        : (targetPluginItem?.id ?? '');
-                    return pluginOpType === PluginOperationType.DELETE
-                      ? t('plugins.confirmDeletePlugin', { author, name })
-                      : t('plugins.confirmUpdatePlugin', { author, name });
-                  })()}
-                </div>
-                {pluginOpType === PluginOperationType.DELETE && (
-                  <div className="flex items-center space-x-2">
-                    <Checkbox
-                      id="sidebar-delete-data"
-                      checked={deleteData}
-                      onCheckedChange={(checked) =>
-                        setDeleteData(checked === true)
-                      }
-                    />
-                    <label
-                      htmlFor="sidebar-delete-data"
-                      className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
-                    >
-                      {t('plugins.deleteDataCheckbox')}
-                    </label>
+          <DialogDescription asChild>
+            <div className="wrap-anywhere">
+              {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+                <div className="flex flex-col gap-4">
+                  <div>
+                    {(() => {
+                      const slashIdx = targetPluginItem?.id.indexOf('/') ?? -1;
+                      const author =
+                        slashIdx >= 0
+                          ? targetPluginItem!.id.substring(0, slashIdx)
+                          : '';
+                      const name =
+                        slashIdx >= 0
+                          ? targetPluginItem!.id.substring(slashIdx + 1)
+                          : (targetPluginItem?.id ?? '');
+                      return pluginOpType === PluginOperationType.DELETE
+                        ? t('plugins.confirmDeletePlugin', { author, name })
+                        : t('plugins.confirmUpdatePlugin', { author, name });
+                    })()}
                   </div>
-                )}
-              </div>
-            )}
-            {asyncTask.status === AsyncTaskStatus.RUNNING && (
-              <div>
-                {pluginOpType === PluginOperationType.DELETE
-                  ? t('plugins.deleting')
-                  : t('plugins.updating')}
-              </div>
-            )}
-            {asyncTask.status === AsyncTaskStatus.ERROR && (
-              <div>
-                {pluginOpType === PluginOperationType.DELETE
-                  ? t('plugins.deleteError')
-                  : t('plugins.updateError')}
-                <div className="text-red-500">{asyncTask.error}</div>
-              </div>
-            )}
+                  {pluginOpType === PluginOperationType.DELETE && (
+                    <div className="flex items-center space-x-2">
+                      <Checkbox
+                        id="sidebar-delete-data"
+                        checked={deleteData}
+                        onCheckedChange={(checked) =>
+                          setDeleteData(checked === true)
+                        }
+                      />
+                      <label
+                        htmlFor="sidebar-delete-data"
+                        className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
+                      >
+                        {t('plugins.deleteDataCheckbox')}
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+              {asyncTask.status === AsyncTaskStatus.RUNNING && (
+                <div>
+                  {pluginOpType === PluginOperationType.DELETE
+                    ? t('plugins.deleting')
+                    : t('plugins.updating')}
+                </div>
+              )}
+              {asyncTask.status === AsyncTaskStatus.ERROR && (
+                <div>
+                  {pluginOpType === PluginOperationType.DELETE
+                    ? t('plugins.deleteError')
+                    : t('plugins.updateError')}
+                  <div className="text-destructive">{asyncTask.error}</div>
+                </div>
+              )}
+            </div>
           </DialogDescription>
           <DialogFooter>
             {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (

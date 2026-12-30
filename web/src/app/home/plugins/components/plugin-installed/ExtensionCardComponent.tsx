@@ -1,5 +1,5 @@
 import { ExtensionCardVO } from './ExtensionCardVO';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { PluginCompatibilityBadge } from '@/app/home/plugins/components/plugin-compatibility/PluginCompatibilityNotice';
 import { useTranslation } from 'react-i18next';
@@ -39,8 +39,14 @@ type ExtensionCardComponentProps = {
   cardVO: ExtensionCardVO;
   canManage: boolean;
   onCardClick: () => void;
-  onDeleteClick: (cardVO: ExtensionCardVO) => void;
-  onUpgradeClick?: (cardVO: ExtensionCardVO) => void;
+  onDeleteClick: (
+    cardVO: ExtensionCardVO,
+    trigger: HTMLButtonElement | null,
+  ) => void;
+  onUpgradeClick?: (
+    cardVO: ExtensionCardVO,
+    trigger: HTMLButtonElement | null,
+  ) => void;
   /** Upload a debug-connected plugin to LangBot Space. */
   onUploadToSpace?: (cardVO: ExtensionCardVO) => void;
   /** Reinstall a plugin that was unloaded for Workspace inactivity. */
@@ -57,6 +63,7 @@ export default function ExtensionCardComponent({
   onRestoreClick,
 }: ExtensionCardComponentProps) {
   const { t } = useTranslation();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [iconFailed, setIconFailed] = useState(false);
   const pluginIconURL = useInstalledPluginIcon(
@@ -221,6 +228,7 @@ export default function ExtensionCardComponent({
               >
                 <DropdownMenuTrigger asChild>
                   <Button
+                    ref={triggerRef}
                     variant="ghost"
                     size="icon"
                     className="relative size-8 text-muted-foreground"
@@ -288,7 +296,7 @@ export default function ExtensionCardComponent({
                         onClick={(e) => {
                           e.stopPropagation();
                           if (onUpgradeClick) {
-                            onUpgradeClick(cardVO);
+                            onUpgradeClick(cardVO, triggerRef.current);
                           }
                           setDropdownOpen(false);
                         }}
@@ -335,7 +343,7 @@ export default function ExtensionCardComponent({
                     className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer text-red-600 focus:text-red-600"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDeleteClick(cardVO);
+                      onDeleteClick(cardVO, triggerRef.current);
                       setDropdownOpen(false);
                     }}
                   >

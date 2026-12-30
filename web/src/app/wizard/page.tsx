@@ -1779,13 +1779,13 @@ export default function WizardPage() {
               onClick={() => setShowSkipConfirm(false)}
               disabled={isSkipping}
             >
-              {t('wizard.prev')}
+              {t('common.cancel')}
             </Button>
             <Button onClick={handleSkipConfirm} disabled={isSkipping}>
               {isSkipping && (
                 <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
               )}
-              {t('wizard.skipConfirmOk')}
+              {t('wizard.skip')}
             </Button>
           </DialogFooter>
         </DialogContent>

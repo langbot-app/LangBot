@@ -105,7 +105,11 @@ function PermissionSelect({
       disabled={disabled}
       onValueChange={(next) => onChange(next as CommandPermission)}
     >
-      <SelectTrigger size="sm" className="h-7 w-28 text-xs" aria-label={label}>
+      <SelectTrigger
+        size="sm"
+        className="h-auto min-h-8 w-full shrink-0 px-2 col-span-2 sm:w-32 text-xs *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:wrap-anywhere"
+        aria-label={label}
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -144,8 +148,8 @@ function SettingLine({
 }) {
   return (
     <div className="space-y-1.5 px-3 py-2.5">
-      <div className="flex items-center gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-56">
           <p className="text-sm font-medium">{title}</p>
           {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
         </div>
@@ -191,7 +195,7 @@ export function CommandAccessRows({
             asChild
             variant="outline"
             size="sm"
-            className="h-7 shrink-0 text-xs"
+            className="h-auto min-h-8 max-w-full whitespace-normal text-xs"
           >
             <Link
               to={`/home/bots?id=${encodeURIComponent(botId)}&tab=sessions`}
@@ -225,6 +229,7 @@ export function CommandAccessRows({
         )}
         action={
           <ToggleGroup
+            className="max-w-full items-stretch"
             type="single"
             variant="outline"
             size="sm"
@@ -234,10 +239,16 @@ export function CommandAccessRows({
               value && onChange({ denied_reply: value as 'silent' | 'notice' })
             }
           >
-            <ToggleGroupItem value="silent" className="px-3 text-xs">
+            <ToggleGroupItem
+              value="silent"
+              className="h-auto min-h-8 shrink whitespace-normal wrap-anywhere px-3 py-1 text-xs"
+            >
               {t(k('deniedSilent'))}
             </ToggleGroupItem>
-            <ToggleGroupItem value="notice" className="px-3 text-xs">
+            <ToggleGroupItem
+              value="notice"
+              className="h-auto min-h-8 shrink whitespace-normal wrap-anywhere px-3 py-1 text-xs"
+            >
               {t(k('deniedNotice'))}
             </ToggleGroupItem>
           </ToggleGroup>
@@ -288,7 +299,7 @@ export default function SystemCommandsSheet({
         type="button"
         variant="outline"
         size="sm"
-        className="h-7 gap-1.5 px-2 text-xs"
+        className="h-auto min-h-8 max-w-full gap-1.5 px-2 whitespace-normal text-xs"
         onClick={() => setOpen(true)}
         data-testid="system-commands-button"
         disabled={commands === null}
@@ -310,7 +321,7 @@ export default function SystemCommandsSheet({
               {readOnly ? t(k('readOnly')) : t(k('description'))}
             </SheetDescription>
           </SheetHeader>
-          <fieldset disabled={readOnly} className="space-y-6 px-4 pb-8">
+          <fieldset disabled={readOnly} className="min-w-0 space-y-6 px-4 pb-8">
             {commands === null ? (
               <Skeleton className="h-40 w-full" />
             ) : (
@@ -331,15 +342,15 @@ export default function SystemCommandsSheet({
                           <li
                             key={command.name}
                             data-builtin-command={command.name}
-                            className="flex items-center gap-3 px-3 py-2"
+                            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl bg-muted/50 p-3 sm:flex sm:gap-3 sm:bg-transparent"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-baseline gap-x-2">
-                                <code className="font-mono text-sm">
+                                <code className="font-mono text-sm wrap-anywhere">
                                   {name}
                                 </code>
                                 {command.aliases.length > 0 && (
-                                  <span className="font-mono text-xs text-muted-foreground">
+                                  <span className="font-mono text-xs text-muted-foreground wrap-anywhere">
                                     {command.aliases
                                       .map((alias) => `${prefix}${alias}`)
                                       .join(' ')}
@@ -360,6 +371,7 @@ export default function SystemCommandsSheet({
                             />
                             <Switch
                               checked={enabled}
+                              className="col-start-2 row-start-1"
                               disabled={readOnly}
                               aria-label={t(k('enableCommand'), {
                                 command: name,
@@ -419,7 +431,7 @@ export function PluginCommandsSheet({
         type="button"
         variant="outline"
         size="sm"
-        className="h-7 gap-1.5 px-2 text-xs"
+        className="h-auto min-h-8 max-w-full gap-1.5 px-2 whitespace-normal text-xs"
         onClick={() => setOpen(true)}
         data-testid="plugin-commands-button"
       >
@@ -440,7 +452,7 @@ export function PluginCommandsSheet({
               {readOnly ? t(k('readOnly')) : t(k('pluginCommandsHint'))}
             </SheetDescription>
           </SheetHeader>
-          <fieldset disabled={readOnly} className="px-4 pb-8">
+          <fieldset disabled={readOnly} className="min-w-0 px-4 pb-8">
             <ul className="space-y-1">
               {pluginCommands.map((entry) => {
                 const name = `${prefix}${entry.command}`;
@@ -449,10 +461,12 @@ export function PluginCommandsSheet({
                   <li
                     key={entry.key}
                     data-plugin-command={entry.key}
-                    className="flex items-center gap-3 px-3 py-2"
+                    className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl bg-muted/50 p-3 sm:flex sm:gap-3 sm:bg-transparent"
                   >
                     <div className="min-w-0 flex-1">
-                      <code className="font-mono text-sm">{name}</code>
+                      <code className="font-mono text-sm wrap-anywhere">
+                        {name}
+                      </code>
                       <p className="truncate text-xs text-muted-foreground">
                         {entry.pluginLabel}
                       </p>

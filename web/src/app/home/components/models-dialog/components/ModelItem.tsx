@@ -311,16 +311,17 @@ export default function ModelItem({
         )}
       </div>
       <PopoverContent
-        className="w-md max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto overscroll-none focus:outline-none focus-visible:outline-none focus-visible:ring-0"
+        className="flex w-md max-w-[calc(100vw-2rem)] max-h-[80dvh] flex-col overflow-hidden focus:outline-none focus-visible:outline-none focus-visible:ring-0"
         align="start"
         collisionPadding={16}
         style={{
-          maxHeight: 'min(70vh, var(--radix-popover-content-available-height))',
+          maxHeight:
+            'min(80dvh, var(--radix-popover-content-available-height))',
         }}
         onWheel={(e) => e.stopPropagation()}
         onTouchMove={(e) => e.stopPropagation()}
       >
-        <div className="space-y-3">
+        <div className="-mx-1 min-h-0 space-y-3 overflow-y-auto overscroll-contain px-1 py-1">
           <div className="space-y-2">
             <Label>{t('models.modelName')}</Label>
             <Input
@@ -420,36 +421,6 @@ export default function ModelItem({
             modelType={modelType}
           />
 
-          <div className="flex gap-2">
-            {canSaveModel && (
-              <Button
-                className="flex-1"
-                size="sm"
-                onClick={handleSave}
-                disabled={isSubmitting || isTesting}
-              >
-                {isSubmitting ? t('common.saving') : t('common.save')}
-              </Button>
-            )}
-            <Button
-              className={canSaveModel ? 'flex-1' : 'w-full'}
-              size="sm"
-              variant="outline"
-              onClick={handleTest}
-              disabled={isSubmitting || isTesting}
-            >
-              {isTesting ? (
-                t('common.loading')
-              ) : testResult?.success ? (
-                <>
-                  <Check className="h-4 w-4 mr-1 text-green-500" />
-                  {(testResult.duration / 1000).toFixed(1)}s
-                </>
-              ) : (
-                t('common.test')
-              )}
-            </Button>
-          </div>
           {testResult?.success === false && (
             <p
               role="alert"
@@ -458,6 +429,36 @@ export default function ModelItem({
               {testResult.message}
             </p>
           )}
+        </div>
+        <div className="mt-3 flex shrink-0 gap-2">
+          {canSaveModel && (
+            <Button
+              className="flex-1"
+              size="sm"
+              onClick={handleSave}
+              disabled={isSubmitting || isTesting}
+            >
+              {isSubmitting ? t('common.saving') : t('common.save')}
+            </Button>
+          )}
+          <Button
+            className={canSaveModel ? 'flex-1' : 'w-full'}
+            size="sm"
+            variant="outline"
+            onClick={handleTest}
+            disabled={isSubmitting || isTesting}
+          >
+            {isTesting ? (
+              t('common.loading')
+            ) : testResult?.success ? (
+              <>
+                <Check className="h-4 w-4 mr-1 text-green-500" />
+                {(testResult.duration / 1000).toFixed(1)}s
+              </>
+            ) : (
+              t('common.test')
+            )}
+          </Button>
         </div>
       </PopoverContent>
     </Popover>

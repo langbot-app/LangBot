@@ -46,14 +46,6 @@ function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function getKnowledgeEngineInstallError(error: unknown): string {
-  if (error && typeof error === 'object') {
-    const value = error as { msg?: string; message?: string };
-    return value.msg || value.message || '';
-  }
-  return typeof error === 'string' ? error : '';
-}
-
 export function knowledgeEnginePluginId(
   plugin: Pick<PluginV4, 'author' | 'name'>,
 ) {

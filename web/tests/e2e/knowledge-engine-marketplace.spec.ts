@@ -137,9 +137,9 @@ for (const reload of [false, true]) {
     }
     finished = true;
     await expect(
-      page.getByText('QA Engine is installed and ready to select', {
-        exact: true,
-      }),
+      page
+        .getByRole('status')
+        .filter({ hasText: 'QA Engine is installed and ready to select' }),
     ).toBeVisible({ timeout: 15000 });
     await expect(checked).toHaveCount(0);
     await expect(next).toBeDisabled();
@@ -148,6 +148,9 @@ for (const reload of [false, true]) {
       option.getByText('Registered knowledge engine description'),
     ).toBeVisible();
     await option.click();
+    await expect(
+      page.getByText('QA Engine is installed and ready to select'),
+    ).toHaveCount(0);
     await expect(next).toBeEnabled();
     await expect(option).toHaveAttribute('aria-checked', 'true');
     await expect(checked).toHaveCount(1);

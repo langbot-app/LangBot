@@ -52,7 +52,7 @@ function PluginListView() {
   const { t } = useTranslation();
   const { refreshPlugins } = useSidebarData();
   const canAdd = useCurrentWorkspace()?.permissions.includes('resource.manage');
-  const { registerOnTaskComplete, unregisterOnTaskComplete } =
+  const { selectedTask, registerOnTaskComplete, unregisterOnTaskComplete } =
     usePluginInstallTasks();
   const [pluginSystemStatus, setPluginSystemStatus] =
     useState<ApiRespPluginSystemStatus | null>(null);
@@ -91,22 +91,23 @@ function PluginListView() {
 
   useEffect(() => {
     const onComplete = (
-      _taskId: number,
+      taskId: number,
       success: boolean,
       error?: string,
       operation?: 'install' | 'upgrade' | 'restore',
     ) => {
       if (success) {
-        toast.success(
-          operation === 'upgrade'
-            ? t('plugins.updateSuccess')
-            : operation === 'restore'
-              ? t('pluginTombstone.restoreSuccess')
-              : t('plugins.installSuccess'),
-        );
+        if (selectedTask?.taskId !== taskId)
+          toast.success(
+            operation === 'upgrade'
+              ? t('plugins.updateSuccess')
+              : operation === 'restore'
+                ? t('pluginTombstone.restoreSuccess')
+                : t('plugins.installSuccess'),
+          );
         pluginInstalledRef.current?.refreshPluginList();
         refreshPlugins();
-      } else {
+      } else if (selectedTask?.taskId !== taskId) {
         toast.error(
           error ||
             (operation === 'restore'
@@ -119,7 +120,13 @@ function PluginListView() {
     return () => {
       unregisterOnTaskComplete(onComplete);
     };
-  }, [registerOnTaskComplete, unregisterOnTaskComplete, refreshPlugins, t]);
+  }, [
+    registerOnTaskComplete,
+    unregisterOnTaskComplete,
+    refreshPlugins,
+    selectedTask?.taskId,
+    t,
+  ]);
 
   const handleShowDebugInfo = async () => {
     try {

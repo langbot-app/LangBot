@@ -37,7 +37,7 @@ import type {
   KnowledgeBase,
   KnowledgeBaseFile,
 } from '@/app/infra/entities/api';
-import { CustomApiError } from '@/app/infra/entities/common';
+import { knowledgeErrorMessage } from './knowledge-error';
 import { toast } from 'sonner';
 import {
   type LucideIcon,
@@ -114,8 +114,10 @@ function KnowledgeDialog({
           onReturnFocus();
         }}
       >
-        <DialogHeader className="flex-row items-center justify-between gap-4 px-5 pt-4 pb-1 sm:px-6">
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader className="flex-row items-center justify-between text-start gap-4 px-5 pt-4 pb-1 sm:px-6">
+          <DialogTitle className="leading-snug wrap-anywhere">
+            {title}
+          </DialogTitle>
           <DialogClose asChild>
             <Button
               type="button"
@@ -195,6 +197,7 @@ export default function KBDetailContent({ id }: { id: string }) {
   }
   const restoreFocus = () => opener.current?.focus({ preventScroll: true });
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [formSaving, setFormSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -236,7 +239,8 @@ export default function KBDetailContent({ id }: { id: string }) {
         setLoadFailed(true);
         console.error('Failed to load KB info:', e);
         toast.error(
-          t('knowledge.loadKnowledgeBaseFailed') + (e as CustomApiError).msg,
+          t('knowledge.loadKnowledgeBaseFailed') +
+            (knowledgeErrorMessage(e) || t('common.error')),
         );
       }
     },
@@ -272,14 +276,19 @@ export default function KBDetailContent({ id }: { id: string }) {
   }
 
   async function confirmDelete() {
+    if (deleting) return;
+    setDeleting(true);
     try {
       await httpClient.deleteKnowledgeBase(id);
       setShowDeleteConfirm(false);
       handleKbDeleted();
     } catch (e) {
       toast.error(
-        t('knowledge.deleteKnowledgeBaseFailed') + (e as CustomApiError).msg,
+        t('knowledge.deleteKnowledgeBaseFailed') +
+          (knowledgeErrorMessage(e) || t('common.error')),
       );
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -360,12 +369,16 @@ export default function KBDetailContent({ id }: { id: string }) {
         type="button"
         size="sm"
         variant="ghost"
-        className="me-auto h-auto min-h-8 min-w-0 text-start whitespace-normal wrap-anywhere text-destructive hover:bg-destructive/10 hover:text-destructive"
+        aria-label={t('knowledge.deleteKbAction')}
+        className="me-auto h-auto min-h-8 min-w-0 shrink text-start whitespace-normal wrap-anywhere text-destructive hover:bg-destructive/10 hover:text-destructive"
         disabled={formSaving}
         onClick={() => setShowDeleteConfirm(true)}
       >
         <Trash2 aria-hidden="true" className="size-4" />
-        {t('knowledge.deleteKbAction')}
+        <span className="max-[380px]:hidden">
+          {t('knowledge.deleteKbAction')}
+        </span>
+        <span className="min-[380px]:hidden">{t('common.delete')}</span>
       </Button>
     );
     const contents = (
@@ -517,25 +530,39 @@ export default function KBDetailContent({ id }: { id: string }) {
           )}
       </div>
       {/* Delete confirmation dialog */}
-      <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('common.confirmDelete')}</DialogTitle>
-            <DialogDescription className="sr-only">
+      <Dialog
+        open={showDeleteConfirm}
+        onOpenChange={(next) => !deleting && setShowDeleteConfirm(next)}
+      >
+        <DialogContent
+          hideCloseButton={deleting}
+          className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto"
+        >
+          <DialogHeader className="text-start">
+            <DialogTitle className="pe-5 leading-snug">
+              {t('common.confirmDelete')}
+            </DialogTitle>
+            <DialogDescription>
               {t('knowledge.deleteKnowledgeBaseConfirmation')}
             </DialogDescription>
           </DialogHeader>
-          <div className="py-4">
-            {t('knowledge.deleteKnowledgeBaseConfirmation')}
-          </div>
+          <p className="max-h-24 overflow-auto rounded-(--lb-radius-button) bg-muted px-3 py-2 text-sm font-medium wrap-anywhere">
+            {kbInfo?.name}
+          </p>
           <DialogFooter>
             <Button
               variant="outline"
+              disabled={deleting}
               onClick={() => setShowDeleteConfirm(false)}
             >
               {t('common.cancel')}
             </Button>
-            <Button variant="destructive" onClick={confirmDelete}>
+            <Button
+              variant="destructive"
+              onClick={confirmDelete}
+              disabled={deleting}
+            >
+              {deleting && <Loader2 className="animate-spin" aria-hidden />}
               {t('common.confirmDelete')}
             </Button>
           </DialogFooter>

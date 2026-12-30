@@ -192,13 +192,19 @@ export default function AdapterEventDebugDialog({
       <Button
         type="button"
         variant="ghost"
-        className="text-muted-foreground"
+        className="text-muted-foreground @max-lg/bot:size-9 @max-lg/bot:p-0"
         disabled={!botId}
         onClick={() => setOpen(true)}
-        title={!botId ? t('bots.adapterEventNeedsSavedBot') : undefined}
+        title={
+          !botId
+            ? t('bots.adapterEventNeedsSavedBot')
+            : t('bots.adapterEventDebugAction')
+        }
       >
         <RadioTower className="size-4" />
-        {t('bots.adapterEventDebugAction')}
+        <span className="@max-lg/bot:sr-only">
+          {t('bots.adapterEventDebugAction')}
+        </span>
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>

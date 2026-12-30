@@ -142,7 +142,7 @@ export default function AgentDebugPanel({
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript) {
-      transcript.scrollTop = transcript.scrollHeight;
+      transcript.scrollTop = entries.length ? transcript.scrollHeight : 0;
     }
   }, [entries]);
 
@@ -407,7 +407,7 @@ export default function AgentDebugPanel({
         </div>
         {entries.length === 0 ? (
           !processor && (
-            <Alert className="my-4 border-0 bg-transparent px-1">
+            <Alert className="my-2 border-0 bg-transparent px-1 py-1">
               <CircleHelp className="size-4" />
               <AlertTitle>{t('agents.debugEmptyTitle')}</AlertTitle>
               <AlertDescription>

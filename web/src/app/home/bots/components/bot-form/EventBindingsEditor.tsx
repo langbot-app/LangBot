@@ -711,7 +711,7 @@ function TargetCombobox({
       </Popover>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent
-          className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col overflow-y-auto sm:max-w-6xl"
+          className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col overflow-y-auto sm:max-w-3xl"
           onSubmit={(event) => event.stopPropagation()}
         >
           <DialogHeader>
@@ -2244,7 +2244,12 @@ export default function EventBindingsEditor({
                 {t('bots.matchRecordsDescription')}
               </DialogDescription>
             </DialogHeader>
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {routeStatusError && (
+                <p role="alert" className="mr-auto text-sm text-destructive">
+                  {routeStatusError}
+                </p>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -2258,11 +2263,7 @@ export default function EventBindingsEditor({
                 {t('monitoring.refreshData')}
               </Button>
             </div>
-            {routeStatusError && (
-              <p role="alert" className="text-sm text-destructive">
-                {routeStatusError}
-              </p>
-            )}
+
             <div className="max-h-[60vh] space-y-3 overflow-y-auto">
               {routeStatuses.map((record, index) => (
                 <div
@@ -2307,7 +2308,7 @@ export default function EventBindingsEditor({
                   </details>
                 </div>
               ))}
-              {!routeStatuses.length && (
+              {!routeStatusError && !routeStatuses.length && (
                 <p className="py-8 text-center text-sm text-muted-foreground">
                   {t(
                     routeStatusLoading

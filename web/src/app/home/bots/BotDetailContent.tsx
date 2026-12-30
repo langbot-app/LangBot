@@ -321,12 +321,12 @@ export default function BotDetailContent({ id }: { id: string }) {
       >
         {/* Sticky Header: title + enable switch + save button */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4 @lg/bot:pt-3">
-          <div className="flex min-w-0 max-w-full flex-1 items-center gap-3">
+          <div className="flex min-w-0 max-w-full flex-1 basis-40 items-center gap-2 @lg/bot:gap-3">
             <AdapterIcon
               name={bot.adapter}
-              className="size-10 shrink-0 rounded-xl object-contain @max-sm/bot:hidden"
+              className="size-10 shrink-0 rounded-xl object-contain @max-lg/bot:hidden"
             />
-            <div className="flex min-w-0 items-center gap-1">
+            <div className="flex min-w-0 items-center gap-1 @max-lg/bot:flex-1">
               <h1
                 title={bot.name}
                 className="truncate text-xl font-semibold tracking-tight @lg/bot:text-[26px]"
@@ -347,7 +347,7 @@ export default function BotDetailContent({ id }: { id: string }) {
                         ? 'enabled'
                         : 'disabled'
                   }
-                  className="gap-1.5 rounded-full"
+                  className="gap-1.5 rounded-full @max-lg/bot:sr-only"
                   role="status"
                   aria-live="polite"
                 >
@@ -448,7 +448,7 @@ export default function BotDetailContent({ id }: { id: string }) {
             )}
             <TabsList
               aria-label={editing ? t('bots.configuration') : bot.name}
-              className="min-w-0 max-w-full justify-start overflow-x-auto [&>[role=tab]]:flex-none"
+              className="min-w-0 max-w-full justify-start overflow-x-auto [&>[role=tab]]:flex-none @max-md/bot:[&_svg]:hidden @max-md/bot:[&>[role=tab]]:text-xs @max-md/bot:[&>[role=tab]]:px-2 @max-md/bot:[&>[role=tab]]:whitespace-normal @max-md/bot:[&>[role=tab]]:flex-auto @max-md/bot:[&>[role=tab]]:wrap-anywhere @max-md/bot:h-auto @max-md/bot:[&>[role=tab]]:min-h-9"
             >
               {editing ? (
                 <>
@@ -646,11 +646,13 @@ export default function BotDetailContent({ id }: { id: string }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('common.confirmDelete')}</DialogTitle>
-            <DialogDescription className="sr-only">
+            <DialogDescription>
               {t('bots.deleteConfirmation')}
+              <span className="mt-2 block font-medium text-foreground wrap-anywhere">
+                {bot?.name || id}
+              </span>
             </DialogDescription>
           </DialogHeader>
-          <div className="py-4">{t('bots.deleteConfirmation')}</div>
           <DialogFooter>
             <Button
               variant="outline"

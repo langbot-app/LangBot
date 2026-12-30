@@ -40,14 +40,16 @@ export default function MarketWorkflowCard({
       </span>
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex items-center gap-2">
-          <span className="truncate text-sm font-medium">{label}</span>
+          <span title={label} className="truncate text-sm font-medium">
+            {label}
+          </span>
           <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
             {t('workflows.market.uses', { count: item.use_count })}
           </span>
         </span>
         <span
           className={cn(
-            'block text-xs leading-relaxed text-muted-foreground',
+            'block text-xs leading-relaxed text-muted-foreground wrap-anywhere',
             compact ? 'line-clamp-1' : 'line-clamp-2',
           )}
         >

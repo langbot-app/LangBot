@@ -11,17 +11,10 @@ import { AssistantAction } from '../components/assistant/AssistantAction';
 import {
   ExtensionHeading,
   ExtensionDelete,
+  ExtensionDeletePrompt,
   useExtensionTab,
 } from '../plugins/components/extension-detail';
 import { Badge } from '@/components/ui/badge';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog';
 import MCPForm from '@/app/home/mcp/components/mcp-form/MCPForm';
 import type { MCPFormHandle } from '@/app/home/mcp/components/mcp-form/MCPForm';
 import { httpClient } from '@/app/infra/http/HttpClient';
@@ -59,8 +52,6 @@ export default function MCPDetailContent({ id }: { id: string }) {
     }
     return () => setDetailEntityName(null);
   }, [displayName, isCreateMode, setDetailEntityName, t]);
-
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   // Track whether the form has unsaved changes
   const [formDirty, setFormDirty] = useState(false);
@@ -184,10 +175,9 @@ export default function MCPDetailContent({ id }: { id: string }) {
   }, [refreshMCPServers]);
 
   function confirmDelete() {
-    httpClient
+    return httpClient
       .deleteMCPServer(id)
       .then(() => {
-        setShowDeleteConfirm(false);
         toast.success(t('mcp.deleteSuccess'));
         handleServerDeleted();
       })
@@ -214,8 +204,14 @@ export default function MCPDetailContent({ id }: { id: string }) {
     <ExtensionDelete
       title={t('mcp.deleteMCPAction')}
       hint={t('mcp.deleteMCPHint')}
-      onDelete={() => setShowDeleteConfirm(true)}
-    />
+    >
+      <ExtensionDeletePrompt
+        title={t('mcp.confirmDeleteTitle')}
+        name={displayName}
+        description={t('mcp.confirmDeleteServer')}
+        onConfirm={confirmDelete}
+      />
+    </ExtensionDelete>
   );
 
   // ==================== Edit Mode ====================
@@ -349,30 +345,6 @@ export default function MCPDetailContent({ id }: { id: string }) {
           </div>
         </div>
       </div>
-
-      {/* Delete confirmation dialog */}
-      <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('mcp.confirmDeleteTitle')}</DialogTitle>
-            <DialogDescription className="sr-only">
-              {t('mcp.confirmDeleteServer')}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="py-4">{t('mcp.confirmDeleteServer')}</div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setShowDeleteConfirm(false)}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button variant="destructive" onClick={confirmDelete}>
-              {t('common.confirmDelete')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

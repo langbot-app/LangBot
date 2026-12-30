@@ -363,7 +363,7 @@ test('ungrantable strict permissions are disabled; compatibility cannot partiall
 test('completed installation remains pending instead of claiming activation', async ({
   page,
 }, testInfo) => {
-  await mockPermissions(page);
+  const { writes } = await mockPermissions(page);
   await page.route('**/api/v1/system/tasks?**', (route) =>
     route.fulfill({
       json: {
@@ -406,6 +406,22 @@ test('completed installation remains pending instead of claiming activation', as
   });
   // The review is confirmed in place instead of on another page.
   await expect(dialog.getByTestId('install-permission-review')).toBeVisible();
+  await expect(
+    dialog.getByRole('heading', { name: 'qa/permissions', exact: true }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 690 });
+  const grant = dialog
+    .getByRole('button', { name: 'Grant', exact: true })
+    .first();
+  await grant.click();
+  await expect(
+    page.getByRole('button', { name: /^Grant \d+$/ }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(grant).toBeFocused();
+  expect(writes).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });
 
 test('a confirmation that outlasts the default request timeout still succeeds', async ({

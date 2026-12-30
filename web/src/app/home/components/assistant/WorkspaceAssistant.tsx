@@ -1329,10 +1329,10 @@ function AssistantPanel({
             />
           </div>
           <div className={styles.content}>
-            <header className="flex shrink-0 items-center gap-1.5 px-4 pb-2 pt-3">
+            <header className="@container/assistantbar flex shrink-0 items-center gap-1.5 px-4 pb-2 pt-3">
               <h2
                 id={`${panelId}-title`}
-                className="min-w-0 flex-1 truncate text-sm font-medium"
+                className="min-w-0 flex-1 truncate text-sm font-medium @max-md/assistantbar:sr-only"
               >
                 {t('assistant.title')}
               </h2>
@@ -1344,7 +1344,7 @@ function AssistantPanel({
               >
                 <SelectTrigger
                   aria-label={t('assistant.sessions')}
-                  className="w-32 min-w-0 bg-background px-2 text-xs data-[size=default]:h-7"
+                  className="w-44 min-w-0 bg-background px-2 text-xs data-[size=default]:h-8 @max-md/assistantbar:flex-1"
                 >
                   <SelectValue />
                 </SelectTrigger>

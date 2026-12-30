@@ -410,8 +410,10 @@ export default function AgentDetailContent({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('common.confirmDelete')}</DialogTitle>
-            <DialogDescription>
-              {t('agents.deleteConfirmation')}
+            <DialogDescription className="wrap-anywhere">
+              {agent.kind === 'agent'
+                ? t('agents.deleteConfirmation')
+                : t('processorWorkbench.deleteProcessor', { name: agent.name })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

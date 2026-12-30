@@ -522,9 +522,9 @@ export default function BotPluginsPanel({
       <section
         aria-label={t('bots.pluginHooks.lifecycleTitle')}
         data-testid="plugin-lifecycle"
-        className="space-y-2 px-1 py-3"
+        className="@container/lifecycle space-y-2 px-1 py-3"
       >
-        <div className="mb-3 flex items-baseline justify-between gap-2">
+        <div className="mb-3 flex flex-col gap-1 @2xl/lifecycle:flex-row @2xl/lifecycle:items-baseline @2xl/lifecycle:justify-between @2xl/lifecycle:gap-2">
           <h3 className="text-sm font-semibold">
             {t('bots.pluginHooks.lifecycleTitle')}
           </h3>
@@ -532,7 +532,7 @@ export default function BotPluginsPanel({
             {t('bots.pluginHooks.lifecycleHint')}
           </p>
         </div>
-        <ol className="flex min-w-0 items-start">
+        <ol className="flex min-w-0 flex-col gap-1 @2xl/lifecycle:flex-row @2xl/lifecycle:items-start @2xl/lifecycle:gap-0">
           {LIFECYCLE_STEPS.map((step, index) => {
             const Icon = STEP_ICONS[step];
             const items = stepPlugins(step);
@@ -551,9 +551,9 @@ export default function BotPluginsPanel({
               <li
                 key={step}
                 data-step={step}
-                className="flex min-w-0 flex-1 flex-col items-center"
+                className="flex min-w-0 items-center gap-2 @2xl/lifecycle:flex-1 @2xl/lifecycle:flex-col @2xl/lifecycle:gap-0"
               >
-                <div className="flex w-full items-center">
+                <div className="flex shrink-0 items-center @2xl/lifecycle:w-full">
                   <span
                     className={cn(
                       'h-px flex-1',
@@ -572,15 +572,15 @@ export default function BotPluginsPanel({
                     )}
                   />
                 </div>
-                <span className="mt-1.5 px-0.5 text-center text-[11px] font-medium leading-tight sm:text-xs">
+                <span className="min-w-0 shrink-0 max-w-[48%] wrap-anywhere text-xs font-medium leading-tight @2xl/lifecycle:mt-1.5 @2xl/lifecycle:max-w-full @2xl/lifecycle:px-0.5 @2xl/lifecycle:text-center">
                   {t(`bots.pluginHooks.steps.${step}`)}
                 </span>
                 {caption && (
-                  <span className="w-full truncate px-0.5 text-center text-[10px] text-muted-foreground">
+                  <span className="min-w-0 truncate text-[11px] text-muted-foreground @2xl/lifecycle:w-full @2xl/lifecycle:px-0.5 @2xl/lifecycle:text-center">
                     {caption}
                   </span>
                 )}
-                <div className="mt-1.5 flex min-h-5 w-full flex-wrap justify-center gap-1">
+                <div className="ml-auto flex min-h-5 flex-wrap justify-end gap-1 @2xl/lifecycle:mt-1.5 @2xl/lifecycle:w-full @2xl/lifecycle:justify-center">
                   {step === 'command' &&
                     commands.enabled &&
                     builtinEnabled > 0 && (
@@ -655,8 +655,8 @@ export default function BotPluginsPanel({
             </p>
           )}
           <div className={cn('space-y-1', !commands.enabled && 'opacity-60')}>
-            <div className="flex items-center gap-3 px-3 py-2.5">
-              <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+              <div className="min-w-0 flex-1 basis-44 wrap-anywhere">
                 <p className="text-sm font-medium">
                   {t('bots.pluginCommands.prefixes')}
                 </p>
@@ -706,8 +706,8 @@ export default function BotPluginsPanel({
               onChange={updateCommands}
               readOnly={Boolean(route)}
             />
-            <div className="flex items-center gap-3 px-3 py-2.5">
-              <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+              <div className="min-w-0 flex-1 basis-44 wrap-anywhere">
                 <p className="text-sm font-medium">
                   {t('bots.systemCommands.title')}
                 </p>
@@ -723,8 +723,8 @@ export default function BotPluginsPanel({
               />
             </div>
             <div className="space-y-1.5 px-3 py-2.5">
-              <div className="flex items-center gap-3">
-                <p className="min-w-0 flex-1 text-sm font-medium">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <p className="min-w-0 flex-1 basis-36 text-sm font-medium">
                   {t('bots.pluginHooks.commands.pluginTitle')}
                 </p>
                 <PluginCommandsSheet

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import TemplateImportError from '@/app/home/components/processor-detail/TemplateImportError';
 import {
   AlertTriangle,
   Bot,
@@ -136,6 +137,7 @@ export default function UsePromptPage() {
   const [searchParams] = useSearchParams();
   const ref = parsePromptRef(searchParams.get('prompt'));
   const workspace = useCurrentWorkspace();
+  const [attempt, setAttempt] = useState(0);
   const canManage = workspace?.permissions.includes('resource.manage') ?? false;
   const { pipelines, refreshPipelines } = useSidebarData();
 
@@ -156,6 +158,7 @@ export default function UsePromptPage() {
   const [agentStages, setAgentStages] = useState<PipelineConfigStage[]>([]);
   const [schemaLoaded, setSchemaLoaded] = useState(false);
   const [target, setTarget] = useState<LoadedTarget | null>(null);
+  const currentPrompt = useRef<HTMLDivElement>(null);
   const [targetLoading, setTargetLoading] = useState(false);
   const [targetError, setTargetError] = useState('');
   const [applying, setApplying] = useState(false);
@@ -188,7 +191,7 @@ export default function UsePromptPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ref?.author, ref?.name]);
+  }, [ref?.author, ref?.name, attempt]);
 
   // Runner schemas for both target kinds
   useEffect(() => {
@@ -304,6 +307,13 @@ export default function UsePromptPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, schemaLoaded, targetKind]);
 
+  // Keep the replacement warning and the current prompt above the action bar.
+  useEffect(() => {
+    if (!targetLoading && target?.id === selectedId) {
+      currentPrompt.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [selectedId, target, targetLoading]);
+
   const versions = useMemo(
     () => (prompt ? promptVersions(prompt) : []),
     [prompt],
@@ -320,13 +330,16 @@ export default function UsePromptPage() {
     .trim();
 
   const isNew = selectedId === NEW_TARGET;
+  const selectedVisible =
+    isNew || candidates.some((item) => item.id === selectedId);
   const canApply =
     !!prompt &&
+    selectedVisible &&
     canManage &&
     !applying &&
     (isNew
       ? !!newName.trim() && !!newRunner
-      : !!target && !!target.field && !targetLoading);
+      : target?.id === selectedId && !!target.field && !targetLoading);
 
   async function applyToExisting(t0: LoadedTarget) {
     const field = t0.field as string;
@@ -414,17 +427,15 @@ export default function UsePromptPage() {
 
   if (!ref || loadError !== null) {
     return (
-      <div className="mx-auto flex h-full max-w-xl items-center px-4">
-        <Alert variant="destructive">
-          <AlertTriangle />
-          <AlertTitle>
-            {ref ? t('usePrompt.loadFailed') : t('usePrompt.invalidLink')}
-          </AlertTitle>
-          <AlertDescription>
-            {loadError || t('usePrompt.invalidLinkHint')}
-          </AlertDescription>
-        </Alert>
-      </div>
+      <TemplateImportError
+        title={ref ? t('usePrompt.loadFailed') : t('usePrompt.invalidLink')}
+        description={
+          ref
+            ? loadError || t('common.loadFailedHint')
+            : t('usePrompt.invalidLinkHint')
+        }
+        onRetry={ref ? () => setAttempt((n) => n + 1) : undefined}
+      />
     );
   }
 
@@ -448,7 +459,7 @@ export default function UsePromptPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 sm:px-6">
+        <div className="mx-auto w-full max-w-3xl space-y-5 px-2 py-4 sm:px-6 sm:py-6">
           {/* Prompt */}
           <section className="rounded-xl border bg-card">
             <div className="flex items-start gap-3 p-4 sm:gap-4 sm:p-5">
@@ -463,7 +474,7 @@ export default function UsePromptPage() {
                 <KindIcon className="size-5 sm:size-6" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-xs text-muted-foreground">
+                <div className="text-xs text-muted-foreground wrap-anywhere">
                   {t('usePrompt.fromSpace')} · @{prompt.author} · v
                   {prompt.version}
                 </div>
@@ -471,7 +482,7 @@ export default function UsePromptPage() {
                   {label}
                 </h1>
                 {extractI18nObject(prompt.description) && (
-                  <p className="mt-1 text-sm text-muted-foreground">
+                  <p className="mt-1 text-sm text-muted-foreground wrap-anywhere">
                     {extractI18nObject(prompt.description)}
                   </p>
                 )}
@@ -485,7 +496,7 @@ export default function UsePromptPage() {
                     <Badge
                       key={tag}
                       variant="secondary"
-                      className="font-normal"
+                      className="max-w-full whitespace-normal wrap-anywhere font-normal"
                     >
                       #{tag}
                     </Badge>
@@ -616,6 +627,9 @@ export default function UsePromptPage() {
                     <Input
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
+                      aria-label={t('usePrompt.search', {
+                        target: targetLabel,
+                      })}
                       placeholder={t('usePrompt.search', {
                         target: targetLabel,
                       })}
@@ -623,7 +637,11 @@ export default function UsePromptPage() {
                     />
                   </div>
                 )}
-                <div className="max-h-[22rem] overflow-y-auto">
+                <div
+                  role="radiogroup"
+                  aria-label={t('usePrompt.applyTo')}
+                  className="max-h-[22rem] overflow-y-auto"
+                >
                   <TargetRow
                     selected={isNew}
                     onSelect={() => setSelectedId(NEW_TARGET)}
@@ -658,8 +676,8 @@ export default function UsePromptPage() {
               </div>
 
               {/* Details for the chosen target */}
-              {isNew ? (
-                <div className="grid gap-4 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2">
+              {!selectedVisible ? null : isNew ? (
+                <div className="grid gap-4 sm:grid-cols-2 sm:rounded-xl sm:border sm:bg-muted/20 sm:p-4">
                   <div className="space-y-1.5">
                     <Label htmlFor="use-prompt-name">
                       {t('usePrompt.name')}
@@ -671,15 +689,20 @@ export default function UsePromptPage() {
                       maxLength={64}
                     />
                   </div>
-                  <div className="space-y-1.5">
-                    <Label>{t('usePrompt.runner')}</Label>
+                  <div className="min-w-0 space-y-1.5">
+                    <Label htmlFor="use-prompt-runner">
+                      {t('usePrompt.runner')}
+                    </Label>
                     {schemaLoaded && runnerOptions.length === 0 ? (
                       <p className="text-sm text-muted-foreground">
                         {t('usePrompt.noPromptRunner')}
                       </p>
                     ) : (
                       <Select value={newRunner} onValueChange={setNewRunner}>
-                        <SelectTrigger className="w-full">
+                        <SelectTrigger
+                          id="use-prompt-runner"
+                          className="w-full"
+                        >
                           <SelectValue
                             placeholder={t('usePrompt.runnerPlaceholder')}
                           />
@@ -717,7 +740,10 @@ export default function UsePromptPage() {
                   </AlertDescription>
                 </Alert>
               ) : target ? (
-                <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
+                <div
+                  ref={currentPrompt}
+                  className="scroll-mb-3 space-y-3 rounded-xl border bg-muted/20 p-4"
+                >
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="text-sm text-muted-foreground">
                       {t('usePrompt.currentRunner', {
@@ -756,7 +782,7 @@ export default function UsePromptPage() {
                       <div
                         className={cn(
                           'line-clamp-3 whitespace-pre-wrap break-words rounded-md border bg-background p-2.5 text-xs text-muted-foreground',
-                          mode === 'replace' && 'line-through opacity-70',
+                          mode === 'replace' && 'line-through',
                         )}
                       >
                         {currentText}
@@ -778,21 +804,23 @@ export default function UsePromptPage() {
         <div className="border-t bg-background/95 backdrop-blur">
           <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 py-3 sm:px-6">
             <p className="mr-auto hidden min-w-0 truncate text-xs text-muted-foreground sm:block">
-              {isNew
-                ? t('usePrompt.footerNew', { target: targetLabel })
-                : t('usePrompt.footerExisting')}
+              {!selectedVisible
+                ? t('usePrompt.applyToHint')
+                : isNew
+                  ? t('usePrompt.footerNew', { target: targetLabel })
+                  : t('usePrompt.footerExisting')}
             </p>
             <Button
               type="button"
               variant="outline"
-              className="flex-1 sm:flex-none"
-              onClick={() => navigate('/home')}
+              className="h-auto min-h-10 min-w-0 flex-1 whitespace-normal sm:flex-none"
+              onClick={() => navigate('/home/agents')}
             >
               {t('common.cancel')}
             </Button>
             <Button
               type="button"
-              className="flex-1 sm:flex-none"
+              className="h-auto min-h-10 min-w-0 flex-1 whitespace-normal sm:flex-none"
               disabled={!canApply}
               onClick={() => void handleApply()}
             >
@@ -822,41 +850,36 @@ function TargetRow({
   return (
     <Item
       size="sm"
-      role="radio"
-      aria-checked={selected}
-      tabIndex={0}
-      onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
+      asChild
       className={cn(
-        'cursor-pointer flex-nowrap rounded-none border-0 border-b px-4 py-3 last:border-b-0 hover:bg-muted/50',
-        selected && 'bg-muted',
+        'cursor-pointer flex-nowrap rounded-none border-0 border-b border-border/60 px-4 py-3 last:border-b-0 hover:bg-muted/50 has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-ring',
+        selected && 'bg-(--lb-selection) hover:bg-(--lb-selection)',
       )}
     >
-      <ItemMedia>{media}</ItemMedia>
-      <ItemContent className="min-w-0 gap-0.5">
-        <ItemTitle className="w-full min-w-0">
-          <span className="truncate">{title}</span>
-        </ItemTitle>
-        {description && (
-          <ItemDescription className="line-clamp-2 text-xs wrap-anywhere">
-            {description}
-          </ItemDescription>
-        )}
-      </ItemContent>
-      <span
-        aria-hidden
-        className={cn(
-          'flex size-4 shrink-0 items-center justify-center rounded-full border',
-          selected && 'border-primary',
-        )}
-      >
-        {selected && <span className="size-2 rounded-full bg-primary" />}
-      </span>
+      <label>
+        <ItemMedia>{media}</ItemMedia>
+        <ItemContent className="min-w-0 gap-0.5">
+          <ItemTitle className="w-full min-w-0">
+            <span className="truncate">{title}</span>
+          </ItemTitle>
+          {description && (
+            <ItemDescription className="line-clamp-2 text-xs wrap-anywhere">
+              {description}
+            </ItemDescription>
+          )}
+        </ItemContent>
+        <input
+          type="radio"
+          name="prompt-target"
+          aria-label={title}
+          className="size-4 shrink-0 cursor-pointer appearance-none rounded-full border border-muted-foreground/65 bg-(--lb-field) checked:border-(--lb-link) checked:bg-(--lb-link) checked:shadow-[inset_0_0_0_3px_var(--card)]"
+          checked={selected}
+          onChange={onSelect}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') onSelect();
+          }}
+        />
+      </label>
     </Item>
   );
 }

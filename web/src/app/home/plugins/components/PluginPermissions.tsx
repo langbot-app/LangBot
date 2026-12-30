@@ -1,3 +1,4 @@
+import { useLibraryDialogFocus } from '@/app/home/components/space-share/useLibraryDialogFocus';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -102,6 +103,7 @@ export default function PluginPermissions({
   const [category, setCategory] = useState<PermissionCategory>('capabilities');
   const [query, setQuery] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const confirmationFocus = useLibraryDialogFocus();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const path = `/api/v1/plugins/${encodeURIComponent(author)}/${encodeURIComponent(name)}/permissions`;
@@ -575,8 +577,11 @@ export default function PluginPermissions({
       </Collapsible>
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent
+          {...confirmationFocus}
+          className="flex max-h-[88dvh] flex-col overflow-hidden p-4 sm:max-w-lg sm:p-6"
+        >
+          <DialogHeader className="max-h-[30dvh] shrink-0 overflow-y-auto text-left">
             <DialogTitle>{t('pluginPermissions.confirmTitle')}</DialogTitle>
             <DialogDescription>
               {t(
@@ -586,42 +591,44 @@ export default function PluginPermissions({
               )}
             </DialogDescription>
           </DialogHeader>
-          {attention.length > 0 && (
-            <div className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-              <p>
-                {t('pluginPermissions.highlightedList', {
-                  items: attention
-                    .map((item) => labelFor(item).label)
-                    .join(t('pluginPermissions.listSeparator')),
-                })}
-              </p>
-            </div>
-          )}
-          <p className="text-sm font-medium">
-            {t('pluginPermissions.newGrants', { count: toGrant.length })}
-          </p>
-          <ul className="max-h-60 space-y-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-muted/50 p-2 text-sm">
-            {toGrant.map((item) => (
-              <li
-                key={item.id}
-                className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5"
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  {labelFor(item).label}
-                </span>
-                <span className="max-w-full wrap-anywhere font-mono text-[11px] text-muted-foreground">
-                  {item.id}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {!state.compatibility_mode && removed.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {t('pluginPermissions.alsoRevoking', { count: removed.length })}
+          <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain wrap-anywhere">
+            {attention.length > 0 && (
+              <div className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300">
+                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                <p>
+                  {t('pluginPermissions.highlightedList', {
+                    items: attention
+                      .map((item) => labelFor(item).label)
+                      .join(t('pluginPermissions.listSeparator')),
+                  })}
+                </p>
+              </div>
+            )}
+            <p className="text-sm font-medium">
+              {t('pluginPermissions.newGrants', { count: toGrant.length })}
             </p>
-          )}
-          <DialogFooter>
+            <ul className="space-y-1 rounded-xl border border-border bg-muted/50 p-2 text-sm">
+              {toGrant.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5"
+                >
+                  <span className="min-w-0 grow basis-28 wrap-anywhere">
+                    {labelFor(item).label}
+                  </span>
+                  <span className="max-w-full wrap-anywhere font-mono text-[11px] text-muted-foreground">
+                    {item.id}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {!state.compatibility_mode && removed.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {t('pluginPermissions.alsoRevoking', { count: removed.length })}
+              </p>
+            )}
+          </div>
+          <DialogFooter className="shrink-0 flex-row flex-wrap justify-end">
             <Button
               variant="outline"
               disabled={busy}

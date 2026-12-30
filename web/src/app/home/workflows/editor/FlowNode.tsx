@@ -64,8 +64,16 @@ const FlowNodeCard = memo(function FlowNodeCard({
   highlighted: boolean;
 }) {
   const { t } = useTranslation();
-  const { graph, lastRun, resources, selected, readOnly, preview } =
-    useEditor();
+  const {
+    graph,
+    lastRun,
+    resources,
+    selected,
+    readOnly,
+    preview,
+    compact,
+    detailsOpen,
+  } = useEditor();
   const { colorOf, netColor, trace } = useCanvas();
   const index = useCardIndex();
   const links = index.links.get(id);
@@ -113,7 +121,9 @@ const FlowNodeCard = memo(function FlowNodeCard({
 
   return (
     <>
-      {selected === id && <StepActions step={step} />}
+      {!(compact && detailsOpen) && selected === id && (
+        <StepActions step={step} />
+      )}
       <Card
         data-testid={`step-${id}`}
         style={{

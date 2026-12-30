@@ -22,9 +22,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
-import type { Agent, Bot } from '@/app/infra/entities/api';
+import { useScheduleResources } from './useScheduleResources';
 import type { ScheduledTask } from '@/app/infra/entities/schedule';
 import {
   keepsAction,
@@ -61,8 +60,8 @@ export default function ScheduleEditor({
     !!workspace?.permissions.includes('runtime.operate') &&
     (!task || task.can_edit_sandbox_group === true);
   const [draft, setDraft] = useState<ScheduleDraft>(() => draftFromTask(task));
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [bots, setBots] = useState<Bot[]>([]);
+  const resources = useScheduleResources(open);
+  const { agents, bots } = resources;
   const [saving, setSaving] = useState(false);
   const [showProblem, setShowProblem] = useState(false);
 
@@ -92,13 +91,6 @@ export default function ScheduleEditor({
             setDraft((current) => ({ ...current, timezone: setting.timezone }));
         })
         .catch(() => undefined);
-    Promise.all([backendClient.getAgents(), backendClient.getBots()])
-      .then(([agentResponse, botResponse]) => {
-        if (cancelled) return;
-        setAgents(agentResponse.agents || []);
-        setBots(botResponse.bots || []);
-      })
-      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -107,9 +99,28 @@ export default function ScheduleEditor({
   const set = <K extends keyof ScheduleDraft>(
     key: K,
     value: ScheduleDraft[K],
-  ) => setDraft((current) => ({ ...current, [key]: value }));
+  ) => {
+    setShowProblem(false);
+    setDraft((current) => ({ ...current, [key]: value }));
+  };
 
   const problem = draftProblem(draft, task);
+  const nameError =
+    showProblem && problem === 'schedules.errors.name' ? t(problem) : undefined;
+  const actionError =
+    showProblem && problem && draft.name.trim() && !cadenceProblem(draft)
+      ? problem
+      : null;
+  const needsBot = draft.action_type !== 'agent';
+  const needsAgent =
+    draft.action_type === 'agent' ||
+    (draft.action_type === 'conversation' && draft.processor_mode === 'agent');
+  const missingResource =
+    (needsBot && !bots?.length) ||
+    (needsAgent &&
+      !agents?.some(
+        (agent) => agent.kind === 'agent' || agent.kind === 'event_processor',
+      ));
 
   async function save() {
     if (saving || !workspace?.permissions.includes('resource.manage')) return;
@@ -148,9 +159,11 @@ export default function ScheduleEditor({
   }
 
   const name = (
-    <Field label={t('common.name')} htmlFor="schedule-name">
+    <Field label={t('common.name')} htmlFor="schedule-name" error={nameError}>
       <Input
         id="schedule-name"
+        aria-invalid={!!nameError}
+        aria-describedby={nameError ? 'schedule-name-error' : undefined}
         value={draft.name}
         placeholder={t('schedules.namePlaceholder')}
         onChange={(event) => set('name', event.target.value)}
@@ -173,8 +186,8 @@ export default function ScheduleEditor({
       showKinds={!!task}
       draft={draft}
       set={set}
-      agents={agents}
-      bots={bots}
+      resources={resources}
+      problem={actionError}
       canGroup={canGroup}
     />
   );
@@ -314,7 +327,7 @@ export default function ScheduleEditor({
               : undefined
           }
           aside={
-            showProblem && currentProblem ? (
+            showProblem && currentProblem && step === 1 ? (
               <p className="text-sm text-destructive" role="status">
                 {t(currentProblem)}
               </p>
@@ -323,7 +336,11 @@ export default function ScheduleEditor({
             ) : null
           }
           actions={
-            <Button type="button" onClick={advance} disabled={saving}>
+            <Button
+              type="button"
+              onClick={advance}
+              disabled={saving || (step === 2 && missingResource)}
+            >
               {saving && <Loader2 className="size-4 animate-spin" />}
               {step === 3 ? t('common.create') : t('common.next')}
             </Button>
@@ -340,7 +357,11 @@ export default function ScheduleEditor({
             {step === 2 && action}
             {step === 3 && (
               <>
-                <ScheduleReview draft={draft} agents={agents} bots={bots} />
+                <ScheduleReview
+                  draft={draft}
+                  agents={agents ?? []}
+                  bots={bots ?? []}
+                />
                 {note}
                 {advanced}
               </>
@@ -369,7 +390,7 @@ export default function ScheduleEditor({
           className="min-h-0 flex-1 gap-0"
         >
           {!workflowOwned && !preserved && (
-            <TabsList className="mx-5 mb-4 max-w-[calc(100%-2.5rem)] shrink-0 overflow-x-auto">
+            <TabsList className="mx-5 mb-4 max-w-[calc(100%-2.5rem)] shrink-0 justify-start overflow-x-auto">
               <TabsTrigger value="basic">
                 {t('schedules.sections.when')}
               </TabsTrigger>
@@ -385,7 +406,7 @@ export default function ScheduleEditor({
             {name}
             {workflowOwned ? (
               <div className="rounded-(--lb-radius-card) bg-muted/75 p-4 text-sm">
-                <ActionSummary task={task} />
+                <ActionSummary task={task} resources={resources} />
                 <Button asChild variant="outline" size="sm" className="mt-3">
                   <Link to={`/home/workflows?id=${task.owner_ref}`}>
                     <ExternalLink className="size-4" />
@@ -397,7 +418,7 @@ export default function ScheduleEditor({
               <>
                 {preserved && (
                   <div className="rounded-(--lb-radius-card) bg-muted/75 p-4 text-sm">
-                    <ActionSummary task={task} />
+                    <ActionSummary task={task} resources={resources} />
                     <p className="mt-2 text-xs text-muted-foreground">
                       {task.owner_type === 'conversation'
                         ? t('schedules.reminderManaged')
@@ -421,15 +442,14 @@ export default function ScheduleEditor({
           )}
         </Tabs>
 
-        <DialogFooter className="flex-row flex-wrap items-center justify-end border-t border-border/70 px-5 py-4 sm:justify-between">
+        <DialogFooter className="flex-row flex-wrap items-center justify-end border-t border-border/70 px-5 py-4 sm:justify-end">
           <p
-            className={cn(
-              'text-xs text-destructive',
-              !(showProblem && problem) && 'invisible',
-            )}
+            className="me-auto text-sm text-destructive empty:hidden"
             role="status"
           >
-            {problem ? t(problem) : ''}
+            {showProblem && problem && !actionError && !nameError
+              ? t(problem)
+              : ''}
           </p>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>

@@ -109,6 +109,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   const [showSpaceUpload, setShowSpaceUpload] = useState(false);
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
   const [showUpdateConfirm, setShowUpdateConfirm] = useState(false);
+  const updateButton = useRef<HTMLButtonElement>(null);
   const [updateSubmitting, setUpdateSubmitting] = useState(false);
   // Bumped once a freshly confirmed plugin is running, so panels that load
   // their own data (settings form, readme, logs) fetch again.
@@ -116,6 +117,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   const {
     addTask,
     setSelectedTaskId,
+    selectedTask,
     registerOnTaskComplete,
     unregisterOnTaskComplete,
   } = usePluginInstallTasks();
@@ -279,7 +281,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
 
   useEffect(() => {
     const onComplete = (
-      _taskId: number,
+      taskId: number,
       success: boolean,
       error?: string,
       operation?: 'install' | 'upgrade' | 'restore',
@@ -291,16 +293,23 @@ export default function PluginDetailContent({ id }: { id: string }) {
       }
       if (operation !== 'upgrade') return;
       if (success) {
-        toast.success(t('plugins.updateSuccess'));
+        if (selectedTask?.taskId !== taskId)
+          toast.success(t('plugins.updateSuccess'));
         void refreshPlugins();
         setLoadAttempt((attempt) => attempt + 1);
-      } else {
+      } else if (selectedTask?.taskId !== taskId) {
         toast.error(t('plugins.updateError') + (error ?? ''));
       }
     };
     registerOnTaskComplete(onComplete);
     return () => unregisterOnTaskComplete(onComplete);
-  }, [registerOnTaskComplete, unregisterOnTaskComplete, refreshPlugins, t]);
+  }, [
+    registerOnTaskComplete,
+    unregisterOnTaskComplete,
+    refreshPlugins,
+    selectedTask?.taskId,
+    t,
+  ]);
 
   function executeUpdate() {
     setUpdateSubmitting(true);
@@ -408,6 +417,67 @@ export default function PluginDetailContent({ id }: { id: string }) {
   if (hasWebhooks && !tombstone)
     tabs.push(['webhooks', t('pluginWebhooks.title')]);
   if (logsSupported) tabs.push(['logs', t('plugins.tabLogs')]);
+  const deleteContent = (
+    <DialogContent>
+      <DialogHeader className="text-left">
+        <DialogTitle>{t('plugins.deleteConfirm')}</DialogTitle>
+        <DialogDescription className="wrap-anywhere">
+          {asyncTask.status === AsyncTaskStatus.RUNNING
+            ? t('plugins.deleting')
+            : t('plugins.confirmDeletePlugin', {
+                author: pluginAuthor,
+                name: pluginName,
+              })}
+        </DialogDescription>
+      </DialogHeader>
+      {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+        <div className="flex items-center space-x-2">
+          <Checkbox
+            id="delete-plugin-data"
+            checked={deleteData}
+            onCheckedChange={(checked) => setDeleteData(checked === true)}
+          />
+          <label
+            htmlFor="delete-plugin-data"
+            className="cursor-pointer text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+          >
+            {t('plugins.deleteDataCheckbox')}
+          </label>
+        </div>
+      )}
+      {asyncTask.status === AsyncTaskStatus.ERROR && (
+        <div className="text-sm text-destructive">{asyncTask.error}</div>
+      )}
+      <DialogFooter className="flex-row flex-wrap justify-end">
+        {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+          <Button variant="outline" onClick={() => setShowDeleteConfirm(false)}>
+            {t('common.cancel')}
+          </Button>
+        )}
+        {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
+          <Button variant="destructive" onClick={executeDelete}>
+            {t('common.confirmDelete')}
+          </Button>
+        )}
+        {asyncTask.status === AsyncTaskStatus.RUNNING && (
+          <Button variant="destructive" disabled>
+            {t('plugins.deleting')}
+          </Button>
+        )}
+        {asyncTask.status === AsyncTaskStatus.ERROR && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setShowDeleteConfirm(false);
+              asyncTask.reset();
+            }}
+          >
+            {t('plugins.close')}
+          </Button>
+        )}
+      </DialogFooter>
+    </DialogContent>
+  );
   const active = tabs.some(([value]) => value === tab) ? tab : 'docs';
 
   return (
@@ -454,6 +524,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
                   <Button
                     type="button"
                     size="sm"
+                    ref={updateButton}
                     onClick={() => setShowUpdateConfirm(true)}
                   >
                     <ArrowUp />
@@ -534,8 +605,14 @@ export default function PluginDetailContent({ id }: { id: string }) {
                 <ExtensionDelete
                   title={t('plugins.deletePlugin')}
                   hint={t('plugins.dangerZoneDescription')}
-                  onDelete={() => setShowDeleteConfirm(true)}
-                />
+                  open={showDeleteConfirm}
+                  onOpenChange={(open) => {
+                    if (open) setDeleteData(false);
+                    setShowDeleteConfirm(open);
+                  }}
+                >
+                  {deleteContent}
+                </ExtensionDelete>
               )}
             </TabsContent>
             {hasWebhooks && !tombstone && (
@@ -563,75 +640,18 @@ export default function PluginDetailContent({ id }: { id: string }) {
         </div>
       </div>
 
-      <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('plugins.deleteConfirm')}</DialogTitle>
-            <DialogDescription>
-              {asyncTask.status === AsyncTaskStatus.RUNNING
-                ? t('plugins.deleting')
-                : t('plugins.confirmDeletePlugin', {
-                    author: pluginAuthor,
-                    name: pluginName,
-                  })}
-            </DialogDescription>
-          </DialogHeader>
-          {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-            <div className="flex items-center space-x-2">
-              <Checkbox
-                id="delete-plugin-data"
-                checked={deleteData}
-                onCheckedChange={(checked) => setDeleteData(checked === true)}
-              />
-              <label
-                htmlFor="delete-plugin-data"
-                className="cursor-pointer text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-              >
-                {t('plugins.deleteDataCheckbox')}
-              </label>
-            </div>
-          )}
-          {asyncTask.status === AsyncTaskStatus.ERROR && (
-            <div className="text-sm text-destructive">{asyncTask.error}</div>
-          )}
-          <DialogFooter>
-            {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-              <Button
-                variant="outline"
-                onClick={() => setShowDeleteConfirm(false)}
-              >
-                {t('common.cancel')}
-              </Button>
-            )}
-            {asyncTask.status === AsyncTaskStatus.WAIT_INPUT && (
-              <Button variant="destructive" onClick={executeDelete}>
-                {t('common.confirmDelete')}
-              </Button>
-            )}
-            {asyncTask.status === AsyncTaskStatus.RUNNING && (
-              <Button variant="destructive" disabled>
-                {t('plugins.deleting')}
-              </Button>
-            )}
-            {asyncTask.status === AsyncTaskStatus.ERROR && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setShowDeleteConfirm(false);
-                  asyncTask.reset();
-                }}
-              >
-                {t('plugins.close')}
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <Dialog open={showUpdateConfirm} onOpenChange={setShowUpdateConfirm}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            if (updateButton.current && !updateSubmitting) {
+              event.preventDefault();
+              updateButton.current.focus();
+            }
+          }}
+        >
+          <DialogHeader className="text-left">
             <DialogTitle>{t('plugins.updateConfirm')}</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="wrap-anywhere">
               {t('plugins.confirmUpdatePluginVersion', {
                 author: pluginAuthor,
                 name: pluginName,
@@ -640,7 +660,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
               })}
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter>
+          <DialogFooter className="flex-row flex-wrap justify-end">
             <Button
               variant="outline"
               onClick={() => setShowUpdateConfirm(false)}

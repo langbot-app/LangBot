@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  ArrowUpRight,
   Search,
   Puzzle,
   Server,
@@ -183,6 +184,7 @@ function MarketPageContent({
   }, [typeFilter, componentFilter, selectedTags, sortOption]);
 
   const pageSize = 24; // 每页24个
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
@@ -705,6 +707,12 @@ function MarketPageContent({
     setSearchParams(params, { replace: true });
   };
 
+  const hasFilters =
+    !!searchQuery.trim() ||
+    typeFilter !== 'all' ||
+    componentFilter !== 'all' ||
+    selectedTags.length > 0;
+
   return (
     <div className="@container/market mx-auto flex h-full w-full min-w-0 max-w-[1104px] flex-col">
       {/* Fixed header section with search, sort, and status */}
@@ -725,6 +733,7 @@ function MarketPageContent({
             <div className="relative min-w-0 flex-1">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
               <Input
+                ref={searchInputRef}
                 aria-label={t('market.searchPlaceholder')}
                 placeholder={t('market.searchPlaceholder')}
                 value={searchQuery}
@@ -755,6 +764,7 @@ function MarketPageContent({
                     if (searchTimeoutRef.current)
                       clearTimeout(searchTimeoutRef.current);
                     handleSearch('');
+                    searchInputRef.current?.focus();
                   }}
                 >
                   <X className="size-4" />
@@ -928,17 +938,49 @@ function MarketPageContent({
             </Button>
           </div>
         ) : plugins.length === 0 ? (
-          <div className="text-center text-muted-foreground py-12">
-            {searchQuery ? t('market.noResults') : t('market.noPlugins')}
-            {' · '}
-            <a
-              href="https://github.com/langbot-app/LangBot/issues/new?template=plugin-request.yml"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-(--lb-link) hover:underline"
+          <div className="flex min-h-[48dvh] flex-col items-center justify-center gap-3 py-6 text-center">
+            <div
+              className="rounded-xl bg-muted p-3 text-muted-foreground"
+              aria-hidden
             >
-              {t('market.requestPlugin')}
-            </a>
+              {hasFilters ? (
+                <Search className="size-6" />
+              ) : (
+                <Puzzle className="size-6" />
+              )}
+            </div>
+            <p role="status" className="text-sm font-medium">
+              {hasFilters ? t('market.noResults') : t('market.noPlugins')}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {hasFilters && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setSearchQuery('');
+                    handleTypeFilterChange('all');
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  {t('market.typeTiles.all')}
+                </Button>
+              )}
+              <Button
+                asChild
+                variant={hasFilters ? 'ghost' : 'outline'}
+                size="sm"
+              >
+                <a
+                  href="https://github.com/langbot-app/LangBot/issues/new?template=plugin-request.yml"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t('market.requestPlugin')}
+                  <ArrowUpRight aria-hidden />
+                </a>
+              </Button>
+            </div>
           </div>
         ) : (
           <>
