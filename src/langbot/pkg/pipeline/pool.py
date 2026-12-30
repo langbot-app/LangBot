@@ -184,14 +184,14 @@ class QueryPool:
             return query
         return None
 
-    def _admit_query_locked(self, workspace_uuid: str) -> None:
+    def _admit_query_locked(self, workspace_uuid: str, *, allow_eviction: bool = True) -> None:
         workspace_query_count = self.active_query_count_by_workspace.get(workspace_uuid, 0)
         if workspace_query_count >= self.max_queries_per_workspace:
-            if self._discard_queued_query_locked(workspace_uuid=workspace_uuid) is None:
+            if not allow_eviction or self._discard_queued_query_locked(workspace_uuid=workspace_uuid) is None:
                 raise QueryPoolCapacityError(f'Workspace query capacity reached ({self.max_queries_per_workspace})')
 
         if len(self.cached_queries) >= self.max_queries:
-            if self._discard_queued_query_locked() is None:
+            if not allow_eviction or self._discard_queued_query_locked() is None:
                 raise QueryPoolCapacityError(f'Global query capacity reached ({self.max_queries})')
 
     def mark_query_running_locked(self, query: pipeline_query.Query) -> None:
@@ -264,6 +264,7 @@ class QueryPool:
         execution_context: ExecutionContext | None = None,
         route_id: str | None = None,
         enqueue: bool = True,
+        allow_eviction: bool = True,
     ) -> pipeline_query.Query:
         """Create a query and cache it under an opaque, Workspace-scoped key.
 
@@ -280,7 +281,7 @@ class QueryPool:
         )
 
         async with self.condition:
-            self._admit_query_locked(execution_context.workspace_uuid)
+            self._admit_query_locked(execution_context.workspace_uuid, allow_eviction=allow_eviction)
             query_id = self.query_id_counter
             initial_variables: dict[str, typing.Any] = {'_routed_by_rule': routed_by_rule}
             if variables:
