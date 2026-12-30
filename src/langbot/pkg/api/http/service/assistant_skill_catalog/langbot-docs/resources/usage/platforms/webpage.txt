@@ -20,9 +20,13 @@ Open LangBot WebUI, go to **Bots > Create Bot**, enter a bot name, and select `W
 After creating and saving the bot, an auto-generated `<script>` tag will appear in the **Embed Code** section of the bot configuration page.
 Copy this code and paste it into your website HTML (typically before `</body>`). A chat bubble will appear at the bottom-right corner of the page, allowing visitors to chat with your bot.
 ```html
-<script data-title="LangBot" src="http://localhost:5300/api/v1/embed/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></script>
+<script data-title="LangBot" src="http://localhost:5300/api/v1/embed/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx/widget.js"></script>
 ```
 The embed code URL defaults to `localhost`. If your LangBot is deployed on a server, replace `localhost:5300` with your actual address.
+
+## Ask about selected text (optional)
+Add `data-ask-selection="true"` to the embed `<script>` tag to enable this feature. It is off by default.
+Visitors can select text on your page and click **Ask about this** to open the chat. The widget inserts an editable quote before any existing draft. Visitors can edit the quote and add a question before sending. The bot only receives the text when the visitor sends the message. The button stays hidden for selections in form fields, editable areas, and the widget itself.
 
 ## Anti-Abuse (Optional)
 To protect against abuse, you can enable Cloudflare Turnstile:

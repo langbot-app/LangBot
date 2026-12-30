@@ -31,12 +31,18 @@ icon: "/images/platforms/webpage.svg"
 复制此代码并粘贴到你的网站 HTML 中（通常放在 `</body>` 前），保存后页面右下角将出现聊天气泡，访客即可与机器人对话。
 
 ```html
-<script data-title="LangBot" src="http://localhost:5300/api/v1/embed/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></script>
+<script data-title="LangBot" src="http://localhost:5300/api/v1/embed/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx/widget.js"></script>
 ```
 
 <Warning>
 嵌入代码中的 URL 默认为 `localhost`，如果你的 LangBot 部署在服务器上，请将 `localhost:5300` 替换为你的实际访问地址。
 </Warning>
+
+## 划词提问（可选）
+
+在嵌入代码的 `<script>` 标签上添加 `data-ask-selection="true"`，即可开启划词提问。默认关闭。
+
+访客选中网页正文后，点击**划词提问**，聊天框会在已有草稿前插入可编辑的引用。访客可以补充问题，点击**发送**后机器人才会收到引用和问题。输入框、可编辑区域和聊天组件内的选文不会触发此功能。
 
 ## 防滥用（可选）
 

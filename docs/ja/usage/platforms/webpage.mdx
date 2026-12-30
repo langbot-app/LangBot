@@ -31,12 +31,18 @@ LangBot WebUI を開き、**ボット > ボットを作成** に移動し、ボ�
 このコードをコピーしてウェブサイトの HTML に貼り付けます（通常は `</body>` の前）。ページの右下にチャットバブルが表示され、ビジターがボットとチャットできるようになります。
 
 ```html
-<script data-title="LangBot" src="http://localhost:5300/api/v1/embed/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></script>
+<script data-title="LangBot" src="http://localhost:5300/api/v1/embed/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx/widget.js"></script>
 ```
 
 <Warning>
 埋め込みコードの URL はデフォルトで `localhost` です。LangBot をサーバーにデプロイしている場合は、`localhost:5300` を実際のアドレスに置き換えてください。
 </Warning>
+
+## 選択範囲について質問する（オプション）
+
+埋め込み用の `<script>` タグに `data-ask-selection="true"` を追加すると、ページの本文を選択して質問できます。初期設定では無効です。
+
+訪問者が本文を選択して **選択範囲について質問** をクリックすると、チャットが開き、編集中の下書きの先頭に引用が挿入されます。引用を編集して質問を追加し、**送信** を押すと、引用と質問がボットに届きます。入力欄、編集可能な領域、チャット内のテキストは対象外です。
 
 ## bot 対策（オプション）
 

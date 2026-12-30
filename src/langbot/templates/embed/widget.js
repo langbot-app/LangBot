@@ -13,6 +13,8 @@
   var scriptAutoOpen = scriptEl
     ? scriptEl.getAttribute("data-auto-open") === "true"
     : false;
+  var scriptAskSelection =
+    scriptEl && scriptEl.getAttribute("data-ask-selection") === "true";
 
   // ========== i18n ==========
   var I18N = {
@@ -20,6 +22,7 @@
       welcomeMessage: "Send a message to start the conversation",
       inputPlaceholder: "Type a message...",
       openChat: "Open chat",
+      askSelection: "Ask about this",
       resetConversation: "Reset conversation",
       minimize: "Minimize",
       uploadFile: "Upload file",
@@ -37,6 +40,7 @@
       welcomeMessage: "发送消息开始对话",
       inputPlaceholder: "输入消息...",
       openChat: "打开聊天",
+      askSelection: "划词提问",
       resetConversation: "重置对话",
       minimize: "最小化",
       uploadFile: "上传文件",
@@ -54,6 +58,7 @@
       welcomeMessage: "傳送訊息開始對話",
       inputPlaceholder: "輸入訊息...",
       openChat: "開啟聊天",
+      askSelection: "詢問選取內容",
       resetConversation: "重置對話",
       minimize: "最小化",
       uploadFile: "上傳檔案",
@@ -71,6 +76,7 @@
       welcomeMessage: "メッセージを送信して会話を始めましょう",
       inputPlaceholder: "メッセージを入力...",
       openChat: "チャットを開く",
+      askSelection: "選択範囲について質問",
       resetConversation: "会話をリセット",
       minimize: "最小化",
       uploadFile: "ファイルをアップロード",
@@ -88,6 +94,7 @@
       welcomeMessage: "Envía un mensaje para iniciar la conversación",
       inputPlaceholder: "Escribe un mensaje...",
       openChat: "Abrir chat",
+      askSelection: "Preguntar sobre la selección",
       resetConversation: "Reiniciar conversación",
       minimize: "Minimizar",
       uploadFile: "Subir archivo",
@@ -105,6 +112,7 @@
       welcomeMessage: "Отправьте сообщение, чтобы начать разговор",
       inputPlaceholder: "Введите сообщение...",
       openChat: "Открыть чат",
+      askSelection: "Спросить о выделенном",
       resetConversation: "Сбросить разговор",
       minimize: "Свернуть",
       uploadFile: "Загрузить файл",
@@ -122,6 +130,7 @@
       welcomeMessage: "Envie uma mensagem para iniciar a conversa",
       inputPlaceholder: "Digite uma mensagem...",
       openChat: "Abrir chat",
+      askSelection: "Perguntar sobre a seleção",
       resetConversation: "Reiniciar conversa",
       minimize: "Minimizar",
       uploadFile: "Enviar arquivo",
@@ -139,6 +148,7 @@
       welcomeMessage: "메시지를 보내 대화를 시작하세요",
       inputPlaceholder: "메시지를 입력하세요...",
       openChat: "채팅 열기",
+      askSelection: "선택한 내용 질문하기",
       resetConversation: "대화 초기화",
       minimize: "최소화",
       uploadFile: "파일 업로드",
@@ -156,6 +166,7 @@
       welcomeMessage: "ส่งข้อความเพื่อเริ่มการสนทนา",
       inputPlaceholder: "พิมพ์ข้อความ...",
       openChat: "เปิดแชท",
+      askSelection: "ถามเกี่ยวกับข้อความที่เลือก",
       resetConversation: "รีเซ็ตการสนทนา",
       minimize: "ย่อ",
       uploadFile: "อัปโหลดไฟล์",
@@ -173,6 +184,7 @@
       welcomeMessage: "Gửi tin nhắn để bắt đầu cuộc trò chuyện",
       inputPlaceholder: "Nhập tin nhắn...",
       openChat: "Mở trò chuyện",
+      askSelection: "Hỏi về đoạn đã chọn",
       resetConversation: "Đặt lại cuộc trò chuyện",
       minimize: "Thu nhỏ",
       uploadFile: "Tải lên tệp",
@@ -224,6 +236,8 @@
     '\
     :host { all: initial; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #1a1a1a; }\
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }\
+    .lb-ask-selection { position: fixed; z-index: 2147483647; border: none; border-radius: 8px; padding: 8px 12px; max-width: calc(100vw - 16px); background: #2563eb; color: #fff; font: inherit; font-weight: 500; cursor: pointer; user-select: none; box-shadow: 0 3px 12px rgba(0,0,0,0.18); }\
+    .lb-ask-selection:hover { background: #1d4ed8; }\
     .lb-bubble { position: fixed; bottom: 20px; right: 20px; width: 56px; height: 56px; border-radius: 50%; background: #2563eb; color: #fff; border: none; cursor: pointer; box-shadow: 0 4px 12px rgba(37,99,235,0.4); display: flex; align-items: center; justify-content: center; z-index: 2147483646; transition: transform 0.2s ease, box-shadow 0.2s ease; overflow: hidden; }\
     .lb-bubble:hover { transform: scale(1.08); box-shadow: 0 6px 20px rgba(37,99,235,0.5); }\
     .lb-bubble svg { width: 28px; height: 28px; fill: currentColor; }\
@@ -1335,12 +1349,110 @@
     removePreviewDom();
   }
 
+  // ========== Ask about selected page text ==========
+  function setupSelectionButton(root, shadow) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "lb-ask-selection";
+    button.textContent = t("askSelection");
+    button.hidden = true;
+    shadow.appendChild(button);
+
+    function hide() {
+      button.hidden = true;
+    }
+
+    var editors = "input, textarea, select, [contenteditable]";
+
+    function isPageText(node) {
+      if (!node || node.getRootNode() !== document) return false;
+      var el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+      return el && !el.isContentEditable && !el.closest(editors);
+    }
+
+    function pageSelection() {
+      var selection = window.getSelection();
+      if (
+        !selection ||
+        selection.rangeCount !== 1 ||
+        selection.isCollapsed ||
+        !isPageText(selection.anchorNode) ||
+        !isPageText(selection.focusNode)
+      ) {
+        return null;
+      }
+
+      // Both endpoints can be ordinary text even when the range spans an editor.
+      var range = selection.getRangeAt(0);
+      var ancestor = range.commonAncestorContainer;
+      if (ancestor.nodeType === Node.ELEMENT_NODE) {
+        var fields = ancestor.querySelectorAll(editors);
+        for (var i = 0; i < fields.length; i++) {
+          if (range.intersectsNode(fields[i])) return null;
+        }
+      }
+      return selection;
+    }
+
+    function update() {
+      var selection = pageSelection();
+      if (!selection || !selection.toString().trim()) return hide();
+      var rect = selection.getRangeAt(0).getBoundingClientRect();
+      if (!rect.width || !rect.height) return hide();
+
+      button.hidden = false;
+      var viewport =
+        document.compatMode === "BackCompat" ? document.body : document.documentElement;
+      var maxLeft = viewport.clientWidth - button.offsetWidth - 8;
+      var maxTop = viewport.clientHeight - button.offsetHeight - 8;
+      var left = rect.left + (rect.width - button.offsetWidth) / 2;
+      var top = rect.top - button.offsetHeight - 8;
+      if (top < 8) top = rect.bottom + 8;
+      button.style.left = Math.max(8, Math.min(left, maxLeft)) + "px";
+      button.style.top = Math.max(8, Math.min(top, maxTop)) + "px";
+    }
+
+    // Keep the page selection until the click, without taking over page clicks.
+    button.addEventListener("pointerdown", function (event) {
+      event.preventDefault();
+    });
+    button.addEventListener("click", function () {
+      var selection = pageSelection();
+      var text = selection && selection.toString().trim();
+      hide();
+      if (!text) return;
+      selection.removeAllRanges();
+      root.langbotOpen();
+      els.input.value =
+        "> " + text.replace(/\n/g, "\n> ") + "\n\n" + els.input.value;
+      autoResizeInput();
+      els.input.focus();
+    });
+
+    function onKeyDown(event) {
+      if (event.key === "Escape") hide();
+    }
+
+    document.addEventListener("selectionchange", update);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return function () {
+      document.removeEventListener("selectionchange", update);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }
+
   // ========== Build DOM ==========
   function buildWidget() {
     // Root container
     var root = document.createElement("div");
     root.id = "langbot-widget-root";
+    var removeSelectionButton;
     root.langbotDestroy = function () {
+      if (removeSelectionButton) removeSelectionButton();
       wsDisconnect();
       if (state.historyReloadTimer) {
         clearTimeout(state.historyReloadTimer);
@@ -1511,6 +1623,9 @@
 
     shadow.appendChild(panel);
 
+    if (scriptAskSelection && window.getSelection) {
+      removeSelectionButton = setupSelectionButton(root, shadow);
+    }
     if (scriptAutoOpen) root.langbotOpen();
   }
 
