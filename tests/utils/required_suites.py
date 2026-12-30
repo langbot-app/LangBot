@@ -223,6 +223,7 @@ REQUIRED_CONTRACTS = {
         'semantic_wait_retention',
         'semantic_workflow_cadence',
         'semantic_workflow_fanout',
+        'semantic_workflow_model_history',
         'semantic_workflow_pins',
         'semantic_workflow_reactivation',
         'semantic_workflow_receipts',

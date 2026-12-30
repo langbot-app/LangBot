@@ -1,0 +1,166 @@
+"""Generate model import histories against a durable catalog and a live workflow."""
+
+import asyncio
+from contextlib import ExitStack
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import UUID
+
+from hypothesis import event, settings, strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
+import pytest
+
+from langbot.pkg.api.application.capabilities import CapabilityError
+from tests.daily.semantic import semantic_examples
+from tests.daily.semantic.test_model_dispatch import CTX, _ask, _workflow
+
+pytestmark = pytest.mark.daily_semantic
+PROVIDERS = ('primary', 'backup')
+# Imports preserve IDs. Reuse both names and retired IDs to expose stale entries.
+KEYS = tuple(str(UUID(int=i)) for i in (1, 2, 3))
+specs = st.tuples(st.sampled_from(PROVIDERS), st.sampled_from(('chat', 'mini', '客服')))
+
+
+@dataclass(frozen=True)
+class Change:
+    key: str
+    value: tuple[str, str] | None
+
+
+class AbortImport(Exception):
+    pass
+
+
+class Catalog(RuleBasedStateMachine):
+    def __init__(self):
+        super().__init__()
+        self.saved = {}
+        self.pending: Change | None = None
+        self.urls = {p: f'https://{p}.invalid' for p in PROVIDERS}
+        self.previous = 'start'
+        self.resources = ExitStack()
+        try:
+            self.path = Path(self.resources.enter_context(TemporaryDirectory())) / 'catalog.db'
+            self.loop = self.resources.enter_context(asyncio.Runner())
+            self._open()
+        except BaseException:
+            self.resources.close()
+            raise
+
+    def _open(self):
+        self.catalog = _workflow(path=self.path)
+        self.ap, self.invoke = self.loop.run(self.catalog.__aenter__())
+
+    def teardown(self):
+        with self.resources:
+            self.loop.run(self.catalog.__aexit__(None, None, None))
+
+    def _record(self, action):
+        event(f'{self.previous} -> {action}')
+        self.previous = action
+
+    async def _write(self, change, abort):
+        service = self.ap.llm_model_service
+        async with self.ap.persistence_mgr.tenant_uow('shop'):
+            if change.value is None:
+                await service.delete_llm_model(CTX, change.key)
+            else:
+                provider, name = change.value
+                fields = {'provider_uuid': provider, 'name': name}
+                if change.key in self.saved:
+                    await service.update_llm_model(CTX, change.key, fields)
+                else:
+                    key = await service.create_llm_model(
+                        CTX, {'uuid': change.key, **fields}, preserve_uuid=True, auto_set_to_default_pipeline=False
+                    )
+                    assert key == change.key
+            if abort:
+                raise AbortImport
+
+    def _apply(self, change, action, abort):
+        if abort:
+            with pytest.raises(AbortImport):
+                self.loop.run(self._write(change, True))
+            self.pending = change
+            self._record(f'rollback {action}')
+            return
+        self.loop.run(self._write(change, False))
+        if change.value is None:
+            del self.saved[change.key]
+        else:
+            self.saved[change.key] = change.value
+        # A later commit on this key supersedes the failed import.
+        if self.pending and self.pending.key == change.key:
+            self.pending = None
+        self._record(action)
+
+    @precondition(lambda self: len(self.saved) < len(KEYS))
+    @rule(data=st.data(), spec=specs, abort=st.booleans())
+    def create(self, data, spec, abort):
+        key = data.draw(st.sampled_from([k for k in KEYS if k not in self.saved]))
+        self._apply(Change(key, spec), 'create', abort)
+
+    @precondition(lambda self: bool(self.saved))
+    @rule(data=st.data(), spec=specs, abort=st.booleans())
+    def edit(self, data, spec, abort):
+        key = data.draw(st.sampled_from(sorted(self.saved)))
+        self._apply(Change(key, spec), 'edit', abort)
+
+    @precondition(lambda self: bool(self.saved))
+    @rule(data=st.data(), abort=st.booleans())
+    def delete(self, data, abort):
+        key = data.draw(st.sampled_from(sorted(self.saved)))
+        self._apply(Change(key, None), 'delete', abort)
+
+    @precondition(lambda self: self.pending is not None)
+    @rule()
+    def retry(self):
+        self._apply(self.pending, 'retry', False)
+
+    @precondition(lambda self: bool(self.saved))
+    @rule(data=st.data())
+    def change_endpoint(self, data):
+        provider = data.draw(st.sampled_from(sorted({p for p, _ in self.saved.values()})))
+        host = provider if 'next-' in self.urls[provider] else f'next-{provider}'
+        url = f'https://{host}.invalid'
+        self.loop.run(self.ap.provider_service.update_provider(CTX, provider, {'base_url': url}))
+        self.urls[provider] = url
+        self._record('change endpoint')
+
+    @precondition(lambda self: self.previous not in ('start', 'restart'))
+    @rule()
+    def restart(self):
+        self.loop.run(self.catalog.__aexit__(None, None, None))
+        self._open()
+        self._record('restart')
+
+    @invariant()
+    def storage_and_dispatch_agree(self):
+        self.loop.run(self._check())
+
+    async def _check(self):
+        rows = await self.ap.llm_model_service.get_llm_models(CTX)
+        assert len(rows) == len(self.saved)
+        assert {r['uuid']: (r['provider_uuid'], r['name']) for r in rows} == self.saved
+        available = await self.invoke('get_llm_models', {}, {})
+        assert sorted(available['llm_models']) == sorted(self.saved)
+        monitor = self.ap.monitoring_service.record_llm_call
+        for key in KEYS:
+            if key not in self.saved:
+                with pytest.raises(CapabilityError, match='not found'):
+                    await _ask(self.invoke, key, 'ping')
+                assert not self.ap.calls
+                continue
+            provider, name = self.saved[key]
+            monitor.reset_mock()
+            answer = await _ask(self.invoke, key, 'ping')
+            assert answer['message']['content'] == 'ok'
+            assert self.ap.calls == [(self.urls[provider], name, ('ping', {'temperature': 0}))]
+            self.ap.calls.clear()
+            monitor.assert_awaited_once()
+            assert monitor.await_args.kwargs['model_name'] == name
+
+
+TestCatalogHistory = pytest.mark.contract('semantic_workflow_model_history')(Catalog.TestCase)
+TestCatalogHistory.settings = settings(semantic_examples, stateful_step_count=10)

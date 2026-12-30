@@ -50,8 +50,9 @@ async def _binding(workspace, **kwargs):
 
 
 @asynccontextmanager
-async def _catalog(models):
-    async with storage(ModelProvider, CodexCredential, WorkspaceMetadata, *TYPES.values()) as db:
+async def _catalog(models, *, path=None):
+    reopening = path is not None and path.exists()
+    async with storage(ModelProvider, CodexCredential, WorkspaceMetadata, *TYPES.values(), path=path) as db:
         ap = SimpleNamespace(
             persistence_mgr=db,
             instance_config=SimpleNamespace(data={'space': {'disable_models_service': True}}),
@@ -64,6 +65,11 @@ async def _catalog(models):
         ap.provider_service = ModelProviderService(ap)
         ap.llm_model_service = LLMModelsService(ap)
         try:
+            if reopening:
+                assert not models, 'A restart must not seed any rows'
+                await manager.load_models_from_db()
+                yield ap
+                return
             for provider, workspace in SCOPES.items():
                 await db.execute_async(
                     sa.insert(ModelProvider).values(
