@@ -5,7 +5,13 @@ import json
 from hypothesis.statistics import collector
 import pytest
 
-from tests.daily.semantic.catalog_guidance import State, Step, guide, observe, pairs, plan, witnesses
+from tests.daily.semantic.guidance import Step, guide, observe, pairs, plan, witnesses
+from tests.daily.semantic.test_catalog_sequences import CatalogState
+from tests.daily.semantic.verify_guidance import REQUIRED, summary, verify
+
+ROLLBACK = (Step('rollback create', 0),)
+PLANNER = dict(initial=CatalogState(), size=3, depth=10, regression=ROLLBACK)
+CATALOG = dict(name='catalog', examples=40, **PLANNER)
 
 
 def _stats(n=40):
@@ -29,10 +35,10 @@ def test_only_valid_random_histories_count_once_and_pytest_still_receives_statis
 
 
 def test_shortest_witnesses_use_only_feasible_operations():
-    paths = witnesses(3, 10)
+    paths = witnesses(3, 10, initial=CatalogState())
     assert len(paths) == 81
     assert 'retry -> retry' not in paths and 'restart -> restart' not in paths
-    assert 'delete -> retry' not in witnesses(3, 3)
+    assert 'delete -> retry' not in witnesses(3, 3, initial=CatalogState())
     assert len(paths['delete -> retry']) == 4
     for target, path in paths.items():
         live = set()
@@ -61,7 +67,7 @@ def test_shortest_witnesses_use_only_feasible_operations():
 
 
 def test_retries_follow_only_the_last_uncommitted_change():
-    state = State().advance(Step('rollback create', 0)).advance(Step('create', 1))
+    state = CatalogState().advance(Step('rollback create', 0)).advance(Step('create', 1))
     assert Step('retry', 0) in state.enabled(3)
     assert state.advance(Step('create', 0)).pending is None
     assert state.advance(Step('rollback edit', 1)).pending == Step('edit', 1)
@@ -69,21 +75,35 @@ def test_retries_follow_only_the_last_uncommitted_change():
 
 
 def test_history_is_mandatory_and_supplements_are_bounded_and_deterministic():
-    paths = witnesses(3, 10)
+    paths = witnesses(3, 10, initial=CatalogState())
     rollback = (Step('rollback create', 0),)
     full = dict.fromkeys(paths, 1)
-    assert plan(paths, full, 32) == [rollback]
+    assert plan(paths, full, 32, **PLANNER) == [rollback]
     with pytest.raises(AssertionError, match='Unknown'):
-        plan(paths, {'retry -> retry': 1}, 32)
+        plan(paths, {'retry -> retry': 1}, 32, **PLANNER)
     with pytest.raises(ValueError):
-        plan(paths, full, 0)
+        plan(paths, full, 0, **PLANNER)
     for edge in ('edit -> retry', 'delete -> rollback edit', 'delete -> retry'):
         del full[edge]
-    selected = plan(paths, full, 4)
+    selected = plan(paths, full, 4, **PLANNER)
     assert selected[0] == rollback
-    assert selected == plan(dict(reversed(list(paths.items()))), full, 4)
+    assert selected == plan(dict(reversed(list(paths.items()))), full, 4, **PLANNER)
     assert set(full).union(*(pairs(path) for path in selected)) == paths.keys()
-    assert len(plan(paths, {}, 3)) == 3
+    assert len(plan(paths, {}, 3, **PLANNER)) == 3
+
+
+def test_one_supplement_can_cover_a_chain_without_restarting_from_the_initial_state():
+    paths = witnesses(3, 10, initial=CatalogState())
+    gaps = {'create -> edit', 'edit -> delete', 'delete -> restart'}
+    hits = dict.fromkeys(paths.keys() - gaps, 1)
+    fixed, path = plan(paths, hits, 2, **PLANNER)
+    assert fixed == ROLLBACK
+    assert gaps <= set(pairs(path))
+    assert len(path) <= 10
+    state = CatalogState()
+    for step in path:
+        assert step in state.enabled(3)
+        state = state.advance(step)
 
 
 def test_prior_random_failure_is_not_masked_or_replayed():
@@ -91,12 +111,13 @@ def test_prior_random_failure_is_not_masked_or_replayed():
         raise RuntimeError('base failure')
 
     with pytest.raises(RuntimeError, match='base failure'):
-        guide(fail, lambda _: pytest.fail('unexpected replay'), size=3, depth=10, examples=40)
+        guide(fail, lambda _: pytest.fail('unexpected replay'), budget=32, **CATALOG)
 
 
 @pytest.mark.parametrize('fault', [None, 'wrong transition', 'dispatch failed'])
 def test_artifact_records_the_frozen_plan_and_only_credits_completed_histories(tmp_path, monkeypatch, fault):
     output = tmp_path / 'catalog.json'
+    monkeypatch.delenv('LANGBOT_GUIDANCE_DIR', raising=False)
     monkeypatch.setenv('LANGBOT_CATALOG_GUIDANCE', str(output))
     monkeypatch.setenv('SEMANTIC_SEED', '42')
     monkeypatch.setenv('GITHUB_SHA', 'candidate')
@@ -114,7 +135,7 @@ def test_artifact_records_the_frozen_plan_and_only_credits_completed_histories(t
         return list(pairs(path))
 
     def run():
-        guide(lambda: collector.value(_stats()), replay, size=3, depth=10, examples=40, budget=3)
+        guide(lambda: collector.value(_stats()), replay, budget=3, **CATALOG)
 
     if fault:
         with pytest.raises(pytest.fail.Exception if fault == 'dispatch failed' else AssertionError):
@@ -132,3 +153,40 @@ def test_artifact_records_the_frozen_plan_and_only_credits_completed_histories(t
     else:
         assert (result['status'], result['completed']) == ('passed', 3)
         assert result['covered'] > 2
+
+
+def test_regression_must_be_executable_even_if_its_pairs_were_seen():
+    options = dict(CATALOG, regression=(Step('create', 0), Step('retry', 0)))
+    with pytest.raises(ValueError, match='Unreachable'):
+        guide(lambda: collector.value(_stats()), lambda _: pytest.fail('unexpected replay'), budget=3, **options)
+
+
+def test_reports_are_independent_and_required(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('LANGBOT_GUIDANCE_DIR', str(tmp_path))
+    monkeypatch.setenv('SEMANTIC_SEED', '42')
+    monkeypatch.setenv('GITHUB_SHA', 'candidate')
+    with pytest.raises(FileNotFoundError):
+        verify(tmp_path, '42', 'candidate')
+    for name, (depth, budget) in REQUIRED.items():
+        options = dict(CATALOG, name=name, depth=depth)
+        guide(lambda: collector.value(_stats()), pairs, budget=budget, **options)
+    verify(tmp_path, '42', 'candidate')
+    assert capsys.readouterr().out.count('after 40 random histories') == len(REQUIRED)
+    report = json.loads((tmp_path / 'catalog-guidance.json').read_text())
+    for change in (
+        {'status': 'running'},
+        {'status': 'failed'},
+        {'machine': 'schedule'},
+        {'seed': 'old'},
+        {'commit': 'old'},
+        {'random_histories': 39},
+        {'random_hits': {}},
+        {'random_hits': {'start -> create': 39}},
+        {'budget': 31},
+        {'plan': []},
+        {'completed': 0},
+        {'covered': 1},
+        {'remaining': ['start -> create']},
+    ):
+        with pytest.raises(ValueError):
+            summary(report | change, 'catalog', '42', 'candidate')

@@ -3,7 +3,6 @@
 import asyncio
 from contextlib import ExitStack
 from dataclasses import dataclass
-from functools import wraps
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -14,7 +13,7 @@ import pytest
 
 from langbot.pkg.api.application.capabilities import CapabilityError
 from tests.daily.semantic import semantic_examples
-from tests.daily.semantic.catalog_guidance import guide
+from tests.daily.semantic.guidance import Step, guided
 from tests.daily.semantic.test_model_dispatch import CTX, _ask, _workflow
 
 pytestmark = pytest.mark.daily_semantic
@@ -32,6 +31,37 @@ class Change:
 
 class AbortImport(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class CatalogState:
+    live: frozenset[int] = frozenset()
+    pending: Step | None = None
+    previous: str = 'start'
+
+    def enabled(self, size):
+        if self.previous not in ('start', 'restart'):
+            yield Step('restart')
+        if self.live:
+            yield Step('change endpoint', min(self.live))
+        if self.pending:
+            yield Step('retry', self.pending.slot)
+        for key in range(size):
+            for action in ('edit', 'delete') if key in self.live else ('create',):
+                yield Step(action, key)
+                yield Step('rollback ' + action, key)
+
+    def advance(self, step):
+        live, pending = self.live, self.pending
+        action, key = step
+        if action.startswith('rollback '):
+            pending = Step(action.removeprefix('rollback '), key)
+        elif action not in ('restart', 'change endpoint'):
+            change = pending if action == 'retry' else step
+            live = live - {key} if change.action == 'delete' else live | {key}
+            if pending and pending.slot == key:
+                pending = None
+        return CatalogState(live, pending, action)
 
 
 class Catalog(RuleBasedStateMachine):
@@ -202,16 +232,13 @@ def replay(path):
 
 
 @pytest.mark.contract('semantic_workflow_model_history')
+@guided(
+    'catalog',
+    initial=CatalogState(),
+    size=len(KEYS),
+    replay=replay,
+    regression=(Step('rollback create', 0),),  # #4193
+    budget=32,
+)
 class TestCatalogHistory(Catalog.TestCase):
     settings = settings(semantic_examples, stateful_step_count=10)
-
-    # Preserve the Hypothesis seed, shrinking and pytest statistics of the original test.
-    @wraps(Catalog.TestCase.runTest)
-    def runTest(self):
-        guide(
-            super().runTest,
-            replay,
-            size=len(KEYS),
-            depth=self.settings.stateful_step_count,
-            examples=self.settings.max_examples,
-        )
