@@ -12,6 +12,11 @@ from pkg.rag import format_rag_chunks, prune_redundant_memory_records
 from pkg.workspace_tools import PROGRESSIVE_GUIDANCE, format_domains_overview
 
 _DISCOVERY_OVERHEAD_DIVISOR = 8
+# For a single operation, progressive disclosure forces search + describe + call
+# and still loads that exact schema into history when used; only defer it when
+# exposing it directly would consume an excessive share (>40%) of input headroom.
+_SINGLE_OP_HEADROOM_NUMERATOR = 2
+_SINGLE_OP_HEADROOM_DENOMINATOR = 5
 
 
 def _guidance(frame, note):
@@ -23,20 +28,20 @@ def _guidance(frame, note):
 
 
 async def _largest_prefix(length, materialize, count, ceiling):
-    """Prefer complete higher-ranked units. Always return a tested fitting prefix or the empty baseline."""
+    """Prefer complete higher-ranked units. Always return a tested fitting prefix and its count."""
     full = materialize(length)
     if not length or await count(full.to_messages()) <= ceiling:
-        return full
+        return full, length
     lo, hi = 0, length - 1
-    best = materialize(0)
+    best, best_count = materialize(0), 0
     while lo < hi:
         mid = (lo + hi + 1) // 2
         attempt = materialize(mid)
         if await count(attempt.to_messages()) <= ceiling:
-            best, lo = attempt, mid
+            best, best_count, lo = attempt, mid, mid
         else:
             hi = mid - 1
-    return best
+    return best, best_count
 
 
 class CandidateToolPresentation:
@@ -51,6 +56,7 @@ class CandidateToolPresentation:
         self.executor = executor
         self.selected = {}
         self.inject_sources = {}
+        self._pinned_system = {}
         self.request_options = request_options
         share = ctx.config.get("context-injection-percent", 25)
         self.injection_percent = max(0, min(100, share)) if type(share) is int else 25
@@ -90,7 +96,11 @@ class CandidateToolPresentation:
         if len(candidates) == 2:
             direct, deferred = sorted(candidates, key=lambda c: c[0].mode != "direct")
             headroom = max(0, compactor.budget.input_tokens - deferred[-1])
-            chosen = direct if direct[-1] <= deferred[-1] + headroom // _DISCOVERY_OVERHEAD_DIVISOR else deferred
+            if len(direct[0].operations) <= 1:
+                allowed_overhead = headroom * _SINGLE_OP_HEADROOM_NUMERATOR // _SINGLE_OP_HEADROOM_DENOMINATOR
+            else:
+                allowed_overhead = headroom // _DISCOVERY_OVERHEAD_DIVISOR
+            chosen = direct if direct[-1] <= deferred[-1] + allowed_overhead else deferred
         else:
             chosen = candidates[0]
         manager, funcs, shown, progressive, _ = chosen
@@ -123,6 +133,7 @@ class CandidateToolPresentation:
         # Stable priority: retrieved task evidence, skill index, optional domain descriptions.
         skills = getattr(self.ctx.resources, "skills", []) or []
         count = compactor.token_counter.count
+        mid = compactor.token_counter.model_id
         if self.injection_percent == 0:
             return frame, 0
         if not compactor.budget.enabled:
@@ -140,28 +151,65 @@ class CandidateToolPresentation:
             return replace(frame, rag=[msg] if msg else [], rag_chunks=kept)
 
         if chunks:
-            frame = rag(len(chunks)) if ceiling is None else await _largest_prefix(len(chunks), rag, count, ceiling)
+            if ceiling is None:
+                frame = rag(len(chunks))
+            else:
+                frame, _ = await _largest_prefix(len(chunks), rag, count, ceiling)
             # Do not discard prompt memory on the strength of a chunk that was never admitted.
             frame = replace(frame, prompt=prune_redundant_memory_records(frame.prompt, frame.rag_chunks))
-        if skills:
 
-            def skill(limit):
-                note = build_skills_system_message(self.ctx, limit=limit)
-                return _guidance(frame, note.content if note else None)
-
-            frame = skill(len(skills)) if ceiling is None else await _largest_prefix(len(skills), skill, count, ceiling)
-        if domains:
-
-            def overview(limit):
-                return _guidance(
-                    frame, format_domains_overview(domains[:limit], max_chars=None if ceiling is not None else 1500)
+        def apply_system(base_frame, skill_limit, domain_limit):
+            updated = base_frame
+            if skills and skill_limit:
+                note = build_skills_system_message(self.ctx, limit=skill_limit)
+                updated = _guidance(updated, note.content if note else None)
+            if domains and domain_limit:
+                updated = _guidance(
+                    updated, format_domains_overview(domains[:domain_limit], max_chars=None if ceiling is not None else 1500)
                 )
+            return updated
 
-            frame = (
-                overview(len(domains))
-                if ceiling is None
-                else await _largest_prefix(len(domains), overview, count, ceiling)
-            )
+        if skills or domains:
+            if ceiling is None:
+                frame = apply_system(frame, len(skills), len(domains))
+            else:
+                # Pin system-level optional sections (skills & domain overview) across tool turns
+                # to preserve prefix KV cache stability unless remaining headroom is genuinely tight.
+                # The 50% headroom floor below is intentional hysteresis so small tool outputs do
+                # not churn the system prompt when injection_percent is below 50%, while still
+                # honoring larger configured injection_percent values.
+                pinned = self._pinned_system.get(mid)
+                reused = False
+                if pinned is not None:
+                    pinned_skills = min(pinned[0], len(skills))
+                    pinned_domains = min(pinned[1], len(domains))
+                    candidate = apply_system(frame, pinned_skills, pinned_domains)
+                    candidate_cost = await count(candidate.to_messages())
+                    hysteresis_ceiling = max(ceiling, base_cost + room // 2)
+                    if candidate_cost <= compactor.budget.input_tokens and candidate_cost <= hysteresis_ceiling:
+                        frame = candidate
+                        reused = True
+                if not reused:
+                    kept_skills = 0
+                    kept_domains = 0
+                    if skills:
+
+                        def skill(limit):
+                            note = build_skills_system_message(self.ctx, limit=limit)
+                            return _guidance(frame, note.content if note else None)
+
+                        frame, kept_skills = await _largest_prefix(len(skills), skill, count, ceiling)
+                    if domains:
+
+                        def overview(limit):
+                            return _guidance(frame, format_domains_overview(domains[:limit], max_chars=None))
+
+                        frame, kept_domains = await _largest_prefix(len(domains), overview, count, ceiling)
+                    if kept_skills or kept_domains:
+                        self._pinned_system[mid] = (kept_skills, kept_domains)
+                    else:
+                        self._pinned_system.pop(mid, None)
+
         return frame, max(0, await count(frame.to_messages()) - base_cost) if ceiling is not None else 0
 
     def _finish(self, compactor, input_tokens, spent):

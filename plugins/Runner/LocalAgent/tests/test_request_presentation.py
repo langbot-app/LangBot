@@ -325,3 +325,162 @@ async def test_dynamic_domain_overview_does_not_admit_a_partial_record():
     ctx.resources.workspace_operations[0].domain_summary = domain["summary"]
     assert (await run(ctx, api))[-1] == "run.completed"
     assert "Available workspace capability domains:" not in str(calls[0]["messages"])
+
+
+async def test_single_heavy_op_stays_direct_within_headroom_and_defers_when_tight():
+    # A single ~2200-token op fits comfortably in 8192 (avoiding search+describe+call overhead)
+    # but exceeds the 40% headroom threshold in a tighter 4096 window and defers to discovery.
+    single_op = [op("pipeline.list", 1100)]
+    ctx_ok, api_ok, calls_ok = make_run(ops=single_op, hints={"primary": hints(8192, 256)})
+    assert (await run(ctx_ok, api_ok))[-1] == "run.completed"
+    assert [t.name for t in calls_ok[0]["funcs"]] == ["ws_pipeline__list"]
+
+    ctx_tight, api_tight, calls_tight = make_run(ops=single_op, hints={"primary": hints(4096, 256)})
+    assert (await run(ctx_tight, api_tight))[-1] == "run.completed"
+    assert [t.name for t in calls_tight[0]["funcs"]] == ["workspace_search", "workspace_describe", "workspace_call"]
+
+
+async def test_pinned_system_optional_context_preserves_prefix_across_tool_turns():
+    from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, ToolCall
+    from langbot_plugin.api.entities.builtin.runner.resources import ToolResource
+
+    skills = [{"skill_name": f"s{i}", "description": "desc " * 25} for i in range(4)]
+    ctx, api, _ = make_run(skills=skills, hints={"primary": hints(1600, 200)}, config={"context-injection-percent": 15})
+    resource = ToolResource(tool_name="ping")
+    ctx.resources.tools = [resource]
+    api._tools = [resource]
+    captures = []
+
+    async def invoke(**kwargs):
+        captures.append(kwargs)
+        if len(captures) == 1:
+            return LLMInvokeResult(
+                message=Message(
+                    role="assistant",
+                    content="",
+                    tool_calls=[
+                        ToolCall(id="c1", type="function", function=FunctionCall(name="ping", arguments="{}"))
+                    ],
+                )
+            )
+        return LLMInvokeResult(message=Message(role="assistant", content="ok"))
+
+    api.invoke_llm_with_usage = invoke
+    # Tool result shrinks room enough that the pinned skill exceeds the 15% ceiling,
+    # while still fitting comfortably within the 50% hysteresis floor.
+    api.call_tool.return_value = "result " * 300
+    assert (await run(ctx, api))[-1] == "run.completed"
+    assert len(captures) == 2
+    sys_turn1 = [m.content for m in captures[0]["messages"] if m.role == "system"]
+    sys_turn2 = [m.content for m in captures[1]["messages"] if m.role == "system"]
+    assert sys_turn1 == sys_turn2
+    assert "<available_skills>" in "\n".join(sys_turn1)
+    # Prove hysteresis was actually exercised: without pinning, Turn 2 would drop the skill.
+    turn2_without_skills = []
+    for m in captures[1]["messages"]:
+        if m.role == "system":
+            prefix = m.content.split("The following skills")[0].rstrip()
+            if prefix:
+                turn2_without_skills.append(Message(role="system", content=prefix))
+        else:
+            turn2_without_skills.append(m)
+    base_turn2 = await api._count_tokens(
+        llm_model_uuid="primary", messages=turn2_without_skills, funcs=captures[1]["funcs"]
+    )
+    turn2_tokens = await api._count_tokens(**captures[1])
+    assert turn2_tokens > base_turn2 + (1400 - base_turn2) * 15 // 100
+    assert turn2_tokens <= base_turn2 + (1400 - base_turn2) // 2
+
+
+async def test_pinned_system_does_not_lock_empty_selection():
+    from types import SimpleNamespace
+
+    from pkg.request_presentation import CandidateToolPresentation
+
+    skills = [{"skill_name": "s0", "description": "desc " * 25}]
+    model_hints = {"primary": hints(1600, 200)}
+    ctx, api, _ = make_run(skills=skills, hints=model_hints, config={"context-injection-percent": 15})
+    presentation = CandidateToolPresentation(ctx, [], [], model_hints, set(), SimpleNamespace(), {})
+    presentation.inject_sources["primary"] = ([], [])
+
+    async def count(messages):
+        return await api._count_tokens(llm_model_uuid="primary", messages=messages)
+
+    budget = SimpleNamespace(
+        enabled=True,
+        input_tokens=1400,
+        reserve_tokens=200,
+        invocation_args=lambda _ctx: {
+            "extra_args": {"_langbot_request_budget": {"window_tokens": 1600, "max_output_tokens": 200}}
+        },
+    )
+    compactor = SimpleNamespace(budget=budget, token_counter=SimpleNamespace(model_id="primary", count=count))
+
+    # Turn 1: large history leaves too little room for any skill -> must not pin (0, 0).
+    tight_messages = [Message(role="user", content="pad " * 1300)]
+    rendered_tight = await presentation.render_request(compactor, tight_messages, protected_batches=0)
+    assert "<available_skills>" not in "\n".join(str(m.content) for m in rendered_tight if m.role == "system")
+    assert "primary" not in presentation._pinned_system
+
+    # Turn 2: once room opens up (e.g. after compaction), skills are admitted and pinned.
+    roomy_messages = [Message(role="user", content="hi")]
+    rendered_roomy = await presentation.render_request(compactor, roomy_messages, protected_batches=0)
+    assert "<available_skills>" in "\n".join(str(m.content) for m in rendered_roomy if m.role == "system")
+    assert presentation._pinned_system["primary"] == (1, 0)
+
+    # Turn 3: a tight turn evicts the pinned skill and must clear the stale pin,
+    # so a subsequent turn between 15% and 50% headroom does not resurrect it.
+    rendered_evicted = await presentation.render_request(compactor, tight_messages, protected_batches=0)
+    assert "<available_skills>" not in "\n".join(str(m.content) for m in rendered_evicted if m.role == "system")
+    assert "primary" not in presentation._pinned_system
+    moderate_messages = [Message(role="user", content="pad " * 450)]
+    rendered_moderate = await presentation.render_request(compactor, moderate_messages, protected_batches=0)
+    assert "<available_skills>" not in "\n".join(str(m.content) for m in rendered_moderate if m.role == "system")
+
+
+async def test_pinned_system_honors_injection_percent_above_fifty():
+    from types import SimpleNamespace
+
+    from pkg.request_presentation import CandidateToolPresentation
+
+    skills = [{"skill_name": f"s{i}", "description": "desc " * 25} for i in range(4)]
+    model_hints = {"primary": hints(1000, 200)}
+    ctx, api, _ = make_run(skills=skills, hints=model_hints, config={"context-injection-percent": 75})
+    presentation = CandidateToolPresentation(ctx, [], [], model_hints, set(), SimpleNamespace(), {})
+    presentation.inject_sources["primary"] = ([], [])
+
+    count_calls = 0
+
+    async def count(messages):
+        nonlocal count_calls
+        count_calls += 1
+        return await api._count_tokens(llm_model_uuid="primary", messages=messages)
+
+    budget = SimpleNamespace(
+        enabled=True,
+        input_tokens=800,
+        reserve_tokens=200,
+        invocation_args=lambda _ctx: {
+            "extra_args": {"_langbot_request_budget": {"window_tokens": 1000, "max_output_tokens": 200}}
+        },
+    )
+    compactor = SimpleNamespace(budget=budget, token_counter=SimpleNamespace(model_id="primary", count=count))
+
+    # Turn 1: skills occupy between 50% and 75% of remaining room and get pinned.
+    turn1_messages = [Message(role="user", content="pad " * 250)]
+    rendered1 = await presentation.render_request(compactor, turn1_messages, protected_batches=0)
+    base1 = await api._count_tokens(llm_model_uuid="primary", messages=turn1_messages)
+    cost1 = await api._count_tokens(llm_model_uuid="primary", messages=rendered1)
+    assert cost1 > base1 + (800 - base1) // 2
+    assert cost1 <= base1 + (800 - base1) * 75 // 100
+    pinned = presentation._pinned_system["primary"]
+    assert pinned[0] > 0
+
+    # Turn 2: small growth keeps cost between 50% and 75%; pin is reused without binary-search churn.
+    turn2_messages = [Message(role="user", content="pad " * 252)]
+    count_calls = 0
+    rendered2 = await presentation.render_request(compactor, turn2_messages, protected_batches=0)
+    assert presentation._pinned_system["primary"] == pinned
+    assert [m.content for m in rendered2 if m.role == "system"] == [m.content for m in rendered1 if m.role == "system"]
+    # base_cost + candidate_cost + final _inject spent + render_request _finish = 4 counts (no binary search).
+    assert count_calls == 4
