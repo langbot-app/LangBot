@@ -874,6 +874,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Chat history](../../tests/daily/semantic/test_conversations.py) | Busy and repeated resets, model history and search visibility across tabs and workspaces, text retry on interleaved threads |
 | [Concurrent edits](../../tests/daily/semantic/test_revisions.py) | Stale workflow and schedule changes, rollback and retry, dispatch after commit, [knowledge initialization racing with a newer save](../../tests/daily/semantic/test_knowledge_revisions.py) |
 | [Model providers](../../tests/daily/semantic/test_provider_lifecycle.py) | Default model references, stale edits across model families, rollback and cache eviction after a batch deletion |
+| [Model dispatch](../../tests/daily/semantic/test_model_dispatch.py) | Provider edits, model moves and rollback through Workflow requests, usage records, embeddings and reranking |
 | [Index recovery](../../tests/daily/semantic/test_index_restart.py) | Reload after interrupted ingestion or a lost deletion reply, stale generations, and stable passage IDs across incremental edits |
 | [Library lifecycle](../../tests/daily/semantic/test_library_lifecycle.py) | Retrieval settings across warm Core instances, vector rebuilds after partial failures and late results after same-name recreation |
 | [Workspace search](../../tests/daily/semantic/test_search_settings.py) | Workspace provider changes between assistant rounds, connection probes with a warm or cold cache and recovery after unsuccessful responses |
