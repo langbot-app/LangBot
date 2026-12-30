@@ -196,3 +196,36 @@ async def test_configure_local_agent_keeps_group_context():
     await service.configure_local_agent('workspace-test', 'p1', 'm1', 'Help.', [])
     runner = service.update_pipeline.await_args.args[2]['config']['ai']['runner']
     assert runner == {'id': runner_id, 'group-context': 'group', 'expire-time': 0}
+
+
+@pytest.mark.asyncio
+async def test_default_creation_does_not_silently_delegate_to_a_machine():
+    from unittest.mock import AsyncMock
+    from langbot.pkg.api.http.service.agent import AgentService
+    from langbot.pkg.api.http.service import workflow_builder
+    from langbot.pkg.agent.runner.runtime_catalog import runtime_descriptor, harness_catalog
+
+    node = runtime_descriptor('LocalAgent', harness_catalog()['codex'])
+    registry = FakeRegistry([node])
+    options = [{'name': node.id, 'label': node.label}]
+    registry.get_runner_metadata_for_pipeline = AsyncMock(return_value=(options, []))
+    ap = SimpleNamespace(
+        logger=FakeLogger(),
+        runner_registry=registry,
+        pipeline_config_meta_ai={'stages': [{'name': 'runner', 'config': [{'name': 'id'}]}]},
+        pipeline_config_meta_speech={},
+        pipeline_config_meta_output={},
+    )
+    ap.llm_model_service = LLMModelsService(ap)
+    ap.pipeline_service = PipelineService(ap)
+    default = await ap.pipeline_service.get_default_pipeline_config('workspace-test')
+    assert default['ai']['runner']['id'] != node.id
+    selected = await ap.pipeline_service.get_default_pipeline_config('workspace-test', runner_id=node.id)
+    assert selected['ai']['runner']['id'] == node.id
+    agent = await AgentService(ap)._get_default_agent_config('workspace-test')
+    assert agent['runner']['id'] == ''
+    meta = await ap.pipeline_service.get_pipeline_metadata('workspace-test')
+    field = meta[0]['stages'][0]['config'][0]
+    assert field['options'] == options and 'default' not in field
+    with pytest.raises(workflow_builder.DraftError):
+        await workflow_builder.default_agent(ap, 'workspace-test')
