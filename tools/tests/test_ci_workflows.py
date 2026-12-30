@@ -401,18 +401,6 @@ class CoverageWorkflowTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(select([path]), {'image': False, 'permissions': False, 'persistence': False})
 
-    def test_installed_upgrade_uses_a_pinned_legacy_checkout_in_startup(self):
-        steps = JOBS['e2e']['steps']
-        startup = next(step for step in steps if step.get('name') == 'Run E2E startup tests')
-        path = startup['env']['LANGBOT_LEGACY_ROOT'].removeprefix('${{ github.workspace }}/')
-        checkout = next(step for step in steps[: steps.index(startup)] if step.get('with', {}).get('path') == path)
-        self.assertEqual(checkout['if'], "matrix.lane == 'startup'")
-        self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
-        self.assertFalse(checkout['with']['persist-credentials'])
-        self.assertRegex(checkout['with']['ref'], r'^[0-9a-f]{40}$')
-        self.assertIn('plugins/misc/AgenticRAG', checkout['with']['sparse-checkout'].splitlines())
-        self.assertNotIn('test_agentic_rag_upgrade', startup['run'])
-
     def test_generic_startup_e2e_leaves_opt_in_cases_to_separate_lanes(self):
         startup = next(step['run'] for step in JOBS['e2e']['steps'] if step.get('name') == 'Run E2E startup tests')
         command = shlex.split(startup)
@@ -422,6 +410,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertIn('not test_historical_sdk_proxy_and_message_entities', command)
 
         for module in (
+            'test_agentic_rag_upgrade.py',
             'test_artifact_mixed_acceptance.py',
             'test_artifact_lifecycle_soak.py',
             'test_artifact_persistence.py',
