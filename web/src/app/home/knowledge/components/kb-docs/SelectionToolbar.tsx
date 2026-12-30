@@ -118,10 +118,7 @@ export default function SelectionToolbar({
           {tools.map(({ key, Icon, run }, index) => {
             const label = t(`knowledge.editor.${key}`);
             return (
-              <div
-                key={key}
-                className={key === 'bold' ? 'ms-1 border-s ps-1' : undefined}
-              >
+              <div key={key} className={key === 'bold' ? 'ms-2' : undefined}>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button

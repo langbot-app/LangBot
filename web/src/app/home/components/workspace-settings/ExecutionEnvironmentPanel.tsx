@@ -781,7 +781,7 @@ export default function ExecutionEnvironmentPanel({
               onValueChange={setDraftBackend}
               disabled={savingSandbox || !canUpdate}
               aria-label={t('workspaceSandbox.label')}
-              className="gap-0 divide-y"
+              className="gap-2"
             >
               {detectedBackends.map(renderBackendOption)}
             </RadioGroup>
@@ -954,7 +954,7 @@ export default function ExecutionEnvironmentPanel({
                   </Button>
                 </CollapsibleTrigger>
               </SettingRow>
-              <CollapsibleContent className="divide-y">
+              <CollapsibleContent className="space-y-1">
                 {perSandboxFields.length > 0 && runtimeFields.length > 0 && (
                   <p className="bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground">
                     {t('workspaceSandbox.limitGroups.perSandbox')}
@@ -983,7 +983,7 @@ export default function ExecutionEnvironmentPanel({
 
       <div
         hidden={!sandbox}
-        className="flex shrink-0 items-center justify-between gap-3 border-t px-3 py-3 sm:px-6"
+        className="flex shrink-0 items-center justify-between gap-3 px-3 py-3 sm:px-6"
       >
         <div className="min-w-0 truncate text-xs text-muted-foreground">
           {invalidLimits ? (

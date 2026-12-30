@@ -134,7 +134,7 @@ export default function StepPanel({ id }: { id: string }) {
       className="flex h-full flex-col"
       onClick={(event) => event.stopPropagation()}
     >
-      <div className="flex items-start gap-2.5 border-b px-4 py-3">
+      <div className="flex items-start gap-2.5 px-4 py-4">
         {Icon && (
           <span
             className={cn(
@@ -208,7 +208,7 @@ export default function StepPanel({ id }: { id: string }) {
         <VariableSources step={step} />
         <OutputsPreview step={step} />
         {run && (
-          <div className="space-y-2 border-t pt-4">
+          <div className="space-y-2 pt-5">
             <p className="text-sm font-medium">{t('workflows.form.lastRun')}</p>
             {run.error && (
               <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">

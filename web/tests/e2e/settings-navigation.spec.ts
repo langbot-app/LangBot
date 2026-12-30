@@ -78,3 +78,21 @@ test('restricted settings stay out of both menus and cannot mount via a deep lin
   ).toHaveCount(0);
   expect(requests).toEqual([]);
 });
+
+test('incomplete service data leaves the other settings accessible', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await page.route('**/api/v1/workspaces/*/services/*', (r) =>
+    r.fulfill({ json: { code: 0, data: {} } }),
+  );
+  await page.goto('/home/bots?action=showServiceSettings');
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByText('Could not load service settings'),
+  ).toBeVisible();
+  await dialog.getByRole('tab', { name: 'Models', exact: true }).click();
+  await expect(
+    dialog.getByRole('tab', { name: 'Models', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
+});

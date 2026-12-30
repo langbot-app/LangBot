@@ -6,6 +6,8 @@ import React, {
   useCallback,
   useRef,
 } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from 'react-i18next';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -26,6 +28,9 @@ import {
   Sparkles,
   CheckCircle2,
   Activity,
+  Search,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { TabState } from './components/TabState';
 import { BotActivity } from './components/overview-cards/BotActivity';
@@ -51,9 +56,32 @@ import { LoadingPage } from '@/components/ui/loading-spinner';
 import { useCurrentWorkspace } from '@/app/infra/http';
 
 import { uiLocale } from '@/i18n/locale';
+
+const recordTabs = [
+  ['executions', 'monitoring.execution.tabs.executions'],
+  ['modelCalls', 'monitoring.tabs.modelCalls'],
+  ['tokens', 'monitoring.tabs.tokens'],
+  ['feedback', 'monitoring.tabs.feedback'],
+  ['errors', 'monitoring.tabs.errors'],
+] as const;
+
 function MonitoringPageContent() {
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focused = searchParams.get('view') === 'records';
+  const [find, setFind] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
+  // Only the current page is available locally. Date, status and resource
+  // filters continue to apply to the entire server-side result set.
+  const query = find.trim().toLocaleLowerCase(uiLocale());
+  function toggleView() {
+    const next = new URLSearchParams(searchParams);
+    if (focused) next.delete('view');
+    else next.set('view', 'records');
+    setSearchParams(next);
+    listRef.current?.scrollTo({ top: 0 });
+  }
   const canExport =
     currentWorkspace?.permissions.includes('data.export') ?? false;
   const {
@@ -105,9 +133,31 @@ function MonitoringPageContent() {
     offset: executionOffset,
   });
 
+  const pageRows = executionResult?.items ?? [];
+  const visibleRows =
+    query && focused
+      ? pageRows.filter((row) =>
+          [
+            row.id,
+            row.target_name,
+            row.target_id,
+            row.bot_name,
+            row.title,
+            row.input_preview,
+            row.user_name,
+            row.user_id,
+            row.runner_id,
+            row.command_name,
+          ].some((value) =>
+            value?.toLocaleLowerCase(uiLocale()).includes(query),
+          ),
+        )
+      : pageRows;
+
   // Reset paging whenever the execution filters narrow the result set.
   useEffect(() => {
     setExecutionOffset(0);
+    setFind('');
   }, [
     executionMode,
     executionHandling,
@@ -117,6 +167,10 @@ function MonitoringPageContent() {
     filterState.timeRange,
     filterState.customDateRange,
   ]);
+
+  useEffect(() => {
+    setFind('');
+  }, [executionOffset, focused]);
 
   // Counter to force feedbackTimeRange recomputation on manual refresh
   const [feedbackRefreshKey, setFeedbackRefreshKey] = useState(0);
@@ -236,12 +290,18 @@ function MonitoringPageContent() {
   };
 
   return (
-    <div className="@container/monitoring mx-auto h-full w-full max-w-[1520px] overflow-x-hidden overflow-y-auto overscroll-contain">
+    <div
+      ref={listRef}
+      className={cn(
+        '@container/monitoring mx-auto h-full w-full max-w-[1520px] overflow-x-hidden overflow-y-auto overscroll-contain',
+        focused && 'flex flex-col',
+      )}
+    >
       {/* One row: what is shown comes first, how to narrow it down stays small. */}
       {!error && (
-        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-background pb-4 @3xl/monitoring:px-3 @3xl/monitoring:pt-4">
+        <div className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center gap-2 bg-background pb-4 @3xl/monitoring:px-3 @3xl/monitoring:pt-4">
           <h1 className="mr-4 text-[28px] font-semibold tracking-tight @max-3xl/monitoring:sr-only">
-            {t('monitoring.title')}
+            {t(focused ? 'indexUx.runs' : 'monitoring.title')}
           </h1>
           <MonitoringFilters
             selectedBots={filterState.selectedBots}
@@ -262,7 +322,7 @@ function MonitoringPageContent() {
           />
           <div className="ml-auto flex shrink-0 items-center gap-2 [&_button]:h-9">
             {canExport && <ExportDropdown filterState={filterState} />}
-            <div className="relative flex items-center overflow-hidden rounded-(--lb-radius-button) border bg-background">
+            <div className="relative flex items-center overflow-hidden rounded-(--lb-radius-button) border border-input bg-card">
               <Button
                 variant="ghost"
                 size="sm"
@@ -298,7 +358,7 @@ function MonitoringPageContent() {
                 }}
               >
                 <SelectTrigger
-                  className="w-11 justify-center rounded-l-none border-0 border-l bg-transparent px-2 shadow-none [&>svg:last-child]:hidden"
+                  className="w-11 justify-center rounded-l-none border-0 border-l border-input bg-transparent px-2 shadow-none [&>svg:last-child]:hidden"
                   aria-label={t('monitoring.autoRefreshLabel')}
                   title={
                     refreshInterval
@@ -349,40 +409,50 @@ function MonitoringPageContent() {
           busy={refreshing}
         />
       ) : (
-        <div className="relative z-0 flex flex-col gap-4 pb-4 @3xl/monitoring:px-3">
-          <ExecutionOverviewCards
-            summary={executionResult?.summary ?? null}
-            loading={executionLoading}
-            activeSessions={data?.overview?.activeSessions ?? null}
-            onInspect={inspect}
-            scope={
-              windowUsed &&
-              [
-                windowUsed.startTime + ' – ' + windowUsed.endTime,
-                ...[
-                  ...filterState.selectedBots,
-                  ...filterState.selectedPipelines,
-                ].filter((id) => /^[0-9a-z_-]{1,64}$/i.test(id)),
-                ...[executionMode, executionStatus, executionHandling].filter(
-                  (value) => value !== 'all',
-                ),
-              ].join(' · ')
-            }
-          />
+        <div
+          className={cn(
+            'relative z-0 flex flex-col gap-4 pb-4 @3xl/monitoring:px-3',
+            focused && 'min-h-[26rem] flex-1',
+          )}
+        >
+          {!focused && (
+            <>
+              <ExecutionOverviewCards
+                summary={executionResult?.summary ?? null}
+                loading={executionLoading}
+                activeSessions={data?.overview?.activeSessions ?? null}
+                onInspect={inspect}
+                scope={
+                  windowUsed &&
+                  [
+                    windowUsed.startTime + ' – ' + windowUsed.endTime,
+                    ...[
+                      ...filterState.selectedBots,
+                      ...filterState.selectedPipelines,
+                    ].filter((id) => /^[0-9a-z_-]{1,64}$/i.test(id)),
+                    ...[
+                      executionMode,
+                      executionStatus,
+                      executionHandling,
+                    ].filter((value) => value !== 'all'),
+                  ].join(' · ')
+                }
+              />
 
-          <div className="grid min-w-0 items-start gap-4 @4xl/monitoring:grid-cols-[minmax(0,1fr)_minmax(17rem,28%)]">
-            <TrafficChart traffic={data?.traffic} loading={loading} />
-            <aside className="grid min-w-0 gap-3 @lg/monitoring:grid-cols-2 @4xl/monitoring:flex @4xl/monitoring:flex-col @4xl/monitoring:gap-0 @4xl/monitoring:rounded-(--lb-radius-card) @4xl/monitoring:border @4xl/monitoring:bg-card">
-              <div className="min-w-0 rounded-(--lb-radius-card) border bg-card @4xl/monitoring:rounded-none @4xl/monitoring:border-0 @4xl/monitoring:bg-transparent">
-                <BotActivity
-                  selected={filterState.selectedBots}
-                  onChange={setSelectedBots}
-                />
+              <div className="grid min-w-0 items-start gap-4 @4xl/monitoring:grid-cols-[minmax(0,1fr)_minmax(17rem,28%)]">
+                <TrafficChart traffic={data?.traffic} loading={loading} />
+                <aside className="grid min-w-0 gap-3 @lg/monitoring:grid-cols-2 @4xl/monitoring:flex @4xl/monitoring:flex-col @4xl/monitoring:gap-2 @4xl/monitoring:rounded-(--lb-radius-card) @4xl/monitoring:bg-muted/60">
+                  <div className="min-w-0 rounded-(--lb-radius-card) bg-muted/60 @4xl/monitoring:bg-transparent">
+                    <BotActivity
+                      selected={filterState.selectedBots}
+                      onChange={setSelectedBots}
+                    />
+                  </div>
+                  <SystemStatusCard refreshKey={feedbackRefreshKey} />
+                </aside>
               </div>
-              <SystemStatusCard refreshKey={feedbackRefreshKey} />
-            </aside>
-          </div>
-
+            </>
+          )}
           {/* Tabs Section */}
           {!loading && data && (
             <div
@@ -427,56 +497,93 @@ function MonitoringPageContent() {
             ref={records}
             tabIndex={-1}
             data-testid="dashboard-records"
-            className="flex h-[min(72vh,48rem)] min-h-[24rem] scroll-mt-24 flex-col overflow-hidden rounded-(--lb-radius-card) border bg-card outline-none"
+            className={cn(
+              'flex min-h-[24rem] scroll-mt-24 flex-col overflow-hidden rounded-(--lb-radius-card) bg-background outline-none',
+              focused ? 'flex-1' : 'h-[min(72vh,48rem)] border',
+            )}
           >
             <Tabs
               value={activeTab}
               onValueChange={setActiveTab}
               className="flex h-full min-h-0 w-full flex-col gap-0"
             >
-              <div className="px-3 pt-4 pb-1 @3xl/monitoring:px-5">
-                <TabsList className="w-full max-w-full justify-start gap-1 overflow-x-auto @3xl/monitoring:w-auto [&>[role=tab]]:flex-none">
-                  <TabsTrigger
-                    value="executions"
-                    className="px-3 py-2 @3xl/monitoring:px-4"
-                  >
-                    {t('monitoring.execution.tabs.executions')}
-                  </TabsTrigger>
-
-                  <TabsTrigger
-                    value="modelCalls"
-                    className="px-3 py-2 @3xl/monitoring:px-4"
-                  >
-                    {t('monitoring.tabs.modelCalls')}
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="tokens"
-                    className="px-3 py-2 @3xl/monitoring:px-4"
-                  >
-                    {t('monitoring.tabs.tokens')}
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="feedback"
-                    className="px-3 py-2 @3xl/monitoring:px-4"
-                  >
-                    {t('monitoring.tabs.feedback')}
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="errors"
-                    className="px-3 py-2 @3xl/monitoring:px-4"
-                  >
-                    {t('monitoring.tabs.errors')}
-                  </TabsTrigger>
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 pt-4 pb-1 @3xl/monitoring:px-5">
+                <TabsList
+                  aria-label={t('indexUx.runs')}
+                  className="h-auto min-w-0 max-w-full flex-wrap justify-start gap-0.5"
+                >
+                  {recordTabs.map(([key, title]) => (
+                    <TabsTrigger
+                      key={key}
+                      value={key}
+                      className="h-auto min-h-8 min-w-0 flex-auto px-2 py-1.5 @max-lg/monitoring:basis-[30%] text-xs whitespace-normal wrap-anywhere @lg/monitoring:px-3 @lg/monitoring:text-sm @3xl/monitoring:px-4"
+                    >
+                      {t(title)}
+                    </TabsTrigger>
+                  ))}
                 </TabsList>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={toggleView}
+                  aria-label={t(
+                    focused ? 'monitoring.title' : 'indexUx.viewRuns',
+                  )}
+                  title={t(focused ? 'monitoring.title' : 'indexUx.viewRuns')}
+                >
+                  {focused ? <Minimize2 /> : <Maximize2 />}
+                  <span className="@max-4xl/monitoring:hidden">
+                    {t(focused ? 'monitoring.title' : 'indexUx.viewRuns')}
+                  </span>
+                </Button>
               </div>
 
               <TabsContent
                 value="executions"
                 className="m-0 flex min-h-0 flex-1 flex-col"
               >
-                <p className="px-3 pt-2 text-sm text-muted-foreground @3xl/monitoring:px-5">
-                  {t('monitoring.execution.subtitle')}
-                </p>
+                {focused && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-3 @3xl/monitoring:px-5">
+                    <div
+                      className="flex flex-wrap items-center gap-1"
+                      role="group"
+                      aria-label={t('monitoring.execution.filters.status')}
+                    >
+                      {['all', 'failed', 'running', 'completed'].map(
+                        (status) => (
+                          <button
+                            key={status}
+                            type="button"
+                            aria-pressed={executionStatus === status}
+                            className="min-h-8 cursor-pointer rounded-xl px-2.5 text-sm text-muted-foreground hover:bg-muted focus-visible:outline-ring aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link)"
+                            onClick={() => setExecutionStatus(status)}
+                          >
+                            {t(
+                              status === 'all'
+                                ? 'indexUx.all'
+                                : 'monitoring.execution.status.' + status,
+                            )}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <div className="relative w-full @lg/monitoring:w-60">
+                      <Search
+                        aria-hidden
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                      />
+                      <Input
+                        type="search"
+                        className="pl-9"
+                        value={find}
+                        onChange={(event) => setFind(event.target.value)}
+                        aria-label={t('indexUx.searchPage')}
+                        placeholder={t('indexUx.searchPage')}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {executionError ? (
                   <div className="px-3 pt-4 sm:px-6">
@@ -496,9 +603,23 @@ function MonitoringPageContent() {
                           icon={<Activity className="h-12 w-12" />}
                           title={t('monitoring.execution.empty')}
                         />
+                      ) : !visibleRows.length ? (
+                        <div
+                          role="status"
+                          className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+                        >
+                          {t('indexUx.noMatches')}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setFind('')}
+                          >
+                            {t('common.clear')}
+                          </Button>
+                        </div>
                       ) : (
                         <ExecutionTable
-                          rows={executionResult?.items ?? []}
+                          rows={visibleRows}
                           selectedId={selectedExecution?.id}
                           onSelect={setSelectedExecution}
                         />
@@ -506,7 +627,7 @@ function MonitoringPageContent() {
                     </div>
                     {executionResult &&
                       executionResult.total > EXECUTIONS_PAGE_SIZE && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-3 sm:px-6">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6">
                           <Button
                             variant="outline"
                             size="sm"
@@ -879,7 +1000,7 @@ function MonitoringPageContent() {
                         {data.errors.map((error) => (
                           <Card
                             key={error.id}
-                            className="gap-0 overflow-hidden border-red-200 py-0 transition-all duration-200 dark:border-red-900"
+                            className="gap-0 overflow-hidden bg-muted/50 py-0 transition-colors"
                           >
                             {/* Error Header - Always Visible */}
                             <div
@@ -951,8 +1072,8 @@ function MonitoringPageContent() {
 
                             {/* Expanded Details */}
                             {expandedErrorId === error.id && (
-                              <div className="border-t border-red-200 dark:border-red-900 p-5 bg-background">
-                                <div className="space-y-4 pl-8 border-l-2 border-red-300 dark:border-red-800 ml-4">
+                              <div className="p-5 bg-background">
+                                <div className="space-y-4 sm:pl-8">
                                   {/* Error Details */}
                                   <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-3">
                                     <h4 className="text-sm font-semibold text-red-700 dark:text-red-400 mb-3">

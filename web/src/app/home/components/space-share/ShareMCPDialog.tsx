@@ -80,7 +80,7 @@ export default function ShareMCPDialog({
             <div className="text-sm font-medium">
               {t('spaceShare.mcpPublishedConfig')}
             </div>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-xs">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-muted/50 p-3 text-xs">
               {JSON.stringify(
                 { url: preview.payload.url, headers: preview.payload.headers },
                 null,
@@ -94,7 +94,7 @@ export default function ShareMCPDialog({
             </div>
           </div>
           {preview.payload.required_inputs.length > 0 ? (
-            <div className="space-y-2 rounded-md border border-emerald-300/60 bg-emerald-50/50 p-3 dark:border-emerald-700/50 dark:bg-emerald-900/10">
+            <div className="space-y-2 rounded-lg border border-emerald-500/25 bg-emerald-50 p-3 dark:bg-emerald-900/15">
               <div className="flex items-center gap-1.5 text-sm font-medium">
                 <KeyRound className="size-4 text-emerald-600" />
                 {t('spaceShare.mcpRedactedTitle', {
@@ -107,7 +107,7 @@ export default function ShareMCPDialog({
               {preview.payload.required_inputs.map((inp) => (
                 <div
                   key={inp.name}
-                  className="grid grid-cols-[140px_1fr] items-center gap-2"
+                  className="grid min-w-0 items-center gap-2 sm:grid-cols-[140px_minmax(0,1fr)]"
                 >
                   <code className="truncate text-xs">{`\${${inp.name}}`}</code>
                   <Input

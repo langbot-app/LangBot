@@ -88,7 +88,7 @@ function SwitchRow({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-lg border px-3 py-2.5">
+    <div className="flex items-center justify-between gap-4 py-2.5">
       <div>
         <p className="text-sm font-medium">{title}</p>
         <p className="text-xs text-muted-foreground">{hint}</p>

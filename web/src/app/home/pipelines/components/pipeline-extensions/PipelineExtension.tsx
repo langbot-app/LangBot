@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { backendClient } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
@@ -59,7 +59,7 @@ function PluginThumbnail({ author, name }: { author: string; name: string }) {
 
   if (!iconURL) {
     return (
-      <div className="w-10 h-10 rounded-lg border bg-muted flex items-center justify-center flex-shrink-0">
+      <div className="w-10 h-10 rounded-(--lb-radius-button) bg-muted flex items-center justify-center flex-shrink-0">
         <Puzzle className="size-5 text-muted-foreground" />
       </div>
     );
@@ -69,7 +69,7 @@ function PluginThumbnail({ author, name }: { author: string; name: string }) {
     <img
       src={iconURL}
       alt={name}
-      className="w-10 h-10 rounded-lg border bg-muted object-cover flex-shrink-0"
+      className="w-10 h-10 rounded-(--lb-radius-button) bg-muted object-cover flex-shrink-0"
     />
   );
 }
@@ -93,6 +93,12 @@ function InfoTooltip({ label }: { label: string }) {
   );
 }
 
+const getPluginId = (plugin: Plugin): string => {
+  const author = plugin.manifest.manifest.metadata.author;
+  const name = plugin.manifest.manifest.metadata.name;
+  return `${author}/${name}`;
+};
+
 export default function PipelineExtension({
   pipelineId,
   onSensitiveToolsChange,
@@ -100,7 +106,7 @@ export default function PipelineExtension({
   pipelineId: string;
   onSensitiveToolsChange?: (tools: string[]) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [enableAllPlugins, setEnableAllPlugins] = useState(true);
   const [enableAllMCPServers, setEnableAllMCPServers] = useState(true);
@@ -172,18 +178,8 @@ export default function PipelineExtension({
     setAllowedPlatformTools([...savedPlatformToolsRef.current]);
   };
 
-  useEffect(() => {
-    loadExtensions();
-  }, [pipelineId]);
-
-  const getPluginId = (plugin: Plugin): string => {
-    const author = plugin.manifest.manifest.metadata.author;
-    const name = plugin.manifest.manifest.metadata.name;
-    return `${author}/${name}`;
-  };
-
   const revision = useRef<string | undefined>(undefined);
-  const loadExtensions = async () => {
+  const loadExtensions = useCallback(async () => {
     try {
       setLoading(true);
       const data = await backendClient.getPipelineExtensions(pipelineId);
@@ -236,11 +232,15 @@ export default function PipelineExtension({
       setDomains(data.domains || []);
     } catch (error) {
       console.error('Failed to load extensions:', error);
-      toast.error(t('pipelines.extensions.loadError'));
+      toast.error(i18n.t('pipelines.extensions.loadError'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [pipelineId, i18n]);
+
+  useEffect(() => {
+    void loadExtensions();
+  }, [loadExtensions]);
 
   const refreshAfterConflict = async () => {
     if (isOperationsDirty) {
@@ -591,13 +591,13 @@ export default function PipelineExtension({
         </div>
         <div className="space-y-2">
           {enableAllPlugins ? (
-            <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border bg-muted/30">
+            <div className="flex h-32 items-center justify-center rounded-(--lb-radius-card) bg-muted/70">
               <p className="text-sm text-muted-foreground">
                 {t('pipelines.extensions.allPluginsEnabled')}
               </p>
             </div>
           ) : selectedPlugins.length === 0 ? (
-            <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border">
+            <div className="flex h-32 items-center justify-center rounded-(--lb-radius-card) bg-muted/70">
               <p className="text-sm text-muted-foreground">
                 {t('pipelines.extensions.noPluginsSelected')}
               </p>
@@ -610,7 +610,7 @@ export default function PipelineExtension({
                 return (
                   <div
                     key={pluginId}
-                    className="flex items-center justify-between rounded-lg border p-3 hover:bg-accent"
+                    className="flex items-center justify-between rounded-(--lb-radius-button) p-3 transition-colors hover:bg-muted"
                   >
                     <div className="flex-1 flex items-center gap-3">
                       <PluginThumbnail
@@ -705,13 +705,13 @@ export default function PipelineExtension({
         </div>
         <div className="space-y-2">
           {enableAllMCPServers ? (
-            <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border bg-muted/30">
+            <div className="flex h-32 items-center justify-center rounded-(--lb-radius-card) bg-muted/70">
               <p className="text-sm text-muted-foreground">
                 {t('pipelines.extensions.allMCPServersEnabled')}
               </p>
             </div>
           ) : selectedMCPServers.length === 0 ? (
-            <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border">
+            <div className="flex h-32 items-center justify-center rounded-(--lb-radius-card) bg-muted/70">
               <p className="text-sm text-muted-foreground">
                 {t('pipelines.extensions.noMCPServersSelected')}
               </p>
@@ -721,10 +721,10 @@ export default function PipelineExtension({
               {selectedMCPServers.map((server) => (
                 <div
                   key={server.uuid}
-                  className="flex items-center justify-between rounded-lg border p-3 hover:bg-accent"
+                  className="flex items-center justify-between rounded-(--lb-radius-button) p-3 transition-colors hover:bg-muted"
                 >
                   <div className="flex-1 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg border bg-muted flex items-center justify-center flex-shrink-0">
+                    <div className="w-10 h-10 rounded-(--lb-radius-button) bg-muted flex items-center justify-center flex-shrink-0">
                       <Server className="h-5 w-5 text-muted-foreground" />
                     </div>
                     <div className="flex-1">
@@ -799,13 +799,13 @@ export default function PipelineExtension({
         </div>
         <div className="space-y-2">
           {enableAllSkills ? (
-            <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border bg-muted/30">
+            <div className="flex h-32 items-center justify-center rounded-(--lb-radius-card) bg-muted/70">
               <p className="text-sm text-muted-foreground">
                 {t('pipelines.extensions.allSkillsEnabled')}
               </p>
             </div>
           ) : selectedSkills.length === 0 ? (
-            <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border">
+            <div className="flex h-32 items-center justify-center rounded-(--lb-radius-card) bg-muted/70">
               <p className="text-sm text-muted-foreground">
                 {t('pipelines.extensions.noSkillsSelected')}
               </p>
@@ -815,10 +815,10 @@ export default function PipelineExtension({
               {selectedSkills.map((skill) => (
                 <div
                   key={skill.name}
-                  className="flex items-center justify-between rounded-lg border p-3 hover:bg-accent"
+                  className="flex items-center justify-between rounded-(--lb-radius-button) p-3 transition-colors hover:bg-muted"
                 >
                   <div className="flex-1 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg border bg-muted flex items-center justify-center flex-shrink-0">
+                    <div className="w-10 h-10 rounded-(--lb-radius-button) bg-muted flex items-center justify-center flex-shrink-0">
                       <Sparkles className="h-5 w-5 text-muted-foreground" />
                     </div>
                     <div className="flex-1">
@@ -855,7 +855,7 @@ export default function PipelineExtension({
       </div>
 
       {/* Agent Tools Section: event tools, bot tools and workspace operations */}
-      <div className="space-y-3 border-t pt-6">
+      <div className="space-y-3 pt-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-0.5">
             <h3 className="text-sm font-semibold text-foreground">
@@ -889,7 +889,7 @@ export default function PipelineExtension({
           </div>
         </div>
 
-        <label className="flex items-center justify-between gap-4 rounded-lg border p-3">
+        <label className="flex items-center justify-between gap-4 rounded-(--lb-radius-button) p-3 transition-colors hover:bg-muted">
           <span>
             <span className="block text-sm font-medium">
               {t('schedules.allowReminders')}
@@ -980,7 +980,7 @@ export default function PipelineExtension({
           </DialogHeader>
           {allPlugins.length > 0 && (
             <div
-              className="flex items-center gap-3 px-1 py-2 border-b cursor-pointer"
+              className="flex items-center gap-3 rounded-(--lb-radius-button) px-3 py-2.5 cursor-pointer hover:bg-muted"
               onClick={handleToggleAllPlugins}
             >
               <Checkbox
@@ -1010,7 +1010,7 @@ export default function PipelineExtension({
                 return (
                   <div
                     key={pluginId}
-                    className="flex items-center gap-3 rounded-lg border p-3 hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-3 rounded-(--lb-radius-button) p-3 transition-colors hover:bg-muted cursor-pointer"
                     onClick={() => handleTogglePlugin(pluginId)}
                   >
                     <Checkbox checked={isSelected} />
@@ -1079,7 +1079,7 @@ export default function PipelineExtension({
           </DialogHeader>
           {allMCPServers.length > 0 && (
             <div
-              className="flex items-center gap-3 px-1 py-2 border-b cursor-pointer"
+              className="flex items-center gap-3 rounded-(--lb-radius-button) px-3 py-2.5 cursor-pointer hover:bg-muted"
               onClick={handleToggleAllMCPServers}
             >
               <Checkbox
@@ -1109,11 +1109,11 @@ export default function PipelineExtension({
                 return (
                   <div
                     key={server.uuid}
-                    className="flex items-center gap-3 rounded-lg border p-3 hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-3 rounded-(--lb-radius-button) p-3 transition-colors hover:bg-muted cursor-pointer"
                     onClick={() => handleToggleMCPServer(server.uuid || '')}
                   >
                     <Checkbox checked={isSelected} />
-                    <div className="w-10 h-10 rounded-lg border bg-muted flex items-center justify-center flex-shrink-0">
+                    <div className="w-10 h-10 rounded-(--lb-radius-button) bg-muted flex items-center justify-center flex-shrink-0">
                       <Server className="h-5 w-5 text-muted-foreground" />
                     </div>
                     <div className="flex-1">
@@ -1165,7 +1165,7 @@ export default function PipelineExtension({
           </DialogHeader>
           {allSkills.length > 0 && (
             <div
-              className="flex items-center gap-3 px-1 py-2 border-b cursor-pointer"
+              className="flex items-center gap-3 rounded-(--lb-radius-button) px-3 py-2.5 cursor-pointer hover:bg-muted"
               onClick={handleToggleAllSkills}
             >
               <Checkbox
@@ -1193,11 +1193,11 @@ export default function PipelineExtension({
                 return (
                   <div
                     key={skill.name}
-                    className="flex items-center gap-3 rounded-lg border p-3 hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-3 rounded-(--lb-radius-button) p-3 transition-colors hover:bg-muted cursor-pointer"
                     onClick={() => handleToggleSkill(skill.name)}
                   >
                     <Checkbox checked={isSelected} />
-                    <div className="w-10 h-10 rounded-lg border bg-muted flex items-center justify-center flex-shrink-0">
+                    <div className="w-10 h-10 rounded-(--lb-radius-button) bg-muted flex items-center justify-center flex-shrink-0">
                       <Sparkles className="h-5 w-5 text-muted-foreground" />
                     </div>
                     <div className="flex-1">

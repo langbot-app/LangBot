@@ -196,116 +196,122 @@ export default function ModelItem({
         }
       }}
     >
-      <PopoverTrigger asChild>
-        <div
-          className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 ${
-            isPopoverDisabled
-              ? 'cursor-not-allowed opacity-60'
-              : 'cursor-pointer hover:bg-muted/50'
-          }`}
-        >
-          <div className="flex min-w-0 flex-[1_1_16rem] flex-wrap items-center gap-2">
-            <span className="min-w-0 wrap-anywhere text-sm font-medium">
-              {model.name}
-            </span>
-            <Badge variant="secondary" className="text-xs">
-              {modelType === 'llm'
-                ? t('models.chat')
-                : modelType === 'embedding'
-                  ? t('models.embedding')
-                  : modelType === 'rerank'
-                    ? t('models.rerank')
-                    : modelType === 'asr'
-                      ? t('models.asr')
-                      : t('models.tts')}
-            </Badge>
-            {modelType === 'llm' &&
-              (model as LLMModel).abilities?.includes('vision') && (
-                <Badge variant="outline" className="text-xs gap-1">
-                  <Eye className="h-3 w-3" />
-                </Badge>
-              )}
-            {modelType === 'llm' &&
-              (model as LLMModel).abilities?.includes('func_call') && (
-                <Badge variant="outline" className="text-xs gap-1">
-                  <Wrench className="h-3 w-3" />
-                </Badge>
-              )}
-            {supportsReasoning && (
-              <Badge
-                variant="outline"
-                className="text-xs gap-1"
-                aria-label={t('models.reasoningAbility')}
-              >
-                <BrainCircuit className="h-3 w-3" />
+      <div
+        className={`flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 ${
+          isPopoverDisabled ? 'opacity-60' : 'hover:bg-muted/50'
+        }`}
+      >
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            disabled={isPopoverDisabled}
+            className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed"
+          >
+            <span className="flex min-w-0 flex-[1_1_16rem] flex-wrap items-center gap-2">
+              <span className="min-w-0 wrap-anywhere text-sm font-medium">
+                {model.name}
+              </span>
+              <Badge variant="secondary" className="text-xs">
+                {modelType === 'llm'
+                  ? t('models.chat')
+                  : modelType === 'embedding'
+                    ? t('models.embedding')
+                    : modelType === 'rerank'
+                      ? t('models.rerank')
+                      : modelType === 'asr'
+                        ? t('models.asr')
+                        : t('models.tts')}
               </Badge>
-            )}
-          </div>
-          {isLangBotModels && (
-            <LangBotModelMetadata
-              metadata={metadata}
-              loaded={availabilityLoaded}
-            />
-          )}
-          {modelType === 'llm' && (
-            <ModelStar
-              uuid={model.uuid}
-              disabled={!canManage || isPopoverDisabled}
-            />
-          )}
-          {canManage && !isLangBotModels && (
-            <Popover
-              open={isDeleteOpen}
-              onOpenChange={(open) =>
-                open ? onOpenDeleteConfirm(model.uuid) : onCloseDeleteConfirm()
-              }
-            >
-              <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 flex-shrink-0"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                  }}
+              {modelType === 'llm' &&
+                (model as LLMModel).abilities?.includes('vision') && (
+                  <Badge variant="outline" className="text-xs gap-1">
+                    <Eye className="h-3 w-3" />
+                  </Badge>
+                )}
+              {modelType === 'llm' &&
+                (model as LLMModel).abilities?.includes('func_call') && (
+                  <Badge variant="outline" className="text-xs gap-1">
+                    <Wrench className="h-3 w-3" />
+                  </Badge>
+                )}
+              {supportsReasoning && (
+                <Badge
+                  variant="outline"
+                  className="text-xs gap-1"
+                  aria-label={t('models.reasoningAbility')}
                 >
-                  <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                className="w-64"
-                align="end"
-                onClick={(e) => e.stopPropagation()}
+                  <BrainCircuit className="h-3 w-3" />
+                </Badge>
+              )}
+            </span>
+            {isLangBotModels && (
+              <LangBotModelMetadata
+                metadata={metadata}
+                loaded={availabilityLoaded}
+              />
+            )}
+          </button>
+        </PopoverTrigger>
+        {modelType === 'llm' && (
+          <ModelStar
+            uuid={model.uuid}
+            disabled={!canManage || isPopoverDisabled}
+          />
+        )}
+        {canManage && !isLangBotModels && (
+          <Popover
+            open={isDeleteOpen}
+            onOpenChange={(open) =>
+              open ? onOpenDeleteConfirm(model.uuid) : onCloseDeleteConfirm()
+            }
+          >
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 flex-shrink-0"
+                aria-label={`${t('common.delete')} ${model.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                }}
               >
-                <div className="space-y-3">
-                  <p className="text-sm">{t('models.deleteConfirmation')}</p>
-                  <div className="flex gap-2 justify-end">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onCloseDeleteConfirm()}
-                    >
-                      {t('common.cancel')}
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => {
-                        onDeleteModel();
-                        onCloseDeleteConfirm();
-                      }}
-                    >
-                      {t('common.delete')}
-                    </Button>
-                  </div>
+                <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              className="w-64 max-w-[calc(100vw-2rem)]"
+              align="end"
+              collisionPadding={16}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="space-y-3">
+                <p className="text-sm">{t('models.deleteConfirmation')}</p>
+                <div className="flex gap-2 justify-end">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onCloseDeleteConfirm()}
+                  >
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => {
+                      onDeleteModel();
+                      onCloseDeleteConfirm();
+                    }}
+                  >
+                    {t('common.delete')}
+                  </Button>
                 </div>
-              </PopoverContent>
-            </Popover>
-          )}
-        </div>
-      </PopoverTrigger>
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
       <PopoverContent
-        className="w-80 max-h-[70vh] overflow-y-auto overscroll-none focus:outline-none focus-visible:outline-none focus-visible:ring-0"
+        className="w-md max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto overscroll-none focus:outline-none focus-visible:outline-none focus-visible:ring-0"
         align="start"
         collisionPadding={16}
         style={{

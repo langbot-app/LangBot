@@ -44,6 +44,7 @@ import { showBotError } from './bot-error';
 import { useCurrentWorkspace } from '@/app/infra/http';
 import { singleChatId } from './chat-readiness';
 import BotOverview from './BotOverview';
+import AdapterIcon from './components/bot-form/AdapterIcon';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import BotReplies from './BotReplies';
 import { Bot } from '@/app/infra/entities/api';
@@ -312,12 +313,24 @@ export default function BotDetailContent({ id }: { id: string }) {
   // ==================== Edit Mode ====================
   return (
     <>
-      <div className="flex h-full min-w-0 flex-col">
+      <div
+        className={cn(
+          '@container/bot mx-auto flex h-full min-w-0 w-full flex-col',
+          !editing && 'max-w-[1104px]',
+        )}
+      >
         {/* Sticky Header: title + enable switch + save button */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
-          <div className="flex min-w-0 max-w-full items-center gap-4">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4 @lg/bot:pt-3">
+          <div className="flex min-w-0 max-w-full flex-1 items-center gap-3">
+            <AdapterIcon
+              name={bot.adapter}
+              className="size-10 shrink-0 rounded-xl object-contain @max-sm/bot:hidden"
+            />
             <div className="flex min-w-0 items-center gap-1">
-              <h1 className="truncate text-xl font-semibold">
+              <h1
+                title={bot.name}
+                className="truncate text-xl font-semibold tracking-tight @lg/bot:text-[26px]"
+              >
                 {bot?.name || t('bots.editBot')}
               </h1>
               {canManage && (
@@ -507,7 +520,7 @@ export default function BotDetailContent({ id }: { id: string }) {
                 type="button"
                 aria-label={t('bots.sessionMonitor.refresh')}
                 title={t('bots.sessionMonitor.refresh')}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
                 disabled={isRefreshingSessions}
                 onClick={() => {
                   if (isRefreshingSessions) return;
@@ -618,7 +631,10 @@ export default function BotDetailContent({ id }: { id: string }) {
 
           {/* Tab: Sessions */}
           {canViewMonitoring && (
-            <TabsContent value="sessions" className="flex-1 min-h-0 mt-4">
+            <TabsContent
+              value="sessions"
+              className="flex-1 min-h-0 mt-4 overflow-hidden"
+            >
               <BotSessionMonitor ref={sessionMonitorRef} botId={id} />
             </TabsContent>
           )}

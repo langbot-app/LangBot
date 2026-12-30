@@ -248,7 +248,7 @@ test('pipeline plugin schema round-trips without resurrecting Core sandbox owner
       }
     },
   );
-  await page.goto('/home/pipelines?id=pipeline-scope-fixture');
+  await page.goto('/home/pipelines?id=pipeline-scope-fixture&tab=config');
   await expect(
     page.getByRole('region', { name: 'Configuration' }).getByRole('textbox'),
   ).toHaveValue('original');

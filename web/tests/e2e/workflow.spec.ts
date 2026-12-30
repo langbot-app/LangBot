@@ -731,6 +731,28 @@ test('a workflow file cannot enable sandbox sharing on import', async ({
   expect(calls.saved?.graph).not.toHaveProperty('share_sandbox');
 });
 
+test('workflow viewers can inspect the canvas and history without saving or running', async ({
+  page,
+}) => {
+  const viewer = makeWorkspaceEntry('workspace-viewer', 'Viewer', 'local');
+  viewer.membership.role = 'viewer';
+  viewer.permissions = ['workspace.view', 'resource.view'];
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [viewer],
+  });
+  await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const header = page.locator('header').first();
+  await expect(
+    header.getByRole('button', { name: /^(Save|Test run|Edit with AI)$/ }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId('workflow-template-chooser')).toHaveCount(0);
+  await header.getByRole('tab').nth(1).click();
+  await expect(page).toHaveURL(/tab=logs/);
+  await expect(page.getByTestId('workflow-canvas')).toBeHidden();
+});
+
 test('workflow editors without runtime permission cannot change sandbox sharing', async ({
   page,
 }) => {

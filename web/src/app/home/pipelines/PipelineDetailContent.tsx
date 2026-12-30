@@ -57,8 +57,6 @@ export default function PipelineDetailContent({
   }, [id, isCreateMode, pipelines, setDetailEntityName, t]);
 
   const [searchParams] = useSearchParams();
-  const activeView =
-    searchParams.get('tab') === 'logs' ? 'monitoring' : 'workbench';
   const [isWebSocketConnected, setIsWebSocketConnected] = useState(false);
   const [formDirty, setFormDirty] = useState(false);
   const [formSaving, setFormSaving] = useState(false);
@@ -109,11 +107,15 @@ export default function PipelineDetailContent({
     };
   }, [id, isCreateMode, loadAttempt]);
 
-  function handleFinish(previous?: string, next?: string) {
-    if (next)
+  function handleFinish(previous?: string, next?: string, config?: object) {
+    if (next || config)
       setPipelineDetails((current) =>
         current && current.config_revision === previous
-          ? { ...current, config_revision: next }
+          ? {
+              ...current,
+              config: config ?? current.config,
+              config_revision: next ?? previous,
+            }
           : current,
       );
     refreshPipelines();
@@ -209,6 +211,13 @@ export default function PipelineDetailContent({
     <>
       <ProcessorDetailWorkbench
         key={id}
+        summary={{
+          id,
+          kind: 'pipeline',
+          description: pipelineDetails.description,
+          runner: (pipelineDetails.config as { ai: { runner: { id: string } } })
+            .ai.runner.id,
+        }}
         title={`${pipelineEmoji} ${pipelineName}`}
         hints={
           <SensitiveToolsWarning
@@ -237,7 +246,7 @@ export default function PipelineDetailContent({
           <fieldset className="contents" disabled={!canManage}>
             <PipelineFormComponent
               ref={pipelineFormRef}
-              guideEnabled={canManage && activeView === 'workbench'}
+              guideEnabled={canManage && searchParams.get('tab') === 'config'}
               debugGuideEnabled={canOperate}
               monitoringGuideEnabled={canViewMonitoring}
               onLegacyPipeline={setPipelineDetails}
@@ -282,7 +291,9 @@ export default function PipelineDetailContent({
                   <PipelineMonitoringTab
                     pipelineId={id}
                     onNavigateToMonitoring={() => {
-                      navigate('/home/monitoring');
+                      navigate(
+                        '/home/monitoring?pipelineId=' + encodeURIComponent(id),
+                      );
                     }}
                   />
                 ),

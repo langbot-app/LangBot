@@ -1,3 +1,4 @@
+import { AssistantAction } from '../../components/assistant/AssistantAction';
 import {
   useCallback,
   useEffect,
@@ -406,7 +407,7 @@ export default function AgentDebugPanel({
         </div>
         {entries.length === 0 ? (
           !processor && (
-            <Alert className="my-4 bg-muted/20">
+            <Alert className="my-4 border-0 bg-transparent px-1">
               <CircleHelp className="size-4" />
               <AlertTitle>{t('agents.debugEmptyTitle')}</AlertTitle>
               <AlertDescription>
@@ -435,9 +436,9 @@ export default function AgentDebugPanel({
                   }
                   className={
                     entry.direction === 'output'
-                      ? 'border-primary/20 bg-primary/5'
+                      ? 'border-0 bg-card'
                       : entry.direction === 'input'
-                        ? 'bg-muted/40'
+                        ? 'border-0 bg-(--lb-selection)'
                         : undefined
                   }
                 >
@@ -495,6 +496,14 @@ export default function AgentDebugPanel({
                         </CollapsibleContent>
                       </Collapsible>
                     )}
+                    {entry.direction === 'error' &&
+                      entry === entries.at(-1) && (
+                        <AssistantAction
+                          task="diagnose"
+                          className="mt-2"
+                          reference={t('agents.debugTab')}
+                        />
+                      )}
                     {(entry.errorCode?.endsWith('.config_invalid') ||
                       entry.errorCode === 'runner_execution_failed' ||
                       entry.errorCode === 'runner.timeout') &&
@@ -516,7 +525,7 @@ export default function AgentDebugPanel({
         )}
       </div>
 
-      <div className="flex max-h-[60%] min-h-0 shrink-0 flex-col border-t">
+      <div className="flex max-h-[60%] min-h-0 shrink-0 flex-col">
         <div className="min-h-0 space-y-3 overflow-y-auto p-3">
           {supportedEventPatterns.length === 0 ? (
             <Alert className="bg-amber-500/5 text-amber-800 dark:text-amber-200">

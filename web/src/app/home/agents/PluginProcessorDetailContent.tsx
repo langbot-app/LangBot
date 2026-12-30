@@ -1,9 +1,11 @@
+import { useProcessorHistory } from './components/use-processor-history';
 import { spaceLink } from '@/lib/space-link';
 import GuidedTour, {
   type GuidedTourStep,
 } from '@/app/home/components/guided-tour/GuidedTour';
 import EntityLoadState from '@/components/EntityLoadState';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AssistantAction } from '../components/assistant/AssistantAction';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import { eventPatternLabel } from '@/app/home/components/event-patterns/event-pattern-groups';
@@ -22,7 +24,6 @@ import { Button } from '@/components/ui/button';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import LoadErrorState from '@/components/LoadErrorState';
 import ProcessorDetailWorkbench from '@/app/home/components/processor-detail/ProcessorDetailWorkbench';
 import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
 import AgentDebugPanel from './components/AgentDebugPanel';
@@ -58,7 +59,11 @@ export default function PluginProcessorDetailContent({
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab');
+  const viewingRuns = tab === 'logs';
+  const [visitedConfig, setVisitedConfig] = useState(tab === 'config');
+  if (tab === 'config' && !visitedConfig) setVisitedConfig(true);
   const setActiveTab = useCallback(
     (tab: string) => {
       setSearchParams(
@@ -97,15 +102,12 @@ export default function PluginProcessorDetailContent({
     needsInitialSave ||
     componentRef !== savedConfig.componentRef ||
     !isEqual(parameters, savedConfig.parameters);
-  const [runs, setRuns] = useState<ProcessorRun[]>([]);
-  const [cursor, setCursor] = useState<number | null>(null);
   const [selected, setSelected] = useState<ProcessorRun | null>(null);
   const [events, setEvents] = useState<ProcessorRunEvent[]>([]);
   const [eventCursor, setEventCursor] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [pagingRuns, setPagingRuns] = useState(false);
   const [pagingEvents, setPagingEvents] = useState(false);
   const [failed, setFailed] = useState(false);
   const validate = useRef<(() => Promise<boolean>) | null>(null);
@@ -149,7 +151,7 @@ export default function PluginProcessorDetailContent({
               target: '[data-guide="event-processor-form-debug"]',
               title: t('guidedTour.pluginProcessor.debug.title'),
               description: t('guidedTour.eventDebugDescription'),
-              onEnter: () => setActiveTab('config'),
+              onEnter: () => setActiveTab('debug'),
             },
           ]
         : []),
@@ -199,21 +201,16 @@ export default function PluginProcessorDetailContent({
     setLoading(true);
     setFailed(false);
     try {
-      const [metadata, page] = await Promise.all([
-        httpClient.getAgentMetadata(),
-        httpClient.getProcessorRuns(id),
-      ]);
+      const metadata = await httpClient.getAgentMetadata();
       setComponents(metadata.event_processors ?? []);
       setPlatformTools(metadata.platform_tools ?? []);
-      setRuns(page.items);
-      setCursor(page.has_more ? page.next_cursor : null);
       setInitialLoadComplete(true);
     } catch {
       setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, []);
   useEffect(() => {
     void load();
   }, [load]);
@@ -244,20 +241,15 @@ export default function PluginProcessorDetailContent({
     [id, t],
   );
 
-  useEffect(() => {
-    if (!selected && runs.length > 0) void openRun(runs[0]);
-  }, [selected, runs, openRun]);
-
-  async function refreshLatestRun() {
-    try {
-      const page = await httpClient.getProcessorRuns(id);
-      setRuns(page.items);
-      setCursor(page.has_more ? page.next_cursor : null);
-      if (page.items[0]) await openRun(page.items[0]);
-    } catch {
-      toast.error(t('agents.eventProcessor.loadError'));
-    }
-  }
+  const {
+    state: historyState,
+    runs,
+    setRuns,
+    cursor,
+    pagingRuns,
+    refreshRuns,
+    loadMoreRuns,
+  } = useProcessorHistory(id, viewingRuns, openRun);
 
   async function loadMoreEvents() {
     if (!selected || eventCursor === null || pagingEvents) return;
@@ -280,25 +272,8 @@ export default function PluginProcessorDetailContent({
     }
   }
 
-  async function loadMoreRuns() {
-    if (cursor === null || pagingRuns) return;
-    setPagingRuns(true);
-    try {
-      const page = await httpClient.getProcessorRuns(id, cursor);
-      setRuns((current) => [
-        ...new Map(
-          [...current, ...page.items].map((run) => [run.run_id, run]),
-        ).values(),
-      ]);
-      setCursor(page.has_more ? page.next_cursor : null);
-    } catch {
-      toast.error(t('agents.eventProcessor.loadError'));
-    } finally {
-      setPagingRuns(false);
-    }
-  }
-
   useEffect(() => {
+    if (!viewingRuns || historyState !== 'ready') return;
     let cancelled = false;
     let busy = false;
     const timer = window.setInterval(async () => {
@@ -314,6 +289,7 @@ export default function PluginProcessorDetailContent({
             ).values(),
           ].sort((a, b) => b.created_at - a.created_at),
         );
+        if (!selected && page.items[0]) await openRun(page.items[0]);
         if (
           selected &&
           !['completed', 'failed', 'cancelled'].includes(selected.status) &&
@@ -346,7 +322,16 @@ export default function PluginProcessorDetailContent({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [id, selected, eventCursor, events]);
+  }, [
+    viewingRuns,
+    historyState,
+    id,
+    selected,
+    eventCursor,
+    events,
+    openRun,
+    setRuns,
+  ]);
 
   async function save() {
     if (!canManage || saving || !component) return false;
@@ -378,143 +363,154 @@ export default function PluginProcessorDetailContent({
     }
   }
 
-  const logsContent = (
-    <div className="flex flex-col gap-4 p-4 lg:h-full lg:min-h-0">
-      {failed && (
-        <LoadErrorState
-          compact
-          title={t('agents.eventProcessor.loadError')}
-          onRetry={refreshLatestRun}
-        />
-      )}
-      <div className="flex shrink-0 items-center justify-between gap-2">
-        <span className="text-sm font-medium">
-          {t('agents.eventProcessor.runs')}{' '}
-          <span className="text-muted-foreground">({runs.length})</span>
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={t('agents.eventProcessor.refresh')}
-          onClick={() => void refreshLatestRun()}
-        >
-          <RefreshCw className="size-4" />
-          {t('agents.eventProcessor.refresh')}
-        </Button>
-      </div>
-      <div className="grid grid-cols-1 gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        {runs.length > 0 && (
-          <ProcessorRunList
-            className="max-h-64 overflow-y-auto rounded-lg border lg:max-h-none lg:h-full"
-            runs={runs}
-            selectedId={selected?.run_id}
-            onSelect={(run) => void openRun(run)}
-            footer={
-              cursor !== null ? (
-                <Button
-                  className="w-full"
-                  variant="ghost"
-                  disabled={pagingRuns}
-                  onClick={() => void loadMoreRuns()}
-                >
-                  {t('agents.eventProcessor.loadMore')}
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
-        {/* Phones scroll the page, not a box inside it (LANG-894). */}
-        <div className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
-          <div className="space-y-4 pr-2">
-            {!selected ? (
-              <Alert>
-                <AlertDescription>
-                  {loading
-                    ? t('common.loading')
-                    : t('agents.eventProcessor.noRuns')}
-                  <Button asChild variant="link" className="h-auto px-0">
-                    <Link to="/home/bots">
-                      {t('agents.eventProcessor.bindBot')}
-                    </Link>
-                  </Button>
-                </AlertDescription>
-              </Alert>
-            ) : (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-                  <div className="space-y-1.5">
-                    <p className="font-medium">
-                      {eventPatternLabel(selected.metadata.event_type ?? '', t)}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {new Date(selected.created_at * 1000).toLocaleString(
-                        uiLocale(),
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {processorRunDuration(selected) !== null && (
-                      <span className="flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
-                        <Clock3 className="size-3.5" />
-                        {formatRunDuration(processorRunDuration(selected)!)}
-                      </span>
-                    )}
-                    <Badge status={selected.status}>
-                      {t(`agents.eventProcessor.status_${selected.status}`, {
-                        defaultValue: selected.status,
-                      })}
-                    </Badge>
-                  </div>
-                </div>
-                <div className="space-y-2 rounded-lg border p-3">
-                  <h3 className="text-sm font-medium">
-                    {t('agents.eventProcessor.input')}
-                  </h3>
-                  <ProcessorPayload
-                    title={t('agents.monitoring.eventData')}
-                    value={selected.metadata.input_event}
-                  />
-                  {selected.metadata.delivery != null && (
-                    <ProcessorPayload
-                      title={t('agents.eventProcessor.destination')}
-                      value={selected.metadata.delivery}
-                    />
-                  )}
-                </div>
-                <section className="space-y-3">
-                  <h2 className="flex items-center gap-2 text-sm font-medium">
-                    <Puzzle className="size-4 text-amber-600 dark:text-amber-400" />
-                    {t('agents.eventProcessor.type')} ·{' '}
-                    {t('agents.eventProcessor.logsTab')}
-                  </h2>
-                  <PluginProcessorTrace
-                    events={events}
-                    toolLabels={toolLabels}
-                  />
-                </section>
-                {selected.status === 'failed' && selected.status_reason && (
-                  <Alert variant="destructive">
-                    <AlertDescription className="break-words">
-                      {selected.status_reason}
-                    </AlertDescription>
-                  </Alert>
-                )}
-                {eventCursor !== null && (
+  const logsContent =
+    historyState !== 'ready' ? (
+      <EntityLoadState error={historyState === 'error'} onRetry={refreshRuns} />
+    ) : (
+      <div
+        data-testid="processor-run-history"
+        className="flex flex-col gap-4 @3xl/history:h-full @3xl/history:min-h-0"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <span className="text-sm font-medium">
+            {t('agents.eventProcessor.runs')}{' '}
+            <span className="text-muted-foreground">({runs.length})</span>
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={t('agents.eventProcessor.refresh')}
+            onClick={() => void refreshRuns()}
+          >
+            <RefreshCw className="size-4" />
+            {t('agents.eventProcessor.refresh')}
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 gap-5 @3xl/history:min-h-0 @3xl/history:flex-1 @3xl/history:grid-cols-[minmax(15rem,0.8fr)_minmax(0,2fr)]">
+          {runs.length > 0 && (
+            <ProcessorRunList
+              className="max-h-64 space-y-1 overflow-y-auto rounded-(--lb-radius-card) bg-muted p-1.5 @3xl/history:max-h-none @3xl/history:h-full"
+              runs={runs}
+              selectedId={selected?.run_id}
+              onSelect={(run) => void openRun(run)}
+              footer={
+                cursor !== null ? (
                   <Button
+                    className="w-full"
                     variant="ghost"
-                    disabled={pagingEvents}
-                    onClick={() => void loadMoreEvents()}
+                    disabled={pagingRuns}
+                    onClick={() => void loadMoreRuns()}
                   >
                     {t('agents.eventProcessor.loadMore')}
                   </Button>
-                )}
-              </>
-            )}
+                ) : undefined
+              }
+            />
+          )}
+          {/* Phones scroll the page, not a box inside it (LANG-894). */}
+          <div className="min-w-0 wrap-anywhere @3xl/history:min-h-0 @3xl/history:overflow-y-auto only:col-span-full">
+            <div className="space-y-4 pr-2">
+              {!selected ? (
+                <div className="space-y-2 rounded-(--lb-radius-card) bg-muted/60 p-5 text-sm text-muted-foreground">
+                  <p>
+                    {loading
+                      ? t('common.loading')
+                      : t('agents.eventProcessor.noRuns')}
+                    {canManage && (
+                      <Button asChild variant="link" className="h-auto px-0">
+                        <Link to="/home/bots">
+                          {t('agents.eventProcessor.bindBot')}
+                        </Link>
+                      </Button>
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
+                    <div className="space-y-1.5">
+                      <p className="font-medium">
+                        {eventPatternLabel(
+                          selected.metadata.event_type ?? '',
+                          t,
+                        )}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(selected.created_at * 1000).toLocaleString(
+                          uiLocale(),
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {(selected.status === 'failed' ||
+                        selected.status === 'timeout') && (
+                        <AssistantAction
+                          task="diagnose"
+                          reference={selected.run_id}
+                        />
+                      )}
+                      {processorRunDuration(selected) !== null && (
+                        <span className="flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
+                          <Clock3 className="size-3.5" />
+                          {formatRunDuration(processorRunDuration(selected)!)}
+                        </span>
+                      )}
+                      <Badge status={selected.status}>
+                        {t(`agents.eventProcessor.status_${selected.status}`, {
+                          defaultValue: selected.status,
+                        })}
+                      </Badge>
+                    </div>
+                  </div>
+                  <div className="space-y-2 py-2">
+                    <h3 className="text-sm font-medium">
+                      {t('agents.eventProcessor.input')}
+                    </h3>
+                    <ProcessorPayload
+                      title={t('agents.monitoring.eventData')}
+                      value={selected.metadata.input_event}
+                    />
+                    {selected.metadata.delivery != null && (
+                      <ProcessorPayload
+                        title={t('agents.eventProcessor.destination')}
+                        value={selected.metadata.delivery}
+                      />
+                    )}
+                  </div>
+                  <section className="space-y-3">
+                    <h2 className="flex items-center gap-2 text-sm font-medium">
+                      <Puzzle className="size-4 text-amber-600 dark:text-amber-400" />
+                      {t('agents.eventProcessor.type')} ·{' '}
+                      {t('agents.eventProcessor.logsTab')}
+                    </h2>
+                    <PluginProcessorTrace
+                      events={events}
+                      toolLabels={toolLabels}
+                    />
+                  </section>
+                  {selected.status === 'failed' && selected.status_reason && (
+                    <Alert variant="destructive">
+                      <AlertDescription className="break-words">
+                        {selected.status_reason}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {eventCursor !== null && (
+                    <Button
+                      variant="ghost"
+                      disabled={pagingEvents}
+                      onClick={() => void loadMoreEvents()}
+                    >
+                      {t('agents.eventProcessor.loadMore')}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  );
+    );
 
   if (!initialLoadComplete)
     return <EntityLoadState error={failed} onRetry={() => void load()} />;
@@ -529,12 +525,26 @@ export default function PluginProcessorDetailContent({
         }}
       />
       <GuidedTour
-        enabled={canManage}
+        enabled={
+          canManage &&
+          visitedConfig &&
+          (tab === 'config' || tab === 'debug' || viewingRuns)
+        }
         storageKey="langbot_plugin_processor_setup_guide_v1"
         steps={guideSteps}
         testId="plugin-processor-setup-guide"
       />
       <ProcessorDetailWorkbench
+        summary={{
+          id,
+          kind: 'event_processor',
+          description: agent.description,
+          runner: savedConfig.componentRef,
+          events: agent.supported_event_patterns,
+        }}
+        configActions={
+          !dirty && !saving && <AssistantAction task="configure" />
+        }
         title={`${agent.emoji || '🧩'} ${agent.name}`}
         titleBadge={
           <Badge
@@ -582,9 +592,15 @@ export default function PluginProcessorDetailContent({
         isSaving={saving}
         headerActions={
           canManage ? (
-            <Button variant="destructive" disabled={saving} onClick={onDelete}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              aria-label={t('common.delete')}
+              disabled={saving}
+              onClick={onDelete}
+            >
               <Trash2 className="size-4" />
-              {t('common.delete')}
             </Button>
           ) : undefined
         }
@@ -642,7 +658,7 @@ export default function PluginProcessorDetailContent({
                 hasUnsavedChanges={dirty}
                 beforeRun={save}
                 onRunFinished={() => {
-                  void refreshLatestRun();
+                  void refreshRuns();
                 }}
                 supportedEventPatterns={component.supported_event_patterns}
                 availableEventTypes={availableEventTypes}

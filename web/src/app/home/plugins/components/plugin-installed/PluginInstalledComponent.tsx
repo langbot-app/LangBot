@@ -15,7 +15,11 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import styles from '@/app/home/plugins/plugins.module.css';
 import { httpClient } from '@/app/infra/http/HttpClient';
-import { getCloudServiceClientSync } from '@/app/infra/http';
+import LoadErrorState from '@/components/LoadErrorState';
+import {
+  getCloudServiceClientSync,
+  useCurrentWorkspace,
+} from '@/app/infra/http';
 import { isNewerVersion } from '@/app/utils/versionCompare';
 import {
   Dialog,
@@ -126,6 +130,9 @@ const PluginInstalledComponent = forwardRef<
   const { refresh: refreshTombstones, restore: restorePlugin } =
     usePluginTombstone();
   const [extensionList, setExtensionList] = useState<ExtensionCardVO[]>([]);
+  const canManage =
+    !!useCurrentWorkspace()?.permissions.includes('resource.manage');
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [showOperationModal, setShowOperationModal] = useState(false);
   const [operationType, setOperationType] = useState<ExtensionOperationType>(
@@ -156,7 +163,7 @@ const PluginInstalledComponent = forwardRef<
         const client = getCloudServiceClientSync();
 
         const [extensionsResp, marketplacePlugins] = await Promise.all([
-          httpClient.getExtensions().catch(() => ({ extensions: [] })),
+          httpClient.getExtensions(),
           client.getAllMarketplacePlugins().catch(() => []),
         ]);
 
@@ -248,13 +255,17 @@ const PluginInstalledComponent = forwardRef<
           }
         }
 
+        setLoadError(false);
         setExtensionList(sortExtensionsWithDebugFirst(extensions));
         // Keep the unloaded-plugin summary in step with the list (e.g. after
         // an unloaded plugin was deleted).
         if (!silent) void refreshTombstones();
       } catch (error) {
         console.error('Failed to fetch extension list:', error);
-        if (!silent) setExtensionList([]);
+        if (!silent) {
+          setExtensionList([]);
+          setLoadError(true);
+        }
       } finally {
         if (!silent) setLoading(false);
       }
@@ -420,14 +431,17 @@ const PluginInstalledComponent = forwardRef<
 
   return (
     <>
-      <div className="mx-3 mb-4 flex shrink-0 items-center justify-between gap-2">
+      <div className="mx-1 mb-4 flex shrink-0 items-center justify-between gap-2 @lg:mx-5">
         <Tabs
           value={filterType}
           onValueChange={(value) => setFilterType(value as FilterType)}
           className="min-w-0"
         >
           <TabsList
-            className="max-w-full justify-start overflow-x-auto"
+            className={
+              styles.catalogChoices +
+              ' max-w-full justify-start overflow-x-auto bg-transparent p-0'
+            }
             aria-label={t('market.filters.technicalType')}
           >
             {FilterOptions.map(({ value, labelKey, icon: Icon }) => (
@@ -477,7 +491,7 @@ const PluginInstalledComponent = forwardRef<
           <Layers3 />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-4 @lg:px-5">
         <div className="mb-4 flex flex-col gap-3 empty:hidden">
           <PluginTombstoneSummary />
           <PluginIdlePolicyNotice />
@@ -498,7 +512,7 @@ const PluginInstalledComponent = forwardRef<
                 })}
               </span>
             </div>
-            <ul className="divide-y divide-amber-500/20 border-t border-amber-500/20">
+            <ul className="space-y-1 pb-2">
               {pendingPermissionExtensions.map((extension) => (
                 <li
                   key={extension.id}
@@ -662,9 +676,11 @@ const PluginInstalledComponent = forwardRef<
             <Loader2 className="size-4 animate-spin" />
             {t('plugins.loadingExtensions')}
           </div>
+        ) : loadError ? (
+          <LoadErrorState onRetry={() => void getExtensionList()} />
         ) : filteredExtensions.length === 0 ? (
           <div className="flex min-h-[48vh] flex-col items-center justify-center gap-3 text-center">
-            <div className="rounded-xl border bg-muted/50 p-3 text-muted-foreground">
+            <div className="rounded-xl bg-muted p-3 text-muted-foreground">
               {normalizedQuery ? (
                 <Search className="size-6" />
               ) : (
@@ -678,6 +694,20 @@ const PluginInstalledComponent = forwardRef<
                   })
                 : t('plugins.noExtensionInstalled')}
             </p>
+            {!normalizedQuery && canManage && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  navigate(
+                    '/home/add-extension' +
+                      (filterType === 'all' ? '' : '?type=' + filterType),
+                  )
+                }
+              >
+                {t('plugins.marketplace')}
+                <ArrowRight />
+              </Button>
+            )}
             {normalizedQuery && (
               <Button variant="outline" size="sm" onClick={onClearSearch}>
                 {t('common.clear')}
@@ -689,19 +719,20 @@ const PluginInstalledComponent = forwardRef<
             {groups.map(({ value, labelKey, icon: Icon }) => (
               <div key={showGrouped ? value : 'flat'}>
                 {showGrouped && (
-                  <h3 className="mb-2.5 flex items-center gap-2 text-sm font-medium">
+                  <h2 className="mb-3 flex items-center gap-2 text-xl font-semibold tracking-tight">
                     {Icon && <Icon className="size-4 text-muted-foreground" />}
                     {t(labelKey)}
                     <span className="text-xs text-muted-foreground">
                       {byType[value].length}
                     </span>
-                  </h3>
+                  </h2>
                 )}
                 <div className={styles.pluginListContainer}>
                   {byType[value].map((vo) => (
                     <ExtensionCardComponent
                       key={vo.type + ':' + vo.id}
                       cardVO={vo}
+                      canManage={canManage}
                       onCardClick={() => handleExtensionClick(vo)}
                       onDeleteClick={() => handleExtensionDelete(vo)}
                       onUpgradeClick={

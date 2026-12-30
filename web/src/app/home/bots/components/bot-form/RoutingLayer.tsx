@@ -17,11 +17,8 @@ export default function RoutingLayer({
   children: React.ReactNode;
 }) {
   return (
-    <section
-      aria-label={title}
-      className="overflow-hidden rounded-xl border bg-card"
-    >
-      <header className="flex items-start gap-3 border-b bg-muted/30 px-4 py-3">
+    <section aria-label={title} className="space-y-2">
+      <header className="flex items-start gap-3 px-2 py-2">
         <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-background text-primary shadow-xs">
           <Icon className="size-4" />
         </span>

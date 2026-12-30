@@ -63,7 +63,7 @@ export default function ShareSkillDialog({
         ) : !files ? (
           <Loader2 className="size-4 animate-spin text-muted-foreground" />
         ) : (
-          <div className="max-h-40 overflow-y-auto rounded-md border p-2 font-mono text-xs">
+          <div className="max-h-40 overflow-y-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-xs">
             {files.map((f) => (
               <div key={f.path} className="flex items-center gap-1.5 py-0.5">
                 <FileText className="size-3 shrink-0 text-muted-foreground" />

@@ -1435,6 +1435,8 @@ const enUS = {
     },
   },
   common: {
+    messageAttachment: 'Message attachment',
+    preview: 'Preview',
     settingsChanged:
       'Settings changed elsewhere. Your change was not saved. Review the latest settings before retrying.',
     advancedSettings: 'Advanced Settings',

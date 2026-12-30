@@ -168,7 +168,7 @@ test('narrow form columns prioritize primary and fallback names over pricing and
 }, testInfo) => {
   await installModels(page);
   await page.setViewportSize({ width: 1480, height: 960 });
-  await page.goto('/home/pipelines?id=layout');
+  await page.goto('/home/pipelines?id=layout&tab=config');
   const editor = page.getByTestId('chat-config');
   const choices = editor.locator('[data-model-group]');
   const first = editor.locator('[data-model-row=primary]');
@@ -220,7 +220,7 @@ test('wide model controls retain pricing and narrow phone menus wrap full identi
   await page.emulateMedia({ colorScheme: 'dark' });
   await installModels(page);
   await page.setViewportSize({ width: 2048, height: 1024 });
-  await page.goto('/home/pipelines?id=layout');
+  await page.goto('/home/pipelines?id=layout&tab=config');
   const group = page.locator('[data-model-group]');
   const primaryPicker = group
     .locator('[data-model-row=primary]')

@@ -1440,6 +1440,8 @@ const koKR = {
     },
   },
   common: {
+    messageAttachment: '메시지 첨부 파일',
+    preview: '미리보기',
     settingsChanged:
       '다른 곳에서 설정이 변경되어 저장하지 못했습니다. 최신 설정을 확인한 후 다시 시도하세요.',
     advancedSettings: '고급 설정',

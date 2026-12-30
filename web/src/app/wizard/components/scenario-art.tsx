@@ -28,7 +28,7 @@ export function ScenarioArt({
         'mx-auto grid aspect-3/2 shrink-0 place-items-center rounded-xl bg-no-repeat',
         // Let the paper blend into its parent while keeping blue and orange inks.
         backgroundPosition &&
-          'bg-white dark:mix-blend-screen dark:[filter:invert(1)_hue-rotate(180deg)_saturate(1.15)]',
+          'bg-white mix-blend-multiply dark:mix-blend-screen dark:[filter:invert(1)_hue-rotate(180deg)_saturate(1.15)]',
         className,
       )}
       style={

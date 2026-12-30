@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useState } from 'react';
+import { ArrowRight, Loader2, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from 'react-i18next';
@@ -44,7 +44,7 @@ export default function KBRetrieveGeneric({
   const [loading, setLoading] = useState(false);
 
   const handleRetrieve = async () => {
-    if (disabled || !query.trim()) return;
+    if (disabled || loading || !query.trim()) return;
 
     setLoading(true);
     try {
@@ -94,25 +94,35 @@ export default function KBRetrieveGeneric({
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2">
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        {t('knowledge.page.retrieveDescription')}
+      </p>
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void handleRetrieve();
+        }}
+      >
         <Input
+          className="min-w-0 flex-1 basis-40"
+          aria-label={t('knowledge.queryPlaceholder')}
           disabled={disabled}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('knowledge.queryPlaceholder')}
-          onKeyDown={(e) => e.key === 'Enter' && handleRetrieve()}
         />
-        <Button
-          onClick={handleRetrieve}
-          disabled={disabled || loading || !query.trim()}
-        >
+        <Button type="submit" disabled={disabled || loading || !query.trim()}>
+          {loading ? <Loader2 className="animate-spin" /> : <Search />}
           {t('knowledge.query')}
         </Button>
-      </div>
+      </form>
 
-      <div className="space-y-3">
+      <div aria-live="polite" className="space-y-6">
         {searched && results.length === 0 && !loading && (
-          <p className="text-muted-foreground">{t('knowledge.noResults')}</p>
+          <p className="rounded-(--lb-radius-card) bg-muted px-5 py-8 text-center text-sm text-muted-foreground">
+            {t('knowledge.noResults')}
+          </p>
         )}
 
         {loading ? (
@@ -126,52 +136,51 @@ export default function KBRetrieveGeneric({
               source?.display_name || source?.file_name || getTitle(result);
             const page = result.metadata.page;
             return (
-              <Card key={result.id} className="w-full">
-                <CardHeader className="pb-3">
-                  <CardTitle className="flex min-w-0 items-center justify-between gap-3 text-sm font-medium">
-                    {source && onOpenSource ? (
-                      <button
-                        type="button"
-                        className="min-w-0 truncate text-start text-primary hover:underline"
-                        title={title}
-                        onClick={() =>
-                          onOpenSource(
-                            source.uuid,
-                            source.artifact_id &&
-                              /\.pdf$/i.test(source.file_name) &&
-                              typeof page === 'number' &&
-                              Number.isInteger(page) &&
-                              page > 0
-                              ? page
-                              : undefined,
-                            typeof result.metadata.text === 'string'
-                              ? result.metadata.text
-                              : extractTextFromContent(result),
-                          )
-                        }
-                      >
-                        {title}
-                      </button>
-                    ) : (
-                      <span className="truncate" title={title}>
-                        {title}
-                      </span>
-                    )}
-                    {showDistance && Number.isFinite(result.distance) && (
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {t('knowledge.distance')}: {result.distance.toFixed(4)}
-                      </span>
-                    )}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
+              <section key={result.id} className="min-w-0 space-y-3">
+                <h3 className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm font-medium">
+                  {source && onOpenSource ? (
+                    <button
+                      type="button"
+                      className="flex min-w-0 items-center gap-1.5 text-start wrap-anywhere text-(--lb-link) hover:underline"
+                      title={title}
+                      onClick={() =>
+                        onOpenSource(
+                          source.uuid,
+                          source.artifact_id &&
+                            /\.pdf$/i.test(source.file_name) &&
+                            typeof page === 'number' &&
+                            Number.isInteger(page) &&
+                            page > 0
+                            ? page
+                            : undefined,
+                          typeof result.metadata.text === 'string'
+                            ? result.metadata.text
+                            : extractTextFromContent(result),
+                        )
+                      }
+                    >
+                      {title}
+                      <ArrowRight aria-hidden className="size-4 shrink-0" />
+                    </button>
+                  ) : (
+                    <span className="truncate" title={title}>
+                      {title}
+                    </span>
+                  )}
+                  {showDistance && Number.isFinite(result.distance) && (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {t('knowledge.distance')}: {result.distance.toFixed(4)}
+                    </span>
+                  )}
+                </h3>
+                <div className="max-w-full overflow-auto text-sm wrap-anywhere">
                   <DocumentMarkdown
                     text={extractTextFromContent(result)}
                     files={files}
                     onSelect={onOpenSource}
                   />
-                </CardContent>
-              </Card>
+                </div>
+              </section>
             );
           })
         )}

@@ -1,6 +1,7 @@
 import EntityLoadState from '@/components/EntityLoadState';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AssistantAction } from '../components/assistant/AssistantAction';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { AlertTriangle, Trash2 } from 'lucide-react';
@@ -47,6 +48,7 @@ export default function AgentDetailContent({
 }) {
   const isCreateMode = id === 'new';
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const { t, i18n } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
   const canManage =
@@ -262,6 +264,20 @@ export default function AgentDetailContent({
       ) : (
         <ProcessorDetailWorkbench
           key={id}
+          summary={{
+            kind: 'agent',
+            id,
+            description: agent.description,
+            runner:
+              agent.component_ref ||
+              (agent.config?.runner as { id?: string })?.id,
+            events:
+              agent.supported_event_patterns ??
+              agent.capability?.supported_event_patterns,
+          }}
+          configActions={
+            !formDirty && !formSaving && <AssistantAction task="configure" />
+          }
           title={`${agent.emoji || '🤖'} ${agent.name}`}
           hints={
             <>
@@ -298,12 +314,14 @@ export default function AgentDetailContent({
             canManage ? (
               <Button
                 type="button"
-                variant="destructive"
+                variant="ghost"
+                size="icon"
+                aria-label={t('common.delete')}
+                className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 disabled={formSaving || deleting}
                 onClick={() => setDeleteConfirmOpen(true)}
               >
                 <Trash2 className="size-4" />
-                {t('common.delete')}
               </Button>
             ) : undefined
           }
@@ -328,7 +346,7 @@ export default function AgentDetailContent({
                 onSupportedEventPatternsChange={setSupportedEventPatterns}
                 onPlatformToolsChange={setPlatformTools}
                 onSensitiveToolsChange={setSensitiveTools}
-                guideEnabled={canManage}
+                guideEnabled={canManage && params.get('tab') === 'config'}
                 debugGuideEnabled={canOperate}
               />
             </fieldset>
@@ -342,9 +360,18 @@ export default function AgentDetailContent({
                 platformTools={platformTools}
                 hasUnsavedChanges={formDirty}
                 beforeRun={async () => agentFormRef.current?.save() ?? false}
-                onOpenRunnerConfig={() =>
-                  agentFormRef.current?.openSection('runner')
-                }
+                onOpenRunnerConfig={() => {
+                  setParams(
+                    (current) => {
+                      const next = new URLSearchParams(current);
+                      next.set('tab', 'config');
+                      next.delete('section');
+                      return next;
+                    },
+                    { preventScrollReset: true },
+                  );
+                  agentFormRef.current?.openSection('runner');
+                }}
                 supportedEventPatterns={supportedEventPatterns}
                 availableEventTypes={availableEventTypes}
               />

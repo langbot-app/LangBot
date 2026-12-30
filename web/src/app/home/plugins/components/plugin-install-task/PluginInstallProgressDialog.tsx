@@ -341,7 +341,7 @@ function TaskProgressContent({
       >
         {/* Confirm permissions right here; the next steps follow once done. */}
         {needsReview && task.pluginName.includes('/') && (
-          <div className="border-t p-2" data-testid="install-permission-review">
+          <div className="px-3 pb-3" data-testid="install-permission-review">
             <PluginPermissions
               author={task.pluginName.split('/')[0]}
               name={task.pluginName.split('/')[1]}

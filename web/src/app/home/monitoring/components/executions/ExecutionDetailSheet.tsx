@@ -380,7 +380,7 @@ export default function ExecutionDetailSheet({
             item.id,
         );
     return (
-      <div className="min-w-0 space-y-2 rounded-lg border bg-background p-3">
+      <div className="min-w-0 space-y-2 rounded-(--lb-radius-card) bg-muted p-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1 break-all font-medium text-foreground/80">
             {title}
@@ -456,7 +456,7 @@ export default function ExecutionDetailSheet({
           <Skeleton className="h-16 w-full" />
         )}
         {page?.items.length === 0 && (
-          <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
+          <p className="rounded-xl bg-muted/60 px-3 py-4 text-center text-sm text-muted-foreground">
             {t('monitoring.unified.noRecords')}
           </p>
         )}
@@ -534,7 +534,7 @@ export default function ExecutionDetailSheet({
     if (row && isWebhookExecution(row)) return renderWebhookRequest();
     if (row?.proactive_send) {
       return (
-        <p className="rounded-lg border border-dashed px-3 py-3 text-sm text-muted-foreground">
+        <p className="rounded-xl bg-muted/60 px-3 py-3 text-sm text-muted-foreground">
           {t('monitoring.execution.webhook.proactiveHint')}
         </p>
       );
@@ -560,11 +560,11 @@ export default function ExecutionDetailSheet({
       <section className="space-y-2">
         {sectionHeading('inputs', 1)}
         {!primary ? (
-          <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
+          <p className="rounded-xl bg-muted/60 px-3 py-4 text-center text-sm text-muted-foreground">
             {t('monitoring.unified.noRecords')}
           </p>
         ) : (
-          <div className="min-w-0 space-y-2 rounded-lg border bg-background p-3">
+          <div className="min-w-0 space-y-2 rounded-(--lb-radius-card) bg-muted p-4">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span className="min-w-0 flex-1 break-all font-medium text-foreground/80">
                 {sender || t('monitoring.unified.roles.user')}
@@ -602,7 +602,7 @@ export default function ExecutionDetailSheet({
               {items.map((item, i) => (
                 <div
                   key={`${item.id}-${i}`}
-                  className="space-y-1 rounded-md border bg-muted/20 p-2"
+                  className="space-y-1 rounded-xl bg-muted/60 p-2"
                 >
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                     <span className="font-medium text-foreground/80">
@@ -774,8 +774,8 @@ export default function ExecutionDetailSheet({
         ? User
         : MessageSquare;
     return (
-      <div className="rounded-lg border">
-        <div className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2 text-xs font-medium">
+      <div className="overflow-hidden rounded-(--lb-radius-card) bg-muted/60">
+        <div className="flex items-center gap-2 px-3 py-2 text-xs font-medium">
           <Icon className="size-3.5 text-muted-foreground" />
           {isGroup
             ? t('monitoring.unified.chat.groupChat')
@@ -783,7 +783,7 @@ export default function ExecutionDetailSheet({
               ? t('monitoring.unified.chat.privateChat')
               : t('monitoring.unified.chat.source')}
         </div>
-        <dl className="grid grid-cols-[max-content_1fr] items-start gap-x-4 gap-y-2 px-3 py-2.5 text-sm">
+        <dl className="grid grid-cols-[fit-content(38%)_minmax(0,1fr)] items-start gap-x-4 gap-y-2 px-3 py-2.5 text-sm">
           {rows.map(([label, value]) => (
             <div key={label} className="contents">
               <dt className="pt-0.5 text-xs text-muted-foreground">{label}</dt>
@@ -801,7 +801,10 @@ export default function ExecutionDetailSheet({
         if (!open) onClose();
       }}
     >
-      <SheetContent side="right" className="w-full p-0 sm:max-w-3xl">
+      <SheetContent
+        side="right"
+        className="w-full max-w-full p-0 sm:max-w-[min(100vw,48rem)]"
+      >
         <SheetHeader className="sr-only">
           <SheetTitle>{t('monitoring.execution.detail.title')}</SheetTitle>
           <SheetDescription>
@@ -809,9 +812,9 @@ export default function ExecutionDetailSheet({
           </SheetDescription>
         </SheetHeader>
         <ScrollArea className="h-full">
-          <div className="space-y-5 p-5 sm:p-6">
+          <div className="min-w-0 space-y-5 px-4 py-5 wrap-anywhere sm:p-6">
             <div className="flex items-start justify-between gap-3 pr-8">
-              <h2 className="text-lg font-semibold">
+              <h2 className="min-w-0 text-[22px] font-semibold tracking-tight">
                 {record
                   ? record.source === 'event'
                     ? eventRowTitle(record, t, workflowName)
@@ -877,7 +880,7 @@ export default function ExecutionDetailSheet({
                     inputs={visible?.pages.inputs?.items}
                   />
                 )}
-                <div className="grid grid-cols-3 divide-x rounded-lg border bg-muted/20">
+                <div className="grid min-w-0 grid-cols-3 gap-1 rounded-(--lb-radius-card) bg-muted py-2">
                   {[
                     [
                       t('monitoring.execution.detail.duration'),
@@ -895,11 +898,14 @@ export default function ExecutionDetailSheet({
                       `${visible?.pages.deliveries?.items.length ?? 0}${visible?.pages.deliveries?.has_more ? '+' : ''}`,
                     ],
                   ].map(([label, value]) => (
-                    <div key={label} className="space-y-0.5 px-3 py-2">
+                    <div
+                      key={label}
+                      className="min-w-0 space-y-1 px-3 py-2 sm:px-5"
+                    >
                       <p className="text-[11px] text-muted-foreground">
                         {label}
                       </p>
-                      <p className="text-sm font-semibold tabular-nums">
+                      <p className="text-base font-semibold tabular-nums sm:text-lg">
                         {value}
                       </p>
                     </div>
@@ -921,7 +927,7 @@ export default function ExecutionDetailSheet({
                     </p>
                   )}
                 {(visible?.pages.errors?.items.length ?? 0) > 0 && (
-                  <section className="space-y-2 rounded-lg border border-red-500/25 bg-red-500/5 p-3">
+                  <section className="space-y-2 rounded-(--lb-radius-card) bg-red-500/5 p-4">
                     <h3 className="text-sm font-semibold text-destructive">
                       {t('monitoring.unified.errors')}{' '}
                       <span className="font-normal tabular-nums">
@@ -949,7 +955,7 @@ export default function ExecutionDetailSheet({
                       : sectionHeading('deliveries', deliveriesIndex)}
                     {isWebhookExecution(record) &&
                     visible.pages.deliveries.items.length === 0 ? (
-                      <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
+                      <p className="rounded-xl bg-muted/60 px-3 py-4 text-center text-sm text-muted-foreground">
                         {t('monitoring.execution.webhook.noSends')}
                       </p>
                     ) : (
@@ -957,7 +963,7 @@ export default function ExecutionDetailSheet({
                     )}
                   </section>
                 )}
-                <section className="space-y-3 border-t pt-4">
+                <section className="space-y-3 pt-4">
                   <h3 className="text-sm font-semibold">
                     {t('monitoring.unified.diagnostics')}
                   </h3>
@@ -976,11 +982,11 @@ export default function ExecutionDetailSheet({
                           role="tab"
                           aria-selected={selected}
                           onClick={() => selectDiagnostic(section)}
-                          className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors ${
+                          className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3 text-sm font-medium transition-colors ${
                             selected
-                              ? 'border-primary bg-primary text-primary-foreground'
+                              ? 'bg-(--lb-selection) text-(--lb-link)'
                               : count === '0'
-                                ? 'text-muted-foreground/70 hover:bg-accent'
+                                ? 'text-muted-foreground hover:bg-accent'
                                 : 'hover:bg-accent'
                           }`}
                         >
@@ -1004,13 +1010,13 @@ export default function ExecutionDetailSheet({
                     </p>
                   )}
                 </section>
-                <Collapsible className="rounded-lg border px-3 py-2">
+                <Collapsible className="rounded-(--lb-radius-card) bg-muted px-4 py-3">
                   <CollapsibleTrigger className="group flex w-full items-center gap-1 text-sm">
                     <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
                     {t('monitoring.unified.metadata')}
                   </CollapsibleTrigger>
                   <CollapsibleContent>
-                    <dl className="mt-3 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-xs">
+                    <dl className="mt-3 grid grid-cols-[fit-content(38%)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
                       {[
                         [
                           t('monitoring.execution.detail.executionId'),

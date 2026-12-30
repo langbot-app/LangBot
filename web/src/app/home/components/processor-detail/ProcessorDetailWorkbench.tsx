@@ -1,9 +1,21 @@
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
-import { ReactNode, useContext } from 'react';
+import { ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  ProcessorOverview,
+  type ProcessorSummary,
+  type ProcessorFocus,
+} from './ProcessorOverview';
 import { createPortal } from 'react-dom';
 import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
-import { useSearchParams } from 'react-router-dom';
-import { BarChart3, Bug, Info, Settings } from 'lucide-react';
+import { useSearchParams, useLocation } from 'react-router-dom';
+import {
+  BarChart3,
+  FlaskConical,
+  Info,
+  LayoutGrid,
+  Settings,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,6 +41,7 @@ export interface ProcessorDetailStatus {
 
 interface ProcessorDetailWorkbenchProps {
   title: string;
+  summary?: ProcessorSummary;
   titleBadge?: ReactNode;
   titleAction?: ReactNode;
   titleControls?: ReactNode;
@@ -52,16 +65,6 @@ interface ProcessorDetailWorkbenchProps {
   locked?: boolean;
   /** Controls shown at the right end of the config card header. */
   configActions?: ReactNode;
-  configTabs?: {
-    value: string;
-    onValueChange: (value: string) => void;
-    items: {
-      value: string;
-      label: string;
-      icon?: ReactNode;
-      content: ReactNode;
-    }[];
-  };
   debugTitle?: string;
   debugDescription?: string;
   debugContent?: ReactNode;
@@ -70,12 +73,11 @@ interface ProcessorDetailWorkbenchProps {
   debugDisconnectedLabel?: string;
   unsavedLabel?: string;
   monitoring?: ProcessorMonitoringView;
-  view?: 'workbench' | 'monitoring';
-  onViewChange?: (view: 'workbench' | 'monitoring') => void;
 }
 
 export default function ProcessorDetailWorkbench({
   title,
+  summary,
   titleBadge,
   titleAction,
   titleControls,
@@ -94,7 +96,6 @@ export default function ProcessorDetailWorkbench({
   canvas = false,
   locked = false,
   configActions,
-  configTabs,
   debugTitle,
   debugDescription,
   debugContent,
@@ -103,32 +104,112 @@ export default function ProcessorDetailWorkbench({
   debugDisconnectedLabel,
   unsavedLabel,
   monitoring,
-  view,
-  onViewChange,
 }: ProcessorDetailWorkbenchProps) {
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const { t } = useTranslation();
+  const tab = searchParams.get('tab');
   const activeView =
-    searchParams.get('tab') === 'logs' ? 'monitoring' : 'workbench';
+    tab === 'logs' && monitoring
+      ? 'monitoring'
+      : summary && (!tab || tab === 'overview')
+        ? 'overview'
+        : 'workbench';
+  const editing = activeView === 'workbench';
+  // Leave drafts and the debug conversation intact when switching tabs, but
+  // never start a debug connection just to open a processor or read its logs.
+  const [visited, setVisited] = useState(editing || canvas);
+  if (editing && !visited) setVisited(true);
   useUnsavedChanges(isDirty);
   const hasDebug = Boolean(debugTitle && debugContent);
+  // Opening the assistant can turn a split view into a single pane. Keep
+  // the pane the user was working in, unless the route explicitly changes.
+  const location = useLocation();
+  const [focus, setFocus] = useState<{ key: string; debug: boolean }>();
+  const debugFirst =
+    hasDebug && (focus?.key === location.key ? focus.debug : tab === 'debug');
+  function rememberPane(debug: boolean) {
+    if (debug !== debugFirst) setFocus({ key: location.key, debug });
+  }
+  const panel = useRef<HTMLDivElement>(null);
+  const section = searchParams.get('section');
+
+  function selectTab(next: string, focus?: ProcessorFocus) {
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        params.set('tab', next);
+        if (focus === 'tools') params.set('section', 'tools');
+        else if (params.get('section') === 'tools') params.delete('section');
+        return params;
+      },
+      { preventScrollReset: true },
+    );
+  }
+
+  useEffect(() => {
+    const root = panel.current;
+    if (!root || !editing || canvas) return;
+    const target =
+      tab === 'debug'
+        ? '[data-guide$="-form-debug"]'
+        : section === 'tools'
+          ? '[data-guide="agent-sections"],[data-guide="pipeline-section-extensions"]'
+          : '[data-testid="agent-config"],[data-testid="chat-config"]';
+    // The runner form is rendered after its schema arrives.
+    function reveal() {
+      const element = root?.querySelector<HTMLElement>(target);
+      if (!element) return false;
+      element.scrollIntoView({ block: 'start' });
+      return true;
+    }
+    if (reveal() || (summary?.kind !== 'agent' && summary?.kind !== 'pipeline'))
+      return;
+    const observer = new MutationObserver(() => {
+      if (reveal()) observer.disconnect();
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [editing, canvas, section, tab, summary?.kind]);
 
   const header = useContext(PageHeaderContext);
   const group = cn(
     'flex items-center gap-1.5 transition-opacity empty:hidden @max-3xl/header:gap-1',
     locked && 'opacity-40',
   );
-  const views = monitoring && (
+  const views = (monitoring || summary) && (
     <TabsList
-      aria-label={`${monitoring.workbenchLabel} / ${monitoring.label}`}
-      className={cn('ml-1', canvas && 'ml-0 h-8 shrink-0')}
+      aria-label={
+        monitoring
+          ? `${monitoring.workbenchLabel} / ${monitoring.label}`
+          : configTitle
+      }
+      className={cn(
+        'max-w-full justify-start overflow-x-auto',
+        canvas && 'h-8 shrink-0',
+      )}
     >
+      {summary && (
+        <TabsTrigger value="overview" data-testid="processor-overview-tab">
+          <LayoutGrid className="size-4 @max-lg/processor:hidden" />
+          {t('monitoring.overview')}
+        </TabsTrigger>
+      )}
       <TabsTrigger
         value="workbench"
-        className={cn('gap-1.5 px-3', canvas && 'px-2.5')}
+        data-testid="processor-editor-tab"
+        className={cn(
+          'gap-1.5',
+          canvas
+            ? 'px-2.5'
+            : '@max-lg/processor:px-1.5 @max-lg/processor:text-xs',
+        )}
       >
-        <Settings className="size-4" />
+        <Settings
+          className={cn('size-4', !canvas && '@max-lg/processor:hidden')}
+        />
         <span className={cn(canvas && '@max-4xl/header:sr-only')}>
-          {monitoring.workbenchLabel}
+          {monitoring?.workbenchLabel ?? configTitle}
         </span>
         {isDirty && (
           <span className="size-1.5 rounded-full bg-amber-500">
@@ -136,16 +217,25 @@ export default function ProcessorDetailWorkbench({
           </span>
         )}
       </TabsTrigger>
-      <TabsTrigger
-        value="monitoring"
-        className={cn('gap-1.5 px-3', canvas && 'px-2.5')}
-        data-guide={`${saveFormId}-monitoring`}
-      >
-        <BarChart3 className="size-4" />
-        <span className={cn(canvas && '@max-4xl/header:sr-only')}>
-          {monitoring.label}
-        </span>
-      </TabsTrigger>
+      {monitoring && (
+        <TabsTrigger
+          value="monitoring"
+          className={cn(
+            'gap-1.5',
+            canvas
+              ? 'px-2.5'
+              : '@max-lg/processor:px-1.5 @max-lg/processor:text-xs',
+          )}
+          data-guide={`${saveFormId}-monitoring`}
+        >
+          <BarChart3
+            className={cn('size-4', !canvas && '@max-lg/processor:hidden')}
+          />
+          <span className={cn(canvas && '@max-4xl/header:sr-only')}>
+            {monitoring.label}
+          </span>
+        </TabsTrigger>
+      )}
     </TabsList>
   );
   const statusBadge = status && (
@@ -158,6 +248,9 @@ export default function ProcessorDetailWorkbench({
           tabIndex={0}
           className={cn(
             'rounded-full',
+            !canvas &&
+              status.tone === 'success' &&
+              '@max-lg/processor:size-6 @max-lg/processor:p-0',
             status.tone === 'success' &&
               'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
             status.tone === 'warning' &&
@@ -177,7 +270,14 @@ export default function ProcessorDetailWorkbench({
               status.tone === 'neutral' && 'animate-pulse bg-muted-foreground',
             )}
           />
-          <span className={cn(canvas && '@max-3xl/header:sr-only')}>
+          <span
+            className={cn(
+              canvas && '@max-3xl/header:sr-only',
+              !canvas &&
+                status.tone === 'success' &&
+                '@max-lg/processor:sr-only',
+            )}
+          >
             {status.label}
           </span>
         </Badge>
@@ -190,7 +290,7 @@ export default function ProcessorDetailWorkbench({
       </TooltipContent>
     </Tooltip>
   );
-  const saveButton = canSave && (view ?? activeView) === 'workbench' && (
+  const saveButton = canSave && editing && (
     <Button
       type="submit"
       size={canvas ? 'sm' : 'default'}
@@ -215,29 +315,16 @@ export default function ProcessorDetailWorkbench({
     <Card
       role="region"
       aria-label={configTitle}
+      onFocusCapture={() => rememberPane(false)}
       data-guide={`${saveFormId}-config`}
-      className="h-full min-h-[36rem] min-w-0 gap-0 overflow-hidden py-0 lg:min-h-0"
+      className={cn(
+        'min-h-0 h-full min-w-0 gap-0 overflow-hidden rounded-none border-0 bg-transparent py-0 @2xl/processor:rounded-(--lb-radius-card) @2xl/processor:border @2xl/processor:border-border/70 @2xl/processor:bg-card',
+        debugFirst && '@max-2xl/processor:hidden',
+      )}
     >
-      <CardHeader className="flex h-12 shrink-0 flex-row items-center gap-2 border-b px-4 font-medium [.border-b]:pb-0">
-        {configTabs ? (
-          <TabsList aria-label={configTitle}>
-            {configTabs.items.map((tab) => (
-              <TabsTrigger
-                key={tab.value}
-                value={tab.value}
-                data-guide={`${saveFormId}-tab-${tab.value}`}
-              >
-                {tab.icon}
-                {tab.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        ) : (
-          <>
-            {configIcon ?? <Settings className="size-4" />}
-            <span className="truncate">{configTitle}</span>
-          </>
-        )}
+      <CardHeader className="flex min-h-13 flex-wrap shrink-0 flex-row items-center gap-2 px-1 py-2 font-semibold @2xl/processor:px-4">
+        {configIcon ?? <Settings className="size-4" />}
+        <span className="truncate">{configTitle}</span>
         {isDirty && (
           <span className="ml-auto flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
             <span className="size-1.5 rounded-full bg-amber-500" />
@@ -255,39 +342,30 @@ export default function ProcessorDetailWorkbench({
           </div>
         )}
       </CardHeader>
-      <CardContent className="min-h-0 min-w-0 flex-1 overflow-hidden p-4">
-        {configTabs
-          ? configTabs.items.map((tab) => (
-              <TabsContent
-                key={tab.value}
-                value={tab.value}
-                forceMount
-                className="m-0 h-full min-h-0 data-[state=inactive]:hidden"
-              >
-                {tab.content}
-              </TabsContent>
-            ))
-          : configContent}
+      {titleControls && (
+        <div className="shrink-0 px-1 pt-2 @2xl/processor:px-4">
+          {titleControls}
+        </div>
+      )}
+      <CardContent className="min-h-0 min-w-0 flex-1 overflow-hidden px-1 pt-2 @2xl/processor:px-4">
+        {configContent}
       </CardContent>
     </Card>
   );
 
   return (
     <Tabs
-      value={view ?? activeView}
-      onValueChange={(value) => {
-        const view = value as 'workbench' | 'monitoring';
-        setSearchParams(
-          (current) => {
-            const next = new URLSearchParams(current);
-            next.set('tab', view === 'monitoring' ? 'logs' : 'config');
-            return next;
-          },
-          { preventScrollReset: true },
-        );
-        onViewChange?.(view);
-      }}
-      className="flex h-full min-h-0 min-w-0 flex-col gap-0"
+      value={activeView}
+      onValueChange={(value) =>
+        selectTab(
+          value === 'monitoring'
+            ? 'logs'
+            : value === 'overview'
+              ? 'overview'
+              : 'config',
+        )
+      }
+      className="@container/processor flex h-full min-h-0 min-w-0 flex-col gap-0"
     >
       {canvas ? (
         header &&
@@ -305,35 +383,71 @@ export default function ProcessorDetailWorkbench({
             {statusBadge}
             <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-3xl/header:gap-1">
               <div inert={locked} className={group}>
-                {(view ?? activeView) === 'workbench' && configActions}
+                {editing && configActions}
               </div>
               {saveButton}
               <div inert={locked} className={group}>
-                {(view ?? activeView) === 'workbench' && headerActions}
+                {editing && headerActions}
               </div>
             </div>
           </>,
           header,
         )
       ) : (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h1 className="truncate text-xl font-semibold">{title}</h1>
-            {titleBadge}
-            {titleAction}
-            {titleControls}
-            {views}
-            {hints}
-            {statusBadge}
-          </div>
+        <div className="flex shrink-0 flex-col gap-3 pb-4">
           <div className="flex items-center gap-2">
-            {saveButton}
-            {(view ?? activeView) === 'workbench' && headerActions}
+            <h1
+              className="min-w-0 truncate text-xl font-semibold"
+              title={title}
+            >
+              {title}
+            </h1>
+            {titleAction}
+            {editing && titleBadge && (
+              <div className="@max-lg/processor:hidden">{titleBadge}</div>
+            )}
+            {editing && statusBadge}
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {saveButton}
+              {editing && headerActions}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {views}
+            {editing && hints}
+            {editing && hasDebug && (
+              <Button
+                type="button"
+                variant="outline"
+                className="ml-auto h-9 @2xl/processor:hidden"
+                data-testid="processor-toggle-panel"
+                onClick={() => selectTab(debugFirst ? 'config' : 'debug')}
+              >
+                {debugFirst ? <Settings /> : <FlaskConical />}
+                {debugFirst ? configTitle : debugTitle}
+              </Button>
+            )}
           </div>
         </div>
       )}
       {banner && (
         <div className="shrink-0 empty:hidden [&:has(>*)]:pb-3">{banner}</div>
+      )}
+
+      {summary && (
+        <TabsContent
+          value="overview"
+          className="min-h-0 overflow-y-auto overscroll-contain"
+        >
+          <ProcessorOverview
+            summary={summary}
+            dirty={isDirty}
+            canTest={hasDebug && status?.tone !== 'error'}
+            open={(focus) =>
+              selectTab(focus === 'debug' ? 'debug' : 'config', focus)
+            }
+          />
+        </TabsContent>
       )}
 
       {monitoring && (
@@ -348,94 +462,91 @@ export default function ProcessorDetailWorkbench({
           <Card
             role="region"
             aria-label={monitoring.label}
-            className="min-h-full gap-0 p-4 lg:h-full lg:min-h-0 lg:overflow-y-auto"
+            className="@container/history min-h-full min-w-0 gap-0 border-0 bg-transparent p-0 shadow-none lg:h-full lg:min-h-0 lg:overflow-y-auto"
           >
             {monitoring.content}
           </Card>
         </TabsContent>
       )}
 
-      <TabsContent
-        value="workbench"
-        forceMount
-        className={cn(
-          'mt-0 min-h-0 flex-1 overflow-y-auto lg:overflow-hidden data-[state=inactive]:hidden',
-          // A lone canvas fills the width; nothing scrolls here on desktop.
-          canvas && '[scrollbar-gutter:auto]!',
-        )}
-      >
-        <div
+      {visited && (
+        <TabsContent
+          ref={panel}
+          value="workbench"
+          forceMount
           className={cn(
-            'grid min-h-0 lg:h-full',
-            canvas ? 'h-full' : 'gap-3',
-            hasDebug
-              ? 'lg:grid-cols-[minmax(20rem,0.72fr)_minmax(0,1.28fr)]'
-              : 'grid-cols-1',
+            'mt-0 min-h-0 flex-1 overflow-hidden data-[state=inactive]:hidden',
+            // A lone canvas fills the width; nothing scrolls here on desktop.
+            canvas && '[scrollbar-gutter:auto]!',
           )}
         >
-          {hasDebug && (
-            <Card
-              role="region"
-              aria-label={debugTitle}
-              data-guide={`${saveFormId}-debug`}
-              className="min-h-[32rem] min-w-0 gap-0 overflow-hidden py-0 lg:min-h-0"
-            >
-              <CardHeader className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4 [.border-b]:pb-0">
-                <div className="flex min-w-0 items-center gap-2 font-medium">
-                  <Bug className="size-4 shrink-0" />
-                  <span className="truncate">{debugTitle}</span>
-                  {debugDescription && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={debugDescription}
-                          className="size-6 shrink-0 text-muted-foreground"
-                        >
-                          <Info className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent className="max-w-xs whitespace-normal leading-relaxed">
-                        {debugDescription}
-                      </TooltipContent>
-                    </Tooltip>
-                  )}
-                </div>
-                {debugConnected !== undefined && (
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span
-                      className={cn(
-                        'size-2 rounded-full',
-                        debugConnected ? 'bg-emerald-500' : 'bg-destructive',
-                      )}
-                    />
-                    {debugConnected
-                      ? debugConnectedLabel
-                      : debugDisconnectedLabel}
-                  </span>
+          <div
+            className={cn(
+              'grid h-full min-h-0 grid-rows-[minmax(0,1fr)]',
+              canvas ? 'h-full' : 'gap-4',
+              hasDebug
+                ? '@2xl/processor:grid-cols-[minmax(19rem,0.72fr)_minmax(0,1.28fr)]'
+                : 'grid-cols-1',
+            )}
+          >
+            {hasDebug && (
+              <Card
+                role="region"
+                aria-label={debugTitle}
+                onFocusCapture={() => rememberPane(true)}
+                data-guide={`${saveFormId}-debug`}
+                className={cn(
+                  'min-h-0 min-w-0 gap-0 overflow-hidden border border-border/70 bg-muted/60 py-0',
+                  !debugFirst && '@max-2xl/processor:hidden',
                 )}
-              </CardHeader>
-              <CardContent className="min-h-0 min-w-0 flex-1 overflow-hidden px-0">
-                {debugContent}
-              </CardContent>
-            </Card>
-          )}
+              >
+                <CardHeader className="flex min-h-13 shrink-0 items-center justify-between gap-3 px-4 py-2">
+                  <div className="flex min-w-0 items-center gap-2 font-medium">
+                    <FlaskConical className="size-4 shrink-0" />
+                    <span className="truncate">{debugTitle}</span>
+                    {debugDescription && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={debugDescription}
+                            className="size-6 shrink-0 text-muted-foreground"
+                          >
+                            <Info className="size-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-xs whitespace-normal leading-relaxed">
+                          {debugDescription}
+                        </TooltipContent>
+                      </Tooltip>
+                    )}
+                  </div>
+                  {debugConnected !== undefined && (
+                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span
+                        className={cn(
+                          'size-2 rounded-full',
+                          debugConnected ? 'bg-emerald-500' : 'bg-destructive',
+                        )}
+                      />
+                      {debugConnected
+                        ? debugConnectedLabel
+                        : debugDisconnectedLabel}
+                    </span>
+                  )}
+                </CardHeader>
+                <CardContent className="min-h-0 min-w-0 flex-1 overflow-hidden px-0">
+                  {debugContent}
+                </CardContent>
+              </Card>
+            )}
 
-          {configTabs ? (
-            <Tabs
-              value={configTabs.value}
-              onValueChange={configTabs.onValueChange}
-              className="min-h-0 min-w-0"
-            >
-              {configPanel}
-            </Tabs>
-          ) : (
-            configPanel
-          )}
-        </div>
-      </TabsContent>
+            {configPanel}
+          </div>
+        </TabsContent>
+      )}
     </Tabs>
   );
 }

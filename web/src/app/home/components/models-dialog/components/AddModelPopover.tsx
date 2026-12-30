@@ -527,7 +527,7 @@ export default function AddModelPopover({
                     </div>
 
                     <div
-                      className="h-64 overflow-y-auto overscroll-contain rounded-md border"
+                      className="h-64 overflow-y-auto overscroll-contain rounded-xl bg-muted/50"
                       onWheel={(e) => e.stopPropagation()}
                     >
                       <div className="p-3 space-y-2">
@@ -547,7 +547,7 @@ export default function AddModelPopover({
                             return (
                               <div
                                 key={model.id}
-                                className="rounded-md border p-3 space-y-2"
+                                className="rounded-xl bg-muted/60 p-3 space-y-2"
                               >
                                 <div className="flex items-start gap-3">
                                   <Checkbox

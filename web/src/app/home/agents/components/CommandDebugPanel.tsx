@@ -1,3 +1,4 @@
+import { AssistantAction } from '../../components/assistant/AssistantAction';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Play, SquareTerminal } from 'lucide-react';
@@ -39,7 +40,7 @@ export function CommandOutputView({ output }: { output: CommandOutput }) {
         <img
           src={output.image_url}
           alt=""
-          className="max-h-48 rounded-md border object-contain"
+          className="max-h-48 rounded-md object-contain"
         />
       )}
       {output.image && <p className="text-xs text-muted-foreground">[image]</p>}
@@ -169,14 +170,14 @@ export default function CommandDebugPanel({
       </p>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
         {entries.length === 0 && (
-          <div className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
+          <div className="p-6 text-center text-xs text-muted-foreground">
             {t('agents.commandProcessor.debugEmpty')}
           </div>
         )}
         {entries.map((entry, index) => (
           <div
             key={`${entries.length - index}`}
-            className="space-y-2 rounded-lg border p-3"
+            className="space-y-2 rounded-(--lb-radius-button) bg-card p-3"
           >
             <div className="flex items-center gap-2">
               <SquareTerminal className="size-4 text-muted-foreground" />
@@ -197,6 +198,13 @@ export default function CommandDebugPanel({
                 </Badge>
               )}
             </div>
+            {(entry.error || entry.result?.status === 'failed') &&
+              index === 0 && (
+                <AssistantAction
+                  task="diagnose"
+                  reference={t('agents.commandProcessor.debugTitle')}
+                />
+              )}
             {entry.error && (
               <Alert variant="destructive">
                 <AlertDescription className="break-words">

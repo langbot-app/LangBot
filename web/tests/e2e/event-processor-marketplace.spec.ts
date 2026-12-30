@@ -122,7 +122,7 @@ for (const scenario of ['install', 'retry', 'reload'] as const) {
         },
       });
     });
-    await page.goto('/home/agents?id=event-market');
+    await page.goto('/home/agents?id=event-market&tab=config');
     const select = page.getByRole('combobox', {
       name: 'Plugin processor',
       includeHidden: true,

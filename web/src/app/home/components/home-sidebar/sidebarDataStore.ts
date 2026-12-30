@@ -1,3 +1,4 @@
+import type { KnowledgeBase } from '@/app/infra/entities/api';
 import { createContext, useContext } from 'react';
 
 // Lightweight entity item for sidebar display
@@ -10,12 +11,17 @@ export interface SidebarEntityItem {
   updatedAt?: string; // ISO timestamp for sorting by most recently edited
   // Knowledge bases
   supportsDocumentEditing?: boolean;
+  retrievalMode?: KnowledgeBase['retrieval_mode'];
+  initialized?: boolean;
+  engineName?: string;
   // Bot-specific fields
   enabled?: boolean;
   platform?: string;
   chatId?: string;
   // Include disabled and conditional routes when reporting shared edits.
   replyIds?: string[];
+  // Route targets include disabled and conditional rules, not just direct replies.
+  processorIds?: string[];
   legacyAdapter?: boolean;
   // MCP-specific fields
   runtimeStatus?: 'connecting' | 'connected' | 'error';

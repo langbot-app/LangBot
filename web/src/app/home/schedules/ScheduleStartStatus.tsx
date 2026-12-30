@@ -67,7 +67,7 @@ export default function ScheduleStartStatus({
   if (task === null)
     return (
       <p
-        className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground"
+        className="rounded-(--lb-radius-button) bg-muted/70 p-3 text-xs text-muted-foreground"
         data-testid="schedule-start-status"
       >
         {t('schedules.startStatus.notSaved')}
@@ -77,7 +77,7 @@ export default function ScheduleStartStatus({
   const active = task.status === 'active';
   return (
     <div
-      className="grid gap-2.5 rounded-lg border bg-muted/20 p-3"
+      className="grid gap-2.5 rounded-(--lb-radius-button) border border-border/70 bg-muted/70 p-3"
       data-testid="schedule-start-status"
     >
       <div className="flex items-center justify-between gap-2">

@@ -21,8 +21,11 @@ const run = (id: string, status = 'completed') => ({
 test('Agent logs show task execution and keep the debug draft when switching tabs', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   await installLangBotApiMocks(page, {
     authenticated: true,
+    withAssistant: true,
+    storage: { 'langbot-assistant-open': 'false' },
     withAdapterEvents: true,
     withRunnerToolSelector: true,
   });
@@ -99,7 +102,7 @@ test('Agent logs show task execution and keep the debug draft when switching tab
       },
     });
   });
-  await page.goto('/home/agents?id=agent-logs');
+  await page.goto('/home/agents?id=agent-logs&tab=config');
   const debug = page.getByRole('region', { name: 'Event Debug', exact: true });
   const draft = debug.getByRole('textbox', { name: 'Message content' });
   await draft.fill('Keep this draft');
@@ -119,6 +122,14 @@ test('Agent logs show task execution and keep the debug draft when switching tab
   await expect(log.getByText(/"city": "Beijing"/)).toBeVisible();
   await log.getByRole('button').filter({ hasText: 'Task failed' }).click();
   await expect(log.getByText('Model request timed out')).toBeVisible();
+  await log.getByTestId('assistant-diagnose').click();
+  const request = page
+    .getByRole('dialog', { name: 'Workspace assistant' })
+    .getByRole('textbox');
+  await expect(request).toHaveValue(/failed$/);
+  await expect(request).not.toHaveValue(
+    /Task failed|Model request timed out|Keep this draft/,
+  );
   await expect(log.getByText('It will be sunny.', { exact: true })).toHaveCount(
     0,
   );

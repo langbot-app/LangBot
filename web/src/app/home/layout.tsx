@@ -249,6 +249,8 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
     pathname.startsWith('/home/plugin-pages/');
   // A canvas takes the whole surface; its controls go to the top bar.
   const searchParams = new URLSearchParams(location.search);
+  const recordsView =
+    pathname === '/home/monitoring' && searchParams.get('view') === 'records';
   const canvas = pathname === '/home/workflows' && searchParams.has('id');
   // The installed-plugins list shows the same notice with restore actions.
   const showTombstoneBanner =
@@ -290,8 +292,11 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
         ? t(routeEntry.key)
         : null;
     const typeLabel = title || fallbackType;
-    setDocumentTitle(detailEntityName, typeLabel);
-  }, [pathname, title, detailEntityName, t]);
+    setDocumentTitle(
+      recordsView ? t('indexUx.runs') : detailEntityName,
+      typeLabel,
+    );
+  }, [pathname, title, detailEntityName, t, recordsView]);
 
   return (
     <AssistantAvailability key={currentWorkspace?.workspace.uuid}>
@@ -300,11 +305,11 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
           <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
         </Suspense>
 
-        <SidebarInset className="md:rounded-2xl md:border md:border-(--lb-frame) md:shadow-xs">
+        <SidebarInset className="md:rounded-2xl md:border md:border-(--lb-frame)">
           <header
             className={cn(
               'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
-              canvas ? '@container/header h-12 border-b' : 'h-14',
+              canvas ? '@container/header h-12' : 'h-14',
             )}
           >
             <div
@@ -332,7 +337,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                       knowledgeDetail && 'shrink-0',
                     )}
                   >
-                    {listLink ? (
+                    {listLink || recordsView ? (
                       <BreadcrumbLink asChild>
                         <Link to={pathname}>{title}</Link>
                       </BreadcrumbLink>
@@ -341,6 +346,14 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                     )}
                     {pathname.startsWith('/home/schedules') && <BetaBadge />}
                   </BreadcrumbItem>
+                  {recordsView && (
+                    <>
+                      <BreadcrumbSeparator />
+                      <BreadcrumbItem>
+                        <BreadcrumbPage>{t('indexUx.runs')}</BreadcrumbPage>
+                      </BreadcrumbItem>
+                    </>
+                  )}
                   {detailEntityName && (
                     <>
                       <BreadcrumbSeparator

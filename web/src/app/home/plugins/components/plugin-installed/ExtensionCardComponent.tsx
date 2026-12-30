@@ -21,6 +21,7 @@ import {
 import { getCloudServiceClientSync, systemInfo } from '@/app/infra/http';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import { Button } from '@/components/ui/button';
+import styles from '../../plugins.module.css';
 import { Card } from '@/components/ui/card';
 import {
   Tooltip,
@@ -36,6 +37,7 @@ import {
 
 type ExtensionCardComponentProps = {
   cardVO: ExtensionCardVO;
+  canManage: boolean;
   onCardClick: () => void;
   onDeleteClick: (cardVO: ExtensionCardVO) => void;
   onUpgradeClick?: (cardVO: ExtensionCardVO) => void;
@@ -47,6 +49,7 @@ type ExtensionCardComponentProps = {
 
 export default function ExtensionCardComponent({
   cardVO,
+  canManage,
   onCardClick,
   onDeleteClick,
   onUpgradeClick,
@@ -119,9 +122,10 @@ export default function ExtensionCardComponent({
   return (
     <Card
       className={cn(
-        'relative min-w-0 gap-3 p-4 transition-colors hover:border-ring',
-        cardVO.debug && 'border-amber-500/50',
-        tombstoned && 'border-dashed bg-muted/40',
+        styles.catalogTile,
+        'relative',
+        cardVO.debug && 'ring-1 ring-amber-500/50',
+        tombstoned && 'opacity-80',
       )}
     >
       <div className="flex items-center gap-3">
@@ -129,7 +133,7 @@ export default function ExtensionCardComponent({
           <div
             className={cn(
               'flex size-10 shrink-0 items-center justify-center rounded-lg',
-              'bg-(--lb-selection) text-(--lb-link)',
+              'bg-background text-(--lb-link)',
               tombstoned && 'bg-muted text-muted-foreground',
             )}
           >
@@ -140,221 +144,223 @@ export default function ExtensionCardComponent({
             src={iconSrc}
             alt=""
             className={cn(
-              'size-10 shrink-0 rounded-lg object-contain',
+              'size-12 shrink-0 rounded-xl object-contain',
               tombstoned && 'opacity-50 grayscale',
             )}
             onError={() => setIconFailed(true)}
           />
         )}
         <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            className="block w-full cursor-pointer truncate text-left text-sm font-semibold outline-none after:absolute after:inset-0 after:rounded-(--lb-radius-card) focus-visible:after:ring-2 focus-visible:after:ring-ring"
-            title={cardVO.label}
-            onClick={onCardClick}
-          >
-            {cardVO.label}
-          </button>
           {subtitle && (
             <div
-              className="mt-0.5 truncate text-xs text-muted-foreground"
+              className="truncate text-xs text-muted-foreground"
               title={subtitle}
             >
               {subtitle}
             </div>
           )}
+          <button
+            type="button"
+            className="block w-full cursor-pointer truncate text-left text-[17px] font-semibold hover:text-(--lb-link) outline-none after:absolute after:inset-0 after:rounded-(--lb-radius-card) focus-visible:after:ring-2 focus-visible:after:ring-ring"
+            title={cardVO.label}
+            onClick={onCardClick}
+          >
+            {cardVO.label}
+          </button>
         </div>
-        <div className="relative -mr-1 flex shrink-0 items-center">
-          <div className="flex items-center">
-            {tombstoned && onRestoreClick && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="text-amber-600 hover:bg-amber-500/10 hover:text-amber-700 dark:text-amber-400"
-                    aria-label={t('pluginTombstone.restore')}
-                    data-testid="plugin-tombstone-card-restore"
-                    onClick={() => onRestoreClick(cardVO)}
-                  >
-                    <RotateCcw className="size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="left">
-                  {t('pluginTombstone.restore')}
-                </TooltipContent>
-              </Tooltip>
-            )}
-            {cardVO.type === 'plugin' &&
-              cardVO.permission_status?.pending_confirmation && (
+        {canManage && (
+          <div className="relative -mr-1 flex shrink-0 items-center">
+            <div className="flex items-center">
+              {tombstoned && onRestoreClick && (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button
+                    <Button
                       type="button"
-                      className="flex size-8 items-center justify-center rounded-md text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400"
-                      aria-label={t('pluginPermissions.pending')}
-                      data-testid="plugin-permission-pending"
-                      onClick={() => onCardClick()}
+                      variant="ghost"
+                      size="icon"
+                      className="text-amber-600 hover:bg-amber-500/10 hover:text-amber-700 dark:text-amber-400"
+                      aria-label={t('pluginTombstone.restore')}
+                      data-testid="plugin-tombstone-card-restore"
+                      onClick={() => onRestoreClick(cardVO)}
                     >
-                      <ShieldAlert className="size-4" />
-                    </button>
+                      <RotateCcw className="size-4" />
+                    </Button>
                   </TooltipTrigger>
                   <TooltipContent side="left">
-                    {t('pluginPermissions.pending')}
+                    {t('pluginTombstone.restore')}
                   </TooltipContent>
                 </Tooltip>
               )}
-          </div>
+              {cardVO.type === 'plugin' &&
+                cardVO.permission_status?.pending_confirmation && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        className="flex size-8 items-center justify-center rounded-md text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400"
+                        aria-label={t('pluginPermissions.pending')}
+                        data-testid="plugin-permission-pending"
+                        onClick={() => onCardClick()}
+                      >
+                        <ShieldAlert className="size-4" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="left">
+                      {t('pluginPermissions.pending')}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+            </div>
 
-          <div className="flex items-center justify-center">
-            <DropdownMenu
-              open={dropdownOpen}
-              onOpenChange={(open) => {
-                setDropdownOpen(open);
-              }}
-            >
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="relative size-8 text-muted-foreground"
-                  aria-label={t('common.actions')}
-                >
-                  <Ellipsis className="size-4" />
-                  {(cardVO.hasUpdate || hasSpaceUpload) && (
-                    <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-destructive" />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                {tombstoned && onRestoreClick && (
-                  <DropdownMenuItem
-                    className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRestoreClick(cardVO);
-                      setDropdownOpen(false);
-                    }}
+            <div className="flex items-center justify-center">
+              <DropdownMenu
+                open={dropdownOpen}
+                onOpenChange={(open) => {
+                  setDropdownOpen(open);
+                }}
+              >
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="relative size-8 text-muted-foreground"
+                    aria-label={t('common.actions')}
                   >
-                    <RotateCcw className="w-4 h-4" />
-                    <span>{t('pluginTombstone.restore')}</span>
-                  </DropdownMenuItem>
-                )}
-                {cardVO.type === 'plugin' && cardVO.debug && (
-                  <DropdownMenuItem
-                    className="relative flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUploadToSpace?.(cardVO);
-                      setDropdownOpen(false);
-                    }}
-                  >
-                    <Upload className="w-4 h-4" />
-                    <span>{t('plugins.spaceUpload.menuAction')}</span>
-                    {/* Persistent red-dot reminder, matching the update dot. */}
-                    <span className="ml-auto w-2 h-2 flex-shrink-0 rounded-full bg-destructive" />
-                  </DropdownMenuItem>
-                )}
-                {cardVO.type === 'plugin' &&
-                  !cardVO.debug &&
-                  (cardVO.install_source === 'local' ||
-                    cardVO.install_source === 'github') &&
-                  onUploadToSpace && (
+                    <Ellipsis className="size-4" />
+                    {(cardVO.hasUpdate || hasSpaceUpload) && (
+                      <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-destructive" />
+                    )}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  {tombstoned && onRestoreClick && (
                     <DropdownMenuItem
                       className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onUploadToSpace(cardVO);
+                        onRestoreClick(cardVO);
+                        setDropdownOpen(false);
+                      }}
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>{t('pluginTombstone.restore')}</span>
+                    </DropdownMenuItem>
+                  )}
+                  {cardVO.type === 'plugin' && cardVO.debug && (
+                    <DropdownMenuItem
+                      className="relative flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUploadToSpace?.(cardVO);
                         setDropdownOpen(false);
                       }}
                     >
                       <Upload className="w-4 h-4" />
-                      <span>
-                        {t('plugins.spaceUpload.shareInstalledAction')}
-                      </span>
+                      <span>{t('plugins.spaceUpload.menuAction')}</span>
+                      {/* Persistent red-dot reminder, matching the update dot. */}
+                      <span className="ml-auto w-2 h-2 flex-shrink-0 rounded-full bg-destructive" />
                     </DropdownMenuItem>
                   )}
-                {cardVO.type === 'plugin' &&
-                  !tombstoned &&
-                  cardVO.install_source === 'marketplace' && (
-                    <DropdownMenuItem
-                      className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (onUpgradeClick) {
-                          onUpgradeClick(cardVO);
-                        }
-                        setDropdownOpen(false);
-                      }}
-                    >
-                      <ArrowUp className="w-4 h-4" />
-                      <span>{t('plugins.update')}</span>
-                      {cardVO.hasUpdate && (
-                        <Badge className="ml-auto bg-red-500 hover:bg-red-500 text-white text-[0.6rem] px-1.5 py-0 h-4">
-                          {t('plugins.new')}
-                        </Badge>
-                      )}
-                    </DropdownMenuItem>
-                  )}
-                {cardVO.type === 'plugin' &&
-                  (cardVO.install_source === 'github' ||
-                    cardVO.install_source === 'marketplace') && (
-                    <DropdownMenuItem
-                      className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (cardVO.install_source === 'github') {
-                          window.open(
-                            cardVO.install_info?.github_url as string,
-                            '_blank',
-                          );
-                        } else if (cardVO.install_source === 'marketplace') {
-                          window.open(
-                            getCloudServiceClientSync().getPluginMarketplaceURL(
-                              systemInfo.cloud_service_url,
-                              cardVO.author,
-                              cardVO.name,
-                            ),
-                            '_blank',
-                          );
-                        }
-                        setDropdownOpen(false);
-                      }}
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      <span>{t('plugins.viewSource')}</span>
-                    </DropdownMenuItem>
-                  )}
-                <DropdownMenuItem
-                  className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer text-red-600 focus:text-red-600"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteClick(cardVO);
-                    setDropdownOpen(false);
-                  }}
-                >
-                  <Trash className="w-4 h-4" />
-                  <span>
-                    {cardVO.type === 'mcp'
-                      ? t('mcp.deleteServer')
-                      : cardVO.type === 'skill'
-                        ? t('skills.delete')
-                        : t('plugins.delete')}
-                  </span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  {cardVO.type === 'plugin' &&
+                    !cardVO.debug &&
+                    (cardVO.install_source === 'local' ||
+                      cardVO.install_source === 'github') &&
+                    onUploadToSpace && (
+                      <DropdownMenuItem
+                        className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUploadToSpace(cardVO);
+                          setDropdownOpen(false);
+                        }}
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>
+                          {t('plugins.spaceUpload.shareInstalledAction')}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
+                  {cardVO.type === 'plugin' &&
+                    !tombstoned &&
+                    cardVO.install_source === 'marketplace' && (
+                      <DropdownMenuItem
+                        className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onUpgradeClick) {
+                            onUpgradeClick(cardVO);
+                          }
+                          setDropdownOpen(false);
+                        }}
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                        <span>{t('plugins.update')}</span>
+                        {cardVO.hasUpdate && (
+                          <Badge className="ml-auto bg-red-500 hover:bg-red-500 text-white text-[0.6rem] px-1.5 py-0 h-4">
+                            {t('plugins.new')}
+                          </Badge>
+                        )}
+                      </DropdownMenuItem>
+                    )}
+                  {cardVO.type === 'plugin' &&
+                    (cardVO.install_source === 'github' ||
+                      cardVO.install_source === 'marketplace') && (
+                      <DropdownMenuItem
+                        className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (cardVO.install_source === 'github') {
+                            window.open(
+                              cardVO.install_info?.github_url as string,
+                              '_blank',
+                            );
+                          } else if (cardVO.install_source === 'marketplace') {
+                            window.open(
+                              getCloudServiceClientSync().getPluginMarketplaceURL(
+                                systemInfo.cloud_service_url,
+                                cardVO.author,
+                                cardVO.name,
+                              ),
+                              '_blank',
+                            );
+                          }
+                          setDropdownOpen(false);
+                        }}
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        <span>{t('plugins.viewSource')}</span>
+                      </DropdownMenuItem>
+                    )}
+                  <DropdownMenuItem
+                    className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer text-red-600 focus:text-red-600"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteClick(cardVO);
+                      setDropdownOpen(false);
+                    }}
+                  >
+                    <Trash className="w-4 h-4" />
+                    <span>
+                      {cardVO.type === 'mcp'
+                        ? t('mcp.deleteServer')
+                        : cardVO.type === 'skill'
+                          ? t('skills.delete')
+                          : t('plugins.delete')}
+                    </span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
-        </div>
+        )}
       </div>
       <p
-        className="line-clamp-2 min-h-10 text-[13px] leading-5 text-muted-foreground [overflow-wrap:anywhere]"
+        className="line-clamp-2 min-h-[2lh] text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
         title={description}
       >
         {description}
       </p>
-      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3 text-xs text-muted-foreground">
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <FallbackIcon className="size-3.5" />
           {typeLabel}
@@ -377,7 +383,7 @@ export default function ExtensionCardComponent({
                   <BugIcon className="size-3.5" />
                   {t('plugins.debugging')}
                 </span>
-                {onUploadToSpace && (
+                {canManage && onUploadToSpace && (
                   <button
                     type="button"
                     className="relative ml-auto inline-flex cursor-pointer items-center gap-1 text-foreground hover:underline"

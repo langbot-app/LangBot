@@ -276,8 +276,8 @@ export default function ShareToSpaceDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] w-[min(720px,94vw)] max-w-none overflow-y-auto sm:max-w-none">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Upload className="size-4" />
+          <DialogTitle className="flex items-center gap-2 pr-6 text-left wrap-anywhere">
+            <Upload className="size-4 shrink-0" />
             {title}
           </DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -419,7 +419,7 @@ export default function ShareToSpaceDialog({
               <div className="space-y-1.5">
                 <Label>{t('spaceShare.identifier')}</Label>
                 {mode === 'update' ? (
-                  <div className="flex h-9 items-center rounded-md border bg-muted/40 px-3 font-mono text-sm text-muted-foreground">
+                  <div className="flex min-h-10 items-center rounded-lg bg-muted px-3 py-1.5 wrap-anywhere font-mono text-sm text-muted-foreground">
                     @{ctx.creator_slug}/{name}
                     <span className="ml-auto pl-2 font-sans text-xs">
                       v{target ? target.version + 1 : ''}
@@ -429,14 +429,17 @@ export default function ShareToSpaceDialog({
                   <>
                     {/* Looks and behaves like a normal input; the creator
                         prefix is fixed, the name after it is editable. */}
-                    <div className="flex h-9 items-center rounded-md border border-input bg-background text-sm shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
-                      <span className="shrink-0 select-none pl-3 font-mono text-muted-foreground">
+                    <div className="flex h-10 items-center rounded-(--lb-radius-button) border border-input bg-background text-sm transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
+                      <span
+                        title={ctx.creator_slug ?? undefined}
+                        className="max-w-[60%] shrink-0 truncate select-none pl-3 font-mono text-muted-foreground"
+                      >
                         @{ctx.creator_slug}/
                       </span>
                       <Input
                         className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent pl-0 font-mono shadow-none focus-visible:ring-0 dark:bg-transparent"
                         value={name}
-                        placeholder="my-prompt"
+                        placeholder={`my-${itemType}`}
                         onChange={(e) => setName(e.target.value.toLowerCase())}
                       />
                     </div>
@@ -463,10 +466,10 @@ export default function ShareToSpaceDialog({
                     <img
                       src={icon}
                       alt=""
-                      className="size-12 shrink-0 rounded-md border object-cover"
+                      className="size-12 shrink-0 rounded-lg object-cover"
                     />
                   ) : (
-                    <div className="flex size-12 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
+                    <div className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                       <ImageIcon className="size-5" />
                     </div>
                   )}

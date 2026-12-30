@@ -319,7 +319,7 @@ export default function SupportLangBotPanel({
           {chinese ? github : afdian}
         </CardFooter>
       </Card>
-      <ItemGroup className="divide-y rounded-xl border">
+      <ItemGroup className="gap-1">
         <SupportRow
           icon={<ChatBubbleIcon />}
           title={t('supportLangBot.follow')}

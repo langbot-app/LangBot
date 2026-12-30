@@ -442,6 +442,13 @@ export default function ServicesPanel({ active }: { active: boolean }) {
     ])
       .then(([searchSettings, renderSettings]) => {
         if (!current) return;
+        if (
+          !searchSettings?.services?.search ||
+          !renderSettings?.services?.render
+        ) {
+          setFailed(true);
+          return;
+        }
         setSearch(searchSettings);
         setRender(renderSettings);
       })

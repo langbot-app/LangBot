@@ -45,6 +45,8 @@ lbctl skill push demo --dir ./demo --base-revision <revision>
 
 **WebUI** — 在侧栏选择 `新建` → `技能`，填写目录名称和技能描述，点击 `下一步`，编写指令后点击 `保存`。已有技能可以直接选择本地目录导入，或在 `添加扩展` 中上传 ZIP 包、从 GitHub 导入。
 
+在「已安装」中打开技能，默认显示「文件」。选择 `SKILL.md` 或其他文件可以只读预览。要修改显示名称或描述，请切换到「配置」，编辑后点击「保存」。
+
 **沙箱 + `register_skill`**：
 1. 在沙箱 `/workspace` 下准备好目录和 `SKILL.md`
 2. 让 Agent 调用 `register_skill(path="/workspace/my-skill")`

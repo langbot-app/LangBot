@@ -139,7 +139,7 @@ export default function MigrationInstallProgress({
         return (
           <Collapsible
             key={`${item.author}/${item.name}/${item.version}`}
-            className="rounded-md border p-3"
+            className="rounded-(--lb-radius-button) bg-muted/70 p-3"
           >
             <InstallationPluginIdentity item={item} />
             <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">

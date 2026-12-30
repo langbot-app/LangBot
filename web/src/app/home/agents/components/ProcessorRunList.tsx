@@ -32,7 +32,8 @@ export default function ProcessorRunList({
       role="group"
       aria-label={t('agents.eventProcessor.runs')}
       className={
-        className ?? 'max-h-56 shrink-0 overflow-y-auto rounded-md border'
+        className ??
+        'max-h-56 shrink-0 overflow-y-auto rounded-(--lb-radius-card) bg-muted p-1.5'
       }
     >
       {runs.map((run) => {
@@ -48,12 +49,12 @@ export default function ProcessorRunList({
             onClick={() => onSelect(run)}
             aria-label={`${label} ${event} ${new Date(run.created_at * 1000).toLocaleString(uiLocale())}`}
             title={event}
-            className="flex h-auto min-h-12 w-full justify-start gap-3 rounded-none border-b border-l-2 border-l-transparent p-4 text-left text-sm font-normal last:border-b-0 aria-pressed:border-l-primary aria-pressed:bg-primary/5"
+            className="flex h-auto min-h-12 w-full justify-start gap-3 rounded-(--lb-radius-button) px-3 py-3 text-left text-sm font-normal hover:bg-card aria-pressed:bg-card aria-pressed:text-(--lb-link) aria-pressed:shadow-xs"
           >
             <span className="min-w-0 flex-1 space-y-1">
               <span className="block truncate font-medium">{label}</span>
               <time
-                className="block text-xs text-muted-foreground"
+                className="block truncate text-xs text-muted-foreground"
                 dateTime={new Date(run.created_at * 1000).toISOString()}
               >
                 {new Date(run.created_at * 1000).toLocaleString(uiLocale())}

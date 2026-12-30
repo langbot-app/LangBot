@@ -139,7 +139,7 @@ async function setup(
       },
     }),
   );
-  await page.goto('/home/pipelines?id=preserve');
+  await page.goto('/home/pipelines?id=preserve&tab=config');
   // Chat settings are a single page; wait for the editor instead of an AI tab.
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),

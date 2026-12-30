@@ -918,7 +918,7 @@ export default function OperationTracePanel({
                             operator investigates one entry, not while scanning
                             the timeline. */}
                         {expanded && (
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/60 pt-1.5 font-mono text-[10px] text-muted-foreground">
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-1.5 font-mono text-[10px] text-muted-foreground">
                             {record.route && (
                               <span className="truncate" title={record.route}>
                                 {record.route}

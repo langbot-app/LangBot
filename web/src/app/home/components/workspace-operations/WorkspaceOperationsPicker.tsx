@@ -245,13 +245,13 @@ export default function WorkspaceOperationsPicker({
 
       {/* Empty State */}
       {operations.length === 0 && (
-        <div className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
+        <div className="rounded-xl bg-muted/50 py-8 text-center text-sm text-muted-foreground">
           {t('workspaceOperations.noOperations')}
         </div>
       )}
 
       {operations.length > 0 && filteredDomainGroups.length === 0 && (
-        <div className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
+        <div className="rounded-xl bg-muted/50 py-8 text-center text-sm text-muted-foreground">
           {t('workspaceOperations.noSearchResults')}
         </div>
       )}
@@ -276,10 +276,10 @@ export default function WorkspaceOperationsPicker({
                 key={domain}
                 open={isOpen}
                 onOpenChange={() => toggleDomainOpen(domain)}
-                className="rounded-lg border bg-card text-card-foreground shadow-sm"
+                className="rounded-xl text-card-foreground"
               >
                 {/* Domain Header */}
-                <div className="flex items-center justify-between border-b bg-muted/40 px-3 py-2.5">
+                <div className="flex items-center justify-between rounded-xl bg-muted/60 px-3 py-2.5">
                   <CollapsibleTrigger asChild>
                     <button
                       type="button"
@@ -331,7 +331,7 @@ export default function WorkspaceOperationsPicker({
 
                 {/* Operations List in Domain */}
                 <CollapsibleContent>
-                  <div className="divide-y">
+                  <div className="space-y-1">
                     {domainOps.map((op) => {
                       const isChecked = selectedSet.has(op.id);
                       const isGrantable = op.grantable;

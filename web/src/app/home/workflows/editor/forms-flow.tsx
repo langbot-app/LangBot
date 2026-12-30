@@ -171,7 +171,7 @@ export function TableForm({ step, config, set }: FormProps) {
         }
       >
         {tables && !tables.length ? (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 rounded-(--lb-radius-button) bg-muted/70 px-3 py-2 text-sm text-muted-foreground">
             <span>{t('workflows.table.none')}</span>
             <Button
               type="button"
@@ -267,7 +267,10 @@ export function TableForm({ step, config, set }: FormProps) {
         >
           <div className="space-y-2">
             {filters.map((filter, index) => (
-              <div key={index} className="space-y-2 rounded-md border p-2">
+              <div
+                key={index}
+                className="space-y-2 rounded-(--lb-radius-button) bg-card p-3"
+              >
                 <div className="flex items-center gap-2">
                   <OptionSelect
                     className="min-w-0 flex-1"

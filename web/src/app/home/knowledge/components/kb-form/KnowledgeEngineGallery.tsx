@@ -244,7 +244,7 @@ export default function KnowledgeEngineGallery({
   );
 
   const cardClass =
-    'group flex min-h-28 min-w-0 items-center gap-4 rounded-(--lb-radius-card) border bg-card p-4 text-left transition-colors';
+    'group flex min-h-28 min-w-0 items-center gap-4 rounded-(--lb-radius-card) bg-muted/60 p-4 text-left transition-colors';
 
   return (
     <div className="space-y-8">
@@ -268,7 +268,7 @@ export default function KnowledgeEngineGallery({
           <div
             role="radiogroup"
             aria-label={t('knowledge.knowledgeEngine')}
-            className="grid grid-cols-1 gap-3 md:grid-cols-2"
+            className="grid grid-cols-1 gap-3 @2xl/flow:grid-cols-2"
           >
             {engines.map((engine) => {
               const selected = engine.plugin_id === value;
@@ -287,22 +287,22 @@ export default function KnowledgeEngineGallery({
                     cardClass,
                     'cursor-pointer items-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                     selected
-                      ? 'border-ring bg-(--lb-selection) shadow-(--lb-shadow-selected-card)'
-                      : 'hover:border-ring',
+                      ? 'inset-ring inset-ring-ring bg-(--lb-selection) shadow-(--lb-shadow-selected-card)'
+                      : 'inset-ring inset-ring-border hover:bg-muted hover:inset-ring-muted-foreground/50',
                   )}
                 >
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-md border bg-background p-1">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted">
                     <EngineIcon
                       pluginId={engine.plugin_id}
                       className="size-8"
                     />
                   </span>
                   <span className="min-w-0 flex-1 space-y-2">
-                    <span className="block truncate text-sm font-medium">
+                    <span className="block text-sm font-semibold wrap-anywhere">
                       {extractI18nObject(engine.name) || engine.plugin_id}
                     </span>
                     {description && (
-                      <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+                      <span className="line-clamp-2 text-sm leading-5 text-muted-foreground">
                         {description}
                       </span>
                     )}
@@ -324,12 +324,9 @@ export default function KnowledgeEngineGallery({
 
       {children}
 
-      <section
-        className="space-y-3 border-t pt-5"
-        data-engine-group="marketplace"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+      <section className="space-y-3" data-engine-group="marketplace">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="flex min-w-0 items-center gap-3 wrap-anywhere">
             <h3 className="text-sm font-semibold">
               {t('knowledge.marketplaceEngines')}
             </h3>
@@ -343,7 +340,7 @@ export default function KnowledgeEngineGallery({
             href={KNOWLEDGE_ENGINE_MARKETPLACE_URL}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            className="inline-flex items-center gap-1 text-xs wrap-anywhere font-medium text-muted-foreground hover:text-foreground"
           >
             {t('knowledge.viewMarketplace')}
             <ExternalLink className="size-3" aria-hidden="true" />
@@ -366,7 +363,7 @@ export default function KnowledgeEngineGallery({
             </button>
           </p>
         ) : marketplaceOptions.length > 0 ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 @2xl/flow:grid-cols-2">
             {marketplaceOptions.map((plugin) => {
               const pluginId = knowledgeEnginePluginId(plugin);
               const pluginLabel =
@@ -387,13 +384,13 @@ export default function KnowledgeEngineGallery({
                       plugin.icon,
                     )}
                     alt=""
-                    className="size-11 shrink-0 rounded-md border bg-background object-cover p-1"
+                    className="size-10 shrink-0 rounded-xl bg-muted object-cover p-1"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
+                    <span className="block text-sm font-semibold wrap-anywhere">
                       {pluginLabel}
                     </span>
-                    <span className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                    <span className="mt-1 line-clamp-2 text-sm leading-5 text-muted-foreground">
                       {description}
                     </span>
                   </span>

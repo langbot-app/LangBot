@@ -40,7 +40,7 @@ export default function PluginTombstonedPanel({
 
   return (
     <Card
-      className="border-amber-500/50 bg-amber-500/5"
+      className="border border-amber-500/35 bg-amber-500/5"
       data-testid="plugin-tombstoned-panel"
     >
       <CardHeader>
@@ -63,7 +63,7 @@ export default function PluginTombstonedPanel({
           </dt>
           <dd>{formatDateTime(tombstone.tombstoned_at)}</dd>
         </dl>
-        <div className="flex items-start gap-2 rounded-md border bg-background/60 p-3 text-sm text-muted-foreground">
+        <div className="flex items-start gap-2 py-2 text-sm text-muted-foreground">
           <Database className="mt-0.5 size-4 shrink-0" />
           <span>{t('pluginTombstone.dataKept')}</span>
         </div>

@@ -451,17 +451,17 @@ export default function GlobalSearchDialog({
               </CommandGroup>
             ))}
           </CommandList>
-          <div className="hidden items-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground sm:flex">
+          <div className="hidden items-center gap-4 px-3 py-2 text-xs text-muted-foreground sm:flex">
             <span className="flex items-center gap-1">
-              <kbd className="rounded border bg-muted px-1 font-sans">↑↓</kbd>
+              <kbd className="rounded bg-muted px-1 font-sans">↑↓</kbd>
               {t('sidebar.searchKeySelect')}
             </span>
             <span className="flex items-center gap-1">
-              <kbd className="rounded border bg-muted px-1 font-sans">↵</kbd>
+              <kbd className="rounded bg-muted px-1 font-sans">↵</kbd>
               {t('sidebar.searchKeyOpen')}
             </span>
             <span className="flex items-center gap-1">
-              <kbd className="rounded border bg-muted px-1 font-sans">esc</kbd>
+              <kbd className="rounded bg-muted px-1 font-sans">esc</kbd>
               {t('sidebar.searchKeyClose')}
             </span>
           </div>

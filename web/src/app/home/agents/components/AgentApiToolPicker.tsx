@@ -302,7 +302,7 @@ export default function AgentApiToolPicker({
             </div>
           )}
           {catalogAvailable && !filteredEntries.length && (
-            <div className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+            <div className="rounded-(--lb-radius-card) bg-muted/70 px-4 py-8 text-center text-sm text-muted-foreground">
               {t('agents.apiToolsNoResults')}
             </div>
           )}
@@ -387,7 +387,7 @@ export default function AgentApiToolPicker({
                           />
                         </button>
                         {expanded && (
-                          <div className="ml-8 mt-1.5 space-y-1 border-l pl-3 text-xs text-muted-foreground">
+                          <div className="ml-8 mt-1.5 space-y-1.5 text-xs text-muted-foreground">
                             <div className="font-mono text-foreground/75">
                               {tool.name}
                             </div>

@@ -33,7 +33,7 @@ test('debug chat identifies failed attachments and sends only successful uploads
     });
   });
 
-  await page.goto('/home/pipelines?id=pipeline-workbench');
+  await page.goto('/home/pipelines?id=pipeline-workbench&tab=config');
   const debug = page.getByRole('region', { name: 'Debug Chat' });
   await expect(debug.getByText('Connected', { exact: true })).toBeVisible();
   const picker = debug.locator('input[type="file"]');

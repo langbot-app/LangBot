@@ -24,7 +24,7 @@ export default function PlatformChoice({
       aria-pressed={selected}
       title={description}
       className={cn(
-        'flex min-h-16 min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-transparent bg-card p-3 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring',
+        'flex min-h-[76px] min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-transparent bg-muted p-3.5 text-left transition-colors hover:bg-(--lb-selection) focus-visible:outline-2 focus-visible:outline-ring',
         selected &&
           'border-[var(--lb-active-border)] bg-[var(--lb-selection)] shadow-[var(--lb-shadow-selected-card)]',
       )}
@@ -32,7 +32,7 @@ export default function PlatformChoice({
       <AdapterIcon
         name={adapter.value}
         className={cn(
-          'size-9 shrink-0 rounded-lg object-contain',
+          'size-9 shrink-0 rounded-xl object-contain',
           adapter.legacy && 'grayscale',
         )}
       />

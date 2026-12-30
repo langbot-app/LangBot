@@ -140,7 +140,7 @@ export default function UsePromptPage() {
   const { pipelines, refreshPipelines } = useSidebarData();
 
   const [prompt, setPrompt] = useState<LibraryPrompt | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [chosenLanguage, setChosenLanguage] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
 
@@ -162,12 +162,20 @@ export default function UsePromptPage() {
 
   // Prompt
   useEffect(() => {
+    setLoadError(null);
+    setPrompt(null);
+    setChosenLanguage(null);
+    setPreviewOpen(false);
     if (!ref) return;
     let cancelled = false;
     httpClient
       .getLibraryPrompt(ref.author, ref.name)
       .then((res) => {
         if (cancelled) return;
+        if (!res?.prompt) {
+          setLoadError('');
+          return;
+        }
         setPrompt(res.prompt);
         setTargetKind(res.prompt.kind === 'agent' ? 'agent' : 'pipeline');
         setNewName(extractI18nObject(res.prompt.label) || res.prompt.name);
@@ -404,7 +412,7 @@ export default function UsePromptPage() {
 
   // ---------------- render ----------------
 
-  if (!ref || loadError) {
+  if (!ref || loadError !== null) {
     return (
       <div className="mx-auto flex h-full max-w-xl items-center px-4">
         <Alert variant="destructive">
@@ -835,7 +843,7 @@ function TargetRow({
           <span className="truncate">{title}</span>
         </ItemTitle>
         {description && (
-          <ItemDescription className="line-clamp-1 text-xs">
+          <ItemDescription className="line-clamp-2 text-xs wrap-anywhere">
             {description}
           </ItemDescription>
         )}

@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { ControllerRenderProps } from 'react-hook-form';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useEffect, useState } from 'react';
 import { httpClient, systemInfo, userInfo } from '@/app/infra/http';
@@ -405,9 +406,7 @@ export default function DynamicFormItemComponent({
           setTools(resp.tools);
         })
         .catch((err) => {
-          toast.error(
-            t('tools.getToolListError', 'Failed to get tools: ') + err.msg,
-          );
+          toast.error(t('common.loadFailed') + ' ' + err.msg);
         });
     }
   }, [config.type]);
@@ -451,18 +450,19 @@ export default function DynamicFormItemComponent({
                   variant="outline"
                   size="icon"
                   type="button"
-                  className="h-9 w-9 shrink-0 text-muted-foreground"
+                  className="shrink-0 text-muted-foreground"
+                  aria-label={t('common.selectPreset')}
                 >
                   <ChevronDown className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent align="end" collisionPadding={8}>
                 {config.options.map((option) => (
                   <DropdownMenuItem
                     key={option.name}
                     onClick={() => field.onChange(option.name)}
                   >
-                    <div className="flex flex-col gap-0.5">
+                    <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
                       <span>{extractI18nObject(option.label)}</span>
                       <span className="text-xs text-muted-foreground">
                         {option.name}
@@ -603,7 +603,7 @@ export default function DynamicFormItemComponent({
       );
       return (
         <Select value={field.value ?? ''} onValueChange={field.onChange}>
-          <SelectTrigger className="w-full min-w-0 rounded-lg bg-background shadow-none">
+          <SelectTrigger className="w-full min-w-0">
             {selectedOption ? (
               <SelectOptionContent
                 label={extractI18nObject(selectedOption.label)}
@@ -620,6 +620,7 @@ export default function DynamicFormItemComponent({
                   key={option.name}
                   value={option.name}
                   description={option.name}
+                  className="[&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
                 >
                   <SelectOptionContent
                     label={extractI18nObject(option.label)}
@@ -1684,7 +1685,7 @@ export default function DynamicFormItemComponent({
 
       return (
         <Select value={field.value} onValueChange={field.onChange}>
-          <SelectTrigger className="min-w-0 bg-background">
+          <SelectTrigger className="w-full min-w-0">
             {field.value && field.value !== '__none__' ? (
               (() => {
                 const selectedKb = validKnowledgeBases.find(
@@ -1707,9 +1708,15 @@ export default function DynamicFormItemComponent({
 
             {Object.entries(kbsByEngine).map(([engineName, kbs]) => (
               <SelectGroup key={engineName}>
-                <SelectLabel>{engineName}</SelectLabel>
+                <SelectLabel className="wrap-anywhere">
+                  {engineName}
+                </SelectLabel>
                 {kbs.map((base) => (
-                  <SelectItem key={base.uuid} value={base.uuid}>
+                  <SelectItem
+                    key={base.uuid}
+                    value={base.uuid}
+                    className="[&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
+                  >
                     <KnowledgeBaseOption base={base} />
                   </SelectItem>
                 ))}
@@ -1750,27 +1757,32 @@ export default function DynamicFormItemComponent({
                   return (
                     <div
                       key={kbId}
-                      className="flex min-w-0 items-center justify-between rounded-lg border p-3 hover:bg-accent"
+                      className="flex min-w-0 items-center justify-between rounded-xl border border-transparent bg-muted/60 p-3 hover:border-input hover:bg-accent"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <div className="flex-1 min-w-0">
-                          <div className="flex min-w-0 items-center gap-2 font-medium">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
                             {currentKb.emoji && (
                               <span className="text-sm shrink-0">
                                 {currentKb.emoji}
                               </span>
                             )}
-                            <span className="truncate">{currentKb.name}</span>
+                            <span className="min-w-0 wrap-anywhere">
+                              {currentKb.name}
+                            </span>
                             {currentKb.knowledge_engine?.name && (
-                              <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300">
+                              <Badge
+                                variant="outline"
+                                className="max-w-full whitespace-normal wrap-anywhere"
+                              >
                                 {extractI18nObject(
                                   currentKb.knowledge_engine.name,
                                 )}
-                              </span>
+                              </Badge>
                             )}
                           </div>
                           {currentKb.description && (
-                            <div className="text-sm break-words text-muted-foreground">
+                            <div className="mt-1 text-sm wrap-anywhere text-muted-foreground">
                               {currentKb.description}
                             </div>
                           )}
@@ -1779,6 +1791,9 @@ export default function DynamicFormItemComponent({
                       <Button
                         type="button"
                         variant="ghost"
+                        aria-label={t('sessionSelector.remove', {
+                          value: currentKb.name,
+                        })}
                         size="icon"
                         onClick={() => {
                           const newValue = field.value.filter(
@@ -1794,7 +1809,7 @@ export default function DynamicFormItemComponent({
                 })}
               </div>
             ) : (
-              <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border">
+              <div className="flex h-32 items-center justify-center rounded-xl bg-muted/50">
                 <p className="text-sm text-muted-foreground">
                   {t('knowledge.noKnowledgeBaseSelected')}
                 </p>
@@ -1809,7 +1824,7 @@ export default function DynamicFormItemComponent({
               setKbDialogOpen(true);
             }}
             variant="outline"
-            className="w-full"
+            className="mt-2 w-full"
           >
             <Plus className="mr-2 h-4 w-4" />
             {t('knowledge.addKnowledgeBase')}
@@ -1817,14 +1832,14 @@ export default function DynamicFormItemComponent({
 
           {/* Knowledge Base Selection Dialog */}
           <Dialog open={kbDialogOpen} onOpenChange={setKbDialogOpen}>
-            <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+            <DialogContent className="flex max-h-[80dvh] w-[calc(100%-2rem)] flex-col overflow-hidden p-4 sm:max-w-2xl sm:p-6">
               <DialogHeader>
                 <DialogTitle>{t('knowledge.selectKnowledgeBases')}</DialogTitle>
               </DialogHeader>
               <div className="flex-1 overflow-y-auto space-y-4 pr-2">
                 {Object.entries(multiKbsByEngine).map(([engineName, kbs]) => (
                   <div key={engineName} className="space-y-2">
-                    <div className="text-sm font-semibold text-muted-foreground px-2">
+                    <div className="px-2 text-sm font-semibold wrap-anywhere text-muted-foreground">
                       {engineName}
                     </div>
                     {kbs.map((base) => {
@@ -1832,7 +1847,7 @@ export default function DynamicFormItemComponent({
                       return (
                         <div
                           key={base.uuid}
-                          className="flex items-center gap-3 rounded-lg border p-3 hover:bg-accent cursor-pointer"
+                          className="flex items-center gap-3 rounded-xl border border-transparent bg-muted/60 p-3 hover:border-input hover:bg-accent cursor-pointer"
                           onClick={() => {
                             const kbId = base.uuid;
                             setTempSelectedKBIds((prev) =>
@@ -1844,10 +1859,10 @@ export default function DynamicFormItemComponent({
                         >
                           <Checkbox
                             checked={isSelected}
-                            aria-label={`Select ${base.name}`}
+                            aria-label={base.name}
                           />
-                          <div className="flex-1">
-                            <div className="font-medium flex items-center gap-2">
+                          <div className="min-w-0 flex-1 wrap-anywhere">
+                            <div className="flex items-center gap-2 text-sm font-medium">
                               {base.emoji && (
                                 <span className="text-sm shrink-0">
                                   {base.emoji}
@@ -1891,13 +1906,17 @@ export default function DynamicFormItemComponent({
     case DynamicFormItemType.BOT_SELECTOR:
       return (
         <Select value={field.value} onValueChange={field.onChange}>
-          <SelectTrigger className="min-w-0 bg-background">
+          <SelectTrigger className="w-full min-w-0">
             <SelectValue placeholder={t('bots.selectBot')} />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
               {bots.filter(hasUsableUuid).map((bot) => (
-                <SelectItem key={bot.uuid} value={bot.uuid}>
+                <SelectItem
+                  key={bot.uuid}
+                  value={bot.uuid}
+                  className="[&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
+                >
                   <BotOption bot={bot} />
                 </SelectItem>
               ))}
@@ -1954,12 +1973,14 @@ export default function DynamicFormItemComponent({
                   return (
                     <div
                       key={toolName}
-                      className="flex min-w-0 items-center justify-between rounded-lg border p-3 hover:bg-accent"
+                      className="flex min-w-0 items-center justify-between rounded-xl border border-transparent bg-muted/60 p-3 hover:border-input hover:bg-accent"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <Wrench className="h-4 w-4 shrink-0 text-muted-foreground" />
                         <div className="flex-1 min-w-0">
-                          <div className="truncate font-medium">{toolName}</div>
+                          <div className="text-sm font-medium wrap-anywhere">
+                            {toolName}
+                          </div>
                           {currentTool?.human_desc && (
                             <div className="text-sm text-muted-foreground truncate">
                               {currentTool.human_desc}
@@ -1970,6 +1991,9 @@ export default function DynamicFormItemComponent({
                       <Button
                         type="button"
                         variant="ghost"
+                        aria-label={t('sessionSelector.remove', {
+                          value: toolName,
+                        })}
                         size="icon"
                         onClick={() => {
                           const newValue = field.value.filter(
@@ -1985,9 +2009,9 @@ export default function DynamicFormItemComponent({
                 })}
               </div>
             ) : (
-              <div className="flex h-32 items-center justify-center rounded-lg border-2 border-dashed border-border">
+              <div className="flex h-32 items-center justify-center rounded-xl bg-muted/50">
                 <p className="text-sm text-muted-foreground">
-                  {t('tools.noToolSelected', 'No tools selected')}
+                  {t('pipelines.runner.noToolsSelected')}
                 </p>
               </div>
             )}
@@ -2000,25 +2024,23 @@ export default function DynamicFormItemComponent({
               setToolsDialogOpen(true);
             }}
             variant="outline"
-            className="w-full"
+            className="mt-2 w-full"
           >
             <Plus className="mr-2 h-4 w-4" />
-            {t('tools.addTool', 'Add Tool')}
+            {t('pipelines.runner.editTools')}
           </Button>
 
           <Dialog open={toolsDialogOpen} onOpenChange={setToolsDialogOpen}>
-            <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+            <DialogContent className="flex max-h-[80dvh] w-[calc(100%-2rem)] flex-col overflow-hidden p-4 sm:max-w-2xl sm:p-6">
               <DialogHeader>
-                <DialogTitle>
-                  {t('tools.selectTools', 'Select Tools')}
-                </DialogTitle>
+                <DialogTitle>{t('pipelines.runner.selectTools')}</DialogTitle>
               </DialogHeader>
               <div className="flex-1 overflow-y-auto pr-2">
                 <ToolGroupChecklist
                   tools={tools}
                   value={tempSelectedToolNames}
                   onChange={setTempSelectedToolNames}
-                  emptyText={t('tools.noToolsAvailable', 'No tools available')}
+                  emptyText={t('mcp.noToolsFound')}
                 />
               </div>
               <DialogFooter>
@@ -2114,7 +2136,7 @@ export default function DynamicFormItemComponent({
               >
                 {/* 角色选择 */}
                 {index === 0 ? (
-                  <div className="w-full shrink-0 rounded border bg-gray-50 px-3 py-2 text-gray-500 sm:w-[120px] dark:border-gray-600 dark:bg-[#2a292e] dark:text-white">
+                  <div className="w-full shrink-0 rounded-(--lb-radius-button) bg-muted px-3 py-2 text-muted-foreground sm:w-[120px]">
                     system
                   </div>
                 ) : (

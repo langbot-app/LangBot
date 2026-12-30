@@ -293,6 +293,25 @@ const shown = (date: string, timeZone = 'UTC') =>
 
 test.use({ timezoneId: 'UTC', locale: 'en-US' });
 
+test('phone task filters remain visible without scrolling beyond the list', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 350, height: 850 });
+  await openSchedules(page);
+  const tabs = page
+    .getByRole('tablist')
+    .filter({ has: page.getByRole('tab', { name: /Archived/i }) });
+  await expect(tabs.getByRole('tab')).toHaveCount(6);
+  expect(
+    await tabs.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await expect(tabs.getByRole('tab', { name: /Archived/i })).toBeInViewport();
+  await expect(row(page, 'Morning summary')).toHaveCSS(
+    'border-bottom-width',
+    '0px',
+  );
+});
+
 test('list reads cadences and five-dot histories without fetching runs per row', async ({
   page,
 }) => {
@@ -446,6 +465,11 @@ test('background Agent schedules validate, save and clear a sandbox group', asyn
   ).toBe('reports.daily');
   await menu(page, row(page, 'Shared reports'), 'Edit');
   const edit = page.getByRole('dialog', { name: 'Edit schedule' });
+  await expect(edit.getByRole('tab', { name: 'When' })).toHaveAttribute(
+    'data-state',
+    'active',
+  );
+  await edit.getByRole('tab', { name: 'What to do' }).click();
   const savedGroup = edit.getByLabel('Shared sandbox group (optional)');
   await expect(savedGroup).toHaveValue('reports.daily');
   await savedGroup.fill('');

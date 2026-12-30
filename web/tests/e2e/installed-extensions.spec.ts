@@ -133,3 +133,71 @@ test('the sidebar and installed cards reuse the same icon across filters and nav
   await expect(icon).toHaveAttribute('src', url!);
   expect(requests).toBe(1);
 });
+
+test('a failed request for installed extensions can be retried without showing an empty library', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  let offline = true;
+  await page.route('**/api/v1/extensions', (route) =>
+    offline
+      ? route.fulfill({
+          status: 503,
+          json: { code: -1, msg: 'Temporary failure' },
+        })
+      : route.fulfill({ json: { code: 0, data: { extensions: [] } } }),
+  );
+  await page.goto('/home/extensions');
+  const empty = page.getByText('No extensions installed');
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
+  await expect(empty).toBeHidden();
+  offline = false;
+  await retry.click();
+  await expect(empty).toBeVisible();
+  await expect(retry).toBeHidden();
+});
+
+test('a matching installed MCP card in the market opens tools instead of installing again', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    mcpServers: [{ name: 'qa__docs' }],
+  });
+  await page.route('**/api/v1/marketplace/extensions/search', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          total: 1,
+          extensions: [
+            {
+              author: 'qa',
+              name: 'docs',
+              type: 'mcp',
+              label: { en_US: 'QA Documents' },
+              description: { en_US: 'Document tools' },
+              tags: [],
+              status: 'live',
+              install_count: 7,
+              like_count: 0,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/add-extension');
+  const filter = page.getByRole('button', { name: 'MCP', exact: true });
+  await filter.click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Installed QA Documents' }).click();
+  await expect(page).toHaveURL(/\/home\/mcp\?id=qa__docs$/);
+  await expect(page.getByRole('tab', { name: /^Tools/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});

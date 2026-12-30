@@ -87,56 +87,6 @@ function formatError(error: unknown): string {
   return String(error);
 }
 
-function localizeUploadError(
-  error: unknown,
-  t: (key: string, options?: Record<string, unknown>) => string,
-): string {
-  const raw = formatError(error);
-  if (!raw) return '';
-
-  if (/set up a creator profile/i.test(raw)) {
-    return t('plugins.spaceUpload.errors.noCreatorProfile');
-  }
-
-  const mismatchMatch = raw.match(
-    /plugin author ['"]?([^'"]+)['"]? does not match .*?@['"]?([^'"]+)['"]?/i,
-  );
-  if (mismatchMatch) {
-    return t('plugins.spaceUpload.errors.authorMismatch', {
-      author: mismatchMatch[1],
-      slug: mismatchMatch[2],
-    });
-  }
-
-  if (/already have a plugin submission pending/i.test(raw)) {
-    return t('plugins.spaceUpload.errors.pendingReview');
-  }
-
-  if (/session has expired|re-authenticate|unauthorized/i.test(raw)) {
-    return t('plugins.spaceUpload.errors.sessionExpired');
-  }
-
-  if (/connect a LangBot Space account/i.test(raw)) {
-    return t('plugins.spaceUpload.errors.notConnected');
-  }
-
-  if (/failed certification precheck/i.test(raw)) {
-    const detail = raw.replace(/^failed certification precheck:\s*/i, '');
-    return t('plugins.spaceUpload.errors.certPrecheckFailed', { detail });
-  }
-
-  if (/failed to inspect plugin/i.test(raw)) {
-    const detail = raw.replace(/^failed to inspect plugin:\s*/i, '');
-    return t('plugins.spaceUpload.errors.inspectFailed', { detail });
-  }
-
-  if (/failed to build the plugin package/i.test(raw)) {
-    return t('plugins.spaceUpload.errors.packageFailed');
-  }
-
-  return raw;
-}
-
 interface UploadErrorState {
   type:
     | 'pendingReview'
@@ -416,7 +366,7 @@ export default function PluginSpaceUploadDialog({
       <DialogContent className="sm:max-w-2xl p-0 gap-0 overflow-hidden flex flex-col h-[700px] max-h-[88vh]">
         {/* Dialog Header */}
         <DialogHeader className="px-6 pt-5 pb-2 shrink-0">
-          <DialogTitle className="flex items-center gap-2 text-base">
+          <DialogTitle className="flex items-center gap-2 pr-6 text-base">
             <Upload className="size-4 text-primary" />
             {t('plugins.spaceUpload.title')}
           </DialogTitle>
@@ -433,7 +383,7 @@ export default function PluginSpaceUploadDialog({
         {/* Stepper Progress */}
         {prerequisitesMet && !loadingConfig && !loadError && (
           <div className="px-6 pt-1 pb-3 shrink-0">
-            <div className="flex items-center justify-center gap-2 sm:gap-4">
+            <div className="flex items-center justify-center gap-4 sm:gap-9">
               {steps.map((step, idx) => {
                 const stepNum = idx + 1;
                 const isCompleted = currentStep > stepNum;
@@ -456,16 +406,17 @@ export default function PluginSpaceUploadDialog({
                           setCurrentStep(2);
                         }
                       }}
-                      className="flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                      aria-current={isActive ? 'step' : undefined}
+                      className="flex flex-col items-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors sm:flex-row"
                     >
                       <div
                         className={cn(
                           'size-6 sm:size-7 rounded-full flex items-center justify-center text-xs font-semibold transition-all',
                           isCompleted
-                            ? 'bg-blue-600 text-white shadow-xs'
+                            ? 'bg-primary text-primary-foreground'
                             : isActive
-                              ? 'bg-blue-600 text-white shadow-xs ring-2 ring-blue-600/20'
-                              : 'bg-muted text-muted-foreground border border-border/60',
+                              ? 'bg-primary text-primary-foreground ring-2 ring-primary/20'
+                              : 'bg-muted text-muted-foreground',
                         )}
                       >
                         {isCompleted ? (
@@ -478,23 +429,15 @@ export default function PluginSpaceUploadDialog({
                         className={cn(
                           'text-xs sm:text-sm transition-colors',
                           isActive
-                            ? 'font-medium text-blue-600 dark:text-blue-400'
+                            ? 'font-medium text-(--lb-link)'
                             : isCompleted
-                              ? 'font-medium text-blue-600/80 dark:text-blue-400/80'
+                              ? 'font-medium text-muted-foreground'
                               : 'text-muted-foreground',
                         )}
                       >
                         {step.title}
                       </span>
                     </button>
-                    {idx < steps.length - 1 && (
-                      <div
-                        className={cn(
-                          'w-8 sm:w-12 h-px transition-colors',
-                          currentStep > stepNum ? 'bg-blue-600' : 'bg-border',
-                        )}
-                      />
-                    )}
                   </div>
                 );
               })}
@@ -503,14 +446,14 @@ export default function PluginSpaceUploadDialog({
         )}
 
         {/* Dialog Body Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 border-t flex flex-col">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 flex flex-col">
           {loadingConfig ? (
             <div className="flex flex-col items-center justify-center flex-1 py-12 gap-2 text-muted-foreground">
               <Loader2 className="size-6 animate-spin text-primary" />
               <span className="text-xs">{t('common.loading')}</span>
             </div>
           ) : loadError ? (
-            <Alert className="border-red-500/40 bg-red-50/90 text-red-950 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-200 shadow-xs">
+            <Alert className="border-red-500/40 bg-red-50/90 text-red-950 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-200">
               <AlertTriangle className="size-4 text-red-600 dark:text-red-400 shrink-0" />
               <AlertTitle className="text-sm font-semibold text-red-950 dark:text-red-100">
                 {t('plugins.spaceUpload.loadFailed')}
@@ -548,9 +491,9 @@ export default function PluginSpaceUploadDialog({
                 return (
                   <Card
                     className={cn(
-                      'transition-colors py-0 gap-0',
+                      'bg-transparent py-0 gap-0',
                       !isSpaceConnected &&
-                        'border-amber-500/40 bg-amber-50/50 dark:bg-amber-950/20',
+                        'bg-amber-50/50 dark:bg-amber-950/20',
                     )}
                   >
                     <CardHeader className="flex flex-row items-center justify-between p-4 gap-4 space-y-0">
@@ -617,9 +560,8 @@ export default function PluginSpaceUploadDialog({
                 return (
                   <Card
                     className={cn(
-                      'transition-colors py-0 gap-0',
-                      !isCreatorReady &&
-                        'border-amber-500/40 bg-amber-50/50 dark:bg-amber-950/20',
+                      'bg-transparent py-0 gap-0',
+                      !isCreatorReady && 'bg-amber-50/50 dark:bg-amber-950/20',
                     )}
                   >
                     <CardHeader className="flex flex-row items-center justify-between p-4 gap-4 space-y-0">
@@ -766,7 +708,7 @@ export default function PluginSpaceUploadDialog({
                   </div>
 
                   {/* Dedicated Full-Width Language Switcher Bar - Single clean line, never wraps */}
-                  <div className="w-full flex items-center justify-between bg-muted/40 p-1 rounded-lg border border-border/70 overflow-hidden">
+                  <div className="w-full flex items-center justify-between bg-muted p-1 rounded-(--lb-radius-button) overflow-hidden">
                     <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground shrink-0">
                       <Globe className="size-3.5 text-blue-600 dark:text-blue-400" />
                       <span>{t('plugins.spaceUpload.localePreview')}</span>
@@ -782,11 +724,12 @@ export default function PluginSpaceUploadDialog({
                           <button
                             key={locale.code}
                             type="button"
+                            aria-pressed={isSelected}
                             onClick={() => setActiveLocale(locale.code)}
                             className={cn(
                               'inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs transition-all cursor-pointer select-none whitespace-nowrap shrink-0',
                               isSelected
-                                ? 'bg-background text-foreground font-semibold shadow-xs border border-border/80 text-blue-600 dark:text-blue-400'
+                                ? 'bg-background font-semibold text-(--lb-link)'
                                 : 'text-muted-foreground hover:text-foreground hover:bg-background/40',
                               !hasTranslation && !isSelected && 'opacity-60',
                             )}
@@ -809,7 +752,7 @@ export default function PluginSpaceUploadDialog({
                   </div>
 
                   {/* Plugin Card with Fixed-Height Layout: Zero Jitter on Language Switch */}
-                  <div className="w-full bg-card rounded-xl border border-border/80 shadow-xs p-4 sm:p-4.5 flex flex-col justify-between min-h-[178px]">
+                  <div className="w-full bg-muted rounded-(--lb-radius-card) p-4 sm:p-5 flex flex-col justify-between min-h-[178px]">
                     <div className="flex items-start gap-3.5">
                       {/* Plugin Icon */}
                       <div className="relative shrink-0">
@@ -817,11 +760,11 @@ export default function PluginSpaceUploadDialog({
                           <img
                             src={authenticatedIcon.url}
                             alt="plugin icon"
-                            className="size-15 rounded-xl border border-border/60 bg-muted/20 object-cover shadow-xs"
+                            className="size-12 rounded-xl object-cover"
                             onError={() => setIconFailed(true)}
                           />
                         ) : (
-                          <div className="size-15 rounded-xl border border-border/60 bg-muted/30 flex items-center justify-center text-muted-foreground shadow-xs">
+                          <div className="size-12 rounded-xl bg-background flex items-center justify-center text-(--lb-link)">
                             <Puzzle className="size-7 text-blue-500/70" />
                           </div>
                         )}
@@ -839,23 +782,22 @@ export default function PluginSpaceUploadDialog({
                           </span>
                         </div>
 
-                        {/* Title and Badges: Fixed single line, no vertical shift */}
-                        <div className="h-6 flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <h3
-                            className="text-base font-bold text-foreground leading-none truncate max-w-[280px] sm:max-w-[340px]"
+                            className="min-w-0 w-full truncate text-base font-semibold text-foreground sm:w-auto sm:max-w-[340px]"
                             title={displayName}
                           >
                             {displayName}
                           </h3>
                           <Badge
                             variant="secondary"
-                            className="font-mono text-[10px] font-semibold px-1.5 py-0 bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 shrink-0"
+                            className="font-mono text-[10px] font-semibold px-1.5 py-0 bg-background text-(--lb-link) border-0 shrink-0"
                           >
                             v{version || '0.1.0'}
                           </Badge>
                           <Badge
                             variant="outline"
-                            className="text-[10px] border-blue-200 bg-blue-50/60 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/10 dark:text-blue-300 gap-1 shrink-0 px-1.5 py-0"
+                            className="text-[10px] border-0 bg-background text-(--lb-link) gap-1 shrink-0 px-1.5 py-0"
                           >
                             <Puzzle className="size-2.5" />
                             {t('market.typePlugin')}
@@ -883,10 +825,9 @@ export default function PluginSpaceUploadDialog({
                       </div>
                     </div>
 
-                    {/* Card Meta Sub-row: Fixed height */}
-                    <div className="flex items-center justify-between gap-x-4 pt-2.5 mt-2.5 border-t text-xs text-muted-foreground h-7">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="truncate">
+                    <div className="mt-2.5 flex items-center justify-between gap-x-4 pt-2.5 text-xs text-muted-foreground">
+                      <div className="flex min-w-0 flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3">
+                        <span className="max-w-full truncate">
                           {t('plugins.spaceUpload.author')}:{' '}
                           <strong className="font-medium text-foreground">
                             {authorName}
@@ -897,7 +838,7 @@ export default function PluginSpaceUploadDialog({
                             href={repository}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-primary hover:underline truncate"
+                            className="inline-flex max-w-full items-center gap-1 text-(--lb-link) hover:underline truncate"
                           >
                             <span className="truncate max-w-[200px]">
                               {repository}
@@ -915,7 +856,7 @@ export default function PluginSpaceUploadDialog({
 
                   {/* Changelog Input directly in Step 1 */}
                   <div className="space-y-1.5 pt-1">
-                    <div className="flex items-center justify-between shrink-0">
+                    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                       <Label
                         htmlFor="space-upload-changelog"
                         className="text-xs font-semibold flex items-center gap-1.5"
@@ -948,7 +889,7 @@ export default function PluginSpaceUploadDialog({
                 <div className="space-y-4">
                   {/* Author Mismatch Warning Banner (Yellow) */}
                   {!config?.author_matches && (
-                    <Alert className="border-amber-500/40 bg-amber-50/90 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 shadow-xs">
+                    <Alert className="border-amber-500/40 bg-amber-50/90 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200">
                       <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400 shrink-0" />
                       <AlertTitle className="text-sm font-semibold text-amber-950 dark:text-amber-100">
                         {t('plugins.spaceUpload.banners.authorMismatch.title')}
@@ -963,7 +904,7 @@ export default function PluginSpaceUploadDialog({
                             },
                           )}
                         </p>
-                        <div className="rounded-md bg-amber-100/75 dark:bg-amber-900/35 border border-amber-500/30 p-2.5 text-xs text-amber-950 dark:text-amber-100 space-y-1">
+                        <div className="rounded-md bg-amber-100/75 dark:bg-amber-900/35 p-2.5 text-xs text-amber-950 dark:text-amber-100 space-y-1">
                           <span className="font-medium text-xs block text-amber-900 dark:text-amber-200">
                             {t('plugins.spaceUpload.banners.guideTitle')}
                           </span>
@@ -1038,7 +979,7 @@ export default function PluginSpaceUploadDialog({
                   )}
 
                   {/* Pre-flight Review Checklist Card */}
-                  <Card className="p-4 gap-3.5 py-4">
+                  <Card className="bg-transparent gap-4 py-4">
                     <CardHeader className="p-0 space-y-0">
                       <CardTitle className="text-sm font-semibold flex items-center gap-2">
                         <CheckCircle2 className="size-4 text-primary" />
@@ -1047,7 +988,7 @@ export default function PluginSpaceUploadDialog({
                     </CardHeader>
 
                     <CardContent className="p-0 space-y-3.5">
-                      <div className="grid grid-cols-2 gap-3 text-xs pt-1 border-t">
+                      <div className="grid grid-cols-2 gap-3 text-xs pt-1">
                         <div>
                           <span className="text-muted-foreground block">
                             {t('plugins.spaceUpload.label')}
@@ -1082,7 +1023,7 @@ export default function PluginSpaceUploadDialog({
                         </div>
                       </div>
 
-                      <div className="space-y-2 pt-2 border-t text-xs">
+                      <div className="space-y-2 pt-2 text-xs">
                         <div className="flex items-center justify-between">
                           <span className="text-muted-foreground">
                             {t('plugins.spaceUpload.reviewAccountStatus')}
@@ -1117,7 +1058,7 @@ export default function PluginSpaceUploadDialog({
                         </div>
                       </div>
 
-                      <div className="space-y-1.5 pt-2 border-t text-xs">
+                      <div className="space-y-1.5 pt-2 text-xs">
                         <span className="text-muted-foreground block">
                           {t('plugins.spaceUpload.reviewChangelog')}
                         </span>
@@ -1189,7 +1130,7 @@ export default function PluginSpaceUploadDialog({
                         <Button
                           type="button"
                           size="sm"
-                          className="text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
+                          className="text-xs gap-1.5"
                           onClick={() => {
                             const spaceBase =
                               config?.cloud_service_url ||
@@ -1254,7 +1195,7 @@ export default function PluginSpaceUploadDialog({
                             <Button
                               type="button"
                               size="sm"
-                              className="text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
+                              className="text-xs gap-1.5"
                               asChild
                             >
                               <a
@@ -1286,7 +1227,7 @@ export default function PluginSpaceUploadDialog({
                             <Button
                               type="button"
                               size="sm"
-                              className="text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
+                              className="text-xs gap-1.5"
                               onClick={handleBindSpace}
                               disabled={bindingSpace}
                             >
@@ -1319,7 +1260,7 @@ export default function PluginSpaceUploadDialog({
                             <Button
                               type="button"
                               size="sm"
-                              className="text-xs bg-red-600 hover:bg-red-700 text-white shadow-xs"
+                              className="text-xs bg-destructive text-white hover:bg-destructive/90"
                               onClick={handleStartUpload}
                               disabled={submitting}
                             >
@@ -1337,7 +1278,7 @@ export default function PluginSpaceUploadDialog({
         </div>
 
         {/* Dialog Footer */}
-        <DialogFooter className="px-6 py-3 border-t bg-muted/10 shrink-0">
+        <DialogFooter className="px-6 py-4 shrink-0">
           {!prerequisitesMet && !loadingConfig && !loadError ? (
             <div className="flex items-center justify-end w-full gap-2">
               <Button
@@ -1435,7 +1376,7 @@ export default function PluginSpaceUploadDialog({
                         ? t('plugins.spaceUpload.banners.disabledTooltip')
                         : undefined
                     }
-                    className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white"
+                    className="gap-1.5"
                   >
                     <Upload className="size-4" />
                     {t('plugins.spaceUpload.startUpload')}

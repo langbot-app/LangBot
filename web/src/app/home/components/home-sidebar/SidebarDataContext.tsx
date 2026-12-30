@@ -135,6 +135,21 @@ export function SidebarDataProvider({
               ? extractI18nObject(adapter.label)
               : bot.adapter,
             chatId: singleChatId(bot.event_bindings),
+            processorIds: Array.from(
+              new Set(
+                [
+                  ...(bot.event_bindings ?? [])
+                    .filter((binding) => binding.target_type !== 'discard')
+                    .map((binding) => binding.target_uuid),
+                  ...(bot.plugin_processors ?? []).map(
+                    (binding) => binding.processor_uuid,
+                  ),
+                  ...(bot.command_settings?.processors ?? []).map(
+                    (binding) => binding.processor_uuid,
+                  ),
+                ].filter(Boolean),
+              ),
+            ),
             replyIds: (bot.event_bindings ?? [])
               .filter((b) => b.target_type === 'pipeline')
               .map((b) => b.target_uuid),
@@ -192,6 +207,11 @@ export function SidebarDataProvider({
           name: kb.name,
           description: kb.description,
           emoji: kb.emoji,
+          initialized: kb.initialized,
+          retrievalMode: kb.retrieval_mode,
+          engineName: kb.knowledge_engine?.name
+            ? extractI18nObject(kb.knowledge_engine.name)
+            : undefined,
           updatedAt: kb.updated_at,
           supportsDocumentEditing:
             kb.initialized === true &&

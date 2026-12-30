@@ -125,7 +125,7 @@ export default function MCPLogs({ serverName }: { serverName: string }) {
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-auto bg-muted px-3 py-3 font-mono text-xs leading-relaxed sm:px-6"
+        className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-(--lb-radius-card) border border-border bg-muted/60 px-3 py-3 font-mono text-xs leading-relaxed sm:px-6"
       >
         {logs.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">

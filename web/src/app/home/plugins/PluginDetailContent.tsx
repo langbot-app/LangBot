@@ -9,17 +9,9 @@ import PluginComponentList from '@/app/home/plugins/components/plugin-installed/
 import PluginWebhooks from '@/app/home/plugins/components/plugin-installed/PluginWebhooks';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
-import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -39,10 +31,16 @@ import {
   Loader2,
   Puzzle,
   ShieldAlert,
-  Trash2,
   Upload,
 } from 'lucide-react';
-import { getCloudServiceClient } from '@/app/infra/http';
+import {
+  ExtensionDelete,
+  ExtensionHeading,
+  ExtensionTabs,
+  useExtensionTab,
+} from './components/extension-detail';
+import { AssistantAction } from '../components/assistant/AssistantAction';
+import { getCloudServiceClient, useCurrentWorkspace } from '@/app/infra/http';
 import { isNewerVersion } from '@/app/utils/versionCompare';
 import {
   pluginTaskKey,
@@ -83,7 +81,7 @@ function PluginNotReady({
   ) : (
     <div
       role="status"
-      className="flex items-center gap-2 rounded-lg border p-4 text-sm text-muted-foreground"
+      className="flex items-center gap-2 rounded-lg bg-muted p-4 text-sm text-muted-foreground"
     >
       <Loader2 className="size-4 animate-spin" />
       {t('plugins.notReady.starting')}
@@ -94,6 +92,14 @@ function PluginNotReady({
 export default function PluginDetailContent({ id }: { id: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canManage =
+    !!useCurrentWorkspace()?.permissions.includes('resource.manage');
+  const { tab, select } = useExtensionTab('docs');
+  const [configDirty, setConfigDirty] = useState(false);
+  const [openedSettings, setOpenedSettings] = useState(tab === 'config');
+  useEffect(() => {
+    if (tab === 'config') setOpenedSettings(true);
+  }, [tab]);
   const { plugins, setDetailEntityName, refreshPlugins } = useSidebarData();
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -123,6 +129,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
   // Same rule as the installed-plugin card menu: debug, local and GitHub
   // installs can be uploaded to the marketplace as-is.
   const canUploadToSpace =
+    canManage &&
     !!plugin &&
     (plugin.debug ||
       plugin.installSource === 'local' ||
@@ -337,37 +344,19 @@ export default function PluginDetailContent({ id }: { id: string }) {
       });
   }
 
-  const sourceBadge = plugin?.debug ? (
-    <Badge
-      variant="outline"
-      className="shrink-0 border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-300"
-    >
-      <Bug className="size-3.5" />
-      {t('plugins.debugging')}
-    </Badge>
-  ) : plugin?.installSource === 'github' ? (
-    <Badge
-      variant="outline"
-      className="shrink-0 border-transparent bg-(--lb-selection) text-xs text-(--lb-link)"
-    >
-      {t('plugins.fromGithub')}
-    </Badge>
-  ) : plugin?.installSource === 'local' ? (
-    <Badge
-      variant="outline"
-      className="shrink-0 border-emerald-500/25 bg-emerald-500/10 text-xs text-emerald-700 dark:text-emerald-300"
-    >
-      {t('plugins.fromLocal')}
-    </Badge>
-  ) : plugin?.installSource === 'marketplace' ? (
-    <Badge
-      variant="outline"
-      className="shrink-0 border-purple-400 text-[0.7rem] text-purple-400"
-    >
-      {t('plugins.fromMarketplace')}
-    </Badge>
-  ) : null;
-
+  const source =
+    pluginInfo?.debug || plugin?.debug ? (
+      <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+        <Bug className="size-3.5" />
+        {t('plugins.debugging')}
+      </span>
+    ) : installSource === 'github' ? (
+      t('plugins.fromGithub')
+    ) : installSource === 'local' ? (
+      t('plugins.fromLocal')
+    ) : installSource === 'marketplace' ? (
+      t('plugins.fromMarketplace')
+    ) : null;
   const componentBadges = pluginInfo && (
     <PluginComponentList
       components={pluginInfo.components.reduce<Record<string, number>>(
@@ -383,40 +372,6 @@ export default function PluginDetailContent({ id }: { id: string }) {
       useBadge
       t={t}
     />
-  );
-
-  const dangerZone = (
-    <Card className="border-destructive/50">
-      <CardHeader>
-        <CardTitle className="text-destructive">
-          {t('plugins.dangerZone')}
-        </CardTitle>
-        <CardDescription>{t('plugins.dangerZoneDescription')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <p className="text-sm font-medium">{t('plugins.deletePlugin')}</p>
-            <p className="text-sm text-muted-foreground">
-              {t('plugins.confirmDeletePlugin', {
-                author: pluginAuthor,
-                name: pluginName,
-              })}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            onClick={() => setShowDeleteConfirm(true)}
-            className="shrink-0"
-          >
-            <Trash2 className="mr-1.5 size-4" />
-            {t('common.delete')}
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
   );
 
   if (loadFailed)
@@ -443,148 +398,168 @@ export default function PluginDetailContent({ id }: { id: string }) {
     />
   );
 
-  const docsPanel = tombstone ? (
-    <p className="text-sm text-muted-foreground">
-      {t('pluginTombstone.docsUnavailable')}
-    </p>
-  ) : pluginReady ? (
-    <PluginReadme
-      key={`readme-${panelsKey}`}
-      pluginAuthor={pluginAuthor}
-      pluginName={pluginName}
-    />
-  ) : (
-    <PluginNotReady awaitingPermission={awaitingPermission} />
-  );
-
   const hasWebhooks = pluginInfo.components.some(
     (component) => component.manifest.manifest.kind === 'Webhook',
   );
+  const tabs: [string, string][] = [
+    ['docs', t('plugins.tabDocs')],
+    ['config', t('bots.configuration')],
+  ];
+  if (hasWebhooks && !tombstone)
+    tabs.push(['webhooks', t('pluginWebhooks.title')]);
+  if (logsSupported) tabs.push(['logs', t('plugins.tabLogs')]);
+  const active = tabs.some(([value]) => value === tab) ? tab : 'docs';
 
   return (
     <>
-      <div className="flex h-full flex-col">
-        <div className="flex shrink-0 flex-col gap-2 pb-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <h1 className="truncate text-xl font-semibold">{title}</h1>
-            {canUploadToSpace && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="order-last ml-auto shrink-0"
-                onClick={() => setShowSpaceUpload(true)}
-              >
-                <Upload className="mr-1.5 size-4" />
-                {t('plugins.spaceUpload.menuAction')}
-              </Button>
-            )}
-            {hasUpdate && !tombstone && (
-              <Button
-                type="button"
-                size="sm"
-                className="order-last ml-auto shrink-0"
-                onClick={() => setShowUpdateConfirm(true)}
-              >
-                <ArrowUp className="mr-1.5 size-4" />
-                {t('plugins.updateToVersion', { version: latestVersion })}
-              </Button>
-            )}
-            <Badge variant="outline" className="shrink-0 text-[0.7rem]">
-              <Puzzle className="size-3.5" />
-              {t('market.typePlugin')}
-            </Badge>
-            {installedVersion && (
-              <Badge
-                variant="outline"
-                className="shrink-0 font-mono text-[0.7rem]"
-                title={t('plugins.installedVersion', {
-                  version: installedVersion,
-                })}
-              >
-                v{installedVersion}
-              </Badge>
-            )}
-            {sourceBadge}
-            {componentBadges}
-          </div>
-          {description && (
-            <p className="line-clamp-2 text-sm text-muted-foreground">
-              {description}
-            </p>
-          )}
+      <div className="@container mx-auto h-full min-w-0 w-full max-w-[1104px] overflow-y-auto overscroll-contain">
+        <div className="flex min-h-full min-w-0 flex-col px-1 pt-3 pb-6 @lg:px-5 @lg:pt-6">
+          <ExtensionHeading
+            title={title}
+            description={description}
+            type={t('market.typePlugin')}
+            icon={Puzzle}
+            iconUrl={plugin?.iconURL}
+            metadata={
+              <>
+                {installedVersion && (
+                  <span
+                    title={t('plugins.installedVersion', {
+                      version: installedVersion,
+                    })}
+                  >
+                    v{installedVersion}
+                  </span>
+                )}
+                {source}
+              </>
+            }
+            actions={
+              <>
+                {pluginReady && !configDirty && (
+                  <AssistantAction task="configure" />
+                )}
+                {canUploadToSpace && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowSpaceUpload(true)}
+                  >
+                    <Upload />
+                    {t('plugins.spaceUpload.menuAction')}
+                  </Button>
+                )}
+                {canManage && hasUpdate && !tombstone && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowUpdateConfirm(true)}
+                  >
+                    <ArrowUp />
+                    {t('plugins.updateToVersion', { version: latestVersion })}
+                  </Button>
+                )}
+              </>
+            }
+          />
           <PluginCompatibilityWarning
             compatibility={pluginInfo.compatibility}
             context="installed"
-            className="mt-1"
+            className="mb-4"
           />
-        </div>
-
-        <div className="flex min-h-0 max-w-full flex-1 flex-col gap-6 overflow-y-auto overscroll-none md:flex-row md:overflow-hidden">
-          <div className="min-w-0 max-w-full space-y-4 pb-6 md:min-h-0 md:w-[380px] md:flex-shrink-0 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none xl:w-[420px]">
-            {tombstonePanel ||
-              (pluginReady ? (
-                <PluginForm
-                  key={`form-${panelsKey}`}
-                  pluginAuthor={pluginAuthor}
-                  pluginName={pluginName}
-                  onFormSubmit={handleFormSubmit}
-                />
-              ) : (
+          <Tabs
+            value={active}
+            onValueChange={select}
+            className="min-w-0 flex-1 gap-0"
+          >
+            <ExtensionTabs tabs={tabs} />
+            <TabsContent
+              value="docs"
+              forceMount
+              className="min-w-0 space-y-4 data-[state=inactive]:hidden"
+            >
+              {tombstonePanel}
+              {active === 'docs' && !pluginReady && !tombstone && (
                 <PluginNotReady awaitingPermission={awaitingPermission} />
-              ))}
-            {hasWebhooks && !tombstone && (
-              <PluginWebhooks
-                key={`webhooks-${panelsKey}`}
-                pluginAuthor={pluginAuthor}
-                pluginName={pluginName}
+              )}
+              {!!pluginInfo.components.length && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {componentBadges}
+                </div>
+              )}
+              <PluginPermissions
+                author={pluginAuthor}
+                name={pluginName}
+                onChange={() => void reloadUntilMounted()}
               />
-            )}
-            <PluginPermissions
-              author={pluginAuthor}
-              name={pluginName}
-              onChange={() => void reloadUntilMounted()}
-            />
-            {dangerZone}
-          </div>
-          <div className="hidden w-px shrink-0 bg-border md:block" />
-          <div className="flex min-w-0 flex-1 flex-col pb-6 md:min-h-0 md:overflow-hidden">
-            {logsSupported ? (
-              <Tabs
-                defaultValue="docs"
-                className="flex min-h-0 flex-1 flex-col"
-              >
-                <TabsList className="mb-2 shrink-0">
-                  <TabsTrigger value="docs" className="flex-none px-4">
-                    {t('plugins.tabDocs')}
-                  </TabsTrigger>
-                  <TabsTrigger value="logs" className="flex-none px-4">
-                    {t('plugins.tabLogs')}
-                  </TabsTrigger>
-                </TabsList>
-                <TabsContent
-                  value="docs"
-                  className="min-h-0 flex-1 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none"
-                >
-                  {docsPanel}
-                </TabsContent>
-                <TabsContent
-                  value="logs"
-                  className="min-h-0 flex-1 md:overflow-hidden"
-                >
-                  <PluginLogs
-                    key={`logs-${panelsKey}`}
+              {tombstone ? (
+                <p className="text-sm text-muted-foreground">
+                  {t('pluginTombstone.docsUnavailable')}
+                </p>
+              ) : (
+                pluginReady &&
+                active === 'docs' && (
+                  <PluginReadme
+                    key={`readme-${panelsKey}`}
                     pluginAuthor={pluginAuthor}
                     pluginName={pluginName}
                   />
-                </TabsContent>
-              </Tabs>
-            ) : (
-              <div className="min-h-0 flex-1 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none">
-                {docsPanel}
-              </div>
+                )
+              )}
+            </TabsContent>
+            {/* Keep a visited editor alive while checking docs or logs. */}
+            <TabsContent
+              value="config"
+              forceMount
+              className="mx-auto w-full max-w-3xl space-y-6 data-[state=inactive]:hidden"
+            >
+              {!pluginReady
+                ? active === 'config' &&
+                  !tombstone && (
+                    <PluginNotReady awaitingPermission={awaitingPermission} />
+                  )
+                : (openedSettings || active === 'config') && (
+                    <fieldset className="min-w-0" disabled={!canManage}>
+                      <PluginForm
+                        key={`form-${panelsKey}`}
+                        pluginAuthor={pluginAuthor}
+                        pluginName={pluginName}
+                        onDirtyChange={setConfigDirty}
+                        onFormSubmit={handleFormSubmit}
+                      />
+                    </fieldset>
+                  )}
+              {canManage && (
+                <ExtensionDelete
+                  title={t('plugins.deletePlugin')}
+                  hint={t('plugins.dangerZoneDescription')}
+                  onDelete={() => setShowDeleteConfirm(true)}
+                />
+              )}
+            </TabsContent>
+            {hasWebhooks && !tombstone && (
+              <TabsContent value="webhooks" className="min-w-0">
+                <PluginWebhooks
+                  key={`webhooks-${panelsKey}`}
+                  pluginAuthor={pluginAuthor}
+                  pluginName={pluginName}
+                />
+              </TabsContent>
             )}
-          </div>
+            {logsSupported && (
+              <TabsContent
+                value="logs"
+                className="h-[max(24rem,calc(100dvh-22rem))] min-w-0 flex-none overflow-hidden"
+              >
+                <PluginLogs
+                  key={`logs-${panelsKey}`}
+                  pluginAuthor={pluginAuthor}
+                  pluginName={pluginName}
+                />
+              </TabsContent>
+            )}
+          </Tabs>
         </div>
       </div>
 

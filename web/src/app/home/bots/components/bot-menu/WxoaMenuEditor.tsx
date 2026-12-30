@@ -1145,7 +1145,7 @@ function ButtonFields({
                   'flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors hover:bg-accent disabled:cursor-default',
                   active
                     ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                    : 'border-border',
+                    : 'border-input',
                   type === 'unsupported' &&
                     'border-amber-500/40 bg-amber-500/5',
                 )}

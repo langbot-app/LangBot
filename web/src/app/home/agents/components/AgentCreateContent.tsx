@@ -114,8 +114,8 @@ function PurposePicker({
           if (value) onChange(value as AgentKind);
         }}
         aria-label={t('processorUx.question')}
-        spacing={3}
-        className="grid w-full items-stretch gap-3 @lg/flow:grid-cols-2"
+        spacing={1}
+        className="grid w-full items-stretch gap-2"
       >
         {kinds.map((value) => {
           const option = TYPE_DETAILS[value];
@@ -125,25 +125,44 @@ function PurposePicker({
               key={value}
               value={value}
               data-processor-kind={value}
-              className="h-auto min-w-0 flex-col items-start justify-start gap-2 rounded-2xl border bg-card p-4 text-left whitespace-normal shadow-none hover:bg-accent/50 hover:text-foreground data-[state=on]:border-(--lb-active-border) data-[state=on]:bg-(--lb-selection) data-[state=on]:text-foreground @lg/flow:p-5"
+              className="h-auto min-h-20 min-w-0 justify-start gap-4 rounded-(--lb-radius-button) border border-transparent data-[state=on]:border-primary/35 p-3 text-left whitespace-normal shadow-none hover:bg-muted hover:text-foreground data-[state=on]:bg-(--lb-selection) data-[state=on]:text-foreground @lg/flow:px-5 @lg/flow:py-4"
             >
-              <span className="flex w-full items-center gap-2.5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-(--lb-link)">
-                  <Icon aria-hidden className="size-5" />
-                </span>
-                <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-base font-medium wrap-anywhere">
-                  {t(option.title)}
-                  {value === 'workflow' && <BetaBadge />}
-                </span>
-                {value === kind && (
-                  <Check
-                    aria-hidden
-                    className="ml-auto size-4 shrink-0 text-(--lb-link)"
+              <span className="grid size-9 shrink-0 place-items-center text-(--lb-link)">
+                {value === 'workflow' || value === 'command_processor' ? (
+                  <Icon aria-hidden className="size-6" />
+                ) : (
+                  <img
+                    src={
+                      '/brand/' +
+                      (value === 'pipeline'
+                        ? 'chat'
+                        : value === 'agent'
+                          ? 'bots'
+                          : 'extensions') +
+                      '.svg'
+                    }
+                    alt=""
+                    className="size-9"
                   />
                 )}
               </span>
-              <span className="text-sm font-normal leading-relaxed text-pretty text-muted-foreground">
-                {t('processorUx.' + option.purpose)}
+              <span className="min-w-0 flex-1 space-y-1">
+                <span className="flex flex-wrap items-center gap-1.5 font-medium wrap-anywhere">
+                  {t(option.title)}
+                  {value === 'workflow' && <BetaBadge />}
+                </span>
+                <span className="block text-sm font-normal leading-relaxed text-pretty text-muted-foreground">
+                  {t('processorUx.' + option.purpose)}
+                </span>
+              </span>
+              <span
+                className={cn(
+                  'grid size-5 shrink-0 place-items-center rounded-full border',
+                  value === kind &&
+                    'border-primary bg-primary text-primary-foreground',
+                )}
+              >
+                {value === kind && <Check className="size-3.5" aria-hidden />}
               </span>
             </ToggleGroupItem>
           );
@@ -158,7 +177,7 @@ function PurposePicker({
           <ChevronDown className="size-4 group-open:rotate-180" />
         </summary>
         {showDiagram && (
-          <div className="mt-3 overflow-hidden rounded-2xl border bg-card">
+          <div className="mt-3 overflow-hidden rounded-(--lb-radius-card) bg-muted">
             <Suspense
               fallback={
                 <Loader2 className="mx-auto my-8 size-5 animate-spin" />
@@ -473,7 +492,7 @@ export default function AgentCreateContent({
               onSubmit={form.handleSubmit(handleSubmit)}
               className="space-y-5"
             >
-              <div className="space-y-5 rounded-2xl border bg-card p-4 sm:p-6">
+              <div className="space-y-6 rounded-(--lb-radius-card) bg-muted p-4 @lg/flow:p-6 [&_input]:bg-card [&_[role=combobox]]:bg-card">
                 <div className="flex items-start gap-3">
                   <FormField
                     control={form.control}

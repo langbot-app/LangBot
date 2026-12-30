@@ -197,14 +197,11 @@ function WorkspaceMonitor() {
             <span className="font-mono text-muted-foreground">{total}</span>
           </p>
           {!connected && (
-            <p
-              className="border-t px-4 py-2 text-xs text-amber-600"
-              role="status"
-            >
+            <p className="px-4 py-2 text-xs text-amber-600" role="status">
               {t('inflight.reconnecting')}
             </p>
           )}
-          <div className="max-h-[min(420px,55dvh)] overflow-y-auto border-t">
+          <div className="max-h-[min(420px,55dvh)] overflow-y-auto">
             {rows.length === 0 && connected && (
               <div
                 className="flex flex-col items-center gap-2 px-4 py-8 text-muted-foreground"
@@ -241,7 +238,7 @@ function WorkspaceMonitor() {
               return (
                 <div
                   key={keyOf(row)}
-                  className={`${styles.task} ${leaving ? styles.leaving : ''} border-b px-3 py-2 last:border-b-0`}
+                  className={`${styles.task} ${leaving ? styles.leaving : ''} rounded-lg px-3 py-2 hover:bg-muted`}
                 >
                   <div className="flex items-center gap-2">
                     <span
@@ -293,7 +290,7 @@ function WorkspaceMonitor() {
             })}
           </div>
           {(truncated || rows.length > 20) && (
-            <p className="border-t px-4 py-2 text-xs text-muted-foreground">
+            <p className="px-4 py-2 text-xs text-muted-foreground">
               {t('inflight.limited')}
             </p>
           )}

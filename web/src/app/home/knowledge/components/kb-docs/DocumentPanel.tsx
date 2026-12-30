@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type ComponentProps,
 } from 'react';
+import { AssistantAction } from '@/app/home/components/assistant/AssistantAction';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -764,19 +765,24 @@ export default function DocumentPanel({
                   )
                 : t('knowledge.documentsTab.parseFailed')}
             </p>
-            {file.status === 'interrupted' &&
-              canManage &&
-              supportsDocuments && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="mt-3"
-                  onClick={() => onDelete(file)}
-                >
-                  {t('knowledge.documentsTab.cleanup')}
-                </Button>
-              )}
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              <AssistantAction
+                task="diagnose"
+                reference={t('knowledgeTasks.fileRef', { id: file.uuid })}
+              />
+              {file.status === 'interrupted' &&
+                canManage &&
+                supportsDocuments && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onDelete(file)}
+                  >
+                    {t('knowledge.documentsTab.cleanup')}
+                  </Button>
+                )}
+            </div>
           </div>
         ) : file && ['pending', 'processing'].includes(file.status) ? (
           <EntityLoadState />

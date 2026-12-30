@@ -116,7 +116,7 @@ export default function VersionsDialog({
                 return (
                   <li
                     key={version.version}
-                    className="flex items-center gap-3 rounded-lg border px-3 py-2.5"
+                    className="flex items-center gap-3 rounded-(--lb-radius-button) px-3 py-3 transition-colors hover:bg-muted"
                   >
                     <span className="w-9 shrink-0 text-sm font-medium tabular-nums text-muted-foreground">
                       v{version.version}

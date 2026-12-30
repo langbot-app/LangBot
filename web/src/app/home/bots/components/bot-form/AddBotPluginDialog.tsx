@@ -364,7 +364,7 @@ export default function AddBotPluginDialog({
               <Label
                 key={item.id}
                 data-addable-plugin={item.id}
-                className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 font-normal leading-normal hover:bg-accent"
+                className="flex cursor-pointer items-center gap-3 rounded-xl p-3 font-normal leading-normal hover:bg-accent"
               >
                 <Checkbox
                   checked={selected.includes(item.id)}
@@ -380,7 +380,7 @@ export default function AddBotPluginDialog({
                   author={item.author}
                   name={item.name}
                   alt=""
-                  className="size-10 shrink-0 rounded-lg border bg-muted object-cover"
+                  className="size-10 shrink-0 rounded-xl bg-muted object-cover"
                 />
                 <span className="min-w-0 flex-1 space-y-1">
                   <span className="block truncate font-medium">
@@ -437,7 +437,7 @@ export default function AddBotPluginDialog({
                   <div
                     key={id}
                     data-market-plugin={id}
-                    className="flex items-center gap-3 rounded-lg border p-3"
+                    className="flex items-center gap-3 rounded-xl p-3"
                   >
                     <img
                       src={getCloudServiceClientSync().resolveMarketplaceIconURL(
@@ -447,7 +447,7 @@ export default function AddBotPluginDialog({
                         plugin.icon,
                       )}
                       alt=""
-                      className="size-10 shrink-0 rounded-lg border bg-muted object-cover"
+                      className="size-10 shrink-0 rounded-xl bg-muted object-cover"
                     />
                     <span className="min-w-0 flex-1 space-y-1">
                       <span className="flex min-w-0 items-baseline gap-2">

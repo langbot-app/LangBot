@@ -25,7 +25,7 @@ export function MessageDetailsCard({ details }: MessageDetailsCardProps) {
   }, [details.message?.variables]);
 
   return (
-    <div className="space-y-4 pl-8 border-l-2 border-border ml-4">
+    <div className="space-y-4 sm:pl-8">
       {/* Context Info Section */}
       {details.message && (
         <Card className="bg-muted rounded-lg border-0 p-3 gap-0">

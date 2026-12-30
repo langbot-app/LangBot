@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import styles from '../../plugins.module.css';
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -17,16 +18,15 @@ export interface ChipOption {
   icon?: LucideIcon | null;
 }
 
-/**
- * Extension type picker for the marketplace (LANG-439 redesign): four peer
- * types as tiles with a one-line description and live count.
- */
+/** Mirror the segmented selector in Space's catalog without a second row of descriptions. */
 export function MarketTypeTiles({
   options,
   value,
   onChange,
+  className,
 }: {
   options: TypeTileOption[];
+  className?: string;
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -34,7 +34,13 @@ export function MarketTypeTiles({
   // switch on click so Enter/Space work and touch scrolling is not hijacked.
   const pressedByMouse = useRef(false);
   return (
-    <div className="grid w-full grid-cols-2 gap-2 @xl/market:grid-cols-4 @3xl/market:gap-3">
+    <div
+      className={cn(
+        styles.catalogChoices,
+        'flex min-w-0 gap-1 overflow-x-auto p-1',
+        className,
+      )}
+    >
       {options.map((o) => {
         const Icon = o.icon;
         const active = value === o.value;
@@ -53,24 +59,11 @@ export function MarketTypeTiles({
             onClick={(e) => {
               if (e.detail === 0 || !pressedByMouse.current) onChange(o.value);
             }}
-            className={cn(
-              'h-auto min-w-0 select-none justify-start gap-2 whitespace-normal rounded-(--lb-radius-card) border p-2 text-left font-normal @4xl/market:gap-3 @4xl/market:p-3',
-              active
-                ? 'border-ring bg-(--lb-selection) text-(--lb-link) hover:bg-(--lb-selection) hover:text-(--lb-link)'
-                : 'border-transparent bg-muted hover:bg-accent',
-            )}
+            title={o.description}
+            className="flex-auto shrink-0 select-none justify-center gap-1.5 px-2 @lg/market:px-3"
           >
-            <span className="flex size-7 shrink-0 items-center justify-center @4xl/market:size-9">
-              <Icon className="size-5" strokeWidth={1.75} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex items-baseline gap-1.5">
-                <span className="truncate text-sm font-medium">{o.label}</span>
-              </span>
-              <span className="mt-0.5 hidden text-xs text-muted-foreground @4xl/market:line-clamp-2">
-                {o.description}
-              </span>
-            </span>
+            <Icon className="hidden @lg/market:block" strokeWidth={1.75} />
+            <span className="text-sm font-medium">{o.label}</span>
           </Button>
         );
       })}
@@ -93,12 +86,12 @@ export function MarketChipRow({
   return (
     <ToggleGroup
       type="single"
-      variant="outline"
+      variant="default"
       size="sm"
       spacing={2}
       value={value}
       onValueChange={(v) => v && onChange(v)}
-      className="scrollbar-hide w-full justify-start overflow-x-auto"
+      className={cn(styles.catalogChoices, 'w-max shrink-0 justify-start')}
     >
       {options.map((o) => {
         const Icon = o.icon;
@@ -108,8 +101,8 @@ export function MarketChipRow({
             value={o.value}
             aria-label={o.label}
             className={cn(
-              'shrink-0 px-3 data-[state=on]:border-ring',
-              size === 'sm' ? 'h-6 text-[11px]' : 'h-7 text-xs',
+              'shrink-0 cursor-pointer px-3',
+              size === 'sm' ? 'text-xs' : 'text-sm',
             )}
           >
             {Icon && <Icon className="size-3.5" />}

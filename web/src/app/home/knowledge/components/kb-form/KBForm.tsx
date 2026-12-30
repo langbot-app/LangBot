@@ -821,7 +821,7 @@ export default function KBForm({
       <Collapsible
         open={advancedOpen}
         onOpenChange={setAdvancedOpen}
-        className="border-t pt-2"
+        className="pt-1"
       >
         <CollapsibleTrigger asChild>
           <Button
@@ -933,7 +933,7 @@ export default function KBForm({
         control={form.control}
         name="retain_originals"
         render={({ field }) => (
-          <FormItem className="flex items-center justify-between gap-4 not-first:border-t not-first:pt-4">
+          <FormItem className="flex items-center justify-between gap-4">
             <div className="space-y-1">
               <FormLabel>{t('knowledge.retainOriginals')}</FormLabel>
               <FormDescription className="text-xs leading-5">
@@ -956,7 +956,7 @@ export default function KBForm({
         />
       )}
       {indexParameters && (
-        <div className="space-y-4 border-t pt-5">
+        <div className="space-y-4 pt-2">
           {readonlyHint}
           {indexParameters}
         </div>
@@ -1090,7 +1090,7 @@ export default function KBForm({
           </Alert>
         )}
         <fieldset
-          className="@container/settings min-w-0 divide-y"
+          className="@container/settings min-w-0"
           disabled={busy || engineUnavailable}
         >
           <SettingsSection
@@ -1292,13 +1292,13 @@ function CreateKnowledge({
           )}
           {review && engine && (
             <div className="space-y-5">
-              <div className="space-y-3 rounded-2xl border bg-card p-5 text-sm wrap-anywhere">
+              <div className="space-y-4 rounded-(--lb-radius-card) bg-muted p-5 text-sm wrap-anywhere">
                 {description?.trim() && (
                   <p>
                     {emoji} {description.trim()}
                   </p>
                 )}
-                <div className="flex flex-wrap justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-muted-foreground">
                     {t('knowledge.knowledgeEngine')}
                   </span>
@@ -1314,7 +1314,7 @@ function CreateKnowledge({
                     ].map(([label, enabled]) => (
                       <div
                         key={String(label)}
-                        className="flex flex-wrap justify-between gap-2"
+                        className="flex flex-wrap items-center justify-between gap-2"
                       >
                         <span className="text-muted-foreground">{label}</span>
                         <span>
@@ -1323,7 +1323,7 @@ function CreateKnowledge({
                       </div>
                     ))}
                     {!vectorEnabled && (
-                      <p className="border-t pt-3 text-muted-foreground">
+                      <p className="text-muted-foreground">
                         {t('resourceUx.fullText')}
                       </p>
                     )}
@@ -1339,7 +1339,7 @@ function CreateKnowledge({
                     <Button
                       variant="ghost"
                       type="button"
-                      className="group -ml-2 px-2"
+                      className="group h-auto min-h-10 w-full justify-start rounded-(--lb-radius-button) px-3"
                     >
                       <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
                       {t('knowledge.page.indexing')}

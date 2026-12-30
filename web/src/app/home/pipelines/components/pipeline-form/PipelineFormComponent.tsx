@@ -1,3 +1,4 @@
+import { useDebugGuideTarget } from '@/app/home/components/processor-detail/use-debug-guide-target';
 import { useSnapshotDirty } from '@/app/infra/hooks/useSnapshotDirty';
 import GuidedTour, {
   type GuidedTourStep,
@@ -70,7 +71,7 @@ interface PipelineFormComponentProps {
   /** The bot's reply tab edits only the AI section of this Chat. */
   replyOnly?: boolean;
   onRunnerAvailableChange?: (available: boolean) => void;
-  onFinish: (previous?: string, next?: string) => void;
+  onFinish: (previous?: string, next?: string, config?: object) => void;
   onNewPipelineCreated?: (pipelineId: string) => void;
   onDeletePipeline?: () => void;
   onCancel?: () => void;
@@ -119,6 +120,10 @@ const PipelineFormComponent = forwardRef<
   ref,
 ) {
   const { t } = useTranslation();
+  const debugTarget = useDebugGuideTarget(
+    guideEnabled && debugGuideEnabled,
+    '[data-guide="pipeline-form-debug"]',
+  );
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showCopyConfirm, setShowCopyConfirm] = useState(false);
   const [isDefaultPipeline, setIsDefaultPipeline] = useState<boolean>(false);
@@ -165,7 +170,7 @@ const PipelineFormComponent = forwardRef<
         ? [
             {
               id: 'debug',
-              target: '[data-guide="pipeline-form-debug"]',
+              target: debugTarget,
               title: t('guidedTour.pipeline.debug.title'),
               description: t('guidedTour.pipeline.debug.description'),
             },
@@ -188,7 +193,7 @@ const PipelineFormComponent = forwardRef<
         description: t('guidedTour.pipeline.save.description'),
       },
     ];
-  }, [t, debugGuideEnabled, monitoringGuideEnabled]);
+  }, [t, debugGuideEnabled, debugTarget, monitoringGuideEnabled]);
   const [aiConfigTabSchema, setAIConfigTabSchema] =
     useState<PipelineConfigTab>();
   const [speechConfigTabSchema, setSpeechConfigTabSchema] =
@@ -472,7 +477,7 @@ const PipelineFormComponent = forwardRef<
       revision.current = result?.revision ?? previous;
       savedSnapshotRef.current = submittedSnapshot;
       refreshDirty();
-      onFinish(previous, result?.revision);
+      onFinish(previous, result?.revision, realConfig);
       toast.success(t('pipelines.saveSuccess'));
       return true;
     } catch (err) {
@@ -763,7 +768,7 @@ const PipelineFormComponent = forwardRef<
                         )}
 
                         {isEditMode && (
-                          <div className="flex items-center justify-between rounded-lg border p-4">
+                          <div className="flex items-center justify-between py-4">
                             <div className="space-y-0.5">
                               <p className="text-sm font-medium">
                                 {t('pipelines.copyPipelineAction')}
@@ -788,7 +793,7 @@ const PipelineFormComponent = forwardRef<
 
                     {/* Danger Zone (edit mode only) */}
                     {isEditMode && (
-                      <Card className="border-destructive/50">
+                      <Card className="border border-destructive/50">
                         <CardHeader>
                           <CardTitle className="text-destructive">
                             {t('pipelines.dangerZone')}
@@ -871,7 +876,7 @@ const PipelineFormComponent = forwardRef<
           </form>
           {/* Button bar pinned to bottom */}
           {showButtons && (
-            <div className="flex justify-end items-center gap-2 pt-4 border-t mb-0 sticky bottom-0 z-10">
+            <div className="flex justify-end items-center gap-2 pt-4 bg-background mb-0 sticky bottom-0 z-10">
               {isEditMode && hasUnsavedChanges && (
                 <div className="text-amber-600 dark:text-amber-400 text-sm flex items-center gap-1.5 mr-auto">
                   <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-500" />

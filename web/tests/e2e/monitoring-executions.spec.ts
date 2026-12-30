@@ -78,13 +78,21 @@ test('loads external input images and previews without sending a referrer', asyn
   await expect
     .poll(() => thumbnail.evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBe(1);
-  await thumbnail.click();
+  const trigger = page.getByRole('button', {
+    name: 'Message attachment',
+    exact: true,
+  });
+  await trigger.focus();
+  await trigger.press('Enter');
   const preview = page.getByRole('img', { name: 'Preview', exact: true });
   await expect(preview).toBeVisible();
   await expect
     .poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBe(1);
   expect(referrers).toEqual([undefined, undefined]);
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+  await expect(thumbnail).toBeVisible();
 });
 
 test('loads collapsed history on demand, retries and pages without reloading it on reopen', async ({

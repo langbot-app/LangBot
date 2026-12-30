@@ -78,6 +78,10 @@ test('MCP creation validates each step and preserves the URL on Back', async ({
   });
   await page.goto('/home/mcp?id=new');
   const flow = page.locator('[data-create-flow]');
+  await expect(flow.locator('ol')).toHaveAttribute(
+    'aria-label',
+    /^Step 1 of \d+$/,
+  );
   const next = flow.getByRole('button', { name: 'Next', exact: true });
   const url = flow.locator('input[name=url]');
   const name = flow.locator('input[name=name]');

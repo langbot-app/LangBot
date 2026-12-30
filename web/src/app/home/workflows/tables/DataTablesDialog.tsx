@@ -104,14 +104,14 @@ export default function DataTablesDialog({
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="flex h-[min(44rem,90vh)] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 p-0 sm:max-w-5xl">
-          <DialogHeader className="border-b px-5 py-4">
+          <DialogHeader className="px-5 py-4">
             <DialogTitle>{t('workflows.tables.title')}</DialogTitle>
             <DialogDescription>
               {t('workflows.tables.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-            <aside className="flex shrink-0 flex-col gap-2 border-b p-3 md:w-56 md:border-r md:border-b-0">
+            <aside className="flex shrink-0 flex-col gap-2 bg-muted/60 p-3 md:w-56">
               <Button
                 size="sm"
                 className="w-full"
@@ -296,7 +296,7 @@ function TableRows({
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-medium">{table.name}</h3>
           <p className="truncate text-xs text-muted-foreground">
@@ -373,7 +373,7 @@ function TableRows({
         )}
       </div>
       {total > PAGE && (
-        <div className="flex items-center justify-end gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
+        <div className="flex items-center justify-end gap-2 px-4 py-3 text-xs text-muted-foreground">
           {offset + 1}–{Math.min(total, offset + PAGE)} / {total}
           <Button
             size="sm"

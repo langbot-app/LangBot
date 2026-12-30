@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import EntityLoadState from '@/components/EntityLoadState';
 import { useState, useEffect, useRef } from 'react';
 import { ApiRespPluginConfig } from '@/app/infra/entities/api';
@@ -5,14 +6,6 @@ import { Plugin } from '@/app/infra/entities/plugin';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 
@@ -44,7 +37,9 @@ export default function PluginForm({
   pluginAuthor,
   pluginName,
   onFormSubmit,
+  onDirtyChange,
 }: {
+  onDirtyChange?: (dirty: boolean) => void;
   pluginAuthor: string;
   pluginName: string;
   onFormSubmit: (timeout?: number) => void;
@@ -54,9 +49,13 @@ export default function PluginForm({
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [pluginInfo, setPluginInfo] = useState<Plugin>();
   const [pluginConfig, setPluginConfig] = useState<ApiRespPluginConfig>();
+  const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(dirty);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   const [isSaving, setIsLoading] = useState(false);
   const [conflict, setConflict] = useState(false);
   const revision = useRef<string | undefined>(undefined);
+  const initialValues = useRef<string | undefined>(undefined);
   const currentFormValues = useRef<object>({});
   const uploadedFileKeys = useRef<Set<string>>(new Set());
   const initialFileKeys = useRef<Set<string>>(new Set());
@@ -64,6 +63,8 @@ export default function PluginForm({
   useEffect(() => {
     let cancelled = false;
     setLoadFailed(false);
+    setDirty(false);
+    initialValues.current = undefined;
     setConflict(false);
     revision.current = undefined;
     setPluginInfo(undefined);
@@ -142,6 +143,8 @@ export default function PluginForm({
 
       await Promise.all(deletePromises);
 
+      initialValues.current = JSON.stringify(currentFormValues.current);
+      setDirty(false);
       toast.success(t('plugins.saveConfigSuccessNormal'));
       onFormSubmit(1000);
     } catch (error) {
@@ -162,58 +165,54 @@ export default function PluginForm({
   if (!pluginInfo || !pluginConfig) return <EntityLoadState />;
 
   return (
-    <div className="min-w-0 max-w-full space-y-4">
-      <Card className="min-w-0 overflow-x-hidden">
-        <CardHeader>
-          <CardTitle>{t('plugins.pluginConfig')}</CardTitle>
-          <CardDescription>{t('plugins.saveConfig')}</CardDescription>
-        </CardHeader>
-        <CardContent className="min-w-0 overflow-x-hidden">
-          {pluginInfo.manifest.manifest.spec.config.length > 0 ? (
-            <DynamicFormComponent
-              itemConfigList={pluginInfo.manifest.manifest.spec.config}
-              initialValues={pluginConfig.config as Record<string, object>}
-              onSubmit={(values) => {
-                // 只保存表单值的引用,不触发状态更新
-                currentFormValues.current = values;
-              }}
-              onFileUploaded={(fileKey) => {
-                // 追踪上传的文件
-                uploadedFileKeys.current.add(fileKey);
-              }}
-            />
-          ) : (
-            <div className="text-sm text-muted-foreground">
-              {t('plugins.pluginNoConfig')}
-            </div>
+    <section className="min-w-0 max-w-full space-y-5 pt-4">
+      <h2 className="text-lg font-semibold">{t('plugins.pluginConfig')}</h2>
+      {pluginInfo.manifest.manifest.spec.config.length > 0 ? (
+        <DynamicFormComponent
+          itemConfigList={pluginInfo.manifest.manifest.spec.config}
+          initialValues={pluginConfig.config as Record<string, object>}
+          onSubmit={(values) => {
+            // Dynamic form defaults may differ from the raw API payload.
+            currentFormValues.current = values;
+            const serialized = JSON.stringify(values);
+            initialValues.current ??= serialized;
+            setDirty(initialValues.current !== serialized);
+          }}
+          onFileUploaded={(fileKey) => {
+            // Track uploaded files.
+            uploadedFileKeys.current.add(fileKey);
+          }}
+        />
+      ) : (
+        <div className="text-sm text-muted-foreground">
+          {t('plugins.pluginNoConfig')}
+        </div>
+      )}
+      {pluginInfo.manifest.manifest.spec.config.length > 0 && (
+        <div className="flex flex-wrap justify-end gap-2">
+          {conflict && (
+            <>
+              <p role="alert" className="w-full text-sm text-destructive">
+                {t('plugins.configConflict')}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setLoadAttempt((n) => n + 1)}
+              >
+                {t('plugins.reloadConfig')}
+              </Button>
+            </>
           )}
-        </CardContent>
-        {pluginInfo.manifest.manifest.spec.config.length > 0 && (
-          <CardFooter className="flex-wrap justify-end gap-2">
-            {conflict && (
-              <>
-                <p role="alert" className="w-full text-sm text-destructive">
-                  {t('plugins.configConflict')}
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setLoadAttempt((n) => n + 1)}
-                >
-                  {t('plugins.reloadConfig')}
-                </Button>
-              </>
-            )}
-            <Button
-              type="submit"
-              onClick={() => handleSubmit()}
-              disabled={isSaving || conflict}
-            >
-              {isSaving ? t('plugins.saving') : t('plugins.saveConfig')}
-            </Button>
-          </CardFooter>
-        )}
-      </Card>
-    </div>
+          <Button
+            type="submit"
+            onClick={() => handleSubmit()}
+            disabled={isSaving || conflict}
+          >
+            {isSaving ? t('plugins.saving') : t('plugins.saveConfig')}
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }

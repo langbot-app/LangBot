@@ -62,7 +62,7 @@ export function CreateFlow({
             {step + 1} / {steps.length}
           </span>
           <span className="sr-only">
-            {t('sidebarGuide.progress', {
+            {t('guidedTour.progress', {
               current: step + 1,
               total: steps.length,
             })}
@@ -71,7 +71,7 @@ export function CreateFlow({
         </div>
         <ol
           className="hidden min-w-0 flex-1 items-center gap-2 text-sm @xl/flow:flex"
-          aria-label={t('sidebarGuide.progress', {
+          aria-label={t('guidedTour.progress', {
             current: step + 1,
             total: steps.length,
           })}
@@ -189,11 +189,11 @@ export function CreateChoice({
         'group flex w-full min-w-0 cursor-pointer items-center gap-4 rounded-2xl border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 sm:p-5',
         selected
           ? 'border-(--lb-active-border) bg-(--lb-selection)'
-          : 'bg-card enabled:hover:border-(--lb-active-border) enabled:hover:bg-accent/50',
+          : 'border-transparent bg-muted enabled:hover:bg-(--lb-selection)',
       )}
     >
       {icon && (
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-(--lb-link) [&>svg]:size-5">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-background text-(--lb-link) [&>svg]:size-5">
           {icon}
         </span>
       )}

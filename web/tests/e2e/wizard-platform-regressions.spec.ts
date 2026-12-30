@@ -89,6 +89,9 @@ async function createDraftBot(page: Page, adapterLabel: string) {
   await page.locator('input[name="name"]').fill(`${adapterLabel} Bot`);
   await page.getByRole('button', { name: /^Create draft$/ }).click();
   await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+  await expect(page.getByTestId('bot-overview')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Start$/ })).toHaveCount(0);
+  await page.getByTestId('open-platform').click();
 }
 
 test.describe('wizard and QR platform regressions', () => {

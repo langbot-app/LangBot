@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Star, Pause, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
+import styles from '../../plugins.module.css';
 import { Button } from '@/components/ui/button';
 import PluginMarketCardComponent from './plugin-market-card/PluginMarketCardComponent';
 import { PluginMarketCardVO } from './plugin-market-card/PluginMarketCardVO';
@@ -19,8 +20,6 @@ export interface RecommendationList {
   sort_order: number;
   plugins: PluginV4[];
 }
-
-// Match the main plugin grid: auto-fill columns with a 20rem minimum width
 
 function pluginToVO(
   plugin: PluginV4,
@@ -72,7 +71,6 @@ function RecommendationListRow({
   onInstall,
   installDisabled,
   installDisabledTooltip,
-  isLast,
   installedIndex,
 }: {
   list: RecommendationList;
@@ -80,7 +78,6 @@ function RecommendationListRow({
   onInstall: (cardVO: PluginMarketCardVO) => void;
   installDisabled?: boolean;
   installDisabledTooltip?: string;
-  isLast: boolean;
   installedIndex?: Map<string, InstalledExtensionEntry>;
 }) {
   const { t } = useTranslation();
@@ -188,16 +185,16 @@ function RecommendationListRow({
     <div className="mb-6">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
-          <Star className="w-4 h-4 text-yellow-500" />
-          <h3 className="font-semibold text-base">
+          <h2 className="text-xl font-semibold tracking-tight">
             {extractI18nObject(list.label)}
-          </h3>
+          </h2>
         </div>
         {totalPages > 1 && (
           <div className="flex items-center gap-1">
             <Button
               variant="ghost"
               size="sm"
+              aria-label={t('common.previous')}
               onClick={goPrev}
               disabled={safePage === 0}
               className="h-7 w-7 p-0"
@@ -266,6 +263,7 @@ function RecommendationListRow({
             <Button
               variant="ghost"
               size="sm"
+              aria-label={t('common.next')}
               onClick={goNext}
               disabled={safePage >= totalPages - 1}
               className="h-7 w-7 p-0"
@@ -275,10 +273,7 @@ function RecommendationListRow({
           </div>
         )}
       </div>
-      <div
-        ref={gridRef}
-        className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr))]"
-      >
+      <div ref={gridRef} className={styles.pluginListContainer}>
         {visiblePlugins.map((plugin) => (
           <PluginMarketCardComponent
             key={plugin.author + ' / ' + plugin.name}
@@ -290,9 +285,6 @@ function RecommendationListRow({
           />
         ))}
       </div>
-      {totalPages > 1 && !isLast && (
-        <div className="border-b border-border mt-6" />
-      )}
     </div>
   );
 }
@@ -312,11 +304,12 @@ export function RecommendationLists({
   installDisabledTooltip?: string;
   installedIndex?: Map<string, InstalledExtensionEntry>;
 }) {
-  if (!lists || lists.length === 0) return null;
+  const { t } = useTranslation();
+  if (!lists?.some((list) => list.plugins?.length)) return null;
 
   return (
-    <div className="mt-6">
-      {lists.map((list, index) => (
+    <div className="mb-3">
+      {lists.map((list) => (
         <RecommendationListRow
           key={list.uuid}
           list={list}
@@ -324,11 +317,12 @@ export function RecommendationLists({
           onInstall={onInstall}
           installDisabled={installDisabled}
           installDisabledTooltip={installDisabledTooltip}
-          isLast={index === lists.length - 1}
           installedIndex={installedIndex}
         />
       ))}
-      <div className="border-b border-border mb-6" />
+      <h2 className="mt-8 text-xl font-semibold tracking-tight">
+        {t('market.allExtensions')}
+      </h2>
     </div>
   );
 }

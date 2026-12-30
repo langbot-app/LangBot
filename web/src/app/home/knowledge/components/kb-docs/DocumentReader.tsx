@@ -286,7 +286,7 @@ function ChunkReader({
       ) : (
         <>
           {result.items.map((item, i) => (
-            <section key={item.id} className="space-y-1 border-s-2 ps-4">
+            <section key={item.id} className="space-y-1.5 pt-2">
               <h3 className="text-xs font-medium text-muted-foreground">
                 {t('knowledge.passageNumber', { number: offset + i + 1 })}
               </h3>

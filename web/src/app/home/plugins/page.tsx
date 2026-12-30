@@ -193,12 +193,22 @@ function PluginListView() {
   }
 
   return (
-    <div className="@container mx-auto flex h-full min-w-0 w-full max-w-7xl flex-col pt-3 sm:pt-6">
-      <h1 className="mb-4 px-3 text-[26px] font-semibold tracking-tight sm:text-[30px]">
-        {t('plugins.title')}
-      </h1>
-      <div className="flex items-center gap-2 px-3 pb-3">
-        <div className="relative mr-auto min-w-0 max-w-[22rem] flex-1">
+    <div className="@container mx-auto flex h-full w-full min-w-0 max-w-[1104px] flex-col">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-1 pb-4 pt-3 @lg:px-5 @lg:pt-6">
+        <h1 className="text-[26px] font-semibold tracking-tight @lg:text-[30px]">
+          {t('plugins.installed')}
+        </h1>
+        {canAdd && (
+          <Button asChild>
+            <Link to="/home/add-extension">
+              <Plus />
+              {t('sidebar.addExtension')}
+            </Link>
+          </Button>
+        )}
+      </header>
+      <div className="flex items-center gap-2 px-1 pb-3 @lg:px-5">
+        <div className="relative min-w-0 flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={installedSearchQuery}
@@ -220,125 +230,110 @@ function PluginListView() {
         </div>
         <PluginInstallTaskQueue />
 
-        <Popover open={debugPopoverOpen} onOpenChange={setDebugPopoverOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              className="size-10 has-[>svg]:px-0 @[52rem]:w-auto @[52rem]:has-[>svg]:px-3"
-              aria-label={t('plugins.debugInfo')}
-              title={t('plugins.debugInfo')}
-              onClick={handleShowDebugInfo}
+        {canAdd && (
+          <Popover open={debugPopoverOpen} onOpenChange={setDebugPopoverOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                className="size-10 has-[>svg]:px-0 @[52rem]:w-auto @[52rem]:has-[>svg]:px-3"
+                aria-label={t('plugins.debugInfo')}
+                title={t('plugins.debugInfo')}
+                onClick={handleShowDebugInfo}
+              >
+                <Code className="size-4" />
+                <span className="hidden @[52rem]:inline">
+                  {t('plugins.debugInfo')}
+                </span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              className="w-[calc(100vw-2rem)] max-w-[380px]"
+              align="end"
             >
-              <Code className="size-4" />
-              <span className="hidden @[52rem]:inline">
-                {t('plugins.debugInfo')}
-              </span>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            className="w-[calc(100vw-2rem)] max-w-[380px]"
-            align="end"
-          >
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 pb-2 border-b">
-                <Bug className="w-4 h-4" />
-                <h4 className="font-semibold text-sm">
-                  {t('plugins.debugInfoTitle')}
-                </h4>
-              </div>
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 pb-1">
+                  <Bug className="w-4 h-4" />
+                  <h4 className="font-semibold text-sm">
+                    {t('plugins.debugInfoTitle')}
+                  </h4>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-medium whitespace-nowrap min-w-[50px]">
-                  {t('plugins.debugUrl')}:
-                </label>
-                <Input
-                  value={debugInfo?.debug_url || ''}
-                  readOnly
-                  aria-label={t('plugins.debugUrl')}
-                  className="flex-1 min-w-0 font-mono text-xs h-8"
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 shrink-0"
-                  onClick={() =>
-                    handleCopyDebugInfo(debugInfo?.debug_url || '', 'url')
-                  }
-                >
-                  {copiedDebugUrl ? (
-                    <Check className="w-3.5 h-3.5 text-green-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </Button>
-              </div>
-
-              <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <label className="text-sm font-medium whitespace-nowrap min-w-[50px]">
-                    {t('plugins.debugKey')}:
+                    {t('plugins.debugUrl')}:
                   </label>
                   <Input
-                    value={
-                      debugInfo?.plugin_debug_key || t('plugins.noDebugKey')
-                    }
+                    value={debugInfo?.debug_url || ''}
                     readOnly
-                    aria-label={t('plugins.debugKey')}
-                    className="min-w-0 flex-1 font-mono text-xs h-8"
+                    aria-label={t('plugins.debugUrl')}
+                    className="flex-1 min-w-0 font-mono text-xs h-8"
                   />
                   <Button
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8 shrink-0"
                     onClick={() =>
-                      handleCopyDebugInfo(
-                        debugInfo?.plugin_debug_key || '',
-                        'key',
-                      )
+                      handleCopyDebugInfo(debugInfo?.debug_url || '', 'url')
                     }
-                    disabled={!debugInfo?.plugin_debug_key}
                   >
-                    {copiedDebugKey ? (
+                    {copiedDebugUrl ? (
                       <Check className="w-3.5 h-3.5 text-green-600" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
                   </Button>
                 </div>
-                {debugInfo?.expires_at && (
-                  <p className="text-xs text-muted-foreground pl-[58px]">
-                    {t('plugins.debugKeyExpires', {
-                      time: new Date(debugInfo.expires_at).toLocaleString(
-                        uiLocale(),
-                      ),
-                    })}
-                  </p>
-                )}
-                {!debugInfo?.plugin_debug_key && (
-                  <p className="text-xs text-muted-foreground ml-[58px]">
-                    {t('plugins.debugKeyDisabled')}
-                  </p>
-                )}
+
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <label className="text-sm font-medium whitespace-nowrap min-w-[50px]">
+                      {t('plugins.debugKey')}:
+                    </label>
+                    <Input
+                      value={
+                        debugInfo?.plugin_debug_key || t('plugins.noDebugKey')
+                      }
+                      readOnly
+                      aria-label={t('plugins.debugKey')}
+                      className="min-w-0 flex-1 font-mono text-xs h-8"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 shrink-0"
+                      onClick={() =>
+                        handleCopyDebugInfo(
+                          debugInfo?.plugin_debug_key || '',
+                          'key',
+                        )
+                      }
+                      disabled={!debugInfo?.plugin_debug_key}
+                    >
+                      {copiedDebugKey ? (
+                        <Check className="w-3.5 h-3.5 text-green-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </Button>
+                  </div>
+                  {debugInfo?.expires_at && (
+                    <p className="text-xs text-muted-foreground pl-[58px]">
+                      {t('plugins.debugKeyExpires', {
+                        time: new Date(debugInfo.expires_at).toLocaleString(
+                          uiLocale(),
+                        ),
+                      })}
+                    </p>
+                  )}
+                  {!debugInfo?.plugin_debug_key && (
+                    <p className="text-xs text-muted-foreground ml-[58px]">
+                      {t('plugins.debugKeyDisabled')}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-          </PopoverContent>
-        </Popover>
-        {canAdd && (
-          <Button
-            asChild
-            className="size-10 has-[>svg]:px-0 @[32rem]:w-auto @[32rem]:has-[>svg]:px-3"
-          >
-            <Link
-              to="/home/add-extension"
-              aria-label={t('sidebar.addExtension')}
-              title={t('sidebar.addExtension')}
-            >
-              <Plus className="size-4" />
-              <span className="hidden @[32rem]:inline">
-                {t('sidebar.addExtension')}
-              </span>
-            </Link>
-          </Button>
+            </PopoverContent>
+          </Popover>
         )}
       </div>
       <PluginInstalledComponent

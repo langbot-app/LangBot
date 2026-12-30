@@ -34,7 +34,7 @@ export function ActionKinds({
     <div
       role="radiogroup"
       aria-label={t('schedules.action')}
-      className="grid gap-2 sm:grid-cols-3"
+      className="@container/choices flex flex-col gap-2"
     >
       {KINDS.map((type) => {
         const Icon = ACTION_ICONS[type];
@@ -47,20 +47,20 @@ export function ActionKinds({
             aria-checked={active}
             onClick={() => set('action_type', type)}
             className={cn(
-              'flex cursor-pointer items-start gap-3 rounded-(--lb-radius-card) border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+              'flex cursor-pointer items-center gap-4 rounded-(--lb-radius-card) p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
               active
-                ? 'border-ring bg-(--lb-selection) shadow-(--lb-shadow-selected-card)'
-                : 'hover:bg-muted/50',
+                ? 'inset-ring inset-ring-ring bg-(--lb-selection) shadow-(--lb-shadow-selected-card)'
+                : 'bg-muted/40 inset-ring inset-ring-border hover:bg-muted hover:inset-ring-muted-foreground/50',
             )}
           >
             <Icon
               className={cn(
-                'mt-0.5 size-4 shrink-0',
+                'size-5 shrink-0',
                 active ? 'text-(--lb-link)' : 'text-muted-foreground',
               )}
             />
-            <span className="min-w-0 wrap-anywhere">
-              <span className="flex items-center gap-1.5 text-sm font-medium">
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              <span className="flex items-center justify-between gap-2 text-sm font-semibold">
                 {t(`schedules.kinds.${type}.title`)}
                 {active && (
                   <Check
@@ -69,7 +69,7 @@ export function ActionKinds({
                   />
                 )}
               </span>
-              <span className="block text-xs text-muted-foreground">
+              <span className="mt-1 block text-sm leading-5 text-muted-foreground">
                 {t(`schedules.kinds.${type}.hint`)}
               </span>
             </span>
@@ -129,7 +129,7 @@ export default function ActionFields({
       {showKinds && <ActionKinds draft={draft} set={set} />}
 
       {inChat && (
-        <div className="grid gap-4 rounded-lg border bg-muted/20 p-4">
+        <div className="grid gap-4">
           <Field label={t('schedules.bot')}>
             {bots.length ? (
               <Choice
@@ -253,12 +253,12 @@ export default function ActionFields({
       )}
 
       {draft.action_type === 'conversation' && (
-        <label className="flex items-center justify-between gap-4 rounded-lg border p-3">
+        <label className="flex items-center justify-between gap-4">
           <span>
             <span className="block text-sm font-medium">
               {t('schedules.allowSkip')}
             </span>
-            <span className="block text-xs text-muted-foreground">
+            <span className="mt-1 block text-sm leading-5 text-muted-foreground">
               {t('schedules.allowSkipHint')}
             </span>
           </span>

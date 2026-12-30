@@ -135,7 +135,7 @@ export default function SystemStatusCard({
     <>
       <Card
         aria-busy={loading}
-        className="min-w-0 gap-2 p-4 @4xl/monitoring:mx-4 @4xl/monitoring:rounded-none @4xl/monitoring:border-0 @4xl/monitoring:border-t @4xl/monitoring:px-0 @4xl/monitoring:pt-3"
+        className="min-w-0 gap-2 p-4 @4xl/monitoring:mx-4 @4xl/monitoring:rounded-none bg-muted/60 @4xl/monitoring:bg-transparent @4xl/monitoring:px-0 @4xl/monitoring:pt-3"
       >
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-semibold">{t('monitoring.systemStatus')}</h2>
@@ -225,8 +225,6 @@ export default function SystemStatusCard({
 
               {!hideBoxRuntime && (
                 <>
-                  <div className="border-t" />
-
                   {/* Box Runtime */}
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
@@ -307,7 +305,7 @@ export default function SystemStatusCard({
                           {boxSessions.map((session) => (
                             <div
                               key={session.session_id}
-                              className="rounded-lg border p-3 space-y-2"
+                              className="rounded-xl bg-muted/60 p-3 space-y-2"
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <Container className="w-4 h-4 text-muted-foreground flex-shrink-0" />

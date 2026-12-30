@@ -47,7 +47,7 @@ export default function TrafficChart(props: TrafficChartProps) {
       }}
       asChild
     >
-      <Card className="min-w-0 gap-0 overflow-hidden py-0">
+      <Card className="min-w-0 gap-0 overflow-hidden border py-0">
         <CollapsibleTrigger asChild>
           <button
             type="button"

@@ -93,14 +93,14 @@ export default function WorkspaceSelectPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 p-4 dark:bg-neutral-900">
-      <Card className="w-full max-w-xl shadow-lg dark:shadow-white/10">
+    <div className="auth-surface">
+      <Card>
         <CardHeader>
           <div className="mb-5 flex items-center justify-between">
             <ThemeToggle />
             <LanguageSelector />
           </div>
-          <BrandMark symbol className="mx-auto mb-4 size-16" />
+          <BrandMark className="mx-auto mb-7 h-9 w-40" />
           <CardTitle
             className="text-center text-2xl"
             role="heading"
@@ -141,7 +141,7 @@ export default function WorkspaceSelectPage() {
                   <button
                     key={entry.workspace.uuid}
                     type="button"
-                    className="flex w-full items-center gap-3 rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary/40 hover:bg-accent disabled:cursor-wait disabled:opacity-70"
+                    className="flex w-full items-center gap-3 rounded-xl border border-transparent bg-muted p-4 text-left transition-colors hover:border-primary/40 hover:bg-accent disabled:cursor-wait disabled:opacity-70"
                     onClick={() => void handleSelect(entry.workspace.uuid)}
                     disabled={selectingUuid !== null}
                   >

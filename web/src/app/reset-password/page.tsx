@@ -137,7 +137,7 @@ export default function ResetPassword() {
       className={`flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-(--lb-radius-button) border px-1 py-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring min-[360px]:flex-col ${
         method === value
           ? 'border-(--lb-active-border) bg-(--lb-selection) text-(--lb-link) font-medium'
-          : 'border-border text-muted-foreground hover:bg-muted'
+          : 'border-transparent bg-muted text-muted-foreground hover:bg-accent'
       }`}
     >
       <Icon className="size-4 shrink-0" />

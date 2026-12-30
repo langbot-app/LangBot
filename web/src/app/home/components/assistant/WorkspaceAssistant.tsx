@@ -211,7 +211,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
           setSettingsOpen(true);
         }}
         setup={
-          <div className="mx-4 mb-2 shrink-0 border-t pt-3">
+          <div className="mx-4 mb-2 shrink-0 pt-3">
             <p
               className="text-[13px] leading-relaxed text-muted-foreground"
               role={failed ? 'alert' : undefined}
@@ -1601,10 +1601,10 @@ function AssistantPanel({
                         <div
                           key={index}
                           data-testid="assistant-approval-item"
-                          className={`space-y-2 rounded-lg border p-3 ${
+                          className={`space-y-2 rounded-xl p-3 ${
                             isDangerous
-                              ? 'border-destructive/40 bg-destructive/5'
-                              : 'bg-muted/30'
+                              ? 'border border-destructive/40 bg-destructive/5'
+                              : 'bg-muted/70'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -1859,7 +1859,7 @@ function AssistantPanel({
                   </div>
                 )}
                 {draggingFiles && (
-                  <div className="rounded-md border border-dashed p-2 text-center text-xs text-muted-foreground">
+                  <div className="rounded-xl bg-muted p-3 text-center text-xs text-muted-foreground">
                     {t('assistant.dropFiles')}
                   </div>
                 )}
@@ -1874,7 +1874,7 @@ function AssistantPanel({
                         <div
                           key={`${file.name}-${index}`}
                           data-testid="assistant-attachment-card"
-                          className="flex h-6 w-36 flex-none min-w-0 items-center gap-1 overflow-hidden rounded-md border bg-background px-1 py-1 text-xs"
+                          className="flex h-6 w-36 flex-none min-w-0 items-center gap-1 overflow-hidden rounded-lg border bg-muted px-1 py-1 text-xs"
                         >
                           {file.preview ? (
                             <img

@@ -59,10 +59,8 @@ export default function ScheduleReview({
     t(kind === 'bot_message' ? 'schedules.message' : 'schedules.prompt'),
     kind === 'bot_message' ? draft.message : draft.prompt_template,
   ]);
-  if (draft.description.trim())
-    fields.push([t('schedules.note'), draft.description.trim()]);
   return (
-    <div className="space-y-4 rounded-2xl border bg-card p-5 text-sm wrap-anywhere">
+    <div className="space-y-4 rounded-(--lb-radius-card) bg-muted p-5 text-sm wrap-anywhere">
       <dl className="grid gap-3">
         {fields.map(([label, value]) => (
           <div
@@ -74,7 +72,7 @@ export default function ScheduleReview({
           </div>
         ))}
       </dl>
-      <dl className="grid gap-3 border-t pt-4 text-xs @md/flow:grid-cols-3">
+      <dl className="grid gap-3 pt-2 text-sm @md/flow:grid-cols-3">
         {[
           [
             t('schedules.timeoutMinutes'),

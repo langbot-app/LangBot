@@ -81,7 +81,7 @@ export default function CommandPrefixPopover({
                   size="icon"
                   onClick={() => remove(prefix)}
                   className="size-4 rounded-full text-muted-foreground hover:text-foreground"
-                  aria-label={`${t('common.remove')} ${prefix}`}
+                  aria-label={t('sessionSelector.remove', { value: prefix })}
                 >
                   <X className="size-3" />
                 </Button>

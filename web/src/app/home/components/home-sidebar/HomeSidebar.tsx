@@ -1644,12 +1644,13 @@ function PluginItemMenu({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          aria-label={`${t('common.actions')} · ${item.name}`}
           className={`absolute right-1 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${
             open
               ? 'opacity-100'
               : item.hasUpdate
                 ? 'opacity-100'
-                : 'opacity-0 group-hover/plugin-item:opacity-100'
+                : 'opacity-0 group-hover/plugin-item:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100'
           } transition-opacity`}
           onClick={(e) => e.stopPropagation()}
         >
@@ -2333,7 +2334,7 @@ export default function HomeSidebar({
 
         {/* Navigation items grouped by section */}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-          <SidebarContent ref={navigationContentRef} className="min-h-0 pb-8">
+          <SidebarContent ref={navigationContentRef} className="min-h-0 pb-2">
             {(['home', 'resources', 'extensions'] as const).map((section) => (
               <SidebarGroup key={section}>
                 <SidebarGroupLabel>
@@ -2366,13 +2367,13 @@ export default function HomeSidebar({
             aria-hidden={!showScrollHint}
             tabIndex={showScrollHint ? 0 : -1}
             className={cn(
-              'absolute inset-x-0 bottom-2 z-10 mx-auto flex w-fit justify-center rounded-full transition-opacity duration-200 group-data-[collapsible=icon]:hidden',
+              'absolute right-3 bottom-1 z-10 flex w-fit justify-center rounded-full transition-opacity duration-200 group-data-[collapsible=icon]:hidden',
               showScrollHint
                 ? 'pointer-events-auto opacity-100'
                 : 'pointer-events-none opacity-0',
             )}
           >
-            <span className="flex size-7 items-center justify-center rounded-full border border-sidebar-border bg-sidebar/95 text-sidebar-foreground/70 shadow-sm backdrop-blur transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+            <span className="flex size-7 items-center justify-center rounded-full bg-background/95 text-sidebar-foreground/70 backdrop-blur transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
               <ChevronDown className="size-4" />
             </span>
           </button>

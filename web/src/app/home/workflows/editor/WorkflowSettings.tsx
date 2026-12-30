@@ -138,7 +138,7 @@ export default function WorkflowSettings({
             className="min-w-0 px-4 pb-6"
             data-testid="workflow-settings"
           >
-            <label className="mb-5 flex items-start justify-between gap-4 rounded-lg border p-3">
+            <label className="mb-5 flex items-start justify-between gap-4 rounded-(--lb-radius-button) bg-muted/70 p-3">
               <span className="grid gap-1">
                 <span className="text-sm font-medium">
                   {t('workflows.settings.shareSandbox')}

@@ -508,7 +508,7 @@ export function SessionMultiSelector({
   return (
     <div className={cn('space-y-1.5', className)}>
       {value.length > 0 && (
-        <div className="divide-y rounded-md border" data-testid="session-list">
+        <div className="space-y-1" data-testid="session-list">
           {value.map((entry) => (
             <div
               key={entry}

@@ -65,11 +65,11 @@ export function ActionTile({
   return (
     <span
       className={cn(
-        'flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--lb-selection) text-(--lb-link)',
+        'flex size-10 shrink-0 items-center justify-center rounded-(--lb-radius-button) bg-muted text-foreground/75',
         className,
       )}
     >
-      <Icon className="size-4" />
+      <Icon aria-hidden className="size-5" />
     </span>
   );
 }
@@ -97,7 +97,10 @@ export function StateBadge({ task }: { task: ScheduledTask }) {
   const { t } = useTranslation();
   const state = taskState(task);
   return (
-    <Badge status={STATE_TONE[state]}>
+    <Badge
+      className="max-w-full whitespace-normal wrap-anywhere"
+      status={STATE_TONE[state]}
+    >
       {state === 'circuit'
         ? t('schedules.circuitOpen')
         : t(`schedules.statuses.${state}`)}
@@ -145,6 +148,9 @@ export function RunDots({ task }: { task: ScheduledTask }) {
     <div
       className="flex items-center gap-1"
       aria-label={t('schedules.recentRuns')}
+      aria-description={t('knowledgeTasks.runOrder')}
+      title={t('knowledgeTasks.runOrder')}
+      dir="ltr"
       role="list"
     >
       {Array.from({ length: 5 }, (_, index) => {
@@ -168,9 +174,10 @@ export function RunDots({ task }: { task: ScheduledTask }) {
               <span className="p-0.5">{dot}</span>
             </TooltipTrigger>
             <TooltipContent>
+              <span className="block">{t('knowledgeTasks.runOrder')}</span>
               {t(`schedules.runStatuses.${status}`, { defaultValue: status })}
               {run.scheduled_for
-                ? ` · ${formatDateTime(run.scheduled_for)}`
+                ? ` · ${formatDateTime(run.scheduled_for, task.timezone)}`
                 : ''}
             </TooltipContent>
           </Tooltip>
@@ -325,7 +332,7 @@ export function Field({
   htmlFor?: string;
 }) {
   return (
-    <div className="grid gap-1.5">
+    <div className="grid min-w-0 grid-cols-1 gap-1.5 wrap-anywhere">
       <label htmlFor={htmlFor} className="text-sm font-medium">
         {label}
       </label>

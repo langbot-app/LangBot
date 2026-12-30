@@ -1,20 +1,15 @@
-import { BotLogManager } from '@/app/home/bots/components/bot-log/BotLogManager';
-import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { BotLog } from '@/app/infra/http/requestParam/bots/GetBotLogsResponse';
-import { BotLogCard } from '@/app/home/bots/components/bot-log/view/BotLogCard';
+import { useEffect, useRef, useState } from 'react';
+import { useBotLogs } from '../use-bot-logs';
+import { Input } from '@/components/ui/input';
+import { Link } from 'react-router-dom';
+import { uiLocale } from '@/i18n/locale';
 import { Switch } from '@/components/ui/switch';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { ChevronDownIcon, ExternalLink } from 'lucide-react';
-import { debounce } from 'lodash';
+import { BotLogCard } from './BotLogCard';
+import { ScrollText, Search, ArrowUpRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 
+const levels = ['info', 'warning', 'error', 'debug'];
 export function BotLogListComponent({
   botId,
   autoExpandImages = false,
@@ -35,251 +30,165 @@ export function BotLogListComponent({
   onLogUpdate?: (summary: { error: boolean; imageId?: number }) => void;
 }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const manager = useRef(new BotLogManager(botId)).current;
-  const [botLogList, setBotLogList] = useState<BotLog[]>([]);
-  const [autoFlush, setAutoFlush] = useState(true);
-  const autoFlushRef = useRef(autoFlush);
-  autoFlushRef.current = autoFlush;
-  const [selectedLevels, setSelectedLevels] = useState<string[]>([
-    'info',
-    'warning',
-    'error',
-  ]);
-  const listContainerRef = useRef<HTMLDivElement>(null);
-  const botLogListRef = useRef<BotLog[]>(botLogList);
-  const onMessageReceivedRef = useRef(onMessageReceived);
-  onMessageReceivedRef.current = onMessageReceived;
 
-  const onLogUpdateRef = useRef(onLogUpdate);
-  onLogUpdateRef.current = onLogUpdate;
-  const error = botLogList[0]?.level === 'error';
-  const imageId = botLogList.find((log) => log.images.length)?.seq_id;
+  const { logs, live, toggle, loadMore, hasMore, loading, failed, retry } =
+    useBotLogs(botId, onMessageReceived);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string[]>(levels.slice(0, 3));
+  const callback = useRef(onLogUpdate);
+  callback.current = onLogUpdate;
+  const newestError = logs[0]?.level?.toLowerCase() === 'error';
+  const imageId = logs.find((log) => log.images.length)?.seq_id;
   useEffect(() => {
-    onLogUpdateRef.current?.({ error, imageId });
-  }, [error, imageId]);
-
-  const logLevels = [
-    { value: 'error', label: 'ERROR' },
-    { value: 'warning', label: 'WARNING' },
-    { value: 'info', label: 'INFO' },
-    { value: 'debug', label: 'DEBUG' },
-  ];
-
-  useEffect(() => {
-    initComponent();
-    return () => {
-      onDestroy();
-    };
-  }, []);
-
-  useEffect(() => {
-    botLogListRef.current = botLogList;
-  }, [botLogList]);
-
-  const filteredLogs = useMemo(() => {
-    if (selectedLevels.length === 0) {
-      return botLogList;
-    }
-    return botLogList.filter((log) => selectedLevels.includes(log.level));
-  }, [botLogList, selectedLevels]);
-
-  const handleLevelToggle = (levelValue: string) => {
-    setSelectedLevels((prev) => {
-      if (prev.includes(levelValue)) {
-        return prev.filter((l) => l !== levelValue);
-      } else {
-        return [...prev, levelValue];
-      }
-    });
-  };
-
-  const getDisplayText = () => {
-    if (selectedLevels.length === 0) {
-      return t('bots.selectLevel');
-    }
-    if (selectedLevels.length === logLevels.length) {
-      return t('bots.allLevels');
-    }
-    if (selectedLevels.length >= 3) {
-      return `${selectedLevels.length} ${t('bots.levelsSelected')}`;
-    }
-    return logLevels
-      .filter((level) => selectedLevels.includes(level.value))
-      .map((level) => level.label)
-      .join(', ');
-  };
-
-  // Scrolling pauses list updates, but verification must still receive messages.
-  const listen = autoFlush || !!onMessageReceived;
-  useEffect(() => {
-    if (listen) {
-      manager.startListenServerPush();
-    } else {
-      manager.stopServerPush();
-    }
-    return () => {
-      manager.stopServerPush();
-    };
-  }, [listen, manager]);
-
-  function initComponent() {
-    manager.subscribeLogPush(handleBotLogPush);
-    manager.loadFirstPage().then((response) => {
-      setBotLogList(response.reverse());
-      if (response.some((log) => Boolean(log.message_session_id))) {
-        onMessageReceivedRef.current?.();
-      }
-    });
-    listenScroll();
-  }
-
-  function onDestroy() {
-    manager.dispose();
-    removeScrollListener();
-  }
-
-  function listenScroll() {
-    if (!listContainerRef.current) return;
-    listContainerRef.current.addEventListener('scroll', handleScroll);
-  }
-
-  function removeScrollListener() {
-    if (!listContainerRef.current) return;
-    listContainerRef.current.removeEventListener('scroll', handleScroll);
-  }
-
-  function loadMore() {
-    const list = botLogListRef.current;
-    if (!list.length) return;
-    const lastSeq = list[list.length - 1].seq_id;
-    if (lastSeq === 0) return;
-    manager.loadMore(lastSeq - 1, 10).then((response) => {
-      setBotLogList([...list, ...response.reverse()]);
-    });
-  }
-
-  function handleBotLogPush(response: BotLog[]) {
-    if (autoFlushRef.current) setBotLogList(response.reverse());
-    if (response.some((log) => Boolean(log.message_session_id))) {
-      onMessageReceivedRef.current?.();
-    }
-  }
-
-  const handleScroll = useCallback(
-    debounce(() => {
-      if (!listContainerRef.current) return;
-
-      const { scrollTop, scrollHeight, clientHeight } =
-        listContainerRef.current;
-      const isBottom = scrollTop + clientHeight >= scrollHeight - 5;
-      const isTop = scrollTop === 0;
-
-      if (isBottom) {
-        setAutoFlush(false);
-        loadMore();
-      }
-      if (isTop) {
-        setAutoFlush(true);
-      }
-      if (!isTop && !isBottom) {
-        setAutoFlush(false);
-      }
-    }, 300),
-    [botLogList],
+    callback.current?.({ error: newestError, imageId });
+  }, [newestError, imageId]);
+  const search = query.trim().toLocaleLowerCase(uiLocale());
+  const matches = logs.filter(
+    (log) =>
+      selected.includes(log.level.toLowerCase()) &&
+      (!search ||
+        [log.text, log.message_session_id].some((value) =>
+          value?.toLocaleLowerCase(uiLocale()).includes(search),
+        )),
   );
-
+  const list = useRef<HTMLDivElement>(null);
   return (
-    <div
-      className="flex flex-col h-full min-h-0 overflow-y-auto"
-      ref={listContainerRef}
-    >
-      {/* Toolbar */}
+    <div className="@container/log flex h-full min-h-0 flex-col gap-3">
       {!hideToolbar && (
-        <div className="flex items-center gap-3 pb-3 shrink-0 flex-wrap">
-          {/* Auto-refresh toggle */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm text-muted-foreground">
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1 basis-52 @lg/log:max-w-sm">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                aria-label={t('indexUx.searchLogs')}
+                type="search"
+                placeholder={t('indexUx.searchLogs')}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className="pl-9"
+              />
+            </div>
+            <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 px-1 text-sm text-muted-foreground">
+              <Switch
+                checked={live}
+                disabled={loading}
+                onCheckedChange={(value) => {
+                  if (value) list.current?.scrollTo({ top: 0 });
+                  toggle(value);
+                }}
+              />
               {t('bots.enableAutoRefresh')}
-            </span>
-            <Switch
-              checked={autoFlush}
-              onCheckedChange={(v) => setAutoFlush(v)}
-            />
-          </div>
-
-          {/* Level filter */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm text-muted-foreground">
-              {t('bots.logLevel')}
-            </span>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-[160px] justify-between"
+            </label>
+            {!hideDetailedLogsLink && (
+              <Button size="sm" className="ml-auto" variant="outline" asChild>
+                <Link
+                  to={
+                    '/home/monitoring?view=records&from=bot&botId=' +
+                    encodeURIComponent(botId)
+                  }
                 >
-                  <span className="text-sm truncate">{getDisplayText()}</span>
-                  <ChevronDownIcon className="size-3.5 shrink-0 opacity-50" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[160px] p-2">
-                <div className="flex flex-col gap-2">
-                  {logLevels.map((level) => (
-                    <div
-                      key={level.value}
-                      className="flex items-center space-x-2"
-                    >
-                      <Checkbox
-                        id={level.value}
-                        checked={selectedLevels.includes(level.value)}
-                        onCheckedChange={() => handleLevelToggle(level.value)}
-                      />
-                      <label
-                        htmlFor={level.value}
-                        className="text-sm font-medium leading-none cursor-pointer"
-                      >
-                        {level.label}
-                      </label>
-                    </div>
-                  ))}
-                </div>
-              </PopoverContent>
-            </Popover>
+                  {t('indexUx.runs')} <ArrowUpRight />
+                </Link>
+              </Button>
+            )}
           </div>
-
-          {/* Link to detailed logs */}
-          {!hideDetailedLogsLink && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1"
-              onClick={() => navigate(`/home/monitoring?botId=${botId}`)}
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div
+              role="group"
+              aria-label={t('bots.logLevel')}
+              className="flex flex-wrap items-center gap-1"
             >
-              <ExternalLink className="size-3.5" />
-              <span className="text-sm">{t('bots.viewDetailedLogs')}</span>
-            </Button>
-          )}
+              {levels.map((level) => (
+                <button
+                  type="button"
+                  key={level}
+                  aria-pressed={selected.includes(level)}
+                  onClick={() =>
+                    setSelected((current) =>
+                      current.includes(level)
+                        ? current.filter((l) => l !== level)
+                        : [...current, level],
+                    )
+                  }
+                  className="min-h-8 cursor-pointer rounded-xl px-3 text-xs font-semibold text-muted-foreground hover:bg-muted focus-visible:outline-ring aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link)"
+                >
+                  {level.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+      {failed && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+          {t('common.loadFailedTitle')}
+          <Button size="sm" variant="outline" onClick={retry}>
+            {t('common.retry')}
+          </Button>
         </div>
       )}
-
-      {/* Log cards */}
-      {filteredLogs.length === 0 ? (
-        <div className="flex-1 flex items-center justify-center py-12">
-          <p className="text-sm text-muted-foreground">{t('bots.noLogs')}</p>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {filteredLogs.map((botLog) => (
+      <div
+        ref={list}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        onScroll={(event) => {
+          if (live && !loading && event.currentTarget.scrollTop > 8)
+            toggle(false);
+        }}
+      >
+        {!matches.length && !failed && (
+          <div
+            className="flex min-h-32 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+            role="status"
+          >
+            <ScrollText className="size-6" />
+            {loading
+              ? t('common.loading')
+              : logs.length
+                ? t('indexUx.noMatches')
+                : t('bots.noLogs')}
+            {!!logs.length && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setQuery('');
+                  setSelected(levels);
+                }}
+              >
+                {t('monitoring.filters.reset')}
+              </Button>
+            )}
+          </div>
+        )}
+        <div className="space-y-1">
+          {matches.map((log) => (
             <BotLogCard
-              botLog={botLog}
-              key={botLog.seq_id}
-              defaultExpanded={autoExpandImages && botLog.images.length > 0}
+              key={log.seq_id}
+              botLog={log}
+              allowDiagnosis={
+                !hideToolbar && log.level.toLowerCase() === 'error'
+              }
+              defaultExpanded={autoExpandImages && log.images.length > 0}
             />
           ))}
         </div>
-      )}
+        {hasMore && !failed && (
+          <div className="flex justify-center py-3">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={loading}
+              onClick={loadMore}
+            >
+              {t('agents.eventProcessor.loadMore')}
+            </Button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

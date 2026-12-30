@@ -1,5 +1,6 @@
-import React from 'react';
-import { X } from 'lucide-react';
+import { useLayoutEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
 interface ImagePreviewDialogProps {
   open: boolean;
@@ -12,35 +13,42 @@ export default function ImagePreviewDialog({
   imageUrl,
   onClose,
 }: ImagePreviewDialogProps) {
-  if (!open) return null;
+  const { t } = useTranslation();
+  const visible = open && Boolean(imageUrl);
+
+  // The parent sheet still owns Radix's Escape listener during the opening frame.
+  // Scope Escape to this preview from its first paint.
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const closePreview = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented)
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', closePreview, true);
+    return () => window.removeEventListener('keydown', closePreview, true);
+  }, [visible, onClose]);
+
+  if (!visible) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-8 animate-in fade-in duration-200"
-      onClick={onClose}
-    >
-      {/* 背景遮罩 */}
-      <div className="absolute inset-0 bg-black/20 " />
-
-      {/* 内容区域 */}
-      <div className="relative z-10 flex flex-col items-center gap-2">
-        {/* 关闭按钮 - 在图片上方 */}
-        <button
-          onClick={onClose}
-          className="self-end w-9 h-9 rounded-full bg-white hover:bg-gray-100 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100 shadow-lg transition-all hover:scale-105 flex items-center justify-center"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        {/* 图片 */}
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        aria-describedby={undefined}
+        className="w-fit min-w-36 max-w-[94vw] gap-3 p-3 sm:max-w-[90vw]"
+      >
+        <DialogTitle className="px-1 pe-8 text-sm">
+          {t('knowledge.documentsTab.image')}
+        </DialogTitle>
         <img
           src={imageUrl}
           referrerPolicy="no-referrer"
-          alt="Preview"
-          className="max-w-[50vw] max-h-[50vh] object-contain rounded-lg shadow-2xl bg-white"
-          onClick={(e) => e.stopPropagation()}
+          alt={t('common.preview')}
+          className="max-h-[calc(90dvh-5rem)] max-w-full justify-self-center rounded-lg object-contain"
         />
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

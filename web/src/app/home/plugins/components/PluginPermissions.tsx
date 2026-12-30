@@ -13,7 +13,6 @@ import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import {
   Collapsible,
@@ -277,7 +276,8 @@ export default function PluginPermissions({
           ? `${t('pluginPermissions.failed')}: ${reason}`
           : t('pluginPermissions.failed'),
       );
-      // The grant may have been saved before the failure; show the real state.
+      // The server may have applied the grant. Discard the stale confirmation before reloading.
+      setConfirming(false);
       await load();
       onChange();
     } finally {
@@ -298,13 +298,13 @@ export default function PluginPermissions({
   const visibleItems = groups.flatMap(([, items]) => items);
 
   return (
-    <Card className="gap-0 py-0">
+    <section className="min-w-0">
       <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="flex items-center gap-2 px-4 py-3">
+        <div className="flex items-center gap-2 rounded-(--lb-radius-button) border border-border bg-muted/50 px-4 py-3 transition-colors hover:bg-accent">
           <CollapsibleTrigger asChild>
             <button
               type="button"
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring"
             >
               {pending ? (
                 <ShieldAlert className="size-4 shrink-0 text-amber-600" />
@@ -344,12 +344,12 @@ export default function PluginPermissions({
           )}
         </div>
         {pending && (
-          <p className="-mt-1.5 px-4 pb-3 pl-10 text-xs text-muted-foreground">
+          <p className="px-4 pt-2 text-xs text-muted-foreground">
             {t('pluginPermissions.pendingHint')}
           </p>
         )}
         <CollapsibleContent>
-          <div className="space-y-3 border-t px-4 pb-3 pt-3">
+          <div className="space-y-4 pt-4 pb-3">
             {state.compatibility_mode && total > 0 && (
               <p className="text-xs text-muted-foreground">
                 {t('pluginPermissions.compatibilityNote')}
@@ -421,17 +421,14 @@ export default function PluginPermissions({
                   </label>
                 </div>
                 {groups.length === 0 ? (
-                  <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
+                  <p className="px-3 py-6 text-center text-xs text-muted-foreground">
                     {t('pluginPermissions.noResults')}
                   </p>
                 ) : (
-                  <div className="max-h-[26rem] overflow-y-auto rounded-md border">
-                    {groups.map(([group, items], index) => (
-                      <section
-                        key={group}
-                        className={cn(index > 0 && 'border-t')}
-                      >
-                        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                  <div className="max-h-[26rem] space-y-4 overflow-y-auto overscroll-contain rounded-xl border border-border bg-background p-1">
+                    {groups.map(([group, items]) => (
+                      <section key={group}>
+                        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
                           <span className="truncate">
                             {groupLabel(group)}
                             <span className="ml-1.5 font-normal tabular-nums">
@@ -451,7 +448,7 @@ export default function PluginPermissions({
                             aria-label={`${groupLabel(group)} · ${t('pluginPermissions.selectAll')}`}
                           />
                         </div>
-                        <ul className="divide-y">
+                        <ul className="space-y-1">
                           {items.map((item) => {
                             const { label, description } = labelFor(item);
                             const inputId = `${inputPrefix}-${item.id}`;
@@ -467,7 +464,7 @@ export default function PluginPermissions({
                               <li
                                 key={item.id}
                                 data-permission-id={item.id}
-                                className="flex items-start gap-2.5 px-3 py-2"
+                                className="flex items-start gap-2.5 rounded-lg px-3 py-2 transition-colors hover:bg-muted focus-within:bg-muted"
                               >
                                 <Checkbox
                                   id={inputId}
@@ -578,7 +575,7 @@ export default function PluginPermissions({
       </Collapsible>
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t('pluginPermissions.confirmTitle')}</DialogTitle>
             <DialogDescription>
@@ -604,13 +601,16 @@ export default function PluginPermissions({
           <p className="text-sm font-medium">
             {t('pluginPermissions.newGrants', { count: toGrant.length })}
           </p>
-          <ul className="max-h-60 divide-y overflow-y-auto rounded-md border text-sm">
+          <ul className="max-h-60 space-y-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-muted/50 p-2 text-sm">
             {toGrant.map((item) => (
-              <li key={item.id} className="flex items-center gap-2 px-3 py-1.5">
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5"
+              >
                 <span className="min-w-0 flex-1 truncate">
                   {labelFor(item).label}
                 </span>
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                <span className="max-w-full wrap-anywhere font-mono text-[11px] text-muted-foreground">
                   {item.id}
                 </span>
               </li>
@@ -636,6 +636,6 @@ export default function PluginPermissions({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </Card>
+    </section>
   );
 }

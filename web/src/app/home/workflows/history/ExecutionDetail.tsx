@@ -1,3 +1,4 @@
+import { AssistantAction } from '../../components/assistant/AssistantAction';
 import { useContext, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, CircleAlert, Forward } from 'lucide-react';
@@ -106,10 +107,17 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
   const [open, setOpen] = useState(step.status === 'failed');
   const meta = STEP_META[step.node_type];
   const Icon = meta?.icon;
+  const typeLabel = t(`workflows.steps.${step.node_type}`, {
+    defaultValue: step.node_type,
+  });
+  const name =
+    step.node_name && step.node_name !== step.node_id
+      ? step.node_name
+      : typeLabel;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <div className="rounded-lg border bg-card">
-        <CollapsibleTrigger className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/40">
+      <div className="rounded-(--lb-radius-button) overflow-hidden">
+        <CollapsibleTrigger className="flex w-full items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-muted data-[state=open]:bg-muted focus-visible:outline-ring">
           <span className="w-5 shrink-0 text-center text-xs text-muted-foreground tabular-nums">
             {index + 1}
           </span>
@@ -124,17 +132,13 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
             </span>
           )}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">
-              {step.node_name && step.node_name !== step.node_id
-                ? step.node_name
-                : t(`workflows.steps.${step.node_type}`)}
-            </span>
-            <span className="block truncate text-xs text-muted-foreground">
-              {t(`workflows.steps.${step.node_type}`, {
-                defaultValue: step.node_type,
-              })}
-              {branch ? ` · → ${branch}` : ''}
-            </span>
+            <span className="block truncate text-sm font-medium">{name}</span>
+            {(branch || name !== typeLabel) && (
+              <span className="block truncate text-xs text-muted-foreground">
+                {name !== typeLabel ? typeLabel : ''}
+                {branch ? ` → ${branch}` : ''}
+              </span>
+            )}
           </span>
           <span className="text-xs tabular-nums text-muted-foreground">
             {formatDuration(step.duration_ms)}
@@ -148,7 +152,7 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
           />
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="space-y-3 border-t px-3 py-3">
+          <div className="space-y-3 px-3 py-4">
             {step.error && (
               <p className="flex items-start gap-2 rounded-lg border border-red-200/70 bg-red-50/70 p-2.5 text-xs text-red-700 dark:border-red-800/50 dark:bg-red-950/30 dark:text-red-300">
                 <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
@@ -196,8 +200,11 @@ export function ExecutionDetail({
   const steps = execution.steps ?? [];
   return (
     <div className="space-y-4" data-testid="workflow-execution-detail">
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border bg-card p-4">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-(--lb-radius-card) bg-muted p-4">
         <ExecutionStatusBadge status={execution.status} />
+        {execution.status === 'failed' && (
+          <AssistantAction task="diagnose" reference={execution.uuid} />
+        )}
         <Fact
           label={t('workflows.run.startedAt')}
           value={formatStartedAt(execution.started_at)}

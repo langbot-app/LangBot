@@ -36,6 +36,8 @@ export default function UseWorkflowPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    setItem(null);
+    setError('');
     if (!ref) {
       setError(t('workflows.market.notFound'));
       return;
@@ -43,7 +45,11 @@ export default function UseWorkflowPage() {
     let alive = true;
     backendClient
       .getLibraryWorkflow(ref.author, ref.name)
-      .then((res) => alive && setItem(res.workflow))
+      .then((res) => {
+        if (!alive) return;
+        if (res?.workflow?.graph) setItem(res.workflow);
+        else setError(t('workflows.market.notFound'));
+      })
       .catch(() => alive && setError(t('workflows.market.notFound')));
     return () => {
       alive = false;
@@ -68,9 +74,11 @@ export default function UseWorkflowPage() {
       const { graph, unfilled } = bindTemplate(
         item.graph,
         templateModels({
-          models: llm.status === 'fulfilled' ? llm.value.models : [],
-          ttsModels: tts.status === 'fulfilled' ? tts.value.models : [],
-          asrModels: asr.status === 'fulfilled' ? asr.value.models : [],
+          models: llm.status === 'fulfilled' ? (llm.value?.models ?? []) : [],
+          ttsModels:
+            tts.status === 'fulfilled' ? (tts.value?.models ?? []) : [],
+          asrModels:
+            asr.status === 'fulfilled' ? (asr.value?.models ?? []) : [],
         }),
         runners,
       );
@@ -109,7 +117,7 @@ export default function UseWorkflowPage() {
 
   return (
     <div
-      className="mx-auto flex h-full w-full max-w-5xl flex-col gap-4 p-4 md:p-6"
+      className="mx-auto flex h-full min-w-0 w-full max-w-5xl flex-col gap-4 overflow-y-auto p-4 md:p-6"
       data-testid="use-workflow-page"
     >
       <div>

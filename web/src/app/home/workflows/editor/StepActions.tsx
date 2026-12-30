@@ -113,7 +113,7 @@ export default function StepActions({ step }: { step: WorkflowStep }) {
         role="toolbar"
         aria-label={t('workflows.actions.label')}
         className={cn(
-          'flex gap-0.5 rounded-lg border border-[color:var(--workflow-node-border)] bg-[var(--workflow-node)] p-0.5 shadow-md',
+          'flex gap-0.5 rounded-(--lb-radius-button) bg-[var(--workflow-node)] p-0.5 border border-border/70 shadow-(--lb-shadow-selected-card)',
           !compact && 'flex-col',
         )}
       >

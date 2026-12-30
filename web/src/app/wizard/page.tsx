@@ -1474,10 +1474,10 @@ export default function WizardPage() {
       style={{ top: 'var(--cloud-banner-height, 0px)' }}
       className="fixed inset-x-0 bottom-0 z-50 flex flex-col bg-(--lb-page)"
     >
-      <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-4 py-3 sm:px-8 sm:py-4 lg:px-12 lg:py-[18px]">
+      <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3 sm:px-8 sm:py-4 lg:px-12 lg:py-[18px]">
         <div className="flex min-w-0 items-center gap-4">
           <BrandMark className="w-[92px] min-w-0 shrink sm:w-[110px]" />
-          <span className="hidden truncate border-l pl-4 text-sm text-muted-foreground lg:block">
+          <span className="hidden truncate pl-4 text-sm text-muted-foreground lg:block">
             {t('sidebar.quickStart')}
           </span>
         </div>
@@ -1845,7 +1845,7 @@ function StepPlatform({
           <div
             key={adapter.name}
             className={cn(
-              'relative flex h-24 min-w-0 items-center rounded-2xl border bg-card px-2 sm:h-16 sm:gap-1 sm:pl-3 transition-colors hover:border-(--lb-active-border) focus-within:ring-2 focus-within:ring-ring',
+              'relative flex h-24 min-w-0 items-center rounded-2xl border border-transparent bg-muted px-2 sm:h-16 sm:gap-1 sm:pl-3 transition-colors hover:border-(--lb-active-border) focus-within:ring-2 focus-within:ring-ring',
               active && 'border-(--lb-active-border) bg-(--lb-selection)',
             )}
           >
@@ -2232,7 +2232,7 @@ function StepBotConfig({
                   )}
                 >
                   {selectedAdapterName && (
-                    <div className="grid size-12 place-items-center rounded-2xl border bg-background shadow-xs">
+                    <div className="grid size-12 place-items-center rounded-2xl bg-muted">
                       <AdapterIcon
                         name={selectedAdapterName}
                         className="size-8 rounded-lg"
@@ -2240,7 +2240,7 @@ function StepBotConfig({
                     </div>
                   )}
                   <span className="w-9 border-t-2 border-dotted border-current opacity-60" />
-                  <span className="grid size-8 place-items-center rounded-full bg-background shadow-xs">
+                  <span className="grid size-8 place-items-center rounded-full bg-background">
                     {verified ? (
                       <Check className="size-5" strokeWidth={3} />
                     ) : botSaved ? (
@@ -2326,7 +2326,7 @@ function StepBotConfig({
             {botSaved && !verified && webhookModeEnabled && (
               <div className="mt-3 space-y-3">
                 <div className="flex items-center gap-2">
-                  <code className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border bg-background px-2.5 py-2 text-xs">
+                  <code className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-background px-2.5 py-2 text-xs">
                     {webhookUrl}
                   </code>
                   <Button
@@ -2418,7 +2418,7 @@ function StepBotConfig({
           {createdBotUuid && (
             <details
               ref={logDetails}
-              className="group/log rounded-xl border bg-card"
+              className="group/log rounded-xl bg-muted/50"
             >
               <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
                 <ScrollText className="size-4" />
@@ -2500,7 +2500,7 @@ function InstalledRunnerIcon({
 
   if (!iconURL) {
     return (
-      <Blocks className="size-10 shrink-0 rounded-md border bg-muted p-2 text-muted-foreground" />
+      <Blocks className="size-10 shrink-0 rounded-xl bg-muted p-2 text-muted-foreground" />
     );
   }
 
@@ -2508,7 +2508,7 @@ function InstalledRunnerIcon({
     <img
       src={iconURL}
       alt=""
-      className="size-10 shrink-0 rounded-md border bg-muted object-cover"
+      className="size-10 shrink-0 rounded-xl bg-muted object-cover"
     />
   );
 }
@@ -2692,7 +2692,7 @@ function StepAIEngine({
                 key={item.id}
                 value={item.id}
                 aria-label={item.title}
-                className="group relative h-auto w-full cursor-pointer justify-start gap-4 rounded-2xl border bg-card p-5 pr-9 text-left whitespace-normal shadow-none hover:border-(--lb-active-border) md:pr-5 hover:bg-card hover:text-foreground data-[state=on]:border-(--lb-active-border) data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-(--lb-shadow-selected-card) md:min-h-48 md:flex-col md:justify-center md:text-center dark:data-[state=on]:bg-card"
+                className="group relative h-auto w-full cursor-pointer justify-start gap-4 rounded-2xl border border-transparent bg-muted p-5 pr-9 text-left whitespace-normal shadow-none hover:border-(--lb-active-border) md:pr-5 hover:bg-card hover:text-foreground data-[state=on]:border-(--lb-active-border) data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-(--lb-shadow-selected-card) md:min-h-48 md:flex-col md:justify-center md:text-center dark:data-[state=on]:bg-card"
               >
                 <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-muted text-muted-foreground group-data-[state=on]:bg-(--lb-selection) group-data-[state=on]:text-(--lb-link)">
                   <Icon className="size-6" />
@@ -2755,7 +2755,7 @@ function StepAIEngine({
       )}
 
       {isRunnerCatalogLoading && marketplaceRunners.length === 0 && (
-        <div className="flex min-h-32 items-center justify-center rounded-md border border-dashed">
+        <div className="flex min-h-32 items-center justify-center rounded-xl bg-muted/60">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
             {t('wizard.aiEngine.loadingCatalog')}
@@ -2805,7 +2805,7 @@ function StepAIEngine({
               <Card
                 key={pluginId}
                 className={cn(
-                  'flex flex-col gap-3 py-4 shadow-none',
+                  'flex flex-col gap-3 border border-transparent bg-muted py-4 shadow-none',
                   !selected && 'min-h-52',
                   isSelected &&
                     'border-(--lb-active-border) bg-(--lb-selection)',
@@ -2815,7 +2815,7 @@ function StepAIEngine({
                   <img
                     src={iconUrl}
                     alt=""
-                    className="size-10 shrink-0 rounded-md border bg-muted object-cover"
+                    className="size-10 shrink-0 rounded-xl bg-muted object-cover"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -2914,7 +2914,7 @@ function StepAIEngine({
             <Card
               key={opt.name}
               className={cn(
-                'flex flex-col gap-3 py-4 shadow-none',
+                'flex flex-col gap-3 border border-transparent bg-muted py-4 shadow-none',
                 !selected && 'min-h-52',
                 isSelected && 'border-(--lb-active-border) bg-(--lb-selection)',
               )}
@@ -2923,7 +2923,7 @@ function StepAIEngine({
                 {author && name ? (
                   <InstalledRunnerIcon author={author} name={name} />
                 ) : (
-                  <Blocks className="size-10 shrink-0 rounded-md border bg-muted p-2 text-muted-foreground" />
+                  <Blocks className="size-10 shrink-0 rounded-xl bg-muted p-2 text-muted-foreground" />
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -2969,7 +2969,7 @@ function StepAIEngine({
         marketplaceRunners.length === 0 &&
         standaloneRunnerOptions.length === 0 &&
         !runnerCatalogError && (
-          <div className="rounded-md border border-dashed p-6 text-center">
+          <div className="rounded-xl bg-muted/60 p-6 text-center">
             <p className="font-medium">
               {t('wizard.aiEngine.noMarketplaceRunners')}
             </p>
@@ -3141,7 +3141,7 @@ function StepDone({
 
   return (
     <div className="mx-auto max-w-lg space-y-4 text-center">
-      <div className="space-y-5 rounded-2xl border bg-card p-5 sm:p-8">
+      <div className="space-y-5 rounded-2xl bg-card p-5 sm:p-8">
         <ScenarioArt id={scenarioId ?? 'custom'} className="w-36" />
         <div className="space-y-2">
           <h2 className="text-2xl font-semibold">{t('wizard.done.title')}</h2>
@@ -3183,7 +3183,7 @@ function StepDone({
               artClassName="h-20"
             />
           ) : (
-            <div className="rounded-(--lb-radius-card) border bg-card p-4">
+            <div className="rounded-(--lb-radius-card) bg-muted/60 p-4">
               <ScenarioSummaryList
                 scenario={scenario}
                 preview={{ summary: applied.summary }}

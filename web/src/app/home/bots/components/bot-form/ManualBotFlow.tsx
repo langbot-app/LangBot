@@ -309,7 +309,7 @@ export default function ManualBotFlow({
             ))}
 
             {galleryLegacyAdapters.length > 0 && (
-              <section className="border-t pt-5" data-adapter-category="legacy">
+              <section className="pt-5" data-adapter-category="legacy">
                 <div className="flex items-center gap-1">
                   <button
                     type="button"

@@ -66,14 +66,15 @@ function KnowledgeHeaderAction({
       <TooltipTrigger asChild>
         <Button
           type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 text-muted-foreground hover:text-foreground"
+          variant="outline"
+          size="sm"
+          className="size-8 px-0 text-muted-foreground hover:text-foreground xl:w-auto xl:max-w-56 xl:px-3"
           aria-label={label}
           disabled={disabled}
           onClick={onClick}
         >
           <Icon className="size-4" aria-hidden="true" />
+          <span className="hidden min-w-0 truncate xl:block">{label}</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent side="bottom">{label}</TooltipContent>
@@ -113,7 +114,7 @@ function KnowledgeDialog({
           onReturnFocus();
         }}
       >
-        <DialogHeader className="flex-row items-center justify-between gap-4 border-b px-5 py-3">
+        <DialogHeader className="flex-row items-center justify-between gap-4 px-5 pt-4 pb-1 sm:px-6">
           <DialogTitle>{title}</DialogTitle>
           <DialogClose asChild>
             <Button
@@ -126,11 +127,13 @@ function KnowledgeDialog({
             </Button>
           </DialogClose>
         </DialogHeader>
-        <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6">
           {children}
         </div>
         {footer && (
-          <DialogFooter className="border-t px-5 py-3">{footer}</DialogFooter>
+          <DialogFooter className="border-t border-border/70 px-5 py-4 sm:px-6">
+            {footer}
+          </DialogFooter>
         )}
       </DialogContent>
     </Dialog>
@@ -357,7 +360,7 @@ export default function KBDetailContent({ id }: { id: string }) {
         type="button"
         size="sm"
         variant="ghost"
-        className="me-auto text-destructive hover:bg-destructive/10 hover:text-destructive"
+        className="me-auto h-auto min-h-8 min-w-0 text-start whitespace-normal wrap-anywhere text-destructive hover:bg-destructive/10 hover:text-destructive"
         disabled={formSaving}
         onClick={() => setShowDeleteConfirm(true)}
       >
@@ -443,7 +446,7 @@ export default function KBDetailContent({ id }: { id: string }) {
 
   return (
     <>
-      <div className="flex h-full flex-col">
+      <div className="flex h-full min-w-0 flex-col">
         {header &&
           createPortal(isDraft ? saveSettings : libraryActions, header)}
 
@@ -466,7 +469,7 @@ export default function KBDetailContent({ id }: { id: string }) {
         )}
 
         {!isDraft && hasDocuments && currentWorkspace && (
-          <div className="min-h-0 flex-1 overflow-hidden rounded-(--lb-radius-card) border bg-card">
+          <div className="min-h-0 flex-1 overflow-hidden">
             <KBDoc
               key={currentWorkspace.workspace.uuid + ':' + id}
               supportsDocuments={
@@ -481,6 +484,7 @@ export default function KBDetailContent({ id }: { id: string }) {
               canManage={canManage}
               isLangRAG={isLangRAG}
               ragEngine={kbInfo.knowledge_engine}
+              mode={kbInfo.retrieval_mode}
               onRetrieve={
                 engineUnavailable ? undefined : () => openOverlay('retrieve')
               }
@@ -488,7 +492,10 @@ export default function KBDetailContent({ id }: { id: string }) {
           </div>
         )}
         {!isDraft && !hasDocuments && (
-          <section className="mx-auto min-h-0 w-full max-w-3xl flex-1 space-y-4 overflow-y-auto">
+          <section className="mx-auto min-h-0 w-full max-w-3xl flex-1 space-y-5 overflow-y-auto px-1 py-6 sm:px-5">
+            <h1 className="text-[26px] font-semibold tracking-tight wrap-anywhere">
+              {kbInfo.name}
+            </h1>
             <h2 className="text-base font-semibold">
               {t('knowledge.retrieve')}
             </h2>

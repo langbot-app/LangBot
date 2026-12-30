@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 
 export interface SelectableGroupCardProps {
   title: ReactNode;
-  /** Secondary identifier shown in monospace next to the title. */
+  /** Secondary identifier shown next to the title. */
   subtitle?: ReactNode;
   /** Extra inline header content, such as an info tooltip. */
   extra?: ReactNode;
@@ -61,30 +61,27 @@ export default function SelectableGroupCard({
     <Collapsible
       open={isOpen}
       onOpenChange={setOpen}
-      className="overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm"
+      className="space-y-1 text-card-foreground"
     >
-      <div
-        className={cn(
-          'flex items-center justify-between bg-muted/40 px-3 py-2.5',
-          isOpen && 'border-b',
-        )}
-      >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl bg-muted/60 px-3 py-2.5">
         <CollapsibleTrigger asChild>
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-semibold transition-opacity hover:opacity-80"
+            className="flex min-w-0 flex-[1_1_13rem] cursor-pointer items-center gap-2 rounded-lg text-left text-sm font-semibold transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             {isOpen ? (
               <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
             ) : (
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
             )}
-            <span className="truncate">{title}</span>
-            {subtitle && (
-              <span className="shrink-0 font-mono text-xs font-normal text-muted-foreground">
-                ({subtitle})
-              </span>
-            )}
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 wrap-anywhere">
+              <span>{title}</span>
+              {subtitle && (
+                <span className="text-xs font-normal text-muted-foreground">
+                  ({subtitle})
+                </span>
+              )}
+            </span>
             <Badge
               variant="secondary"
               className="ml-1 shrink-0 text-[11px] font-normal"
@@ -93,11 +90,11 @@ export default function SelectableGroupCard({
             </Badge>
           </button>
         </CollapsibleTrigger>
-        {extra && <span className="ml-1 shrink-0">{extra}</span>}
+        {extra && <span className="shrink-0">{extra}</span>}
 
         <label
           className={cn(
-            'flex shrink-0 cursor-pointer select-none items-center gap-1.5 pl-3 text-xs font-medium',
+            'ml-auto flex min-h-6 max-w-full cursor-pointer select-none items-center gap-1.5 text-xs font-medium wrap-anywhere',
             selectAllDisabled && 'cursor-not-allowed opacity-50',
           )}
         >
@@ -114,7 +111,7 @@ export default function SelectableGroupCard({
       </div>
 
       <CollapsibleContent>
-        <div className="divide-y">{children}</div>
+        <div className="space-y-1">{children}</div>
       </CollapsibleContent>
     </Collapsible>
   );

@@ -69,7 +69,7 @@ export default function StartBar({
     <div
       role="group"
       aria-label={t('workflows.starts.handles')}
-      className="pointer-events-auto flex min-w-0 items-center gap-1 overflow-x-auto rounded-lg border bg-background p-1 text-xs shadow-sm [scrollbar-width:none]"
+      className="pointer-events-auto flex min-w-0 items-center gap-1 overflow-x-auto rounded-(--lb-radius-card) bg-card p-1 text-sm border border-border/70 shadow-(--lb-shadow-selected-card) [scrollbar-width:none]"
       data-testid="start-bar"
     >
       {starts.map((step) => {
@@ -86,8 +86,8 @@ export default function StartBar({
             size="sm"
             data-testid={`start-chip-${step.id}`}
             className={cn(
-              'h-7 shrink-0 gap-1.5 rounded-md px-2 text-xs font-normal @max-3xl/editor:h-9',
-              selected === step.id && 'bg-accent',
+              'h-8 shrink-0 gap-1.5 rounded-(--lb-radius-button) px-3 text-sm font-medium @max-3xl/editor:h-9',
+              selected === step.id && 'bg-(--lb-selection) text-(--lb-link)',
               broken && 'text-destructive',
             )}
             onClick={() => onFocus(step.id)}
@@ -104,7 +104,7 @@ export default function StartBar({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs text-muted-foreground @max-3xl/editor:h-9"
+              className="h-8 shrink-0 gap-1 rounded-(--lb-radius-button) px-2 text-sm text-muted-foreground @max-3xl/editor:h-9"
               data-testid="add-start"
             >
               <Plus className="size-3.5" />

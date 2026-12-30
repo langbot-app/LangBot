@@ -366,7 +366,7 @@ test('runner guide covers selection, parameters, event tools, and event debuggin
     storage: { langbot_runner_setup_guide_v1: 'runner' },
   });
 
-  await page.goto('/home/agents?id=agent-guide');
+  await page.goto('/home/agents?id=agent-guide&tab=config');
 
   const guide = page.getByTestId('runner-setup-guide');
   await expect(
@@ -438,7 +438,7 @@ test('detail guide can be skipped from the popover corner', async ({
     storage: { langbot_runner_setup_guide_v1: 'runner' },
   });
 
-  await page.goto('/home/agents?id=agent-guide');
+  await page.goto('/home/agents?id=agent-guide&tab=config');
 
   const guide = page.getByTestId('runner-setup-guide');
   await expect(guide.getByRole('button', { name: 'Skip' })).toBeVisible();
@@ -480,7 +480,7 @@ test('pipeline guide follows its configuration sections, debug, history and bot 
     authenticated: true,
     storage: { langbot_pipeline_setup_guide_v1: 'trigger' },
   });
-  await page.goto('/home/agents?id=pipeline-guide');
+  await page.goto('/home/agents?id=pipeline-guide&tab=config');
   const guide = page.getByTestId('pipeline-setup-guide');
   // A step stored before the entry settings moved to bots restarts the tour.
   await expect(
@@ -546,7 +546,7 @@ test('pipeline guide restores its section without appearing on creation', async 
   });
   await page.goto('/home/pipelines?id=new');
   await expect(page.getByTestId('pipeline-setup-guide')).toHaveCount(0);
-  await page.goto('/home/agents?id=pipeline-guide');
+  await page.goto('/home/agents?id=pipeline-guide&tab=config');
   const guide = page.getByTestId('pipeline-setup-guide');
   await expect(
     guide.getByRole('heading', { name: 'Adjust replies' }),
@@ -628,7 +628,7 @@ for (const available of [true, false]) {
         });
       } else await route.fallback();
     });
-    await page.goto('/home/agents?id=processor-guide');
+    await page.goto('/home/agents?id=processor-guide&tab=config');
     const guide = page.getByTestId('plugin-processor-setup-guide');
     await expect(
       guide.getByRole('heading', { name: 'Choose a plugin Runner' }),

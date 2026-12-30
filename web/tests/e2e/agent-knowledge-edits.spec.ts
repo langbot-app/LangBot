@@ -117,7 +117,7 @@ async function openAgent(
       },
     });
   });
-  await page.goto('/home/agents?id=agent-tools');
+  await page.goto('/home/agents?id=agent-tools&tab=config');
   return { writes, config };
 }
 

@@ -11,6 +11,7 @@ import rehypeSlug from 'rehype-slug';
 import rehypeAutolinkHeadings from 'rehype-autolink-headings';
 import { getAPILanguageCode } from '@/i18n/I18nProvider';
 import '@/styles/github-markdown.css';
+import styles from '@/app/home/plugins/plugins.module.css';
 import { useAuthenticatedPluginAsset } from '@/hooks/useAuthenticatedPluginResource';
 
 function AuthenticatedReadmeImage({
@@ -38,7 +39,7 @@ function AuthenticatedReadmeImage({
     <img
       src={url}
       alt={alt || ''}
-      className="max-w-lg h-auto my-4"
+      className="max-w-full h-auto my-4"
       {...props}
     />
   );
@@ -62,7 +63,7 @@ function PluginReadmeImage({
       <img
         src={imageSrc}
         alt={alt || ''}
-        className="max-w-lg h-auto my-4"
+        className="max-w-full h-auto my-4"
         {...props}
       />
     );
@@ -118,11 +119,13 @@ export default function PluginReadme({
       <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />
     );
   return (
-    <div className="w-full h-full overflow-auto overscroll-none">
+    <div className="w-full min-w-0 overflow-x-auto">
       {isLoadingReadme ? (
         <EntityLoadState />
       ) : readme ? (
-        <div className="markdown-body p-6 max-w-none pt-0">
+        <div
+          className={`markdown-body ${styles.extensionReadme} mx-auto max-w-4xl py-3 wrap-anywhere [&_pre]:overflow-x-auto`}
+        >
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[
@@ -161,7 +164,7 @@ export default function PluginReadme({
           </ReactMarkdown>
         </div>
       ) : (
-        <div className="p-6 text-sm text-muted-foreground">
+        <div className="py-5 text-sm text-muted-foreground">
           {t('plugins.noReadme')}
         </div>
       )}

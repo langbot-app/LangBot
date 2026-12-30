@@ -53,7 +53,7 @@ function EnableAlertsHint({ failed }: { failed: number }) {
         params.set('action', 'showAlerts');
         setSearchParams(params);
       }}
-      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-red-500/25 bg-red-500/5 px-2 py-1 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
+      className="inline-flex w-fit items-center gap-1.5 rounded-md bg-red-500/10 px-2 py-1 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
     >
       <BellRing className="size-3.5" />
       {t('alerts.enableHint')}
@@ -155,10 +155,7 @@ export default function ExecutionOverviewCards({
         {cards.map((card) => {
           const target = 'link' in card ? card.link : undefined;
           return (
-            <div
-              key={card.name}
-              className="min-w-0 px-4 @3xl/monitoring:px-6 even:border-l @3xl/monitoring:[&:nth-child(3)]:border-l"
-            >
+            <div key={card.name} className="min-w-0 px-4 @3xl/monitoring:px-6">
               <div className="flex min-h-6 items-center gap-1 text-sm font-medium text-muted-foreground">
                 {label(card.name)}
                 {'description' in card && (
@@ -212,7 +209,7 @@ export default function ExecutionOverviewCards({
           );
         })}
       </div>
-      <div className="mx-4 flex flex-wrap items-center gap-x-5 gap-y-1 border-t py-3 text-xs text-muted-foreground tabular-nums @3xl/monitoring:mx-6">
+      <div className="mx-4 flex flex-wrap items-center gap-x-5 gap-y-1 pb-4 text-xs text-muted-foreground tabular-nums @3xl/monitoring:mx-6">
         {[
           [t('monitoring.activeSessions'), activeSessions],
           [label('running'), overview?.running],

@@ -75,15 +75,17 @@ export default function KBMigrationDialog({
         if (!isRunning) onOpenChange(v);
       }}
     >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t('knowledge.migration.title')}</DialogTitle>
+      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-md">
+        <DialogHeader className="text-start">
+          <DialogTitle className="pe-5">
+            {t('knowledge.migration.title')}
+          </DialogTitle>
           <DialogDescription>
             {t('knowledge.migration.description')}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="py-4 space-y-3">
+        <div className="py-2 space-y-3">
           {!isRunning && !isError && (
             <p className="text-sm text-muted-foreground">
               {t('knowledge.migration.detected', {
@@ -107,7 +109,7 @@ export default function KBMigrationDialog({
                 {t('knowledge.migration.error')}
               </p>
               {asyncTask.error && (
-                <p className="text-xs text-muted-foreground bg-muted p-2 rounded">
+                <p className="max-h-36 overflow-y-auto rounded bg-muted p-2 text-xs wrap-anywhere text-muted-foreground">
                   {asyncTask.error}
                 </p>
               )}
@@ -118,13 +120,16 @@ export default function KBMigrationDialog({
         <DialogFooter className="flex flex-col gap-2 sm:flex-col">
           {!isRunning && !isError && (
             <>
-              <Button onClick={() => handleMigration(true)} className="w-full">
+              <Button
+                onClick={() => handleMigration(true)}
+                className="h-auto min-h-10 w-full whitespace-normal wrap-anywhere"
+              >
                 {t('knowledge.migration.startWithInstall')}
               </Button>
               <Button
                 variant="outline"
                 onClick={() => handleMigration(false)}
-                className="w-full"
+                className="h-auto min-h-10 w-full whitespace-normal wrap-anywhere"
               >
                 {t('knowledge.migration.startDataOnly')}
               </Button>
@@ -134,7 +139,10 @@ export default function KBMigrationDialog({
             </>
           )}
           {isError && (
-            <Button onClick={() => handleMigration(true)} className="w-full">
+            <Button
+              onClick={() => handleMigration(true)}
+              className="h-auto min-h-10 w-full whitespace-normal wrap-anywhere"
+            >
               {t('knowledge.migration.retry')}
             </Button>
           )}
@@ -143,7 +151,7 @@ export default function KBMigrationDialog({
               variant="ghost"
               onClick={handleDismiss}
               disabled={dismissing}
-              className="w-full text-destructive hover:text-destructive"
+              className="h-auto min-h-10 w-full whitespace-normal wrap-anywhere text-destructive hover:text-destructive"
             >
               {t('knowledge.migration.dismiss')}
             </Button>

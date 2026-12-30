@@ -324,7 +324,7 @@ export default function SystemCommandsSheet({
                     <h3 className="text-sm font-semibold">
                       {t(k(`groups.${group}`))}
                     </h3>
-                    <ul className="divide-y rounded-lg border">
+                    <ul className="space-y-1">
                       {items.map(({ command, enabled, permission }) => {
                         const name = `${prefix}${command.name}`;
                         return (
@@ -441,7 +441,7 @@ export function PluginCommandsSheet({
             </SheetDescription>
           </SheetHeader>
           <fieldset disabled={readOnly} className="px-4 pb-8">
-            <ul className="divide-y rounded-lg border">
+            <ul className="space-y-1">
               {pluginCommands.map((entry) => {
                 const name = `${prefix}${entry.command}`;
                 const permission = pluginPermissions[entry.key] ?? 'everyone';

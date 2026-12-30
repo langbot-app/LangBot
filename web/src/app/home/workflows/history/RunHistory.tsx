@@ -20,15 +20,14 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
   const { t } = useTranslation();
   const [executions, setExecutions] = useState<WorkflowExecution[]>([]);
   // Below the two-column width, the list and one run take turns.
-  const [reading, setReading] = useState(false);
+  const [searchParams] = useSearchParams();
+  const wanted = searchParams.get('run');
+  const [reading, setReading] = useState(!!wanted);
   const [selected, setSelected] = useState<WorkflowExecution>();
   const [error, setError] = useState('');
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
-  // A run opened from the dashboard or the in-flight list.
-  const [searchParams] = useSearchParams();
-  const wanted = searchParams.get('run');
 
   const select = useCallback(
     async (uuid: string) => {
@@ -71,7 +70,7 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
 
   if (!loading && !error && executions.length === 0) {
     return (
-      <div className="flex h-full min-h-80 flex-col items-center justify-center gap-3 rounded-xl border border-dashed p-8 text-center">
+      <div className="flex h-full min-h-80 flex-col items-center justify-center gap-3 rounded-(--lb-radius-card) bg-muted p-8 text-center">
         <History className="size-8 text-muted-foreground" />
         <p className="text-sm font-medium">{t('workflows.run.noExecutions')}</p>
         <p className="max-w-sm text-sm text-muted-foreground">
@@ -82,14 +81,14 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
   }
 
   return (
-    <div className="grid h-full min-h-0 gap-4 lg:grid-cols-[minmax(260px,340px)_1fr]">
+    <div className="grid h-full min-h-0 gap-5 @3xl/history:grid-cols-[minmax(15rem,0.8fr)_minmax(0,2fr)]">
       <div
         className={cn(
-          'flex min-h-0 flex-col rounded-xl border',
-          reading && 'max-lg:hidden',
+          'flex min-h-0 flex-col rounded-(--lb-radius-card) bg-muted',
+          reading && '@max-3xl/history:hidden',
         )}
       >
-        <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+        <div className="flex items-center justify-between gap-2 px-4 py-3">
           <span className="text-sm font-medium">
             {t('workflows.run.total', { count: total })}
           </span>
@@ -120,8 +119,8 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
                 aria-pressed={active}
                 data-testid="workflow-execution-row"
                 className={cn(
-                  'h-auto w-full justify-start gap-3 rounded-lg px-2.5 py-2 text-left font-normal whitespace-normal',
-                  active && 'bg-muted',
+                  'h-auto w-full justify-start gap-3 rounded-(--lb-radius-button) px-3 py-3 text-left font-normal whitespace-normal hover:bg-card',
+                  active && 'bg-card text-(--lb-link) shadow-xs',
                 )}
                 onClick={() => {
                   setReading(true);
@@ -147,7 +146,7 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
           })}
         </div>
         {total > PAGE_SIZE && (
-          <div className="flex items-center justify-between border-t px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between px-4 py-3 text-xs text-muted-foreground">
             <Button
               variant="ghost"
               size="icon"
@@ -175,13 +174,16 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
         )}
       </div>
       <div
-        className={cn('min-h-0 overflow-y-auto', !reading && 'max-lg:hidden')}
+        className={cn(
+          'min-h-0 overflow-y-auto',
+          !reading && '@max-3xl/history:hidden',
+        )}
       >
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="mb-2 lg:hidden"
+          className="mb-2 @3xl/history:hidden"
           onClick={() => setReading(false)}
         >
           <ChevronLeft className="size-4" />
@@ -190,7 +192,7 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
         {selected ? (
           <ExecutionDetail execution={selected} />
         ) : (
-          <div className="flex h-full min-h-60 items-center justify-center rounded-xl border border-dashed text-sm text-muted-foreground">
+          <div className="flex h-full min-h-60 items-center justify-center rounded-(--lb-radius-card) bg-muted text-sm text-muted-foreground">
             {t('workflows.run.selectExecution')}
           </div>
         )}

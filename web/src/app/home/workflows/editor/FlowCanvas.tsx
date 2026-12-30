@@ -32,7 +32,6 @@ import {
   PopoverAnchor,
   PopoverContent,
 } from '@/components/ui/popover';
-import { Separator } from '@/components/ui/separator';
 import { Toggle } from '@/components/ui/toggle';
 import {
   Tooltip,
@@ -924,7 +923,7 @@ function Canvas() {
                   pannable
                   zoomable
                   position="bottom-left"
-                  className="!m-3 overflow-hidden rounded-lg border !bg-background"
+                  className="!m-3 overflow-hidden rounded-(--lb-radius-card) !bg-card border border-border/70 shadow-(--lb-shadow-selected-card)"
                   maskColor="color-mix(in oklab, var(--muted) 60%, transparent)"
                   nodeColor={(node) => `${context.colorOf(node.id)}99`}
                   style={{ width: 150, height: 100 }}
@@ -939,7 +938,7 @@ function Canvas() {
             </div>
             <div
               hidden={low || locked}
-              className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center [&[hidden]]:hidden gap-0.5 rounded-lg border bg-background p-1 shadow-sm"
+              className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center [&[hidden]]:hidden gap-1 rounded-(--lb-radius-card) bg-card p-1 border border-border/70 shadow-(--lb-shadow-selected-card)"
             >
               <div className="flex items-center @max-3xl/editor:hidden">
                 <ToolButton
@@ -966,7 +965,7 @@ function Canvas() {
               </ToolButton>
               {!readOnly && (
                 <>
-                  <Separator orientation="vertical" className="mx-1 !h-5" />
+                  <span className="w-1 shrink-0" aria-hidden />
                   <ToolButton
                     label={t('workflows.canvas.undo')}
                     disabled={!canUndo}
@@ -986,7 +985,7 @@ function Canvas() {
                   </ToolButton>
                 </>
               )}
-              <Separator orientation="vertical" className="mx-1 !h-5" />
+              <span className="w-1 shrink-0" aria-hidden />
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span>
@@ -1039,7 +1038,7 @@ function Canvas() {
             </div>
             <div
               hidden={locked}
-              className="[&[hidden]]:hidden pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-6xl/canvas:hidden rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground"
+              className="[&[hidden]]:hidden pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-6xl/canvas:hidden rounded-(--lb-radius-button) bg-card/90 px-2.5 py-1.5 text-xs text-muted-foreground"
             >
               <span className="flex items-center gap-1.5">
                 <span className="w-5 border-t-2 border-muted-foreground/60" />

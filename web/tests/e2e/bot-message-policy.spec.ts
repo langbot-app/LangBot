@@ -871,3 +871,30 @@ test('bot admins are picked from the bot’s private chats or typed as an ID', a
     ['person', '31337'],
   ]);
 });
+
+test('narrow policy summaries and tabs fit the available content width', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/home/bots?id=policy-bot&section=policy');
+  const policy = page.getByTestId('bot-message-policy');
+  await expect(policy.locator('[data-policy-summary]').first()).toHaveText(
+    'Reply to every group message',
+  );
+  const panel = policy.locator('xpath=ancestor::*[@role="tabpanel"][1]');
+  const tabs = page.getByRole('tab', { name: 'Message policy' }).locator('..');
+  await expect(tabs).toBeVisible();
+  for (const region of [panel, tabs]) {
+    expect(
+      await region.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+  for (const row of await policy.locator('[data-policy-setting]').all()) {
+    await row.getByRole('button').first().click();
+    expect(
+      await row.evaluate((el) => el.scrollWidth - el.clientWidth),
+      (await row.getAttribute('data-policy-setting')) ?? '',
+    ).toBeLessThanOrEqual(1);
+  }
+});

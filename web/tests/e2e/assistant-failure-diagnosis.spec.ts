@@ -130,7 +130,7 @@ test('debug handoff keeps the unsent reply, excludes private text, and disappear
         );
     });
   });
-  await page.goto('/home/pipelines?id=pipeline-workbench');
+  await page.goto('/home/pipelines?id=pipeline-workbench&tab=config');
   const debug = page.getByRole('region', { name: 'Debug Chat' });
   await expect(debug.getByText('Connected', { exact: true })).toBeVisible();
   const action = debug.getByTestId('assistant-diagnose');

@@ -1,29 +1,19 @@
 .cardContainer {
   width: 100%;
   height: 10rem;
-  background-color: #fff;
-  border-radius: 10px;
-  border: 1px solid #e4e4e7;
+  background-color: transparent;
+  border-radius: var(--lb-radius-card);
   padding: 1rem;
   cursor: pointer;
   display: flex;
   flex-direction: row;
   justify-content: space-between;
   gap: 0.5rem;
-  transition: all 0.2s ease;
-}
-
-:global(.dark) .cardContainer {
-  background-color: #1f1f22;
-  border-color: #27272a;
+  transition: background-color 0.2s ease;
 }
 
 .cardContainer:hover {
-  border-color: #a1a1aa;
-}
-
-:global(.dark) .cardContainer:hover {
-  border-color: #3f3f46;
+  background-color: var(--muted);
 }
 
 .basicInfoContainer {

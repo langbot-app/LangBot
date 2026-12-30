@@ -522,7 +522,7 @@ export default function BotPluginsPanel({
       <section
         aria-label={t('bots.pluginHooks.lifecycleTitle')}
         data-testid="plugin-lifecycle"
-        className="rounded-xl border bg-card px-4 py-4"
+        className="space-y-2 px-1 py-3"
       >
         <div className="mb-3 flex items-baseline justify-between gap-2">
           <h3 className="text-sm font-semibold">
@@ -560,7 +560,7 @@ export default function BotPluginsPanel({
                       index === 0 ? 'bg-transparent' : 'bg-border',
                     )}
                   />
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full border bg-background text-muted-foreground">
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
                     <Icon className="size-4" strokeWidth={1.5} />
                   </span>
                   <span
@@ -588,7 +588,7 @@ export default function BotPluginsPanel({
                         <TooltipTrigger asChild>
                           <span
                             data-lifecycle-builtin
-                            className="flex size-5 items-center justify-center rounded bg-primary/10 text-primary ring-1 ring-border"
+                            className="flex size-5 items-center justify-center rounded bg-primary/10 text-primary "
                           >
                             <CommandIcon className="size-3" />
                           </span>
@@ -603,7 +603,7 @@ export default function BotPluginsPanel({
                       <TooltipTrigger asChild>
                         <span
                           data-lifecycle-plugin={row.id}
-                          className="size-5 overflow-hidden rounded ring-1 ring-border"
+                          className="size-5 overflow-hidden rounded "
                         >
                           <AuthenticatedPluginIcon
                             author={row.author}
@@ -654,12 +654,7 @@ export default function BotPluginsPanel({
               {t('bots.routingLayers.commandsDisabled')}
             </p>
           )}
-          <div
-            className={cn(
-              'divide-y rounded-lg border',
-              !commands.enabled && 'opacity-60',
-            )}
-          >
+          <div className={cn('space-y-1', !commands.enabled && 'opacity-60')}>
             <div className="flex items-center gap-3 px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium">
@@ -828,7 +823,7 @@ export default function BotPluginsPanel({
                 </p>
               )}
               {listedRows.length === 0 && (
-                <div className="rounded-lg border border-dashed p-5 text-center">
+                <div className="rounded-xl bg-muted/50 p-5 text-center">
                   <p className="text-xs text-muted-foreground">
                     {t('bots.pluginHooks.empty')}
                   </p>
@@ -850,7 +845,7 @@ export default function BotPluginsPanel({
                         author={row.author}
                         name={row.name}
                         alt={row.label}
-                        className="size-10 shrink-0 rounded-lg border bg-muted object-cover"
+                        className="size-10 shrink-0 rounded-lg bg-muted object-cover"
                       />
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">

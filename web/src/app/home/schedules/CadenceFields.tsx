@@ -86,7 +86,7 @@ export default function CadenceFields({
   const id = (name: string) => `${idPrefix}-${name}`;
 
   return (
-    <div className="grid gap-4">
+    <div className="@container/cadence grid min-w-0 grid-cols-1 gap-4">
       <ToggleGroup
         type="single"
         variant="outline"
@@ -95,14 +95,18 @@ export default function CadenceFields({
         onValueChange={(next) =>
           next && onChange({ frequency: next as Frequency })
         }
-        className="flex w-full flex-wrap"
+        className="grid w-full min-w-0 grid-cols-5 items-stretch"
         aria-label={t('schedules.frequency')}
       >
         {FREQUENCIES.map((item) => (
           <ToggleGroupItem
             key={item}
             value={item}
-            className={cn('flex-1', narrow ? 'px-1.5 text-xs' : 'px-3', ON)}
+            className={cn(
+              'h-auto min-h-10 px-1 py-1 text-xs whitespace-normal wrap-anywhere',
+              !narrow && '@md/cadence:px-2 @md/cadence:text-sm',
+              ON,
+            )}
           >
             {t(`schedules.frequencies.${item}`)}
           </ToggleGroupItem>
@@ -123,14 +127,18 @@ export default function CadenceFields({
                 ),
               })
             }
-            className="flex w-full"
+            className="grid w-full min-w-0 grid-cols-7 items-stretch"
             aria-label={t('schedules.onDays')}
           >
             {WEEKDAY_ORDER.map((day) => (
               <ToggleGroupItem
                 key={day}
                 value={String(day)}
-                className={cn('flex-1', narrow && 'px-0 text-xs', ON)}
+                className={cn(
+                  'h-auto min-h-10 px-0 py-1 text-xs whitespace-normal wrap-anywhere',
+                  !narrow && '@md/cadence:text-sm',
+                  ON,
+                )}
               >
                 {t(`schedules.weekdayShort.${day}`)}
               </ToggleGroupItem>
@@ -139,7 +147,12 @@ export default function CadenceFields({
         </Field>
       )}
 
-      <div className={cn('grid gap-4', !narrow && 'sm:grid-cols-2')}>
+      <div
+        className={cn(
+          'grid min-w-0 grid-cols-1 gap-4',
+          !narrow && '@md/cadence:grid-cols-2',
+        )}
+      >
         {(value.frequency === 'daily' || value.frequency === 'weekly') && (
           <Field label={t('schedules.atTime')} htmlFor={id('time')}>
             <Input
@@ -222,7 +235,7 @@ export default function CadenceFields({
 
       {body && (
         <div
-          className="rounded-lg border bg-muted/20 p-3"
+          className="rounded-(--lb-radius-card) bg-muted p-4"
           data-testid="schedule-preview"
         >
           <div className="mb-1.5 text-xs font-medium text-muted-foreground">

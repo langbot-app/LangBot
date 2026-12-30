@@ -299,3 +299,20 @@ for (const events of [
     }
   });
 }
+
+test('additional events stay inside the preset menu on a phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page, ['message.received', 'message.edited']);
+  await page.getByRole('button', { name: 'Add behavior', exact: true }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toHaveCount(1);
+  const item = menu.getByRole('menuitem', { name: /Message edited/ });
+  await expect(item).toBeVisible();
+  const box = await item.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  await item.click();
+  await expect(menu).toBeHidden();
+});

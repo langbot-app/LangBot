@@ -1,11 +1,24 @@
 import { type ReactNode, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Plus, Search } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Bot,
+  Clock3,
+  MessagesSquare,
+  Network,
+  Plus,
+  Puzzle,
+  Search,
+  SquareTerminal,
+} from 'lucide-react';
 import { useCurrentWorkspace } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+import { uiLocale } from '@/i18n/locale';
+import { AssistantAction } from './assistant/AssistantAction';
 import {
   useSidebarData,
   type SidebarEntityItem,
@@ -37,13 +50,63 @@ const resources = {
   },
 } as const;
 
-const kindLabels = {
-  agent: 'agents.kindBadgeAgent',
-  pipeline: 'agents.kindBadgePipeline',
-  event_processor: 'agents.eventProcessor.configurations',
-  command_processor: 'agents.commandProcessor.type',
-  workflow: 'workflows.title',
-};
+const kinds = {
+  pipeline: ['agents.kindBadgePipeline', MessagesSquare],
+  agent: ['agents.kindBadgeAgent', Bot],
+  workflow: ['workflows.title', Network],
+  event_processor: ['agents.eventProcessor.type', Puzzle],
+  command_processor: ['agents.commandProcessor.type', SquareTerminal],
+} as const;
+type Resource = keyof typeof resources;
+
+function ItemIcon({ item, icon }: { item: SidebarEntityItem; icon: string }) {
+  const Icon = item.kind && kinds[item.kind]?.[1];
+  const src = item.iconURL || '/brand/' + icon + '.svg';
+  const [failed, setFailed] = useState('');
+  if (item.emoji)
+    return (
+      <span
+        className="grid size-10 shrink-0 place-items-center text-[30px]"
+        aria-hidden
+      >
+        {item.emoji}
+      </span>
+    );
+  if (Icon && item.kind !== 'pipeline')
+    return (
+      <span className="grid size-10 shrink-0 place-items-center rounded-[14px] bg-(--lb-selection) text-(--lb-link)">
+        <Icon className="size-[22px]" aria-hidden />
+      </span>
+    );
+  return (
+    <img
+      className="size-10 shrink-0 rounded-[12px] object-contain"
+      src={failed === src ? '/brand/' + icon + '.svg' : src}
+      alt=""
+      onError={() => setFailed(src)}
+    />
+  );
+}
+
+function groupKey(resource: Resource, item: SidebarEntityItem) {
+  if (resource === 'bots')
+    return item.enabled ? 'bots.enableConfirmed' : 'bots.disableConfirmed';
+  if (resource === 'pipelines' && item.kind) return kinds[item.kind]?.[0];
+  if (item.initialized === false) return 'knowledge.page.setupRequired';
+  if (item.retrievalMode) return 'knowledgeTasks.' + item.retrievalMode;
+}
+
+function linkedNames(bots: SidebarEntityItem[]) {
+  const byTarget = new Map<string, string[]>();
+  for (const bot of bots) {
+    for (const id of bot.processorIds ?? []) {
+      const names = byTarget.get(id);
+      if (names) names.push(bot.name);
+      else byTarget.set(id, [bot.name]);
+    }
+  }
+  return byTarget;
+}
 
 export function ResourceIndex({
   resource,
@@ -51,7 +114,7 @@ export function ResourceIndex({
   empty,
   createRoute,
 }: {
-  resource: keyof typeof resources;
+  resource: Resource;
   children?: ReactNode;
   empty?: ReactNode;
   createRoute?: string;
@@ -59,6 +122,7 @@ export function ResourceIndex({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [filter, setFilter] = useState('');
+  const [group, setGroup] = useState('');
   const workspace = useCurrentWorkspace();
   const canManage = workspace?.permissions.includes('resource.manage');
   const data = useSidebarData();
@@ -77,11 +141,42 @@ export function ResourceIndex({
       />
     );
   }
-  const matches = items.filter((item) =>
-    [item.name, item.description, item.platform].some((value) =>
-      value?.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
-    ),
+
+  // Use the workspace lists already requested by the sidebar. Do not fetch
+  // every processor's configuration or every library's document list here.
+  const botsFor = linkedNames(
+    resource === 'pipelines' && data.listStatus.bots === 'ready'
+      ? data.bots
+      : [],
   );
+  const replies = new Map(
+    resource === 'bots' && data.listStatus.pipelines === 'ready'
+      ? data.pipelines
+          .filter((item) => item.kind === 'pipeline')
+          .map((item) => [item.id, item.name])
+      : [],
+  );
+  const groups = new Set(
+    items
+      .map((item) => groupKey(resource, item))
+      .filter((key): key is string => !!key),
+  );
+  const selected = groups.size > 1 && groups.has(group) ? group : '';
+  const query = filter.trim().toLocaleLowerCase(uiLocale());
+  const matches = items.filter((item) => {
+    const key = groupKey(resource, item);
+    if (selected && selected !== key) return false;
+    if (!query) return true;
+    return [
+      item.name,
+      item.description,
+      item.platform,
+      item.engineName,
+      key && t(key),
+      item.chatId && replies.get(item.chatId),
+      ...(botsFor.get(item.id) ?? []),
+    ].some((value) => value?.toLocaleLowerCase(uiLocale()).includes(query));
+  });
   const add = canManage && (
     <WorkspaceQuotaTooltip quota={quota} resource={t(title)}>
       <Button
@@ -94,41 +189,39 @@ export function ResourceIndex({
       </Button>
     </WorkspaceQuotaTooltip>
   );
-
-  function subtitle(item: SidebarEntityItem) {
-    if (resource === 'bots') {
-      const reply =
-        item.chatId &&
-        data.pipelines.find(
-          (p) => p.kind === 'pipeline' && p.id === item.chatId,
-        );
-      return [item.platform, reply && reply.name !== item.name && reply.name]
-        .filter(Boolean)
-        .join(' · ');
-    }
-    if (item.kind)
-      return [t(kindLabels[item.kind]), item.description]
-        .filter(Boolean)
-        .join(' · ');
-    return item.description;
-  }
+  const assist = canManage && !quota.disabled && (
+    <AssistantAction task={resource === 'bots' ? 'build' : 'plan'} />
+  );
 
   return (
     <section
-      className="@container h-full overflow-y-auto overscroll-contain"
+      className="@container h-full min-h-0 overflow-y-auto overscroll-contain"
       data-resource-index={resource}
     >
-      <div className="mx-auto w-full max-w-5xl px-1 pt-3 pb-10 sm:px-6 sm:pt-7">
+      <div className="mx-auto w-full max-w-[1104px] px-1 pt-3 pb-10 @lg:px-5 @lg:pt-6">
         {(!empty || items.length > 0) && (
-          <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-[26px] font-semibold tracking-tight sm:text-[30px]">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="flex items-baseline gap-3 text-[26px] font-semibold tracking-tight @lg:text-[30px]">
               {t(title)}
+              {items.length > 0 && (
+                <span
+                  aria-hidden
+                  className="text-lg font-medium tabular-nums text-muted-foreground"
+                >
+                  {items.length}
+                </span>
+              )}
             </h1>
-            {items.length > 0 && add}
+            {items.length > 0 && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {assist}
+                {add}
+              </div>
+            )}
           </div>
         )}
         {resource === 'pipelines' && items.length > 0 && (
-          <p className="-mt-4 mb-5 text-sm leading-6 text-muted-foreground">
+          <p className="-mt-3 mb-5 text-sm leading-6 text-muted-foreground">
             {t('botWorkspace.roleHint')}
           </p>
         )}
@@ -136,95 +229,201 @@ export function ResourceIndex({
         {items.length === 0 ? (
           (empty ?? (
             <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-16 text-center">
-              <img src={`/brand/${icon}.svg`} width="48" height="48" alt="" />
+              <img
+                src={'/brand/' + icon + '.svg'}
+                width="56"
+                height="56"
+                alt=""
+              />
               <h2 className="text-xl font-semibold">
-                {t(`workspaceUx.${resource}`)}
+                {t('workspaceUx.' + resource)}
               </h2>
               <p className="mb-2 text-sm leading-relaxed text-muted-foreground">
                 {resource === 'pipelines'
                   ? t('botWorkspace.roleHint')
                   : t(
-                      `sidebarGuide.steps.${resource === 'knowledgeBases' ? 'knowledge' : resource}.description`,
+                      'sidebarGuide.steps.' +
+                        (resource === 'knowledgeBases'
+                          ? 'knowledge'
+                          : resource) +
+                        '.description',
                     )}
               </p>
-              {add}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {add}
+                {assist}
+              </div>
             </div>
           ))
         ) : (
           <>
-            {(items.length > 6 || filter) && (
-              <div className="relative mb-3 max-w-sm">
-                <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
-                <Input
-                  type="search"
-                  className="pl-9"
-                  aria-label={t('common.search')}
-                  placeholder={t('common.search')}
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                />
+            {(groups.size > 1 || items.length > 3 || filter) && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                {groups.size > 1 && (
+                  <div
+                    role="group"
+                    aria-label={t('monitoring.filters.title')}
+                    className="flex max-w-full flex-wrap items-center gap-1"
+                  >
+                    {['', ...groups].map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={key === selected}
+                        onClick={() => setGroup(key)}
+                        className="min-h-9 cursor-pointer rounded-xl px-3 text-sm font-medium text-muted-foreground hover:bg-muted focus-visible:outline-ring aria-pressed:bg-(--lb-selection) aria-pressed:text-(--lb-link)"
+                      >
+                        {t(key || 'indexUx.all')}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {(items.length > 3 || filter) && (
+                  <div className="relative w-full @lg:w-64">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      type="search"
+                      className="pl-9"
+                      aria-label={t('common.search')}
+                      placeholder={t('common.search')}
+                      value={filter}
+                      onChange={(event) => setFilter(event.target.value)}
+                    />
+                  </div>
+                )}
               </div>
             )}
-            <ul className="space-y-1">
-              {matches.map((item) => (
-                <li key={item.id}>
-                  <Link
-                    className="group flex min-h-[72px] items-center gap-3 rounded-2xl px-2 py-3 transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring sm:gap-4 sm:px-4"
-                    to={`${item.kind === 'workflow' ? '/home/workflows' : route}?id=${encodeURIComponent(item.id)}`}
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3 @lg:gap-4">
+              {matches.map((item) => {
+                const url =
+                  (item.kind === 'workflow' ? '/home/workflows' : route) +
+                  '?id=' +
+                  encodeURIComponent(item.id);
+                const label = groupKey(resource, item);
+                const reply = item.chatId && replies.get(item.chatId);
+                const linked = botsFor.get(item.id);
+                const detail =
+                  resource === 'bots' ? item.platform : label && t(label);
+                const info =
+                  resource === 'bots'
+                    ? reply && reply !== item.name
+                      ? t('botWorkspace.replies') + ' · ' + reply
+                      : item.description
+                    : item.description;
+                const runs =
+                  resource === 'bots'
+                    ? '/home/monitoring?view=records&from=bot&botId=' +
+                      encodeURIComponent(item.id)
+                    : resource === 'pipelines'
+                      ? url + '&tab=logs'
+                      : null;
+                return (
+                  <li
+                    key={item.id}
+                    className="group relative flex min-w-0 flex-col gap-3 rounded-(--lb-radius-card) bg-muted p-5 transition-colors hover:bg-(--lb-selection) has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
                   >
-                    {item.iconURL ? (
-                      <img
-                        className="size-9 shrink-0 object-contain"
-                        src={item.iconURL}
-                        alt=""
-                        onError={(event) => {
-                          if (
-                            !event.currentTarget.src.endsWith('/brand/bots.svg')
-                          )
-                            event.currentTarget.src = '/brand/bots.svg';
-                        }}
-                      />
-                    ) : item.emoji ? (
-                      <span
-                        className="grid size-9 shrink-0 place-items-center text-2xl"
-                        aria-hidden
-                      >
-                        {item.emoji}
-                      </span>
-                    ) : (
-                      <img
-                        className="size-9"
-                        src={`/brand/${icon}.svg`}
-                        alt=""
-                      />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{item.name}</p>
-                      <p className="truncate text-sm text-muted-foreground">
-                        {subtitle(item)}
-                      </p>
-                    </div>
-                    {resource === 'bots' && (
-                      <span className="flex max-w-[40%] items-center gap-2 text-sm text-muted-foreground">
-                        <span
-                          className={`size-2 shrink-0 rounded-full ${item.enabled ? 'bg-emerald-600' : 'bg-muted-foreground/60'}`}
-                        />
-                        {t(
-                          item.enabled
-                            ? 'bots.enableConfirmed'
-                            : 'bots.disableConfirmed',
+                    <div className="flex items-center gap-3">
+                      <ItemIcon item={item} icon={icon} />
+                      <div className="min-w-0 flex-1">
+                        <Link
+                          className="block truncate text-base font-semibold outline-none after:absolute after:inset-0 after:rounded-(--lb-radius-card)"
+                          title={item.name}
+                          to={url}
+                        >
+                          {item.name}
+                        </Link>
+                        {detail && (
+                          <p
+                            className={cn(
+                              'mt-0.5 truncate text-sm text-muted-foreground',
+                              item.initialized === false &&
+                                'text-amber-700 dark:text-amber-400',
+                            )}
+                          >
+                            {detail}
+                          </p>
                         )}
-                      </span>
+                      </div>
+                      <ArrowUpRight
+                        aria-hidden
+                        className="size-4 shrink-0 self-start text-muted-foreground transition-colors group-hover:text-(--lb-link)"
+                      />
+                    </div>
+                    {info && (
+                      <p
+                        title={info}
+                        className="line-clamp-2 text-sm leading-6 wrap-anywhere text-muted-foreground"
+                      >
+                        {info}
+                      </p>
                     )}
-                    <ChevronRight className="size-4 shrink-0 text-muted-foreground group-hover:text-(--lb-link)" />
-                  </Link>
-                </li>
-              ))}
+                    <div className="mt-auto flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+                      {resource === 'bots' && label && (
+                        <span className="inline-flex items-center gap-2 text-muted-foreground">
+                          <span
+                            aria-hidden
+                            className={cn(
+                              'size-2 rounded-full',
+                              item.enabled
+                                ? 'bg-emerald-600 dark:bg-emerald-400'
+                                : 'bg-muted-foreground/60',
+                            )}
+                          />
+                          {t(label)}
+                        </span>
+                      )}
+                      {linked && (
+                        <span
+                          className="flex min-w-0 flex-1 items-center gap-1 text-muted-foreground"
+                          title={linked.join(', ')}
+                        >
+                          <span className="truncate">
+                            {t('processorWorkbench.linkedBots')} · {linked[0]}
+                          </span>
+                          {linked.length > 1 && (
+                            <span className="shrink-0 text-xs tabular-nums">
+                              +{linked.length - 1}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {resource === 'knowledgeBases' && (
+                        <span className="truncate text-muted-foreground">
+                          {item.engineName}
+                        </span>
+                      )}
+                      {runs &&
+                        workspace?.permissions.includes('resource.view') && (
+                          <Link
+                            className="relative ml-auto inline-flex min-h-8 items-center gap-1.5 rounded-md text-[13px] font-medium text-(--lb-link) hover:underline focus-visible:outline-ring"
+                            to={runs}
+                          >
+                            <Clock3 aria-hidden className="size-3.5" />
+                            {t('indexUx.runs')}
+                          </Link>
+                        )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
-            {!matches.length && (
-              <p className="py-8 text-center text-muted-foreground">
+            {matches.length === 0 && (
+              <div
+                className="grid justify-items-center gap-3 py-12 text-sm text-muted-foreground"
+                role="status"
+              >
                 {t('knowledge.noResults')}
-              </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setFilter('');
+                    setGroup('');
+                  }}
+                >
+                  {t('monitoring.filters.reset')}
+                </Button>
+              </div>
             )}
           </>
         )}

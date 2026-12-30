@@ -687,7 +687,9 @@ test('library dialogs preserve the reading position on close, outside click and 
   expect(nameBox.y).toBeGreaterThan(crumbBox.y + crumbBox.height);
   for (const action of [settings, retrieve]) {
     await expect(action.locator('svg')).toBeVisible();
-    await expect(action).toHaveText('');
+    await expect(action).toHaveText(
+      action === settings ? 'Knowledge base settings' : 'Retrieve Test',
+    );
     const box = (await action.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(crumbBox.x + crumbBox.width);
     const middle = crumbBox.y + crumbBox.height / 2;
@@ -1423,17 +1425,13 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
     name: 'Upload',
     exact: true,
   });
-  const documentSidebar = page.locator('aside').filter({
-    has: page.getByRole('heading', { name: /^Documents/, level: 2 }),
-  });
   await expect(upload).toHaveCount(1);
+  const empty = page.locator('[data-empty-library]');
   await expect(
-    documentSidebar.getByRole('button', { name: 'New document', exact: true }),
+    empty.getByRole('button', { name: 'New document', exact: true }),
   ).toBeVisible();
   await expect(upload.locator('svg')).toBeVisible();
-  await expect(upload).toHaveText('');
-  await upload.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Upload');
+  await expect(upload).toHaveText('Upload');
   await upload.click();
   const linked = page.waitForRequest(
     (req) =>

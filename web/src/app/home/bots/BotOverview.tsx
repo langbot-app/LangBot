@@ -6,6 +6,7 @@ import { uiLocale } from '@/i18n/locale';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useExecutions } from '../monitoring/hooks/useExecutions';
 import {
+  ArrowUpRight,
   ArrowRight,
   ChevronRight,
   MessageCircle,
@@ -50,37 +51,52 @@ function RecentRuns({
   if (loading) return <Skeleton className="h-14 w-48 max-w-full bg-border" />;
   if (!stats?.total) return fallback;
   const link =
-    '/home/monitoring?botId=' + encodeURIComponent(botId) + '&from=bot';
+    '/home/monitoring?view=records&botId=' +
+    encodeURIComponent(botId) +
+    '&from=bot';
   return (
-    <div data-testid="bot-recent-runs" className="space-y-2">
-      <h2 className="text-sm font-medium text-muted-foreground">
-        {t('monitoring.filters.last24Hours')} ·{' '}
-        {t('monitoring.execution.filters.modeLive')}
-      </h2>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-        <Link
-          to={link}
-          className="inline-flex items-baseline gap-2 rounded text-sm hover:text-(--lb-link) focus-visible:outline-ring"
-        >
-          {t('monitoring.execution.cards.totalExecutions')}
-          <b className="text-2xl font-semibold tabular-nums">
-            {stats.total.toLocaleString(uiLocale())}
-          </b>
-        </Link>
-        <Link
-          to={link + '&status=failed'}
-          className="inline-flex items-baseline gap-2 rounded text-sm hover:text-(--lb-link) focus-visible:outline-ring"
-        >
-          {t('monitoring.execution.cards.failed')}
-          <b
-            className={
-              'text-2xl font-semibold tabular-nums ' +
-              (stats.failed ? 'text-red-700 dark:text-red-400' : '')
-            }
+    <div
+      data-testid="bot-recent-runs"
+      className="flex flex-wrap items-center justify-between gap-4"
+    >
+      <div className="space-y-2">
+        <h2 className="text-sm font-medium text-muted-foreground">
+          {t('monitoring.filters.last24Hours')} ·{' '}
+          {t('monitoring.execution.filters.modeLive')}
+        </h2>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 @md:gap-x-8">
+          <Link
+            to={link}
+            className="group inline-flex items-baseline gap-2 rounded text-sm hover:text-(--lb-link) focus-visible:outline-ring"
           >
-            {stats.failed.toLocaleString(uiLocale())}
-          </b>
-        </Link>
+            {t('monitoring.execution.cards.totalExecutions')}
+            <b className="text-2xl font-semibold tabular-nums">
+              {stats.total.toLocaleString(uiLocale())}
+            </b>
+            <ArrowUpRight
+              aria-hidden
+              className="size-3.5 self-center text-muted-foreground group-hover:text-(--lb-link)"
+            />
+          </Link>
+          <Link
+            to={link + '&status=failed'}
+            className="group inline-flex items-baseline gap-2 rounded text-sm hover:text-(--lb-link) focus-visible:outline-ring"
+          >
+            {t('monitoring.execution.cards.failed')}
+            <b
+              className={
+                'text-2xl font-semibold tabular-nums ' +
+                (stats.failed ? 'text-red-700 dark:text-red-400' : '')
+              }
+            >
+              {stats.failed.toLocaleString(uiLocale())}
+            </b>
+            <ArrowUpRight
+              aria-hidden
+              className="size-3.5 self-center text-muted-foreground group-hover:text-(--lb-link)"
+            />
+          </Link>
+        </div>
       </div>
       {renderActions(
         stats.failed && windowUsed && ready ? (
@@ -126,9 +142,11 @@ function SettingRow({
       onClick={onOpen}
       disabled={disabled}
       data-testid={id}
-      className="group relative flex min-h-20 w-full cursor-pointer items-center gap-4 rounded-(--lb-radius-button) px-3 py-4 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-60 @md:px-5"
+      className="group flex min-h-20 w-full cursor-pointer items-center gap-4 rounded-(--lb-radius-button) px-2 py-3 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-60 @md:px-3"
     >
-      <span className="grid size-9 shrink-0 place-items-center">{icon}</span>
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted group-hover:bg-background">
+        {icon}
+      </span>
       <span className="min-w-0 flex-1 space-y-1 wrap-anywhere">
         <span className="block font-medium">{label}</span>
         <span className="block text-sm leading-5 text-muted-foreground">
@@ -264,13 +282,13 @@ export default function BotOverview({
   );
   return (
     <section
-      className="@container mx-auto w-full max-w-3xl space-y-6 pb-6 pt-2"
+      className="@container mx-auto w-full space-y-6 pb-6 pt-2"
       data-testid="bot-overview"
     >
-      <div className="flex flex-wrap items-center gap-5 rounded-(--lb-radius-card) bg-muted px-5 py-6 @lg:px-7 @lg:py-8">
+      <div className="flex flex-wrap items-center gap-5 rounded-(--lb-radius-card) bg-muted px-5 py-6 @lg:gap-7 @lg:px-8 @lg:py-8">
         <img
           src="/brand/bots.svg"
-          className="size-14 shrink-0 @max-sm:hidden"
+          className="size-16 shrink-0 @max-sm:hidden"
           alt=""
         />
         <div className="min-w-0 flex-1 space-y-2">
@@ -300,13 +318,13 @@ export default function BotOverview({
               <BotSetupHelp platform={platform} enabled={bot.enable} />
             ))}
         </div>
-        <div className="rounded-(--lb-radius-card) border bg-card p-1 [&>button+button]:before:absolute [&>button+button]:before:inset-x-5 [&>button+button]:before:top-0 [&>button+button]:before:h-px [&>button+button]:before:bg-border/70">
+        <div className="space-y-1 rounded-(--lb-radius-card) border bg-card p-1">
           <SettingRow
             id="open-platform"
             icon={
               <AdapterIcon
                 name={bot.adapter}
-                className="size-8 rounded-lg object-contain"
+                className="size-6 rounded-md object-contain"
               />
             }
             label={t('botWorkspace.platform')}
@@ -316,7 +334,7 @@ export default function BotOverview({
           {id && canManage && (
             <SettingRow
               id="bot-reply-overview"
-              icon={<img src="/brand/chat.svg" className="size-9" alt="" />}
+              icon={<img src="/brand/chat.svg" className="size-7" alt="" />}
               label={t('botWorkspace.replies')}
               hint={replyDirty ? pending : name || t('botWorkspace.replyHint')}
               onOpen={() => open('replies')}
@@ -326,7 +344,7 @@ export default function BotOverview({
           <SettingRow
             id="open-advanced"
             icon={
-              <SlidersHorizontal className="size-6 text-muted-foreground" />
+              <SlidersHorizontal className="size-5 text-muted-foreground" />
             }
             label={t('botWorkspace.advanced')}
             hint={t('botWorkspace.advancedHint')}

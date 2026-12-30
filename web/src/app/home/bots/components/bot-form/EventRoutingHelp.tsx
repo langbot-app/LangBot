@@ -50,7 +50,7 @@ export default function EventRoutingHelp() {
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
           {text('intro')}
         </p>
-        <div className="my-4 overflow-hidden rounded-xl border bg-muted/20 p-3">
+        <div className="my-4 overflow-hidden rounded-xl bg-muted/50 p-3">
           <div className="mb-3 grid grid-cols-2 text-xs text-muted-foreground">
             <span>{text('events')}</span>
             <span className="text-right">{text('agents')}</span>

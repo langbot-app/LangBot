@@ -96,7 +96,7 @@ export default function AssistantPlan({
                   {field.options.map((option) => (
                     <Label
                       key={option.id}
-                      className="flex cursor-pointer items-start gap-3 rounded-(--lb-radius-card) border p-3 transition-colors hover:bg-accent/50 has-[[data-state=checked]]:border-ring has-[[data-state=checked]]:bg-(--lb-selection) has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
+                      className="flex cursor-pointer items-start gap-3 rounded-(--lb-radius-card) border border-transparent bg-muted p-3 transition-colors hover:bg-accent/50 has-[[data-state=checked]]:border-ring has-[[data-state=checked]]:bg-(--lb-selection) has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
                     >
                       <RadioGroupItem
                         value={option.id}

@@ -8,7 +8,7 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 ## Create a workflow
 
 1. Open **Resources → Processors** in the sidebar. Click **Create Processor**, select **Workflow**, then click **Next**. Confirm the name and click **Create**.
-2. Start from a template: **Blank**, **Route by intent**, **Keyword reply** or **Answer from an API**.
+2. Choose **Describe it to AI** and describe the trigger and the result you want. You can also start from **Route by intent**, **Keyword reply**, **Answer from an API** or a blank canvas.
 3. Build on the canvas; **Workflow settings**, **Step details** and **Test run** open from the top right. On a phone, **Workflow settings** and **Edit with AI** are in the **More** menu.
 
 ![Creating a processor: Workflow sits next to Chat, Agent and plugin processor](/images/workflows/wf-01-create.png)
@@ -177,6 +177,7 @@ Messages one person sends in one chat are handled one after another.
 - Messages of one test conversation belong together: remembered values and chat history carry over until you press **Clear**. Nothing outside changes by default: requests other than GET and tools are simulated unless you turn on **Really send requests and use tools**.
 - With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, bot actions are simulated and never reach a platform.
 - The **Runs** tab lists every run with each step's input, output and errors.
+- If a run fails, open it and use the diagnosis action to ask the workspace assistant which step failed.
 - Every real run — from a message, command, platform event, schedule, webhook or another processor — also appears in the Dashboard's execution records as a **Workflow** row (filter by processor to see one workflow); opening it takes you to the run here. Model calls of **Single model call** steps are counted in the Dashboard's model calls, and failed runs count as failures. Runs in progress, including ones waiting for an answer or at a **Wait** step, show in the **In flight** list at the bottom. Test runs are listed as debug runs.
 
 ![A test run: the steps that ran turn green and the reply shows in the pane](/images/workflows/wf-08-test-run.png)

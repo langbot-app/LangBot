@@ -520,7 +520,9 @@ test('a returning user can inspect live bot failures without inheriting unrelate
   expect(query.get('botId')).toBe('qa-overview-bot');
   expect(query.has('pipelineId')).toBe(false);
   expect(query.get('mode')).toBe('real');
-  await expect(page.getByTestId('dashboard-metrics')).toBeVisible();
+  await expect(page).toHaveURL(/view=records/);
+  await expect(page.getByTestId('dashboard-records')).toBeVisible();
+  await expect(page.getByTestId('dashboard-metrics')).toHaveCount(0);
   expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe(
     saved,
   );

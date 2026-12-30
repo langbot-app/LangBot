@@ -65,14 +65,14 @@ export function MarketWorkflowPreview({
   const summary = item.summary;
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col gap-3"
+      className="flex min-h-0 flex-1 flex-col gap-3 wrap-anywhere md:overflow-y-auto"
       data-testid="workflow-market-preview"
     >
-      <div className="flex items-start gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-lg border bg-background text-xl">
+      <div className="flex flex-wrap items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-(--lb-radius-button) bg-muted text-xl">
           {item.emoji || '🧭'}
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-32 flex-1">
           <div className="text-base font-medium">
             {pickLocale(item.label, i18n.language) || item.name}
           </div>
@@ -117,7 +117,7 @@ export function MarketWorkflowPreview({
       {item.graph ? (
         <ReadonlyFlow graph={item.graph} className="min-h-64 flex-1" />
       ) : (
-        <div className="grid min-h-64 flex-1 place-items-center rounded-md border text-muted-foreground">
+        <div className="grid min-h-64 flex-1 place-items-center rounded-(--lb-radius-card) bg-muted/60 text-muted-foreground">
           <Loader2 className="size-5 animate-spin" />
         </div>
       )}
@@ -226,15 +226,15 @@ export default function WorkflowLibraryDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="flex h-[min(46rem,90vh)] w-[min(72rem,calc(100vw-2rem))] max-w-none flex-col gap-4 sm:max-w-none"
+        className="flex h-[min(46rem,90dvh)] w-[min(72rem,calc(100vw-2rem))] max-w-none flex-col gap-4 overflow-hidden max-md:p-4 sm:max-w-none"
         data-testid="workflow-library-dialog"
       >
         <DialogHeader>
           <DialogTitle>{t('workflows.market.title')}</DialogTitle>
           <DialogDescription>{t('workflows.market.hint')}</DialogDescription>
         </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
-          <div className="flex min-h-0 flex-col gap-2 md:w-80 md:shrink-0">
+        <div className="-m-1 flex min-h-0 flex-1 flex-col gap-4 p-1 max-md:overflow-y-auto md:flex-row">
+          <div className="flex min-h-0 min-w-0 shrink-0 flex-col gap-2 md:w-72 lg:w-80">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -247,7 +247,7 @@ export default function WorkflowLibraryDialog({
             </div>
             <ToggleGroup
               type="single"
-              variant="outline"
+              spacing={1}
               size="sm"
               value={trigger || 'all'}
               onValueChange={(value) =>
@@ -264,7 +264,7 @@ export default function WorkflowLibraryDialog({
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+            <div className="space-y-2 overflow-y-auto p-1 max-md:max-h-48 md:min-h-0 md:flex-1">
               {error && (
                 <p className="p-4 text-center text-sm text-destructive">
                   {error}
@@ -290,7 +290,7 @@ export default function WorkflowLibraryDialog({
               ))}
             </div>
           </div>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-col max-md:shrink-0 md:min-h-0 md:flex-1">
             {detail ? (
               <MarketWorkflowPreview
                 item={detail}

@@ -115,7 +115,7 @@ export default function OperationTraceCollectionDialog({
                     className={`cursor-pointer rounded-(--lb-radius-card) border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 ${
                       selected
                         ? 'border-ring bg-(--lb-selection)'
-                        : 'border-border hover:bg-muted/50'
+                        : 'border-transparent bg-muted hover:bg-accent'
                     }`}
                   >
                     <div className="flex items-center justify-between">

@@ -65,7 +65,7 @@ function UploadAlert({ error }: { error: UploadError }) {
           <p>{t('knowledge.documentsTab.reportError')}</p>
         )}
         {(error.code != null || error.requestId) && (
-          <dl className="mt-2 grid w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 border-t border-destructive/15 pt-2 text-xs">
+          <dl className="mt-2 grid w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 pt-1 text-xs">
             {error.code != null && (
               <>
                 <dt>{t('knowledge.documentsTab.errorCode')}</dt>
@@ -310,7 +310,7 @@ export default function FileUploadZone({
       </label>
       {!!items.length && (
         <>
-          <ul className="max-h-[min(50dvh,26rem)] divide-y overflow-y-auto overscroll-contain rounded-lg border">
+          <ul className="max-h-[min(50dvh,26rem)] space-y-1 overflow-y-auto overscroll-contain">
             {items.map((item) => {
               const { id, file, status, error } = item;
               const retry = status === 'failed' || status === 'checkFailed';
@@ -318,7 +318,7 @@ export default function FileUploadZone({
                 <li
                   key={id}
                   aria-label={file.name}
-                  className="space-y-2 px-3 py-2"
+                  className="space-y-2 rounded-(--lb-radius-button) px-3 py-2 hover:bg-muted/60 focus-within:bg-muted/60"
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     {status === 'done' ? (

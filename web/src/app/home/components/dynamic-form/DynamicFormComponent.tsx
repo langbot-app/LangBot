@@ -269,7 +269,7 @@ function WebhookUrlField({
       {extraUrl && <CopyValue label={label} value={extraUrl} />}
       {description && <p className={hintClass}>{description}</p>}
       {systemInfo.edition === 'community' && (
-        <div className="mt-1 flex max-w-full min-w-0 items-start gap-2.5 rounded-md border border-border/60 bg-muted/40 px-3 py-2.5">
+        <div className="mt-1 flex max-w-full min-w-0 items-start gap-2.5 rounded-xl bg-muted/40 px-3 py-2.5">
           <Globe className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
           <p className={hintClass}>
             {t('bots.webhookSaasHint')}{' '}
@@ -676,7 +676,7 @@ const DynamicFormFields = memo(function DynamicFormFields(
     <Form {...props.form}>
       <DynamicFormFieldList {...props} itemConfigList={basic} />
       {advanced.length > 0 && (
-        <details className="group/advanced border-t pt-2">
+        <details className="group/advanced pt-2">
           <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
             <ChevronRight
               aria-hidden="true"

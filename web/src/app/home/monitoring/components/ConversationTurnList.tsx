@@ -62,7 +62,7 @@ export function ConversationTurnList({
         <div className="mb-3 text-sm font-medium">
           {t('monitoring.messageList.turns', { count: turns.length })}
         </div>
-        <div className="max-h-72 overflow-y-auto rounded-xl border lg:max-h-none">
+        <div className="max-h-72 overflow-y-auto rounded-xl bg-muted/60 p-1 lg:max-h-none">
           {turns.map((item) => (
             <div
               key={item.id}
@@ -80,8 +80,8 @@ export function ConversationTurnList({
                 }
               }}
               className={cn(
-                'cursor-pointer border-b border-l-2 border-l-transparent p-3 text-left last:border-b-0 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-                turn.id === item.id && 'border-l-primary bg-primary/5',
+                'cursor-pointer rounded-xl p-3 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                turn.id === item.id && 'bg-(--lb-selection) text-(--lb-link)',
               )}
             >
               <div className="mb-2 flex items-center justify-between gap-2 text-xs">
@@ -93,6 +93,7 @@ export function ConversationTurnList({
                   <MessageContentRenderer
                     content={item.userMessage.messageContent}
                     maxLines={2}
+                    interactive={false}
                   />
                 ) : (
                   t('monitoring.messageList.noUserMessage')
@@ -110,7 +111,7 @@ export function ConversationTurnList({
         key={turn.id}
         className="min-w-0 space-y-5 lg:overflow-y-auto lg:pr-2"
       >
-        <header className="space-y-3 border-b pb-4">
+        <header className="space-y-3 pb-4">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold">{turn.botName}</h3>
             {statusBadge(turn.status)}
@@ -133,7 +134,7 @@ export function ConversationTurnList({
           </div>
         </header>
 
-        <section className="rounded-xl border p-4">
+        <section className="rounded-xl bg-muted/50 p-4">
           <h4 className="mb-3 flex items-center gap-2 text-sm font-medium">
             <MessageCircle className="size-4 text-muted-foreground" />
             {t('monitoring.pipelineTrace.received')}
@@ -184,11 +185,11 @@ export function ConversationTurnList({
                     {index < steps.length - 1 && (
                       <div className="absolute bottom-[-12px] left-4 top-8 w-px bg-border" />
                     )}
-                    <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full border bg-background text-xs tabular-nums text-muted-foreground">
+                    <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs tabular-nums text-muted-foreground">
                       {index + 1}
                     </span>
-                    <div className="min-w-0 flex-1 overflow-hidden rounded-xl border">
-                      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-4 py-3 text-sm">
+                    <div className="min-w-0 flex-1 overflow-hidden rounded-xl bg-muted/50">
+                      <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
                         {step.kind === 'model' ? (
                           <Cpu className="size-4" />
                         ) : step.kind === 'tool' ? (
@@ -277,7 +278,7 @@ export function ConversationTurnList({
           )}
         </section>
 
-        <section className="rounded-xl border p-4">
+        <section className="rounded-xl bg-muted/50 p-4">
           <h4 className="mb-3 flex items-center gap-2 text-sm font-medium">
             <Send className="size-4 text-muted-foreground" />
             {t('monitoring.pipelineTrace.replies')}
@@ -289,7 +290,7 @@ export function ConversationTurnList({
             turn.assistantMessages.map((message) => (
               <div
                 key={message.id}
-                className="space-y-2 border-t py-3 first:border-t-0 first:pt-0 last:pb-0"
+                className="space-y-2 py-3 first:pt-0 last:pb-0"
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>

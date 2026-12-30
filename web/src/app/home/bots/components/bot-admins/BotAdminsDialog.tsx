@@ -107,10 +107,10 @@ export default function BotAdminsDialog({
             </div>
           ) : (
             <ScrollArea className="max-h-64">
-              <div className="border rounded-md overflow-hidden">
+              <div className="rounded-xl overflow-hidden">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b bg-muted/40">
+                    <tr className="bg-muted/60">
                       <th className="text-left px-3 py-2 font-medium text-muted-foreground">
                         {t('bots.admins.launcherId')}
                       </th>

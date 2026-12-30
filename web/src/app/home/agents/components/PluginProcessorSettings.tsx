@@ -31,10 +31,7 @@ export default function PluginProcessorSettings({
       },
     });
   return (
-    <div
-      id="event-processor-component"
-      className="w-[20rem] max-w-[calc(100vw-8rem)]"
-    >
+    <div id="event-processor-component" className="w-full">
       <RunnerSelect
         usage="event"
         options={options}

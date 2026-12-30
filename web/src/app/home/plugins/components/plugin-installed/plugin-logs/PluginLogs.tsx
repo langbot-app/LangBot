@@ -233,7 +233,7 @@ export default function PluginLogs({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-[320px] max-h-[70vh] flex-1 overflow-auto overscroll-none rounded-lg border bg-muted/30 py-1.5 font-mono text-xs leading-5 md:max-h-none"
+        className="min-h-[320px] max-h-[70vh] flex-1 overflow-auto overscroll-none rounded-(--lb-radius-card) border border-border bg-muted/60 py-1.5 font-mono text-xs leading-5 md:max-h-none"
       >
         {logs.length === 0 ? (
           <div className="flex h-full min-h-[300px] flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">

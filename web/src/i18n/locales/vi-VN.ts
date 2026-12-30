@@ -1435,6 +1435,8 @@ const viVN = {
     },
   },
   common: {
+    messageAttachment: 'Tệp đính kèm tin nhắn',
+    preview: 'Xem trước',
     settingsChanged:
       'Cài đặt đã thay đổi ở nơi khác. Thay đổi của bạn chưa được lưu. Hãy xem lại cài đặt mới nhất trước khi thử lại.',
     advancedSettings: 'Cài đặt nâng cao',

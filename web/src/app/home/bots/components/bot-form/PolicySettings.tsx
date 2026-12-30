@@ -334,7 +334,7 @@ export default function PolicySettings({
   return (
     <fieldset
       disabled={disabled}
-      className={cn('flex flex-col gap-6', disabled && 'opacity-70')}
+      className={cn('flex min-w-0 flex-col gap-6', disabled && 'opacity-70')}
     >
       <Group title={t(k('who.title'))} hint={t(k('who.hint'))}>
         <SettingRow
@@ -345,6 +345,8 @@ export default function PolicySettings({
           warning={Boolean(group.enabled) && groupConditions.length === 0}
         >
           <ToggleGroup
+            spacing={1}
+            className="max-w-full flex-wrap justify-start"
             type="single"
             variant="outline"
             size="sm"
@@ -354,10 +356,16 @@ export default function PolicySettings({
             }
             disabled={disabled}
           >
-            <ToggleGroupItem value="all" className="px-3">
+            <ToggleGroupItem
+              value="all"
+              className="h-auto min-h-8 max-w-full px-3 py-1.5 whitespace-normal wrap-anywhere"
+            >
               {t(k('group.allOption'))}
             </ToggleGroupItem>
-            <ToggleGroupItem value="some" className="px-3">
+            <ToggleGroupItem
+              value="some"
+              className="h-auto min-h-8 max-w-full px-3 py-1.5 whitespace-normal wrap-anywhere"
+            >
               {t(k('group.someOption'))}
             </ToggleGroupItem>
           </ToggleGroup>
@@ -433,6 +441,8 @@ export default function PolicySettings({
           warning={accessChoice === 'whitelist' && whitelist.length === 0}
         >
           <ToggleGroup
+            spacing={1}
+            className="max-w-full flex-wrap justify-start"
             type="single"
             variant="outline"
             size="sm"
@@ -450,13 +460,22 @@ export default function PolicySettings({
               else setAccess({ mode: value });
             }}
           >
-            <ToggleGroupItem value="everyone" className="px-3">
+            <ToggleGroupItem
+              value="everyone"
+              className="h-auto min-h-8 max-w-full px-3 py-1.5 whitespace-normal wrap-anywhere"
+            >
               {t(k('access.everyone'))}
             </ToggleGroupItem>
-            <ToggleGroupItem value="blacklist" className="px-3">
+            <ToggleGroupItem
+              value="blacklist"
+              className="h-auto min-h-8 max-w-full px-3 py-1.5 whitespace-normal wrap-anywhere"
+            >
               {t(k('access.blacklist'))}
             </ToggleGroupItem>
-            <ToggleGroupItem value="whitelist" className="px-3">
+            <ToggleGroupItem
+              value="whitelist"
+              className="h-auto min-h-8 max-w-full px-3 py-1.5 whitespace-normal wrap-anywhere"
+            >
               {t(k('access.whitelist'))}
             </ToggleGroupItem>
           </ToggleGroup>
@@ -565,7 +584,7 @@ export default function PolicySettings({
             onChange={(enabled) => setAggregation({ enabled })}
           />
           {Boolean(aggregation.enabled) && (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
               {t(k('aggregate.wait'))}
               <NumberInput
                 value={num(aggregation.delay, 1.5)}
@@ -624,7 +643,7 @@ export default function PolicySettings({
             onChange={(value) => setFilter({ 'check-sensitive-words': value })}
           />
           {Boolean(filter['check-sensitive-words']) && (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
               {t(k('filter.check'))}
               <Select
                 value={String(filter.scope ?? 'all')}
@@ -690,9 +709,11 @@ export default function PolicySettings({
                 />
                 {t(k('rate.messages'))}
               </div>
-              <div className="flex items-center gap-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
                 {t(k('rate.whenExceeded'))}
                 <ToggleGroup
+                  spacing={1}
+                  className="max-w-full flex-wrap justify-start"
                   type="single"
                   variant="outline"
                   size="sm"
@@ -706,7 +727,7 @@ export default function PolicySettings({
                     <ToggleGroupItem
                       key={strategy}
                       value={strategy}
-                      className="px-3"
+                      className="h-auto min-h-8 max-w-full px-3 py-1.5 whitespace-normal wrap-anywhere"
                     >
                       {t(k(`rate.strategy.${strategy}`))}
                     </ToggleGroupItem>
@@ -753,7 +774,7 @@ export default function PolicySettings({
           }
         >
           <p className="text-xs text-muted-foreground">{t(k('delay.hint'))}</p>
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             {t(k('delay.wait'))}
             <NumberInput
               value={delayMin}
@@ -795,16 +816,22 @@ export default function PolicySettings({
           }
         >
           <ToggleGroup
+            spacing={1}
+            className="max-w-full flex-wrap justify-start"
             type="single"
             variant="outline"
             size="sm"
             value={longStrategy}
             disabled={disabled}
-            className="flex-wrap justify-start"
+
             onValueChange={(strategy) => strategy && setLongText({ strategy })}
           >
             {['none', 'image', 'html', 'forward'].map((strategy) => (
-              <ToggleGroupItem key={strategy} value={strategy} className="px-3">
+              <ToggleGroupItem
+                key={strategy}
+                value={strategy}
+                className="h-auto min-h-8 max-w-full px-3 py-1.5 whitespace-normal wrap-anywhere"
+              >
                 {t(k(`long.strategy.${strategy}`))}
               </ToggleGroupItem>
             ))}
@@ -870,6 +897,8 @@ export default function PolicySettings({
           }
         >
           <ToggleGroup
+            spacing={1}
+            className="max-w-full flex-wrap justify-start"
             type="single"
             variant="outline"
             size="sm"
@@ -880,7 +909,11 @@ export default function PolicySettings({
             }
           >
             {['show-hint', 'show-error', 'hide'].map((mode) => (
-              <ToggleGroupItem key={mode} value={mode} className="px-3">
+              <ToggleGroupItem
+                key={mode}
+                value={mode}
+                className="h-auto min-h-8 max-w-full px-3 py-1.5 whitespace-normal wrap-anywhere"
+              >
                 {t(k(`errors.mode.${mode}`))}
               </ToggleGroupItem>
             ))}

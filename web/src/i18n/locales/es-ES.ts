@@ -1463,6 +1463,8 @@ const esES = {
     },
   },
   common: {
+    messageAttachment: 'Adjunto del mensaje',
+    preview: 'Vista previa',
     settingsChanged:
       'La configuración cambió en otro lugar. No se guardó tu cambio. Revisa la última versión antes de volver a intentarlo.',
     advancedSettings: 'Configuración avanzada',

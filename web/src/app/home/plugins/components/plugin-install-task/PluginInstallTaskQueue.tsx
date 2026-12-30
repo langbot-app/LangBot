@@ -71,11 +71,11 @@ function TaskQueueItem({
   const getTypeBadgeClass = () => {
     switch (task.extensionType) {
       case 'mcp':
-        return 'border-sky-500 text-sky-600 dark:border-sky-400 dark:text-sky-300';
+        return 'border-0 bg-sky-500/10 text-sky-700 dark:text-sky-300';
       case 'skill':
-        return 'border-emerald-500 text-emerald-600 dark:border-emerald-400 dark:text-emerald-300';
+        return 'border-0 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
       default:
-        return 'border-violet-500 text-violet-600 dark:border-violet-400 dark:text-violet-300';
+        return 'border-0 bg-violet-500/10 text-violet-700 dark:text-violet-300';
     }
   };
 

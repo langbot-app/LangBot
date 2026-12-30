@@ -42,7 +42,6 @@
 }
 .assistantMessage {
   background: var(--background);
-  border: 1px solid var(--border);
   border-bottom-left-radius: 0;
 }
 

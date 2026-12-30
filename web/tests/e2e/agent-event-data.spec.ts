@@ -19,7 +19,7 @@ test('event data stays in sync across the compact form, JSON and the request', a
       });
     },
   );
-  await page.goto('/home/agents?id=agent-workbench');
+  await page.goto('/home/agents?id=agent-workbench&tab=config');
   const panel = page.getByRole('region', { name: 'Event Debug' });
   await panel
     .getByRole('textbox', { name: 'Message content', exact: true })

@@ -1301,24 +1301,24 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                 <Tabs
                   value={routingTab}
                   onValueChange={setRoutingTab}
-                  className="gap-4"
+                  className="@container/routing min-w-0 gap-4"
                 >
-                  <TabsList className="min-w-0 max-w-full justify-start overflow-x-auto [&>[role=tab]]:flex-none">
+                  <TabsList className="h-auto min-h-10 max-w-full justify-start @max-lg/routing:grid @max-lg/routing:w-full @max-lg/routing:grid-cols-[minmax(0,0.8fr)_minmax(0,1.25fr)_minmax(0,1fr)] @max-lg/routing:[&_[role=tab]]:px-1 @max-lg/routing:[&_[role=tab]]:text-xs [&>[role=tab]]:min-h-[34px] [&>[role=tab]]:whitespace-normal [&>[role=tab]]:wrap-anywhere">
                     <TabsTrigger value="routes" className="gap-1.5">
-                      <Route className="size-4" />
+                      <Route className="hidden size-4 @lg/routing:block" />
                       {t('bots.routingTabs.routes')}
                       {routeCount > 0 && (
-                        <span className="rounded-full bg-muted-foreground/15 px-1.5 text-[11px] leading-4 tabular-nums">
+                        <span className="hidden rounded-full @sm/routing:block bg-muted-foreground/15 px-1.5 text-[11px] leading-4 tabular-nums">
                           {routeCount}
                         </span>
                       )}
                     </TabsTrigger>
                     <TabsTrigger value="plugins" className="gap-1.5">
-                      <Puzzle className="size-4" />
+                      <Puzzle className="hidden size-4 @lg/routing:block" />
                       {t('bots.routingTabs.plugins')}
                     </TabsTrigger>
                     <TabsTrigger value="policy" className="gap-1.5">
-                      <ShieldCheck className="size-4" />
+                      <ShieldCheck className="hidden size-4 @lg/routing:block" />
                       {t('bots.routingTabs.policy')}
                     </TabsTrigger>
                   </TabsList>

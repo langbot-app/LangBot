@@ -1348,6 +1348,8 @@ const zhHant = {
     },
   },
   common: {
+    messageAttachment: '訊息附件',
+    preview: '預覽',
     settingsChanged: '其他人已更新設定，此次變更未儲存。請確認最新設定後再試。',
     advancedSettings: '進階設定',
     refresh: '重新整理',

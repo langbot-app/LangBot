@@ -1424,7 +1424,9 @@ test('lists in the sidebar follow what the assistant changes', async ({
   await page.goto('/home/workflows');
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
   await expect(assistant.getByText('Build it', { exact: true })).toBeVisible();
-  const entry = page.getByRole('link', { name: /Group welcome/ });
+  const entry = page
+    .locator('[data-slot="sidebar"]')
+    .getByRole('link', { name: /Group welcome/ });
   await expect(entry).toHaveCount(0);
   workflows = [
     { uuid: 'wf-1', name: 'Group welcome', emoji: '👋', kind: 'workflow' },

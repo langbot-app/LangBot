@@ -17,7 +17,7 @@ The checked-in assets work offline. [langbot.css](../../web/src/styles/langbot.c
 
 ## Workspace surfaces
 
-The current page is the only framed region. [AppShell](../../web/src/app/home/components/app-shell/AppShell.tsx) gives the navigation, assistant and bottom bar a shared background. On desktop, [SidebarInset](../../web/src/app/home/layout.tsx) draws a continuous 1px border with 16px corners. Leave 8px at the top and right. The header belongs inside this frame. Keep the sidebar edge clear, including where the resize handle meets the corners. Mobile uses the full screen and opens navigation in a sheet.
+The current page has a continuous outer frame. [AppShell](../../web/src/app/home/components/app-shell/AppShell.tsx) gives the navigation, assistant and bottom bar a shared background. On desktop, [SidebarInset](../../web/src/app/home/layout.tsx) draws a continuous 1px border with 16px corners. Leave 8px at the top and right. The header belongs inside this frame. Keep the sidebar edge clear, including where the resize handle meets the corners. Mobile uses the full screen and opens navigation in a sheet.
 
 | Role | Token | Light | Dark |
 | --- | --- | --- | --- |
@@ -25,9 +25,19 @@ The current page is the only framed region. [AppShell](../../web/src/app/home/co
 | Page and header | `--lb-surface` | #FFFFFF | #151517 |
 | Cards and menus | `--lb-raised` | #FFFFFF | #1C1C1F |
 | Supporting information | `--lb-field` | #F4F5F7 | #232326 |
+| Input and outline button | `--lb-control-edge` | #DCE0E6 | #3C3C42 |
 | Page outline | `--lb-frame` | #E2E4E8 | #2B2B2F |
 
 When collapsed, the rail measures 64px. Center 40px targets, 20px navigation icons and the account avatar at 32px. Search and New share the same target as navigation. Reserve the persistent filled background for selection. Keep navigation scrollable on short screens. Preserve keyboard access to nested destinations and a visible fallback for missing icons.
+
+### Use borders to identify controls and independent surfaces
+
+Follow the grouping principle in the [LangBot website guidelines](https://github.com/langbot-app/langbot-brand/blob/main/docs/website.md). Apply it at product density. Start by removing repeated instructions. Align related controls, keep the label near its value and use a larger gap before the next topic.
+
+- Keep a single desktop page frame. Inside it, give an editor, independently scrolling pane, chart or group of editable settings one subtle edge where the boundary helps users understand what they can change. Avoid a second outline around the same group. Use whitespace for headings, descriptive copy and ordinary rows.
+- Give inputs, selectors and outline buttons a thin visible edge in both themes. Separate adjacent choices with spacing, a selection mark or a shared segmented control. Keep the focus ring, error outline and selected state distinct. A hover state alone cannot identify an input on a touch screen.
+- Keep the edges of menus, dialogs, resize handles, drag targets, workflow nodes and previews. Preserve authored content. Never remove all strokes with a global CSS override.
+- Check each route, tab, empty and populated view, editor, nested dialog and confirmation. Include translated labels, keyboard focus, the assistant open, the sidebar collapsed and widths down to 360px. Look for clipped content inside scroll containers as well as overflow on the page. Exercise destructive confirmations against fixtures and cancel before leaving the view.
 
 ## Navigation and controls
 
@@ -55,7 +65,7 @@ Across the product the target is roughly 60% assisted work and 40% direct use, i
 
 ## Creation and the next action
 
-Route sidebar, search, list and embedded entry points through the same flow. Use [CreateFlow](../../web/src/app/home/components/create-flow.tsx) for a sequence of choices. Keep values and validation in the owning form. Focus the new heading on each transition. In a narrow container show the current number, total and full step label. In a wide container show the ordered steps. Save only on the final explicit action. Keep the draft when stepping back or visiting settings. Open saved bots on Overview. For other resources, open the requested editor directly. Honor permissions, quotas and the intended target of deep links.
+Route sidebar, search, list and embedded entry points through the same flow. Use [CreateFlow](../../web/src/app/home/components/create-flow.tsx) for a sequence of choices. Keep values and validation in the owning form. Focus the new heading on each transition. In a narrow container show the current number, total and full step label. In a wide container show the ordered steps. Save only on the final explicit action. Keep the draft when stepping back or visiting settings. After creation, show the most useful next action for the resource. Keep a direct link to an editor when the user explicitly asks to edit. Honor permissions, quotas and the intended target of deep links.
 
 | Entry | First decision | Follow-up |
 | --- | --- | --- |
@@ -78,6 +88,24 @@ Route sidebar, search, list and embedded entry points through the same flow. Use
 | Ambiguous routing or unavailable details | Keep the bot and session history reachable. Avoid guessing which Chat should run or diagnosing a missing runner from a failed request. |
 
 Use [the shared resource index](../../web/src/app/home/components/resource-index.tsx) for lists, [the readiness helpers](../../web/src/app/home/bots/chat-readiness.ts) for routing and [the wizard](../../web/src/app/wizard/page.tsx) for scenario flow. Keep automatic values compact and let users expand the editor to change them. Preserve specialized routing rules, platform-specific inputs and diagnostics.
+
+### Resource lists and detail pages
+
+Use [ResourceIndex](../../web/src/app/home/components/resource-index.tsx) for bots, processors and knowledge bases. Keep the list within 1104px, let the grid reflow at a card width of 19rem and allow a single narrower column. Use a neutral surface, 16px corners and a clear selected or hover state. Give the title link the whole card as a target. Keep the history shortcut independently clickable and keyboard accessible. Include related names in search so a person who knows only the bot name can find its processor.
+
+| Destination | First view | Reveal on demand |
+| --- | --- | --- |
+| Bot | Readiness, the next action and a summary of each setting | Connection, AI replies, routing, session details and logs |
+| [Chat and Agent](../../web/src/app/home/components/processor-detail/ProcessorOverview.tsx) | Purpose, engine, tools and linked bots, including disabled bindings | Configuration and debugging at `tab=config`, history at `tab=logs`. Open a debug connection only for interactive testing. |
+| Plugin and legacy command processors | Handler and affected bots | Available settings and run details. Preserve read-only legacy data. |
+| Workflow | Template picker for creation, canvas for an existing graph | Step settings, assistant draft, tests, versions and run history |
+| Knowledge base | Upload when empty, otherwise documents and processing status | Filter failures, inspect a document, test retrieval or edit engine settings |
+| [Scheduled tasks](../../web/src/app/home/schedules/page.tsx) | Next execution, recent results and items needing attention | Review the target and timing before scheduling. Link to history with `?task=…&tab=runs`. |
+| [Run history](../../web/src/app/home/monitoring/page.tsx) | Focus on records with `?view=records`. Share the dashboard's time, source, status and resource filters. | Search the current execution page, open a run or inspect calls, tokens, feedback and errors. Switch rows to stacked labels below 54rem of available width. |
+| [Installed extensions](../../web/src/app/home/plugins/components/extension-detail.tsx) | Plugin documentation, MCP tools or skill instructions | Settings and removal. Keep permissions, connection problems and required approvals visible. |
+| [Add extension](../../web/src/app/home/add-extension/page.tsx) | Follow Space Market's catalog structure, category choices, rankings, search and cards | Open an installed entry directly. Offer manual sources and review requested access before installation. |
+
+Use the width available inside the page. Opening the assistant can make a desktop editor as narrow as a phone. Keep the current tab, drafts and selected record available when that happens. In a single-pane session view provide a visible way back to the list. When browsing older bot logs, pause refresh and search only loaded rows. For an assistant diagnosis include the time and severity, leaving the log body out of the draft.
 
 ### Bot detail and shared replies
 
@@ -105,5 +133,5 @@ Use [assistant-bridge](../../web/src/app/home/components/assistant/assistant-bri
 
 1. Try a clean workspace, a saved draft, a read-only member and an exhausted plan. Exercise missing models, a failed resource request and a bot without a runner.
 2. Check a narrow phone and a desktop in both themes. Check long labels, keyboard navigation, zoom, scroll containment and opening or closing the assistant.
-3. Run the relevant Playwright suites in `web/tests/e2e`, including `guided-creation`, `processor-create`, `plugin-page-navigation`, `bot-workbench`, `bot-form-layout`, `bot-replies`, `model-selector-layout`, `assistant-failure-diagnosis`, `dashboard-mobile`, `wizard-onboarding`, `workspace-assistant` and `workspace-quota-contract`. Run `pnpm run test:unit` and `pnpm run build` in `web`.
+3. Run the relevant Playwright suites in `web/tests/e2e`, including `guided-creation`, `processor-create`, `plugin-page-navigation`, `bot-workbench`, `resource-workbench`, `processor-detail-workbench`, `knowledge-task-workbench`, `monitoring-executions`, `installed-extensions`, `marketplace-likes`, `bot-form-layout`, `bot-replies`, `model-selector-layout`, `assistant-failure-diagnosis`, `dashboard-mobile`, `wizard-onboarding`, `workspace-assistant` and `workspace-quota-contract`. Run `pnpm run test:unit` and `pnpm run build` in `web`.
 4. Record separately which checks used fixtures, a local Core, an actual model or a connected messaging platform. A mocked response verifies the interface only.

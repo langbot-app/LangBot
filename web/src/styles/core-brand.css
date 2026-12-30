@@ -20,6 +20,7 @@
   --lb-primary-hover: var(--lb-blue-700);
   --lb-page: #f6f7f9;
   --lb-frame: #e2e4e8;
+  --lb-control-edge: #dce0e6;
   --lb-raised: #ffffff;
   --lb-field: #f4f5f7;
   --lb-muted: #60636c;
@@ -32,6 +33,7 @@ html.dark {
   --lb-page: #0e0e10;
   --lb-surface: #151517;
   --lb-frame: #2b2b2f;
+  --lb-control-edge: #3c3c42;
   --lb-raised: #1c1c1f;
   --lb-text: #f4f4f5;
   --lb-field: #232326;
@@ -58,7 +60,7 @@ html.dark {
   --accent: var(--lb-hover);
   --accent-foreground: var(--lb-text);
   --border: var(--lb-border);
-  --input: var(--lb-border);
+  --input: var(--lb-control-edge);
   --ring: var(--lb-active-border);
   --sidebar: var(--lb-page);
   --sidebar-foreground: var(--lb-nav-text);

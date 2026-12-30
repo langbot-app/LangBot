@@ -62,7 +62,7 @@ export default function WorkflowListeners({
             className="gap-0 rounded-lg py-0 shadow-none"
           >
             <CardContent className="flex items-center gap-3 p-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted text-lg">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-lg">
                 {workflow?.emoji || '🔄'}
               </span>
               <span className="min-w-0 flex-1">

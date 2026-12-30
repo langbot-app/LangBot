@@ -70,17 +70,11 @@ export default function AgentRunTimeline({
             }
             className="relative flex min-w-0 gap-3 pb-5 last:pb-0"
           >
-            {index < steps.length - 1 && (
-              <span
-                className="absolute bottom-0 left-4 top-8 w-px bg-border"
-                aria-hidden="true"
-              />
-            )}
-            <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full border bg-background text-xs font-medium text-muted-foreground">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">
               {index + 1}
             </span>
-            <div className="min-w-0 flex-1 rounded-lg border bg-background">
-              <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex min-h-8 flex-wrap items-center gap-2 py-1">
                 <Icon className="size-4 shrink-0 text-muted-foreground" />
                 <h4 className="min-w-0 flex-1 break-words text-sm font-medium">
                   {step.kind === 'message'
@@ -103,7 +97,7 @@ export default function AgentRunTimeline({
                   </Badge>
                 )}
               </div>
-              <div className="space-y-3 p-4 text-sm">
+              <div className="space-y-3 pt-2 text-sm">
                 {step.kind === 'message' ? (
                   <>
                     {step.text && (
@@ -151,7 +145,7 @@ export default function AgentRunTimeline({
                       </p>
                     )}
                     {(step.parameters != null || step.result != null) && (
-                      <div className="rounded-md border border-dashed text-muted-foreground">
+                      <div className="rounded-(--lb-radius-button) bg-muted/70 text-muted-foreground">
                         {step.parameters != null && (
                           <ProcessorPayload
                             title={t('agents.debugToolArguments')}

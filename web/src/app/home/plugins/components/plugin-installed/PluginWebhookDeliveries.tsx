@@ -176,12 +176,12 @@ export default function PluginWebhookDeliveries({
       )}
       {!data && !error && <Skeleton className="h-16 w-full" />}
       {data && data.items.length === 0 && (
-        <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
+        <p className="px-3 py-4 text-center text-sm text-muted-foreground">
           {t('pluginWebhooks.noDeliveries')}
         </p>
       )}
       {data && data.items.length > 0 && (
-        <div className="divide-y overflow-hidden rounded-lg border">
+        <div className="space-y-1 [&>button]:rounded-lg">
           {data.items.map((delivery) => (
             <DeliveryRow
               key={delivery.id}

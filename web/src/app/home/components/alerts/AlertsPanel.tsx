@@ -453,7 +453,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               update({ email_channel: value as AlertEmailChannel })
             }
             aria-label={t('alerts.emailTitle')}
-            className="grid-cols-1 gap-0 divide-y overflow-hidden rounded-md border [overflow-wrap:anywhere]"
+            className="grid-cols-1 gap-2 overflow-hidden rounded-xl [overflow-wrap:anywhere]"
           >
             {channelOptions.map((option) => {
               const selected = draft.email_channel === option.value;
@@ -585,7 +585,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
           hint={t('alerts.rulesDescription')}
           icon={<BellRing className="size-4" />}
         >
-          <div className="divide-y">
+          <div className="space-y-2">
             {RULE_ORDER.map((name) => {
               const rule = draft.rules[name];
               const spec = data.rule_catalog.find((item) => item.name === name);
@@ -649,7 +649,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               );
             })}
           </div>
-          <div className="mt-3 flex items-center gap-2 border-t pt-3">
+          <div className="mt-3 flex items-center gap-2 pt-3">
             <Switch
               id="alerts-resolved"
               checked={draft.notify_resolved}
@@ -714,7 +714,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               {t('alerts.noIncidents')}
             </p>
           ) : (
-            <div className="divide-y">
+            <div className="space-y-2">
               {incidents.slice(0, 20).map((incident) => (
                 <div key={incident.id} className="py-2 first:pt-0 last:pb-0">
                   <div className="flex items-center gap-2">
@@ -756,7 +756,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               {t('alerts.noDeliveries')}
             </p>
           ) : (
-            <div className="divide-y text-xs">
+            <div className="space-y-2 text-xs">
               {deliveries.slice(0, 20).map((delivery) => (
                 <div
                   key={delivery.id}

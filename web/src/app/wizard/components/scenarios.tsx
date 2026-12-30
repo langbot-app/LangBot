@@ -147,7 +147,7 @@ export function StepScenario({
             aria-description={description}
             title={description}
             data-testid={`wizard-scenario-${id}`}
-            className="group relative h-auto w-full cursor-pointer flex-col justify-start gap-1.5 rounded-2xl border bg-card px-2 pt-2.5 pb-3 text-center whitespace-normal shadow-none hover:border-(--lb-active-border) hover:bg-card hover:text-foreground data-[state=on]:border-(--lb-active-border) data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-(--lb-shadow-selected-card) sm:gap-2 sm:pt-3.5 sm:pb-4 dark:data-[state=on]:bg-card"
+            className="group relative h-auto w-full cursor-pointer flex-col justify-start gap-1.5 isolate rounded-2xl border border-transparent bg-card px-2 pt-2.5 pb-3 text-center whitespace-normal shadow-none hover:bg-(--lb-selection) hover:text-foreground data-[state=on]:border-(--lb-active-border) data-[state=on]:bg-(--lb-selection) data-[state=on]:text-foreground data-[state=on]:shadow-(--lb-shadow-selected-card) sm:gap-2 sm:pt-3.5 sm:pb-4"
           >
             <ScenarioArt
               id={id}
@@ -388,7 +388,7 @@ export function StepScenarioSetup({
 
       {/* Left: the questions. Right: the bot as it will be, live. */}
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr]">
-        <div className="min-w-0 space-y-5 rounded-2xl border bg-card p-4 sm:p-6">
+        <div className="min-w-0 space-y-5 rounded-2xl bg-card p-4 sm:p-6">
           {scenario.requires.owner_binding && (
             <Field
               label={t('wizard.scenario.ownerLabel')}
@@ -495,7 +495,7 @@ export function StepScenarioSetup({
               {bases === null ? (
                 <Skeleton className="h-9 w-full" />
               ) : bases.length > 0 ? (
-                <div className="divide-y rounded-md border">
+                <div className="space-y-2 rounded-xl bg-muted/60">
                   {bases.map((base) => {
                     const uuid = base.uuid ?? '';
                     const checked =
@@ -712,7 +712,7 @@ export function ScenarioSummaryList({
         ))}
       </ul>
       {(preview.warnings?.length ?? 0) > 0 && (
-        <ul className="space-y-1.5 border-t pt-3">
+        <ul className="space-y-1.5 pt-3">
           {preview.warnings!.map((warning, index) => (
             <li
               key={index}

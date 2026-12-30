@@ -117,7 +117,7 @@ export function ModelSelect({
   }[kind];
   if (!models.length) {
     return (
-      <p className="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+      <p className="rounded-(--lb-radius-button) bg-muted/70 px-3 py-2 text-sm text-muted-foreground">
         {t(`workflows.form.noModels${kind === 'llm' ? '' : 'Speech'}`)}
       </p>
     );

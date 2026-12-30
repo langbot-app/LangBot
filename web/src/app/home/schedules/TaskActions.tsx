@@ -116,7 +116,9 @@ export default function TaskActions({
   return (
     <div
       className={
-        row ? 'flex items-center' : 'mt-4 flex flex-wrap items-center gap-2'
+        row
+          ? 'flex items-center'
+          : 'mt-4 flex flex-wrap items-center gap-1 sm:gap-2'
       }
       onClick={stop}
     >

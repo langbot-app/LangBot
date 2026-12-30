@@ -36,7 +36,7 @@ export function KnowledgeForm({ step, config, set }: FormProps) {
             onChange={(value) => set({ kb_uuid: value })}
           />
         ) : (
-          <p className="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+          <p className="rounded-(--lb-radius-button) bg-muted/70 px-3 py-2 text-sm text-muted-foreground">
             {t('workflows.knowledge.none')}
           </p>
         )}

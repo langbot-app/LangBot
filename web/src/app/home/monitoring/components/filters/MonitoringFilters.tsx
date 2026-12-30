@@ -513,7 +513,7 @@ export default function MonitoringFilters({
                       selectedPipelines.includes(item.uuid),
                     ).length;
                     return (
-                      <div key={kind} className="border-t py-2">
+                      <div key={kind} className="py-2">
                         <label className="mb-1 flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted">
                           <Checkbox
                             checked={

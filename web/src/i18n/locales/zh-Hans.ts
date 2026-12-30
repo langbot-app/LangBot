@@ -1350,6 +1350,8 @@ const zhHans = {
     },
   },
   common: {
+    messageAttachment: '消息附件',
+    preview: '预览',
     settingsChanged: '其他人已更新配置，本次修改未保存。请核对最新配置后重试。',
     advancedSettings: '高级设置',
     refresh: '刷新',

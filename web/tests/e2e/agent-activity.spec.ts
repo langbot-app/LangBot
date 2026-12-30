@@ -61,7 +61,7 @@ test('standalone Agent ignores retired activity settings on edit and reload', as
       },
     }),
   );
-  await page.goto('/home/agents?id=agent-activity');
+  await page.goto('/home/agents?id=agent-activity&tab=config');
   await expect(page.getByTestId('agent-activity-settings')).toHaveCount(0);
   await expect(
     page.getByRole('switch', { name: 'Activity visualization', exact: true }),

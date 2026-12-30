@@ -51,9 +51,9 @@ export default function PluginProcessorTrace({
         event.type === 'processor.log' ? (
           <div
             key={event.sequence ?? index}
-            className="min-w-0 overflow-hidden rounded-lg border bg-background"
+            className="min-w-0 overflow-hidden rounded-(--lb-radius-button) bg-muted/70"
           >
-            <div className="flex items-center gap-2 border-b bg-muted/30 px-4 py-3">
+            <div className="flex items-center gap-2 px-4 pt-3">
               <ScrollText className="size-4 text-muted-foreground" />
               <span className="flex-1 text-sm font-medium">
                 {t('agents.eventProcessor.logsTab')}
@@ -71,7 +71,7 @@ export default function PluginProcessorTrace({
         ) : (
           <div
             key={event.sequence ?? index}
-            className="rounded-lg border bg-background p-3"
+            className="rounded-(--lb-radius-button) px-1 py-1.5 hover:bg-muted/70"
           >
             <ProcessorPayload
               title={

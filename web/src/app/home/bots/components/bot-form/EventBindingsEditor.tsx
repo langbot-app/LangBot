@@ -11,6 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { appendMessageRoutingTemplate } from './message-routing-template';
 import { policyAdmitsAll, routeConditionSummary } from './message-policy';
 import type { TFunction } from 'i18next';
@@ -993,7 +994,7 @@ function AdapterCapabilitySummary({
                   {group.patterns.map((event) => (
                     <div
                       key={event}
-                      className="min-w-0 rounded-md border bg-muted/20 p-2"
+                      className="min-w-0 rounded-xl bg-muted/70 p-2"
                     >
                       <div className="flex min-w-0 items-center justify-between gap-2">
                         <span className="truncate text-xs font-medium">
@@ -1203,7 +1204,7 @@ function RouteDryRunDialog({
                 </Button>
               </div>
               {advancedPayloadOpen && (
-                <div className="space-y-1.5 rounded-md border bg-muted/20 p-3">
+                <div className="space-y-1.5 rounded-xl bg-muted/70 p-3">
                   <label className="text-xs font-medium">
                     {t('bots.dryRunPayload')}
                   </label>
@@ -1233,7 +1234,7 @@ function RouteDryRunDialog({
             )}
 
             {result && (
-              <div className="rounded-lg border p-3">
+              <div className="rounded-xl bg-muted/50 p-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {result.matched ? (
                     <CheckCircle2 className="h-4 w-4 text-emerald-600" />
@@ -1452,7 +1453,7 @@ function BindingCardContent({
 
   return (
     <div
-      className={`@container rounded-lg border ${isEnabled ? 'bg-card' : 'bg-muted/30 border-dashed'} ${
+      className={`@container rounded-(--lb-radius-card) ${isEnabled ? 'bg-muted/60' : 'bg-muted/25'} ${
         isOverlay ? 'pointer-events-none shadow-lg ring-1 ring-primary/20' : ''
       }`}
       data-drag-overlay={isOverlay ? 'true' : undefined}
@@ -1559,7 +1560,7 @@ function BindingCardContent({
       </div>
 
       {isExpanded && (
-        <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2 border-t px-3 py-3 text-xs @xl:grid-cols-[4.5rem_minmax(0,1fr)] @xl:gap-y-3">
+        <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2 px-3 py-3 text-xs @xl:grid-cols-[4.5rem_minmax(0,1fr)] @xl:gap-y-3">
           <span className="pt-2 text-muted-foreground">
             {t('bots.routeCard.event')}
           </span>
@@ -1691,6 +1692,7 @@ export default function EventBindingsEditor({
   agentOptions,
   onAgentCreated,
 }: EventBindingsEditorProps) {
+  const isMobile = useIsMobile();
   const { t } = useTranslation();
   const watchedBindings: EventBinding[] | undefined =
     form.watch('event_bindings');
@@ -1982,6 +1984,30 @@ export default function EventBindingsEditor({
     activeEnabledIdx >= 0 ? enabledBindings[activeEnabledIdx] : null;
   const activeGlobalIdx = activeBinding ? bindings.indexOf(activeBinding) : -1;
 
+  // A second menu cannot fit alongside the presets on a phone.
+  const otherEventItems = otherEventGroups.map((group, groupIndex) => (
+    <Fragment key={group.namespace}>
+      {groupIndex > 0 && <DropdownMenuSeparator />}
+      <DropdownMenuLabel className="px-2 py-1 text-xs font-normal text-muted-foreground">
+        {eventGroupLabel(group.namespace, t)}
+      </DropdownMenuLabel>
+      {group.patterns.map((event) => (
+        <DropdownMenuItem
+          key={event}
+          className="items-start py-2"
+          onClick={() => addBinding(event)}
+        >
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span>{eventLabel(event, t)}</span>
+            <span className="text-xs text-muted-foreground">
+              {eventDescription(event, t)}
+            </span>
+          </span>
+        </DropdownMenuItem>
+      ))}
+    </Fragment>
+  ));
+
   return (
     <div className="space-y-3">
       {routeConflicts.length > 0 && (
@@ -2154,41 +2180,29 @@ export default function EventBindingsEditor({
             {otherEventGroups.length > 0 && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="items-start gap-2 py-2">
-                    <Workflow className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span className="flex min-w-0 flex-col gap-0.5 pr-2">
-                      <span>{t('bots.behaviorCustom')}</span>
-                      <span className="text-xs font-normal text-muted-foreground">
-                        {t('bots.behaviorCustomDescription')}
+                {isMobile ? (
+                  <>
+                    <DropdownMenuLabel>
+                      {t('bots.behaviorCustom')}
+                    </DropdownMenuLabel>
+                    {otherEventItems}
+                  </>
+                ) : (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="items-start gap-2 py-2">
+                      <Workflow className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span className="flex min-w-0 flex-col gap-0.5 pr-2">
+                        <span>{t('bots.behaviorCustom')}</span>
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {t('bots.behaviorCustomDescription')}
+                        </span>
                       </span>
-                    </span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="max-h-[min(70vh,32rem)] w-[320px] max-w-[90vw] overflow-y-auto">
-                    {otherEventGroups.map((group, groupIndex) => (
-                      <Fragment key={group.namespace}>
-                        {groupIndex > 0 && <DropdownMenuSeparator />}
-                        <DropdownMenuLabel className="px-2 py-1 text-xs font-normal text-muted-foreground">
-                          {eventGroupLabel(group.namespace, t)}
-                        </DropdownMenuLabel>
-                        {group.patterns.map((event) => (
-                          <DropdownMenuItem
-                            key={event}
-                            className="items-start py-2"
-                            onClick={() => addBinding(event)}
-                          >
-                            <span className="flex min-w-0 flex-col gap-0.5">
-                              <span>{eventLabel(event, t)}</span>
-                              <span className="text-xs text-muted-foreground">
-                                {eventDescription(event, t)}
-                              </span>
-                            </span>
-                          </DropdownMenuItem>
-                        ))}
-                      </Fragment>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="max-h-[min(70vh,32rem)] w-[320px] max-w-[90vw] overflow-y-auto">
+                      {otherEventItems}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                )}
               </>
             )}
           </DropdownMenuContent>
@@ -2253,7 +2267,7 @@ export default function EventBindingsEditor({
               {routeStatuses.map((record, index) => (
                 <div
                   key={`${record.binding_id}:${record.seq_id}:${index}`}
-                  className="space-y-2 rounded-lg border p-3"
+                  className="space-y-2 rounded-xl bg-muted/50 p-3"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="flex-1 text-sm font-medium">

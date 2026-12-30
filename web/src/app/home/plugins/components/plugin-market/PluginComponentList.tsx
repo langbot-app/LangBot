@@ -30,7 +30,13 @@ export default function PluginComponentList({
             return (
               <Fragment key={kind}>
                 {useBadge && (
-                  <Badge variant="outline" className="flex items-center gap-1">
+                  <Badge
+                    variant="outline"
+                    title={t('market.componentName.' + kind, {
+                      defaultValue: kind,
+                    })}
+                    className="flex items-center gap-1 border-0 bg-background px-1.5 py-0.5 text-xs"
+                  >
                     {ComponentIcon && <ComponentIcon className="w-5 h-5" />}
                     {responsive ? (
                       <span className="hidden md:inline">

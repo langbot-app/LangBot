@@ -109,7 +109,7 @@ export function TestChatDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="flex h-[min(85dvh,680px)] flex-col gap-0 overflow-hidden rounded-2xl bg-card p-0 sm:max-w-xl">
-        <DialogHeader className="border-b px-5 py-4 pr-10 text-left">
+        <DialogHeader className="px-5 py-4 pr-10 text-left">
           <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {t('wizardUx.try')}
             <span

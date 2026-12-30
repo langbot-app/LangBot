@@ -475,6 +475,7 @@ test('a failed confirmation shows the backend reason and reloads the saved state
     .getByRole('button', { name: /^Grant \d+$/ })
     .click();
   await expect(page.getByText(/plugin environment build failed/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('Needs approval', { exact: true })).toHaveCount(
     0,
   );

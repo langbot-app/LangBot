@@ -5,14 +5,12 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { AssistantAction } from '../components/assistant/AssistantAction';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+  ExtensionDelete,
+  ExtensionHeading,
+  useExtensionTab,
+} from '../plugins/components/extension-detail';
 import {
   Dialog,
   DialogContent,
@@ -23,7 +21,7 @@ import {
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import SkillForm from '@/app/home/skills/components/skill-form/SkillForm';
-import { Share2, Sparkles, Trash2 } from 'lucide-react';
+import { Share2, Sparkles } from 'lucide-react';
 import ShareSkillDialog from '@/app/home/components/space-share/ShareSkillDialog';
 import { useCurrentWorkspace } from '@/app/infra/http';
 
@@ -37,6 +35,8 @@ export default function SkillDetailContent({ id }: { id: string }) {
   const { extensions } = useWorkspaceQuotaStatus();
   const checkExtensionsLimit = useCheckExtensionQuota(extensions);
   const { refreshSkills, skills, setDetailEntityName } = useSidebarData();
+  const { tab, select } = useExtensionTab('files');
+  const [formDirty, setFormDirty] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const skill = skills.find((item) => item.id === id);
@@ -64,7 +64,7 @@ export default function SkillDetailContent({ id }: { id: string }) {
       toast.success(t('skills.deleteSuccess'));
       setShowDeleteConfirm(false);
       void refreshSkills();
-      navigate('/home/skills');
+      navigate('/home/extensions', { replace: true });
     } catch (error) {
       toast.error(t('skills.deleteError') + String(error));
     }
@@ -84,100 +84,72 @@ export default function SkillDetailContent({ id }: { id: string }) {
   }
 
   const editActions = (
-    <Card className="border-destructive/50">
-      <CardHeader>
-        <CardTitle className="text-destructive">
-          {t('skills.dangerZone')}
-        </CardTitle>
-        <CardDescription>{t('skills.dangerZoneDescription')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <p className="text-sm font-medium">{t('skills.delete')}</p>
-            <p className="text-sm text-muted-foreground">
-              {t('skills.deleteConfirmation')}
-            </p>
-          </div>
-          {canManage && (
-            <Button
-              variant="destructive"
-              type="button"
-              size="sm"
-              onClick={() => setShowDeleteConfirm(true)}
-              className="shrink-0"
-            >
-              <Trash2 className="mr-1.5 size-4" />
-              {t('common.delete')}
-            </Button>
-          )}
-        </div>
-      </CardContent>
-    </Card>
+    <ExtensionDelete
+      title={t('skills.delete')}
+      hint={t('skills.dangerZoneDescription')}
+      onDelete={() => setShowDeleteConfirm(true)}
+    />
   );
 
   return (
     <>
-      <div className="flex h-full flex-col">
-        <div className="flex shrink-0 flex-col gap-3 pb-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-1">
-            <div className="flex min-w-0 items-center gap-3">
-              <h1 className="truncate text-xl font-semibold">
-                {skill?.name ?? id}
-              </h1>
-              <Badge variant="outline" className="shrink-0 text-[0.7rem]">
-                <Sparkles className="size-3.5" />
-                {t('skills.title')}
-              </Badge>
-            </div>
-            {skill?.description && (
-              <p className="line-clamp-2 text-sm text-muted-foreground">
-                {skill.description}
-              </p>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {canManage && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setShowShare(true)}
-              >
-                <Share2 className="mr-1.5 size-4" />
-                {t('spaceShare.shareToSpace')}
-              </Button>
-            )}
-            <Button
-              type="submit"
-              form="skill-form"
-              className="shrink-0"
-              disabled={!canManage}
-            >
-              {t('common.save')}
-            </Button>
-          </div>
-        </div>
-        {showShare && (
-          <ShareSkillDialog
-            open={showShare}
-            onOpenChange={setShowShare}
-            skillName={id}
-            displayName={skill?.name || id}
-            description={skill?.description || ''}
+      <div className="@container mx-auto h-full w-full min-w-0 max-w-[1104px] overflow-y-auto overscroll-contain">
+        <div className="flex min-h-full min-w-0 flex-col px-1 pt-3 pb-6 @lg:px-5 @lg:pt-6">
+          <ExtensionHeading
+            title={skill?.name ?? id}
+            type={t('market.typeSkill')}
+            icon={Sparkles}
+            description={skill?.description}
+            metadata={
+              skill?.name &&
+              id !== skill.name && <span className="wrap-anywhere">{id}</span>
+            }
+            actions={
+              canManage && (
+                <>
+                  {!formDirty && skill && <AssistantAction task="configure" />}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowShare(true)}
+                  >
+                    <Share2 />
+                    {t('spaceShare.shareToSpace')}
+                  </Button>
+                  {formDirty && (
+                    <Button type="submit" size="sm" form="skill-form">
+                      {t('common.save')}
+                    </Button>
+                  )}
+                </>
+              )
+            }
           />
-        )}
+          {showShare && (
+            <ShareSkillDialog
+              open={showShare}
+              onOpenChange={setShowShare}
+              skillName={id}
+              displayName={skill?.name || id}
+              description={skill?.description || ''}
+            />
+          )}
 
-        <div className="min-h-0 flex-1">
-          <fieldset className="contents" disabled={!canManage}>
+          <div className="min-w-0 flex-1">
             <SkillForm
               key={id}
               initSkillName={id}
               layout="split"
+              activeTab={tab}
+              onTabChange={select}
+              onDirtyChange={setFormDirty}
+              readOnly={!canManage}
               sideFooter={canManage ? editActions : undefined}
               onNewSkillCreated={handleCreated}
               onSkillUpdated={handleSkillUpdated}
             />
-          </fieldset>
+          </div>
         </div>
       </div>
 

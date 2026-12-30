@@ -236,7 +236,7 @@ export default function PromptLibraryDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="flex h-[min(720px,88vh)] w-[min(1040px,94vw)] max-w-none flex-col gap-3 p-5 sm:max-w-none">
+        <DialogContent className="flex h-[min(720px,90dvh)] w-[min(1040px,94vw)] max-w-none flex-col gap-3 overflow-y-auto p-3 sm:max-w-none sm:p-5">
           <DialogHeader>
             <DialogTitle>{t('promptLibrary.title')}</DialogTitle>
             <DialogDescription>
@@ -262,7 +262,7 @@ export default function PromptLibraryDialog({
               </ToggleGroupItem>
             </ToggleGroup>
             <form
-              className="relative min-w-[220px] flex-1"
+              className="relative min-w-0 flex-1 basis-55"
               onSubmit={(e) => {
                 e.preventDefault();
                 setSubmitted(query.trim());
@@ -308,8 +308,8 @@ export default function PromptLibraryDialog({
             </div>
           )}
 
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <div className="min-h-0 overflow-y-auto rounded-lg border">
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 max-md:min-h-96 max-md:grid-rows-[minmax(6rem,1fr)_minmax(17rem,2fr)] md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <div className="min-h-0 overflow-y-auto rounded-lg border border-border/70 p-1">
               {loading ? (
                 <div className="flex h-full items-center justify-center py-10">
                   <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -350,8 +350,9 @@ export default function PromptLibraryDialog({
                       }
                     }}
                     className={cn(
-                      'cursor-pointer flex-nowrap rounded-none border-0 border-b px-3 py-2.5 last:border-b-0 hover:bg-muted/50',
-                      selected?.prompt_id === p.prompt_id && 'bg-muted',
+                      'cursor-pointer flex-nowrap rounded-md border-0 px-3 py-2.5 hover:bg-muted/60',
+                      selected?.prompt_id === p.prompt_id &&
+                        'bg-(--lb-selection) hover:bg-(--lb-selection)',
                     )}
                   >
                     <ItemContent className="min-w-0 gap-0.5">
@@ -389,10 +390,10 @@ export default function PromptLibraryDialog({
               )}
             </div>
 
-            <div className="flex min-h-0 flex-col rounded-lg border">
+            <div className="flex min-h-0 flex-col rounded-lg border border-border/70">
               {selected ? (
                 <>
-                  <div className="flex items-start justify-between gap-2 border-b p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2 p-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="truncate font-medium">
@@ -427,7 +428,7 @@ export default function PromptLibraryDialog({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="shrink-0 text-xs text-muted-foreground"
+                        className="h-auto whitespace-normal text-xs text-muted-foreground"
                         disabled={binding}
                         onClick={() => void bind()}
                       >
@@ -496,7 +497,7 @@ export default function PromptLibraryDialog({
                       </div>
                     )}
                   </div>
-                  <div className="flex justify-end gap-2 border-t p-3">
+                  <div className="flex flex-wrap justify-end gap-2 border-t border-border/60 p-3 max-md:[&>button]:h-auto max-md:[&>button]:min-h-10 max-md:[&>button]:flex-1 max-md:[&>button]:whitespace-normal">
                     <Button
                       type="button"
                       variant="outline"

@@ -18,7 +18,6 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Separator } from '@/components/ui/separator';
 import { formatDateTime } from '@/app/home/monitoring/utils/dateUtils';
 import PluginWebhookDeliveries from './PluginWebhookDeliveries';
 
@@ -116,15 +115,15 @@ export default function PluginWebhooks({
   if (!failed && webhooks !== null && webhooks.length === 0) return null;
 
   return (
-    <Card data-testid="plugin-webhooks">
-      <CardHeader>
+    <Card data-testid="plugin-webhooks" className="bg-transparent pt-4">
+      <CardHeader className="px-0">
         <CardTitle className="flex items-center gap-2 text-base">
           <Webhook className="size-4" />
           {t('pluginWebhooks.title')}
         </CardTitle>
         <CardDescription>{t('pluginWebhooks.description')}</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-6 px-0">
         {failed && (
           <p className="text-sm text-destructive">
             {t('pluginWebhooks.loadFailed')}
@@ -164,14 +163,11 @@ export default function PluginWebhooks({
           </p>
         )}
         {webhooks && webhooks.length > 0 && (
-          <>
-            <Separator />
-            <PluginWebhookDeliveries
-              pluginAuthor={pluginAuthor}
-              pluginName={pluginName}
-              onStats={setStats}
-            />
-          </>
+          <PluginWebhookDeliveries
+            pluginAuthor={pluginAuthor}
+            pluginName={pluginName}
+            onStats={setStats}
+          />
         )}
       </CardContent>
     </Card>

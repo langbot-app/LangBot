@@ -49,10 +49,10 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from '@/components/ui/card';
 import { httpClient } from '@/app/infra/http/HttpClient';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ExtensionTabs } from '@/app/home/plugins/components/extension-detail';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import MCPLogs from '@/app/home/mcp/components/mcp-form/MCPLogs';
 import MCPReadme from '@/app/home/mcp/components/mcp-form/MCPReadme';
 import {
@@ -209,7 +209,7 @@ function getToolParameters(parameters?: object): ToolParameter[] {
 
 function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
   return (
-    <div className="grid gap-3 pb-6 xl:grid-cols-2">
+    <div className="grid min-w-0 gap-4 pb-6 @2xl:grid-cols-2">
       {tools.map((tool, index) => {
         const parameters = getToolParameters(tool.parameters);
         const visibleParameters = parameters.slice(0, 4);
@@ -219,7 +219,7 @@ function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
         return (
           <div
             key={`${tool.name}-${index}`}
-            className="rounded-(--lb-radius-card) border bg-card p-4"
+            className="rounded-(--lb-radius-card) bg-muted p-5"
           >
             <div className="flex items-start gap-3">
               <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--lb-selection) text-(--lb-link)">
@@ -228,14 +228,14 @@ function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
               <div className="min-w-0 flex-1 space-y-3">
                 <div className="min-w-0 space-y-1">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-mono text-sm font-semibold">
+                    <span className="font-mono text-sm font-semibold wrap-anywhere">
                       {tool.name}
                     </span>
                     <Badge variant="secondary" className="h-5 shrink-0 px-1.5">
                       #{index + 1}
                     </Badge>
                   </div>
-                  <p className="line-clamp-4 text-xs leading-relaxed text-muted-foreground">
+                  <p className="text-sm leading-relaxed text-muted-foreground wrap-anywhere">
                     {tool.description || t('market.noDescription')}
                   </p>
                 </div>
@@ -256,7 +256,7 @@ function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
                         <span
                           key={parameter.name}
                           title={parameter.description || parameter.name}
-                          className="inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 text-xs"
+                          className="inline-flex max-w-full items-center gap-1 rounded-md bg-background px-2 py-1 text-xs"
                         >
                           <span className="truncate font-mono">
                             {parameter.name}
@@ -272,7 +272,7 @@ function ToolsList({ tools, t }: { tools: MCPTool[]; t: TFunction }) {
                         </span>
                       ))}
                       {hiddenParameterCount > 0 && (
-                        <span className="inline-flex items-center rounded-md border bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center rounded-md bg-background px-2 py-1 text-xs text-muted-foreground">
                           +{hiddenParameterCount}
                         </span>
                       )}
@@ -336,13 +336,17 @@ function ResourcesList({
   return (
     <div className="space-y-2 pb-6">
       {resources.map((resource, index) => (
-        <Card key={index} className="py-3 shadow-none">
-          <CardHeader
-            className="cursor-pointer"
-            onClick={() => handleToggleResource(resource.uri)}
-          >
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-sm">{resource.name}</CardTitle>
+        <Card key={index} className="bg-transparent py-0">
+          <CardHeader className="relative rounded-xl p-4 transition-colors hover:bg-muted focus-within:bg-muted">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <button
+                type="button"
+                aria-expanded={expandedUri === resource.uri}
+                onClick={() => handleToggleResource(resource.uri)}
+                className="cursor-pointer text-sm font-semibold wrap-anywhere after:absolute after:inset-0 hover:text-(--lb-link)"
+              >
+                {resource.name}
+              </button>
               {resource.mime_type && (
                 <span className="text-xs text-muted-foreground font-mono">
                   {resource.mime_type}
@@ -366,7 +370,7 @@ function ResourcesList({
                 </div>
               ) : resourceContent?.type === 'text' && resourceContent.text ? (
                 <div className="space-y-2">
-                  <pre className="text-xs bg-muted p-3 rounded-md overflow-auto max-h-[200px] whitespace-pre-wrap break-all">
+                  <pre className="text-xs border border-border bg-muted/50 p-3 rounded-lg overflow-auto max-h-[200px] whitespace-pre-wrap break-all">
                     {resourceContent.text}
                   </pre>
                   {resourceContent.truncated && (
@@ -414,7 +418,7 @@ function RuntimePanel({
   // to the placeholder when there is genuinely nothing to show.
   if (!runtimeInfo) {
     return (
-      <div className="flex min-h-[280px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+      <div className="flex min-h-[280px] items-center justify-center text-sm text-muted-foreground">
         {content === 'resources'
           ? t('mcp.noResourcesFound')
           : t('mcp.noToolsFound')}
@@ -459,7 +463,7 @@ function RuntimePanel({
       )}
 
       {isConnected && empty && (
-        <div className="flex min-h-[220px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+        <div className="flex min-h-[220px] items-center justify-center text-sm text-muted-foreground">
           {content === 'resources'
             ? t('mcp.noResourcesFound')
             : t('mcp.noToolsFound')}
@@ -552,7 +556,9 @@ interface MCPFormProps {
    * render the Save button outside this component should disable it. */
   onSaveBlockedChange?: (blocked: boolean) => void;
   layout?: 'stacked' | 'split';
-  sideHeader?: ReactNode;
+  activeTab?: string;
+  onTabChange?: (value: string) => void;
+  readOnly?: boolean;
   sideFooter?: ReactNode;
 }
 
@@ -577,7 +583,9 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     onPersistedTestComplete,
     onSaveBlockedChange,
     layout = 'stacked',
-    sideHeader,
+    activeTab = 'tools',
+    onTabChange,
+    readOnly = false,
     sideFooter,
   },
   ref,
@@ -733,6 +741,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
           }
         }
 
+        setAdvanced(Boolean(server.unfilled_inputs?.length));
         setExtraArgs(newExtraArgs);
         setStdioArgs(newStdioArgs);
         reset(formValues);
@@ -1056,6 +1065,21 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     form.setValue('args', newArgs, { shouldDirty: !isInitializing.current });
   };
 
+  // Switching transport must not copy remote headers into local environment variables.
+  const selectMode = (mode: FormValues['mode']) => {
+    if (mode === watchMode) return;
+    const restored = previousArgs.current;
+    previousArgs.current = extraArgs;
+    setExtraArgs(restored);
+    form.setValue('extra_args', restored, { shouldDirty: true });
+    form.setValue('mode', mode, { shouldDirty: true });
+    form.clearErrors();
+  };
+  const showErrors = (errors: typeof form.formState.errors) => {
+    if (errors.timeout || errors.tool_call_timeout_sec || errors.extra_args)
+      setAdvanced(true);
+    if (isEditMode) onTabChange?.('config');
+  };
   const nameField = (
     <FormField
       control={form.control}
@@ -1082,7 +1106,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
         <FormItem>
           <FormLabel>{t('mcp.serverMode')}</FormLabel>
           <Select
-            onValueChange={field.onChange}
+            onValueChange={selectMode}
             defaultValue={field.value}
             value={field.value}
           >
@@ -1288,22 +1312,30 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     </FormItem>
   );
 
+  const advancedSettings = (
+    <details
+      open={advanced}
+      onToggle={(e) => setAdvanced(e.currentTarget.open)}
+      className="space-y-4 rounded-(--lb-radius-card) border border-border bg-muted/40 p-4"
+    >
+      <summary className="cursor-pointer text-sm font-medium">
+        {t('common.advancedSettings')} ·{' '}
+        {t(watchMode === 'stdio' ? 'mcp.env' : 'mcp.headers')}
+      </summary>
+      {parameters}
+      {toolTimeout}
+      {watchMode === 'remote' && remoteTimeout}
+    </details>
+  );
+
   const configSection = (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('mcp.editServer')}</CardTitle>
-        <CardDescription>{t('mcp.extraParametersDescription')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {nameField}
-        {modeField}
-        {toolTimeout}
-        {watchMode === 'remote' && remoteAddress}
-        {watchMode === 'remote' && remoteTimeout}
-        {localCommand}
-        {parameters}
-      </CardContent>
-    </Card>
+    <section className="space-y-5 pt-4">
+      <h2 className="text-lg font-semibold">{t('mcp.editServer')}</h2>
+      {nameField}
+      {modeField}
+      {watchMode === 'remote' ? remoteAddress : localCommand}
+      {advancedSettings}
+    </section>
   );
 
   const persistedServerName =
@@ -1318,11 +1350,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     />
   );
 
-  // In edit mode the right side shows a tablist switching between the live
-  // Tools/resources lists and the Docs (README captured from LangBot Space at install).
-  // Create mode has neither, so it falls back to the bare runtime placeholder.
-  // Counts live in the tab labels (only when connected); the panel
-  // body itself no longer repeats a title/subtitle.
+  // Only display tool and resource counts once the live server is connected.
   const runtimeConnected =
     !mcpTesting && runtimeInfo?.status === MCPSessionStatus.CONNECTED;
   const toolsCount = runtimeInfo?.tools?.length ?? 0;
@@ -1334,29 +1362,34 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     ? `${t('mcp.tabResources')} ${resourcesCount}`
     : t('mcp.tabResources');
 
+  const tabs: [string, string][] = [
+    ['tools', toolsTabLabel],
+    ['resources', resourcesTabLabel],
+    ['config', t('bots.configuration')],
+    ['docs', t('mcp.tabDocs')],
+    ['logs', t('mcp.tabLogs')],
+  ];
   const detailPanel = isEditMode ? (
-    <Tabs defaultValue="tools" className="flex h-full min-h-0 flex-col">
-      <TabsList>
-        <TabsTrigger value="docs" className="flex-none px-4">
-          {t('mcp.tabDocs')}
-        </TabsTrigger>
-        <TabsTrigger value="tools" className="flex-none px-4">
-          {toolsTabLabel}
-        </TabsTrigger>
-        <TabsTrigger value="resources" className="flex-none px-4">
-          {resourcesTabLabel}
-        </TabsTrigger>
-        <TabsTrigger value="logs" className="flex-none px-4">
-          {t('mcp.tabLogs')}
-        </TabsTrigger>
-      </TabsList>
-      <TabsContent value="docs" className="mt-4 min-h-0 flex-1 overflow-y-auto">
+    <Tabs
+      value={tabs.some(([value]) => value === activeTab) ? activeTab : 'tools'}
+      onValueChange={onTabChange}
+      className="gap-0"
+    >
+      <ExtensionTabs tabs={tabs} />
+      <TabsContent
+        value="config"
+        forceMount
+        className="mx-auto w-full max-w-3xl space-y-6 data-[state=inactive]:hidden"
+      >
+        <fieldset disabled={readOnly} className="min-w-0">
+          {configSection}
+        </fieldset>
+        {sideFooter}
+      </TabsContent>
+      <TabsContent value="docs" className="min-w-0">
         <MCPReadme readme={readme} />
       </TabsContent>
-      <TabsContent
-        value="tools"
-        className="mt-4 min-h-0 flex-1 overflow-y-auto"
-      >
+      <TabsContent value="tools" className="min-w-0">
         <RuntimePanel
           mcpTesting={mcpTesting}
           runtimeInfo={runtimeInfo}
@@ -1365,10 +1398,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
           t={t}
         />
       </TabsContent>
-      <TabsContent
-        value="resources"
-        className="mt-4 min-h-0 flex-1 overflow-y-auto"
-      >
+      <TabsContent value="resources" className="min-w-0">
         <RuntimePanel
           mcpTesting={mcpTesting}
           runtimeInfo={runtimeInfo}
@@ -1377,7 +1407,10 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
           t={t}
         />
       </TabsContent>
-      <TabsContent value="logs" className="mt-4 min-h-0 flex-1 overflow-y-auto">
+      <TabsContent
+        value="logs"
+        className="h-[max(24rem,calc(100dvh-22rem))] min-w-0 flex-none overflow-y-auto"
+      >
         {persistedServerName && <MCPLogs serverName={persistedServerName} />}
       </TabsContent>
     </Tabs>
@@ -1396,18 +1429,6 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     const busy = mcpTesting || form.formState.isSubmitting;
     const compact = layout !== 'split';
     const blocked = busy || stdioBlocked || limitReached;
-    const selectMode = (mode: FormValues['mode']) => {
-      if (mode === watchMode) return;
-      const restored = previousArgs.current;
-      previousArgs.current = extraArgs;
-      setExtraArgs(restored);
-      form.setValue('extra_args', restored);
-      form.setValue('mode', mode, { shouldDirty: true });
-      form.clearErrors();
-    };
-    const showErrors = (errors: typeof form.formState.errors) => {
-      if (errors.timeout || errors.tool_call_timeout_sec) setAdvanced(true);
-    };
     const next = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!blocked && (await form.trigger('name', { shouldFocus: true })))
@@ -1485,19 +1506,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
               ) : (
                 <>
                   {local ? localCommand : remoteAddress}
-                  <details
-                    open={advanced}
-                    onToggle={(e) => setAdvanced(e.currentTarget.open)}
-                    className="space-y-4 rounded-(--lb-radius-card) bg-muted p-4"
-                  >
-                    <summary className="cursor-pointer text-sm font-medium">
-                      {t('common.advancedSettings')} ·{' '}
-                      {t(local ? 'mcp.env' : 'mcp.headers')}
-                    </summary>
-                    {parameters}
-                    {toolTimeout}
-                    {!local && remoteTimeout}
-                  </details>
+                  {advancedSettings}
                   {runtimeInfo && runtimePanel}
                 </>
               )}
@@ -1511,39 +1520,14 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
     );
   }
 
-  if (layout === 'split') {
-    return (
-      <Form {...form}>
-        <form
-          id="mcp-form"
-          onSubmit={form.handleSubmit(handleFormSubmit)}
-          className="flex h-full min-h-0 max-w-full flex-col gap-6 overflow-y-auto lg:flex-row lg:overflow-hidden"
-        >
-          <div className="space-y-5 pb-6 lg:min-h-0 lg:w-[360px] lg:flex-shrink-0 lg:overflow-y-auto lg:overflow-x-hidden xl:w-[400px]">
-            {sideHeader}
-            {configSection}
-            {sideFooter}
-          </div>
-          <div className="hidden w-px shrink-0 bg-border lg:block" />
-          <div className="min-w-0 flex-1 pb-6 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden">
-            {detailPanel}
-          </div>
-        </form>
-      </Form>
-    );
-  }
-
   return (
     <Form {...form}>
       <form
         id="mcp-form"
-        onSubmit={form.handleSubmit(handleFormSubmit)}
-        className="space-y-5"
+        onSubmit={form.handleSubmit(handleFormSubmit, showErrors)}
+        className="min-w-0"
       >
-        {sideHeader}
         {detailPanel}
-        {configSection}
-        {sideFooter}
       </form>
     </Form>
   );

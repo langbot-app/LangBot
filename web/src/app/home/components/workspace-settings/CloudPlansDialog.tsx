@@ -582,7 +582,7 @@ export default function CloudPlansDialog({
                         key={plan.uuid}
                         data-owned-plan={ownedCard || undefined}
                         className={cn(
-                          'flex min-w-0 flex-col rounded-(--lb-radius-card) border p-5',
+                          'flex min-w-0 flex-col rounded-(--lb-radius-card) border border-transparent p-5',
                           current &&
                             !stacked &&
                             'border-ring bg-(--lb-selection)',
@@ -754,7 +754,7 @@ export default function CloudPlansDialog({
                 })}
                 <article
                   data-dedicated-plan
-                  className="flex min-w-0 flex-col rounded-(--lb-radius-card) border border-dashed p-5"
+                  className="flex min-w-0 flex-col rounded-(--lb-radius-card) bg-muted/60 p-5"
                   aria-label={t('cloudPlans.dedicated.title')}
                 >
                   <h3 className="flex items-center gap-2 font-semibold">

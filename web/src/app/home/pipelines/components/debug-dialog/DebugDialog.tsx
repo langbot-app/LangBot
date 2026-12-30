@@ -78,6 +78,7 @@ function AuthenticatedMessageImage({
   image: Image;
   onOpen: (imageUrl: string) => void;
 }) {
+  const { t } = useTranslation();
   const [downloadedUrl, setDownloadedUrl] = useState('');
   const directUrl =
     image.url ||
@@ -121,15 +122,18 @@ function AuthenticatedMessageImage({
   if (!imageUrl) return null;
 
   return (
-    <div className="my-2">
+    <button
+      type="button"
+      className="my-2 block max-w-full cursor-zoom-in rounded-lg transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={() => onOpen(imageUrl)}
+    >
       <img
         src={imageUrl}
-        alt="Image"
+        alt={t('knowledge.documentsTab.image')}
         data-debug-chat-message-image="true"
-        className="max-w-full max-h-96 rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
-        onClick={() => onOpen(imageUrl)}
+        className="max-h-96 max-w-full rounded-lg"
       />
-    </div>
+    </button>
   );
 }
 
@@ -938,7 +942,7 @@ export default function DebugDialog({
     <div className="flex flex-1 h-full min-h-0 flex-col">
       <div
         className={cn(
-          'flex shrink-0 flex-wrap items-center gap-1 border-b px-4 py-2',
+          'flex shrink-0 flex-wrap items-center gap-1 px-4 py-2',
           compact && 'px-3',
         )}
         data-debug-session-toolbar="true"
@@ -1130,7 +1134,7 @@ export default function DebugDialog({
 
         {/* Quoted message preview */}
         {quotedMessage && (
-          <div className="px-4 py-2 bg-muted/50 border-t">
+          <div className="px-4 py-2 bg-muted/50">
             <div className="flex items-start gap-2">
               <div className="flex-1 pl-3 border-l-2 border-primary">
                 <div className="text-xs text-muted-foreground mb-1">
@@ -1168,10 +1172,10 @@ export default function DebugDialog({
                       src={image.preview}
                       alt={`preview-${index}`}
                       data-debug-chat-attachment-preview="true"
-                      className="w-20 h-20 object-cover rounded-lg border"
+                      className="w-20 h-20 object-cover rounded-lg"
                     />
                   ) : (
-                    <div className="w-36 h-20 px-2 rounded-lg border bg-muted/40 flex items-center gap-2 overflow-hidden">
+                    <div className="w-36 h-20 px-2 rounded-lg bg-card flex items-center gap-2 overflow-hidden">
                       {image.kind === 'voice' ? (
                         <Music className="size-5 shrink-0 text-muted-foreground" />
                       ) : (
@@ -1197,7 +1201,7 @@ export default function DebugDialog({
         )}
 
         <div
-          className={cn('shrink-0 border-t p-4', compact && 'p-3')}
+          className={cn('shrink-0 p-4', compact && 'p-3')}
           data-debug-composer="true"
         >
           <div className="mb-2 flex items-center gap-2">

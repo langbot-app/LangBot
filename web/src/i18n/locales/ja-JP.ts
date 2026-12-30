@@ -1441,6 +1441,8 @@ const jaJP = {
     },
   },
   common: {
+    messageAttachment: 'メッセージの添付ファイル',
+    preview: 'プレビュー',
     settingsChanged:
       '他の場所で設定が更新されたため、変更を保存できませんでした。最新の設定を確認してから再試行してください。',
     advancedSettings: '詳細設定',

@@ -459,3 +459,12 @@ test('Space OAuth accepts a pending invitation with the freshly authenticated ac
     invitation: null,
   });
 });
+
+test('a missing invitation never leaves a checking message above the error', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page);
+  await page.goto('/invitations/accept');
+  await expect(page.getByTestId('invitation-error')).toBeVisible();
+  await expect(page.getByText('Checking this invitation...')).toHaveCount(0);
+});

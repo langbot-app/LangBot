@@ -234,7 +234,7 @@ export default function SkillZipPreviewPanel({
                   <div className="text-sm font-medium">
                     {t('skills.previewInstructions')}
                   </div>
-                  <div className="max-h-56 overflow-y-auto rounded-md bg-muted/40 p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
+                  <div className="max-h-56 overflow-y-auto overscroll-contain rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
                     {activeInstructions}
                   </div>
                 </div>

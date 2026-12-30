@@ -164,14 +164,8 @@ export function FeedbackList({
 
           {/* Expanded Details */}
           {expandedId === item.id && (
-            <div
-              className={`border-t p-5 bg-background ${
-                item.feedbackType === 'like'
-                  ? 'border-green-200 dark:border-green-900'
-                  : 'border-red-200 dark:border-red-900'
-              }`}
-            >
-              <div className="space-y-4 pl-8 border-l-2 border-border ml-4">
+            <div className="p-5 bg-background">
+              <div className="space-y-4 sm:pl-8">
                 {/* Context Info */}
                 <div className="bg-muted rounded-lg p-3">
                   <h4 className="text-sm font-semibold text-foreground mb-3">

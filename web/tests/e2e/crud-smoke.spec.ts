@@ -288,6 +288,7 @@ test.describe('frontend CRUD smoke flows', () => {
     ).toHaveValue('Routes urgent customer issues to operators.');
     await page.keyboard.press('Escape');
 
+    await page.getByTestId('processor-editor-tab').click();
     await page
       .locator('[data-policy-setting="manage"]')
       .getByRole('button')
@@ -312,7 +313,7 @@ test.describe('frontend CRUD smoke flows', () => {
   }) => {
     await installLangBotApiMocks(page, { authenticated: true });
 
-    await page.goto('/home/agents?id=pipeline-ai');
+    await page.goto('/home/agents?id=pipeline-ai&tab=config');
 
     await expect(
       page.getByRole('heading', { name: /pipeline-ai/ }),
@@ -445,13 +446,25 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page).toHaveURL(/\/home\/mcp\?id=playwright-mcp$/);
     await page.reload();
+    await expect(page.locator('input[name="url"]')).toBeHidden();
+    await page.getByRole('tab', { name: 'Configuration' }).click();
     await expect(page.locator('input[name="name"]')).toHaveValue(
       'playwright-mcp',
     );
 
+    const timeout = page.locator('input[name="timeout"]');
+    await expect(timeout).toBeHidden();
+    await page.locator('#mcp-form summary').click();
+    await timeout.fill('45');
     await page
       .locator('input[name="url"]')
       .fill('https://mcp.example.test/updated-sse');
+    await page.getByRole('tab', { name: /^Tools/ }).click();
+    await expect(page.locator('input[name="url"]')).toBeHidden();
+    await page.getByRole('tab', { name: 'Configuration' }).click();
+    await expect(page.locator('input[name="url"]')).toHaveValue(
+      'https://mcp.example.test/updated-sse',
+    );
     const update = page.waitForResponse(
       (response) =>
         response.request().method() === 'PUT' &&
@@ -461,7 +474,7 @@ test.describe('frontend CRUD smoke flows', () => {
     expect((await update).request().postDataJSON()).toMatchObject({
       name: 'playwright-mcp',
       mode: 'remote',
-      extra_args: { url: 'https://mcp.example.test/updated-sse' },
+      extra_args: { url: 'https://mcp.example.test/updated-sse', timeout: 45 },
     });
     await page.reload();
     await expect(page.locator('input[name="url"]')).toHaveValue(
@@ -471,10 +484,8 @@ test.describe('frontend CRUD smoke flows', () => {
     await page.getByRole('button', { name: /^Delete$/ }).click();
     await confirmDelete(page, '/api/v1/mcp/servers/playwright-mcp');
 
-    await expect(page).toHaveURL(/\/home\/mcp$/);
-    await expect(
-      page.getByText('Select an MCP server from the sidebar'),
-    ).toBeVisible();
+    await expect(page).toHaveURL(/\/home\/extensions$/);
+    await expect(page.getByText('No extensions installed')).toBeVisible();
     await page.reload();
     await expect(page.getByText('playwright-mcp', { exact: true })).toHaveCount(
       0,
@@ -497,6 +508,9 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page).toHaveURL(/\/home\/skills\?id=release_notes$/);
     await page.reload();
+    await expect(page.locator('#instructions')).toBeVisible();
+    await expect(page.locator('#description')).toBeHidden();
+    await page.getByRole('tab', { name: 'Configuration' }).click();
     await expect(page.locator('#description')).toHaveValue(
       'Drafts release notes.',
     );
@@ -519,8 +533,9 @@ test.describe('frontend CRUD smoke flows', () => {
     await page.getByRole('button', { name: /^Delete$/ }).click();
     await confirmDelete(page, '/api/v1/skills/release_notes');
 
-    await expect(page).toHaveURL(/\/home\/add-extension$/);
-    await page.goto('/home/skills');
+    await expect(page).toHaveURL(/\/home\/extensions$/);
+    await expect(page.getByText('No extensions installed')).toBeVisible();
+    await page.reload();
     await expect(page.getByText('Release Notes', { exact: true })).toHaveCount(
       0,
     );
@@ -967,7 +982,7 @@ test.describe('pipeline advanced flows', () => {
       requestedPaths.push(url.pathname);
     });
 
-    await page.goto('/home/agents?id=pipeline-scope');
+    await page.goto('/home/agents?id=pipeline-scope&tab=config');
     await expect(
       page.getByRole('button', { name: 'Edit tools' }),
     ).toBeVisible();
@@ -997,6 +1012,7 @@ test.describe('pipeline advanced flows', () => {
     await page.getByRole('option', { name: /Local Agent/ }).click();
     await page.locator('input[name="name"]').fill('Tab Test Pipeline');
     await page.locator('button[form="agent-create-form"]').click();
+    await page.getByTestId('processor-editor-tab').click();
 
     await expect(
       page.getByRole('region', { name: 'Configuration' }),
@@ -1041,6 +1057,7 @@ test.describe('pipeline advanced flows', () => {
     await page.getByRole('option', { name: /Local Agent/ }).click();
     await page.locator('input[name="name"]').fill('Dirty Form Pipeline');
     await page.locator('button[form="agent-create-form"]').click();
+    await page.getByTestId('processor-editor-tab').click();
 
     const saveButton = page.getByRole('button', { name: /^Save$/ });
     await expect(saveButton).toBeDisabled();
@@ -1318,8 +1335,8 @@ test.describe('agent runner resource selectors', () => {
       );
       await page.goto(
         kind === 'agent'
-          ? '/home/agents?id=agent-empty'
-          : '/home/pipelines?id=agent-empty',
+          ? '/home/agents?id=agent-empty&tab=config'
+          : '/home/pipelines?id=agent-empty&tab=config',
       );
 
       const runnerSelect = page.getByRole('combobox', {
@@ -1458,7 +1475,7 @@ test.describe('agent runner resource selectors', () => {
         }),
     );
 
-    await page.goto('/home/agents?id=pipeline-runner-selector');
+    await page.goto('/home/agents?id=pipeline-runner-selector&tab=config');
 
     const runnerSelect = page.getByRole('combobox', { name: 'Runner' });
     await runnerSelect.click();
@@ -1501,7 +1518,7 @@ test.describe('agent runner resource selectors', () => {
       }
     });
 
-    await page.goto('/home/agents?id=agent-scope');
+    await page.goto('/home/agents?id=agent-scope&tab=config');
     await page.getByRole('button', { name: 'Edit tools' }).click();
 
     const dialog = page.getByRole('dialog');
@@ -1544,7 +1561,7 @@ test.describe('agent and pipeline save concurrency', () => {
       '/api/v1/agents/agent-save-race',
     );
 
-    await page.goto('/home/agents?id=agent-save-race');
+    await page.goto('/home/agents?id=agent-save-race&tab=config');
     const saveButton = page.getByRole('button', { name: /^Save$/ });
     const eventPatterns = page.getByRole('button', {
       name: 'Add event',
@@ -1596,7 +1613,7 @@ test.describe('agent and pipeline save concurrency', () => {
       '/api/v1/pipelines/pipeline-save-race',
     );
 
-    await page.goto('/home/agents?id=pipeline-save-race');
+    await page.goto('/home/agents?id=pipeline-save-race&tab=config');
     await page.getByRole('button', { name: 'Edit basic information' }).click();
     let infoDialog = page.getByRole('dialog');
     await infoDialog.getByLabel('Name').fill('Submitted Pipeline');

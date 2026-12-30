@@ -11,7 +11,7 @@ test('sidebar introduction takes priority without losing the page guide step', a
       langbot_pipeline_setup_guide_v1: 'trigger',
     },
   });
-  await page.goto('/home/agents?id=pipeline-guide');
+  await page.goto('/home/agents?id=pipeline-guide&tab=config');
   const sidebar = page.getByTestId('sidebar-guide');
   const contextual = page.getByTestId('pipeline-setup-guide');
   await expect(sidebar.getByRole('dialog')).toBeVisible();
@@ -40,7 +40,9 @@ for (const theme of ['light', 'dark']) {
         },
       });
       await page.goto(
-        sidebar ? '/home/monitoring' : '/home/agents?id=pipeline-guide',
+        sidebar
+          ? '/home/monitoring'
+          : '/home/agents?id=pipeline-guide&tab=config',
       );
       const id = sidebar ? 'sidebar-guide' : 'pipeline-setup-guide';
       const guide = page.getByTestId(id);

@@ -17,6 +17,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { SchedulePlan } from './SchedulePlan';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
@@ -39,23 +41,6 @@ import { CreateFlow } from '@/app/home/components/create-flow';
 import { useUnsavedChanges } from '../components/assistant/unsaved-changes';
 import ScheduleReview from './ScheduleReview';
 import { ActionSummary } from './ScheduleSheet';
-
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="grid gap-4">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
 
 export default function ScheduleEditor({
   open,
@@ -82,8 +67,12 @@ export default function ScheduleEditor({
   const [showProblem, setShowProblem] = useState(false);
 
   const [step, setStep] = useState(0);
+  const [editTab, setEditTab] = useState('basic');
   const timezoneChosen = useRef(false);
-  useUnsavedChanges(open && !task);
+  useUnsavedChanges(
+    open &&
+      (!task || JSON.stringify(draft) !== JSON.stringify(draftFromTask(task))),
+  );
 
   const workflowOwned = task?.owner_type === 'workflow';
   const preserved = !!task && keepsAction(task);
@@ -92,6 +81,7 @@ export default function ScheduleEditor({
     if (!open) return;
     setDraft(draftFromTask(task));
     setShowProblem(false);
+    setEditTab('basic');
     let cancelled = false;
     // New schedules follow the Workspace time zone once it is set.
     if (!task)
@@ -123,7 +113,11 @@ export default function ScheduleEditor({
 
   async function save() {
     if (saving || !workspace?.permissions.includes('resource.manage')) return;
-    if (draftProblem(draft, task)) {
+    if (problem) {
+      if (task)
+        setEditTab(
+          !draft.name.trim() || cadenceProblem(draft) ? 'basic' : 'what',
+        );
       setShowProblem(true);
       return;
     }
@@ -153,26 +147,26 @@ export default function ScheduleEditor({
     }
   }
 
-  const basic = (
-    <>
-      <Field label={t('common.name')} htmlFor="schedule-name">
-        <Input
-          id="schedule-name"
-          value={draft.name}
-          placeholder={t('schedules.namePlaceholder')}
-          onChange={(event) => set('name', event.target.value)}
-        />
-      </Field>
-      <Field label={t('schedules.note')} htmlFor="schedule-description">
-        <Textarea
-          id="schedule-description"
-          rows={2}
-          value={draft.description}
-          placeholder={t('schedules.notePlaceholder')}
-          onChange={(event) => set('description', event.target.value)}
-        />
-      </Field>
-    </>
+  const name = (
+    <Field label={t('common.name')} htmlFor="schedule-name">
+      <Input
+        id="schedule-name"
+        value={draft.name}
+        placeholder={t('schedules.namePlaceholder')}
+        onChange={(event) => set('name', event.target.value)}
+      />
+    </Field>
+  );
+  const note = (
+    <Field label={t('schedules.note')} htmlFor="schedule-description">
+      <Textarea
+        id="schedule-description"
+        rows={2}
+        value={draft.description}
+        placeholder={t('schedules.notePlaceholder')}
+        onChange={(event) => set('description', event.target.value)}
+      />
+    </Field>
   );
   const action = (
     <ActionFields
@@ -220,7 +214,7 @@ export default function ScheduleEditor({
             }))}
           />
         </Field>
-        <label className="flex items-center justify-between gap-4 rounded-lg border p-3 sm:col-span-2">
+        <label className="flex items-center justify-between gap-4 sm:col-span-2">
           <span>
             <span className="block text-sm font-medium">
               {t('schedules.catchUp')}
@@ -320,12 +314,13 @@ export default function ScheduleEditor({
               : undefined
           }
           aside={
-            showProblem &&
-            currentProblem && (
+            showProblem && currentProblem ? (
               <p className="text-sm text-destructive" role="status">
                 {t(currentProblem)}
               </p>
-            )
+            ) : step === 0 ? (
+              <SchedulePlan />
+            ) : null
           }
           actions={
             <Button type="button" onClick={advance} disabled={saving}>
@@ -337,8 +332,8 @@ export default function ScheduleEditor({
           <fieldset className="grid min-w-0 gap-5" disabled={saving}>
             {step === 0 && (
               <>
-                {basic}
                 <ActionKinds draft={draft} set={set} />
+                {name}
               </>
             )}
             {step === 1 && cadence}
@@ -346,6 +341,7 @@ export default function ScheduleEditor({
             {step === 3 && (
               <>
                 <ScheduleReview draft={draft} agents={agents} bots={bots} />
+                {note}
                 {advanced}
               </>
             )}
@@ -357,8 +353,8 @@ export default function ScheduleEditor({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] flex-col gap-0 p-0 sm:max-w-2xl">
-        <DialogHeader className="border-b px-6 py-4">
+      <DialogContent className="flex max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="px-5 py-4 pe-11">
           <DialogTitle>{t('schedules.edit')}</DialogTitle>
           <DialogDescription>
             {workflowOwned
@@ -367,24 +363,40 @@ export default function ScheduleEditor({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid min-h-0 flex-1 gap-8 overflow-y-auto px-6 py-5">
-          <Section title={t('schedules.sections.basic')}>{basic}</Section>
-
-          {workflowOwned && task ? (
-            <div className="rounded-lg border bg-muted/30 p-4 text-sm">
-              <ActionSummary task={task} />
-              <Button asChild variant="outline" size="sm" className="mt-3">
-                <Link to={`/home/workflows?id=${task.owner_ref}`}>
-                  <ExternalLink className="size-4" />
-                  {t('schedules.openWorkflow')}
-                </Link>
-              </Button>
-            </div>
-          ) : (
-            <>
-              <Section title={t('schedules.sections.what')}>
-                {preserved && task ? (
-                  <div className="rounded-lg border bg-muted/30 p-4 text-sm">
+        <Tabs
+          value={editTab}
+          onValueChange={setEditTab}
+          className="min-h-0 flex-1 gap-0"
+        >
+          {!workflowOwned && !preserved && (
+            <TabsList className="mx-5 mb-4 max-w-[calc(100%-2.5rem)] shrink-0 overflow-x-auto">
+              <TabsTrigger value="basic">
+                {t('schedules.sections.when')}
+              </TabsTrigger>
+              <TabsTrigger value="what">
+                {t('schedules.sections.what')}
+              </TabsTrigger>
+            </TabsList>
+          )}
+          <TabsContent
+            value="basic"
+            className="min-h-0 space-y-5 overflow-y-auto px-5 pb-5"
+          >
+            {name}
+            {workflowOwned ? (
+              <div className="rounded-(--lb-radius-card) bg-muted/75 p-4 text-sm">
+                <ActionSummary task={task} />
+                <Button asChild variant="outline" size="sm" className="mt-3">
+                  <Link to={`/home/workflows?id=${task.owner_ref}`}>
+                    <ExternalLink className="size-4" />
+                    {t('schedules.openWorkflow')}
+                  </Link>
+                </Button>
+              </div>
+            ) : (
+              <>
+                {preserved && (
+                  <div className="rounded-(--lb-radius-card) bg-muted/75 p-4 text-sm">
                     <ActionSummary task={task} />
                     <p className="mt-2 text-xs text-muted-foreground">
                       {task.owner_type === 'conversation'
@@ -392,19 +404,24 @@ export default function ScheduleEditor({
                         : t('schedules.actionManaged')}
                     </p>
                   </div>
-                ) : (
-                  action
                 )}
-              </Section>
-
-              <Section title={t('schedules.sections.when')}>{cadence}</Section>
-
-              {advanced}
-            </>
+                {cadence}
+                {note}
+                {advanced}
+              </>
+            )}
+          </TabsContent>
+          {!workflowOwned && !preserved && (
+            <TabsContent
+              value="what"
+              className="min-h-0 space-y-5 overflow-y-auto px-5 pt-1 pb-5"
+            >
+              {action}
+            </TabsContent>
           )}
-        </div>
+        </Tabs>
 
-        <DialogFooter className="items-center border-t px-6 py-3 sm:justify-between">
+        <DialogFooter className="flex-row flex-wrap items-center justify-end border-t border-border/70 px-5 py-4 sm:justify-between">
           <p
             className={cn(
               'text-xs text-destructive',

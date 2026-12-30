@@ -464,7 +464,7 @@ export default function PipelineMigration({
                           return (
                             <div
                               key={item.pipeline_uuid}
-                              className="space-y-1 border-b pb-3 text-sm"
+                              className="space-y-1 pb-4 text-sm"
                               data-testid={`migration-result-${item.pipeline_uuid}`}
                             >
                               <div className="flex items-start justify-between gap-2">

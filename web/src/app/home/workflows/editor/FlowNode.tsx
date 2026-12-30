@@ -121,7 +121,7 @@ const FlowNodeCard = memo(function FlowNodeCard({
           ...(isStart ? { borderColor: color, borderTopWidth: 3 } : {}),
         }}
         className={cn(
-          'group/node relative gap-0 border-[color:var(--workflow-node-border)] bg-[var(--workflow-node)] py-0 text-left transition-shadow hover:shadow-sm',
+          'group/node relative gap-0 border border-[color:var(--workflow-node-border)] bg-[var(--workflow-node)] py-0 text-left transition-shadow hover:shadow-sm',
           selected === id &&
             'border-(--lb-active-border) ring-2 ring-(--lb-active-border)/30 shadow-(--lb-shadow-selected-card)',
           highlighted && 'ring-1 ring-violet-400/50',
@@ -202,7 +202,7 @@ const FlowNodeCard = memo(function FlowNodeCard({
           )}
         </div>
         {(fields.length > 0 || outputs.keys.length > 0) && (
-          <div className="border-t border-[color:var(--workflow-node-border)] py-1 text-xs">
+          <div className="py-1.5 text-xs">
             {fields.map((field) => {
               const value = readField(step.config, field);
               const nets = Array.from(links?.inputs.get(field) ?? []);
@@ -315,7 +315,7 @@ const FlowNodeCard = memo(function FlowNodeCard({
           </div>
         )}
         {branches ? (
-          <div className="flex items-center justify-around gap-1 border-t border-[color:var(--workflow-node-border)] px-2 pt-1.5 pb-2.5">
+          <div className="flex items-center justify-around gap-1 px-2 pt-2 pb-2.5">
             {branches.map((branch) => {
               const free = !childAt(graph, { from: id, branch: branch.id });
               return (

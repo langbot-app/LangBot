@@ -132,7 +132,7 @@ export function ProfileCardPlaceholder({
     <div
       data-testid="wizard-bot-profile-placeholder"
       aria-busy={pulse}
-      className="space-y-4 rounded-2xl border bg-card p-5 text-sm"
+      className="space-y-4 rounded-2xl bg-card p-5 text-sm"
     >
       <ScenarioArt id={scenario.id} className="h-20" />
       <p className="text-pretty">{extractI18nObject(scenario.description)}</p>
@@ -177,10 +177,7 @@ export function BotProfileCard({
   return (
     <div
       data-testid="wizard-bot-profile"
-      className={cn(
-        'overflow-hidden rounded-2xl border bg-card pt-4',
-        className,
-      )}
+      className={cn('overflow-hidden rounded-2xl bg-card pt-4', className)}
     >
       <div className="space-y-5 px-5 pb-5">
         <div className="text-center">
