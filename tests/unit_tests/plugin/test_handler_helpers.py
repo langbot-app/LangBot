@@ -38,6 +38,47 @@ def get_handler_module():
     return import_module('langbot.pkg.plugin.handler')
 
 
+@pytest.mark.asyncio
+async def test_knowledge_input_budget_strips_private_marker_before_counting():
+    from langbot.pkg.provider.modelmgr import request_budget
+
+    handler = get_handler_module()
+    count_tokens = AsyncMock(return_value=42)
+    model = SimpleNamespace(
+        model_entity=SimpleNamespace(context_length=4096, extra_args={'temperature': 0.2}),
+        provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count_tokens)),
+    )
+
+    assert handler._knowledge_input_budget(model, [], {'temperature': 0.2}) is None
+
+    merged = handler._merge_model_extra_args(
+        model,
+        {
+            request_budget.MARKER: {
+                'window_tokens': 8192,
+                'max_output_tokens': 256,
+                'max_injection_tokens': 128,
+            },
+            'reasoning_config': {'level': 'low'},
+        },
+        llm_policy=True,
+    )
+    resolved = handler._knowledge_input_budget(model, ['tool_a'], merged)
+    assert resolved is not None
+    budget, count = resolved
+    assert budget.window_tokens == 4096
+    assert budget.max_output_tokens == 256
+    assert budget.max_injection_tokens == 128
+
+    assert await count(['msg']) == 42
+    count_tokens.assert_awaited_once_with(
+        model=model,
+        messages=['msg'],
+        funcs=['tool_a'],
+        extra_args={'temperature': 0.2, 'reasoning_config': {'level': 'low'}},
+    )
+
+
 class TestMakeRagErrorResponse:
     """Tests for _make_rag_error_response helper function."""
 
