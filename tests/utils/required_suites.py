@@ -61,6 +61,7 @@ REQUIRED_CONTRACTS = {
         'differential_host_scopes',
         'differential_daily_quota',
         'admission_isolation',
+        'rag_cutover',
         'rag_identity',
         'rag_recovery',
         'migration_history',

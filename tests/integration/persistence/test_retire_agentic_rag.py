@@ -110,7 +110,13 @@ def test_planner_does_not_infer_authority_from_a_name():
     assert plan(*args, report) is None and 'external' in report['manual'][-1]
 
 
-@pytest.mark.parametrize('backend', ['sqlite', 'postgres'])
+@pytest.mark.parametrize(
+    'backend',
+    [
+        'sqlite',
+        pytest.param('postgres', marks=[pytest.mark.slow, pytest.mark.postgres, pytest.mark.contract('rag_cutover')]),
+    ],
+)
 async def test_cutover(tmp_path, backend):
     pg = backend == 'postgres'
     url = os.getenv('TEST_POSTGRES_URL') if pg else f'sqlite+aiosqlite:///{tmp_path / "upgrade.db"}'
