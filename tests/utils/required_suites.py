@@ -156,6 +156,8 @@ REQUIRED_CONTRACTS = {
         'semantic_cutover_partial',
         'semantic_cutover_query',
         'semantic_debug_reset',
+        'semantic_delegation_equivalence',
+        'semantic_delegation_history',
         'semantic_delegation_reply',
         'semantic_delegation_restart',
         'semantic_delegation_siblings',
