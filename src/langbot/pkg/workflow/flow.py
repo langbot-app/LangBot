@@ -67,6 +67,7 @@ async def execute_flow(
     targets,
     issues=None,
     now=None,
+    local_zone=None,
     start=None,
     words=None,
     sample=None,
@@ -96,6 +97,11 @@ async def execute_flow(
                     return steps, f'Workflow ran more than {MAX_STEPS} steps'
                 node = nodes[current]
                 kind = node['type']
+                started = datetime.now(timezone.utc)
+                # Live workflows may cross midnight or a clock change while waiting.
+                # Keep the fixed time supplied by previews when no zone is passed.
+                if local_zone is not None:
+                    now = started.astimezone(local_zone)
                 step = dict(
                     seq=len(steps) + 1,
                     node_id=current,
@@ -104,7 +110,7 @@ async def execute_flow(
                     inputs={},
                     outputs={},
                     branch=None,
-                    started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    started_at=started.replace(tzinfo=None),
                     status='failed',
                     error=None,
                 )

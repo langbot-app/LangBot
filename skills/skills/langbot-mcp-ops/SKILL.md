@@ -318,7 +318,7 @@ repeated calls. `knowledge-retrieval-hint` supports `{name}`; `tool-call-hint`
 retains `{tools}`. Blank text inherits Workspace language. While enabled, activity
 notices replace legacy `track-function-calls` output to avoid duplicates. The UI
 exposes the master switch and three conditional sub-switches; existing custom text remains supported.
-Every tool call is shown, including AgenticRAG's `query_knowledge`. Its actual
+Every tool call is shown, including LocalAgent's `knowledge`. Its actual
 Host retrieval emits a separate knowledge notice; listing emits only the tool notice.
 Default notices start with 🛠️ for tools and 🔍 for knowledge retrieval. Source
 display includes plugin, MCP, native, skill and platform origins. An explicit false

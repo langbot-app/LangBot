@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { useTranslation } from 'react-i18next';
 import { PluginLogEntry } from '@/app/infra/entities/plugin';
 import { Button } from '@/components/ui/button';
@@ -140,7 +140,7 @@ export default function PluginLogs({
 
   const fetchLogs = useCallback(() => {
     setIsLoading(true);
-    httpClient
+    backendClient
       .getPluginLogs(
         pluginAuthor,
         pluginName,

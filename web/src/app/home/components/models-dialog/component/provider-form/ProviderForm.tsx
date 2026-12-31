@@ -1,6 +1,6 @@
 import LoadErrorState from '@/components/LoadErrorState';
 import { useEffect, useState, useRef } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
@@ -80,6 +80,7 @@ export default function ProviderForm({
   const isCodex = form.watch('requester') === 'openai-codex';
   const [savedProviderId, setSavedProviderId] = useState(providerId);
   const savedId = useRef(providerId);
+  const revision = useRef<string | undefined>(undefined);
   const submitting = useRef(false);
   const deleting = useRef(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -125,8 +126,8 @@ export default function ProviderForm({
     async function init() {
       try {
         const [requesters, detail] = await Promise.all([
-          httpClient.getProviderRequesters(),
-          providerId ? httpClient.getModelProvider(providerId) : null,
+          backendClient.getProviderRequesters(),
+          providerId ? backendClient.getModelProvider(providerId) : null,
         ]);
         if (canceled) return;
         setRequesterList(
@@ -146,6 +147,7 @@ export default function ProviderForm({
         );
         if (detail) {
           const provider = detail.provider;
+          revision.current = provider.config_revision;
           reset({
             name: provider.name,
             requester: provider.requester,
@@ -207,9 +209,14 @@ export default function ProviderForm({
     const data = providerPayload(values);
     try {
       if (savedId.current) {
-        await httpClient.updateModelProvider(savedId.current, data);
+        const result = await backendClient.updateModelProvider(
+          savedId.current,
+          data,
+          revision.current,
+        );
+        revision.current = result?.revision ?? revision.current;
       } else {
-        const response = await httpClient.createModelProvider(data);
+        const response = await backendClient.createModelProvider(data);
         savedId.current = response.uuid;
         if (mounted.current) setSavedProviderId(response.uuid);
       }
@@ -221,6 +228,13 @@ export default function ProviderForm({
         await onFormSubmit(savedId.current);
       }
     } catch (err) {
+      if (
+        mounted.current &&
+        (err as CustomApiError).code === 'config_conflict'
+      ) {
+        toast.error(t('plugins.configConflict'));
+        return;
+      }
       if (mounted.current)
         toast.error(
           t('models.providerSaveError') + (err as CustomApiError).msg,
@@ -245,7 +259,7 @@ export default function ProviderForm({
     setIsDeleting(true);
     setDeleteError('');
     try {
-      await httpClient.deleteModelProvider(providerId, true);
+      await backendClient.deleteModelProvider(providerId, true);
     } catch (err) {
       const detail =
         (err as CustomApiError | null)?.msg ||
@@ -358,7 +372,7 @@ export default function ProviderForm({
                       {selectedRequester ? (
                         <div className="flex items-center gap-2">
                           <img
-                            src={httpClient.getProviderRequesterIconURL(
+                            src={backendClient.getProviderRequesterIconURL(
                               selectedRequester.value,
                             )}
                             alt={selectedRequester.label}
@@ -456,7 +470,7 @@ export default function ProviderForm({
                                     )}
                                   >
                                     <img
-                                      src={httpClient.getProviderRequesterIconURL(
+                                      src={backendClient.getProviderRequesterIconURL(
                                         r.value,
                                       )}
                                       alt={r.label}

@@ -13,7 +13,7 @@ from jinja2 import TemplateError
 
 from .templates import references, render as render
 from .triggers import start_conflicts, start_error
-from .values import number, yes_no
+from .values import is_empty, number, yes_no
 
 
 RESERVED = {'memory', 'now', 'trigger', 'settings', '_render_budget', '_words', '_json'}
@@ -208,7 +208,10 @@ def validate(graph, *, models=None, targets=None):
             'table': ('table', 'action'),
         }
         for key in required.get(kind, ()):
-            if not config.get(key):
+            value = config.get(key)
+            # A transform can consume typed literals, including zero and False.
+            missing = is_empty(value) if kind == 'transform' and key == 'input' else not value
+            if missing:
                 issue('required_missing', ident, key)
         if config.get('reasoning') not in (None, '', *REASONING_LEVELS):
             issue('unsupported_type', ident, 'reasoning')

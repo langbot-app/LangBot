@@ -95,26 +95,24 @@ class PreProcessor(stage.PipelineStage):
         bound_mcp_servers: list[str] | None,
         include_mcp_resource_tools: bool,
     ) -> list[typing.Any]:
-        catalog = await self.ap.tool_mgr.get_resolved_tool_catalog(
-            get_query_execution_context(query),
-            bound_plugins,
-            bound_mcp_servers,
-            include_skill_authoring=True,
-            include_mcp_resource_tools=include_mcp_resource_tools,
-        )
-        policy = ResourcePolicyProjector.from_runner_config(
-            runner_config,
-            resolved_tool_names=ResourcePolicyProjector.extract_tool_names(catalog),
-            allowed_workspace_operations=(query.variables or {}).get('_pipeline_workspace_operations')
-            if isinstance(getattr(query, 'variables', None), dict)
-            else None,
-        )
-        catalog = ResourcePolicyProjector.filter_tools(catalog, policy)
+        policy = ResourcePolicyProjector.from_runner_config(runner_config)
+        catalog = []
+        if policy.allow_all_tools or policy.allowed_tool_names:
+            catalog = await self.ap.tool_mgr.get_resolved_tool_catalog(
+                get_query_execution_context(query),
+                bound_plugins,
+                bound_mcp_servers,
+                include_skill_authoring=True,
+                include_mcp_resource_tools=include_mcp_resource_tools,
+            )
+            catalog = ResourcePolicyProjector.filter_tools(catalog, policy)
+        # An empty source map is resolved. Missing sources trigger discovery again in the Runner.
         ToolManager.bind_query_tool_sources(query, catalog)
         try:
             from ...telemetry import resources as telemetry_resources
 
-            telemetry_resources.note_pipeline(tools=catalog, tools_all=policy.allow_all_tools)
+            # Pipeline telemetry records the resolved set, even for an all-tools selector.
+            telemetry_resources.note_pipeline(tools=catalog, tools_all=False)
         except Exception:
             pass
         return ToolManager.tools_from_catalog(catalog)
@@ -336,35 +334,17 @@ class PreProcessor(stage.PipelineStage):
             workspace_id=query.workspace_uuid,
         )
 
+        primary_supports_tools = bool(
+            llm_model and uses_host_tools and 'func_call' in (llm_model.model_entity.abilities or [])
+        )
         if uses_host_models:
             query.use_funcs = []
             if llm_model:
                 query.use_llm_model_uuid = llm_model.model_entity.uuid
 
-                if uses_host_tools and 'func_call' in (llm_model.model_entity.abilities or []):
-                    query.use_funcs = await self._resolve_host_tools(
-                        query,
-                        runner_config,
-                        bound_plugins,
-                        bound_mcp_servers,
-                        include_mcp_resource_tools,
-                    )
-
-                    self.ap.logger.debug(f'Bound plugins: {bound_plugins}')
-                    self.ap.logger.debug(f'Bound MCP servers: {bound_mcp_servers}')
-                    self.ap.logger.debug(f'Use funcs: {query.use_funcs}')
-
-            # If primary model doesn't support func_call but fallback models exist,
-            # load tools anyway since fallback models may support them
-            if uses_host_tools and not query.use_funcs and query.variables.get('_fallback_model_uuids'):
-                query.use_funcs = await self._resolve_host_tools(
-                    query,
-                    runner_config,
-                    bound_plugins,
-                    bound_mcp_servers,
-                    include_mcp_resource_tools,
-                )
-        elif uses_host_tools:
+        if uses_host_tools and (
+            not uses_host_models or primary_supports_tools or query.variables.get('_fallback_model_uuids')
+        ):
             query.use_funcs = await self._resolve_host_tools(
                 query,
                 runner_config,
@@ -373,9 +353,9 @@ class PreProcessor(stage.PipelineStage):
                 include_mcp_resource_tools,
             )
 
-            self.ap.logger.debug(f'Bound plugins: {bound_plugins}')
-            self.ap.logger.debug(f'Bound MCP servers: {bound_mcp_servers}')
-            self.ap.logger.debug(f'Use funcs: {query.use_funcs}')
+            self.ap.logger.debug('Bound plugins: %s', bound_plugins)
+            self.ap.logger.debug('Bound MCP servers: %s', bound_mcp_servers)
+            self.ap.logger.debug('Use funcs: %s', query.use_funcs)
 
         sender_name = ''
 
@@ -425,15 +405,6 @@ class PreProcessor(stage.PipelineStage):
         # Management commands need the Pipeline binding even when a prompt
         # hook narrows the effective retrieval list. Plugins cannot set _host_ vars.
         query.variables['_host_configured_knowledge_base_uuids'] = configured_kb_uuids.copy()
-        # Tools may have been loaded only for a fallback model. The listener
-        # needs the primary model's capability and the filtered tool source.
-        query.variables['_host_query_knowledge_available'] = bool(
-            llm_model
-            and uses_host_tools
-            and 'func_call' in (llm_model.model_entity.abilities or [])
-            and ToolManager.get_query_tool_source(query, 'query_knowledge')
-            == {'source': 'plugin', 'source_id': 'langbot-team/AgenticRAG'}
-        )
         # Telemetry: the knowledge bases this lane may retrieve from, plus the
         # schema-declared selector fields that selected them.
         try:

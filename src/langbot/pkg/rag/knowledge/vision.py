@@ -87,10 +87,13 @@ def _selected(hits, body, tool):
                 meta = entry.get('metadata') or {}
                 if not isinstance(meta, dict):
                     continue
-                owner = meta.get('file_id') or meta.get('document_id') or document
+                owner = entry.get('document_id') or meta.get('file_id') or meta.get('document_id') or document
                 chunk = entry.get('id') or entry.get('chunk_id')
                 for hit in reversed(hits):
-                    if owner != hit.file_id or meta.get('knowledge_base_id', hit.kb_id) != hit.kb_id:
+                    if (
+                        owner != hit.file_id
+                        or entry.get('kb_id', meta.get('knowledge_base_id', hit.kb_id)) != hit.kb_id
+                    ):
                         continue
                     if chunk and hit.chunk_id:
                         if chunk != hit.chunk_id:
@@ -127,8 +130,8 @@ def _selected(hits, body, tool):
 
 
 def _used_hits(hits, messages):
-    # LocalAgent renders a JSON RAG block (after dedup/reranking); AgenticRAG
-    # returns JSON tool results. Neither should receive binary data from Core.
+    # LocalAgent renders a JSON RAG block after dedup/reranking and
+    # JSON tool results. Keep binary data out of both.
     for message in reversed(messages):
         if message.role not in ('tool', 'user'):
             continue

@@ -30,7 +30,7 @@ from .host_models import (
 )
 from .config_resolver import RunnerConfigResolver
 from .resource_policy import ResourcePolicyProjector
-from .platform_tools import resolve_agent_platform_tool_names
+from .platform_tools import resolve_pipeline_platform_tool_names
 from . import events as runner_events
 from ...pipeline.pool import get_query_execution_context
 from ...provider.tools.toolmgr import TOOL_SOURCE_REFS_QUERY_KEY
@@ -142,7 +142,7 @@ class QueryEntryAdapter:
         pipeline_config = query.pipeline_config or {}
         runner_config = RunnerConfigResolver.resolve_runner_config(pipeline_config, runner_id)
         agent_id = getattr(query, 'pipeline_uuid', None)
-        platform_tool_names = resolve_agent_platform_tool_names(
+        platform_tool_names = resolve_pipeline_platform_tool_names(
             {
                 'allowed_platform_tools': (query.variables or {}).get('_pipeline_allowed_platform_tools', []),
                 'allow_reminders': (query.variables or {}).get('_pipeline_allow_reminders', True),
@@ -193,7 +193,11 @@ class QueryEntryAdapter:
         binding: AgentBinding,
     ) -> dict[str, typing.Any]:
         """Build Query-derived fields for the current entry adapter."""
+        # Only a Host-installed observer on the originating event, never a
+        # Runner payload or a caller-supplied variable.
+        observer = getattr(getattr(query, 'message_event', None), '__dict__', {}).get('_runner_result_observer')
         return {
+            **({'_result_observer': observer} if callable(observer) else {}),
             'params': cls.build_params(query),
             'query_id': getattr(query, 'query_id', None),
         }

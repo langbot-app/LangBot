@@ -33,7 +33,7 @@ class MemoryInjector(EventListener):
       the conversation context (prompt) so the LLM has automatic recall.
     - Memory KB is removed from ``_knowledge_base_uuids`` so the runner's
       naive RAG does not duplicate the retrieval.  The memory KB remains
-      accessible via AgenticRAG's ``query_knowledge`` tool for deeper or
+      accessible via LocalAgent's ``knowledge`` tool for deeper or
       filtered queries initiated by the LLM.
     """
 

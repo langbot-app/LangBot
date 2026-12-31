@@ -3,6 +3,7 @@
 > Connect MCP (Model Context Protocol) servers to LangBot to extend your AI bot with external tools and data sources.
 
 LangBot can call tools from MCP servers. Once an MCP server is added, the built-in Agent — with tool use enabled on its model — can invoke those tools during a conversation.
+If a tool succeeds with an empty `content` array, LangBot passes any `structuredContent` object to the Agent as JSON text. When `content` contains blocks, LangBot uses only those blocks to avoid duplicating the result.
   Install from LangBot Space (https://space.langbot.app) for the smoothest setup — listed MCPs are pre-configured and ready to use.
   You can also fetch from ModelScope (https://modelscope.cn/mcp), mcp.so (https://mcp.so), or composio.dev (https://composio.dev/toolkits), then add them manually as shown below.
 

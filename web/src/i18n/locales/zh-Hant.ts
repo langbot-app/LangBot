@@ -1348,6 +1348,7 @@ const zhHant = {
     },
   },
   common: {
+    settingsChanged: '其他人已更新設定，此次變更未儲存。請確認最新設定後再試。',
     advancedSettings: '進階設定',
     refresh: '重新整理',
     clickToCopy: '點擊複製',
@@ -3489,6 +3490,9 @@ const zhHant = {
       '確定將插件（{{author}}/{{name}}）從 v{{from}} 更新到 v{{to}} 嗎？',
     saveConfigSuccessNormal: '儲存配置成功',
     saveConfigError: '儲存配置失敗：',
+    configConflict:
+      '設定已更新。目前的草稿仍保留，請先複製需要保留的內容再重新載入。',
+    reloadConfig: '捨棄草稿並重新載入',
     config: '配置',
     readme: '文件',
     viewSource: '查看來源',
@@ -3998,6 +4002,7 @@ const zhHant = {
       selectKnowledgeBases: '選擇知識庫',
     },
     debugDialog: {
+      toolFailedInTurn: '本輪有工具呼叫失敗。',
       title: '調試對話',
       selectPipeline: '選擇聊天',
       sessionType: '對話類型',
@@ -4305,23 +4310,6 @@ const zhHant = {
     retrieverConfiguration: '檢索器配置',
     retrieverInstallInfo: '您可以從',
     retrieverMarketLink: '此處安裝知識檢索器插件',
-    migration: {
-      title: '知識庫遷移',
-      description:
-        '新版本已將知識庫重構為插件化架構，並統一內建知識庫和外部知識庫為「知識引擎」插件，需要對舊知識庫資料進行遷移。您的舊資料已自動備份在資料庫中。',
-      detected:
-        '共檢測到 {{total}} 個知識庫需要遷移（{{internal}} 個內建知識庫，{{external}} 個外部知識庫）。',
-      startWithInstall: '自動安裝插件並遷移',
-      startDataOnly: '僅遷移資料',
-      dataOnlyHint:
-        '「僅遷移資料」適合內網環境使用，請在遷移完成後自行安裝對應插件',
-      dismiss: '丟棄原數據',
-      running: '正在遷移知識庫，請稍候...',
-      success: '知識庫遷移完成',
-      error: '知識庫遷移失敗：',
-      dismissError: '操作失敗',
-      retry: '重試',
-    },
   },
   register: {
     title: '初始化 LangBot 👋',

@@ -12,6 +12,7 @@ from ....schedule.parser import ScheduleSpec, parse_schedule
 from ....schedule.schemas import validate_action_spec
 from ....schedule.spi import ScheduledExecutionContext
 from ....storage.artifact_references import InputHold
+from ....entity.errors.schedule import ScheduleChanged
 from ....persistence.repositories.schedule import SchedulerRepository
 from ....api.authz import AuthorizationError, Permission, permissions_for_role
 from ....api.context import PrincipalType, RequestContext
@@ -525,11 +526,15 @@ class ScheduleService:
         if not own or action.get('installation_uuid') != own:
             raise PermissionError('plugins can only schedule their own handlers')
 
-    async def update_schedule(self, context: TenantContext, schedule_uuid: str, schedule_data: dict) -> dict:
+    async def update_schedule(
+        self, context: TenantContext, schedule_uuid: str, schedule_data: dict, *, expected_revision: str | None = None
+    ) -> dict | None:
         existing = await self.repository.get_task(require_workspace_uuid(context), schedule_uuid)
         if existing is None:
             return None
         self._guard_task(context, existing, editing=True)
+        if expected_revision is not None and expected_revision != str(_value(existing, 'schedule_version')):
+            raise ScheduleChanged('Schedule changed during editing')
         values = _user_input(schedule_data)
         replacing_action = 'action_spec' in values
         if any(key in values for key in _USER_FIELDS - {'name', 'description', 'enabled'}):
@@ -764,7 +769,7 @@ class ScheduleService:
             if requested_run_at is not None:
                 kwargs['run_at'] = requested_run_at
         else:
-            next_run_at = self._spec_for_task(existing).next_run(now)
+            next_run_at = self._spec_for_task(existing).next_task_run(_value(existing, 'owner_type'), now)
             if next_run_at is None:
                 raise ValueError('schedule has no future occurrence')
             kwargs = {'next_run_at': next_run_at}

@@ -206,6 +206,54 @@ def test_reap_rejects_replaced_root_and_keeps_reservation(volumes, tmp_path):
     assert files.describe("one", 40960)["workspace_disk_reserved_bytes"] == 0
 
 
+@pytest.mark.skipif(os.name != "posix", reason="managed files require POSIX")
+def test_reap_when_root_may_not_chmod_sandbox_files(volumes, monkeypatch):
+    # Cloud drops every capability except DAC_OVERRIDE, so chmod on a tree owned
+    # by the sandbox user fails while unlinking it is allowed.
+    start, _, now = volumes
+    files = start()
+    _, first, *_ = files.acquire("one", "global", "old", 60, 40960, 65536)
+    root = files._slot(0) / first
+    (root / "cache").mkdir(mode=0o755)
+    (root / "cache" / "note").write_text("expired")
+    (root / "empty").mkdir(mode=0o500)
+
+    def refuse(self, mode, **_):
+        raise PermissionError(1, "Operation not permitted")
+
+    now[0] += 60
+    with monkeypatch.context() as patch:
+        patch.setattr(type(root), "chmod", refuse)
+        files.reap(60)
+    assert not root.exists()
+    assert files.describe("one", 40960)["workspace_disk_reserved_bytes"] == 0
+
+
+def test_stuck_removal_is_reported_once(volumes, monkeypatch, caplog):
+    from langbot_plugin.box import managed_files
+
+    start, _, now = volumes
+    files = start()
+    files.acquire("one", "global", "old", 60, 40960, 65536)
+    now[0] += 60
+
+    def refuse(path):
+        raise PermissionError(1, "Operation not permitted")
+
+    # Other suites may stop propagation to the root logger.
+    managed_files.logger.addHandler(caplog.handler)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(managed_files.shutil, "rmtree", refuse)
+            files.reap(60)
+            files.reap(60)
+    finally:
+        managed_files.logger.removeHandler(caplog.handler)
+    reports = {r for r in caplog.records if "stays reserved" in r.getMessage()}
+    assert len(reports) == 1
+    assert "Operation not permitted" in reports.pop().getMessage()
+
+
 def test_partial_ttl_failure_stays_fenced_across_restart(volumes, monkeypatch):
     from langbot_plugin.box import managed_files
 

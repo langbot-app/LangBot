@@ -53,6 +53,8 @@ class NativeToolLoader(loader.ToolLoader):
         self._backend_available = await self._check_backend_available()
         if self._backend_available:
             self.ap.logger.info('Native sandbox tools (exec/read/write/edit/glob/grep) are available.')
+        elif getattr(getattr(self.ap, 'box_service', None), 'enabled', None) is False:
+            self.ap.logger.info('Native sandbox tools are disabled by box.enabled=false.')
         else:
             self.ap.logger.warning(
                 'Native sandbox tools (exec/read/write/edit/glob/grep) are NOT available. '

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .backend import BaseSandboxBackend
-    from .workspace_storage import LocalWorkspace
+    from .workspace_storage import DurableWorkspace
 
 
 class StartProbeResult(str, Enum):
@@ -29,7 +29,7 @@ class FailedStartAttempt:
     backend_session_id: str | None = None
     container_name: str | None = None
     session_dir: str | None = None
-    volume: LocalWorkspace | None = None
+    volume: DurableWorkspace | None = None
     workspace_start_pending: bool = True
     start_resolved: bool = False
     attempt_id: str = field(default_factory=lambda: uuid.uuid4().hex)

@@ -111,14 +111,19 @@ class _InstallationState:
     cached per binding and dropped in ``on_installation_revoked``.
     """
 
-    __slots__ = ("scope", "message_buffer", "auto_summary_watermark", "lock", "loaded")
+    __slots__ = (
+        "scope", "message_buffer", "auto_summary_watermark", "unsaved", "lock", "loaded"
+    )
 
     def __init__(self, scope: str) -> None:
         self.scope = scope
         # {group_key: [{"sender": str, "text": str, "time": float}, ...]}
         self.message_buffer: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        # {group_key: last_auto_summary_index}
+        # {group_key: buffer index up to which messages were auto-summarized}.
+        # Negative once messages newer than the last summary were trimmed.
         self.auto_summary_watermark: dict[str, int] = {}
+        # {group_key: messages recorded since the buffers were last persisted}
+        self.unsaved: dict[str, int] = defaultdict(int)
         self.lock = asyncio.Lock()
         self.loaded = False
 
@@ -296,11 +301,24 @@ class GroupChatSummary(BasePlugin):
 
         # Trim buffer if too large
         if len(st.message_buffer[key]) > max_messages:
+            before = len(st.message_buffer[key])
             st.message_buffer[key] = st.message_buffer[key][-max_messages:]
+            trimmed = before - len(st.message_buffer[key])
+            # The watermark is an index into the buffer, so it moves with it.
+            st.auto_summary_watermark[key] = (
+                st.auto_summary_watermark.get(key, 0) - trimmed
+            )
 
-        # Persist periodically (every 10 messages)
-        if len(st.message_buffer[key]) % 10 == 0:
+        # Persist periodically (every 10 messages). A full buffer keeps its
+        # length, so the messages are counted separately.
+        st.unsaved[key] += 1
+        if st.unsaved[key] >= 10:
+            st.unsaved[key] = 0
             await self._persist_buffers()
+            # Saving buffers covers every group, even if this one did not trim.
+            # Do not create a watermark row when no group has one yet.
+            if st.auto_summary_watermark:
+                await self._persist_watermark()
 
         # Check auto-summary trigger
         if self._auto_summary_enabled() and bot_uuid:
@@ -366,6 +384,18 @@ class GroupChatSummary(BasePlugin):
         except Exception as e:
             self.logger.error(f"Failed to persist message buffers: {e}")
 
+    async def clear_messages(self, launcher_type: str, launcher_id: str | int) -> int:
+        """Drop the stored messages of a group and return how many there were."""
+        st = await self._state()
+        key = self._group_key(launcher_type, launcher_id)
+        count = len(st.message_buffer.get(key, []))
+        st.message_buffer[key] = []
+        st.auto_summary_watermark.pop(key, None)
+        st.unsaved.pop(key, None)
+        await self._persist_buffers()
+        await self._persist_watermark()
+        return count
+
     async def _persist_watermark(self) -> None:
         """Persist the invoking installation's auto-summary watermark."""
         st = self._state_sync()
@@ -390,7 +420,7 @@ class GroupChatSummary(BasePlugin):
             launcher_type: "group" or "person"
             launcher_id: Group ID
             count: Number of recent messages (default from config)
-            hours: Filter messages from last N hours
+            hours: All messages from last N hours; takes priority over count
 
         Returns:
             List of message dicts
@@ -400,7 +430,7 @@ class GroupChatSummary(BasePlugin):
 
         if hours is not None:
             cutoff = time.time() - hours * 3600
-            messages = [m for m in messages if m["time"] >= cutoff]
+            return [m for m in messages if m["time"] >= cutoff]
 
         if count is not None:
             messages = messages[-count:]
@@ -478,7 +508,7 @@ Chat Log ({len(messages)} messages):
             launcher_type: "group" or "person"
             launcher_id: Group ID
             count: Number of messages to summarize
-            hours: Summarize messages from last N hours
+            hours: Summarize messages from last N hours; takes priority over count
 
         Returns:
             Summary text

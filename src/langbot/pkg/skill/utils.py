@@ -18,7 +18,7 @@ def parse_frontmatter(content: str) -> tuple[dict, str]:
     Returns:
         Tuple of (metadata dict, remaining content)
     """
-    match = re.match(r'---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)', content, re.MULTILINE | re.DOTALL)
+    match = re.match(r'^\ufeff?---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)', content, re.MULTILINE | re.DOTALL)
     if match is None:
         return {}, content
 

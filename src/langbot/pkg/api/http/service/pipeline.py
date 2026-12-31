@@ -21,6 +21,7 @@ from ...application.tool_grants import get_workspace_operations_catalog, validat
 from ...application.plugin_permissions import workspace_operation_grants
 from ....agent.runner.platform_tools import default_pipeline_platform_tools, platform_tool_catalog
 from .secrets import redact_secrets, restore_secret_placeholders
+from .config_revision import ConfigConflict
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 
@@ -233,6 +234,8 @@ class PipelineService:
         # The column is NOT NULL; a caller that omits the optional description
         # must not get a 500 from the database constraint.
         pipeline_data.setdefault('description', '')
+        pipeline_data.pop('config_revision', None)
+        pipeline_data.pop('extensions_revision', None)
         pipeline_data['uuid'] = str(uuid.uuid4())
         pipeline_data['workspace_uuid'] = workspace_uuid
         pipeline_data['for_version'] = self.ap.ver_mgr.get_current_version()
@@ -342,15 +345,27 @@ class PipelineService:
         await self.update_pipeline(context, pipeline_uuid, update)
         return pipeline_uuid
 
-    async def update_pipeline(self, context: TenantContext, pipeline_uuid: str, pipeline_data: dict) -> None:
+    async def update_pipeline(
+        self, context: TenantContext, pipeline_uuid: str, pipeline_data: dict, *, expected_revision: str | None = None
+    ) -> str | None:
         workspace_uuid = require_workspace_uuid(context)
         pipeline_data = pipeline_data.copy()
-        for protected_field in ('uuid', 'workspace_uuid', 'for_version', 'stages', 'is_default'):
+        for protected_field in (
+            'config_revision',
+            'extensions_revision',
+            'uuid',
+            'workspace_uuid',
+            'for_version',
+            'stages',
+            'is_default',
+        ):
             pipeline_data.pop(protected_field, None)
 
         current_pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
         if current_pipeline is None:
             raise WorkspaceNotFoundError('Pipeline not found')
+        if expected_revision is not None and current_pipeline.get('config_revision') != expected_revision:
+            raise ConfigConflict
         if 'config' in pipeline_data:
             config = pipeline_data['config']
             if not isinstance(config, dict):
@@ -380,9 +395,6 @@ class PipelineService:
             )
             RunnerConfigResolver.validate_pipeline_config(pipeline_data['config'])
         if 'extensions_preferences' in pipeline_data:
-            current_pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
-            if current_pipeline is None:
-                raise WorkspaceNotFoundError('Pipeline not found')
             old_prefs = current_pipeline.get('extensions_preferences', {}) if isinstance(current_pipeline, dict) else {}
             old_ops = old_prefs.get('workspace_operations', []) if isinstance(old_prefs, dict) else []
             new_prefs = pipeline_data['extensions_preferences']
@@ -403,16 +415,26 @@ class PipelineService:
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError('Invalid pipeline configuration: runtime initialization failed') from exc
 
+        revision = uuid.uuid4().hex
+        if 'extensions_preferences' in pipeline_data:
+            pipeline_data['extensions_revision'] = uuid.uuid4().hex
+        # The runtime includes both settings and bindings. Either editor can
+        # commit while stages initialize, even for a rename without a client revision.
+        statement = sqlalchemy.update(persistence_pipeline.LegacyPipeline).where(
+            persistence_pipeline.LegacyPipeline.uuid == pipeline_uuid,
+            persistence_pipeline.LegacyPipeline.config_revision == current_pipeline.get('config_revision'),
+            persistence_pipeline.LegacyPipeline.extensions_revision == current_pipeline.get('extensions_revision'),
+        )
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.update(persistence_pipeline.LegacyPipeline)
-                .where(persistence_pipeline.LegacyPipeline.uuid == pipeline_uuid)
-                .values(**pipeline_data),
+                statement.values(**pipeline_data, config_revision=revision),
                 persistence_pipeline.LegacyPipeline,
                 workspace_uuid,
             )
         )
         if getattr(result, 'rowcount', None) == 0:
+            if expected_revision is not None or await self.get_pipeline(context, pipeline_uuid) is not None:
+                raise ConfigConflict
             raise WorkspaceNotFoundError('Pipeline not found')
 
         self.ap.pipeline_mgr.publish_pipeline(candidate)
@@ -425,6 +447,7 @@ class PipelineService:
                 and getattr(session, 'workspace_uuid', workspace_uuid) == workspace_uuid
             ):
                 session.using_conversation = None
+        return revision if expected_revision is not None else None
 
     async def delete_pipeline(self, context: TenantContext, pipeline_uuid: str) -> None:
         await self.ap.bot_service.require_processor_unbound(context, pipeline_uuid)
@@ -517,6 +540,7 @@ class PipelineService:
             self.ap.logger.warning('Unable to list skills for pipeline extensions: %s', exc)
             skills = []
         return {
+            'revision': pipeline.get('extensions_revision'),
             'enable_all_plugins': prefs.get('enable_all_plugins', True),
             'enable_all_mcp_servers': prefs.get('enable_all_mcp_servers', True),
             'enable_all_skills': prefs.get('enable_all_skills', True),
@@ -551,7 +575,9 @@ class PipelineService:
         workspace_operations: list[str] | None = None,
         allowed_platform_tools: list[str] | None = None,
         allow_reminders: bool | None = None,
-    ) -> None:
+        *,
+        expected_revision: str | None = None,
+    ) -> str | None:
         """Update the bound plugins and MCP servers for a pipeline"""
         workspace_uuid = require_workspace_uuid(context)
         if allowed_platform_tools is not None:
@@ -600,6 +626,8 @@ class PipelineService:
         if pipeline is None:
             raise WorkspaceNotFoundError(f'Pipeline {pipeline_uuid} not found')
 
+        if expected_revision is not None and pipeline.extensions_revision != expected_revision:
+            raise ConfigConflict
         # Update extensions_preferences
         extensions_preferences = normalize_extension_preferences(pipeline.extensions_preferences)
         extensions_preferences['enable_all_plugins'] = enable_all_plugins
@@ -627,20 +655,27 @@ class PipelineService:
         else:
             extensions_preferences['workspace_operations'] = old_ops
 
-        await self.ap.persistence_mgr.execute_async(
+        revision = uuid.uuid4().hex
+        statement = sqlalchemy.update(persistence_pipeline.LegacyPipeline).where(
+            persistence_pipeline.LegacyPipeline.uuid == pipeline_uuid
+        )
+        if expected_revision is not None:
+            statement = statement.where(persistence_pipeline.LegacyPipeline.extensions_revision == expected_revision)
+        result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.update(persistence_pipeline.LegacyPipeline)
-                .where(persistence_pipeline.LegacyPipeline.uuid == pipeline_uuid)
-                .values(extensions_preferences=extensions_preferences),
+                statement.values(extensions_preferences=extensions_preferences, extensions_revision=revision),
                 persistence_pipeline.LegacyPipeline,
                 workspace_uuid,
             )
         )
 
+        if expected_revision is not None and result.rowcount != 1:
+            raise ConfigConflict
         # Reload pipeline to apply changes
         await self.ap.pipeline_mgr.remove_pipeline(context, pipeline_uuid)
         pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
         await self.ap.pipeline_mgr.load_pipeline(context, pipeline)
+        return revision if expected_revision is not None else None
 
     @staticmethod
     def _messaging_config(config: typing.Any) -> typing.Any:

@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { toast } from 'sonner';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { selectionIncludes } from '@/app/home/bots/components/bot-form/message-policy';
 
 const BOT_FACING_KINDS = new Set(['Command', 'EventListener']);
@@ -17,8 +17,8 @@ export async function showPluginEnablementHint(
   const [author, name] = pluginId.split('/');
   if (!author || !name) return;
   const [{ plugin }, { bots }] = await Promise.all([
-    httpClient.getPlugin(author, name),
-    httpClient.getBots(),
+    backendClient.getPlugin(author, name),
+    backendClient.getBots(),
   ]);
   const botFacing = (plugin.components ?? []).some((component) =>
     BOT_FACING_KINDS.has(component.manifest?.manifest?.kind),

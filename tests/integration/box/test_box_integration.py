@@ -389,6 +389,7 @@ async def test_full_service_to_remote_runtime(tmp_path):
                         'backend': 'local',
                         'runtime': {'endpoint': ''},
                         'local': {
+                            'image': _TEST_IMAGE,
                             'profile': 'default',
                         },
                         'e2b': {'api_key': '', 'api_url': '', 'template': ''},

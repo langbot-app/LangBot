@@ -56,9 +56,11 @@ function setup({
     },
   };
   const deps = {
-    '@/app/infra/http': { getCloudServiceClient: async () => cloud },
+    '@/app/infra/http': {
+      getCloudServiceClient: async () => cloud,
+      backendClient: http,
+    },
     '@/app/infra/entities/plugin': pluginEntities,
-    '@/app/infra/http/HttpClient': { httpClient: http },
     '@/app/infra/http/workspaceContext': {
       getActiveWorkspaceUuid: () => workspace,
     },

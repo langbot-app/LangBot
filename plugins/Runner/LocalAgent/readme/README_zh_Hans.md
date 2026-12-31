@@ -47,7 +47,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `knowledge-bases` | `knowledge-base-multi-selector` | 否 | `[]` | 用于 RAG 的知识库 |
 | `advanced-settings` | `boolean` | 否 | `false` | 展开检索、工具、超时和上下文管理的高级参数；仅影响表单显示 |
 | `date-grounding` | `boolean` | 否 | `true` | 注入当前 UTC 日期，并提醒核实时效信息 |
-| `knowledge-tool-enabled` | `boolean` | 否 | `false` | 允许模型用 `knowledge` 工具主动补查已选且获授权的知识库。保留自动检索。支持段落阅读的 Core 和 SDK 可在全文库中按命中块阅读上下文，或按文档分页阅读。 |
+| `knowledge-tool-enabled` | `boolean` | 否 | `true` | 允许模型用 `knowledge` 工具主动补查已选且获授权的知识库。默认保留自动检索。支持段落阅读的 Core 和 SDK 可在全文库中按命中块阅读上下文，或按文档分页阅读。 |
 | `retrieval-top-k` | `integer` | 否 | `5` | 每个知识库请求的检索条数 |
 | `rerank-model` | `rerank-model-selector` | 否 | 空 | 可选重排模型 |
 | `rerank-top-k` | `integer` | 否 | `5` | 重排后保留的结果数 |
@@ -59,6 +59,12 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `context-reserve-tokens` | `integer` | 否 | `16384` | 为模型输出和 provider 开销预留的 token |
 | `context-keep-recent-tokens` | `integer` | 否 | `20000` | 压缩时保留的近期历史 token |
 | `context-summary-tokens` | `integer` | 否 | `8000` | 压缩摘要的最大 token |
+
+Core 向 Runner 提供只读工具 `knowledge`，编辑文档需单独授权。LocalAgent 0.2.24 不再自行注册该工具。升级时请配套部署支持此工具的 Core，再恢复流量。
+
+LocalAgent 0.2.24 绑定知识库后，默认开启主动检索（`knowledge-tool-enabled`）和自动检索（`knowledge-auto-retrieve`）。已保存的开关值优先，显式关闭后再添加知识库也不会重新开启。只想按需查库时，关闭自动检索并保留主动检索，模型不查库时检索次数为零。两项都关闭时不检索。其他插件仍可能独立召回记忆。
+
+模型可用 `knowledge` 的 `list`、`search`、`read` 列库、搜索和阅读原文。搜索范围限于已选且获授权的库。指定单库用 `kb_id`，指定多库用非空且不重复的 `kb_ids` 数组。结果为空时先看 `failed_kb_ids`，区分未命中与检索失败。
 
 ## 上下文管理
 

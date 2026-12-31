@@ -1473,6 +1473,8 @@ const ptBR = {
     },
   },
   common: {
+    settingsChanged:
+      'As configurações foram alteradas em outro lugar. Sua alteração não foi salva. Confira a versão atual antes de tentar novamente.',
     advancedSettings: 'Configurações avançadas',
     refresh: 'Atualizar',
     clickToCopy: 'Clique para copiar',
@@ -3802,6 +3804,9 @@ const ptBR = {
       'Atualizar o plugin {{author}}/{{name}} de v{{from}} para v{{to}}?',
     saveConfigSuccessNormal: 'Configuração salva com sucesso',
     saveConfigError: 'Falha ao salvar a configuração: ',
+    configConflict:
+      'As configurações mudaram. Seu rascunho foi mantido. Copie as alterações antes de recarregar.',
+    reloadConfig: 'Descartar rascunho e recarregar',
     config: 'Configuração',
     readme: 'Documentação',
     viewSource: 'Ver código-fonte',
@@ -4331,6 +4336,7 @@ const ptBR = {
       selectKnowledgeBases: 'Selecionar bases de conhecimento',
     },
     debugDialog: {
+      toolFailedInTurn: 'Uma chamada de ferramenta falhou neste turno.',
       title: 'Depurar chat',
       selectPipeline: 'Selecionar Chat',
       sessionType: 'Tipo de sessão',
@@ -4692,23 +4698,6 @@ const ptBR = {
     retrieverInstallInfo:
       'Você pode instalar plugins de Recuperador de conhecimento',
     retrieverMarketLink: 'aqui',
-    migration: {
-      title: 'Migração da base de conhecimento',
-      description:
-        'A nova versão reestruturou a base de conhecimento em uma arquitetura baseada em plugins, unificando as bases de conhecimento integradas e externas como plugins de "Mecanismo de conhecimento". É necessário migrar os dados das bases de conhecimento antigas. Seus dados antigos foram salvos automaticamente em backup no banco de dados.',
-      detected:
-        '{{total}} base(s) de conhecimento encontrada(s) para migrar ({{internal}} interna(s), {{external}} externa(s)).',
-      startWithInstall: 'Instalar plugin automaticamente e migrar',
-      startDataOnly: 'Migrar apenas os dados',
-      dataOnlyHint:
-        '"Migrar apenas os dados" é indicado para ambientes offline/intranet. Instale manualmente o plugin correspondente após a migração.',
-      dismiss: 'Descartar dados originais',
-      running: 'Migrando as bases de conhecimento, aguarde...',
-      success: 'Migração da base de conhecimento concluída',
-      error: 'Falha na migração da base de conhecimento: ',
-      dismissError: 'Falha na operação',
-      retry: 'Tentar novamente',
-    },
   },
   register: {
     title: 'Inicializar o LangBot 👋',

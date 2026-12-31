@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Plugin
 metadata:
-  author: huanghuoguoguo
+  author: langbot-team
   name: AgentTeam
   version: 1.0.0
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam
@@ -138,8 +138,14 @@ spec:
       - bot.message.send
     workspace_operations:
       - agent.list
+      - agent.delegation.submit
+      - agent.delegation.receipt
       - agent.runs.list
       - agent.runs.events
+      - artifact.get
+      - artifact.read
+      - artifact.retain
+      - artifact.release
       - workflow.list
       - schedule.create
       - schedule.get

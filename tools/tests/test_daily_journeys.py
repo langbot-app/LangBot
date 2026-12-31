@@ -114,15 +114,48 @@ class DailyJourneyTests(unittest.TestCase):
         self.assertIn('playwright install --with-deps chromium', commands)
         self.assertIn('pnpm build', commands)
         self.assertIn('core/previous-*/*.log', commands)
-        self.assertIn('scripts/gates/check_browser_journeys.py', commands)
+        self.assertIn('scripts.gates.check_browser_journeys', commands)
+        self.assertIn('--coverage .qa/browser/browser-coverage.json', commands)
+        self.assertIn('--expected-anomalies .qa/browser/expected-log-anomalies.jsonl', commands)
         details = next(step for step in steps if '--blocked-logs' in step.get('run', ''))
         self.assertIn("steps.browser_logs.outcome == 'failure'", details['if'])
         self.assertIn('GITHUB_STEP_SUMMARY', details['run'])
-        self.assertEqual(steps[-1]['with']['path'], '.qa/browser/results/*.json')
+        self.assertEqual(
+            steps[-1]['with']['path'].splitlines(), ['.qa/browser/results/*.json', '.qa/browser/browser-coverage.json']
+        )
         self.assertFalse(any(s.get('continue-on-error') for s in steps))
         catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
         self.assertEqual(
-            set(catalog), {'bot', 'console', 'dispatch', 'extensions', 'knowledge', 'workspace', 'media', 'models'}
+            set(catalog),
+            {
+                'assistant',
+                'bot',
+                'console',
+                'dispatch',
+                'extensions',
+                'knowledge',
+                'workspace',
+                'media',
+                'models',
+                'pluginpages',
+                'editors',
+                'sequences',
+                'commands',
+                'devices',
+                'authenticator',
+                'sandbox',
+                'spaceinit',
+                'connected',
+                'accounts',
+                'registration',
+                'platform',
+                'catalog',
+                'chatmigration',
+                'discovery',
+                'restore',
+                'sharing',
+                'survey',
+            },
         )
         specs = {p.name for p in (ROOT / 'web/tests/daily').glob('*.spec.ts')}
         self.assertEqual(specs, {name + '.spec.ts' for name in catalog} | {'public-journeys.spec.ts'})
@@ -132,7 +165,9 @@ class DailyJourneyTests(unittest.TestCase):
             self.assertTrue((ROOT / 'web/tests/daily' / (group + '.spec.ts')).is_file())
 
     def test_pr_browser_reuses_the_build_and_keeps_diagnostics_private(self):
-        steps = workflow('run-tests')['jobs']['e2e']['steps']
+        jobs = workflow('run-tests')['jobs']
+        self.assertEqual(jobs['plan']['outputs']['browser_groups'], '${{ steps.plan.outputs.browser_groups }}')
+        steps = jobs['e2e']['steps']
         selected = next(s for s in steps if s.get('id') == 'browser_pr')
         for condition in (
             "github.event_name == 'pull_request'",
@@ -140,16 +175,56 @@ class DailyJourneyTests(unittest.TestCase):
             "steps.built.outcome == 'success'",
         ):
             self.assertIn(condition, selected['if'])
-        self.assertIn('--required-suite browser_pr', selected['run'])
+        self.assertIn('tests/daily/test_browser_journeys.py --required-suite browser_pr', selected['run'])
+        self.assertIn('--groups "$PR_BROWSER_GROUPS" --nodes', selected['run'])
+        self.assertIn('pytest "${targets[@]}"', selected['run'])
         self.assertIn('tools/verify_junit.py .qa/browser/journeys.xml', selected['run'])
         checks = [s for s in steps if 'steps.browser_pr.outcome' in s.get('if', '')]
         commands = '\n'.join(s.get('run', '') for s in checks)
         self.assertIn('check_browser_journeys .qa/browser/results --pr', commands)
+        receipts = next(s for s in checks if '--junit .qa/browser/journeys.xml' in s.get('run', ''))
+        for step in (selected, receipts):
+            self.assertEqual(step['env']['PR_BROWSER_GROUPS'], '${{ needs.plan.outputs.browser_groups }}')
+            self.assertIn('${PR_BROWSER_GROUPS:?', step['run'])
         self.assertIn('tools.runners.log_scan', commands)
         self.assertIn('core/previous-*/*.log', commands)
         self.assertFalse(any(s.get('continue-on-error') for s in [selected, *checks]))
         (upload,) = [s for s in checks if 'uses' in s]
-        self.assertEqual(upload['with']['path'], '.qa/browser/results/*.json')
+        self.assertIn('--coverage .qa/browser/browser-coverage.json', commands)
+        self.assertEqual(
+            upload['with']['path'].splitlines(), ['.qa/browser/results/*.json', '.qa/browser/browser-coverage.json']
+        )
+
+    def test_pr_browser_plan_rejects_empty_duplicate_and_unapproved_groups(self):
+        select = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['pr_groups']
+        allowed = ('dispatch', 'knowledge', 'models')
+        self.assertEqual(select('"all"', allowed), allowed)
+        self.assertEqual(select('["dispatch","models"]', allowed), ['dispatch', 'models'])
+        for invalid in ('', '[]', 'null', '{}', '"dispatch"', '["console"]', '["models","models"]', '[["models"]]'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                select(invalid, allowed)
+
+    def test_pr_browser_junit_must_match_the_selected_wrappers(self):
+        verify = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check_junit_groups']
+        selected = ['dispatch', 'models']
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / 'journeys.xml'
+            for names in ([], ['models'], ['models', 'models'], ['knowledge', 'models'], list(reversed(selected))):
+                with self.subTest(names=names):
+                    suite = ET.Element('testsuite')
+                    for name in names:
+                        ET.SubElement(
+                            suite,
+                            'testcase',
+                            classname='tests.daily.test_browser_journeys',
+                            name=f'test_browser_roundtrip[{name}]',
+                        )
+                    ET.ElementTree(suite).write(report)
+                    if sorted(names) == selected:
+                        verify(report, selected)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify(report, selected)
 
     def test_browser_log_origins_follow_the_aggregate_gate_without_exposing_messages(self):
         from tools.base.log_scan import scan
@@ -177,6 +252,87 @@ class DailyJourneyTests(unittest.TestCase):
             self.assertIn('03:12:01', summary)
             self.assertNotIn('private user content', summary)
             self.assertNotIn(folder, summary)
+
+    def test_generated_browser_actions_are_deterministic_bounded_and_valid(self):
+        from tests.daily.browser_sequences import plan
+
+        for invalid in (True, -1, 2**63, '1', None):
+            with self.assertRaises(ValueError):
+                plan(invalid)
+        self.assertNotEqual(plan(1), plan(2))
+        for seed in [*range(100), 2**63 - 1]:
+            actions = plan(seed)
+            self.assertEqual(actions, plan(seed))
+            for tab in (0, 1):
+                edits = [op for index, op in actions['edits'] if index == tab]
+                self.assertCountEqual(edits, ['draft', 'rename', 'cancel'] * 2 + ['save', 'reload'])
+                turns = [op for index, op in actions['messages'] if index == tab]
+                self.assertCountEqual(turns, ['send'] * 3 + ['reset', 'reload', 'reload'])
+                self.assertLess(turns.index('send'), turns.index('reset'))
+            size = 1
+            for index, op in actions['copies']:
+                self.assertIn(index, range(size))
+                if op == 'delete':
+                    self.assertNotEqual(index, 0)
+                    size -= 1
+                elif op == 'copy':
+                    size += 1
+            self.assertEqual(size, 2)
+
+    def test_browser_sequence_receipt_must_match_its_seed_and_all_actions(self):
+        from tests.daily.browser_sequences import expected_steps, plan
+
+        check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']
+        steps = expected_steps(plan(101))
+        self.assertEqual(len(steps), 37)
+        receipt = {
+            'passed': True,
+            'seed': 101,
+            'cases': [{'name': 'cycle', 'status': 'passed'}],
+            'restarts': [{'mode': 'restart', 'exit_code': 0, 'termination': 'stopped', 'runner_reply': True}],
+        }
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()):
+            directory = Path(folder)
+
+            def verify(items):
+                (directory / 'sequences.json').write_text(json.dumps(dict(receipt, steps=items)))
+                check(directory, {'sequences': ['cycle']})
+
+            verify(steps)
+            for bad in ([], steps[:-1], steps + steps[:1], steps[::-1], expected_steps(plan(102))):
+                with self.assertRaises(ValueError):
+                    verify(bad)
+
+    def test_required_browser_routes_must_succeed_in_the_owning_group(self):
+        check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']
+        routes = json.loads((ROOT / 'tests/daily/browser_routes.json').read_text())
+        catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
+        self.assertTrue(routes)
+        self.assertLessEqual(routes.keys(), catalog.keys())
+        for expected in routes.values():
+            self.assertTrue(expected)
+            self.assertEqual(len(set(expected)), len(expected))
+
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()):
+            directory = Path(folder)
+            required = {'commands': ['retry'], 'bot': ['read']}
+            route = 'POST /api/v1/bots/<bot_uuid>/platform-commands/sync'
+
+            def record(group, http):
+                evidence = {
+                    'passed': True,
+                    'cases': [{'name': required[group][0], 'status': 'passed', 'http': http}],
+                    'restarts': [{'mode': 'restart', 'exit_code': 0, 'termination': 'stopped', 'runner_reply': True}],
+                }
+                (directory / f'{group}.json').write_text(json.dumps(evidence))
+
+            record('bot', {route: [200]})
+            record('commands', {route: [400, 204]})
+            check(directory, required)
+            for http in ({}, {route: [400]}, {route.replace('POST', 'GET'): [200]}):
+                record('commands', http)
+                with self.assertRaisesRegex(ValueError, 'Missing browser 2xx responses.*platform-commands/sync'):
+                    check(directory, required)
 
     def test_browser_votes_require_every_case_restart_and_receiver(self):
         check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']
@@ -231,10 +387,25 @@ class DailyJourneyTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             check(directory, catalog)
 
+    def test_semantic_suite_keeps_a_replay_seed_and_requires_its_report(self):
+        steps = workflow('daily-journeys')['jobs']['journeys']['steps']
+        semantic = next(step for step in steps if '--required-suite daily_semantic' in step.get('run', ''))
+        self.assertEqual(semantic['env']['SEMANTIC_SEED'], '${{ github.run_id }}')
+        self.assertIn('--hypothesis-seed="$SEMANTIC_SEED"', semantic['run'])
+        self.assertIn('.qa/journeys/semantic-seed.txt', semantic['run'])
+        self.assertIn('tests/daily/semantic', semantic['run'])
+        self.assertEqual(semantic['env']['LANGBOT_GUIDANCE_DIR'], '.qa/journeys')
+        self.assertIn('python -m tests.daily.semantic.verify_guidance >> "$GITHUB_STEP_SUMMARY"', semantic['run'])
+        self.assertFalse(semantic.get('continue-on-error'))
+        verify = next(step for step in steps if 'tools/verify_junit.py' in step.get('run', ''))
+        self.assertIn('.qa/journeys/semantic.xml', semantic['run'])
+        self.assertIn('.qa/journeys/semantic.xml', verify['run'])
+        self.assertNotIn('daily_semantic', (WORKFLOWS / 'run-tests.yml').read_text())
+
     def test_required_contracts_and_diagnostics(self):
         for filename, job, suites in (
             ('daily-agent-team', 'team', ('agent_team_journey',)),
-            ('daily-journeys', 'journeys', ('daily_journey', 'historical_escapes')),
+            ('daily-journeys', 'journeys', ('daily_journey', 'historical_escapes', 'daily_semantic')),
             ('daily-journeys', 'lifecycle', ()),
             ('daily-journeys', 'browser', ('daily_browser',)),
         ):

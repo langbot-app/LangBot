@@ -11,7 +11,7 @@ import asyncio
 import base64
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 import datetime as dt
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,10 +22,8 @@ import os
 from pathlib import Path
 import random
 import shutil
-import signal
 import statistics
 import subprocess
-import sys
 import textwrap
 import threading
 import time
@@ -394,41 +392,20 @@ class StoreObserver:
 
 class RuntimeProcess:
     def __init__(self, directory, ports):
-        self.directory, self.ports, self.process, self.files = directory, ports, None, []
+        self.directory, self.ports, self.process = directory, ports, None
         self.generation = 0
+        self._stack = ExitStack()
 
     def start(self):
         self.generation += 1
-        self.files = [
-            open(self.directory / f'soak-runtime-{self.generation}.{kind}.log', 'wb') for kind in ('stdout', 'stderr')
-        ]
-        self.process = subprocess.Popen(
-            [
-                sys.executable,
-                '-m',
-                'langbot_plugin.cli.__init__',
-                'rt',
-                '--ws-control-port',
-                str(self.ports[0]),
-                '--ws-debug-port',
-                str(self.ports[1]),
-            ],
-            cwd=self.directory,
-            stdout=self.files[0],
-            stderr=self.files[1],
-            start_new_session=True,
+        self.process = self._stack.enter_context(
+            runtime.start_plugin_runtime(self.directory, self.ports, log_prefix=f'soak-runtime-{self.generation}')
         )
 
     def stop(self):
-        if self.process is not None and self.process.poll() is None:
-            os.killpg(self.process.pid, signal.SIGTERM)
-            try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)
-                self.process.wait(timeout=5)
-        for stream in self.files:
-            stream.close()
+        # Disconnect the Host from Runtime while letting Runtime close its own workers in order.
+        self.process = None
+        self._stack.close()
 
 
 @pytest.fixture(scope='module')

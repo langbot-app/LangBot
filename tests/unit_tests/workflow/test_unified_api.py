@@ -15,8 +15,10 @@ from langbot.pkg.api.application.contracts import ApplicationAPIException
 from langbot.pkg.api.application.execution import EXECUTION_OPERATIONS, ExecutionAPI
 from langbot.pkg.api.application.workflow_catalog import EXECUTION, step_operations
 from langbot.pkg.api.context import ExecutionContext, PrincipalType
+from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.api.http.service.workflow import WorkflowService
 from langbot.pkg.entity.persistence.bstorage import BinaryStorage
+from langbot.pkg.entity.persistence.monitoring import MonitoringLLMCall
 from langbot.pkg.workflow import access
 from langbot.pkg.workflow.agents import tool_parameters
 from langbot.pkg.workflow.memory import RunMemory
@@ -91,6 +93,34 @@ async def test_an_unbound_run_reaches_nothing(monkeypatch):
     monkeypatch.undo()
     with pytest.raises(RuntimeError, match='not bound'):
         await access.invoke(None, SimpleNamespace(), 'get_bots')
+
+
+@pytest.mark.parametrize(
+    ('usage', 'counts'),
+    [
+        ({'total_tokens': 8, 'other': 'provider metadata'}, (0, 0, 8)),
+        ({'prompt_tokens': 2, 'completion_tokens': 3, 'total_tokens': 11}, (2, 3, 11)),
+        ({'prompt_tokens': 2, 'completion_tokens': 3}, (2, 3, 5)),
+        (None, (0, 0, 0)),
+    ],
+)
+async def test_workflow_monitoring_preserves_provider_total_and_falls_back_to_components(usage, counts):
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(MonitoringLLMCall.__table__.create)
+            ap = SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=conn.execute))
+            ap.monitoring_service = MonitoringService(ap)
+            context = workflow_operations.run_context(bound(ap), {})
+            await workflow_operations._record_llm_calls(
+                ap, context, [{'model': 'chat', 'status': 'success', 'usage': usage}]
+            )
+            row = (await conn.execute(sa.select(MonitoringLLMCall))).one()
+            assert (row.input_tokens, row.output_tokens, row.total_tokens) == counts
+            assert (row.pipeline_id, row.details['workflow_run']) == ('wf', 'run')
+            assert 'other' not in row.details.get('usage', {})
+    finally:
+        await engine.dispose()
 
 
 async def test_storage_is_shared_with_plugins_or_private_to_the_workflow(tmp_path):

@@ -11,6 +11,12 @@ Use existing LangBot Agents, workflows and teams from one task board. **My work*
 3. Select a standalone **Agent**, a **workflow** or a **team**. An Agent can work alone. A workflow needs an enabled message start and a text reply. Review and select it again after edits. For a team, choose a leader and at least one other Agent, describe responsibilities and set the collaboration rules.
 4. Confirm dispatch separately. The task continues after the page closes. Successful runs finish automatically. Stopping further assignments leaves submitted runs intact.
 
+The official plugin ID is `langbot-team/AgentTeam`. If an earlier installation has a different author, let its queued and running tasks finish and save the results you need before disabling it. Keep the original installation for its history. Install the official package separately and confirm its permissions. Boards, workspace directories and permissions do not transfer between installations.
+
+After upgrading, approve `agent.delegation.submit` and `agent.delegation.receipt` for this installation. Each new Agent assignment goes directly to Core and has a private Run receipt. The board automatically checks the same receipt after a restart or a lost response. Dispatch again only to request a new attempt. Workflows and previously submitted schedules still use Schedules.
+
+When assigning a single Agent, select **Collect published files in a private run** to let a compatible Runner publish files. On a later assignment, choose which published IDs to pass along. The `/dispatch` API accepts `private_files` and `artifact_ids`. For these assignments, approve the file permissions and use a Runner that supports file inputs. The Run uses a private directory without shared memory tools. Only files published to this installation appear in `output_artifact_ids`. Including the previous text never attaches files automatically. Removing a card releases its saved outputs.
+
 Open a task and use the status menu under its title to choose **To do**, **In progress** or **Done**. Each change saves immediately. Parent and child tasks have independent statuses. Changing status preserves results and dispatch counts. To run again, reopen the task and dispatch it separately. Status changes are locked while a request is queued, being submitted, running or awaiting a queued follow-up.
 
 **Leader assigns** lets the leader plan up to four initial steps, review each round and choose the next work. Independent steps can run in parallel. **Member handoff** lets a worker request a structured handoff to another approved team member. The leader starts the task, resolves exceptions and reviews the result.
@@ -60,7 +66,7 @@ In **Schedules**, create an isolated Agent task as a signed-in member. Choose an
 
 - Plugin settings control width, colors, comment review and notifications. The board admits 1–8 concurrent assignments (default 8). Excess assignments queue until a slot opens. Cancel a pending assignment to keep the card. The per-card budget counts dispatches (default 16), including planning and reviews. Automatic revision rounds default to one. These limits do not cap tokens or charges.
 - Under **Processors**, set **Concurrent runs** for an Agent to 1–64, or 0 for unlimited. Calls to this Agent in the same workspace share this limit within one server process. Waiting appears in run history and counts toward the timeout.
-- Use the member, workflow and schedule links to open the corresponding native pages. WebUI validates the target and applies normal permissions. Expand run events for reported summaries. Raw tool inputs and results stay out of that view. Removing a card retains Core schedule history.
+- Use the member, workflow and schedule links to open the corresponding native pages. WebUI validates the target and applies normal permissions. New Agent receipts show the status and result. Older scheduled assignments can also show reported events. Removing a card retains Core schedule history.
 
 ## Development
 

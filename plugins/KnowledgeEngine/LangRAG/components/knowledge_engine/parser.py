@@ -242,31 +242,31 @@ def split_sections(text: str, filename: str, track_pages: bool = False) -> list[
         stripped_lines.append(raw_line.strip())
         line_offset += len(raw_line)
 
-    top_level_numbered_pattern = re.compile(r'^(\d+)\.\s+(.+)$', re.MULTILINE)
+    top_level_numbered_pattern = re.compile(r'^(\d+)\.[^\S\r\n]+(\S.*)$', re.MULTILINE)
 
     heading_patterns = [
         (
-            re.compile(r'^(#{1,6})\s+(.+)$', re.MULTILINE),
+            re.compile(r'^(#{1,6})[^\S\r\n]+(\S.*)$', re.MULTILINE),
             lambda m: len(m.group(1)),
             lambda m: m.group(2).strip(),
         ),
         (
-            re.compile(r'^第[一二三四五六七八九十百千\d]+[章篇部]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^第[一二三四五六七八九十百千\d]+[章篇部][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 1,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^第[一二三四五六七八九十百千\d]+[节]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^第[一二三四五六七八九十百千\d]+[节][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 2,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(\d+\.\d+\.\d+)\s+(.+)$', re.MULTILINE),
+            re.compile(r'^(\d+\.\d+\.\d+)[^\S\r\n]+(\S.*)$', re.MULTILINE),
             lambda m: 3,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(\d+\.\d+)\s+(.+)$', re.MULTILINE),
+            re.compile(r'^(\d+\.\d+)[^\S\r\n]+(\S.*)$', re.MULTILINE),
             lambda m: 2,
             lambda m: m.group(0).strip(),
         ),
@@ -276,17 +276,17 @@ def split_sections(text: str, filename: str, track_pages: bool = False) -> list[
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(?:Chapter|CHAPTER)\s+\w+\s*[.:：]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^(?:Chapter|CHAPTER)[^\S\r\n]+\w+[^\S\r\n]*[.:：][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 1,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(?:Section|SECTION)\s+\w+\s*[.:：]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^(?:Section|SECTION)[^\S\r\n]+\w+[^\S\r\n]*[.:：][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 2,
             lambda m: m.group(0).strip(),
         ),
         (
-            re.compile(r'^(?:Article|ARTICLE)\s+\w+\s*[.:：]\s*(.+)$', re.MULTILINE),
+            re.compile(r'^(?:Article|ARTICLE)[^\S\r\n]+\w+[^\S\r\n]*[.:：][^\S\r\n]*(\S.*)$', re.MULTILINE),
             lambda m: 2,
             lambda m: m.group(0).strip(),
         ),
@@ -494,23 +494,21 @@ class FileParser:
         return await self._run_sync(_parse_markdown_sync)
 
     def _extract_table_to_markdown_sync(self, table_element) -> str:
-        headers = [escape_markdown_table_cell(th.get_text().strip()) for th in table_element.find_all('th')]
         rows = []
         for tr in table_element.find_all('tr'):
-            cells = [escape_markdown_table_cell(td.get_text().strip()) for td in tr.find_all('td')]
+            # A row can mix th and td cells, so read both in document order.
+            cells = [escape_markdown_table_cell(cell.get_text().strip()) for cell in tr.find_all(['th', 'td'])]
             if cells:
                 rows.append(cells)
 
-        if not headers and not rows:
+        if not rows:
             return ''
 
-        table_lines = []
-        if headers:
-            table_lines.append(' | '.join(headers))
-            table_lines.append(' | '.join(['---'] * len(headers)))
+        if table_element.find('th') is None:
+            return '\n'.join(' | '.join(row) for row in rows)
 
-        for row_cells in rows:
-            padded_cells = row_cells + [''] * (len(headers) - len(row_cells)) if headers else row_cells
-            table_lines.append(' | '.join(padded_cells))
-
+        # A leading spanning header can be narrower than later rows.
+        col_count = max(len(row) for row in rows)
+        table_lines = [' | '.join(row + [''] * (col_count - len(row))) for row in rows]
+        table_lines.insert(1, ' | '.join(['---'] * col_count))
         return '\n'.join(table_lines)

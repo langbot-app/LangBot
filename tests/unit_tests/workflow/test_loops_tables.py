@@ -156,8 +156,12 @@ async def test_nested_loops_and_step_cap():
     ]
     graph['nodes'][1]['config'] = {'items': 500, 'limit': 500}
     graph['nodes'][2]['config'] = {'items': 500, 'limit': 500}
+    # The short run above checks both loop variables. Use a literal here so
+    # the template deadline cannot interrupt the independent step limit.
+    graph['nodes'][3] = node('mark', 'set', items=[{'key': 'x', 'value': 'mark'}])
     steps, error = await run(graph)
     assert error == 'Workflow ran more than 1000 steps'
+    assert len(steps) == 1000 and steps[-1]['seq'] == 1000
 
 
 def alternating_branch_graph(*, nested):
@@ -435,6 +439,13 @@ async def test_workflow_versions(tmp_path):
     await service.update_workflow('ws', 'wf', {'name': 'New'})
     versions = await service.list_versions('ws', 'wf')
     assert [(item['version'], item['name']) for item in versions] == [(2, 'New'), (1, 'Old')]
+    from langbot.pkg.api.application.contracts import ApplicationAPIException
+
+    with pytest.raises(ApplicationAPIException) as stale:
+        await service.restore_version('ws', 'wf', 1, expected_revision='stale')
+    assert stale.value.error.status_code == 409
+    assert (await service.get_workflow('ws', 'wf'))['name'] == 'New'
+    assert await service.list_versions('ws', 'wf') == versions
     await service.restore_version('ws', 'wf', 1)
     assert (await service.get_workflow('ws', 'wf'))['name'] == 'Old'
     versions = await service.list_versions('ws', 'wf')

@@ -18,6 +18,7 @@ export interface WebSocketMessage {
   is_final?: boolean;
   connection_id?: string;
   error?: MessageError | null;
+  tool_failed?: true;
 }
 
 export interface WebSocketActivity {

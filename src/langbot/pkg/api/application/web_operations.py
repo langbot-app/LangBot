@@ -191,6 +191,8 @@ async def _space_search(base_url, key, payload):
         _fail('web_search_no_credits', 'The LangBot account has no credits left for web search', 402)
     if status in (404, 503):
         _fail('web_search_unavailable', 'Web search is not available on LangBot Models yet', 503)
+    if not 200 <= status < 300:
+        _fail('web_search_failed', 'Web search did not answer; try again later', 502)
     try:
         found = json.loads(data['choices'][0]['message']['content'])['results']
         results = [

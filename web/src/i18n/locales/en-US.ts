@@ -1435,6 +1435,8 @@ const enUS = {
     },
   },
   common: {
+    settingsChanged:
+      'Settings changed elsewhere. Your change was not saved. Review the latest settings before retrying.',
     advancedSettings: 'Advanced Settings',
     refresh: 'Refresh',
     clickToCopy: 'Click to copy',
@@ -3724,6 +3726,9 @@ const enUS = {
       'Update plugin {{author}}/{{name}} from v{{from}} to v{{to}}?',
     saveConfigSuccessNormal: 'Configuration saved successfully',
     saveConfigError: 'Configuration save failed: ',
+    configConflict:
+      'Settings changed since you opened this page. Your draft is still here. Copy your changes before reloading.',
+    reloadConfig: 'Discard draft and reload',
     config: 'Configuration',
     readme: 'Documentation',
     viewSource: 'View Source',
@@ -4251,6 +4256,7 @@ const enUS = {
       selectKnowledgeBases: 'Select knowledge bases',
     },
     debugDialog: {
+      toolFailedInTurn: 'A tool call failed during this turn.',
       title: 'Debug chat',
       selectPipeline: 'Select Chat',
       sessionType: 'Session Type',
@@ -4594,23 +4600,6 @@ const enUS = {
     retrieverConfiguration: 'Retriever Configuration',
     retrieverInstallInfo: 'You can install Knowledge Retriever plugins from',
     retrieverMarketLink: 'here',
-    migration: {
-      title: 'Knowledge Base Migration',
-      description:
-        'The new version has refactored the knowledge base into a plugin-based architecture, unifying built-in and external knowledge bases as "Knowledge Engine" plugins. Migration of legacy knowledge base data is required. Your old data has been automatically backed up in the database.',
-      detected:
-        'Found {{total}} knowledge base(s) to migrate ({{internal}} internal, {{external}} external).',
-      startWithInstall: 'Auto-install Plugin & Migrate',
-      startDataOnly: 'Migrate Data Only',
-      dataOnlyHint:
-        '"Migrate Data Only" is for offline/intranet environments. Please install the corresponding plugin manually after migration.',
-      dismiss: 'Discard Original Data',
-      running: 'Migrating knowledge bases, please wait...',
-      success: 'Knowledge base migration completed',
-      error: 'Knowledge base migration failed: ',
-      dismissError: 'Operation failed',
-      retry: 'Retry',
-    },
   },
   register: {
     title: 'Initialize LangBot 👋',

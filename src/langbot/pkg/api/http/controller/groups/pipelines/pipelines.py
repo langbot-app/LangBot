@@ -8,6 +8,7 @@ from ....authz import Permission, has_permission
 from ....context import RequestContext
 from ......operation_trace import service as settings_service
 from ....service.pipeline_run import run_pipeline
+from ....service.config_revision import ConfigConflict
 from ... import group
 from ......pipeline.extension_preferences import (
     normalize_extension_preferences,
@@ -102,11 +103,13 @@ class PipelinesRouterGroup(group.RouterGroup):
                 except Exception:
                     previous = None
                 try:
-                    await self.ap.pipeline_service.update_pipeline(
-                        request_context,
-                        pipeline_uuid,
-                        json_data,
+                    revision = quart.request.headers.get('X-LangBot-Config-Revision')
+                    options = {'expected_revision': revision} if revision is not None else {}
+                    saved_revision = await self.ap.pipeline_service.update_pipeline(
+                        request_context, pipeline_uuid, json_data, **options
                     )
+                except ConfigConflict:
+                    return self.http_status(409, 'config_conflict', 'Settings changed. Reload before saving again.')
                 except ApplicationAPIException as exc:
                     return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
                 except ValueError as exc:
@@ -120,7 +123,12 @@ class PipelinesRouterGroup(group.RouterGroup):
                 quart.g.operation_log_changes = changes
                 if rule is not None and changes:
                     quart.g.operation_log_summary = settings_service.build_summary(rule, changes)
-                return self.success(data={'ignored_keys': ignored_config_keys(json_data.get('config'))})
+                return self.success(
+                    data={
+                        'ignored_keys': ignored_config_keys(json_data.get('config')),
+                        **({'revision': saved_revision} if revision is not None else {}),
+                    }
+                )
             else:
                 try:
                     await self.ap.pipeline_service.delete_pipeline(request_context, pipeline_uuid)
@@ -226,7 +234,8 @@ class PipelinesRouterGroup(group.RouterGroup):
                         'mcp_resources': 'bound_mcp_resources',
                     },
                 )
-                await self.ap.pipeline_service.update_pipeline_extensions(
+                revision = quart.request.headers.get('X-LangBot-Config-Revision')
+                saved_revision = await self.ap.pipeline_service.update_pipeline_extensions(
                     request_context,
                     pipeline_uuid,
                     json_data.get('bound_plugins', []),
@@ -240,7 +249,12 @@ class PipelinesRouterGroup(group.RouterGroup):
                     workspace_operations=json_data.get('workspace_operations'),
                     allowed_platform_tools=json_data.get('allowed_platform_tools'),
                     allow_reminders=json_data.get('allow_reminders'),
+                    **({'expected_revision': revision} if revision is not None else {}),
                 )
+                if revision is not None:
+                    return self.success(data={'revision': saved_revision})
+            except ConfigConflict:
+                return self.http_status(409, 'config_conflict', 'Tool settings changed. Reload before saving again.')
             except ApplicationAPIException as exc:
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
             except ValueError as exc:

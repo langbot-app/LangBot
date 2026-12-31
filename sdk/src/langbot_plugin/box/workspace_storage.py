@@ -8,12 +8,16 @@ import os
 from pathlib import Path
 import stat
 import sys
+from typing import TYPE_CHECKING
 import uuid
 
 from langbot_plugin.entities.io.context import ActionContext
 
 from .errors import BoxSessionConflictError, BoxValidationError
 from .tenancy import box_namespace
+
+if TYPE_CHECKING:
+    from .models import BoxSpec
 
 
 def durable_owner(context: ActionContext, name: str) -> str:
@@ -27,7 +31,11 @@ class DurableWorkspace(ABC):
     provider: str
     label: str
     feature: str | None = None
+    agent_mount: str | None = None
+    volume_backend: str | None = None
+    sdk_flag: str | None = None
     supports_checkpoints = False
+    retain_start_handle = False
     generation: int = 0
 
     @classmethod
@@ -61,6 +69,10 @@ class DurableWorkspace(ABC):
         """A managed provider can avoid provisioning a never-used owner on reset."""
         return True
 
+    def prepare_bind(self, spec: BoxSpec, identity: tuple[int, int]) -> None:
+        """Only directory-backed providers can bind a host path."""
+        raise BoxValidationError(f"{self.label} cannot bind a workspace directory")
+
     def close(self, stopped: bool = True) -> None:
         """Release a claim, including after partial startup. Keep uncertain writers fenced."""
 
@@ -69,6 +81,9 @@ class MountedWorkspace(DurableWorkspace):
     """A pre-mounted volume needs binding verification and native quota checks."""
 
     generation: int
+
+    def prepare_bind(self, spec: BoxSpec, identity: tuple[int, int]) -> None:
+        spec._workspace_bind_identity = identity
 
     @classmethod
     def validate_runtime(cls, config: dict) -> None:
@@ -128,6 +143,11 @@ class LocalWorkspace(DurableWorkspace):
     provider = "local"
     label = "Local"
     supports_checkpoints = True
+    retain_start_handle = True
+
+    def prepare_bind(self, spec: BoxSpec, identity: tuple[int, int]) -> None:
+        self.bind_identity = identity
+        spec._local_workspace = self
 
     @classmethod
     def require_backend(cls, backend: str) -> None:
@@ -140,6 +160,7 @@ class LocalWorkspace(DurableWorkspace):
         self.path = path
         self.checkpoints = checkpoints
         self._start_identity: tuple[int, int] | None = None
+        self.bind_identity: tuple[int, int] | None = None
 
     @classmethod
     def for_owner(
@@ -169,6 +190,25 @@ class LocalWorkspace(DurableWorkspace):
                 "recorded container has stopped before removing its .docker-start record"
             )
         return path
+
+    def needs_docker_migration(self, target: tuple[int, int] | None) -> bool:
+        from .file_io import legacy_workspace_files
+
+        # A restore can replace the root. Cache only a clean scan, so a skipped
+        # hard link is reconsidered once the guest has removed its other name.
+        marker = self.path.with_suffix(".docker-owner")
+        if target is None:
+            marker.unlink(missing_ok=True)
+            return False
+        assert self.bind_identity is not None
+        value = repr((self.bind_identity, target))
+        if marker.is_file() and marker.read_text() == value:
+            return False
+        if legacy_workspace_files(str(self.path), *self.bind_identity):
+            marker.unlink(missing_ok=True)
+            return True
+        marker.write_text(value)
+        return False
 
     def begin_docker_start(self, container: str) -> None:
         """Keep an owner-scoped record outside the bind mount until startup is resolved."""
@@ -223,7 +263,6 @@ class LocalWorkspace(DurableWorkspace):
 
 def _providers() -> tuple[type[DurableWorkspace], ...]:
     from .juicefs_workspace import JuiceFSWorkspace
-
     from .opensandbox_workspace import OpenSandboxWorkspace
 
     return LocalWorkspace, JuiceFSWorkspace, OpenSandboxWorkspace
@@ -245,3 +284,19 @@ def workspace_provider(config: dict) -> type[DurableWorkspace]:
             return provider
     names = " or ".join(p.provider for p in providers)
     raise ValueError(f"box.workspace_storage.provider must be {names}")
+
+
+def workspace_profiles() -> dict[str, dict]:
+    """Expose only static capability metadata. Probing mounts belongs to the Runtime."""
+    return {
+        cls.provider: {
+            "label": cls.provider if cls is LocalWorkspace else cls.label,
+            "feature": cls.feature,
+            "mounted": issubclass(cls, MountedWorkspace),
+            "agent_mount": cls.agent_mount,
+            "volume_backend": cls.volume_backend,
+            "sdk_flag": cls.sdk_flag,
+            "portable_snapshots": cls.supports_checkpoints,
+        }
+        for cls in _providers()
+    }

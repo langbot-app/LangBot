@@ -39,10 +39,12 @@ export default function EntityBasicInfoDialog({
   const { t } = useTranslation();
   const [draft, setDraft] = useState(values);
   const [isSaving, setIsSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const [nameError, setNameError] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    setConflict(false);
     setDraft({
       name: values.name,
       description: values.description,
@@ -53,6 +55,7 @@ export default function EntityBasicInfoDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (conflict || isSaving) return;
     const name = draft.name.trim();
     if (!name) {
       setNameError(true);
@@ -67,8 +70,9 @@ export default function EntityBasicInfoDialog({
         emoji: showEmoji ? draft.emoji || defaultEmoji : undefined,
       });
       onOpenChange(false);
-    } catch {
-      // The caller presents the entity-specific error message.
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'config_conflict')
+        setConflict(true);
     } finally {
       setIsSaving(false);
     }
@@ -144,6 +148,11 @@ export default function EntityBasicInfoDialog({
             </div>
           </div>
 
+          {conflict && (
+            <p role="alert" className="text-sm text-destructive">
+              {t('plugins.configConflict')}
+            </p>
+          )}
           <DialogFooter>
             <Button
               type="button"
@@ -153,7 +162,7 @@ export default function EntityBasicInfoDialog({
             >
               {t('common.cancel')}
             </Button>
-            <Button type="submit" disabled={isSaving}>
+            <Button type="submit" disabled={isSaving || conflict}>
               {isSaving ? t('common.saving') : t('common.save')}
             </Button>
           </DialogFooter>

@@ -12,7 +12,7 @@ import ReactMarkdown, {
 } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useTranslation } from 'react-i18next';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type {
   KnowledgeBaseFile,
   KnowledgeFileChunk,
@@ -145,10 +145,14 @@ function OriginalReader({
     setOriginal(null);
     setFailed(false);
     async function load() {
-      const blob = await httpClient.getKnowledgeFileOriginal(kbId, file.uuid, {
-        workspaceUuid,
-        signal: controller.signal,
-      });
+      const blob = await backendClient.getKnowledgeFileOriginal(
+        kbId,
+        file.uuid,
+        {
+          workspaceUuid,
+          signal: controller.signal,
+        },
+      );
       const mime = blob.type.split(';')[0];
       let preview: Original = { type: 'unavailable' };
       if (mime === 'text/markdown' || mime === 'text/plain') {
@@ -260,7 +264,7 @@ function ChunkReader({
     const controller = new AbortController();
     setResult(null);
     setFailed(false);
-    httpClient
+    backendClient
       .getKnowledgeFileChunks(kbId, file.uuid, offset, {
         workspaceUuid,
         signal: controller.signal,

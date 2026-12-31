@@ -156,4 +156,5 @@ export interface Message {
   timestamp: string;
   is_final?: boolean;
   error?: MessageError | null;
+  tool_failed?: true;
 }

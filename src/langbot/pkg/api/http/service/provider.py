@@ -20,6 +20,7 @@ from ....provider.modelmgr.codex_auth import (
     validate_config,
 )
 from ....provider.modelmgr.codex_errors import CodexProviderError
+from .config_revision import ConfigConflict
 from .secrets import (
     SECRET_MASK,
     contains_secret_placeholder,
@@ -74,6 +75,7 @@ class ModelProviderService:
         self.ap = ap
         self.codex_auth = CodexAuth(ap)
         self._deletion_tasks: set[asyncio.Task[None]] = set()
+        self._pending_reloads: dict[tuple[object, str, str], asyncio.Task[None]] = {}
 
     def _is_cloud_runtime(self) -> bool:
         mode = getattr(self.ap.persistence_mgr, 'mode', None)
@@ -201,6 +203,7 @@ class ModelProviderService:
         """Create a new provider"""
         self._validate_provider_data(provider_data, require_requester=True)
         provider_data = provider_data.copy()
+        provider_data.pop('config_revision', None)
         if self._system_requester_is_reserved(provider_data.get('requester')):
             raise ValueError('space-chat-completions is reserved for the Cloud-managed LangBot Models provider')
         if contains_secret_placeholder({'base_url': provider_data.get('base_url')}):
@@ -236,7 +239,9 @@ class ModelProviderService:
         await self.ap.model_mgr.cache_provider(context, runtime_provider)
         return provider_data['uuid']
 
-    async def update_provider(self, context: TenantContext, provider_uuid: str, provider_data: dict) -> None:
+    async def update_provider(
+        self, context: TenantContext, provider_uuid: str, provider_data: dict, *, expected_revision: str | None = None
+    ) -> str | None:
         """Update an existing provider"""
         self._validate_provider_data(provider_data, allow_masked_api_keys=True)
         await self._assert_provider_mutable(context, provider_uuid)
@@ -244,6 +249,7 @@ class ModelProviderService:
         if self._system_requester_is_reserved(provider_data.get('requester')):
             raise ValueError('space-chat-completions is reserved for the Cloud-managed LangBot Models provider')
         provider_data.pop('uuid', None)
+        provider_data.pop('config_revision', None)
         provider_data.pop('workspace_uuid', None)
         if {'requester', 'base_url', 'api_keys'} & provider_data.keys():
             current = await self.get_provider(context, provider_uuid, include_secret=True)
@@ -268,21 +274,59 @@ class ModelProviderService:
                 provider_data['api_keys'] = self._normalize_api_keys(
                     restore_secret_placeholders(provider_data['api_keys'], current.get('api_keys', []), sensitive=True)
                 )
+        revision = uuid.uuid4().hex
+        model = persistence_model.ModelProvider
+        statement = sqlalchemy.update(model).where(model.uuid == provider_uuid)
+        if expected_revision is not None:
+            statement = statement.where(model.config_revision == expected_revision)
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.update(persistence_model.ModelProvider)
-                .where(persistence_model.ModelProvider.uuid == provider_uuid)
-                .values(**provider_data),
+                statement.values(**provider_data, config_revision=revision),
                 persistence_model.ModelProvider,
                 context,
             )
         )
         if getattr(result, 'rowcount', None) == 0:
+            if expected_revision is not None:
+                raise ConfigConflict
             raise WorkspaceNotFoundError('Provider not found')
-        try:
-            await self.ap.model_mgr.reload_provider(context, provider_uuid)
-        except provider_errors.ProviderNotFoundError as exc:
-            raise WorkspaceNotFoundError('Provider not found') from exc
+        persistence = self.ap.persistence_mgr
+        current_session = getattr(type(persistence), 'current_session', None)
+        session = current_session(persistence) if callable(current_session) else None
+        if session is None:
+            try:
+                await self.ap.model_mgr.reload_provider(context, provider_uuid)
+            except provider_errors.ProviderNotFoundError as exc:
+                raise WorkspaceNotFoundError('Provider not found') from exc
+        else:
+            self._reload_after_commit(session, context, provider_uuid)
+        return revision if expected_revision is not None else None
+
+    def _reload_after_commit(self, session: object, context: TenantContext, provider_uuid: str) -> None:
+        # Replacing a provider also closes the old requester. Keep it live until the
+        # outer transaction commits, then read the final settings once per provider.
+        workspace_uuid = require_workspace_uuid(context)
+        key = (session, workspace_uuid, provider_uuid)
+        if key in self._pending_reloads:
+            return
+        persistence = self.ap.persistence_mgr
+
+        async def reload_committed() -> None:
+            async with persistence.tenant_scope(workspace_uuid):
+                try:
+                    await self.ap.model_mgr.reload_provider(context, provider_uuid)
+                except provider_errors.ProviderNotFoundError:
+                    # A subsequent delete in the same batch owns runtime cleanup.
+                    return
+
+        def completed(task: asyncio.Task[None]) -> None:
+            self._pending_reloads.pop(key, None)
+            if not task.cancelled() and task.exception() is not None:
+                self.ap.logger.error('Failed to reload committed provider', exc_info=task.exception())
+
+        task = create_detached_task(reload_committed(), after_commit_manager=persistence, workspace_uuid=workspace_uuid)
+        self._pending_reloads[key] = task
+        task.add_done_callback(completed)
 
     async def delete_provider(self, context: TenantContext, provider_uuid: str, cascade: bool = False) -> None:
         """Delete a provider, optionally deleting all its Workspace-scoped models."""

@@ -105,7 +105,12 @@ def expand_declaration(ap, declaration: dict | None) -> dict:
     expanded = set()
     for pattern in parsed.workspace_operations:
         if pattern.endswith('.*') and '*' not in pattern[:-2]:
-            matching = [name for name in operations if name.startswith(pattern[:-1])]
+            # An existing domain wildcard must never acquire delegation authority.
+            matching = [
+                name
+                for name in operations
+                if name.startswith(pattern[:-1]) and not name.startswith('agent.delegation.')
+            ]
             if not matching:
                 fail('invalid_input', 'Unknown workspace operation domain', invalid_operations=[pattern])
             expanded.update(matching)
@@ -268,15 +273,30 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
         capability = 'storage.workspace' if data.get('owner_type') == 'workspace' else 'storage.plugin'
     if action in {PluginToRuntimeAction.CALL_TOOL.value, PluginToRuntimeAction.GET_TOOL_DETAIL.value}:
         if data.get('run_id'):
-            from ...agent.runner.knowledge_tools import TOOL_NAME, frozen_tool
+            from ...agent.runner.knowledge_tools import LOOKUP, TOOL_NAME, frozen_tool
             from ...agent.runner.session_registry import get_session_registry
 
-            if data.get('tool_name') == TOOL_NAME:
+            if data.get('tool_name') in (TOOL_NAME, LOOKUP):
                 session = await get_session_registry().get(data['run_id'])
                 operation = 'call' if action == PluginToRuntimeAction.CALL_TOOL.value else 'detail'
-                if frozen_tool(session, operation):
-                    if 'knowledge.read' not in effective_grants(ap, setting)['capabilities']:
+                if frozen_tool(session, operation, data['tool_name']):
+                    granted = effective_grants(ap, setting)['capabilities']
+                    if 'knowledge.read' not in granted:
                         fail('permission_denied', 'Knowledge access is no longer granted')
+                    params = data.get('parameters')
+                    if (
+                        data['tool_name'] == LOOKUP
+                        and isinstance(params, dict)
+                        and params.get('action') == 'search'
+                        and 'models.invoke' not in granted
+                    ):
+                        ranker = session['authorization']['knowledge_config'].get('rerank-model')
+                        if (
+                            ranker
+                            and ranker != '__none__'
+                            and get_session_registry().is_resource_allowed(session, 'model', ranker, 'rerank')
+                        ):
+                            fail('permission_denied', 'Reranking is no longer granted')
                     # The handler must validate the active run, caller and frozen source.
                     data.pop('_permission_tool_source', None)
                     return
@@ -450,6 +470,13 @@ async def auto_confirm_declared(ap, context, setting) -> dict:
     if _catalog_only(setting.permission_declaration):
         # Quick installs and upgrades retain the user's choices, including an empty selection.
         declaration['workspace_operations'] = previous['workspace_operations']
+    else:
+        # Silent upgrades cannot opt an installation into background Agent execution.
+        declaration['workspace_operations'] = [
+            name
+            for name in declaration['workspace_operations']
+            if not name.startswith('agent.delegation.') or name in previous['workspace_operations']
+        ]
     validate_grant_change(
         ap,
         context,

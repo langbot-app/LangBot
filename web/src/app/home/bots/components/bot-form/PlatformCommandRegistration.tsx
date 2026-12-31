@@ -6,7 +6,7 @@ import type {
   PlatformCommandCapability,
   PlatformCommandSync,
 } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -37,7 +37,7 @@ export default function PlatformCommandRegistration({
   const load = useCallback(async () => {
     if (!botId || botId === 'new') return;
     try {
-      const { bot } = await httpClient.getBot(botId);
+      const { bot } = await backendClient.getBot(botId);
       setState({
         ...bot.platform_command_sync,
         rejected: bot.platform_command_registration?.rejected,
@@ -56,7 +56,7 @@ export default function PlatformCommandRegistration({
     if (!botId || busy || dirty) return;
     setBusy(true);
     try {
-      setState(await httpClient.syncBotPlatformCommands(botId));
+      setState(await backendClient.syncBotPlatformCommands(botId));
     } catch {
       toast.error(t('bots.platformCommands.failed'));
     } finally {

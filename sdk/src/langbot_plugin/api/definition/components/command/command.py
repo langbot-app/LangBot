@@ -76,12 +76,23 @@ class Command(BaseComponent):
 
         return decorator
 
+    def _find_subcommand(self, name: str) -> Subcommand | None:
+        """Find a subcommand by its registered name, then by its aliases."""
+        if name in self.registered_subcommands:
+            return self.registered_subcommands[name]
+        for registered_name, subcommand in self.registered_subcommands.items():
+            # '*' already receives every unmatched word as a parameter.
+            if registered_name != "*" and name in subcommand.aliases:
+                return subcommand
+        return None
+
     async def _execute(
         self, context: context.ExecuteContext
     ) -> AsyncGenerator[context.CommandReturn, None]:
         """Execute the command."""
         next_crt_command = context.crt_params[0] if len(context.crt_params) > 0 else ""
-        if next_crt_command not in self.registered_subcommands:
+        matched = self._find_subcommand(next_crt_command)
+        if matched is None:
             # find if there is a subcommand with '*' name
             for subcommand in self.registered_subcommands:
                 if subcommand == "*":
@@ -89,13 +100,12 @@ class Command(BaseComponent):
                         subcommand
                     ].subcommand(self, context):
                         yield return_value
-                        return
+                    return
 
             yield CommandReturn(error=CommandNotFoundError(next_crt_command))
             return
 
         context.shift()
 
-        subcommand = self.registered_subcommands[context.crt_command]
-        async for return_value in subcommand.subcommand(self, context):
+        async for return_value in matched.subcommand(self, context):
             yield return_value

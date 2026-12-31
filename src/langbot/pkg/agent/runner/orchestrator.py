@@ -17,9 +17,9 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.api.entities.builtin.provider import prompt as provider_prompt
 from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 
-from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from .reply_stream import ReplyStreamRequest, ReplyStreamSession
 from .context_extensions import prepare_run_context, snapshot_turn_context
+from ..delegation import reusable_delegation_scope
 from ...utils import perf
 from ...core import app
 from ...entity.persistence.agent_run import PRIVATE_ID_PREFIX
@@ -300,6 +300,8 @@ class AgentRunOrchestrator:
             if publication_service is not None
             else None
         )
+        # An installation-owned assignment cannot send its files to the Agent's regular manager.
+        publication = adapter_context.get('_delegation_publication', publication)
         object.__setattr__(execution_query, '_output_publication', publication)
         from ...box.agent_workspace import AgentWorkspaceTurn
         from ...box.managed_turn import ManagedBoxTurn
@@ -407,6 +409,18 @@ class AgentRunOrchestrator:
             kb_owners=kb_owners,
             settings=settings,
         )
+        from .knowledge_lookup import LOOKUP, GUIDANCE, lookup_config, summarize_event
+
+        lookup_enabled = any(
+            t.get('source') == 'knowledge' and t.get('source_id') == LOOKUP and 'call' in t['operations']
+            for t in resources.get('tools', [])
+        )
+        if lookup_enabled:
+            if binding.runner_config.get('knowledge-auto-retrieve') is False:
+                extra = [*(extra or []), {'role': 'system', 'content': GUIDANCE}]
+            for hints in context['runtime']['metadata'].get('model_contexts', {}).values():
+                if hints.get('supports_tools') is False:
+                    hints['tool_names'] = [LOOKUP]
         prompt_extensions = snapshot_turn_context(
             query_variables if binding.processor_type == 'pipeline' else {}, extra
         )
@@ -465,7 +479,7 @@ class AgentRunOrchestrator:
         context['context']['available_apis']['run_outputs'] = can_register_outputs(
             context.get('delivery') or {}, resources.get('tools', []), publication
         )
-        context['context']['available_apis']['reply_stream'] = hasattr(PluginToRuntimeAction, 'REPLY_STREAM') and any(
+        context['context']['available_apis']['reply_stream'] = any(
             tool.get('tool_name') == 'event_reply' and tool.get('tool_type') == 'platform'
             for tool in resources.get('tools', [])
         )
@@ -556,7 +570,10 @@ class AgentRunOrchestrator:
                 )
 
         # A losing claimant must never enter finalization or remove another invocation's resources.
-        box_run.activate(run_id, private_workspace=private)
+        shared_assignment = handoff and reusable_delegation_scope(
+            adapter_context, execution_context, run_id, event, grant
+        )
+        box_run.activate(run_id, private_workspace=private and not shared_assignment)
         if handoff:
             await create_ledger()
         try:
@@ -623,6 +640,7 @@ class AgentRunOrchestrator:
                 execution_query=execution_query,
                 platform_context=freeze_platform_context(event),
                 editable_knowledge_base_uuids=binding.resource_policy.editable_knowledge_base_uuids,
+                knowledge_config=lookup_config(descriptor, binding.runner_config) if lookup_enabled else None,
                 reply_streams=reply_streams,
                 binding_id=binding.binding_id,
                 processor_type=binding.processor_type,
@@ -648,6 +666,8 @@ class AgentRunOrchestrator:
 
             with journal_deadline(), perf.span('ledger.input', run_id=run_id):
                 await self.journal.write_input(event, run_id, descriptor.id)
+
+            lookup_actions = {}
 
             async def timed_runner_results():
                 agent_id = (binding.agent_id or binding.processor_id) if binding.processor_type == 'agent' else None
@@ -752,6 +772,10 @@ class AgentRunOrchestrator:
                             # disconnect finalization.
                             terminal_usage = usage
 
+                        if lookup_enabled and result_type in ('tool.call.started', 'tool.call.completed'):
+                            result_dict['data'] = summarize_event(
+                                lookup_actions, result_type, result_dict.get('data') or {}
+                            )
                         if result_type == 'tool.call.started':
                             result_data = result_dict.get('data') or {}
                             tool_definition = PLATFORM_TOOLS_BY_NAME.get(result_data.get('tool_name'))
@@ -1531,9 +1555,15 @@ class AgentRunOrchestrator:
         from .event_log_store import EventLogStore
 
         store = EventLogStore(self.ap.persistence_mgr.get_db_engine())
+        actor_id = _group_steering_actor(event)
+        ledger_id = event.ledger_conversation_id
+        group = (event.delivery.reply_target or {}).get('target_type') == 'group'
+        if not actor_id and (group or ledger_id != event.conversation_id):
+            return []
         records = await store.list_pending_steering(
-            actor_id=_group_steering_actor(event),
-            conversation_id=event.conversation_id,
+            actor_id=actor_id,
+            conversation_id=ledger_id,
+            source_conversation_id=event.conversation_id if actor_id else None,
             runner_id=descriptor.id,
             bot_id=event.bot_id,
             workspace_id=event.workspace_id,
@@ -1565,7 +1595,7 @@ class AgentRunOrchestrator:
                     'data': event_data,
                 },
                 'conversation': {
-                    'conversation_id': record.get('conversation_id'),
+                    'conversation_id': event.conversation_id,
                     'thread_id': record.get('thread_id'),
                     'bot_id': record.get('bot_id'),
                     'workspace_id': record.get('workspace_id'),

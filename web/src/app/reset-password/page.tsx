@@ -20,7 +20,7 @@ import {
   FormDescription,
 } from '@/components/ui/form';
 import { useState } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { useNavigate } from 'react-router-dom';
 import {
   Mail,
@@ -99,7 +99,7 @@ export default function ResetPassword() {
     totpCode?: string,
   ) {
     setIsResetting(true);
-    httpClient
+    backendClient
       .resetPassword(email, newPassword, {
         method: selectedMethod,
         recoveryKey,

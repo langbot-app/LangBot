@@ -132,7 +132,7 @@ def test_alert_outcome_is_metric_specific(ap):
         'via': ('email', 'space', 'webhook'),
         'outcome': ('ok', 'failed', 'rate_limited'),
     }
-    assert usage.normalize('kb.migration.run', {'outcome': 'rate_limited'}) == ('other',)
+    assert usage.normalize('workflow.test', {'outcome': 'rate_limited'}) == ('other',)
     usage.inc(ap, 'ws', 'alert.delivery', notice='test', via='space', outcome='cancelled')
     assert usage.take_batch('ws') is None
 

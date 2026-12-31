@@ -20,6 +20,9 @@ from .scope import require_active_scope
 from .provider import HARD_MAX_STORAGE_OBJECT_BYTES, normalize_read_limit
 
 
+_IMAGE_PUBLISH_ATTEMPTS = 3
+
+
 class ContentIntegrityError(ValueError):
     """Persisted bytes no longer match their immutable metadata."""
 
@@ -141,9 +144,10 @@ class ContentStore:
                 ContentObject.workspace_uuid == workspace, ContentObject.ref == ref
             )
             if owner_type == KNOWLEDGE_IMAGE:
-                # Serialize reuse with the last holder's collection, including across Core replicas.
+                # Protect the key against GC's FOR UPDATE, deletion and retirement while
+                # allowing other publishers and foreign key checks to share the row.
                 await reserve_write_lock(uow, self.ap.persistence_mgr, ContentObject, ContentObject.ref == '')
-                lookup = lookup.with_for_update()
+                lookup = lookup.with_for_update(read=True, key_share=True)
             if (await uow.execute(lookup)).scalar_one_or_none() is not None:
                 return ref
         backend = self._config().get('backend', 'database')
@@ -172,15 +176,20 @@ class ContentStore:
             locator=locator,
             value=value if backend == 'database' else None,
         )
-        # The same immutable bytes may be published concurrently by two Core instances.
-        inserted = await uow.execute(
-            upsert_insert(self.ap.persistence_mgr, ContentObject)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=['ref'])
-        )
-        if locator is not None and inserted.rowcount == 0:
-            self.delete_after_transaction(provider, object_key, committed=True)
-        return ref
+        # Concurrent publishers can collide on either ref or (workspace_uuid, ref).
+        # Both identify the same immutable content, so let either constraint arbitrate.
+        insert = upsert_insert(self.ap.persistence_mgr, ContentObject).values(**values).on_conflict_do_nothing()
+        for _ in range(_IMAGE_PUBLISH_ATTEMPTS):
+            if (await uow.execute(insert)).rowcount != 0:
+                return ref
+            # DO NOTHING did not lock the winning row. Hold it through the Artifact insert,
+            # or publish our own bytes again if GC already removed or retired that row.
+            if owner_type == KNOWLEDGE_IMAGE and (await uow.execute(lookup)).scalar_one_or_none() is None:
+                continue
+            if locator is not None:
+                self.delete_after_transaction(provider, object_key, committed=True)
+            return ref
+        raise RuntimeError('Knowledge image content disappeared repeatedly during publication')
 
     @staticmethod
     def _validate_ref(ref):

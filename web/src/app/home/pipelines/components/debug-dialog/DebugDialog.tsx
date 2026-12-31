@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -94,7 +94,7 @@ function AuthenticatedMessageImage({
       .map((segment) => encodeURIComponent(segment))
       .join('/');
 
-    void httpClient
+    void backendClient
       .downloadFile(`/api/v1/files/image/${encodedPath}`)
       .then((response) => {
         objectUrl = URL.createObjectURL(response.data);
@@ -198,7 +198,7 @@ export default function DebugDialog({
     async (pipelineId: string) => {
       const generation = ++historyRequestGenerationRef.current;
       try {
-        const response = await httpClient.getWebSocketHistoryMessages(
+        const response = await backendClient.getWebSocketHistoryMessages(
           pipelineId,
           sessionType,
           getDebugChatSessionId(),
@@ -215,7 +215,7 @@ export default function DebugDialog({
 
   const resetConversation = useCallback(async () => {
     try {
-      await httpClient.resetWebSocketSession(
+      await backendClient.resetWebSocketSession(
         selectedPipelineId,
         sessionType,
         getDebugChatSessionId(),
@@ -568,7 +568,7 @@ export default function DebugDialog({
       for (const attachment of selectedImages) {
         try {
           if (attachment.kind === 'image') {
-            const result = await httpClient.uploadWebSocketImage(
+            const result = await backendClient.uploadWebSocketImage(
               selectedPipelineId,
               attachment.file,
             );
@@ -577,7 +577,7 @@ export default function DebugDialog({
               path: result.file_key,
             });
           } else {
-            const { file_id } = await httpClient.uploadDocumentFile(
+            const { file_id } = await backendClient.uploadDocumentFile(
               attachment.file,
             );
             messageChain.push(
@@ -1014,6 +1014,14 @@ export default function DebugDialog({
                           : 'bg-muted text-foreground rounded-bl-none',
                       )}
                     >
+                      {message.tool_failed && (
+                        <p
+                          role="status"
+                          className="mb-2 text-xs font-medium text-destructive"
+                        >
+                          {t('pipelines.debugDialog.toolFailedInTurn')}
+                        </p>
+                      )}
                       {renderMessageContent(message)}
                       <div
                         className={cn(

@@ -14,6 +14,24 @@ description: 在插件中读取和管理 Agent、聊天、机器人、模型、�
 
 JSON RPC 创建使用 `filename`、`content_base64`、可选的 `mime_type` 和 `ttl_seconds`。解码后的输入最多 256 KiB；插件原始读取同样限制为 256 KiB，返回 `metadata` 和 `content_base64`。有界文本/结构化媒体优先使用 `read_content`。较小的传输限制不改变原已认证 HTTP 上传/下载契约。保留/释放只操作此安装的保留引用；存在有效业务引用时拒绝删除。
 
+## 直接委派给已保存的 Agent
+
+使用安装实例的工作区代理，选择支持 `schedule.triggered` 的运行器。提交前保存本次尝试的 ID 和完整参数。受理后立即返回 `run_id` 和 `status`，无需创建定时任务。
+
+```python
+api = self.plugin.workspace
+submitted = await api.call(
+    "agent.delegation.submit",
+    request_id=attempt_id,
+    action_spec={"type": "agent", "agent_uuid": agent_id, "prompt_template": instruction},
+)
+receipt = await api.call("agent.delegation.receipt", request_id=attempt_id)
+```
+
+响应丢失时先用原 ID 查询。运行记录保留期间，使用相同 ID 和参数重复提交会返回同一次运行。主动重试请换用新 ID。轮询至 `completed`、`failed`、`cancelled` 或 `timeout`。可选参数 `timeout_seconds` 包含排队时间，取值为 1 至 86400 秒，默认为 300 秒。回执的 `result_summary` 最多返回 20000 个字符的最终回复，超长时 `truncated` 为真。调用 `agent.delegation.cancel` 时传入原 `request_id`，取消后仍需核对最终状态。
+
+通过 `requested_tools` 申请工具，Core 会检查 Agent 设置和安装实例当前的权限。需要复用可信目录时，申请 `schedule.sandbox` 并指定 `sandbox_scope`。交接文件时省略该范围，在 `action_spec` 中设置 `private_files=True` 或明确指定 `artifact_ids`，并申请 `artifact.get`、`artifact.read`、`artifact.retain` 和 `artifact.release`。每次文件委派使用独立目录。只有运行器通过 `ctx.commit_run_files()` 向当前安装实例发布的文件才会出现在 `output_artifact_ids`。用完后释放已保存的产物。撤销文件读取权限后，回执将隐藏答案和文件 ID。
+
 ## 调用操作
 
 在任意组件中通过 `self.plugin.workspace` 调用。每个操作都有一个按 ID 命名、带类型标注的方法：

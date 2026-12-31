@@ -14,12 +14,7 @@ from .errors import BoxValidationError
 from .models import BoxHostMountMode, BoxSessionInfo, BoxSpec
 from .start_recovery import FailedStartAttempt
 from .tenancy import box_namespace, logical_session_id
-from .workspace_storage import (
-    DurableWorkspace,
-    LocalWorkspace,
-    MountedWorkspace,
-    durable_owner,
-)
+from .workspace_storage import DurableWorkspace, durable_owner
 
 if TYPE_CHECKING:
     from .runtime import BoxRuntime, _RuntimeSession
@@ -124,10 +119,8 @@ class SessionWorkspace:
                 context, spec.session_id
             )
         bound = backend_spec.model_copy(update={"host_path": self.owned_workspace[0]})
-        if isinstance(self.volume, MountedWorkspace):
-            bound._workspace_bind_identity = self.owned_workspace[1:]
-        elif isinstance(self.volume, LocalWorkspace):
-            bound._local_workspace = self.volume
+        if self.volume is not None:
+            self.volume.prepare_bind(bound, self.owned_workspace[1:])
         return bound
 
     async def start_durable(
@@ -159,18 +152,21 @@ class SessionWorkspace:
     ) -> FailedStartAttempt | None:
         """Return evidence for the reaper while the session slot is still held."""
         pending = backend_spec is not None and backend_spec._workspace_start_pending
-        local = self.volume if isinstance(self.volume, LocalWorkspace) else None
-        retain = not spec.durable_workspace or (local is not None and pending)
-        if self.volume is not None and not retain:
+        # A pending Docker launch may outlive this task and still publish a
+        # writer. Keep its lease until the reaper confirms it never ran or stopped.
+        volume = self.volume
+        recoverable = volume is not None and volume.retain_start_handle
+        retain = not spec.durable_workspace or (recoverable and pending)
+        if volume is not None and not retain:
             try:
-                await runtime._artifact_work(self.volume.close, not pending)
+                await runtime._artifact_work(volume.close, not pending)
             except Exception:
-                if local is None or self.owned_workspace is None:
+                if not recoverable or self.owned_workspace is None:
                     raise
                 retain = True
                 runtime.event_counts.add("box.failed_start.cleanup_error")
                 runtime.logger.warning(
-                    "Failed to close local start marker", exc_info=True
+                    "Failed to release durable workspace after startup", exc_info=True
                 )
         if not retain or self.owned_workspace is None or backend_spec is None:
             return None
@@ -180,7 +176,7 @@ class SessionWorkspace:
             workspace_key=workspace_key,
             placement_generation=placement_generation,
             owned_workspace=self.owned_workspace,
-            volume=local,
+            volume=volume,
             backend_session_id=backend_spec._start_backend_session_id,
             container_name=backend_spec._start_container_name,
             session_dir=backend_spec._start_session_dir,

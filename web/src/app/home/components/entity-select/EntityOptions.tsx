@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { httpClient } from '@/app/infra/http';
+import { backendClient } from '@/app/infra/http';
 import type {
   Agent,
   KnowledgeBase,
@@ -32,7 +32,7 @@ export function BotOption({
     <span className="flex min-w-0 items-center gap-2">
       {bot.adapter && (
         <img
-          src={httpClient.getAdapterIconURL(bot.adapter)}
+          src={backendClient.getAdapterIconURL(bot.adapter)}
           alt=""
           className="size-4 shrink-0 rounded-sm object-contain"
         />
@@ -59,7 +59,7 @@ export function ModelProviderIcon({ requester }: { requester?: string }) {
   if (!requester) return null;
   return (
     <img
-      src={httpClient.getProviderRequesterIconURL(requester)}
+      src={backendClient.getProviderRequesterIconURL(requester)}
       alt=""
       className="size-4 shrink-0 rounded-sm object-contain"
     />

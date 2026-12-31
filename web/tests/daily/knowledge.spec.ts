@@ -4,7 +4,7 @@ import {
   type APIRequestContext,
   type Locator,
   type Page,
-} from '@playwright/test';
+} from './observed';
 import { api, openApp, restartCore } from './stack';
 
 test.use({ actionTimeout: 10_000 });
@@ -12,10 +12,19 @@ const bases = '/api/v1/knowledge/bases';
 const engine = 'langbot-team/LangRAG';
 const archive = process.env.LANGBOT_KNOWLEDGE_ARCHIVE!;
 
-async function library(request: APIRequestContext, name: string) {
+async function library(
+  request: APIRequestContext,
+  name: string,
+  hybrid = false,
+) {
   const { uuid } = await api(request, 'POST', bases, {
     name,
     knowledge_engine_plugin_id: engine,
+    ...(hybrid && {
+      creation_settings: {
+        embedding_model_uuid: process.env.LANGBOT_KNOWLEDGE_EMBEDDING,
+      },
+    }),
   });
   return uuid as string;
 }
@@ -171,6 +180,175 @@ test('Test a local provider and persist its new chat model', async ({
   await expect(card.getByText('browser-model', { exact: true })).toBeVisible();
 });
 
+const providers = '/api/v1/provider/providers';
+const chats = '/api/v1/provider/models/llm';
+const localUrl = process.env.LANGBOT_MANAGED_PROVIDER_URL!;
+const providerCard = (page: Page, name: string) =>
+  page.locator('[data-slot="card"]').filter({ hasText: name });
+
+async function submitChange(button: Locator, method: string, path: string) {
+  const response = button.page().waitForResponse((r) => {
+    const url = new URL(r.url());
+    return (
+      r.request().method() === method && url.pathname + url.search === path
+    );
+  });
+  await button.click();
+  const result = await response;
+  expect(result.status()).toBe(200);
+  const body = await result.json();
+  expect(body.code).toBe(0);
+  return body.data;
+}
+
+async function createChat(page: Page, name: string, modelName: string) {
+  expect(new URL(localUrl).hostname).toBe('127.0.0.1');
+  await openApp(page, '/home/bots?action=showModelSettings');
+  await page.getByRole('button', { name: 'Add Provider', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add Provider', exact: true });
+  await form.locator('input[name="name"]').fill(name);
+  await form.getByRole('button', { name: 'Select Provider Type' }).click();
+  await page
+    .getByPlaceholder('Search providers...')
+    .fill('openai-chat-completions');
+  await page
+    .locator('[data-slot="popover-content"]')
+    .getByText('OpenAI', { exact: true })
+    .click();
+  await form.locator('input[name="base_url"]').fill(localUrl);
+  await form.locator('input[name="api_key"]').fill('fixture');
+  const { uuid: provider } = await submitChange(
+    form.getByRole('button', { name: 'Save', exact: true }),
+    'POST',
+    providers,
+  );
+  const card = providerCard(page, name);
+  await card.getByRole('button', { name: 'Add', exact: true }).click();
+  const editor = page.locator('[data-slot="popover-content"]');
+  await editor.getByPlaceholder('Model Name').fill(modelName);
+  const { uuid: model } = await submitChange(
+    editor.getByRole('button', { name: 'Add', exact: true }),
+    'POST',
+    chats,
+  );
+  await expect(editor).toHaveCount(0);
+  const saved = await api(page.request, 'GET', providers + '/' + provider);
+  expect(saved.provider).toMatchObject({
+    name,
+    requester: 'openai-chat-completions',
+    base_url: localUrl,
+    llm_count: 1,
+  });
+  return { provider, model, card, editor };
+}
+
+async function editProvider(page: Page, card: Locator) {
+  await card.locator('button:has(svg.lucide-settings)').click();
+  return page.getByRole('dialog', { name: 'Edit Provider', exact: true });
+}
+
+async function verifyRemoval(page: Page, provider: string) {
+  await page.reload();
+  await expect(providerCard(page, 'Browser support desk')).toBeVisible();
+  const current = await api(page.request, 'GET', providers);
+  expect(current.providers).not.toContainEqual(
+    expect.objectContaining({ uuid: provider }),
+  );
+  const { models } = await api(page.request, 'GET', chats);
+  expect(models).not.toContainEqual(
+    expect.objectContaining({ provider_uuid: provider }),
+  );
+  expect(models).toContainEqual(
+    expect.objectContaining({
+      uuid: process.env.LANGBOT_KNOWLEDGE_MODEL,
+      provider_uuid: process.env.LANGBOT_KNOWLEDGE_PROVIDER,
+      name: 'browser-support',
+    }),
+  );
+}
+
+test('Create and rename a local provider then delete its chat model and empty card', async ({
+  page,
+}) => {
+  const name = 'Dispatch desk';
+  const { provider, model, card } = await createChat(page, name, 'desk-chat');
+  const form = await editProvider(page, card);
+  const renamed = 'Service counter';
+  await form.locator('input[name="name"]').fill(renamed);
+  await submitChange(
+    form.getByRole('button', { name: 'Save', exact: true }),
+    'PUT',
+    providers + '/' + provider,
+  );
+  await page.reload();
+  const updated = providerCard(page, renamed);
+  await updated.getByRole('button', { name: 'Expand', exact: true }).click();
+  await expect(updated.getByText('desk-chat', { exact: true })).toBeVisible();
+  const remove = updated.locator('button:has(svg.lucide-trash-2)');
+  const confirm = page
+    .locator('[data-slot="popover-content"]')
+    .getByRole('button', { name: 'Delete', exact: true });
+  await remove.click();
+  await submitChange(confirm, 'DELETE', chats + '/' + model);
+  await expect(updated.getByText('desk-chat', { exact: true })).toHaveCount(0);
+  const empty = await api(page.request, 'GET', providers + '/' + provider);
+  expect(empty.provider).toMatchObject({ name: renamed, llm_count: 0 });
+  // The card's trash action replaces the model's once the provider is empty.
+  await remove.click();
+  await submitChange(confirm, 'DELETE', providers + '/' + provider);
+  await expect(updated).toHaveCount(0);
+  await verifyRemoval(page, provider);
+});
+
+test('Retest an edited chat model and cancel then confirm provider cascade deletion', async ({
+  page,
+}) => {
+  const { provider, model, card, editor } = await createChat(
+    page,
+    'Revised service',
+    'browser-draft',
+  );
+  const expand = card.getByRole('button', { name: 'Expand', exact: true });
+  await expand.click();
+  await card.getByText('browser-draft', { exact: true }).click();
+  await editor.getByPlaceholder('Model Name').fill('browser-revised');
+  await editor.getByRole('spinbutton').fill('16384');
+  const path = chats + '/' + model;
+  await submitChange(
+    editor.getByRole('button', { name: 'Save', exact: true }),
+    'PUT',
+    path,
+  );
+  await page.reload();
+  await expand.click();
+  await card.getByText('browser-revised', { exact: true }).click();
+  await expect(editor.getByRole('spinbutton')).toHaveValue('16384');
+  await editor.getByRole('button', { name: 'Test', exact: true }).click();
+  await expect(editor.getByRole('button', { name: /^\d+\.\d+s$/ })).toBeVisible(
+    { timeout: 15_000 },
+  );
+  await page.keyboard.press('Escape');
+  const form = await editProvider(page, card);
+  const remove = form.getByRole('button', { name: 'Delete', exact: true });
+  const confirm = page.getByRole('alertdialog');
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  expect((await api(page.request, 'GET', path)).model).toMatchObject({
+    name: 'browser-revised',
+    provider_uuid: provider,
+    context_length: 16384,
+  });
+  await remove.click();
+  await submitChange(
+    confirm.getByRole('button', { name: 'Delete', exact: true }),
+    'DELETE',
+    providers + '/' + provider + '?cascade=true',
+  );
+  await expect(card).toHaveCount(0);
+  await verifyRemoval(page, provider);
+});
+
 test('Require an embedding selection before creating and searching a hybrid library', async ({
   page,
   request,
@@ -227,6 +405,49 @@ test('Import a ZIP and find only its visible documents after reload', async ({
   await expect(page.locator('article')).toContainText('LOCKER942');
   await search(page, 'Nimbus returns', 'BAY328');
   expect(await retrieve(request, id, 'RETIRED716')).toEqual([]);
+});
+
+test('Read the retained text upload separately from its saved revision', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Retained originals');
+  await api(request, 'PUT', `${bases}/${id}`, { retain_originals: true });
+  const original = 'Dispatch desk: HARBOR612';
+  const revised = 'Dispatch desk: MARINA835';
+  const dialog = await submitUpload(page, id, {
+    name: 'Dispatch.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(original),
+  });
+  await expect(dialog).toHaveCount(0);
+  await expectIndexed(request, id, ['Dispatch.txt']);
+  // The retained file opens in the original reader. Check the published
+  // passages independently, using the same file ID across both revisions.
+  const { files } = await api(request, 'GET', `${bases}/${id}/files`);
+  const chunks = `${bases}/${id}/files/${files[0].uuid}/chunks`;
+  async function expectPassage(document: string) {
+    expect(await api(request, 'GET', chunks)).toMatchObject({
+      total: 1,
+      items: [{ document }],
+    });
+  }
+  await expectPassage(original);
+  const preview = page.locator('article pre');
+  const parsed = page.locator('article .markdown-body');
+  await expect(preview).toHaveText(original, { timeout: 15_000 });
+  await option(page, 'Parsed text');
+  await expect(parsed).toHaveText(original);
+  await revise(page, original, revised);
+  await commit(page, () => save(page));
+  await page.reload();
+  await expect(parsed).toHaveText(revised);
+  await option(page, 'Original file');
+  await expect(preview).toHaveText(original);
+  await option(page, 'Parsed text');
+  await expect(parsed).toHaveText(revised);
+  await expectPassage(revised);
+  expect(await retrieve(request, id, 'HARBOR612')).toEqual([]);
 });
 
 test('Upload a Word document and replace its indexed text in the editor', async ({
@@ -514,4 +735,349 @@ test('Recover a saved document after Core restart and continue editing', async (
   expect(JSON.stringify(await retrieve(request, id, 'SHED452'))).toContain(
     'SHED452',
   );
+});
+
+async function openSettings(page: Page, id: string) {
+  await openApp(page, `/home/knowledge?id=${id}`);
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  return page.getByRole('dialog', { name: 'Knowledge base settings' });
+}
+
+async function changeIndex(page: Page, id: string, enabled: boolean) {
+  const dialog = await openSettings(page, id);
+  const toggle = dialog.getByRole('switch', { name: 'Enable vector search' });
+  await expect(toggle).toBeChecked({ checked: !enabled });
+  await toggle.click();
+  if (enabled) {
+    await dialog
+      .locator('[data-guide="knowledge-vector-model"]')
+      .getByRole('combobox')
+      .click();
+    await page.getByRole('option', { name: /mock-embedding/ }).click();
+  } else {
+    await expect(
+      dialog.getByText(/Saving removes the vector index/),
+    ).toBeVisible();
+  }
+  const path = `${bases}/${id}/vector-index`;
+  await submitChange(
+    dialog.getByRole('button', { name: 'Save', exact: true }),
+    'PUT',
+    path,
+  );
+  // Admission of the background job is not publication of the index.
+  await expect
+    .poll(() => api(page.request, 'GET', path), { timeout: 30_000 })
+    .toMatchObject({
+      status: 'idle',
+      enabled,
+      embedding_model_uuid: enabled
+        ? process.env.LANGBOT_KNOWLEDGE_EMBEDDING
+        : null,
+      ...(enabled && { processed: 2, total: 2 }),
+    });
+  await expect(toggle).toBeEnabled({ timeout: 15_000 });
+  await expect(toggle).toBeChecked({ checked: enabled });
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  const { base } = await api(page.request, 'GET', `${bases}/${id}`);
+  expect(base.retrieval_mode).toBe(enabled ? 'hybrid' : 'full_text');
+}
+
+test('Build a vector index from the current versions of existing documents', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Ferry crossings');
+  const file = await publish(
+    request,
+    id,
+    'North.md',
+    'Northern ferry HATCH061',
+  );
+  await publish(request, id, 'South.md', 'Southern ferry ARCH519');
+  await api(request, 'PUT', file + '/document', {
+    expected_version: 1,
+    markdown: 'Northern ferry HATCH082',
+  });
+  await changeIndex(page, id, true);
+  // The fixture separately inspects the passages submitted for embedding.
+  await search(page, 'Northern ferry', 'HATCH082');
+  await expect(page.getByText(/HATCH061/)).toHaveCount(0);
+});
+
+test('Remove a vector index without losing full-text search or document history', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Warehouse access', true);
+  const file = await publish(request, id, 'Entry.md', 'DOOR183');
+  await api(request, 'PUT', file + '/document', {
+    expected_version: 1,
+    markdown: 'DOOR740',
+  });
+  await changeIndex(page, id, false);
+  await search(page, 'DOOR740', 'DOOR740');
+  expect(await retrieve(request, id, 'DOOR183')).toEqual([]);
+  expect(await api(request, 'GET', file + '/versions/1')).toMatchObject({
+    markdown: 'DOOR183',
+  });
+  expect(await api(request, 'GET', file + '/document')).toMatchObject({
+    version: 2,
+    markdown: 'DOOR740',
+  });
+});
+
+test('Keep originals only for files uploaded after retention is enabled', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Archive policy');
+  async function upload(name: string, text: string) {
+    const dialog = await submitUpload(page, id, {
+      name,
+      mimeType: 'text/plain',
+      buffer: Buffer.from(text),
+    });
+    await expect(dialog).toBeHidden();
+  }
+  await upload('Earlier.txt', 'SHELF104');
+  await expectIndexed(request, id, ['Earlier.txt']);
+  const dialog = await openSettings(page, id);
+  const retention = dialog.getByRole('switch', {
+    name: 'Keep original uploads',
+  });
+  await expect(retention).not.toBeChecked();
+  await retention.click();
+  await submitChange(
+    dialog.getByRole('button', { name: 'Save', exact: true }),
+    'PUT',
+    `${bases}/${id}`,
+  );
+  await expect(
+    dialog.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await upload('Later.txt', 'SHELF259');
+  await expectIndexed(request, id, ['Earlier.txt', 'Later.txt']);
+  await expect(page.locator('article pre')).toHaveText('SHELF259', {
+    timeout: 15_000,
+  });
+  const { files } = await api(request, 'GET', `${bases}/${id}/files`);
+  expect(files).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ file_name: 'Earlier.txt', artifact_id: null }),
+      expect.objectContaining({
+        file_name: 'Later.txt',
+        artifact_id: expect.stringMatching(/^art_/),
+      }),
+    ]),
+  );
+  await page.getByRole('button', { name: 'Earlier.txt', exact: true }).click();
+  await expect(page.locator('article .markdown-body')).toHaveText('SHELF104');
+  await expect(page.getByRole('button', { name: 'Original file' })).toHaveCount(
+    0,
+  );
+});
+
+const legacyId = process.env.LANGBOT_LEGACY_LIBRARY!;
+const firstPage = Array.from({ length: 20 }, (_, i) => `Quay ${i + 1}`);
+
+async function openLedger(page: Page) {
+  await openApp(page, `/home/knowledge?id=${legacyId}`);
+  await page.getByRole('button', { name: 'Ledger.md', exact: true }).click();
+  const reader = page.locator('article');
+  await expect(
+    reader.getByText('The original file is unavailable.'),
+  ).toBeVisible();
+  await expect(reader.locator('section p')).toHaveText(firstPage);
+  return reader;
+}
+
+test('Page through legacy passages without a retained original or an editable revision', async ({
+  page,
+  request,
+}) => {
+  const { files } = await api(request, 'GET', `${bases}/${legacyId}/files`);
+  const ledger = files.find(
+    (f: { file_name: string }) => f.file_name === 'Ledger.md',
+  );
+  expect(ledger).toMatchObject({ artifact_id: null, document_version: 0 });
+  const reader = await openLedger(page);
+  await expect(
+    page.getByRole('button', { name: 'Markdown source' }),
+  ).toHaveCount(0);
+  const next = reader.getByRole('button', { name: 'Next', exact: true });
+  const previous = reader.getByRole('button', {
+    name: 'Previous',
+    exact: true,
+  });
+  await expect(previous).toHaveCount(0);
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return (
+        url.pathname === `${bases}/${legacyId}/files/${ledger.uuid}/chunks` &&
+        url.searchParams.get('offset') === '20'
+      );
+    }),
+    next.click(),
+  ]);
+  expect(response.status()).toBe(200);
+  expect((await response.json()).data).toMatchObject({
+    total: 21,
+    items: [{ document: 'Quay 21' }],
+  });
+  await expect(reader.locator('section p')).toHaveText(['Quay 21']);
+  await expect(
+    reader.getByRole('heading', { name: 'Passage 21' }),
+  ).toBeVisible();
+  await expect(next).toHaveCount(0);
+  await previous.click();
+  await expect(reader.locator('section p')).toHaveText(firstPage);
+  await expect(previous).toHaveCount(0);
+});
+
+test('Reset the passage offset and isolate legacy excerpts when switching files', async ({
+  page,
+}) => {
+  const reader = await openLedger(page);
+  const next = reader.getByRole('button', { name: 'Next', exact: true });
+  await next.click();
+  await expect(reader.locator('section p')).toHaveText(['Quay 21']);
+  await page.getByRole('button', { name: 'Notice.md', exact: true }).click();
+  await expect(reader.locator('section p')).toHaveText(['Berth 1']);
+  await expect(
+    reader.getByRole('heading', { name: 'Passage 1', exact: true }),
+  ).toBeVisible();
+  await expect(next).toHaveCount(0);
+  await expect(reader.getByRole('button', { name: 'Previous' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ledger.md', exact: true }).click();
+  await expect(reader.locator('section p')).toHaveText(firstPage);
+  await expect(next).toBeVisible();
+});
+
+test('Rename a document without changing the open reader or indexed content', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Travel guide');
+  const target = await publish(request, id, 'Route.md', 'SHUTTLE503');
+  await publish(request, id, 'Guide.md', 'Hotel [directions](Route.md)');
+  await openApp(page, `/home/knowledge?id=${id}`);
+  const rail = page.getByRole('navigation', { name: 'Documents' });
+  await rail.getByRole('button', { name: 'Guide.md', exact: true }).click();
+  const link = page
+    .locator('article')
+    .getByRole('button', { name: 'directions' });
+  await expect(link).toBeVisible();
+  const input = rail.getByRole('textbox', { name: 'File Name' });
+  async function rename(name: string, key: string) {
+    await rail.getByRole('button', { name: 'Actions for Route.md' }).click();
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await input.fill(name);
+    await input.press(key);
+    await expect(input).toBeHidden();
+  }
+  await rename('Discarded.md', 'Escape');
+  await rename('Directions.md', 'Enter');
+  await expect(link).toBeVisible();
+  await page.reload();
+  await expect(
+    rail.getByRole('button', { name: 'Directions.md', exact: true }),
+  ).toBeVisible();
+  await rail.getByRole('button', { name: 'Guide.md', exact: true }).click();
+  // A relative link authored before the rename still resolves by original name.
+  await link.click();
+  await expect(page.locator('article')).toContainText('SHUTTLE503');
+  expect(await api(request, 'GET', target + '/document')).toMatchObject({
+    version: 1,
+    markdown: 'SHUTTLE503',
+  });
+  expect(await retrieve(request, id, 'SHUTTLE503')).toHaveLength(1);
+});
+
+test('Save a pasted image as an artifact and read its original bytes after reload', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Maps');
+  const file = await publish(request, id, 'Site.md', 'Entrance');
+  await openApp(page, `/home/knowledge?id=${id}`);
+  await revise(page, 'Entrance', 'Entrance MAP184');
+  const body = content(page);
+  const png = await body.evaluate((element) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 17;
+    canvas.height = 11;
+    canvas.getContext('2d')!.fillRect(1, 1, 10, 4);
+    const encoded = canvas.toDataURL().split(',')[1];
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File(
+        [Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))],
+        'north.png',
+        { type: 'image/png' },
+      ),
+    );
+    element.dispatchEvent(
+      new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData,
+      }),
+    );
+    return encoded;
+  });
+  await expect(body).toHaveValue(
+    /^Entrance MAP184!\[north\]\(kb-image:art_[0-9a-f]{32}\)$/,
+  );
+  const markdown = await body.inputValue();
+  await commit(page, () => save(page));
+  const image = page.locator('article img[alt="north"]');
+  await expect(image).toBeVisible();
+  const path = `${bases}/${id}/images/${markdown.split('kb-image:')[1].slice(0, -1)}`;
+  const [download] = await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === path),
+    page.reload(),
+  ]);
+  expect(await download.body()).toEqual(Buffer.from(png, 'base64'));
+  await expect(image).toHaveJSProperty('naturalWidth', 17);
+  expect(await api(request, 'GET', file + '/document')).toMatchObject({
+    version: 2,
+    markdown,
+  });
+});
+
+test('Cancel library deletion then remove only the selected knowledge base', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Former team');
+  const neighbor = await library(request, 'Active team');
+  await publish(request, id, 'Roster.md', 'CREW186');
+  await publish(request, neighbor, 'Roster.md', 'CREW703');
+  const dialog = await openSettings(page, id);
+  const remove = dialog.getByRole('button', {
+    name: 'Delete this knowledge base',
+  });
+  const confirm = page.getByRole('dialog', { name: 'Confirm Delete' });
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  expect(await retrieve(request, id, 'CREW186')).toHaveLength(1);
+  await remove.click();
+  await submitChange(
+    confirm.getByRole('button', { name: 'Confirm Delete' }),
+    'DELETE',
+    `${bases}/${id}`,
+  );
+  await expect(confirm).toBeHidden();
+  const list = (await api(request, 'GET', bases)).bases;
+  expect(list).not.toContainEqual(expect.objectContaining({ uuid: id }));
+  expect(list).toContainEqual(expect.objectContaining({ uuid: neighbor }));
+  await page.goto(`/home/knowledge?id=${neighbor}`);
+  await expect(page.locator('article')).toContainText('CREW703');
+  expect(await retrieve(request, neighbor, 'CREW703')).toHaveLength(1);
 });

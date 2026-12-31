@@ -122,7 +122,9 @@ async def plugin_security_api(plugin_module):
     application.plugin_connector.set_plugin_config = AsyncMock()
 
     persistence_result = Mock()
-    persistence_result.scalar_one_or_none.return_value = RAW_CONFIG
+    persistence_result.first.return_value = SimpleNamespace(
+        config=RAW_CONFIG, installation_uuid='installation', runtime_revision=1, install_info={}
+    )
     application.persistence_mgr.execute_async = AsyncMock(return_value=persistence_result)
     application.persistence_mgr.tenant_uow = None
 
@@ -253,8 +255,8 @@ async def test_manager_read_is_redacted_but_write_preserves_or_replaces_secrets(
     assert preserved_write.status_code == 200
     assert replaced_write.status_code == 200
     assert application.plugin_connector.set_plugin_config.await_args_list == [
-        call('example', 'secure-plugin', preserved),
-        call('example', 'secure-plugin', replacement),
+        call('example', 'secure-plugin', preserved, expected_revision='installation:1'),
+        call('example', 'secure-plugin', replacement, expected_revision='installation:1'),
     ]
 
 
@@ -355,3 +357,25 @@ async def test_local_install_forwards_explicit_administrator_force(plugin_securi
         'administrator_force': True,
         'allow_incompatible': False,
     }
+
+
+@pytest.mark.asyncio
+async def test_git_sync_returns_the_runtime_receipt_without_publishing(plugin_security_api):
+    app, client, _ = plugin_security_api
+    # The connector boundary is in memory. No repository or publisher is contacted.
+    receipt = {'branch': 'local-review', 'commit': 'ab' * 20}
+    app.plugin_connector.git_sync_plugin = AsyncMock(return_value=receipt)
+    request = {
+        'repo_url': 'https://example.test/plugins/parcel',
+        'branch': 'local-review',
+        'commit_message': 'Update delivery manifest',
+        'manifest_overrides': {'version': '1.2.3'},
+    }
+    response = await client.post(
+        '/api/v1/plugins/example/secure-plugin/space-upload/git-sync', headers=_headers('manager-token'), json=request
+    )
+    assert response.status_code == 200
+    payload = await response.get_json()
+    assert payload['code'] == 0
+    assert payload['data'] == {'git': receipt}
+    app.plugin_connector.git_sync_plugin.assert_awaited_once_with('example', 'secure-plugin', token='', **request)

@@ -1,6 +1,6 @@
 """Crawler-visible preview for the hosted Cloud frontend only."""
 
-CLOUD_IMAGE = 'https://cloud.langbot.app/social/cloud-v3.png'
+CLOUD_IMAGE = 'https://cloud.langbot.app/social/cloud-v4.png'
 
 
 def cloud_preview_html(html: str, hostname: str) -> str:

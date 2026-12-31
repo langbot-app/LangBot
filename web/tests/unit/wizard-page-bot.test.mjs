@@ -69,7 +69,7 @@ test('wizard Runner recovery waits for the matching plugin registration without 
       },
     ],
   };
-  const httpClient = {
+  const backendClient = {
     getAsyncTask: async (id) => {
       calls.push(['task', id]);
       return { runtime: { done: ++polls >= 2 } };
@@ -86,8 +86,7 @@ test('wizard Runner recovery waits for the matching plugin registration without 
   const api = load(
     'app/home/agents/runner-marketplace.ts',
     {
-      '@/app/infra/http/HttpClient': { httpClient },
-      '@/app/infra/http': {},
+      '@/app/infra/http': { backendClient },
       '@/app/infra/http/workspaceContext': {
         getActiveWorkspaceUuid: () => workspace,
       },
@@ -137,8 +136,8 @@ test('wizard installation opts into backend confirmation while ordinary installa
     const api = load(
       'app/home/agents/runner-marketplace.ts',
       {
-        '@/app/infra/http/HttpClient': {
-          httpClient: {
+        '@/app/infra/http': {
+          backendClient: {
             installPluginFromMarketplace: async (...args) => {
               requests.push(args);
               return { task_id: 12 };
@@ -147,7 +146,6 @@ test('wizard installation opts into backend confirmation while ordinary installa
             getGeneralPipelineMetadata: async () => ({ configs: [configTab] }),
           },
         },
-        '@/app/infra/http': {},
         '@/app/infra/http/workspaceContext': {
           getActiveWorkspaceUuid: () => 'workspace',
         },

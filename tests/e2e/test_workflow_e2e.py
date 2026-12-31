@@ -461,6 +461,83 @@ def test_workflow_crud_copy_test_and_rbac(workflow_http_client: httpx.Client, wo
         _data(client.delete(f'{WORKFLOWS}/{workflow_uuid}', headers=owner))
 
 
+def test_workflow_version_is_scoped_to_its_workflow_and_survives_edits(workflow_http_client, workflow_auth):
+    client = workflow_http_client
+    owner = workflow_auth['owner_headers']
+    paths = []
+    try:
+        for destination in ('North', 'South'):
+            graph = _echo_counter_graph()
+            graph['nodes'][-1]['config']['content'][0]['text'] = destination
+            payload = {'name': destination, 'graph': graph}
+            workflow = _data(client.post(WORKFLOWS, headers=owner, json=payload))['workflow']
+            paths.append(f'{WORKFLOWS}/{workflow["uuid"]}')
+
+        _data(client.put(paths[0], headers=owner, json={'name': 'Moved', 'graph': _echo_counter_graph()}))
+        for path, destination in zip(paths, ('North', 'South'), strict=True):
+            saved = _data(client.get(f'{path}/versions/1', headers=owner))['version']
+            assert (saved['version'], saved['name']) == (1, destination)
+            assert saved['graph']['nodes'][-1]['config']['content'][0]['text'] == destination
+        latest = _data(client.get(f'{paths[0]}/versions/2', headers=owner))['version']
+        assert latest['name'] == 'Moved'
+        # A single start with no trigger is stored as a message trigger.
+        expected = _echo_counter_graph()
+        expected['nodes'][0]['config'] = {'type': 'message'}
+        assert latest['graph'] == expected
+    finally:
+        for path in paths:
+            _data(client.delete(path, headers=owner))
+
+
+def test_workflow_table_detail_tracks_row_count_after_each_write(workflow_http_client, workflow_auth):
+    client = workflow_http_client
+    owner = workflow_auth['owner_headers']
+    tables = f'{WORKFLOWS}/_/tables'
+    columns = [{'key': 'team', 'label': 'Team', 'type': 'text'}]
+    created = _data(client.post(tables, headers=owner, json={'name': 'Roster', 'columns': columns}))['table']
+    path = f'{tables}/{created["uuid"]}'
+
+    def count():
+        table = _data(client.get(path, headers=owner))['table']
+        assert table['uuid'] == created['uuid']
+        assert table['columns'] == columns
+        return table['row_count']
+
+    try:
+        assert count() == 0
+        ids = []
+        for team in ('North', 'South'):
+            row = _data(client.post(f'{path}/rows/add', headers=owner, json={'values': {'team': team}}))['row']
+            ids.append(row['id'])
+            assert count() == len(ids)
+        _data(client.post(f'{path}/rows/delete', headers=owner, json={'row_id': ids[0]}))
+        assert count() == 1
+        remaining = _data(client.post(f'{path}/rows/query', headers=owner, json={}))['rows']
+        assert [(row['id'], row['values']) for row in remaining] == [(ids[1], {'team': 'South'})]
+    finally:
+        _data(client.delete(path, headers=owner))
+
+
+async def _wait_workflow_ingress(client, owner, row, deadline):
+    """A workflow can finish before its conversation and final ingress route commit."""
+    while time.monotonic() < deadline:
+        trace = _data(await client.get(f'/api/v1/monitoring/executions/{row["source"]}/{row["id"]}', headers=owner))
+        if row['source'] == 'workflow':
+            assert [step['node_id'] for step in trace['steps']] == ['start', 'remember', 'reply'], trace
+            roots = [item for item in trace['pages']['related']['items'] if item['source'] == 'pipeline']
+            if roots:
+                (row,) = roots
+                continue
+        else:
+            # The pipeline input page also includes a message. Match only its ingress event.
+            (event,) = [item for item in trace['pages']['inputs']['items'] if item['id'] == trace['row']['event_id']]
+            metadata = event['metadata']
+            if metadata['status'] != 'running' and 'routes' in metadata:
+                return metadata
+        await asyncio.sleep(0.1)
+    pytest.fail(f'Missing conversation or final ingress route for {row["source"]}/{row["id"]}')
+
+
 def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
     workflow_http_client: httpx.Client,
     workflow_base_url: str,
@@ -567,28 +644,24 @@ def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
                     await asyncio.sleep(0.1)
                 assert len(delivered) >= 2 and dropped, (delivered, dropped)
 
-                traces = [
-                    _data(
-                        await aclient.get(f'/api/v1/monitoring/executions/{row["source"]}/{row["id"]}', headers=owner)
-                    )
-                    for row in [*delivered, dropped[0]]
-                ]
-                trace_blob = json.dumps(traces)
-                assert all(
-                    [step['node_id'] for step in trace['steps']] == ['start', 'remember', 'reply']
-                    for trace in traces[:-1]
-                )
-                related = [
-                    item
-                    for trace in traces[:-1]
-                    for item in trace['pages']['related']['items']
-                    if item['source'] == 'pipeline'
-                ]
-                policy_traces = [
-                    _data(await aclient.get(f'/api/v1/monitoring/executions/pipeline/{item["id"]}', headers=owner))
-                    for item in related
-                ]
-                assert 'long_text' in json.dumps(policy_traces) and 'message_policy' in trace_blob
+                assert len(delivered) == 2 and len(dropped) == 1
+                assert {row['session_id'] for row in delivered} == {'person_10001', 'group_20001'}
+                for row in delivered:
+                    metadata = await _wait_workflow_ingress(aclient, owner, row, deadline)
+                    assert metadata['status'] == 'completed', metadata
+                    assert metadata['routes'][0]['status'] == 'delivered', metadata
+                    if row['session_id'] == 'group_20001':
+                        assert any(
+                            action['kind'] == 'long_text' and action['strategy'] == 'forward'
+                            for decision in metadata['policy_events']
+                            if decision['type'] == 'output'
+                            for action in decision['actions']
+                        ), metadata
+
+                assert dropped[0]['session_id'] == 'person_10001' and dropped[0]['policy_item'] == 'rate-limit'
+                blocked = await _wait_workflow_ingress(aclient, owner, dropped[0], deadline)
+                assert blocked['status'] == 'ignored', blocked
+                assert blocked['routes'][0]['failure_code'] == 'message_policy', blocked
 
         asyncio.run(_drive())
 

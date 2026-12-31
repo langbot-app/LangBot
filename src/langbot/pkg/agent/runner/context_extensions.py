@@ -196,7 +196,7 @@ def _plugin_assignment(task, adapter, resources, settings, kb_owners, ap):
         and creator.sandbox_scope
         and creator.sandbox_scope == adapter.get('_sandbox_scope')
         and not task.trigger_depth
-        and task.trigger_source in {'schedule', 'retry', 'manual'}
+        and task.trigger_source in {'schedule', 'retry', 'manual', 'delegation'}
     ):
         # The plugin projects the goal and step at dispatch. Never parse a
         # formatted prompt or accept a lookup string from the public event.

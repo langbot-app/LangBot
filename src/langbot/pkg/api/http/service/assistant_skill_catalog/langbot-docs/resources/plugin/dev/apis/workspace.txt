@@ -8,6 +8,20 @@ Plugins may explicitly request `artifact.create`, `artifact.get`, `artifact.read
 These Artifacts belong to the installation UUID, not the plugin's author/name, an account or a run. Every operation rechecks the current enabled installation and effective grants; a revoked grant or reinstallation with a new UUID cannot access old assets. Knowing an ID or retaining it does not share access. Account uploads, Skill sources and run handles cannot be imported through these plugin operations. `artifact.skill_resource.create` and `artifact.publication.get/set/disable` remain account/API-key only. See Artifact API.
 For the JSON RPC path, create with `filename`, `content_base64`, optional `mime_type` and `ttl_seconds`. The decoded input is limited to 256 KiB; plugin raw reads use the same 256 KiB ceiling and return `metadata` plus `content_base64`. Prefer `read_content` for bounded text/structured media. This smaller transport limit does not change existing authenticated HTTP upload/download contracts. Retain/release concern this installation's pin; deletion refuses active business references.
 
+## Delegate to a saved Agent
+Use the installation proxy and a Runner that supports `schedule.triggered`. Save an attempt ID and the exact instruction before submitting. A successful submission returns `run_id` and `status` without creating a schedule.
+```python
+api = self.plugin.workspace
+submitted = await api.call(
+    "agent.delegation.submit",
+    request_id=attempt_id,
+    action_spec={"type": "agent", "agent_uuid": agent_id, "prompt_template": instruction},
+)
+receipt = await api.call("agent.delegation.receipt", request_id=attempt_id)
+```
+After a lost response, query the same ID. An identical submission returns the original Run while its ledger record exists. A new attempt needs a new ID. Poll until `completed`, `failed`, `cancelled` or `timeout`. The optional `timeout_seconds` includes queue time and accepts 1–86,400 seconds. It defaults to 300. The receipt returns up to 20,000 characters of final assistant text in `result_summary` and flags a longer answer with `truncated`. `agent.delegation.cancel` accepts the same `request_id`. Check the final status after cancellation.
+Request tools with `requested_tools`. Core checks the saved Agent and current installation grants. Use `sandbox_scope` with `schedule.sandbox` to reuse a trusted directory. For files, omit the scope and set `private_files=True` or select `artifact_ids` in `action_spec`. Grant `artifact.get`, `artifact.read`, `artifact.retain` and `artifact.release`. Each file run has its own directory. Only outputs explicitly published with `ctx.commit_run_files()` to this installation appear in `output_artifact_ids`. Release saved outputs when finished. If file access is revoked, the receipt withholds the answer and file IDs.
+
 ## Calling an operation
 From any component, use `self.plugin.workspace`. Each operation has a typed method named after its ID:
 ```python

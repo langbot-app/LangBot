@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, RefreshCw } from 'lucide-react';
 import AgentRunTimeline, { isReplyStep, isMockStep } from './AgentRunTimeline';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type {
   AgentPlatformTool,
   ProcessorRun,
@@ -80,7 +80,7 @@ export default function AgentMonitoringTab({
     if (listBusy.current) return;
     listBusy.current = true;
     try {
-      const page = await httpClient.getProcessorRuns(agentId);
+      const page = await backendClient.getProcessorRuns(agentId);
       if (!alive.current) return;
       setRuns((current) => {
         const merged = new Map(page.items.map((run) => [run.run_id, run]));
@@ -122,7 +122,7 @@ export default function AgentMonitoringTab({
     setPaging(false);
     setTraceError(false);
     traceBusy.current = false;
-    void httpClient
+    void backendClient
       .getProcessorRunEvents(agentId, selectedId)
       .then((page) => {
         if (generation.current !== version) return;
@@ -147,7 +147,7 @@ export default function AgentMonitoringTab({
     traceBusy.current = true;
     setPaging(true);
     try {
-      const page = await httpClient.getProcessorRunEvents(
+      const page = await backendClient.getProcessorRunEvents(
         agentId,
         selectedId,
         eventCursor ?? events.at(-1)?.sequence,
@@ -189,7 +189,7 @@ export default function AgentMonitoringTab({
     listBusy.current = true;
     setLoading(true);
     try {
-      const page = await httpClient.getProcessorRuns(agentId, cursor);
+      const page = await backendClient.getProcessorRuns(agentId, cursor);
       if (!alive.current) return;
       setRuns((current) => [
         ...new Map(

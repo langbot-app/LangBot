@@ -265,9 +265,14 @@ image bytes. Uploads still have independent Artifact IDs, owners and file bindin
 Ordinary uploads and previously stored images retain their original storage identities.
 Pruning removes only file bindings unused by all three remaining revisions. The final
 durable holder's release starts the usual expiration grace period. Collection checks
-for other Artifacts referencing the same bytes under a content row lock. An unreferenced
-external locator moves to a unique retry key before deletion, so a concurrent re-upload
-cannot reuse a pending deletion. No backfill or new database table is required.
+for other Artifacts referencing the same bytes under a content row lock. On PostgreSQL,
+a publisher reusing an image holds a key-share lock until the new Artifact commits.
+This also applies when a concurrent insert wins after the initial lookup. If collection
+has already removed or retired that row, the publisher retries the insert with the
+same bytes or uploaded object, up to three insert attempts in total. Only a confirmed
+duplicate is discarded on commit. An unreferenced external locator moves to a unique
+retry key before deletion, so a concurrent re-upload cannot reuse a pending deletion.
+No backfill or new database table is required.
 
 A Workspace reader can download a retained original through
 `GET /api/v1/knowledge/bases/{kb_uuid}/files/{file_id}/original` with

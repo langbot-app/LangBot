@@ -10,6 +10,11 @@ import shlex
 import subprocess
 import sys
 
+if __package__:
+    from .ci_web import command as web_command, select_web
+else:
+    from ci_web import command as web_command, select_web
+
 
 ROOT = Path(__file__).resolve().parents[1]
 UNIT_AREAS = {
@@ -252,7 +257,12 @@ def build_plan():
     )
     receiver_changed = heartbeat or any(path.startswith(RECEIVER_INPUTS) for path in paths)
     # Keep a focused browser or receiver check independent of the unit/coverage job.
-    startup_lanes = ['browser', 'startup'] if full_e2e else (['browser'] if flags['frontend'] else [])
+    browser_groups = 'all'
+    if flags['frontend'] and not unit:
+        browser_groups = select_web(paths, os.environ.get('GITHUB_EVENT_NAME'))['groups']
+    startup_lanes = (
+        ['browser', 'startup'] if full_e2e else (['browser'] if flags['frontend'] and browser_groups else [])
+    )
     sweep = os.environ.get('GITHUB_EVENT_NAME') != 'pull_request' or not paths or not PYTHON_INPUTS.isdisjoint(paths)
     if (full_e2e and sweep) or (unit and receiver_changed):
         startup_lanes.extend(['telemetry', 'permissions'])
@@ -269,7 +279,7 @@ def build_plan():
         'test': unit,
         'unit-shards': full_unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'sqlalchemy-compat': flags['compatibility'] or flags['persistence'],
-        'integration': unit and integration == FULL[1],
+        'integration': unit and bool(integration),
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'postgres-contracts': heartbeat or flags['persistence'] or flags['permissions'] or flags['compatibility'],
         'scheduled-tasks-contracts': scheduled_tasks,
@@ -291,8 +301,9 @@ def build_plan():
         'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
         'full_e2e': full_e2e,
         'startup_lanes': startup_lanes,
+        'browser_groups': browser_groups if 'browser' in startup_lanes else [],
         'unit_targets': targets,
-        'integration_targets': [] if plan['integration'] else integration,
+        'integration_targets': integration if plan['integration'] else [],
     }
 
 
@@ -464,9 +475,22 @@ def suggest(paths):
             'tests/unit_tests/workflow/test_shared_sandbox.py',
             'tests/integration/box/test_box_integration.py::test_workflow_agent_and_code_share_one_sandbox_generation',
         )
-    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/', 'plugins/misc/AgenticRAG/'):
+    if touches('src/langbot/pkg/persistence/retire_agentic_rag.py'):
+        pytest('Check workspace cutover and rollback.', 'tests/integration/persistence/test_retire_agentic_rag.py')
+    if touches('src/langbot/pkg/agent/runner/knowledge_'):
         pytest(
-            'Check revised support documents, automatic retrieval and explicit AgenticRAG tool calls.',
+            'Verify Core lookup and independent third-party tools.',
+            'tests/unit_tests/agent/test_knowledge_lookup.py',
+            'tests/e2e/test_agentic_rag_compatibility.py',
+        )
+    if touches(
+        'src/langbot/pkg/agent/runner/knowledge_',
+        'src/langbot/pkg/rag/',
+        'plugins/KnowledgeEngine/LangRAG/',
+        'plugins/Runner/LocalAgent/',
+    ):
+        pytest(
+            'Check revised support documents, automatic retrieval and explicit knowledge tool calls.',
             'tests/e2e/test_knowledge_customer_journey.py',
         )
     if 'box' in lanes and touches(
@@ -490,6 +514,8 @@ def suggest(paths):
     if touches(
         'src/langbot/pkg/storage/artifact_references.py',
         'src/langbot/pkg/agent/runner/handoff.py',
+        'src/langbot/pkg/agent/assignment.py',
+        'src/langbot/pkg/agent/delegation.py',
         'src/langbot/pkg/utils/execution_lease.py',
         'src/langbot/pkg/workspace/service.py',
         'tests/unit_tests/agent/test_handoff_',
@@ -504,11 +530,25 @@ def suggest(paths):
     ):
         pytest(
             'Check durable event admission, lease takeover, file ownership and result recovery.',
+            'tests/unit_tests/agent/test_delegation.py',
             'tests/unit_tests/agent/test_handoff_ledger.py',
             'tests/unit_tests/agent/test_handoff_workers.py',
             'tests/integration/storage/test_event_handoff.py',
             'tests/integration/storage/test_event_sources.py',
             'tests/integration/storage/test_eba_artifacts.py',
+        )
+    if touches(
+        'src/langbot/pkg/agent/assignment.py',
+        'src/langbot/pkg/agent/delegation.py',
+        'src/langbot/pkg/agent/runner/handoff.py',
+        'src/langbot/pkg/api/application/plugin_permissions.py',
+    ):
+        pytest(
+            'Check delegation through installed plugin identities with LANGBOT_PERMISSION_E2E=1.',
+            'tests/integration/api/test_plugin_permission_lifecycle.py',
+            'tests/integration/api/test_application_foundation.py',
+            '--required-suite',
+            'p0_permissions',
         )
     task_files = touches(
         'src/langbot/pkg/agent/runner/run_ledger_store.py',
@@ -558,6 +598,7 @@ def suggest(paths):
         )
     if touches(
         'src/langbot/pkg/box/assistant.py',
+        'src/langbot/pkg/box/workspace_service.py',
         'src/langbot/pkg/box/checkpoint',
         'src/langbot/pkg/api/application/assistant_operations.py',
         'src/langbot/pkg/api/http/controller/groups/assistant.py',
@@ -565,9 +606,11 @@ def suggest(paths):
         'sdk/src/langbot_plugin/box/workspace_',
         'sdk/src/langbot_plugin/box/managed_files.py',
         'tests/unit_tests/box/test_workspace_checkpoints.py',
+        'tests/unit_tests/box/test_workspace_providers.py',
         'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         'sdk/tests/box/test_managed_workspace_checkpoint.py',
         'sdk/tests/box/test_workspace_checkout.py',
+        'sdk/tests/box/test_workspace_operations.py',
     ):
         notes.append(
             'For checkpoint tests on Linux, prepare Core with uv sync --dev --frozen --extra opensandbox '
@@ -577,12 +620,13 @@ def suggest(paths):
         pytest(
             'Verify administrator file checkout, branch retention, sparse handoff and managed pool recovery.',
             'tests/unit_tests/box/test_workspace_checkpoints.py',
+            'tests/unit_tests/box/test_workspace_providers.py',
             'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         )
         commands.append(
             {
                 'command': 'cd sdk && uv run --no-sync pytest -q -rs tests/box/test_managed_workspace_checkpoint.py '
-                'tests/box/test_workspace_checkout.py',
+                'tests/box/test_workspace_checkout.py tests/box/test_workspace_operations.py',
                 'reason': 'Exercise managed pools and guarded local checkout with SDK development dependencies.',
             }
         )
@@ -624,6 +668,27 @@ def suggest(paths):
             '--required-suite',
             'shared_provider_concurrency',
         )
+    if touches(
+        'plugins/misc/AgentTeam/',
+        'src/langbot/pkg/agent/delegation.py',
+        'src/langbot/pkg/agent/runner/handoff.py',
+        'src/langbot/pkg/agent/schedule_executor.py',
+        'src/langbot/pkg/api/http/service/agent.py',
+        'src/langbot/pkg/api/application/plugin_permissions.py',
+        'tests/manual/agent_team_',
+    ):
+        pytest(
+            'Check direct delegation from the installed board, private results and schedule isolation.',
+            'tests/e2e/test_agent_team_delegation.py',
+        )
+        pytest(
+            'Run installed review, feedback, tool revocation and sandbox journeys with LANGBOT_PERMISSION_E2E=1 '
+            'and the python:3.12-alpine Docker image cached.',
+            'tests/manual/agent_team_board.py',
+            'tests/manual/agent_team_memory.py',
+            '--required-suite',
+            'agent_team_journey',
+        )
     if touches(*SCHEDULED_RUNNER_PATHS):
         pytest(
             'Check installed scheduled Runners. Set LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1 and '
@@ -656,7 +721,213 @@ def suggest(paths):
         pytest('LocalAgent tool, ledger, RAG and Box contracts require Docker.', '--required-suite', 'local_agent')
     if 'persistence' in lanes:
         notes.append('Check migrations on SQLite and a disposable PostgreSQL database. See test-migrations.yml.')
-    if 'frontend' in lanes or touches(
+    # Daily exercises paths outside the three installed PR groups. Make those
+    # groups directly replayable when their UI, fixture or plugin changes.
+    groups = 'src/langbot/pkg/api/http/controller/groups/'
+    account_panel = 'web/src/app/home/components/account-settings-dialog/AccountSettingsPanel.tsx'
+    login = 'web/src/app/login/'
+    password = 'web/src/app/home/components/password-change-dialog/'
+    space_login = (
+        'web/src/app/auth/space/',
+        'web/tests/daily/space-login.ts',
+        'tests/daily/browser_connected.py',
+        groups + 'user.py',
+    )
+    peer = 'tests/daily/peer_core.py'
+    daily_browser = {
+        'editors': (
+            'web/src/app/home/knowledge/page.tsx',
+            'web/src/app/home/components/models-dialog/component/provider-form/ProviderForm.tsx',
+            'web/src/app/home/knowledge/components/kb-form/KBForm.tsx',
+            'web/src/app/home/workflows/WorkflowDetailContent.tsx',
+            'web/src/app/home/schedules/ScheduleEditor.tsx',
+            'web/src/app/home/workflows/history/VersionsDialog.tsx',
+            'src/langbot/pkg/api/http/controller/groups/provider/providers.py',
+            'src/langbot/pkg/api/http/controller/groups/knowledge/base.py',
+            'src/langbot/pkg/api/http/controller/groups/workflows/workflows.py',
+            'src/langbot/pkg/api/http/controller/groups/schedules.py',
+            'src/langbot/pkg/api/http/service/provider.py',
+            'src/langbot/pkg/api/http/service/knowledge.py',
+            'src/langbot/pkg/api/http/service/workflow.py',
+            'src/langbot/pkg/api/http/service/schedule.py',
+            'src/langbot/pkg/persistence/repositories/schedule.py',
+            'web/tests/daily/http-bot.ts',
+            'web/src/app/home/components/entity-basic-info/EntityBasicInfoDialog.tsx',
+            'web/src/app/home/bots/BotDetailContent.tsx',
+            'web/src/app/home/bots/components/bot-form/BotForm.tsx',
+            'web/src/app/home/pipelines/PipelineDetailContent.tsx',
+            'web/src/app/home/pipelines/components/pipeline-form/PipelineFormComponent.tsx',
+            'web/src/app/home/pipelines/components/pipeline-extensions/PipelineExtension.tsx',
+            groups + 'platform/bots.py',
+            groups + 'pipelines/pipelines.py',
+            'src/langbot/pkg/api/http/service/bot.py',
+            'src/langbot/pkg/api/http/service/pipeline.py',
+            'src/langbot/pkg/api/http/service/config_revision.py',
+            'web/src/app/home/plugins/components/plugin-installed/plugin-form/',
+            'web/src/app/infra/http/BackendClient.ts',
+            'src/langbot/pkg/plugin/connector.py',
+            groups + 'plugins.py',
+            'tests/daily/browser_pluginpages.py',
+        ),
+        'accounts': (account_panel, login, groups + 'user.py'),
+        'authenticator': (
+            account_panel,
+            login,
+            'web/src/app/home/components/account-settings-dialog/Totp',
+            groups + 'user.py',
+        ),
+        'registration': (password, 'web/src/app/register/', 'web/src/app/reset-password/', groups + 'user.py'),
+        'spaceinit': (*space_login, login, password),
+        'connected': (
+            *space_login,
+            account_panel,
+            peer,
+            'tests/daily/mcp_peer.py',
+            'web/src/app/home/components/space-share/Share',
+            'web/src/app/home/workflows/market/ShareWorkflowDialog.tsx',
+            'web/src/app/home/plugins/components/plugin-installed/PluginSpaceUploadDialog.tsx',
+            'src/langbot/pkg/api/http/service/space_share.py',
+            groups + 'space_share.py',
+        ),
+        'devices': (
+            peer,
+            'tests/daily/device_peer.py',
+            'web/src/app/home/components/models-dialog/component/provider-form/useCodexLogin.ts',
+            groups + 'provider/providers.py',
+        ),
+        'catalog': (
+            peer,
+            'tests/daily/catalog_peer.py',
+            'web/src/app/home/add-extension/',
+            'web/src/app/home/agents/runner-marketplace.ts',
+            'web/src/app/home/components/home-sidebar/HomeSidebar.tsx',
+            groups + 'plugins.py',
+            groups + 'skills.py',
+        ),
+        'chatmigration': (
+            'tests/daily/browser_platform.py',
+            'web/src/app/home/pipelines/PipelineMigration.tsx',
+            groups + 'pipelines/migration.py',
+        ),
+        'platform': (
+            'web/src/app/home/bots/components/bot-menu/WxoaMenuEditor.tsx',
+            'web/src/app/home/bots/components/bot-session/SessionPushWebhooks.tsx',
+            'web/src/app/home/components/upgrade-checks/',
+            groups + 'platform/bots.py',
+        ),
+        'commands': (
+            peer,
+            'tests/daily/commands_peer.py',
+            'web/src/app/home/bots/components/bot-form/PlatformCommandRegistration.tsx',
+            'src/langbot/pkg/platform/command_registration.py',
+            groups + 'platform/commands.py',
+        ),
+        'discovery': (
+            'web/src/app/wizard/',
+            'web/src/app/home/components/model-availability/',
+            'web/src/app/home/components/dynamic-form/ToolResourceSelectors.tsx',
+            groups + 'resources/tools.py',
+            groups + 'system.py',
+        ),
+        'sandbox': (
+            'web/src/app/home/components/assistant/AssistantSandbox.tsx',
+            'web/src/app/home/components/workspace-settings/ExecutionEnvironmentPanel.tsx',
+            'web/src/app/home/monitoring/components/overview-cards/SystemStatusCards.tsx',
+            groups + 'box.py',
+            groups + 'workspaces.py',
+        ),
+        'sharing': (
+            'web/src/app/home/components/space-share/PromptLibrary',
+            'web/src/app/home/components/space-share/SharePromptDialog.tsx',
+            'web/src/app/home/components/space-share/ShareToSpaceDialog.tsx',
+            'web/src/app/home/workflows/market/ShareWorkflowDialog.tsx',
+            'src/langbot/pkg/api/http/service/space_share.py',
+            groups + 'space_share.py',
+        ),
+        'restore': (
+            'web/src/app/home/plugins/components/plugin-tombstone/',
+            'web/src/app/home/plugins/components/plugin-installed/PluginSpaceUploadDialog.tsx',
+            'src/langbot/pkg/plugin/tombstone.py',
+            'tests/daily/browser_pluginpages.py',
+            groups + 'plugins.py',
+            'plugins/misc/FAQManager/',
+        ),
+        'sequences': ('web/src/app/home/pipelines/',),
+        'survey': (
+            'web/src/app/home/components/survey/',
+            'web/src/app/home/components/home-sidebar/FeedbackPopover.tsx',
+            'src/langbot/pkg/survey/',
+            groups + 'survey.py',
+            'web/tests/daily/http-bot.ts',
+        ),
+        'assistant': (
+            'web/src/app/home/components/assistant/',
+            groups + 'assistant.py',
+            'src/langbot/pkg/api/http/service/assistant',
+        ),
+        'bot': (
+            'web/tests/daily/http-bot.ts',
+            'web/src/app/home/bots/',
+            'web/src/app/home/monitoring/',
+            groups + 'session_push.py',
+            'src/langbot/pkg/api/http/service/session_push.py',
+        ),
+        'console': (
+            'web/src/app/home/components/home-sidebar/FeedbackPopover.tsx',
+            'web/src/app/home/pipelines/components/pipeline-form/',
+            'web/src/app/login/',
+            'web/src/app/auth/',
+            'web/src/app/wizard/',
+            'web/src/app/reset-password/',
+            'web/src/app/register/',
+        ),
+        'workspace': (
+            'web/src/app/workspaces/',
+            'web/src/app/invitations/',
+            'web/src/app/home/components/workspace-',
+            'web/src/app/home/components/alerts/',
+            'web/src/app/home/components/settings-dialog/',
+            groups + 'alerts.py',
+        ),
+        'media': ('web/src/app/home/pipelines/components/debug-dialog/',),
+        'extensions': (
+            'web/src/app/home/components/space-share/ShareSkillDialog.tsx',
+            'web/src/app/home/components/space-share/ShareMCPDialog.tsx',
+            'web/src/app/home/components/space-share/ShareToSpaceDialog.tsx',
+            'web/src/app/home/mcp/',
+            'web/src/app/home/skills/',
+            'web/src/app/home/agents/',
+            'web/src/app/home/add-extension/',
+        ),
+        'pluginpages': (
+            'web/src/app/home/plugin-pages/',
+            'web/src/app/home/plugins/',
+            'web/src/app/home/add-extension/',
+            groups + 'plugins.py',
+            'plugins/misc/FAQManager/',
+        ),
+    }
+    for name, prefixes in daily_browser.items():
+        if touches(*prefixes, f'web/tests/daily/{name}.spec.ts', f'tests/daily/browser_{name}.py'):
+            pytest(
+                'Check the affected Daily journey with the built WebUI, Chromium and local services.',
+                f'tests/daily/test_browser_journeys.py::test_browser_roundtrip[{name}]',
+            )
+    web = select_web(paths)
+    if web['mode'] == 'focused':
+        for kind in ('unit', 'browser'):
+            commands.append(
+                {
+                    'command': 'cd web && ' + shlex.join(web_command(web, kind)),
+                    'reason': 'Replay the frontend checks selected from the complete PR diff.',
+                }
+            )
+        if web['groups']:
+            pytest(
+                'Check the affected installed browser journeys with the built WebUI.',
+                *(f'tests/daily/test_browser_journeys.py::test_browser_roundtrip[{name}]' for name in web['groups']),
+            )
+    elif 'frontend' in lanes or touches(
         'src/langbot/pkg/workflow/', 'src/langbot/pkg/rag/', 'plugins/Runner/LocalAgent/'
     ):
         pytest(
@@ -682,7 +953,14 @@ def suggest(paths):
                 'reason': 'Observe affected known-bad controls. Inspect the target failing assertions and restored results.',
             }
         )
-    return {'paths': paths, 'lanes': sorted(lanes), 'commands': commands, 'notes': notes, 'invariants': affected}
+    return {
+        'paths': paths,
+        'lanes': sorted(lanes),
+        'commands': commands,
+        'notes': notes,
+        'invariants': affected,
+        'web': web,
+    }
 
 
 def main():

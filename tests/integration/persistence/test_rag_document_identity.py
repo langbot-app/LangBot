@@ -981,13 +981,28 @@ async def test_staged_upload_and_interrupted_cleanup(runtime, database, tmp_path
         async with database.begin() as conn:
             assert (await conn.execute(sa.select(KnowledgeTextChunk.document_id))).scalars().all() == ['neighbor']
 
+        counts = []
+
         async def retire(plugin_id, doc_id, kb_id):
             assert doc_id == upload_document_id('neighbor')
-            return await service.vector_delete(CONTEXT, kb_id, [doc_id], plugin_id=plugin_id) == 1
+            counts.append(await service.vector_delete(CONTEXT, kb_id, [doc_id], plugin_id=plugin_id))
+            if len(counts) == 1:
+                raise ConnectionError('lost engine reply after the Host callback')
+            return True
 
         ap.plugin_connector.call_rag_delete_document.side_effect = retire
+        with pytest.raises(RuntimeError, match='retained'):
+            await runtime.delete_file(CONTEXT, 'neighbor')
+        assert (await read_file_row(runtime, 'neighbor'))['status'] == 'completed'
+        assert await service.text_store.search(CONTEXT, 'kb-a', 'neighbor', 5)
+        if embedded:
+            assert (await ap.vector_db_mgr.list_by_filter(CONTEXT, 'kb-a'))[1] == 1
         await runtime.delete_file(CONTEXT, 'neighbor')
+        # LangRAG acknowledges both requests. Only the confirming Host transaction deletes rows.
+        assert counts == [0, 0]
         assert not await service.text_store.search(CONTEXT, 'kb-a', 'neighbor', 5)
+        async with database.begin() as conn:
+            assert not (await conn.execute(sa.select(KnowledgeTextChunk.document_id))).all()
         if embedded:
             assert not (await ap.vector_db_mgr.list_by_filter(CONTEXT, 'kb-a'))[1]
             state, _ = await vector_index.prepare(ap, CONTEXT, 'kb-a', False)

@@ -623,7 +623,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         basename = normalized_name.rsplit('/', 1)[-1]
         if basename.startswith(('gpt-', 'chatgpt-', 'o1', 'o3', 'o4')):
             return 'openai'
-        if basename.startswith('claude-'):
+        # Bedrock model IDs prefix Claude with the vendor and an optional region: us.anthropic.claude-*.
+        if basename.startswith('claude-') or 'anthropic.claude-' in basename:
             return 'anthropic'
         if basename.startswith('deepseek-'):
             return 'deepseek'
@@ -2314,9 +2315,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
                 results = []
                 for r in response.results:
+                    if r.get('index') is None:
+                        continue
                     results.append(
                         {
-                            'index': r.get('index', 0),
+                            'index': r['index'],
                             'relevance_score': r.get('relevance_score', 0.0),
                         }
                     )
@@ -2400,9 +2403,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         raw_results = data.get('results', []) if isinstance(data, dict) else []
         results = []
         for r in raw_results:
+            if r.get('index') is None:
+                continue
             results.append(
                 {
-                    'index': r.get('index', 0),
+                    'index': r['index'],
                     'relevance_score': r.get('relevance_score', r.get('score', 0.0)) or 0.0,
                 }
             )

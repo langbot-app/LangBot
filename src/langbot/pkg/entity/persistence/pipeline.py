@@ -15,6 +15,8 @@ class LegacyPipeline(Base):
         sqlalchemy.ForeignKey('workspaces.uuid', ondelete='CASCADE'),
         nullable=False,
     )
+    config_revision = sqlalchemy.Column(sqlalchemy.String(32), nullable=False, server_default='0')
+    extensions_revision = sqlalchemy.Column(sqlalchemy.String(32), nullable=False, server_default='0')
     name = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
     description = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
     emoji = sqlalchemy.Column(sqlalchemy.String(10), nullable=True, default='⚙️')

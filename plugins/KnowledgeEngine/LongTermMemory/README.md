@@ -224,13 +224,13 @@ Write nothing when the content is not useful or should not be stored:
 
 Correction rule: update L1 for the corrected current fact. If the correction itself is historically important, also write an L2 episode describing the correction. Do not keep contradictory L1 profile values active in parallel.
 
-## Relationship With AgenticRAG
+## Relationship With LocalAgent
 
-When AgenticRAG is enabled together with LongTermMemory:
+When LocalAgent is enabled together with LongTermMemory:
 
 - LongTermMemory removes its own memory KB from naive RAG pre-processing
 - automatic L2 recall is still handled by LongTermMemory itself
-- the same memory KB can still be queried explicitly through AgenticRAG's `query_knowledge` tool
+- the same memory KB can still be queried explicitly through LocalAgent's `knowledge` tool
 
 This avoids duplicate recall while preserving both paths:
 
@@ -535,13 +535,13 @@ So this is not a full failure, but it can waste context and make the prompt nois
 
 `!memory export l2` exports only the current `user_key` scope. `!memory import l2 <json>` also writes only into the current `user_key` scope, regardless of any `user_key` fields included in the JSON. Imported records receive new episode IDs; the original IDs are kept as import metadata for traceability.
 
-### Q9. Will LongTermMemory and AgenticRAG duplicate recall when both are enabled?
+### Q9. Will LongTermMemory and LocalAgent duplicate recall when both are enabled?
 
 No, that duplication is exactly what the current design avoids:
 
 - LongTermMemory removes its own naive RAG pre-processing
 - automatic L2 recall is handled by LongTermMemory
-- deeper ad hoc retrieval can still go through AgenticRAG
+- deeper ad hoc retrieval can still go through LocalAgent
 
 ## Components
 

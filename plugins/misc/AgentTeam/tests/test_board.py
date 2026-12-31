@@ -42,16 +42,34 @@ class Host:
             archive=AsyncMock(return_value=ok({})),
         )
         self.workspace = SimpleNamespace(
-            agent=SimpleNamespace(list=AsyncMock(return_value=ok(self.agents))), schedule=self.schedule
+            agent=SimpleNamespace(list=AsyncMock(return_value=ok(self.agents))),
+            schedule=self.schedule,
+            call=AsyncMock(side_effect=self.delegate),
         )
+
+    def delegate(self, operation, *, request_id, action_spec=None, timeout_seconds=None):
+        if operation == 'agent.delegation.submit':
+            assert timeout_seconds == 900
+            if request_id not in self.tasks:
+                self.tasks[request_id] = {'action_spec': deepcopy(action_spec)}
+                self.runs[request_id] = {'run_id': uuid4().hex, 'status': 'queued'}
+            assert self.tasks[request_id]['action_spec'] == action_spec
+        else:
+            assert operation == 'agent.delegation.receipt' and action_spec is None
+            if request_id not in self.runs:
+                return {'ok': False, 'error': {'code': 'resource_not_found'}}
+        return ok(deepcopy(self.runs[request_id]))
 
     def create(self, schedule_data):
         key = uuid4().hex
         self.tasks[key] = dict(schedule_data, uuid=key, status='active', enabled=True)
         return ok(self.tasks[key])
 
-    def finish(self, status='completed', output='Draft'):
-        key = list(self.tasks)[-1]
+    def finish(self, status='completed', output='Draft', *, key=None):
+        key = key or next(reversed(self.tasks))
+        if key in self.runs and isinstance(self.runs[key], dict):
+            self.runs[key].update(status=status, result_summary=output)
+            return key
         self.tasks[key].update(status='completed', enabled=False)
         self.runs[key] = [{'uuid': 'run', 'status': status, 'result_summary': output, 'trigger_source': 'schedule'}]
         return key
@@ -107,6 +125,26 @@ class Client:
         board = await self.call('card', team=board['teams'][0]['id'], title='Intro', brief='Write a short opening')
         return board['cards'][0]['id']
 
+    async def legacy(self, agent='writer', *, pending=False):
+        """Load an in-flight Agent assignment created before the plugin upgrade."""
+        board = await self.page.plugin.load()
+        card = board['cards'][0]
+        member = next(m for m in board['teams'][0]['members'] if m['id'] == agent)
+        attempt = dict(ref=uuid4().hex, member=member, sandbox_scope='task:' + card['id'], status='submitting')
+        card.update(state='submitting', attempts=[attempt], owner=agent)
+        if not pending:
+            task = self.host.create(
+                {
+                    'name': 'AgentTeam / ' + attempt['ref'],
+                    'schedule_type': 'once',
+                    'action_spec': {'type': 'agent', 'agent_uuid': agent, 'sandbox_scope': attempt['sandbox_scope']},
+                }
+            )['result']
+            attempt.update(schedule=task['uuid'], status='queued')
+            card['state'] = 'running'
+        await self.page.plugin.save(board)
+        self.revision = board['revision']
+
 
 async def test_scope_and_missing_or_duplicate_agents():
     a, b = Client(), Client()
@@ -119,6 +157,7 @@ async def test_scope_and_missing_or_duplicate_agents():
     a.host.agents.pop(0)
     await a.call('dispatch', id=key, agent='writer', error=True)
     a.host.schedule.create.assert_not_called()
+    a.host.workspace.call.assert_not_called()
 
 
 async def test_completion_handoff_and_restart():
@@ -132,10 +171,14 @@ async def test_completion_handoff_and_restart():
     original = c.host.finish()
     board = await c.call('sync')
     assert board['cards'][0]['state'] == 'done'
-    c.host.schedule.archive.assert_awaited_once_with(schedule_uuid=original)
+    attempt = board['cards'][0]['attempts'][0]
+    assert attempt['agent_run'] == c.host.runs[original]['run_id'] and 'schedule' not in attempt
+    c.host.schedule.create.assert_not_awaited()
+    c.host.schedule.archive.assert_not_awaited()
+    c.host.schedule.runs.assert_not_awaited()
     await c.call('status', id=key, state='in_progress')
     await c.call('dispatch', id=key, agent='editor', note='Fact check', include_previous=True)
-    prompt = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']['prompt_template']
+    prompt = c.host.workspace.call.call_args.kwargs['action_spec']['prompt_template']
     assert 'Draft' in prompt and 'Reviewer' in prompt and 'Fact check' in prompt
     c.host.finish(output='Approved')
     done = await c.call('sync')
@@ -152,51 +195,65 @@ async def test_duplicate_click_is_not_dispatched_twice():
     req = PageRequest(endpoint='/dispatch', method='POST', body=data)
     replies = await asyncio.gather(*(c.page.handle_api(req) for _ in range(2)))
     assert sum(r.error is None for r in replies) == 1
-    c.host.schedule.create.assert_awaited_once()
+    c.host.workspace.call.assert_awaited_once()
+    c.host.schedule.create.assert_not_awaited()
 
 
 async def test_lost_response_reconnect_without_resubmitting():
     c = Client()
     key = await c.setup()
 
-    def lose(schedule_data):
-        c.host.create(schedule_data)
-        raise TimeoutError
+    def lose(*args, **kwargs):
+        c.host.delegate(*args, **kwargs)
+        return {'ok': False, 'error': {'code': 'execution_failed'}}
 
-    c.host.schedule.create.side_effect = lose
+    c.host.workspace.call.side_effect = lose
     await c.call('dispatch', id=key, agent='editor', error=True)
     c = Client(c.host)
-    assert (await c.call('board'))['cards'][0]['state'] == 'submitting'
+    c.host.workspace.call.side_effect = c.host.delegate
+    board = await c.call('board')
+    assert board['cards'][0]['state'] == 'running' and '_dispatch' not in str(board)
     await c.call('dispatch', id=key, agent='editor', error=True)
     await c.call('reconcile', id=key, schedule='another', error=True)
-    await c.call('reconcile', id=key, schedule=next(iter(c.host.tasks)))
-    c.host.finish('interrupted')
-    assert (await c.call('sync'))['cards'][0]['state'] == 'failed'
-    c.host.schedule.create.assert_awaited_once()
+    await c.call('unlinked', id=key, confirmed=True, error=True)
+    ref = c.host.finish('cancelled')
+    card = (await c.call('sync'))['cards'][0]
+    assert card['state'] == 'failed' and card['attempts'][0]['agent_run'] == c.host.runs[ref]['run_id']
+    assert '_dispatch' not in json.loads(c.host.storage[KEY])['cards'][0]['attempts'][0]
+    assert [call.args[0] for call in c.host.workspace.call.await_args_list] == [
+        'agent.delegation.submit',
+        'agent.delegation.receipt',
+    ]
+    await c.call('dispatch', id=key, agent='editor')
+    assert len(c.host.tasks) == 2 and next(reversed(c.host.tasks)) != ref
+    c.host.schedule.create.assert_not_awaited()
 
 
 async def test_archive_failure_never_loses_result_or_repeats_run():
     c = Client()
     key = await c.setup()
-    await c.call('dispatch', id=key, agent='writer')
+    await c.legacy()
     c.host.finish(output='a' * 4001)
     c.host.schedule.archive.side_effect = [TimeoutError(), ok({})]
     board = await c.call('sync')
     assert board['unavailable'] == [key]
     assert board['cards'][0]['state'] == 'done'
     assert board['cards'][0]['attempts'][0]['truncated']
+    c = Client(c.host)
     assert not (await c.call('sync'))['unavailable']
+    c.host.schedule.archive.assert_awaited_with(schedule_uuid=next(iter(c.host.tasks)))
+    c.host.workspace.call.assert_not_awaited()
     await c.call('status', id=key, state='todo')
     await c.call('dispatch', id=key, agent='editor')
-    prompt = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']['prompt_template']
+    prompt = c.host.workspace.call.call_args.kwargs['action_spec']['prompt_template']
     assert 'aaaa' not in prompt
-    assert c.host.schedule.create.await_count == 2
+    c.host.schedule.create.assert_not_awaited()
 
 
 async def test_changed_task_is_never_archived():
     c = Client()
-    key = await c.setup()
-    await c.call('dispatch', id=key, agent='writer')
+    await c.setup()
+    await c.legacy()
     schedule = c.host.finish()
     c.host.tasks[schedule]['name'] = 'other'
     assert (await c.call('sync'))['cards'][0]['state'] == 'failed'
@@ -206,11 +263,12 @@ async def test_changed_task_is_never_archived():
 async def test_grant_failure_and_malformed_storage():
     c = Client()
     key = await c.setup()
-    c.host.schedule.create.side_effect = None
-    c.host.schedule.create.return_value = {'ok': False, 'error': {'code': 'permission_denied'}}
+    c.host.workspace.call.side_effect = None
+    c.host.workspace.call.return_value = {'ok': False, 'error': {'code': 'permission_denied'}}
     board = await c.call('dispatch', id=key, agent='writer')
     assert board['cards'][0]['attempts'][0]['reason'] == 'permission_denied'
     assert json.loads(c.host.storage[KEY])['cards'][0]['state'] == 'failed'
+    c.host.schedule.create.assert_not_awaited()
     c.host.storage[KEY] = b'{'
     await c.call('board', error=True)
     assert c.host.storage[KEY] == b'{'
@@ -219,14 +277,12 @@ async def test_grant_failure_and_malformed_storage():
 async def test_ignore_manual_trigger_and_recover_missing_acknowledgement():
     c = Client()
     key = await c.setup()
-    c.host.schedule.create.side_effect = TimeoutError
-    await c.call('dispatch', id=key, agent='writer', error=True)
+    await c.legacy(pending=True)
     await c.call('board')
     await c.call('unlinked', id=key, error=True)
     await c.call('unlinked', id=key, confirmed=True)
-    c.host.schedule.create.assert_awaited_once()
-    c.host.schedule.create.side_effect = c.host.create
-    await c.call('dispatch', id=key, agent='writer')
+    c.host.workspace.call.assert_not_awaited()
+    await c.legacy()
     schedule = c.host.finish(output='Assigned')
     c.host.runs[schedule].insert(
         0,
@@ -258,16 +314,44 @@ async def prepare_team(client):
 
 
 def complete_job(client, job, output, status='completed'):
-    key = job['attempts'][-1]['schedule']
-    client.host.tasks[key].update(enabled=False, status='completed')
-    client.host.runs[key] = [
-        {
-            'trigger_source': 'schedule',
-            'status': status,
-            'uuid': uuid4().hex,
-            'result_summary': json.dumps(output) if isinstance(output, dict) else output,
-        }
-    ]
+    key = job['attempts'][-1]['ref']
+    client.host.finish(status, json.dumps(output) if isinstance(output, dict) else output, key=key)
+
+
+async def test_rebuilding_a_dependent_step_drops_its_previous_revision_context():
+    c = Client()
+    c.page.plugin.get_config = lambda: {'max_revisions': 2}
+    key = await prepare_team(c)
+    board = await c.call('coordinate', id=key, confirmed=True)
+
+    async def finish(job, output):
+        complete_job(c, job, output)
+        return (await c.call('sync'))['cards'][0]['flow']
+
+    def payload(job):
+        spec = c.host.tasks[job['attempts'][-1]['ref']]['action_spec']
+        return json.loads(spec['prompt_template'].splitlines()[-1])
+
+    steps = [{'member': 'm1', 'task': 'Get price'}, {'member': 'm2', 'task': 'Report price', 'after': [1]}]
+    flow = await finish(board['cards'][0]['flow']['planner'], {'steps': steps})
+    flow = await finish(flow['steps'][0], 'EUR10')
+    flow = await finish(flow['reviews'][-1], {'decision': 'continue'})
+    flow = await finish(flow['steps'][1], 'Price 10')
+    flow = await finish(flow['reviews'][-1], {'decision': 'revise', 'step': 2, 'summary': 'Use exactly EUR10'})
+    correction = payload(flow['steps'][1])
+    assert (correction['feedback'], correction['prior']) == ('Use exactly EUR10', 'Price 10')
+    flow = await finish(flow['steps'][1], 'Report EUR10')
+
+    flow = await finish(flow['reviews'][-1], {'decision': 'revise', 'step': 1, 'summary': 'Refresh price'})
+    flow = await finish(flow['steps'][0], 'EUR12')
+    flow = await finish(flow['reviews'][-1], {'decision': 'continue'})
+    report = flow['steps'][1]
+    rebuilt = payload(report)
+    assert rebuilt['inputs'] == [{'step': 1, 'output': 'EUR12'}]
+    assert 'feedback' not in rebuilt and 'prior' not in rebuilt
+    assert report['attempts'][1]['output'] == 'Report EUR10'
+    flow = await finish(report, 'Report EUR12')
+    assert [r['output'] for r in payload(flow['reviews'][-1])['results']] == ['EUR12', 'Report EUR12']
 
 
 async def test_parallel_steps_retry_closure_and_escalation():
@@ -317,7 +401,7 @@ async def test_parallel_steps_retry_closure_and_escalation():
     complete_job(c, check, {'decision': 'continue'})
     board = await c.call('sync')
     combine = board['cards'][0]['flow']['steps'][2]
-    request = c.host.tasks[combine['attempts'][0]['schedule']]['action_spec']
+    request = c.host.tasks[combine['attempts'][0]['ref']]['action_spec']
     assert [i['output'] for i in json.loads(request['prompt_template'].splitlines()[-1])['inputs']] == [
         'draft',
         'research',
@@ -392,17 +476,18 @@ async def test_unknown_receipt_is_not_automatically_replayed():
     c = Client()
     key = await prepare_team(c)
 
-    def timeout(schedule_data):
-        c.host.create(schedule_data)
+    def timeout(*args, **kwargs):
+        c.host.delegate(*args, **kwargs)
         raise TimeoutError
 
-    c.host.schedule.create.side_effect = timeout
+    c.host.workspace.call.side_effect = timeout
     await c.call('coordinate', id=key, confirmed=True, error=True)
     c = Client(c.host)
+    c.host.workspace.call.side_effect = c.host.delegate
     await c.call('sync')
     await c.call('sync')
     assert len(c.host.tasks) == 1
-    await c.call('reconcile', id=key, job='plan', schedule=next(iter(c.host.tasks)))
+    await c.call('reconcile', id=key, job='plan', schedule=next(iter(c.host.tasks)), error=True)
     c.host.finish('failed')
     assert (await c.call('sync'))['cards'][0]['flow']['reason'] == 'run_failed'
     assert len(c.host.tasks) == 1
@@ -465,10 +550,7 @@ async def test_step_discussion_is_not_a_run_instruction():
     complete_job(c, b['cards'][0]['flow']['steps'][0], 'Answer')
     b = await c.call('sync')
     assert b['cards'][0]['comments'][0]['step'] == '1'
-    assert (
-        'Review this detail'
-        not in c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']['prompt_template']
-    )
+    assert 'Review this detail' not in c.host.workspace.call.call_args.kwargs['action_spec']['prompt_template']
 
 
 def caller(sender='alice', room='chat', bot='bot'):
@@ -637,11 +719,8 @@ async def test_brief_follows_role():
     board = await client.call('sync')
 
     def brief():
-        return json.loads(
-            client.host.schedule.create.call_args.kwargs['schedule_data']['action_spec'][
-                'prompt_template'
-            ].splitlines()[-1]
-        )
+        prompt = client.host.workspace.call.call_args.kwargs['action_spec']['prompt_template']
+        return json.loads(prompt.splitlines()[-1])
 
     assert brief()['position'] == 'member' and 'roster' not in brief() and brief()['leader'] == 'Leader'
     complete_job(client, board['cards'][0]['flow']['steps'][0], 'First draft')
@@ -741,7 +820,7 @@ async def test_context_scope_and_bounded_member_feedback():
         assert b['cards'][0]['state'] == 'running'
         a = b['cards'][0]['attempts'][-1]
         assert len(a['followup']) == 2 and a['member']['id'] == 'lead'
-        spec = c.host.tasks[a['schedule']]['action_spec']
+        spec = c.host.tasks[a['ref']]['action_spec']
         prompt = spec['prompt_template']
         assert 'AgentTeam/FOLLOWUP/v1' in prompt and 'AT-001' in prompt
         assert spec['retrieval_query'] == b['cards'][0]['title']
@@ -755,8 +834,8 @@ async def test_context_scope_and_bounded_member_feedback():
 
 async def test_trace_is_scoped_paged_and_minimal():
     client = Client()
-    key = await client.setup()
-    await client.call('dispatch', id=key, agent='writer')
+    await client.setup()
+    await client.legacy()
     schedule = client.host.finish()
     client.host.runs[schedule][0]['agent_run_id'] = 'linked'
     board = await client.call('sync')
@@ -805,8 +884,8 @@ async def test_trace_is_scoped_paged_and_minimal():
 
 async def test_trace_fallback_requires_exact_schedule_event_and_stops():
     client = Client()
-    key = await client.setup()
-    await client.call('dispatch', id=key, agent='writer')
+    await client.setup()
+    await client.legacy()
     client.host.finish()
     board = await client.call('sync')
     ref = board['cards'][0]['attempts'][0]['ref']

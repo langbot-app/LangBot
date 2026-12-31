@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type { CodexDeviceAuthorization } from '@/app/infra/entities/codex';
 import { isCodexVerificationUri, pollDelay } from './codexPolicy';
 
@@ -41,7 +41,7 @@ export function useCodexLogin(enabled: boolean, providerId?: string) {
   const clearPending = useCallback(async () => {
     const pending = stop();
     if (pending)
-      await httpClient.cancelCodexDeviceLogin(
+      await backendClient.cancelCodexDeviceLogin(
         pending.uuid,
         pending.authorizationId,
       );
@@ -52,7 +52,7 @@ export function useCodexLogin(enabled: boolean, providerId?: string) {
     request.current = new AbortController();
     setPhase('loading');
     try {
-      const status = await httpClient.getCodexAuthStatus(
+      const status = await backendClient.getCodexAuthStatus(
         uuid,
         request.current.signal,
       );
@@ -83,11 +83,14 @@ export function useCodexLogin(enabled: boolean, providerId?: string) {
     setRetrying(false);
     try {
       if (old)
-        await httpClient.cancelCodexDeviceLogin(old.uuid, old.authorizationId);
+        await backendClient.cancelCodexDeviceLogin(
+          old.uuid,
+          old.authorizationId,
+        );
       if (version !== generation.current) return;
-      const authorization = await httpClient.startCodexDeviceLogin(uuid);
+      const authorization = await backendClient.startCodexDeviceLogin(uuid);
       if (version !== generation.current) {
-        await httpClient.cancelCodexDeviceLogin(
+        await backendClient.cancelCodexDeviceLogin(
           uuid,
           authorization.authorization_id,
         );
@@ -128,7 +131,7 @@ export function useCodexLogin(enabled: boolean, providerId?: string) {
           return;
         }
         try {
-          const result = await httpClient.pollCodexDeviceLogin(
+          const result = await backendClient.pollCodexDeviceLogin(
             uuid,
             authorization.authorization_id,
             signal,
@@ -190,7 +193,7 @@ export function useCodexLogin(enabled: boolean, providerId?: string) {
     setPhase('loading');
     const version = generation.current;
     try {
-      await httpClient.disconnectCodex(uuid);
+      await backendClient.disconnectCodex(uuid);
       if (version === generation.current) await loadStatus(uuid);
     } catch {
       if (version === generation.current) setPhase('error');

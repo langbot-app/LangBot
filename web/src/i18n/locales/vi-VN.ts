@@ -1435,6 +1435,8 @@ const viVN = {
     },
   },
   common: {
+    settingsChanged:
+      'Cài đặt đã thay đổi ở nơi khác. Thay đổi của bạn chưa được lưu. Hãy xem lại cài đặt mới nhất trước khi thử lại.',
     advancedSettings: 'Cài đặt nâng cao',
     refresh: 'Làm mới',
     clickToCopy: 'Nhấp để sao chép',
@@ -3710,6 +3712,9 @@ const viVN = {
       'Cập nhật plugin {{author}}/{{name}} từ v{{from}} lên v{{to}}?',
     saveConfigSuccessNormal: 'Lưu cấu hình thành công',
     saveConfigError: 'Lưu cấu hình thất bại: ',
+    configConflict:
+      'Cấu hình đã thay đổi. Bản nháp vẫn còn. Hãy sao chép nội dung cần giữ trước khi tải lại.',
+    reloadConfig: 'Bỏ bản nháp và tải lại',
     config: 'Cấu hình',
     readme: 'Tài liệu',
     viewSource: 'Xem mã nguồn',
@@ -4234,6 +4239,7 @@ const viVN = {
       selectKnowledgeBases: 'Chọn kho tri thức',
     },
     debugDialog: {
+      toolFailedInTurn: 'Có lệnh gọi công cụ thất bại trong lượt này.',
       title: 'Chat gỡ lỗi',
       selectPipeline: 'Chọn Chat',
       sessionType: 'Loại phiên',
@@ -4574,23 +4580,6 @@ const viVN = {
     retrieverInstallInfo:
       'Bạn có thể cài đặt plugin trình truy xuất tri thức từ',
     retrieverMarketLink: 'đây',
-    migration: {
-      title: 'Di chuyển cơ sở tri thức',
-      description:
-        'Phiên bản mới đã tái cấu trúc cơ sở tri thức thành kiến trúc dựa trên plugin, hợp nhất cơ sở tri thức tích hợp và bên ngoài thành plugin "Công cụ tri thức". Cần di chuyển dữ liệu cơ sở tri thức cũ. Dữ liệu cũ của bạn đã được tự động sao lưu trong cơ sở dữ liệu.',
-      detected:
-        'Phát hiện {{total}} cơ sở tri thức cần di chuyển ({{internal}} nội bộ, {{external}} bên ngoài).',
-      startWithInstall: 'Tự động cài đặt Plugin & Di chuyển',
-      startDataOnly: 'Chỉ di chuyển dữ liệu',
-      dataOnlyHint:
-        '"Chỉ di chuyển dữ liệu" dành cho môi trường ngoại tuyến/mạng nội bộ. Vui lòng cài đặt plugin tương ứng thủ công sau khi di chuyển.',
-      dismiss: 'Hủy bỏ dữ liệu gốc',
-      running: 'Đang di chuyển cơ sở tri thức, vui lòng chờ...',
-      success: 'Di chuyển cơ sở tri thức hoàn tất',
-      error: 'Di chuyển cơ sở tri thức thất bại: ',
-      dismissError: 'Thao tác thất bại',
-      retry: 'Thử lại',
-    },
   },
   register: {
     title: 'Khởi tạo LangBot 👋',

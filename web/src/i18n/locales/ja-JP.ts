@@ -1441,6 +1441,8 @@ const jaJP = {
     },
   },
   common: {
+    settingsChanged:
+      '他の場所で設定が更新されたため、変更を保存できませんでした。最新の設定を確認してから再試行してください。',
     advancedSettings: '詳細設定',
     refresh: '更新',
     clickToCopy: 'クリックしてコピー',
@@ -3743,6 +3745,9 @@ const jaJP = {
       'プラグイン（{{author}}/{{name}}）を v{{from}} から v{{to}} に更新しますか？',
     saveConfigSuccessNormal: '設定を保存しました',
     saveConfigError: '設定の保存に失敗しました：',
+    configConflict:
+      '設定が更新されました。下書きは残っています。再読み込みの前に必要な変更をコピーしてください。',
+    reloadConfig: '下書きを破棄して再読み込み',
     config: '設定',
     readme: 'ドキュメント',
     viewSource: 'ソースを表示',
@@ -4269,6 +4274,7 @@ const jaJP = {
       selectKnowledgeBases: 'ナレッジベースを選択',
     },
     debugDialog: {
+      toolFailedInTurn: 'この応答中にツールの呼び出しが失敗しました。',
       title: 'デバッグチャット',
       selectPipeline: 'チャットを選択',
       sessionType: 'セッションタイプ',
@@ -4615,23 +4621,6 @@ const jaJP = {
     retrieverConfiguration: '検索器設定',
     retrieverInstallInfo: 'ナレッジ検索器プラグインは',
     retrieverMarketLink: 'こちらからインストールできます',
-    migration: {
-      title: 'ナレッジベースの移行',
-      description:
-        '新バージョンではナレッジベースをプラグインベースのアーキテクチャに再構築し、内蔵ナレッジベースと外部ナレッジベースを「ナレッジエンジン」プラグインとして統合しました。旧ナレッジベースデータの移行が必要です。旧データはデータベースに自動的にバックアップされています。',
-      detected:
-        '移行が必要なナレッジベースが{{total}}件見つかりました（内部{{internal}}件、外部{{external}}件）。',
-      startWithInstall: 'プラグインを自動インストールして移行',
-      startDataOnly: 'データのみ移行',
-      dataOnlyHint:
-        '「データのみ移行」はオフライン環境向けです。移行完了後に対応するプラグインを手動でインストールしてください。',
-      dismiss: '元データを破棄',
-      running: 'ナレッジベースを移行中です。しばらくお待ちください...',
-      success: 'ナレッジベースの移行が完了しました',
-      error: 'ナレッジベースの移行に失敗しました：',
-      dismissError: '操作に失敗しました',
-      retry: 'リトライ',
-    },
   },
   register: {
     title: 'LangBot を初期化 👋',

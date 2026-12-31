@@ -1114,7 +1114,16 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
         # The plugin call may outlive the original placement generation.
         await self._assert_execution_context(execution_context)
+        published = (
+            not incomplete
+            and self._supports_markdown_index()
+            and file.index_generation
+            and draft_owner(file.index_generation) == file_id
+        )
         async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid):
+            if incomplete or published:
+                # Match the publication lock order before releasing shared images.
+                await self._lock_index_for_removal(execution_context)
             if incomplete:
                 await self._remove_incomplete_index(execution_context, file_id, file.status)
             if self._supports_markdown_index():
@@ -1126,6 +1135,15 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     holder_type='knowledge_file',
                     holder_id=file.uuid,
                 )
+            if published:
+                # The engine acknowledged this generation. Retire its index
+                # under the Host write lock, rechecking for a concurrent edit.
+                try:
+                    await self.ap.rag_runtime_service.vector_delete(
+                        execution_context, self.get_uuid(), [file.index_generation]
+                    )
+                except WorkspaceNotFoundError as exc:
+                    raise VectorIndexConflict('Document changed during deletion. Refresh and retry.') from exc
             statement = (
                 sqlalchemy.delete(persistence_rag.File)
                 .where(persistence_rag.File.workspace_uuid == execution_context.workspace_uuid)
@@ -1144,16 +1162,13 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     execution_context, self.get_uuid(), file_id
                 )
 
-    async def _remove_incomplete_index(self, execution_context, file_id, status):
-        """Only Core-owned LangRAG uploads can be retired without an upstream acknowledgement."""
-        workspace = execution_context.workspace_uuid
-        kb_id = self.get_uuid()
-        kb, file = persistence_rag.KnowledgeBase, persistence_rag.File
+    async def _lock_index_for_removal(self, execution_context):
+        kb = persistence_rag.KnowledgeBase
         locked = await self.ap.persistence_mgr.execute_async(
             sqlalchemy.update(kb)
             .where(
-                kb.workspace_uuid == workspace,
-                kb.uuid == kb_id,
+                kb.workspace_uuid == execution_context.workspace_uuid,
+                kb.uuid == self.get_uuid(),
                 kb.deleting.is_(False),
                 kb.knowledge_engine_plugin_id == LANGRAG_PLUGIN_ID,
                 kb.retrieval_mode == self.knowledge_base_entity.retrieval_mode,
@@ -1163,6 +1178,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         )
         if locked.rowcount != 1:
             raise VectorIndexConflict('Knowledge base configuration changed. Retry removing the document.')
+
+    async def _remove_incomplete_index(self, execution_context, file_id, status):
+        """Only Core-owned LangRAG uploads can be retired without an upstream acknowledgement."""
+        workspace = execution_context.workspace_uuid
+        kb_id = self.get_uuid()
+        file = persistence_rag.File
         pending = await self.ap.persistence_mgr.execute_async(
             sqlalchemy.select(file.uuid).where(
                 file.workspace_uuid == workspace,
@@ -1743,8 +1764,8 @@ class RAGManager:
             runtime = self.knowledge_bases.get((execution_context.workspace_uuid, kb_uuid))
             if not runtime or not runtime._supports_markdown_index():
                 return runtime
-            # Other Core processes may have completed a transition. In-flight edits retain
-            # their captured epoch; new operations use fresh plugin settings.
+            # Other Core processes may have saved settings or completed an index
+            # transition. Keep the captured runtime intact for in-flight work.
             kb = persistence_rag.KnowledgeBase
             row = (
                 await self.ap.persistence_mgr.execute_async(
@@ -1757,7 +1778,8 @@ class RAGManager:
             return None
         prior = runtime.knowledge_base_entity
         if (
-            row.creation_settings != prior.creation_settings
+            row.config_revision != prior.config_revision
+            or row.creation_settings != prior.creation_settings
             or row.vector_operation != prior.vector_operation
             or row.retrieval_mode != prior.retrieval_mode
             or (row.vector_index_state or {}).get('epoch') != (prior.vector_index_state or {}).get('epoch')

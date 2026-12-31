@@ -10,6 +10,7 @@ from langbot_plugin.api.entities.builtin.runner import RunnerContext
 
 from pkg.agent_core import AgentLoop, LangBotContextHooks, LangBotModelAdapter, LangBotToolExecutor
 from pkg.agent_core.langbot import LangBotSteeringPuller
+from pkg.agent_core.loop import RunUsage
 from pkg.box import SANDBOX_TOOLS, LocalAgentBox
 from pkg.config import (
     get_max_tool_iterations,
@@ -26,7 +27,6 @@ from pkg.context_pipeline import (
     HostContextTokenCounter,
     LLMContextSummarizer,
 )
-from pkg.knowledge_tool import build_knowledge_tool
 from pkg.model_calling import build_llm_tools
 from pkg.workspace_tools import WorkspaceToolsManager
 
@@ -79,15 +79,6 @@ class AgentRunAssembler:
         tools.extend(workspace_manager.tools)
         all_allowed_tools = allowed_tools | workspace_manager._tool_names
         local_tools = {}
-        knowledge_config = self.ctx.config
-        explicit = self.ctx.context.selected_knowledge_base_ids
-        if explicit is not None:
-            knowledge_config = {**knowledge_config, "knowledge-bases": explicit}
-        knowledge = build_knowledge_tool(self.api, knowledge_config, all_allowed_tools)
-        if knowledge:
-            tools.append(knowledge)
-            all_allowed_tools.add(knowledge.name)
-            local_tools[knowledge.name] = knowledge.func
 
         def reader(name):
             async def read(**arguments):
@@ -123,14 +114,20 @@ class AgentRunAssembler:
         # Resolve only attempted models, after all request-level tool schemas are known.
         levels = model_reasoning_levels(self.ctx.config)
         contexts = self.ctx.runtime.metadata.get("model_contexts") or {}
+        usage = RunUsage()
 
         def model_context(model_id: str) -> ContextCompactor:
             hints = contexts.get(model_id, {})
             level = levels.get(model_id, "provider_default")
-            funcs = [] if hints.get("supports_tools") is False else tools
+            funcs = tools
+            if hints.get("supports_tools") is False:
+                names = hints.get("tool_names", ())
+                funcs = [tool for tool in tools if tool.name in names]
             return ContextCompactor(
                 ContextBudget.from_context(self.ctx, hints),
-                summarizer=LLMContextSummarizer(self.api, model_id, remove_think=remove_think, reasoning_level=level),
+                summarizer=LLMContextSummarizer(
+                    self.api, model_id, record_usage=usage.record, remove_think=remove_think, reasoning_level=level
+                ),
                 token_counter=HostContextTokenCounter(self.api, model_id, funcs, reasoning_level=level),
             )
 
@@ -145,6 +142,7 @@ class AgentRunAssembler:
         initial_frame = await source.load_frame()
 
         return AgentLoop(
+            usage=usage,
             model_ids=model_ids,
             model_adapter=LangBotModelAdapter(self.api, remove_think=remove_think, reasoning_levels=levels),
             # The model hook budgets the original frame on the first attempt and on fallback.

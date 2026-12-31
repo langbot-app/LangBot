@@ -565,8 +565,7 @@ class LogScanHardGateTests(unittest.TestCase):
             log_file.write_text(
                 '\n'.join([line(index) for index in range(5)] + [line(30)] + [line(60 + index) for index in range(5)])
             )
-            allow = root / 'allow.yaml'
-            allow.write_text('[]\n', encoding='utf-8')
+            allow = ROOT / 'tools/log_scan_allowlist.yaml'
             expected = root / 'expected.json'
             expected.write_text(json.dumps(rules), encoding='utf-8')
             rc, _, _ = self._run_main(
@@ -607,8 +606,7 @@ class LogScanHardGateTests(unittest.TestCase):
                     for index in range(9)
                 )
             )
-            allow = root / 'allow.yaml'
-            allow.write_text('[]\n', encoding='utf-8')
+            allow = ROOT / 'tools/log_scan_allowlist.yaml'
             expected = root / 'expected.json'
             expected.write_text(json.dumps([rule]), encoding='utf-8')
             rc, _, _ = self._run_main(
@@ -858,6 +856,12 @@ class LogScanHardGateTests(unittest.TestCase):
                 '[2026-11-28 19:35:46.610720+00:00] ERROR [CORE.HTTP] access (logging.py:89) '
                 '[63309][MainThread/Task-70][ws=test][Y-abc] 127.0.0.1:35018 GET /api/v1/plugins 1.1 500 108 6153',
                 2,
+            ),
+            (
+                'runtime.log',
+                '[2026-11-28 19:35:48.176558+00:00] ERROR [RUNTIME.IO] receive (stdio.py:311) '
+                '[62650][MainThread/Task-238][ws=test][Y-abc] Error receiving message: Connection closed',
+                5,
             ),
             (
                 'runtime.log',

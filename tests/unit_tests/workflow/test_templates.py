@@ -1,6 +1,9 @@
+from types import SimpleNamespace
+
 import pytest
 from jinja2 import TemplateError
 
+from langbot.pkg.workflow import templates
 from langbot.pkg.workflow.templates import references, render
 
 
@@ -16,3 +19,11 @@ def test_render_limits():
         render('{% for item in step.rows %}{% endfor %}', {'step': {'rows': list(range(10001))}}, {})
     with pytest.raises(TemplateError, match='limit'):
         render('{{ step.text }}', {'step': {'text': 'a' * 100001}}, {})
+
+
+def test_render_deadline_is_checked_before_returning_a_small_result(monkeypatch):
+    # Simulate a pause between starting a render and receiving the first chunk.
+    readings = iter((0.0, 2.0))
+    monkeypatch.setattr(templates, 'time', SimpleNamespace(monotonic=lambda: next(readings, 2.0)))
+    with pytest.raises(TemplateError, match='Template exceeded its render limit'):
+        render('{{ step.text }}', {'step': {'text': 'ok'}}, {})

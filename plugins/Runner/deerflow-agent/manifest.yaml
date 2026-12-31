@@ -3,7 +3,10 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: DeerFlowAgent
-  version: 0.2.5
+  version: 0.2.6
+  compatibility:
+    langbot:
+      min: "4.12.4"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/deerflow-agent
   label:
     en_US: DeerFlow Agent

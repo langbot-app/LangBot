@@ -5,7 +5,7 @@ export async function openRunnerPage(
   token: string,
   initialPath: string,
 ) {
-  await page.addInitScript(
+  const onboarding = await page.addInitScript(
     ({ token }) => {
       localStorage.setItem('token', token);
       localStorage.setItem('userEmail', 'admin@langbot.test');
@@ -22,4 +22,5 @@ export async function openRunnerPage(
   await page.goto(initialPath, {
     waitUntil: 'domcontentloaded',
   });
+  return onboarding;
 }

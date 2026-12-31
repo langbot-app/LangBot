@@ -1440,6 +1440,8 @@ const koKR = {
     },
   },
   common: {
+    settingsChanged:
+      '다른 곳에서 설정이 변경되어 저장하지 못했습니다. 최신 설정을 확인한 후 다시 시도하세요.',
     advancedSettings: '고급 설정',
     refresh: '새로 고침',
     clickToCopy: '클릭하여 복사',
@@ -3706,6 +3708,9 @@ const koKR = {
       '플러그인 {{author}}/{{name}}을(를) v{{from}}에서 v{{to}}(으)로 업데이트하시겠습니까?',
     saveConfigSuccessNormal: '설정을 저장했습니다',
     saveConfigError: '설정 저장 실패: ',
+    configConflict:
+      '설정이 변경되었습니다. 초안은 유지됩니다. 다시 불러오기 전에 필요한 내용을 복사하세요.',
+    reloadConfig: '초안 버리고 다시 불러오기',
     config: '설정',
     readme: '문서',
     viewSource: '소스 보기',
@@ -4227,6 +4232,7 @@ const koKR = {
       selectKnowledgeBases: '지식 베이스 선택',
     },
     debugDialog: {
+      toolFailedInTurn: '이번 응답에서 도구 호출이 실패했습니다.',
       title: '채팅 디버그',
       selectPipeline: '채팅 선택',
       sessionType: '세션 유형',
@@ -4563,23 +4569,6 @@ const koKR = {
     retrieverConfiguration: '검색기 구성',
     retrieverInstallInfo: 'Knowledge Retriever 플러그인 설치 위치:',
     retrieverMarketLink: '여기',
-    migration: {
-      title: '지식 베이스 마이그레이션',
-      description:
-        '새 버전에서는 지식 베이스를 플러그인 기반 구조로 개편해, 내장 및 외부 지식 베이스를 "지식 엔진" 플러그인으로 통합했습니다. 기존 지식 베이스 데이터를 마이그레이션해야 합니다. 이전 데이터는 데이터베이스에 자동으로 백업되었습니다.',
-      detected:
-        '마이그레이션할 지식 베이스 {{total}}개를 찾았습니다(내부 {{internal}}개, 외부 {{external}}개).',
-      startWithInstall: '플러그인 자동 설치 후 마이그레이션',
-      startDataOnly: '데이터만 마이그레이션',
-      dataOnlyHint:
-        '"데이터만 마이그레이션"은 오프라인/내부망 환경용입니다. 마이그레이션 후 해당 플러그인을 직접 설치하세요.',
-      dismiss: '원본 데이터 폐기',
-      running: '지식 베이스를 마이그레이션하는 중입니다. 잠시 기다려 주세요...',
-      success: '지식 베이스 마이그레이션을 완료했습니다',
-      error: '지식 베이스 마이그레이션 실패: ',
-      dismissError: '작업에 실패했습니다',
-      retry: '다시 시도',
-    },
   },
   register: {
     title: 'LangBot 초기 설정 👋',

@@ -40,6 +40,8 @@ from ...entity.persistence.agent_run import (
 
 UTC = datetime.timezone.utc
 HANDOFF_QUEUE = '__host_eba__'
+# Bound the plugin RPC independently of any consumer's display budget.
+MAX_DELEGATION_RESULT_CHARS = 20_000
 RUN_STATUSES = {'created', 'queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'timeout'}
 TERMINAL_STATUSES = {'completed', 'failed', 'cancelled', 'timeout'}
 
@@ -55,7 +57,10 @@ class HandoffConflict(ValueError):
 
 
 def _handoff_identity(payload):
-    return {key: payload[key] for key in ('owner', 'fingerprint')}
+    identity = {key: payload[key] for key in ('owner', 'fingerprint')}
+    if payload.get('with_files'):
+        identity['with_files'] = True
+    return identity
 
 
 def _clear_claim(run):
@@ -962,6 +967,64 @@ class RunLedgerStore:
         if created:
             inflight_hub.notify(run.workspace_id)
         return self._run_to_dict(run), created
+
+    async def delegation_receipt(self, workspace_id, run_id, owner, *, can_read_files):
+        """Project a final answer only. Private events, diagnostics and partial replies stay in the ledger."""
+        if not is_handoff_run(run_id) or owner[0] != 'plugin':
+            raise FileNotFoundError('Dispatch not found')
+        async with self._session_factory() as session:
+            run = await session.scalar(
+                sqlalchemy.select(AgentRun).where(AgentRun.run_id == run_id, AgentRun.workspace_id == workspace_id)
+            )
+            handoff = _json_loads(run.authorization_json, {}).get('handoff', {}) if run else {}
+            if handoff.get('owner') != owner:
+                raise FileNotFoundError('Dispatch not found')
+            text = ''
+            withheld = bool(handoff.get('with_files')) and not can_read_files
+            if run.status == 'completed' and not withheld:
+                # A terminal event can omit its message. Stream past trailing tool
+                # results without loading the full transcript into memory.
+                replies = await session.stream_scalars(
+                    sqlalchemy.select(AgentRunEvent.data_json)
+                    .where(
+                        AgentRunEvent.run_id == run_id,
+                        AgentRunEvent.source == 'runner',
+                        AgentRunEvent.type.in_(['run.completed', 'message.completed']),
+                    )
+                    .order_by(AgentRunEvent.sequence.desc())
+                    .execution_options(yield_per=8)
+                )
+                try:
+                    async for data in replies:
+                        message = _json_loads(data, {}).get('message')
+                        if isinstance(message, dict) and message.get('role') == 'assistant':
+                            content = message.get('content')
+                            if isinstance(content, str):
+                                text = content
+                            elif isinstance(content, list):
+                                text = ''.join(
+                                    part['text']
+                                    for part in content
+                                    if isinstance(part, dict)
+                                    and part.get('type') == 'text'
+                                    and isinstance(part.get('text'), str)
+                                )
+                            break
+                finally:
+                    await replies.close()
+            return {
+                'run_id': run_id,
+                'status': run.status,
+                'status_reason': run.status_reason
+                if run.status_reason in {'dispatch_rejected', 'caller_cancelled', 'expired'}
+                else None,
+                'started_at': _as_utc(run.started_at).isoformat() if run.started_at else None,
+                'finished_at': _as_utc(run.finished_at).isoformat() if run.finished_at else None,
+                'result_summary': text[:MAX_DELEGATION_RESULT_CHARS],
+                'truncated': len(text) > MAX_DELEGATION_RESULT_CHARS,
+                'result_withheld': withheld,
+                'with_files': bool(handoff.get('with_files')),
+            }
 
     async def get_run_authorization(self, run_id: str) -> dict[str, typing.Any]:
         """Read Host-only recovery provenance, never plugin-supplied metadata."""

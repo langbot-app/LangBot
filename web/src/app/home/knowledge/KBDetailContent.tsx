@@ -30,7 +30,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import KBRetrieveGeneric from '@/app/home/knowledge/components/kb-retrieve/KBRetrieveGeneric';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -48,7 +48,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCurrentWorkspace } from '@/app/infra/http';
 
 function KnowledgeHeaderAction({
   label,
@@ -203,7 +202,7 @@ export default function KBDetailContent({ id }: { id: string }) {
     async (kbId: string) => {
       setLoadFailed(false);
       try {
-        const resp = await httpClient.getKnowledgeBase(kbId);
+        const resp = await backendClient.getKnowledgeBase(kbId);
         const { base } = resp;
         const pluginId = base.knowledge_engine_plugin_id;
         let engine = base.knowledge_engine;
@@ -213,7 +212,7 @@ export default function KBDetailContent({ id }: { id: string }) {
           pluginId &&
           (engine?.plugin_id !== pluginId || !engine.capabilities?.length)
         ) {
-          const catalog = await httpClient
+          const catalog = await backendClient
             .getKnowledgeEngines()
             .catch((error) => {
               // Drafts need the catalog to load their form. Existing documents
@@ -271,7 +270,7 @@ export default function KBDetailContent({ id }: { id: string }) {
 
   async function confirmDelete() {
     try {
-      await httpClient.deleteKnowledgeBase(id);
+      await backendClient.deleteKnowledgeBase(id);
       setShowDeleteConfirm(false);
       handleKbDeleted();
     } catch (e) {
@@ -282,7 +281,7 @@ export default function KBDetailContent({ id }: { id: string }) {
   }
 
   const retrieveFunction = async (kbId: string, query: string) => {
-    return await httpClient.retrieveKnowledgeBase(kbId, query);
+    return await backendClient.retrieveKnowledgeBase(kbId, query);
   };
 
   // ==================== Create Mode ====================

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 const MAX_ATTACHMENTS = 3;
 const MAX_IMAGE_BYTES = 1024 * 1024;
@@ -108,7 +108,7 @@ export function FeedbackPopoverContent({
     }
     try {
       setSubmitting(true);
-      await httpClient.submitFeedback({
+      await backendClient.submitFeedback({
         content: trimmed,
         attachments,
       });

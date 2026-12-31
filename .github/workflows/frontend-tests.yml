@@ -3,10 +3,6 @@ name: Frontend Tests
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'web/**'
-      - '.github/workflows/frontend-tests.yml'
-      - '.github/workflows/lint.yml'
   workflow_dispatch:
   workflow_call:
 
@@ -18,7 +14,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Select frontend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      plan: ${{ steps.scope.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/classify-test-changes
+      - id: scope
+        env:
+          CHANGED_PATHS: ${{ steps.changes.outputs.changed_paths || '[]' }}
+        run: python3 -m tools.ci_web plan
+
   playwright-smoke:
+    needs: scope
+    if: needs.scope.outputs.mode != 'none'
+    env:
+      WEB_PLAN: ${{ needs.scope.outputs.plan }}
     name: Playwright Smoke
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -52,7 +72,7 @@ jobs:
         run: pnpm exec tsc --noEmit
       - name: Frontend unit tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm test:unit
+        run: python3 ../tools/ci_web.py unit
       - id: browser
         name: Install Playwright browser
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -62,28 +82,10 @@ jobs:
         # This suite uses test-only source fixtures that are not in the production bundle.
         env:
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: frontend-junit.xml
-        run: pnpm test:e2e --reporter=github,list,junit
-      - name: Require scheduled task browser evidence
+        run: python3 ../tools/ci_web.py browser
+      - name: Require selected browser evidence
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
-        run: |
-          # Only the schedule spec is mandatory without skips in the full browser report.
-          python3 - <<'PY_SCHEDULES'
-          from xml.etree import ElementTree as ET
-
-          report = ET.parse('frontend-junit.xml')
-          schedules = ET.Element('testsuites')
-          # Playwright names the file relative to testDir and emits one suite per project.
-          for suite in report.iter('testsuite'):
-              name = suite.get('name', '').replace('\\', '/')
-              if name != 'schedules.spec.ts' and not ('/' + name).endswith('/tests/e2e/schedules.spec.ts'):
-                  continue
-              cases = suite.findall('testcase')
-              if not cases or len(cases) != int(suite.attrib['tests']):
-                  raise SystemExit('Incomplete schedules.spec.ts browser evidence')
-              schedules.append(suite)
-          ET.ElementTree(schedules).write('schedules-junit.xml', encoding='utf-8')
-          PY_SCHEDULES
-          python3 ../tools/verify_junit.py schedules-junit.xml
+        run: python3 ../tools/ci_web.py verify
       - name: Verify historical browser regressions
         if: github.event_name == 'schedule'
         run: python3 ../scripts/gates/check_regression_history.py browser frontend-junit.xml
@@ -99,4 +101,5 @@ jobs:
             web/test-results
             web/frontend-junit.xml
             web/schedules-junit.xml
+            web/workflow-junit.xml
           if-no-files-found: error

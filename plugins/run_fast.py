@@ -72,7 +72,7 @@ def bump_version(ver):
     return '.'.join(parts)
 
 plugins = [
-    "AgenticRAG", "AIImagePlugin", "AutoTranslate", "DifyDatasetsConnector",
+    "AIImagePlugin", "AutoTranslate", "DifyDatasetsConnector",
     "EssentialCommands", "FastGPTConnector", "GoogleSearch",
     "GroupChatSummary", "HelloPlugin", "KeywordAlert", "LangRAG", "LongTermMemory",
     "QWeather", "RAGFlowConnector", "ScheNotify", "SysStatPlugin", "TavilySearch",

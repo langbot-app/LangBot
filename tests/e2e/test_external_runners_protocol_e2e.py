@@ -23,7 +23,13 @@ import httpx
 import pytest
 import yaml
 
-from tests.e2e.utils.runner_runtime import free_port, init_and_auth, install_plugin, wait_for_runner
+from tests.e2e.utils.runner_runtime import (
+    free_port,
+    init_and_auth,
+    install_plugin,
+    require_clean_runtime_exit,
+    wait_for_runner,
+)
 from tests.e2e.utils import external_runner_simulators as simulators
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
@@ -178,16 +184,7 @@ def deployment():
             start_new_session=True,
         )
 
-        def stop_runtime():
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(runtime.pid, signal.SIGTERM)
-            try:
-                runtime.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(runtime.pid, signal.SIGKILL)
-                runtime.wait()
-
-        stack.callback(stop_runtime)
+        stack.enter_context(require_clean_runtime_exit(runtime))
         core = LangBotProcess(
             project_root=root,
             work_dir=work,

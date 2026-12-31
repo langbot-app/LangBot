@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { BookOpen, FileArchive, Loader2, PackageOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type { Skill } from '@/app/infra/entities/api';
 import { cn } from '@/lib/utils';
 import { WorkspaceQuotaTooltip } from '@/app/home/components/workspace-quota/WorkspaceQuotaTooltip';
@@ -78,7 +78,7 @@ export default function SkillZipPreviewPanel({
     setErrorMessage(null);
 
     try {
-      const resp = await httpClient.previewSkillInstallFromUpload(file);
+      const resp = await backendClient.previewSkillInstallFromUpload(file);
       const skills = (resp.skills || []) as PreviewSkill[];
       setPreviewSkills(skills);
       const paths = skills.map(previewPath);
@@ -129,7 +129,10 @@ export default function SkillZipPreviewPanel({
     setInstalling(true);
     setErrorMessage(null);
     try {
-      const resp = await httpClient.installSkillFromUpload(file, selectedPaths);
+      const resp = await backendClient.installSkillFromUpload(
+        file,
+        selectedPaths,
+      );
       toast.success(t('skills.installSuccess'));
       onImported(resp.skills.map((skill) => skill.name));
     } catch (error: unknown) {

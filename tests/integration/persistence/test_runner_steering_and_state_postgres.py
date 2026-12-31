@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import os
 import time
 import uuid
@@ -382,6 +383,45 @@ async def test_persistent_state_fallback_dialect_insert_and_integrity_error_upda
 # ---------------------------------------------------------------------------
 # EventLogStore PostgreSQL & unsupported dialect characterization
 # ---------------------------------------------------------------------------
+
+
+async def test_group_steering_filters_original_session_before_paging(pg_engine):
+    store = EventLogStore(pg_engine)
+    shared, member = 'group_sales', 'groupmember_5_sales_alice'
+    scope = dict(runner_id='runner', bot_id='bot', workspace_id='studio', conversation_id=shared)
+    # The same person used both modes in this group. The first ledger row belongs
+    # to the other session, so limiting before checking the source would lose the second.
+    for i, session in enumerate((shared, member)):
+        run_id = f'run-{i}'
+        async with pg_engine.begin() as conn:
+            await conn.execute(
+                sa.insert(AgentRun).values(
+                    **scope,
+                    run_id=run_id,
+                    binding_id='orders',
+                    status='failed',
+                    authorization_json=json.dumps({'conversation_id': session}),
+                )
+            )
+        await store.append_event(
+            **scope,
+            event_id=f'event-{i}',
+            run_id=run_id,
+            event_type='message.received',
+            source='platform',
+            actor_id='alice',
+            metadata={'steering': {'status': 'queued', 'scope': 'conversation'}},
+        )
+
+    for i, session in enumerate((shared, member)):
+        pending = await store.list_pending_steering(
+            **scope,
+            actor_id='alice',
+            binding_id='orders',
+            source_conversation_id=session,
+            limit=1,
+        )
+        assert [row['event_id'] for row in pending] == [f'event-{i}']
 
 
 async def test_event_log_postgres_steering_field_pending_dropped_and_ack(pg_engine):

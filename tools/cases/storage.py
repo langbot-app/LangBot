@@ -32,23 +32,6 @@ def rejected_request(suite, row, method, path, body=None, *, expected, headers=N
     return response
 
 
-def knowledge_migration(suite, row):
-    base = '/api/v1/knowledge/migration'
-    headers = user_headers(suite)
-    expected = {'needed': False, 'internal_kb_count': 0, 'external_kb_count': 0}
-    for action in ('execute', 'dismiss'):
-        status = request(suite, row, 'GET', base + '/status', headers=headers)
-        check(row, 'before_' + action, status == expected, 'Expected a fresh workspace with no pending migration')
-        rejected = rejected_request(
-            suite, row, 'POST', base + '/' + action, {'install_plugin': False}, expected=400, headers=headers
-        )
-        check(
-            row, action + '_not_needed', rejected['msg'] == 'RAG migration is not needed', 'Unexpected rejection reason'
-        )
-    status = request(suite, row, 'GET', base + '/status', headers=headers)
-    check(row, 'status_preserved', status == expected, 'Migration status changed after dismissal')
-
-
 def pipeline_migration(suite, row):
     model = suite.variables['chat_model']
     target = 'plugin:langbot-team/LocalAgent/default'
@@ -447,7 +430,6 @@ def onebot_image_refresh(suite, row):
 
 
 CASES = {
-    'knowledge_migration': knowledge_migration,
     'pipeline_migration': pipeline_migration,
     'runner_state': runner_state,
     'onebot_image_refresh': onebot_image_refresh,

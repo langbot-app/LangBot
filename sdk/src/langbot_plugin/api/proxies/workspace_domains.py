@@ -205,6 +205,7 @@ KnowledgeBaseRetrieveArguments = TypedDict('KnowledgeBaseRetrieveArguments', {
 })
 
 KnowledgeBaseUpdateArguments = TypedDict('KnowledgeBaseUpdateArguments', {
+    'expected_revision': NotRequired[Union[str, None]],
     'kb_data': dict[str, JSONValue],
     'kb_uuid': str,
 })
@@ -457,6 +458,7 @@ PipelineExtensionsUpdateArguments = TypedDict('PipelineExtensionsUpdateArguments
     'enable_all_mcp_servers': NotRequired[bool],
     'enable_all_plugins': NotRequired[bool],
     'enable_all_skills': NotRequired[bool],
+    'expected_revision': NotRequired[Union[str, None]],
     'mcp_resource_agent_read_enabled': NotRequired[Union[bool, None]],
     'pipeline_uuid': str,
     'workspace_operations': NotRequired[Union[builtins.list[str], None]],
@@ -642,6 +644,7 @@ WorkflowVersionListArguments = TypedDict('WorkflowVersionListArguments', {
 })
 
 WorkflowVersionRestoreArguments = TypedDict('WorkflowVersionRestoreArguments', {
+    'expected_revision': NotRequired[Union[str, None]],
     'version': int,
     'workflow_uuid': str,
 })
@@ -753,6 +756,7 @@ BotLogsArguments = TypedDict('BotLogsArguments', {
 BotUpdateArguments = TypedDict('BotUpdateArguments', {
     'bot_data': dict[str, JSONValue],
     'bot_uuid': str,
+    'expected_revision': NotRequired[Union[str, None]],
 })
 
 MonitoringEmbeddingCallsArguments = TypedDict('MonitoringEmbeddingCallsArguments', {
@@ -895,6 +899,7 @@ PipelineRunArguments = TypedDict('PipelineRunArguments', {
 })
 
 PipelineUpdateArguments = TypedDict('PipelineUpdateArguments', {
+    'expected_revision': NotRequired[Union[str, None]],
     'pipeline_data': dict[str, JSONValue],
     'pipeline_uuid': str,
 })
@@ -963,6 +968,7 @@ ProviderListArguments = TypedDict('ProviderListArguments', {
 })
 
 ProviderUpdateArguments = TypedDict('ProviderUpdateArguments', {
+    'expected_revision': NotRequired[Union[str, None]],
     'provider_data': dict[str, JSONValue],
     'provider_uuid': str,
 })
@@ -1069,6 +1075,7 @@ ScheduleTriggerArguments = TypedDict('ScheduleTriggerArguments', {
 })
 
 ScheduleUpdateArguments = TypedDict('ScheduleUpdateArguments', {
+    'expected_revision': NotRequired[Union[str, None]],
     'schedule_data': dict[str, JSONValue],
     'schedule_uuid': str,
 })
@@ -1351,10 +1358,10 @@ class KnowledgeBaseDomain:
         arguments: KnowledgeBaseRetrieveArguments = {'kb_uuid': kb_uuid, 'query': query, 'retrieval_settings': retrieval_settings}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('knowledge.base.retrieve', **arguments))
 
-    async def update(self, *, kb_data: dict[str, JSONValue], kb_uuid: str) -> OperationResult[None]:
-        'knowledge.base.update: Modify metadata, description, or search parameters of a knowledge base. Prerequisites: Call knowledge.base.list to obtain kb_uuid. Side effect: Updates knowledge base settings.\nParameters (Python -> wire): kb_data -> kb_data, kb_uuid -> kb_uuid.'
-        arguments: KnowledgeBaseUpdateArguments = {'kb_data': kb_data, 'kb_uuid': kb_uuid}
-        return cast(OperationResult[None], await self._workspace.call('knowledge.base.update', **arguments))
+    async def update(self, *, expected_revision: Union[str, None] = None, kb_data: dict[str, JSONValue], kb_uuid: str) -> OperationResult[Union[str, None]]:
+        'knowledge.base.update: Modify metadata, description, or search parameters of a knowledge base. Prerequisites: Call knowledge.base.list to obtain kb_uuid. Side effect: Updates knowledge base settings.\nParameters (Python -> wire): expected_revision -> expected_revision, kb_data -> kb_data, kb_uuid -> kb_uuid.'
+        arguments: KnowledgeBaseUpdateArguments = {'expected_revision': expected_revision, 'kb_data': kb_data, 'kb_uuid': kb_uuid}
+        return cast(OperationResult[Union[str, None]], await self._workspace.call('knowledge.base.update', **arguments))
 
 class KnowledgeEngineDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -1662,10 +1669,10 @@ class PipelineExtensionsDomain:
         arguments: PipelineExtensionsGetArguments = {'pipeline_uuid': pipeline_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('pipeline.extensions.get', **arguments))
 
-    async def update(self, *, allow_reminders: Union[bool, None] = None, allowed_platform_tools: Union[builtins.list[str], None] = None, bound_mcp_resources: Union[builtins.list[dict[str, JSONValue]], None] = None, bound_mcp_servers: Union[builtins.list[str], None] = None, bound_plugins: builtins.list[dict[str, JSONValue]], bound_skills: Union[builtins.list[str], None] = None, enable_all_mcp_servers: bool = True, enable_all_plugins: bool = True, enable_all_skills: bool = True, mcp_resource_agent_read_enabled: Union[bool, None] = None, pipeline_uuid: str, workspace_operations: Union[builtins.list[str], None] = None) -> OperationResult[None]:
-        'pipeline.extensions.update: Bind or unbind plugins, MCP servers, and tools to a pipeline. Prerequisites: Call pipeline.list to obtain pipeline_uuid. Side effect: Modifies pipeline tool attachments.\nParameters (Python -> wire): allow_reminders -> allow_reminders, allowed_platform_tools -> allowed_platform_tools, bound_mcp_resources -> bound_mcp_resources, bound_mcp_servers -> bound_mcp_servers, bound_plugins -> bound_plugins, bound_skills -> bound_skills, enable_all_mcp_servers -> enable_all_mcp_servers, enable_all_plugins -> enable_all_plugins, enable_all_skills -> enable_all_skills, mcp_resource_agent_read_enabled -> mcp_resource_agent_read_enabled, pipeline_uuid -> pipeline_uuid, workspace_operations -> workspace_operations.'
-        arguments: PipelineExtensionsUpdateArguments = {'allow_reminders': allow_reminders, 'allowed_platform_tools': allowed_platform_tools, 'bound_mcp_resources': bound_mcp_resources, 'bound_mcp_servers': bound_mcp_servers, 'bound_plugins': bound_plugins, 'bound_skills': bound_skills, 'enable_all_mcp_servers': enable_all_mcp_servers, 'enable_all_plugins': enable_all_plugins, 'enable_all_skills': enable_all_skills, 'mcp_resource_agent_read_enabled': mcp_resource_agent_read_enabled, 'pipeline_uuid': pipeline_uuid, 'workspace_operations': workspace_operations}
-        return cast(OperationResult[None], await self._workspace.call('pipeline.extensions.update', **arguments))
+    async def update(self, *, allow_reminders: Union[bool, None] = None, allowed_platform_tools: Union[builtins.list[str], None] = None, bound_mcp_resources: Union[builtins.list[dict[str, JSONValue]], None] = None, bound_mcp_servers: Union[builtins.list[str], None] = None, bound_plugins: builtins.list[dict[str, JSONValue]], bound_skills: Union[builtins.list[str], None] = None, enable_all_mcp_servers: bool = True, enable_all_plugins: bool = True, enable_all_skills: bool = True, expected_revision: Union[str, None] = None, mcp_resource_agent_read_enabled: Union[bool, None] = None, pipeline_uuid: str, workspace_operations: Union[builtins.list[str], None] = None) -> OperationResult[Union[str, None]]:
+        'pipeline.extensions.update: Bind or unbind plugins, MCP servers, and tools to a pipeline. Prerequisites: Call pipeline.list to obtain pipeline_uuid. Side effect: Modifies pipeline tool attachments.\nParameters (Python -> wire): allow_reminders -> allow_reminders, allowed_platform_tools -> allowed_platform_tools, bound_mcp_resources -> bound_mcp_resources, bound_mcp_servers -> bound_mcp_servers, bound_plugins -> bound_plugins, bound_skills -> bound_skills, enable_all_mcp_servers -> enable_all_mcp_servers, enable_all_plugins -> enable_all_plugins, enable_all_skills -> enable_all_skills, expected_revision -> expected_revision, mcp_resource_agent_read_enabled -> mcp_resource_agent_read_enabled, pipeline_uuid -> pipeline_uuid, workspace_operations -> workspace_operations.'
+        arguments: PipelineExtensionsUpdateArguments = {'allow_reminders': allow_reminders, 'allowed_platform_tools': allowed_platform_tools, 'bound_mcp_resources': bound_mcp_resources, 'bound_mcp_servers': bound_mcp_servers, 'bound_plugins': bound_plugins, 'bound_skills': bound_skills, 'enable_all_mcp_servers': enable_all_mcp_servers, 'enable_all_plugins': enable_all_plugins, 'enable_all_skills': enable_all_skills, 'expected_revision': expected_revision, 'mcp_resource_agent_read_enabled': mcp_resource_agent_read_enabled, 'pipeline_uuid': pipeline_uuid, 'workspace_operations': workspace_operations}
+        return cast(OperationResult[Union[str, None]], await self._workspace.call('pipeline.extensions.update', **arguments))
 
 class PluginCommandsDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -1836,9 +1843,9 @@ class WorkflowVersionDomain:
         arguments: WorkflowVersionListArguments = {'workflow_uuid': workflow_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.version.list', **arguments))
 
-    async def restore(self, *, version: int, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
-        'workflow.version.restore: The restored state is saved as the newest version, so the replaced one stays in the history.\nParameters (Python -> wire): version -> version, workflow_uuid -> workflow_uuid.'
-        arguments: WorkflowVersionRestoreArguments = {'version': version, 'workflow_uuid': workflow_uuid}
+    async def restore(self, *, expected_revision: Union[str, None] = None, version: int, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.version.restore: The restored state is saved as the newest version, so the replaced one stays in the history. Pass config_revision from workflow.get as expected_revision to reject a restore if the current definition changed.\nParameters (Python -> wire): expected_revision -> expected_revision, version -> version, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowVersionRestoreArguments = {'expected_revision': expected_revision, 'version': version, 'workflow_uuid': workflow_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.version.restore', **arguments))
 
 class WorkspaceLanguageDomain:
@@ -1984,10 +1991,10 @@ class BotDomain:
         arguments: BotLogsArguments = {'bot_uuid': bot_uuid, 'from_index': from_index, 'max_count': max_count}
         return cast(OperationResult[builtins.list[Union[builtins.list[dict[str, JSONValue]], int]]], await self._workspace.call('bot.logs', **arguments))
 
-    async def update(self, *, bot_data: dict[str, JSONValue], bot_uuid: str) -> OperationResult[None]:
-        'bot.update: Modify configuration, adapter parameters, or pipeline bindings for a bot. Prerequisites: Call bot.list to obtain bot_uuid. Side effect: Updates bot configuration. Targets: a pipeline takes only message.received; bind other events (group.member_joined, ...) to an agent or a workflow. Route filters: each event_bindings[].filters item is {field, operator, value}. Operators: eq, neq, contains, not_contains, starts_with, regex. Fields are the top-level keys of the event (dotted paths such as sender.id are allowed). For message.received use message_text (plain text of the message), message_element_types (component types such as Plain, At, Image), is_at_bot (bool), chat_type (group or person), chat_id, sender, group, message_chain. A field the event does not have is rejected on save. Commands, including workflow command triggers, are matched before routes and need no route; never put a command name or keyword into the group respond rule prefix, because a matched prefix is removed from the message. To let group members send commands without @ or a wake-up prefix, set command_settings.group_bypass_respond_rules=true (new bots default to true), then check with bot.routes.preview.\nParameters (Python -> wire): bot_data -> bot_data, bot_uuid -> bot_uuid.'
-        arguments: BotUpdateArguments = {'bot_data': bot_data, 'bot_uuid': bot_uuid}
-        return cast(OperationResult[None], await self._workspace.call('bot.update', **arguments))
+    async def update(self, *, bot_data: dict[str, JSONValue], bot_uuid: str, expected_revision: Union[str, None] = None) -> OperationResult[Union[str, None]]:
+        'bot.update: Modify configuration, adapter parameters, or pipeline bindings for a bot. Prerequisites: Call bot.list to obtain bot_uuid. Side effect: Updates bot configuration. Targets: a pipeline takes only message.received; bind other events (group.member_joined, ...) to an agent or a workflow. Route filters: each event_bindings[].filters item is {field, operator, value}. Operators: eq, neq, contains, not_contains, starts_with, regex. Fields are the top-level keys of the event (dotted paths such as sender.id are allowed). For message.received use message_text (plain text of the message), message_element_types (component types such as Plain, At, Image), is_at_bot (bool), chat_type (group or person), chat_id, sender, group, message_chain. A field the event does not have is rejected on save. Commands, including workflow command triggers, are matched before routes and need no route; never put a command name or keyword into the group respond rule prefix, because a matched prefix is removed from the message. To let group members send commands without @ or a wake-up prefix, set command_settings.group_bypass_respond_rules=true (new bots default to true), then check with bot.routes.preview.\nParameters (Python -> wire): bot_data -> bot_data, bot_uuid -> bot_uuid, expected_revision -> expected_revision.'
+        arguments: BotUpdateArguments = {'bot_data': bot_data, 'bot_uuid': bot_uuid, 'expected_revision': expected_revision}
+        return cast(OperationResult[Union[str, None]], await self._workspace.call('bot.update', **arguments))
 
 class ExtensionDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -2122,9 +2129,9 @@ class PipelineDomain:
         arguments: PipelineRunArguments = {'pipeline_uuid': pipeline_uuid, 'text': text, 'timeout': timeout}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('pipeline.run', **arguments))
 
-    async def update(self, *, pipeline_data: dict[str, JSONValue], pipeline_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
-        'pipeline.update: Modify pipeline settings or name. Call pipeline.get first: config merges top-level sections, preserving omitted sections and replacing each supplied section in full. Supplied sections must be objects. The merged configuration is validated and runtime initialization is checked before persistence. output.misc supports activity-enabled and activity-show-source (default false), activity-knowledge and activity-tool (default true), knowledge-retrieval-hint ({name}) and tool-call-hint ({tools}). Enabled activity notices replace legacy track-function-calls output. Side effect: Updates pipeline definition.\nParameters (Python -> wire): pipeline_data -> pipeline_data, pipeline_uuid -> pipeline_uuid.'
-        arguments: PipelineUpdateArguments = {'pipeline_data': pipeline_data, 'pipeline_uuid': pipeline_uuid}
+    async def update(self, *, expected_revision: Union[str, None] = None, pipeline_data: dict[str, JSONValue], pipeline_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'pipeline.update: Modify pipeline settings or name. Call pipeline.get first: config merges top-level sections, preserving omitted sections and replacing each supplied section in full. Supplied sections must be objects. The merged configuration is validated and runtime initialization is checked before persistence. output.misc supports activity-enabled and activity-show-source (default false), activity-knowledge and activity-tool (default true), knowledge-retrieval-hint ({name}) and tool-call-hint ({tools}). Enabled activity notices replace legacy track-function-calls output. Side effect: Updates pipeline definition.\nParameters (Python -> wire): expected_revision -> expected_revision, pipeline_data -> pipeline_data, pipeline_uuid -> pipeline_uuid.'
+        arguments: PipelineUpdateArguments = {'expected_revision': expected_revision, 'pipeline_data': pipeline_data, 'pipeline_uuid': pipeline_uuid}
         return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('pipeline.update', **arguments))
 
 class PluginDomain:
@@ -2189,10 +2196,10 @@ class ProviderDomain:
         arguments: ProviderListArguments = {'include_secret': include_secret}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('provider.list', **arguments))
 
-    async def update(self, *, provider_data: dict[str, JSONValue], provider_uuid: str) -> OperationResult[None]:
-        'provider.update: Modify provider settings, API keys, or custom base URLs. Prerequisites: Call provider.list to obtain provider_uuid. Side effect: Updates provider settings.\nParameters (Python -> wire): provider_data -> provider_data, provider_uuid -> provider_uuid.'
-        arguments: ProviderUpdateArguments = {'provider_data': provider_data, 'provider_uuid': provider_uuid}
-        return cast(OperationResult[None], await self._workspace.call('provider.update', **arguments))
+    async def update(self, *, expected_revision: Union[str, None] = None, provider_data: dict[str, JSONValue], provider_uuid: str) -> OperationResult[Union[str, None]]:
+        'provider.update: Modify provider settings, API keys, or custom base URLs. Prerequisites: Call provider.list to obtain provider_uuid. Side effect: Updates provider settings.\nParameters (Python -> wire): expected_revision -> expected_revision, provider_data -> provider_data, provider_uuid -> provider_uuid.'
+        arguments: ProviderUpdateArguments = {'expected_revision': expected_revision, 'provider_data': provider_data, 'provider_uuid': provider_uuid}
+        return cast(OperationResult[Union[str, None]], await self._workspace.call('provider.update', **arguments))
 
 class RenderDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -2285,10 +2292,10 @@ class ScheduleDomain:
         arguments: ScheduleTriggerArguments = {'idempotency_key': idempotency_key, 'schedule_uuid': schedule_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.trigger', **arguments))
 
-    async def update(self, *, schedule_data: dict[str, JSONValue], schedule_uuid: str) -> OperationResult[dict[str, JSONValue]]:
-        'schedule.update: Change a task name, schedule or action specification (same action types as schedule.create, including `conversation`). Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: Recalculates its next occurrence.\nParameters (Python -> wire): schedule_data -> schedule_data, schedule_uuid -> schedule_uuid.'
-        arguments: ScheduleUpdateArguments = {'schedule_data': schedule_data, 'schedule_uuid': schedule_uuid}
-        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.update', **arguments))
+    async def update(self, *, expected_revision: Union[str, None] = None, schedule_data: dict[str, JSONValue], schedule_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.update: Change a task name, schedule or action specification (same action types as schedule.create, including `conversation`). Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: Recalculates its next occurrence.\nParameters (Python -> wire): expected_revision -> expected_revision, schedule_data -> schedule_data, schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleUpdateArguments = {'expected_revision': expected_revision, 'schedule_data': schedule_data, 'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.update', **arguments))
 
 class SkillDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):

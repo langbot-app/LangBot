@@ -9,7 +9,7 @@ import type {
   PluginProcessorBinding,
   RunnerDescriptor,
 } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http';
+import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import {
   eventPatternLabel,
@@ -160,7 +160,7 @@ export default function PluginProcessorBindings({
     setMode(available.length ? 'existing' : 'new');
     setOpen(true);
     try {
-      const metadata = await httpClient.getAgentMetadata();
+      const metadata = await backendClient.getAgentMetadata();
       setComponents(metadata.event_processors ?? []);
     } catch {
       toast.error(t('agents.eventProcessor.loadError'));
@@ -214,7 +214,7 @@ export default function PluginProcessorBindings({
           runner_config: { [componentRef]: parameters },
         },
       };
-      const result = await httpClient.createAgent(agent);
+      const result = await backendClient.createAgent(agent);
       onCreated({
         ...agent,
         uuid: result.uuid,

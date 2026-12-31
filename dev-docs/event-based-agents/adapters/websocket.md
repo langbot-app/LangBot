@@ -28,6 +28,12 @@ The registered route is exercised by
 The attachment and session isolation tests in `tests/unit_tests/platform/`
 also cover repeated keys and per-turn embed routing.
 
+An authenticated, tab-scoped Pipeline Debug Chat includes `tool_failed: true`
+on its assistant reply if a Runner tool invocation reports an error, even when
+the model goes on to answer. The bit is present in the streamed reply and its
+history entry, not a new message or a failed-run signal. It contains no tool
+output or error details. Embedded widgets and unscoped sessions are unchanged.
+
 The Host-only optional `reply_progress` hook emits:
 
 ```json

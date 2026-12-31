@@ -23,8 +23,7 @@ import {
 } from '@/app/infra/entities/form/dynamic';
 import { UUID } from 'uuidjs';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { systemInfo } from '@/app/infra/http';
+import { backendClient, systemInfo } from '@/app/infra/http';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import {
   Agent,
@@ -270,6 +269,7 @@ function preserveEditorManagedConfig(
 }
 
 export interface BotFormHandle {
+  advanceRevision: (previous?: string, next?: string) => void;
   syncBasicInfo: (values: { name: string; description: string }) => void;
 }
 
@@ -316,6 +316,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
+  const revision = useRef<string | undefined>(undefined);
   const isInitializing = useRef(true);
 
   const [adapterNameToDynamicConfigMap, setAdapterNameToDynamicConfigMap] =
@@ -469,6 +470,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   }, [isDirty, onDirtyChange]);
 
   useImperativeHandle(ref, () => ({
+    advanceRevision(previous, next) {
+      if (revision.current === previous && next) revision.current = next;
+    },
     syncBasicInfo(values) {
       form.reset(
         {
@@ -542,8 +546,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
 
   async function initBotFormComponent() {
     const [agentsRes, workflowsRes] = await Promise.all([
-      httpClient.getAgents(),
-      httpClient.getWorkflows().catch(() => ({ workflows: [] })),
+      backendClient.getAgents(),
+      backendClient.getWorkflows().catch(() => ({ workflows: [] })),
     ]);
     // Workflows are listed with the other processors so route cards can name them.
     setAgentNameList([
@@ -557,7 +561,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       })),
     ]);
 
-    const adaptersRes = await httpClient.getAdapters();
+    const adaptersRes = await backendClient.getAdapters();
     setCommandCapabilities(
       Object.fromEntries(
         adaptersRes.adapters.map((item) => [
@@ -644,10 +648,11 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     }
   > {
     return new Promise((resolve, reject) => {
-      httpClient
+      backendClient
         .getBot(botId)
         .then((res) => {
           const bot = res.bot;
+          revision.current = bot.config_revision;
           const runtimeValues = bot.adapter_runtime_values as
             Record<string, unknown> | undefined;
           resolve({
@@ -824,10 +829,10 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
 
     try {
       // A failed metadata refresh must not prevent creating the bot.
-      const before = await httpClient.getPipelines().catch(() => null);
-      const res = await httpClient.createBot(newBot);
+      const before = await backendClient.getPipelines().catch(() => null);
+      const res = await backendClient.createBot(newBot);
       const [created] = await Promise.all([
-        httpClient.getBot(res.uuid).catch(() => null),
+        backendClient.getBot(res.uuid).catch(() => null),
         refreshPipelines(),
       ]);
       const automaticallyCreatedPipeline =
@@ -888,16 +893,19 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         ? { message_policy: form.getValues().message_policy }
         : {}),
     };
-    httpClient
-      .updateBot(initBotId, updateBot)
-      .then(() => {
+    backendClient
+      .updateBot(initBotId, updateBot, revision.current)
+      .then((result) => {
+        revision.current = result?.revision ?? revision.current;
         // Reset dirty baseline to current values so isDirty becomes false
         form.reset({ ...form.getValues(), enable: true });
         onFormSubmit(form.getValues());
         toast.success(t('bots.saveSuccess'));
       })
       .catch((err) => {
-        showBotError(err, t('bots.saveError'), t);
+        if ((err as { code?: string })?.code === 'config_conflict')
+          toast.error(t('plugins.configConflict'));
+        else showBotError(err, t('bots.saveError'), t);
       })
       .finally(() => {
         setIsLoading(false);
@@ -1069,7 +1077,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                             )}
                           >
                             <img
-                              src={httpClient.getAdapterIconURL(item.value)}
+                              src={backendClient.getAdapterIconURL(item.value)}
                               alt=""
                               className="size-11 shrink-0 rounded-md border bg-background object-contain p-1"
                             />
@@ -1136,7 +1144,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                               )}
                             >
                               <img
-                                src={httpClient.getAdapterIconURL(item.value)}
+                                src={backendClient.getAdapterIconURL(
+                                  item.value,
+                                )}
                                 alt=""
                                 className="size-11 shrink-0 rounded-md border bg-background object-contain p-1 grayscale"
                               />
@@ -1211,7 +1221,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                 {field.value ? (
                                   <div className="flex min-w-0 items-center gap-2">
                                     <img
-                                      src={httpClient.getAdapterIconURL(
+                                      src={backendClient.getAdapterIconURL(
                                         field.value,
                                       )}
                                       alt=""
@@ -1264,7 +1274,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                       >
                                         <div className="flex min-w-0 w-full items-center gap-2">
                                           <img
-                                            src={httpClient.getAdapterIconURL(
+                                            src={backendClient.getAdapterIconURL(
                                               item.value,
                                             )}
                                             alt=""
@@ -1325,7 +1335,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                             >
                                               <div className="flex min-w-0 w-full items-center gap-2 opacity-70">
                                                 <img
-                                                  src={httpClient.getAdapterIconURL(
+                                                  src={backendClient.getAdapterIconURL(
                                                     item.value,
                                                   )}
                                                   alt=""

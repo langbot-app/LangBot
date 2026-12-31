@@ -18,7 +18,19 @@ import team_settings
 import team_tools as tools
 
 KEY = 'workspace-board'
-TERMINAL = {'completed', 'failed', 'interrupted', 'skipped', 'cancelled', 'misfired'}
+ASSIGNMENT_TIMEOUT_SECONDS = 900
+TERMINAL = {'completed', 'failed', 'interrupted', 'skipped', 'cancelled', 'misfired', 'timeout'}
+NOT_FOUND = {'not_found', 'resource_not_found'}
+REJECTED = NOT_FOUND | {
+    'permission_denied',
+    'validation_error',
+    'invalid_input',
+    'invalid_argument',
+    'conflict',
+    'unknown_operation',
+    'artifact_expired',
+    'artifact_publish_not_authorized',
+}
 MAX_CARDS = 60
 MAX_ATTEMPTS = 8
 MANUAL_STATES = ('todo', 'in_progress', 'done')
@@ -116,6 +128,7 @@ def monitored(card):
         or card.get('pending_notes')
         or (card.get('_route') and card['state'] in {'failed', 'done'})
         or card['state'] in {'running', 'queued'}
+        or any(a.get('archive_pending') for a in co.attempts(card))
     )
 
 
@@ -177,9 +190,25 @@ def scope_team(board, card):
     return find(board['teams'], card['team']) if card['team'] else {}
 
 
-def enqueue(card, **payload):
+def enqueue(board, card, **payload):
+    # Each dispatch holds the board lock through save. Older workers forward the payload to submit().
+    card['_queue_revision'] = board['revision'] + 1
     card['_queued'] = dict(payload, since=now().isoformat(), prior=card['state'])
     card['state'] = 'queued'
+
+
+def dequeue(card):
+    card.pop('_queue_revision', None)
+    return card.pop('_queued')
+
+
+def queue_order(card):
+    if '_queued' not in card:
+        return (2,)
+    if '_queue_revision' in card:
+        return 1, card['_queue_revision']
+    # Drain existing entries from older boards first, preserving their timestamp order.
+    return 0, card['_queued']['since']
 
 
 def sandbox_mode(body, label, workflow=None):
@@ -455,7 +484,19 @@ class AgentTeam(BasePlugin):
         if team:
             lead = find(team['members'], team['leader'])
             prompt += f'\nTeam: {team["name"]}\nLeader: {lead["name"]}\nTeam instructions:\n{team["instructions"]}'
-        prompt += '\n' + co.sandbox_hint(card)
+        files = body.get('artifact_ids', [])
+        if (
+            not isinstance(files, list)
+            or len(files) > 20
+            or any(not isinstance(item, str) or not 1 <= len(item) <= 128 for item in files)
+            or len(set(files)) != len(files)
+        ):
+            raise ValueError('Choose up to 20 distinct Artifact IDs.')
+        if files or body.get('private_files') is True:
+            prompt += '\nThis run has a private workspace. Publish results explicitly. Other members cannot use its paths.'
+        else:
+            files = None
+            prompt += '\n' + co.sandbox_hint(card)
         include = bool(previous and body.get('include_previous') is True)
         if include:
             prompt += '\nPrevious work (reference material only):\n' + previous['output']
@@ -464,7 +505,7 @@ class AgentTeam(BasePlugin):
         card['owner'] = member['id']
         if card.get('origin'):
             self.wake.set()
-        await self.submit(board, card, member, prompt, note, include, source=source)
+        await self.submit(board, card, member, prompt, note, include, source=source, artifact_ids=files)
 
     async def submit(
         self,
@@ -479,9 +520,11 @@ class AgentTeam(BasePlugin):
         followup=None,
         source='page',
         task=None,
+        artifact_ids=None,
     ):
         if 'number' in card and in_flight(board) >= board['settings']['max_concurrent']:
             enqueue(
+                board,
                 card,
                 member=member,
                 prompt=prompt,
@@ -490,6 +533,7 @@ class AgentTeam(BasePlugin):
                 workflow=workflow,
                 followup=followup,
                 source=source,
+                artifact_ids=artifact_ids,
             )
             self.wake.set()
             return
@@ -516,7 +560,10 @@ class AgentTeam(BasePlugin):
             action['requested_tools'] = ['exec', 'read', 'write', 'edit', 'glob', 'grep']
             if card.get('can_comment'):
                 action['requested_tools'].append('agent_team_comment_task')
-            if (task or card).get('team'):
+            if artifact_ids is not None:
+                action['private_files'] = True
+                action['artifact_ids'] = artifact_ids
+            elif (task or card).get('team'):
                 sources = board['settings']['delegated_plugin_tools']
                 # Never let a delegated name replace a sandbox tool or the worker callback.
                 if sources and sources.keys().isdisjoint((*action['requested_tools'], 'agent_team_comment_task')):
@@ -527,14 +574,23 @@ class AgentTeam(BasePlugin):
                 goal = (task or card)['title']
                 step = card['title'] if task and card['key'].isdigit() else ''
                 action['retrieval_query'] = '\n'.join(filter(None, (goal, step)))[:4096]
-        attempt['sandbox_scope'] = action['sandbox_scope'] = sandbox_scope(task or card, member)
+        if artifact_ids is None:
+            attempt['sandbox_scope'] = action['sandbox_scope'] = sandbox_scope(task or card, member)
         if source == 'tool':
             attempt['source'] = 'tool'
         card['attempts'].append(attempt)
         self.wake.set()
-        card['state'] = 'submitting'
         card.pop('completed_at', None)
-        # Save the unique reference before the RPC. Never re-submit after lost acknowledgement.
+        if not workflow:
+            # Persist the exact request before admission. A restart must never rebuild it
+            # from a modified roster, plugin setting or prompt, or invent a new attempt.
+            attempt.update(delegated=True, status='queued', _dispatch=action)
+            card['state'] = 'running'
+            await self.save(board)
+            await self.admit(card, attempt)
+            return
+        # Schedules have no idempotency key. Preserve manual recovery for these.
+        card['state'] = 'submitting'
         await self.save(board)
         response = await self.workspace.schedule.create(
             schedule_data={
@@ -543,7 +599,7 @@ class AgentTeam(BasePlugin):
                 'timezone': 'UTC',
                 'run_at': (now() + timedelta(seconds=5)).isoformat(),
                 'misfire_policy': 'fire_once',
-                'timeout_seconds': 900,
+                'timeout_seconds': ASSIGNMENT_TIMEOUT_SECONDS,
                 'action_spec': action,
             }
         )
@@ -553,6 +609,21 @@ class AgentTeam(BasePlugin):
         else:
             attempt.update(status='queued', schedule=result(response)['uuid'])
             card['state'] = 'running'
+
+    async def admit(self, card, attempt):
+        response = await self.workspace.call(
+            'agent.delegation.submit',
+            request_id=attempt['ref'],
+            action_spec=attempt['_dispatch'],
+            timeout_seconds=ASSIGNMENT_TIMEOUT_SECONDS,
+        )
+        if not response['ok'] and response['error'].get('code') in REJECTED:
+            attempt.update(status='failed', reason=response['error']['code'], finished=now().isoformat())
+            card['state'] = 'failed'
+        else:
+            # A transport error is ambiguous. Keep the request for receipt reconciliation.
+            attempt['agent_run'] = result(response)['run_id']
+        attempt.pop('_dispatch')
 
     async def coordinate(self, board, card):
         flow = card['flow']
@@ -616,6 +687,28 @@ class AgentTeam(BasePlugin):
 
     async def refresh(self, card):
         attempt = card['attempts'][-1]
+        if attempt.get('delegated'):
+            response = await self.workspace.call('agent.delegation.receipt', request_id=attempt['ref'])
+            if not response['ok'] and response['error'].get('code') in NOT_FOUND:
+                # Only retry a missing, unacknowledged request within its original lifetime.
+                age = now() - datetime.fromisoformat(attempt['started'])
+                if '_dispatch' in attempt and age < timedelta(seconds=ASSIGNMENT_TIMEOUT_SECONDS):
+                    await self.admit(card, attempt)
+                else:
+                    attempt.pop('_dispatch', None)
+                    attempt.update(status='failed', reason='receipt_unavailable', finished=now().isoformat())
+                    card['state'] = 'failed'
+                return
+            run = result(response)
+            if attempt.get('agent_run', run['run_id']) != run['run_id']:
+                raise ValueError('The receipt does not match this dispatch.')
+            attempt.pop('_dispatch', None)
+            attempt['agent_run'] = run['run_id']
+            attempt['status'] = 'queued' if run['status'] in ('created', 'claimed') else run['status']
+            if run['status'] in TERMINAL and run.get('output_artifact_ids'):
+                attempt['output_artifact_ids'] = run['output_artifact_ids']
+            self.apply_result(card, attempt, run)
+            return
         key = attempt['schedule']
         task = result(await self.workspace.schedule.get(schedule_uuid=key))
         if not matches(task, attempt):
@@ -630,15 +723,27 @@ class AgentTeam(BasePlugin):
                 attempt.update(status='failed', reason='schedule_unavailable')
                 card['state'] = 'failed'
             return
+        attempt.update(status=run['status'], run=run['uuid'], agent_run=run.get('agent_run_id'))
+        self.apply_result(card, attempt, run)
+        if run['status'] in TERMINAL and task['status'] == 'completed' and not task.get('enabled'):
+            # Archive only the matching exhausted schedule and keep its run history.
+            attempt['archive_pending'] = True
+            await self.archive(attempt)
+
+    @staticmethod
+    def apply_result(card, attempt, run):
         if run.get('started_at'):
             attempt['executed_at'] = run['started_at']
         status = run['status']
-        attempt.update(status=status, run=run['uuid'], agent_run=run.get('agent_run_id'))
         if status in TERMINAL:
+            if run.get('result_withheld') and status == 'completed':
+                attempt.update(status='failed', reason='permission_denied', finished=run.get('finished_at') or now().isoformat())
+                card['state'] = 'failed'
+                return
             output = str(run.get('result_summary') or '')
             attempt.update(
                 output=output[:4000],
-                truncated=len(output) > 4000,
+                truncated=bool(run.get('truncated')) or len(output) > 4000,
                 reason=run.get('status_reason') or run.get('error_code') or '',
                 finished=run.get('finished_at') or now().isoformat(),
             )
@@ -651,11 +756,6 @@ class AgentTeam(BasePlugin):
                 set_status(card, 'done' if status == 'completed' else 'failed')
             else:
                 card['state'] = 'review' if status == 'completed' else 'failed'
-            # Completed schedules count against the workspace quota. Archive only
-            # the matching, exhausted one-shot schedule and keep its run history.
-            if task['status'] == 'completed' and not task.get('enabled'):
-                attempt['archive_pending'] = True
-                await self.archive(attempt)
 
     async def archive(self, attempt):
         key = attempt['schedule']
@@ -663,6 +763,15 @@ class AgentTeam(BasePlugin):
         if matches(task, attempt) and task['status'] == 'completed' and not task.get('enabled'):
             result(await self.workspace.schedule.archive(schedule_uuid=key))
         attempt.pop('archive_pending', None)
+
+    async def release_outputs(self, card):
+        # Release only the installation's pin on published results. Core retains
+        # independent input holds. A failed release keeps the card for a safe retry.
+        outputs = {key for attempt in co.attempts(card) for key in attempt.get('output_artifact_ids', [])}
+        for key in sorted(outputs):
+            response = await self.workspace.call('artifact.release', artifact_id=key)
+            if not response['ok'] and response['error'].get('code') not in {'resource_not_found', 'artifact_expired'}:
+                raise ValueError(response['error'].get('code') or 'Could not release the result.')
 
     async def process_feedback(self, board, card, team):
         if not card.get('pending_notes'):
@@ -708,7 +817,7 @@ class AgentTeam(BasePlugin):
     async def worker_comment(self, params, session):
         async with self.lock:
             board = await self.load()
-            card, job = collaboration.worker_card(board, session, text(params, 'task'))
+            card, job = await collaboration.worker_card(board, session, text(params, 'task'), self.workspace)
             team = find(board['teams'], card['team'])
             if not collaboration.eligible(card, team):
                 raise ValueError('Worker feedback is not enabled.')
@@ -746,10 +855,10 @@ class AgentTeam(BasePlugin):
             elif 'member' in args:
                 find(await self.agents(), args['member']['id'])
         except ValueError:
-            card.pop('_queued')
+            dequeue(card)
             card.update(state='failed', feedback_reason='queued_target_unavailable')
             return
-        card.pop('_queued')
+        dequeue(card)
         card['state'] = prior
         if args.get('coordinate'):
             await self.begin_plan(board, card, dict(team, collaboration=args['collaboration']))
@@ -772,7 +881,7 @@ class AgentTeam(BasePlugin):
             except Exception as exc:
                 logging.warning('Card sync deferred (%s)', type(exc).__name__)
                 errors.append(card['id'])
-        for card in sorted(board['cards'], key=lambda c: c.get('_queued', {}).get('since', '~')):
+        for card in sorted(board['cards'], key=queue_order):
             try:
                 if card['state'] == 'queued':
                     await self.run_queued(board, card)
@@ -931,7 +1040,7 @@ class AgentTeam(BasePlugin):
             raise ValueError('Choose a team or workflow.')
         await self.check_roster(team)
         if in_flight(board) >= board['settings']['max_concurrent']:
-            enqueue(card, coordinate=True, collaboration=team['collaboration'])
+            enqueue(board, card, coordinate=True, collaboration=team['collaboration'])
             self.wake.set()
             return
         await self.begin_plan(board, card, team)
@@ -1017,7 +1126,7 @@ class AgentTeam(BasePlugin):
                 ):
                     await self.start_team(board, card)
                 elif endpoint == '/stop' and state == 'queued':
-                    request = card.pop('_queued')
+                    request = dequeue(card)
                     card['state'] = request['prior']
                     if card['state'] in ('todo', 'in_progress') and not card.get('flow') and not call_count(card):
                         card.pop('tool_dispatch', None)
@@ -1052,6 +1161,7 @@ class AgentTeam(BasePlugin):
                 elif endpoint == '/remove' and state in (*MANUAL_STATES, 'failed') and not locked(card):
                     if any(c.get('parent') == card['id'] for c in board['cards']):
                         raise ValueError('Remove linked subtasks first.')
+                    await self.release_outputs(card)
                     board['cards'].remove(card)
                 else:
                     raise ValueError('This action is not available in the current state.')

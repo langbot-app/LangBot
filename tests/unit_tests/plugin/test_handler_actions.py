@@ -204,6 +204,39 @@ class TestRagRerankAction:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('top_k', [2, None])
+    async def test_rerank_counts_distinct_submitted_documents_before_top_k(self, app, top_k):
+        documents = [f'passage {i}' for i in range(65)]
+        provider = SimpleNamespace(
+            invoke_rerank=AsyncMock(
+                return_value=[
+                    {'index': 64, 'relevance_score': 1.0},  # Outside the submitted batch.
+                    {'index': -1, 'relevance_score': 1.0},
+                    {'index': True, 'relevance_score': 1.0},
+                    {'index': 1, 'relevance_score': 0.2},
+                    {'index': 63, 'relevance_score': 0.9},
+                    {'index': 63, 'relevance_score': 0.8},
+                    {'index': 0, 'relevance_score': 0.7},
+                    {'index': 1, 'relevance_score': 0.7},
+                ]
+            )
+        )
+        app.model_mgr.get_rerank_model_by_uuid = AsyncMock(return_value=SimpleNamespace(provider=provider))
+        response = await make_handler(app).actions[PluginToRuntimeAction.INVOKE_RERANK.value](
+            {'rerank_model_uuid': 'rerank-1', 'query': 'hello', 'documents': documents, 'top_k': top_k}
+        )
+
+        assert response.code == 0
+        provider.invoke_rerank.assert_awaited_once()
+        assert provider.invoke_rerank.await_args.kwargs['documents'] == documents[:64]
+        expected = [
+            {'index': 63, 'relevance_score': 0.9},
+            {'index': 0, 'relevance_score': 0.7},
+            {'index': 1, 'relevance_score': 0.7},
+        ]
+        assert response.data['results'] == expected[:top_k]
+
+    @pytest.mark.asyncio
     async def test_returns_error_when_rerank_model_missing(self, app):
         """Missing rerank model returns an action error."""
         app.model_mgr.get_rerank_model_by_uuid = AsyncMock(side_effect=ValueError('not found'))
@@ -1775,14 +1808,14 @@ class TestAgentRunProxyActions:
         assert model_requester.LLM_USAGE_QUERY_VARIABLE not in query.variables
 
     @pytest.mark.asyncio
-    async def test_document_tool_checks_the_run_and_live_installation_grants(self, app):
+    @pytest.mark.parametrize('name', ['knowledge', 'knowledge_document'])
+    async def test_knowledge_tools_check_run_and_live_installation_grants(self, app, name):
         from langbot.pkg.agent.runner.session_registry import get_session_registry
-        from langbot.pkg.agent.runner.knowledge_tools import TOOL_NAME
 
         registry = get_session_registry()
         runtime_handler = make_handler(app)
         run_id = 'run_knowledge_writer'
-        tool = {'tool_name': TOOL_NAME, 'source': 'knowledge', 'source_id': TOOL_NAME, 'operations': ['call']}
+        tool = {'tool_name': name, 'source': 'knowledge', 'source_id': name, 'operations': ['call']}
         await registry.register(
             workspace_id='workspace-a',
             run_id=run_id,
@@ -1790,7 +1823,12 @@ class TestAgentRunProxyActions:
             query_id=None,
             plugin_identity='test/runner',
             execution_query=self.query(),
-            resources=make_agent_resources(tools=[tool], knowledge_bases=[{'kb_id': 'guide'}]),
+            resources=make_agent_resources(
+                models=[{'model_id': 'ranker', 'operations': ['rerank']}],
+                tools=[tool],
+                knowledge_bases=[{'kb_id': 'guide'}],
+            ),
+            knowledge_config={'rerank-model': 'ranker'},
             editable_knowledge_base_uuids=['guide'],
             processor_type='agent',
             processor_id='writer',
@@ -1799,7 +1837,7 @@ class TestAgentRunProxyActions:
         args = {
             'run_id': run_id,
             'caller_plugin_identity': 'test/runner',
-            'tool_name': TOOL_NAME,
+            'tool_name': name,
             'parameters': {'action': 'list', 'kb_uuid': 'guide'},
         }
         try:
@@ -1807,8 +1845,12 @@ class TestAgentRunProxyActions:
             assert response.code == 0, response
             assert app.tool_mgr.execute_func_call.await_args.kwargs['source_ref'] == {
                 'source': 'knowledge',
-                'source_id': TOOL_NAME,
+                'source_id': name,
             }
+            if name == 'knowledge':
+                app.test_plugin_installation.permission_grants = {'capabilities': ['knowledge.read']}
+                denied = await call({**args, 'parameters': {'action': 'search', 'query_text': 'guide'}})
+                assert denied.code != 0 and 'Reranking' in denied.message
             app.test_plugin_installation.permission_grants = {'capabilities': []}
             assert (await call(dict(args))).code != 0
             app.tool_mgr.execute_func_call.assert_awaited_once()
@@ -2383,7 +2425,6 @@ class TestAgentRunProxyActions:
         'api_revoked',
     ],
 )
-@pytest.mark.skipif(not hasattr(PluginToRuntimeAction, 'REPLY_STREAM'), reason='SDK does not support streaming replies')
 async def test_reply_stream_authorization_is_run_and_workspace_scoped(case):
     from uuid import uuid4
     from langbot.pkg.agent.runner.session_registry import get_session_registry
@@ -2979,3 +3020,24 @@ async def test_plugin_actions_reach_real_platform_manager_websocket_proxy():
     assert info.data['bot']['workspace_uuid'] == 'workspace-a'
     assert info.data['bot']['adapter_runtime_values']['bot_account_id'] == 'websocketbot'
     app.persistence_mgr.execute_async.assert_not_awaited()
+
+
+def test_lookup_is_bound_to_frozen_source_for_any_runner():
+    from langbot.pkg.plugin.handler import _model_tools
+
+    model = SimpleNamespace(model_entity=SimpleNamespace(abilities=[]))
+    lookup = SimpleNamespace(name='knowledge')
+    tools = [lookup, SimpleNamespace(name='echo')]
+    grant = {'tool_name': 'knowledge', 'source': 'knowledge', 'source_id': 'knowledge', 'operations': ['call']}
+    resources = {'tools': [grant]}
+    session = {'runner_id': 'external', 'authorization': {'resources': resources}}
+    assert _model_tools(model, tools, session) == [lookup]
+    assert not _model_tools(model, tools, None)
+    resources['tools'] = [{**grant, 'source': 'plugin'}]
+    assert not _model_tools(model, tools, session)
+    resources['tools'] = [grant, grant]
+    assert not _model_tools(model, tools, session)
+    resources['tools'] = [{**grant, 'operations': ['detail']}]
+    assert not _model_tools(model, tools, session)
+    model.model_entity.abilities = ['func_call']
+    assert _model_tools(model, tools, session) == tools

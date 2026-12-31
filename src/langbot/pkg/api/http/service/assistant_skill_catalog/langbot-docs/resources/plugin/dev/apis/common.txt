@@ -600,7 +600,7 @@ async def vector_search(
         search_type: One of 'vector', 'full_text', 'hybrid'
         query_text: Raw query text, used for full_text and hybrid search
     Returns:
-        List of search results (dict with id, score, metadata, etc.)
+        List of search results (dict with id, distance, metadata, etc.)
     """
 
 # Usage example
@@ -612,9 +612,9 @@ results = await self.plugin.vector_search(
     query_text="search query",
 )
 
-# Return format: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# Return format: [{"id": "chunk_0", "distance": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
 ```
-Each result returned by `vector_search` is a dict containing `id` (vector ID), `score` (distance score), and `metadata` (metadata provided during upsert). If you need text content in retrieval results, store the text in metadata during ingestion.
+Each result returned by `vector_search` is a dict containing `id` (vector ID), `distance` (lower values indicate closer matches), and `metadata` (metadata provided during upsert). If you need text content in retrieval results, store the text in metadata during ingestion.
 
 ### Vector Delete
 Delete vectors from the host's vector database.

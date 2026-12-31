@@ -70,6 +70,45 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.sections), 1)
         self.assertEqual(result.sections[0].heading, "Parser Golden Case")
 
+    async def test_html_table_row_headers_stay_with_their_values(self):
+        pricing = """<table>
+        <thead><tr><td></td><th scope="col">Basic</th><th scope="col">Pro</th></tr></thead>
+        <tbody><tr><th scope="row">Price</th><td>$10</td><td>$25</td></tr>
+        <tr><th scope="row">Storage</th><td>5 GB</td><td>100 GB</td></tr></tbody></table>"""
+        product = """<table>
+        <tr><th>Name</th><td>Widget</td></tr>
+        <tr><th colspan="2">Specs</th></tr>
+        <tr><th>Weight</th><td>2 kg</td></tr></table>"""
+        for html, expected_html, expected_index in (
+            (
+                pricing,
+                "|  | Basic | Pro |\n| --- | --- | --- |\n| Price | $10 | $25 |\n| Storage | 5 GB | 100 GB |",
+                "| Basic | Pro\n--- | --- | ---\nPrice | $10 | $25\nStorage | 5 GB | 100 GB",
+            ),
+            (
+                product,
+                "| Name | Widget |\n| --- | --- |\n| Specs |  |\n| Weight | 2 kg |",
+                "Name | Widget\n--- | ---\nSpecs | \nWeight | 2 kg",
+            ),
+        ):
+            with self.subTest(expected=expected_html):
+                parsed = await FileParser().parse_document(html.encode(), "table.html", mime_type="text/html")
+                self.assertEqual(parsed.text, expected_html)
+                # Markdown files can hold the same table as raw HTML.
+                self.assertEqual(await FileParser().markdown_index_text(html), expected_index)
+
+    async def test_html_table_with_wider_body_pads_header(self):
+        html = """<table>
+        <tr><th colspan="2">Specs</th></tr>
+        <tr><th>Weight</th><td>2 kg</td></tr></table>"""
+        parser = FileParser()
+        parsed = await parser.parse_document(html.encode(), "table.html", mime_type="text/html")
+        self.assertEqual(parsed.text, "| Specs |  |\n| --- | --- |\n| Weight | 2 kg |")
+        self.assertEqual(
+            await parser.markdown_index_text(html),
+            "Specs | \n--- | ---\nWeight | 2 kg",
+        )
+
     async def test_markdown_preserves_source_and_splits_sections_outside_code_fences(self):
         md = "# Intro\n\n```python\n# not a heading\n```\n\n## Details\nBody text\n"
         result = await FileParser().parse_document(md.encode("utf-8"), "guide.md", mime_type="text/markdown")
@@ -217,6 +256,16 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
                 text, stats = await _process_vision_tasks(prefix + "Ticket P42" + suffix, [task], vision)
                 self.assertEqual(text, prefix + expected + suffix)
                 self.assertEqual(stats["vision_failed_count"], int(ocr is None))
+
+    def test_incomplete_heading_does_not_consume_next_section(self):
+        for prefix in ("#", "1.", "2.1", "Chapter 1:"):
+            for newline in ("\n", "\r\n"):
+                with self.subTest(prefix=prefix, newline=newline):
+                    text = newline.join([prefix, "", "## Details", "Body"])
+                    sections = split_sections(text, "guide.md")
+                    self.assertEqual(sections[0].content, prefix)
+                    self.assertEqual(sections[1].heading, "Details")
+                    self.assertEqual(sections[1].level, 2)
 
     def test_split_sections_chinese_and_numbered_headings(self):
         text = "第一章 总则\n第一条说明。\n\n第一节 范围\n适用范围。\n"

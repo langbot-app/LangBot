@@ -19,7 +19,6 @@ import EntityTitleEditButton from '@/app/home/components/entity-basic-info/Entit
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
-import { httpClient } from '@/app/infra/http/HttpClient';
 import SensitiveToolsWarning, {
   collectSensitiveTools,
 } from '@/app/home/components/sensitive-tools/SensitiveToolsWarning';
@@ -73,7 +72,7 @@ export default function PipelineDetailContent({
     if (isCreateMode) return;
     let cancelled = false;
     setLoadFailed(false);
-    httpClient
+    backendClient
       .getPipeline(id)
       .then((response) => {
         if (!cancelled) setPipelineDetails(response.pipeline);
@@ -108,16 +107,34 @@ export default function PipelineDetailContent({
     };
   }, [id, isCreateMode, loadAttempt]);
 
-  function handleFinish() {
+  function handleFinish(previous?: string, next?: string) {
+    if (next)
+      setPipelineDetails((current) =>
+        current && current.config_revision === previous
+          ? { ...current, config_revision: next }
+          : current,
+      );
     refreshPipelines();
   }
 
   async function saveBasicInfo(values: EntityBasicInfoValues) {
     try {
-      await httpClient.updatePipeline(id, values);
+      const result = await backendClient.updatePipeline(
+        id,
+        values,
+        pipelineDetails?.config_revision,
+      );
+      pipelineFormRef.current?.advanceRevision(
+        pipelineDetails?.config_revision,
+        result?.revision,
+      );
       setPipelineDetails((current) =>
         current
-          ? { ...current, ...values }
+          ? {
+              ...current,
+              ...values,
+              config_revision: result?.revision ?? current.config_revision,
+            }
           : ({ ...values, config: {} } as Pipeline),
       );
       pipelineFormRef.current?.syncBasicInfo(values);
@@ -128,7 +145,8 @@ export default function PipelineDetailContent({
         typeof error === 'object' && error && 'msg' in error
           ? String((error as { msg?: string }).msg || '')
           : '';
-      toast.error(t('pipelines.saveError') + message);
+      if ((error as { code?: string })?.code !== 'config_conflict')
+        toast.error(t('pipelines.saveError') + message);
       throw error;
     }
   }
@@ -224,7 +242,7 @@ export default function PipelineDetailContent({
         }
         banner={<UpgradeChecksBanner />}
         titleAction={
-          canManage ? (
+          canManage && pipelineDetails ? (
             <EntityTitleEditButton onClick={() => setBasicInfoOpen(true)} />
           ) : undefined
         }

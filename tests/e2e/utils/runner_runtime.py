@@ -9,7 +9,6 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -22,6 +21,7 @@ import pytest
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
 from tests.e2e.utils.qa_runner_plugin import write_qa_runner_plugin
+from tools.base.env import stop_owned_process
 
 
 QA_RUNNER_ID = 'plugin:e2e/agent-runner-qa/default'
@@ -112,12 +112,38 @@ def runner_runtime_process(runner_e2e_tmpdir, runner_runtime_ports):
 
 
 @contextmanager
-def start_plugin_runtime(runner_e2e_tmpdir, runner_runtime_ports):
+def require_clean_runtime_exit(proc: subprocess.Popen):
+    """Let Runtime mark expected EOF and stop its workers before cleaning up its private process group."""
+
+    def stop():
+        was_running = proc.poll() is None
+        graceful = stop_owned_process(proc, timeout=15, group_grace=5)
+        # On Windows Popen.terminate() uses TerminateProcess with exit code 1.
+        expected = (0, 1) if os.name == 'nt' else (0,)
+        if not was_running or not graceful or proc.returncode not in expected:
+            raise RuntimeError(
+                f'Plugin Runtime did not exit cleanly: {proc.returncode} (was_running={was_running}, graceful={graceful})'
+            )
+
+    try:
+        yield proc
+    except BaseException as error:
+        try:
+            stop()
+        except Exception as cleanup_error:
+            error.add_note(f'Plugin Runtime cleanup also failed: {cleanup_error}')
+        raise
+    else:
+        stop()
+
+
+@contextmanager
+def start_plugin_runtime(runner_e2e_tmpdir, runner_runtime_ports, *, log_prefix='plugin-runtime'):
     """Start the real SDK plugin runtime over WebSocket."""
     control_port, debug_port = runner_runtime_ports
     with (
-        (runner_e2e_tmpdir / 'plugin-runtime.stdout.log').open('wb') as stdout,
-        (runner_e2e_tmpdir / 'plugin-runtime.stderr.log').open('wb') as stderr,
+        (runner_e2e_tmpdir / f'{log_prefix}.stdout.log').open('wb') as stdout,
+        (runner_e2e_tmpdir / f'{log_prefix}.stderr.log').open('wb') as stderr,
     ):
         proc = subprocess.Popen(
             [
@@ -135,23 +161,8 @@ def start_plugin_runtime(runner_e2e_tmpdir, runner_runtime_ports):
             stderr=stderr,
             start_new_session=True,
         )
-        try:
+        with require_clean_runtime_exit(proc):
             yield proc
-        finally:
-            try:
-                if os.name == 'posix':
-                    os.killpg(proc.pid, signal.SIGTERM)
-                else:
-                    proc.terminate()
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                if os.name == 'posix':
-                    os.killpg(proc.pid, signal.SIGKILL)
-                else:
-                    proc.kill()
-                proc.wait()
-            except ProcessLookupError:
-                proc.wait()
 
 
 @pytest.fixture(scope='module')

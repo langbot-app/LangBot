@@ -268,6 +268,37 @@ async def test_session_search_matches_user_id_or_name_within_workspace(service, 
     }
 
 
+@pytest.mark.parametrize('separator', ['_', '%', '\\', '/', '\\%', '/_'])
+async def test_session_search_treats_sender_punctuation_literally(service, separator):
+    context = _context(WORKSPACE_A)
+    match = f'prefix-Ab{separator}Cd-suffix'
+    near = f'Ab{separator[:-1]}XCd'
+    for identity, user_id, user_name in [
+        ('by-id', match, None),
+        ('by-name', 'guest', match),
+        ('different-id', near, 'Alice'),
+        ('different-name', 'other', near),
+        ('missing-character', 'AbCd', 'AbCd'),
+    ]:
+        await service.record_message(
+            context,
+            bot_id='same-bot',
+            bot_name='Same Bot',
+            pipeline_id='same-pipeline',
+            pipeline_name='Same Pipeline',
+            session_id=identity,
+            message_content='hello',
+            user_id=user_id,
+            user_name=user_name,
+        )
+
+    query = f'  aB{separator}cD  '
+    rows, total = await service.get_sessions(context, user_query=query)
+    assert total == 2
+    assert {row['session_id'] for row in rows} == {'by-id', 'by-name'}
+    assert await service.get_sessions(context, user_query=query, offset=2) == ([], 2)
+
+
 async def test_tool_call_inherits_context_from_connection_message_row(service):
     context = _context(WORKSPACE_A)
     message_id = await _record_message(service, context, 'tool context')
@@ -521,6 +552,61 @@ async def test_cleanup_deletes_bounded_batches_without_exclusive_sqlite_maintena
         assert not any(statement.startswith(('VACUUM', 'PRAGMA WAL_CHECKPOINT')) for statement in statements)
     finally:
         await engine.dispose()
+
+
+async def test_cleanup_preserves_live_workflow_history_until_the_run_finishes(service):
+    from langbot.pkg.entity.persistence.workflow import WorkflowExecution as Run, WorkflowExecutionStep as Step
+
+    manager = service.ap.persistence_mgr
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    # A second Wait keeps the original execution live beyond the one-day cutoff.
+    for key, workspace, age, status in (
+        ('waiting', WORKSPACE_A, 48, 'running'),
+        ('old', WORKSPACE_A, 36, 'completed'),
+        ('recent', WORKSPACE_A, 1, 'completed'),
+        ('other', WORKSPACE_B, 40, 'failed'),
+    ):
+        started = now - datetime.timedelta(hours=age)
+        await manager.execute_async(
+            sqlalchemy.insert(Run).values(
+                uuid=key,
+                workspace_uuid=workspace,
+                workflow_uuid='wf',
+                trigger='message',
+                status=status,
+                session_id='room',
+                input_text='hello',
+                started_at=started,
+                last_wait_at=now - datetime.timedelta(hours=20) if key == 'waiting' else None,
+                finished_at=None if key == 'waiting' else started,
+            )
+        )
+        await manager.execute_async(
+            sqlalchemy.insert(Step).values(
+                execution_uuid=key,
+                workspace_uuid=workspace,
+                seq=1,
+                node_id='start',
+                node_type='start',
+                node_name='Start',
+                inputs='{}',
+                outputs='{}',
+                status='completed',
+                started_at=started,
+            )
+        )
+
+    async def clean_and_check(expected):
+        counts = await service.cleanup_expired_records(_context(WORKSPACE_A), 1, batch_size=1, max_batches_per_table=1)
+        assert counts['workflow_executions'] == counts['workflow_execution_steps'] == 1
+        for column in (Run.uuid, Step.execution_uuid):
+            assert set((await manager.execute_async(sqlalchemy.select(column))).scalars()) == expected
+
+    await clean_and_check({'waiting', 'recent', 'other'})
+    await manager.execute_async(
+        sqlalchemy.update(Run).where(Run.uuid == 'waiting').values(status='completed', finished_at=now)
+    )
+    await clean_and_check({'recent', 'other'})
 
 
 async def test_cloud_cleanup_uses_plan_retention_and_isolates_workspaces(service):

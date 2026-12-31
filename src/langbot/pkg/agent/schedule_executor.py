@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from functools import partial
-import hashlib
 import inspect
 from typing import Any
 
@@ -11,9 +10,9 @@ from ..api.application.plugin_permissions import installation_request, load_sche
 from ..storage.artifact_references import InputHold
 from ..storage.artifacts import InputBindingDenied, input_binding
 from .runner.run_inputs import InputGrant
-from .runner.config_resolver import RunnerConfigResolver
-from .runner.host_models import AgentBinding, AgentEventEnvelope, BindingScope, ResourcePolicy
-from .schedule_event import ScheduledRunObserver, build_schedule_event, is_skip
+from .assignment import _value, assignment_binding, assignment_event, assignment_plugin, pin_assignment_tools
+from .runner.host_models import AgentBinding, AgentEventEnvelope
+from .schedule_event import ScheduledRunObserver, is_skip
 from ..schedule.schemas import AgentActionSpec
 from ..schedule.spi import (
     ErrorBucket,
@@ -25,10 +24,6 @@ from ..schedule.spi import (
 from ..platform.schedule_delivery import ScheduleDeliveryError, ScheduleDeliveryService
 
 
-def _value(value: Any, key: str, default: Any = None) -> Any:
-    return value.get(key, default) if isinstance(value, dict) else getattr(value, key, default)
-
-
 async def resolve_schedule_plugin(ap, context: ScheduledExecutionContext, scope: str | None) -> SchedulePlugin:
     """Return the callback owner and optional host-only Box identity from one grant snapshot."""
     kind, installation = context.author
@@ -37,17 +32,7 @@ async def resolve_schedule_plugin(ap, context: ScheduledExecutionContext, scope:
     setting, grants = await load_schedule_installation(ap, context.workspace_uuid, installation)
     if not setting.enabled or setting.tombstoned_at or 'schedule.create' not in grants['workspace_operations']:
         raise PermissionError('Schedule permission unavailable')
-    owner = f'{setting.plugin_author}/{setting.plugin_name}'
-    if scope is None:
-        return SchedulePlugin(
-            owner, installation_uuid=installation, workspace_operations=frozenset(grants['workspace_operations'])
-        )
-    if 'schedule.sandbox' not in grants['capabilities']:
-        raise PermissionError('Scheduled sandbox permission unavailable')
-    # The label is local to one installation. Never accept a Box ID from the caller.
-    identity = f'{context.workspace_uuid}\0{installation}\0{scope}'
-    tools = grants.get('delegated_tools', {}) if 'schedule.plugin_tools' in grants['capabilities'] else {}
-    return SchedulePlugin(owner, 'scheduled-' + hashlib.sha256(identity.encode()).hexdigest(), tools, installation)
+    return assignment_plugin(context.workspace_uuid, installation, scope, setting, grants)
 
 
 class AgentScheduledExecutor:
@@ -80,47 +65,12 @@ class AgentScheduledExecutor:
         result = service.get_agent(workspace_uuid, agent_uuid)
         return await result if inspect.isawaitable(result) else result
 
-    @staticmethod
-    def _binding(
-        agent: Any, agent_uuid: str, requested_tools: list[str] | None = None, *, member: bool = False
-    ) -> AgentBinding:
-        config = _value(agent, 'config', {}) or {}
-        runner_id = _value(agent, 'runner_id') or config.get('runner_id') or config.get('runner', {}).get('id')
-        if not runner_id:
-            runner_id = _value(agent, 'component_ref')
-        if not runner_id:
-            raise ValueError('agent has no runner')
-        runner_config = config.get('runner_config', {}) if isinstance(config, dict) else {}
-        if config.get('runner', {}).get('id') and 'runner_config' in config:
-            # Agent configs store a map by Runner ID. Pass only the selected
-            # entry or a real Runner loses its model, tools and prompt settings.
-            _, runner_id, runner_config = RunnerConfigResolver.resolve_agent_config(config)
-        # Never promote a schedule request into a grant. Only explicit Agent selections qualify.
-        selected = config.get('allowed_tools') if isinstance(config, dict) else None
-        allowed = {name for name in selected if isinstance(name, str)} if isinstance(selected, list) else set()
-        choices = (requested_tools or sorted(allowed)) if member else (requested_tools or [])
-        names = list(dict.fromkeys(name for name in choices if name in allowed and name.strip()))
-        return AgentBinding(
-            binding_id=f'schedule_{agent_uuid}',
-            max_concurrent_runs=config.get('max_concurrent_runs', 0),
-            resource_policy=ResourcePolicy(
-                allowed_tool_names=names or None,
-                allowed_skill_names=config.get('allowed_skills'),
-            ),
-            scope=BindingScope(scope_type='agent', scope_id=agent_uuid),
-            event_types=['schedule.triggered'],
-            runner_id=runner_id,
-            runner_config=runner_config,
-            agent_id=agent_uuid,
-            processor_id=agent_uuid,
-            processor_type='agent',
-        )
+    _binding = staticmethod(assignment_binding)
+    _event = staticmethod(assignment_event)
 
     async def _pin_plugin_tools(
         self, context: ScheduledExecutionContext, binding: AgentBinding, *, scope: str | None = None
     ) -> SchedulePlugin | None:
-        from ..provider.tools.loaders.native import SANDBOX_TOOL_NAMES
-
         policy = binding.resource_policy
         requested = set(policy.allowed_tool_names or ())
         policy.allowed_tool_names = None
@@ -139,52 +89,8 @@ class AgentScheduledExecutor:
         execution = await self.delivery._execution_context(context.workspace_uuid, '')
         catalog = await self.ap.tool_mgr.get_resolved_tool_catalog(execution)
         pinned = context.action_spec.get('requested_tool_sources') or {}
-        sources = {}
-        for item in catalog:
-            name = item.get('name')
-            if name not in requested:
-                continue
-            if name in pinned:
-                # A queued request cannot switch owners or fall back to a creator callback.
-                if (
-                    name not in SANDBOX_TOOL_NAMES
-                    and creator.sandbox_scope
-                    and creator.delegated_tools.get(name) == pinned[name]
-                    and item.get('source') == 'plugin'
-                    and item.get('source_id') == pinned[name]
-                ):
-                    sources[name] = {'source': 'plugin', 'source_id': pinned[name]}
-            elif creator.sandbox_scope and name in SANDBOX_TOOL_NAMES:
-                # A plugin callback with the same name cannot substitute for a native tool.
-                if item.get('source') == 'builtin' and not item.get('source_id'):
-                    sources[name] = {'source': 'builtin', 'source_id': None}
-            elif item.get('source') == 'plugin' and item.get('source_id') == creator.owner:
-                sources[name] = {'source': 'plugin', 'source_id': creator.owner}
-        policy.allowed_tool_names = list(sources) or None
-        policy.allowed_tool_sources = sources or None
+        pin_assignment_tools(policy, requested, creator, catalog, pinned)
         return creator
-
-    @staticmethod
-    def _event(context: ScheduledExecutionContext, spec: AgentActionSpec) -> AgentEventEnvelope:
-        """A ``schedule.triggered`` event in the task's own conversation; never a user message."""
-        return build_schedule_event(
-            workspace_uuid=context.workspace_uuid,
-            task_uuid=context.task_uuid,
-            run_uuid=context.run_uuid,
-            task_name=context.task_name,
-            trigger_source=context.trigger_source,
-            scheduled_for=context.scheduled_for,
-            timezone_name=context.timezone,
-            instruction=spec.prompt_template,
-            instruction_author='member' if context.is_member_agent_task else 'agent',
-            allow_skip=False,
-            origin_schedule_task_uuid=context.origin_schedule_task_uuid,
-            trigger_depth=context.trigger_depth,
-            extra={
-                'artifact_ids': list(spec.artifact_ids),
-                'task_mode': 'internal' if context.author[0] == 'plugin' else 'isolated',
-            },
-        )
 
     async def _input_grant(self, execution, context, event, plugin):
         ids = context.action_spec.get('artifact_ids')

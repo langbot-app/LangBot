@@ -76,15 +76,6 @@ from .agent_run_support import (
 )
 
 
-class _RuntimeActionName:
-    def __init__(self, value: str):
-        self.value = value
-
-
-def _plugin_runtime_action(name: str, value: str) -> Any:
-    return getattr(PluginToRuntimeAction, name, _RuntimeActionName(value))
-
-
 _HOST_RESERVED_QUERY_VAR_PREFIXES = (
     '_host_',
     '_pipeline_bound_',
@@ -108,15 +99,6 @@ _HOST_RESERVED_QUERY_VAR_KEYS = frozenset(
 def _is_host_reserved_query_var(key: str) -> bool:
     """Return whether a Query variable controls Host authorization or runtime state."""
     return key in _HOST_RESERVED_QUERY_VAR_KEYS or key.startswith(_HOST_RESERVED_QUERY_VAR_PREFIXES)
-
-
-class _RawAction:
-    def __init__(self, value: str):
-        self.value = value
-
-
-def _langbot_to_runtime_action(enum_name: str, fallback_value: str) -> Any:
-    return getattr(LangBotToRuntimeAction, enum_name, _RawAction(fallback_value))
 
 
 _serialize_plugin_api_result = capabilities.plain
@@ -422,6 +404,16 @@ def _plugin_monitoring_variables(
         '_monitoring_bot_name': 'Plugin',
         '_monitoring_pipeline_name': f'plugin:{plugin_ref}',
     }
+
+
+def _model_tools(model, tools, session):
+    if 'func_call' in (model.model_entity.abilities or []):
+        return tools
+    from ..agent.runner.knowledge_tools import LOOKUP, frozen_tool
+
+    if frozen_tool(session, 'call', LOOKUP):
+        return [tool for tool in tools if tool.name == LOOKUP]
+    return []
 
 
 def _resolve_remove_think(data: dict[str, Any], query: Any | None) -> bool:
@@ -1852,7 +1844,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 query = _build_plugin_action_query(action_context, plugin_identity)
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             remove_think = _resolve_remove_think(data, query)
-            effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
+            effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
             if session and getattr(query, '_kb_hits', None):
                 messages = await knowledge_vision.with_knowledge_images(
@@ -1958,7 +1950,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             effective_extra_args = _merge_model_extra_args(llm_model, extra_args, llm_policy=True)
             remove_think = _resolve_remove_think(data, query)
-            effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
+            effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
             messages_obj = await knowledge_vision.with_knowledge_images(
                 self.ap,
@@ -2003,6 +1995,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     },
                 )
 
+        @self.action(PluginToRuntimeAction.REPLY_STREAM)
         async def reply_stream(data: dict[str, Any]) -> handler.ActionResponse:
             """Explicit reply delivery authorized by the frozen event_reply permission."""
             from ..agent.runner.reply_stream import ReplyStreamRequest
@@ -2049,13 +2042,11 @@ class RuntimeConnectionHandler(handler.Handler):
             except Exception as exc:
                 return handler.ActionResponse.error(f'Streaming reply failed: {exc}')
 
-        reply_stream_action = getattr(PluginToRuntimeAction, 'REPLY_STREAM', None)
-        if reply_stream_action is not None:
-            self.action(reply_stream_action)(reply_stream)
-
         @self.action(PluginToRuntimeAction.CALL_TOOL)
         async def call_tool(data: dict[str, Any]) -> handler.ActionResponse:
             """Call a tool under installation grants and the trusted run context."""
+            from ..agent.runner.knowledge_tools import LOOKUP
+
             tool_name = data['tool_name']
             run_id = data.get('run_id')  # Optional: present for Runner calls
             caller_plugin_identity = data.get('caller_plugin_identity')  # Optional: for cross-plugin validation
@@ -2109,6 +2100,13 @@ class RuntimeConnectionHandler(handler.Handler):
                 result = await self.ap.tool_mgr.execute_func_call(
                     **execute_kwargs,
                 )
+                if is_runner_call and tool_name == LOOKUP and source_ref and source_ref['source'] == 'knowledge':
+                    from ..api.application.plugin_permissions import authorize_action
+
+                    await self._require_active_action_context(action_context)
+                    await authorize_action(self.ap, action_context, PluginToRuntimeAction.CALL_TOOL.value, data)
+                    if await get_session_registry().get(run_id) is not session:
+                        raise PermissionError('Knowledge scope changed during tool execution')
                 # Loaders may return Pydantic models (e.g. MCP list[ContentElement]);
                 # the action contract requires plain JSON values.
                 result = _serialize_plugin_api_result(result)
@@ -2669,39 +2667,9 @@ class RuntimeConnectionHandler(handler.Handler):
                 )
 
             try:
-                settings: dict[str, Any] = {
-                    'top_k': top_k,
-                    'filters': filters,
-                }
-                if query is not None:
-                    session_name = f'{query.session.launcher_type.value}_{query.session.launcher_id}'
-                    settings.update(
-                        {
-                            'session_name': session_name,
-                            'bot_uuid': query.bot_uuid or '',
-                            'sender_id': str(query.sender_id),
-                        }
-                    )
-                telemetry_features.increment(self.ap, 'kb', 'retrievals', query=query, execution_id=run_id or '')
-                from ..pipeline.activity import activity_enabled, notify_activity
-
-                activity_query = query
-                if activity_enabled(activity_query, 'knowledge'):
-                    await notify_activity(
-                        self.ap,
-                        activity_query,
-                        'knowledge',
-                        kb.get_name(),
-                        source='plugin',
-                        source_name=kb.get_knowledge_engine_plugin_id(),
-                    )
-                entries = await kb.retrieve(
-                    execution_context,
-                    query_text,
-                    settings=settings,
+                results = await capabilities.retrieve_passages(
+                    self.ap, execution_context, kb, kb_id, query, query_text, top_k, filters, run_id
                 )
-                results = [entry.model_dump(mode='json') for entry in entries]
-                knowledge_vision.remember_hits(query, kb_id, results)
                 return handler.ActionResponse.success(data={'results': results})
             except Exception as e:
                 # The error only travels back to the calling plugin; log it so
@@ -2713,7 +2681,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 )
                 return _make_rag_error_response(e, 'RetrievalError', kb_id=kb_id)
 
-        @self.action(_plugin_runtime_action('READ_KNOWLEDGE_BASE', 'read_knowledge_base'))
+        @self.action(PluginToRuntimeAction.READ_KNOWLEDGE_BASE)
         async def read_knowledge_base(data: dict[str, Any]) -> handler.ActionResponse:
             action_context, _ = await self._require_plugin_action_context()
             scope, error = await self._authorize_passage_read(data, action_context)
@@ -3209,13 +3177,9 @@ class RuntimeConnectionHandler(handler.Handler):
         )
 
     async def notify_plugin_diagnostic(self, diagnostic: dict[str, Any]) -> dict[str, Any]:
-        """Notify the plugin runtime about a best-effort plugin diagnostic.
-
-        This intentionally uses the raw protocol string instead of a SDK enum so
-        LangBot can keep running with older langbot-plugin versions.
-        """
+        """Notify the plugin runtime about a best-effort plugin diagnostic."""
         return await self.call_action(
-            _langbot_to_runtime_action('PLUGIN_DIAGNOSTIC', 'plugin_diagnostic'),
+            LangBotToRuntimeAction.PLUGIN_DIAGNOSTIC,
             diagnostic,
             timeout=5,
         )
@@ -3498,9 +3462,7 @@ class RuntimeConnectionHandler(handler.Handler):
     async def list_plugin_registrations(self, include_plugins):
         from langbot_plugin.entities.io.errors import ActionCallError
 
-        action = getattr(LangBotToRuntimeAction, 'LIST_PLUGIN_REGISTRATIONS', None)
-        if action is None:
-            return None
+        action = LangBotToRuntimeAction.LIST_PLUGIN_REGISTRATIONS
         try:
             result = await self.call_action(action, {'include_plugins': include_plugins}, timeout=10)
         except ActionCallError as exc:
@@ -3585,7 +3547,7 @@ class RuntimeConnectionHandler(handler.Handler):
         bytes are read back here so callers receive the package inline.
         """
         result = await self.call_action(
-            _langbot_to_runtime_action('BUILD_PLUGIN_PACKAGE', 'build_plugin_package'),
+            LangBotToRuntimeAction.BUILD_PLUGIN_PACKAGE,
             {
                 'plugin_author': plugin_author,
                 'plugin_name': plugin_name,
@@ -3617,7 +3579,7 @@ class RuntimeConnectionHandler(handler.Handler):
     ) -> dict[str, Any]:
         """Commit and push a debug plugin's working directory to GitHub."""
         return await self.call_action(
-            _langbot_to_runtime_action('GIT_SYNC_PLUGIN', 'git_sync_plugin'),
+            LangBotToRuntimeAction.GIT_SYNC_PLUGIN,
             {
                 'plugin_author': plugin_author,
                 'plugin_name': plugin_name,
