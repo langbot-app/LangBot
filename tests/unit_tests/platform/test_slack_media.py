@@ -111,6 +111,35 @@ async def test_multiple_attachments_to_channel_preserve_bytes_and_text_order(tmp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('thread_ts', ['1.2', None])
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('k' * 40_000, ['k' * 40_000]),
+        ('k' * 40_001, ['k' * 40_000, 'k']),
+        ('a b\n' + 'c d ' * 9_000 + '\n' + 'e f ' * 9_000, ['a b\n' + 'c d ' * 9_000 + '\n', 'e f ' * 9_000]),
+        ('one two ' * 5_001, ['one two ' * 5_000, 'one two ']),
+        ('k' * 40_000 + '\n', ['k' * 40_000]),
+    ],
+    ids=['at-the-limit', 'over-the-limit', 'line-break', 'space', 'trailing-line-break'],
+)
+async def test_long_text_is_sent_in_parts_that_slack_does_not_truncate(thread_ts, text, expected):
+    client = bot()
+    client.client.chat_postMessage = AsyncMock(return_value={'ok': True, 'ts': '2'})
+    result = await send_chain(client, 'channel', 'C123', pm.MessageChain([pm.Plain(text=text)]), thread_ts=thread_ts)
+    if thread_ts:
+        calls = client.client.chat_postMessage.await_args_list
+        assert all(call.kwargs['channel'] == 'C123' and call.kwargs['thread_ts'] == '1.2' for call in calls)
+        sent = [call.kwargs['text'] for call in calls]
+    else:
+        calls = client.send_message_to_channel.await_args_list
+        assert all(call.args[1] == 'C123' for call in calls)
+        sent = [call.args[0] for call in calls]
+    assert sent == expected
+    assert len(result['responses']) == len(expected)
+
+
+@pytest.mark.asyncio
 async def test_upload_failure_is_not_reported_as_success():
     client = bot()
     client.client.files_upload_v2.return_value = {'ok': False, 'error': 'missing_scope'}
