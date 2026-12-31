@@ -136,6 +136,10 @@ _GROUP_RULES_BYPASSED_BY_COMMAND: contextvars.ContextVar[bool] = contextvars.Con
 )
 
 
+_HANDSHAKE_SLOT_SECONDS = 2
+_HANDSHAKE_TIMEOUT_SECONDS = 30
+
+
 class RuntimeBot:
     """运行时机器人"""
 
@@ -3461,6 +3465,7 @@ class RuntimeBot:
     async def _adapter_listener(self):
         """Limit Cloud handshakes and release the slot before lifetime supervision."""
         slots = getattr(getattr(self.ap, 'platform_mgr', None), 'connection_slots', None)
+        handshake = getattr(self.adapter, 'startup_returns_when_connected', False)
         listener = None
         try:
             async with slots if slots is not None else contextlib.nullcontext():
@@ -3469,13 +3474,15 @@ class RuntimeBot:
                     await self.assert_execution_active()
                 listener = asyncio.create_task(self.adapter.run_async())
                 if slots is not None:
-                    # Some SDKs return on connection, others listen for the life
-                    # of the bot. Bound a stuck handshake and pace the initial
-                    # burst of long-lived listeners without cancelling them.
-                    handshake = getattr(self.adapter, 'startup_returns_when_connected', False)
-                    done, _ = await asyncio.wait({listener}, timeout=30 if handshake else 0.125)
-                    if handshake and not done:
-                        raise TimeoutError('Platform adapter connection timed out')
+                    # Slots pace the initial burst. A slow handshake, or an SDK
+                    # sleeping between its own retries, must not hold one until
+                    # it times out: an outage of one platform would then stop
+                    # every other platform's bots from starting.
+                    await asyncio.wait({listener}, timeout=_HANDSHAKE_SLOT_SECONDS if handshake else 0.125)
+            if slots is not None and handshake:
+                done, _ = await asyncio.wait({listener}, timeout=_HANDSHAKE_TIMEOUT_SECONDS)
+                if not done:
+                    raise TimeoutError('Platform adapter connection timed out')
             yield listener
         finally:
             if listener is not None and not listener.done():

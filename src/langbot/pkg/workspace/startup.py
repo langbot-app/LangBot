@@ -76,7 +76,11 @@ async def load_cloud_rows(
                 await consume(binding, rows)
         return
 
-    for binding in await service.list_active_execution_bindings():
-        async with ap.persistence_mgr.tenant_uow(binding.workspace_uuid):
+    list_bindings = getattr(service, 'list_active_execution_bindings', None)
+    tenant_uow = getattr(ap.persistence_mgr, 'tenant_uow', None)
+    if not callable(list_bindings) or not callable(tenant_uow):
+        raise RuntimeError('Cloud loading requires explicit instance discovery and tenant UoWs')
+    for binding in await list_bindings():
+        async with tenant_uow(binding.workspace_uuid):
             result = await ap.persistence_mgr.execute_async(_QUERIES[model], {'workspace': binding.workspace_uuid})
             await consume(binding, result.all())

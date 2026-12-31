@@ -10,6 +10,7 @@ import pytest
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence.bot import Bot
+from langbot.pkg.platform import botmgr
 from langbot.pkg.platform.botmgr import PlatformManager, RuntimeBot
 from langbot.pkg.platform.adapter_names import OMNI_ADAPTER_NAMES
 from langbot.pkg.workspace.entities import WorkspaceExecutionBinding
@@ -508,6 +509,34 @@ async def test_cloud_launch_bounds_handshakes_and_skips_a_stalled_bot():
         assert started == list(range(6)) and active == {0}
         stalled.set()
     assert not active
+
+
+@pytest.mark.asyncio
+async def test_cloud_stalled_handshakes_release_every_slot_before_they_time_out(monkeypatch):
+    monkeypatch.setattr(botmgr, '_HANDSHAKE_SLOT_SECONDS', 0.01)
+    monkeypatch.setattr(botmgr, '_HANDSHAKE_TIMEOUT_SECONDS', 0.2)
+    ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'))
+    ap.platform_mgr = PlatformManager(ap)
+    ap.platform_mgr.connection_slots = asyncio.Semaphore(2)
+    order = []
+
+    async def start(name, run_async):
+        bot = _runtime(ap, WORKSPACE_A, BOT_A)
+        bot.assert_execution_active = AsyncMock()
+        bot.adapter = SimpleNamespace(startup_returns_when_connected=True, run_async=run_async)
+        try:
+            async with bot._adapter_listener():
+                order.append(name)
+        except TimeoutError:
+            order.append(f'{name} timed out')
+
+    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+        for index in range(4):
+            group.create_task(start(f'stalled-{index}', asyncio.Event().wait))
+        group.create_task(start('healthy', AsyncMock()))
+
+    assert order[0] == 'healthy'
+    assert sorted(order[1:]) == [f'stalled-{index} timed out' for index in range(4)]
 
 
 @pytest.mark.asyncio
