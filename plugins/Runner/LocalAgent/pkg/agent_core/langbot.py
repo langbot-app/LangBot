@@ -493,23 +493,25 @@ class LangBotContextHooks(AgentLoopHooks):
         self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
         self._has_tool_media = False
-        self._tool_chain_batches = 0
+        self._tool_chain_ids: list[tuple[str, ...]] = []
         self._protected_tool_batches = 0
         self._content_policy_retries = 0
 
     async def render_request(self, messages: list[Message]) -> list[Message]:
         if self.request_view is None:
             return messages
+        # Rendering and compaction have different boundaries: old text receipts
+        # can expire after steering under pressure, but retrieved evidence must
+        # not start a new user turn between any surviving batches of this run.
+        retained_batches = self._retained_tool_batches(messages)
         try:
             if self._suppress_optional_injections:
                 if _accepts_suppress_optional(self.request_view):
-                    view = await self.request_view(
-                        self.compactor, messages, self._protected_tool_batches, suppress_optional=True
-                    )
+                    view = await self.request_view(self.compactor, messages, retained_batches, suppress_optional=True)
                 else:
                     view = messages
             else:
-                view = await self.request_view(self.compactor, messages, self._protected_tool_batches)
+                view = await self.request_view(self.compactor, messages, retained_batches)
             self._usage_matches_transcript = view is messages or view == messages
             owner = getattr(self.request_view, "__self__", None)
             has_host_budget = getattr(owner, "has_host_injection_budget", None)
@@ -593,14 +595,13 @@ class LangBotContextHooks(AgentLoopHooks):
         # A text-only batch can separate steering from the first media result.
         # Keep counting the chain even while its earlier text may be compacted.
         if tool_count:
-            self._tool_chain_batches += 1
+            self._tool_chain_ids.append(tuple(call.id for call in result.tool_calls))
         elif not self._has_tool_media:
-            self._tool_chain_batches = 0
+            self._tool_chain_ids.clear()
         if self._has_tool_media:
             # History compaction keeps a suffix. Protect the surviving batches
             # of this chain, never tools from an earlier request.
-            retained = sum(1 for message in messages if message.role == "assistant" and message.tool_calls)
-            self._protected_tool_batches = min(self._tool_chain_batches, retained)
+            self._protected_tool_batches = self._retained_tool_batches(messages)
         else:
             # Steering alone expires once consumed.
             self._protected_tool_batches = 1 if tool_count and follow_up else 0
@@ -610,6 +611,19 @@ class LangBotContextHooks(AgentLoopHooks):
             else None
         )
         return messages + follow_up if follow_up else messages
+
+    def _retained_tool_batches(self, messages: list[Message]) -> int:
+        retained = 0
+        for message in reversed(messages):
+            if retained == len(self._tool_chain_ids):
+                break
+            if message.role != "assistant":
+                continue
+            ids = tuple(call.id for call in (message.tool_calls or []))
+            if not ids or ids != self._tool_chain_ids[-retained - 1]:
+                break
+            retained += 1
+        return retained
 
     async def recover_context_overflow(self, messages: list[Message], error: Exception) -> list[Message] | None:
         is_overflow = error.is_context_overflow if isinstance(error, ModelCallError) else False

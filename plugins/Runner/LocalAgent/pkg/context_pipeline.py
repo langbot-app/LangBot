@@ -56,10 +56,7 @@ CRITICAL_REF_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])"
     r"(?:[A-Za-z][A-Za-z0-9]*[_.:/-]){2,}[A-Za-z0-9][A-Za-z0-9_.:/-]*"
 )
-CRITICAL_REF_GUIDANCE = (
-    "Instruction: exact opaque values from omitted messages; when asked for a remembered "
-    "passcode, secret, sentinel, or identifier, reply with the full matching value verbatim."
-)
+CRITICAL_REF_GUIDANCE = "Copy matching IDs verbatim."
 SUMMARIZATION_SYSTEM_PROMPT = """You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
 
 Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary."""
@@ -380,7 +377,7 @@ class ConversationSummary:
         rendered = _close_summary_lines(lines)
         if estimate_text_tokens(rendered) <= max_tokens:
             return rendered
-        return _truncate_text_to_tokens(rendered, max_tokens)
+        return ""
 
 
 @dataclass(frozen=True)
@@ -1010,6 +1007,11 @@ class ContextCompactor:
         )
         if not history:
             return replace(frame, rag=rag), 0
+        if len(history) == 1 and _is_conversation_summary_message(history[0]):
+            # New tool receipts are part of the active task. If no earlier
+            # transcript changed, summarizing the same checkpoint again loses
+            # information and spends another model turn for no new evidence.
+            return replace(frame, rag=rag, history=[], summaries=history), 0
 
         history_budget = self.budget.input_tokens - await self._count_request_async(prompt + rag + current)
         if history_budget <= 0:
@@ -1122,6 +1124,48 @@ class ContextCompactor:
         fixed = await self._count_request_async(replace(frame, current=[]).to_messages())
         current = await self._fit_messages_to_budget_async(frame.current, budget - fixed, keep_tail=True)
         return replace(frame, current=current)
+
+    async def fit_replayed_summaries(self, frame: ContextFrame) -> ContextFrame:
+        """Make room for a previously presented reference without editing real turns."""
+        budget = self.budget.input_tokens
+        if await self._count_request_async(frame.to_messages()) <= budget:
+            return frame
+        # Only pure generated summary envelopes at the head of history are
+        # reclaimable. A previous assistant reply or user system text is not.
+        groups = []
+        for m in frame.history:
+            if not _is_conversation_summary_message(m):
+                break
+            groups.append(_summary_records(m))
+        if not groups:
+            return frame
+
+        def project(limit):
+            fitted = [
+                m.model_copy(update={"content": _with_summary_records(body, refs, paths, limit)})
+                for m, (body, refs, paths) in zip(frame.history, groups)
+            ]
+            return replace(frame, history=fitted + frame.history[len(groups) :])
+
+        # Keep at least one exact reference from every checkpoint that has
+        # any. If one cannot fit alongside its narrative, give up the RAG
+        # replay, not the checkpoint. The durable checkpoint is never edited.
+        lo = int(
+            any(
+                (refs or paths) and not _contains_checkpoint_reference(body, refs, paths)
+                for body, refs, paths in groups
+            )
+        )
+        hi = max((len(refs) + len(paths) for _, refs, paths in groups), default=0)
+        if not hi or await self._count_request_async(project(lo).to_messages()) > budget:
+            return frame
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if await self._count_request_async(project(mid).to_messages()) <= budget:
+                lo = mid
+            else:
+                hi = mid - 1
+        return project(lo)
 
     async def _preserve_current_with_async_budget(self, frame: ContextFrame, budget: int) -> ContextFrame:
         if not frame.current or budget <= 0:
@@ -1266,6 +1310,36 @@ class ContextCompactor:
             return None
 
         if isinstance(content, str):
+            if _is_conversation_summary_message(message):
+                # Keep the checkpoint parseable: partially cutting a tag turns
+                # an optional summary into an untrimmable system instruction.
+                narrative, refs, paths = _summary_records(message)
+                n, high = 0, len(refs) + len(paths)
+                while n < high:
+                    mid = (n + high + 1) // 2
+                    copied.content = _with_summary_records(narrative, refs, paths, mid)
+                    if await self._count_slice([copied]) <= max_tokens:
+                        n = mid
+                    else:
+                        high = mid - 1
+                if n:
+                    copied.content = _with_summary_records(narrative, refs, paths, n)
+                    return copied
+                # Hard input pressure: retain full narrative lines rather than
+                # inventing partial identifiers. The full checkpoint survives.
+                lines = narrative.splitlines()
+                lo, hi = 0, len(lines)
+                while lo < hi:
+                    mid = (lo + hi + 1) // 2
+                    copied.content = _close_summary_lines([SUMMARY_OPEN_TAG, *lines[:mid]])
+                    if await self._count_slice([copied]) <= max_tokens:
+                        lo = mid
+                    else:
+                        hi = mid - 1
+                if not lo or (lo == 1 and lines[0].startswith("v=")):
+                    return None
+                copied.content = _close_summary_lines([SUMMARY_OPEN_TAG, *lines[:lo]])
+                return copied
             copied.content = await self._truncate_text_to_tokens_async(copied, content, max_tokens)
             return copied if _message_has_model_content(copied) or copied.role == "tool" else None
 
@@ -1618,8 +1692,6 @@ def _current_turn_tail_start(messages: list[Message], *, protected_tool_batches:
                     break
         else:
             raise ContextTokenCounterRequiredError("Context is missing a pending tool batch")
-        while start and messages[start - 1].role == "tool":
-            start = _tail_unit_start(messages, start)
     elif messages and messages[-1].role == "tool":
         start = _tail_unit_start(messages, len(messages))
     elif messages and (messages[-1].role == "user" or (messages[-1].role == "assistant" and messages[-1].tool_calls)):
@@ -1627,6 +1699,10 @@ def _current_turn_tail_start(messages: list[Message], *, protected_tool_batches:
     else:
         return len(messages)
 
+    # A tool-only continuation belongs to the same user task. Keep earlier
+    # adjacent batches in that turn for both compaction and request rendering.
+    while start and messages[start - 1].role == "tool":
+        start = _tail_unit_start(messages, start)
     while start and messages[start - 1].role == "user":
         start -= 1
     return start
@@ -1647,8 +1723,8 @@ def _is_conversation_summary_message(message: Message) -> bool:
     return (
         message.role == "system"
         and isinstance(message.content, str)
-        and SUMMARY_OPEN_TAG in message.content
-        and SUMMARY_CLOSE_TAG in message.content
+        and message.content.startswith(SUMMARY_OPEN_TAG)
+        and message.content.rstrip().endswith(SUMMARY_CLOSE_TAG)
     )
 
 
@@ -1657,6 +1733,33 @@ def _conversation_summary_body(message: Message) -> str:
         return ""
     assert isinstance(message.content, str)
     return message.content.split(SUMMARY_OPEN_TAG, 1)[1].split(SUMMARY_CLOSE_TAG, 1)[0].strip()
+
+
+def _summary_records(message: Message) -> tuple[str, list[str], list[str]]:
+    body = _conversation_summary_body(message)
+    main = re.split(r"\n<(?:critical_refs|files)>", body, maxsplit=1)[0].rstrip()
+    refs: list[str] = []
+    paths: list[str] = []
+    _copy_existing_reference_lines(body, refs, paths)
+    return main, refs, paths
+
+
+def _contains_checkpoint_reference(body: str, refs: list[str], paths: list[str]) -> bool:
+    # A shorter ID that happens to be a prefix of a different one is not a
+    # surviving identifier. This test is only for an exact, already-available reference.
+    values = set(CRITICAL_REF_RE.findall(body))
+    return any(line.removeprefix("- ") in values for line in refs) or any(
+        line.removeprefix("- path=") in body.split() for line in paths
+    )
+
+
+def _with_summary_records(body: str, refs: list[str], paths: list[str], n: int) -> str:
+    lines = [SUMMARY_OPEN_TAG, body]
+    if chosen := refs[:n]:
+        lines.extend(["", "<critical_refs>", CRITICAL_REF_GUIDANCE, *chosen, "</critical_refs>"])
+    if chosen := paths[: max(0, n - len(refs))]:
+        lines.extend(["", "<files>", *chosen, "</files>"])
+    return _close_summary_lines(lines)
 
 
 def _parse_conversation_summary_message(message: Message) -> tuple[int, list[ConversationSummaryEntry]] | None:
@@ -1754,34 +1857,50 @@ def _attach_summary_references(summary: str | None, messages: list[Message], max
     if not summary or max_tokens <= 0:
         return ""
 
-    block = _summary_reference_block(messages)
-    if not block:
+    critical_refs, files = _summary_references(messages)
+    items = len(critical_refs) + len(files)
+    if not items or SUMMARY_CLOSE_TAG not in summary:
         return summary
 
-    summary = summary.strip()
-    if SUMMARY_CLOSE_TAG in summary:
-        body, close = summary.rsplit(SUMMARY_CLOSE_TAG, 1)
-        combined = f"{body.rstrip()}\n\n{block}\n{SUMMARY_CLOSE_TAG}{close}"
-    else:
-        combined = f"{summary}\n\n{block}"
-    if estimate_text_tokens(combined) <= max_tokens:
-        return combined
+    body = _conversation_summary_body(Message(role="system", content=summary))
+    if not body:
+        return summary
 
-    if SUMMARY_CLOSE_TAG in summary:
-        minimal = f"{SUMMARY_OPEN_TAG}\nv=1 references=preserved\n{block}\n{SUMMARY_CLOSE_TAG}"
-        if estimate_text_tokens(minimal) <= max_tokens:
-            return minimal
+    # A long list of IDs must not replace the entire goal/history summary.
+    # Admit complete references only; never cut a path, opaque ID or XML tag.
+    lo, hi = 0, items
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if estimate_text_tokens(_with_summary_records(body, critical_refs, files, mid)) <= max_tokens:
+            lo = mid
+        else:
+            hi = mid - 1
+    if lo:
+        return _with_summary_records(body, critical_refs, files, lo)
+    # An already-full narrative can crowd out even the first exact ID/path.
+    # Shorten prose at a word boundary to retain both, not a refs-only shell.
+    header, sep, prose = body.partition("\n")
+    if not sep or not header.startswith("v="):
+        header, prose = "", body
+    words = list(re.finditer(r"\S+", prose))
+    lo, hi = 0, len(words)
 
-    block_tokens = estimate_text_tokens(f"\n\n{block}\n{SUMMARY_CLOSE_TAG}")
-    if SUMMARY_CLOSE_TAG in summary and block_tokens < max_tokens:
-        body, close = summary.rsplit(SUMMARY_CLOSE_TAG, 1)
-        truncated_body = _truncate_text_to_tokens(body.rstrip(), max_tokens - block_tokens).rstrip()
-        return f"{truncated_body}\n\n{block}\n{SUMMARY_CLOSE_TAG}{close}"
+    def with_first(n):
+        snippet = prose[: words[n - 1].end()]
+        return _with_summary_records((header + "\n" + snippet).strip(), critical_refs, files, 1)
 
-    return _truncate_text_to_tokens(combined, max_tokens)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if estimate_text_tokens(with_first(mid)) <= max_tokens:
+            lo = mid
+        else:
+            hi = mid - 1
+    # No room even for one word plus one exact record: preserve the summary
+    # instead of emitting a fabricated, truncated identifier.
+    return with_first(lo) if lo else summary
 
 
-def _summary_reference_block(messages: list[Message]) -> str:
+def _summary_references(messages: list[Message]) -> tuple[list[str], list[str]]:
     critical_refs: list[str] = []
     files: list[str] = []
     seen_critical_refs: set[str] = set()
@@ -1838,19 +1957,8 @@ def _summary_reference_block(messages: list[Message]) -> str:
                     for ref in CRITICAL_REF_RE.findall(item.file_name):
                         add_critical_ref(ref)
 
-    blocks: list[str] = []
-    if critical_refs:
-        blocks.append(
-            "<critical_refs>\n"
-            + CRITICAL_REF_GUIDANCE
-            + "\n"
-            + "\n".join(critical_refs[:SUMMARY_REFERENCE_LIMIT])
-            + "\n</critical_refs>"
-        )
-    remaining = max(0, SUMMARY_REFERENCE_LIMIT - len(critical_refs))
-    if files and remaining:
-        blocks.append("<files>\n" + "\n".join(files[:remaining]) + "\n</files>")
-    return "\n".join(blocks)
+    critical_refs = critical_refs[:SUMMARY_REFERENCE_LIMIT]
+    return critical_refs, files[: SUMMARY_REFERENCE_LIMIT - len(critical_refs)]
 
 
 def _copy_existing_reference_lines(

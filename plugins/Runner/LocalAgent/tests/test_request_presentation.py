@@ -358,9 +358,7 @@ async def test_pinned_system_optional_context_preserves_prefix_across_tool_turns
                 message=Message(
                     role="assistant",
                     content="",
-                    tool_calls=[
-                        ToolCall(id="c1", type="function", function=FunctionCall(name="ping", arguments="{}"))
-                    ],
+                    tool_calls=[ToolCall(id="c1", type="function", function=FunctionCall(name="ping", arguments="{}"))],
                 )
             )
         return LLMInvokeResult(message=Message(role="assistant", content="ok"))
@@ -542,3 +540,142 @@ async def test_context_overflow_recovery_suppresses_host_injection_budget_withou
     assert len(captures) == 2
     assert captures[0]["extra_args"]["_langbot_request_budget"]["max_injection_tokens"] > 0
     assert captures[1]["extra_args"]["_langbot_request_budget"]["max_injection_tokens"] == 0
+
+
+@pytest.mark.parametrize("steered", [False, True])
+async def test_retrieved_evidence_stays_with_original_request_across_tool_batches(monkeypatch, steered):
+    from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, ToolCall
+    from langbot_plugin.api.entities.builtin.runner.resources import ToolResource
+
+    monkeypatch.setattr(
+        ContextAssembler, "_retrieve_rag_chunks", AsyncMock(return_value=[RagChunk("kb", "depot-42", 0)])
+    )
+    ctx, api, _ = make_run(hints={"primary": hints(8192, 512)})
+    resource = ToolResource(tool_name="lookup")
+    ctx.resources.tools = [resource]
+    api._tools = [resource]
+    api.call_tool.side_effect = ["receipt-a", "receipt-b"]
+    if steered:
+        api.steering_pull.side_effect = [
+            {"items": [{"input": {"text": "Also check the revision."}}]},
+            {"items": []},
+            {"items": []},
+        ]
+    requests = []
+
+    async def invoke(**kwargs):
+        requests.append(kwargs["messages"])
+        if len(requests) == 3:
+            return LLMInvokeResult(message=Message(role="assistant", content="done"))
+        call = ToolCall(
+            id=f"call-{len(requests)}", type="function", function=FunctionCall(name="lookup", arguments="{}")
+        )
+        return LLMInvokeResult(message=Message(role="assistant", content="", tool_calls=[call]))
+
+    api.invoke_llm_with_usage = invoke
+    assert (await run(ctx, api))[-1] == "run.completed"
+    assert len(requests) == 3
+    original = requests[0][-1]
+    assert original.role == "user" and "depot-42" in original.content and ctx.input.text in original.content
+    for earlier, later in zip(requests, requests[1:]):
+        assert later[: len(earlier)] == earlier
+    assert [m.content for m in requests[-1] if m.role == "user"] == [
+        original.content,
+        *(["Also check the revision."] if steered else []),
+    ]
+    assert [(m.tool_call_id, m.content) for m in requests[-1] if m.role == "tool"] == [
+        ("call-1", "receipt-a"),
+        ("call-2", "receipt-b"),
+    ]
+
+
+async def test_replaying_tight_checkpoint_preserves_instructions_and_complete_records():
+    from pkg.context_pipeline import ContextCompactor, ContextFrame, _attach_summary_references
+    from tests.test_runner import make_token_counter
+
+    core = "Retain the original goal and two tool receipts."
+    narrative = f"<conversation_summary>\nv=1 source=llm count=8\n{core}\n</conversation_summary>"
+    ids = [f"task_value_sentinel_{i:03d}" for i in range(30)]
+    enriched = _attach_summary_references(narrative, [Message(role="user", content=" ".join(ids))], 135)
+    assert core in enriched
+    assert "<critical_refs>" in enriched and "</critical_refs>" in enriched
+    included = [line[2:] for line in enriched.splitlines() if line.startswith("- ")]
+    assert 0 < len(included) < len(ids) and included == ids[: len(included)]
+    assert enriched.endswith("</conversation_summary>")
+
+    custom = Message(role="system", content="Policy: explain <conversation_summary>...</conversation_summary>.")
+    checkpoint = Message(role="system", content=enriched)
+    current = Message(role="user", content="Run the tools and keep both receipts.")
+    frame = ContextFrame.from_turn([custom, checkpoint, current])
+    assert frame.prompt == [custom] and frame.history == [checkpoint]
+    counter = make_token_counter()
+
+    async def replay_at(limit):
+        compactor = ContextCompactor(ContextBudget(window_tokens=limit, reserve_tokens=0), token_counter=counter)
+        return await compactor.fit_replayed_summaries(frame)
+
+    assert await replay_at(await counter.count(frame.to_messages())) is frame
+    two = "\n".join(line for line in enriched.splitlines() if not line.startswith("- ") or line[2:] in ids[:2])
+    target = await counter.count([custom, Message(role="system", content=two), current])
+    replay = await replay_at(target)
+    assert replay.prompt == [custom] and replay.current == [current]
+    assert replay.history[0].content == two and two.endswith("</critical_refs>\n</conversation_summary>")
+    assert frame.history == [checkpoint] and frame.history[0].content == enriched
+    # The replaying caller must give up its optional evidence instead of
+    # dropping all existing exact IDs to make the request fit.
+    too_tight = await counter.count([custom, Message(role="system", content=narrative), current])
+    assert await replay_at(too_tight) is frame
+
+
+async def test_surviving_tool_chain_excludes_an_older_conversation_after_compaction():
+    from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, ToolCall
+
+    from pkg.agent_core.langbot import LangBotContextHooks
+    from pkg.agent_core.types import ModelTurnResult, ToolCallRequest
+
+    hooks = LangBotContextHooks(None)
+
+    def batch(key):
+        raw = ToolCall(id=key, type="function", function=FunctionCall(name="inspect", arguments="{}"))
+        a = Message(role="assistant", content="", tool_calls=[raw])
+        return a, Message(role="tool", content=key, tool_call_id=key)
+
+    for key in ("current-first", "current-last"):
+        assistant, receipt = batch(key)
+        turn = ModelTurnResult(assistant, [ToolCallRequest.from_raw(assistant.tool_calls[0])], "primary")
+        await hooks.prepare_next_turn([assistant, receipt], turn, [receipt])
+
+    previous = [Message(role="user", content="Previous task"), *batch("old"), Message(role="assistant", content="done")]
+    surviving = [*previous, Message(role="user", content="Current task"), *batch("current-last")]
+    assert hooks._retained_tool_batches(surviving) == 1
+    assert hooks._retained_tool_batches([*previous, *batch("current-first"), *batch("current-last")]) == 2
+
+
+async def test_tool_pressure_reuses_the_existing_checkpoint_without_summarizing_it_again():
+    from pkg.context_pipeline import ContextCompactor
+    from tests.test_runner import make_token_counter
+
+    summary = Message(
+        role="system",
+        content=(
+            "<conversation_summary>\nv=1 source=llm count=12\nRemember the saved task_key_id_01."
+            "\n\n<critical_refs>\nCopy matching IDs verbatim.\n"
+            + "\n".join(f"- task_key_id_{n:02d}" for n in range(30))
+            + "\n</critical_refs>\n</conversation_summary>"
+        ),
+    )
+    current = Message(role="user", content="Continue from the last tool result.")
+    system = Message(role="system", content="Never change the user's original task.")
+    summarizer = AsyncMock()
+    compactor = ContextCompactor(
+        ContextBudget(window_tokens=180, reserve_tokens=80),
+        token_counter=make_token_counter(),
+        summarizer=summarizer,
+        protect_fixed=True,
+    )
+    result = await compactor.compact_messages_async([system, summary, current])
+    summarizer.summarize.assert_not_called()
+    assert result.summary_message == summary and result.diagnostics.compacted_message_count == 0
+    assert result.messages[0] == system and result.messages[-1] == current
+    assert any("Remember the saved task_key_id_01." in m.content for m in result.messages)
+    assert result.tokens_after <= 100

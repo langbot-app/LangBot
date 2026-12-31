@@ -57,6 +57,7 @@ class CandidateToolPresentation:
         self.selected = {}
         self.inject_sources = {}
         self._pinned_system = {}
+        self._retained_rag = {}
         self.request_options = request_options
         share = ctx.config.get("context-injection-percent", 25)
         self.injection_percent = max(0, min(100, share)) if type(share) is int else 25
@@ -141,7 +142,7 @@ class CandidateToolPresentation:
         else:
             base_cost = await count(frame.to_messages())
             room = compactor.budget.input_tokens - base_cost
-            if room <= 0:
+            if room <= 0 and not (chunks and frame.history):
                 return frame, 0
             ceiling = base_cost + room * self.injection_percent // 100
 
@@ -154,7 +155,35 @@ class CandidateToolPresentation:
             if ceiling is None:
                 frame = rag(len(chunks))
             else:
-                frame, _ = await _largest_prefix(len(chunks), rag, count, ceiling)
+                # Honor the share of space left after truly fixed input, including
+                # this turn's tools and receipts. Older history is reclaimable;
+                # even so, never admit a request beyond the hard input ceiling.
+                fixed = replace(frame, summaries=[], history=[])
+                headroom = max(0, compactor.budget.input_tokens - await count(fixed.to_messages()))
+                grant = headroom * self.injection_percent // 100
+                admitted, n = await _largest_prefix(
+                    len(chunks), rag, count, min(compactor.budget.input_tokens, base_cost + grant)
+                )
+                previous = self._retained_rag.get(mid, 0)
+                if previous > n:
+                    # Only previously admitted complete chunks get hysteresis.
+                    # Try a smaller history summary before throwing away task
+                    # evidence the model may already have decided to use.
+                    pinned = rag(previous)
+                    cost = await count(pinned.to_messages())
+                    if cost - base_cost <= max(grant, headroom // 2):
+                        if cost > compactor.budget.input_tokens:
+                            pinned = await compactor.fit_replayed_summaries(pinned)
+                        if await count(pinned.to_messages()) <= compactor.budget.input_tokens:
+                            admitted, n = pinned, previous
+                if admitted.history is not frame.history:
+                    # Charge the actual injection, not its *net* cost after
+                    # reclaiming history. The Host shares this same allowance.
+                    base_cost = await count(replace(frame, history=admitted.history).to_messages())
+                    room = compactor.budget.input_tokens - base_cost
+                    ceiling = base_cost + room * self.injection_percent // 100
+                frame = admitted
+                self._retained_rag[mid] = n
             # Do not discard prompt memory on the strength of a chunk that was never admitted.
             frame = replace(frame, prompt=prune_redundant_memory_records(frame.prompt, frame.rag_chunks))
 
@@ -165,7 +194,8 @@ class CandidateToolPresentation:
                 updated = _guidance(updated, note.content if note else None)
             if domains and domain_limit:
                 updated = _guidance(
-                    updated, format_domains_overview(domains[:domain_limit], max_chars=None if ceiling is not None else 1500)
+                    updated,
+                    format_domains_overview(domains[:domain_limit], max_chars=None if ceiling is not None else 1500),
                 )
             return updated
 
@@ -248,5 +278,7 @@ class CandidateToolPresentation:
         else:
             directive["max_output_tokens"] = min(directive["max_output_tokens"], available)
             free = max(0, available - directive["max_output_tokens"])
-            directive["max_injection_tokens"] = min(free, max(0, (free + spent) * self.injection_percent // 100 - spent))
+            directive["max_injection_tokens"] = min(
+                free, max(0, (free + spent) * self.injection_percent // 100 - spent)
+            )
         self.request_options[mid] = args
