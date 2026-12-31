@@ -83,6 +83,9 @@ dependencies = [
     "filelock>=4.2.1", # GHSA-v4x8-3wr5-3wq8 and the rest of the 4.2.0 set
     "webauthn>=3.0.0",
     "httpx[socks]>=0.28.1",
+    # Before 0.24.0 a cancelled create_connection(sock=...) closed the descriptor twice; the
+    # second close hit an unrelated connection and libuv aborted the process (exit 134).
+    "uvloop>=0.24.0; sys_platform == 'linux' and platform_python_implementation == 'CPython'",
 ]
 keywords = [
     "bot",

@@ -1,4 +1,5 @@
 import asyncio
+import socket
 import sys
 from types import SimpleNamespace
 
@@ -32,6 +33,34 @@ def test_linux_entry_loop_handles_thread_wakeup_and_keeps_the_process_policy():
         assert not isinstance(fallback, uvloop.Loop)
     finally:
         fallback.close()
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux entrypoint')
+def test_linux_entry_loop_releases_the_descriptor_of_a_cancelled_connection():
+    """aiohttp connects this way; a socket that still owns the closed fd later closes a stranger's."""
+    pytest.importorskip('uvloop')
+
+    async def cancel_before_connected():
+        server = await asyncio.start_server(lambda reader, writer: writer.close(), '127.0.0.1', 0)
+        client = socket.socket()
+        client.setblocking(False)
+        loop = asyncio.get_running_loop()
+        await loop.sock_connect(client, server.sockets[0].getsockname())
+        connecting = asyncio.ensure_future(loop.create_connection(asyncio.Protocol, sock=client))
+        await asyncio.sleep(0)  # the transport has opened the descriptor but not reported the connection
+        connecting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await connecting
+        owned = client.fileno()
+        client.detach()  # never close a descriptor number that may already belong to something else
+        server.close()
+        return owned
+
+    loop = entry._new_event_loop()
+    try:
+        assert loop.run_until_complete(cancel_before_connected()) == -1
+    finally:
+        loop.close()
 
 
 @pytest.fixture
