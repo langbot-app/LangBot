@@ -7,6 +7,7 @@ import typing
 import asyncio
 import traceback
 import base64
+import bisect
 import html
 import re
 import urllib.parse
@@ -25,6 +26,9 @@ import langbot_plugin.api.definition.abstract.platform.event_logger as abstract_
 
 
 _MAX_MATRIX_MEDIA_BYTES = 10 * 1024 * 1024
+# A whole event can have 65,536 bytes of canonical JSON. The rest is for the reply relation and
+# for what the homeserver adds, such as signatures and the IDs of earlier events.
+_MAX_MATRIX_TEXT_BYTES = 56 * 1024
 
 
 def _decode_matrix_base64_limited(value: str) -> bytes:
@@ -47,6 +51,23 @@ def _read_matrix_file_limited(path: str) -> bytes:
     if len(body) > _MAX_MATRIX_MEDIA_BYTES:
         raise ValueError('Matrix media exceeds the size limit')
     return body
+
+
+def _split_matrix_text(text: str) -> list[str]:
+    """Split text that is too long for one event, after a line break if there is one nearby."""
+    parts = []
+    while True:
+        lengths = range(1, min(len(text), _MAX_MATRIX_TEXT_BYTES) + 1)
+        cut = bisect.bisect_right(
+            lengths,
+            _MAX_MATRIX_TEXT_BYTES,
+            key=lambda length: len(json.dumps(text[:length], ensure_ascii=False).encode('utf-8')),
+        )
+        if cut == len(text):
+            return [*parts, text]
+        cut = text.rfind('\n', cut // 2, cut) + 1 or cut
+        parts.append(text[:cut])
+        text = text[cut:]
 
 
 async def _download_matrix_media_limited(
@@ -82,7 +103,7 @@ class MatrixMessageConverter(abstract_platform_adapter.AbstractMessageConverter)
         components = []
         for component in message_chain:
             if isinstance(component, platform_message.Plain):
-                components.append({'type': 'text', 'text': component.text})
+                components.extend({'type': 'text', 'text': part} for part in _split_matrix_text(component.text))
             elif isinstance(component, platform_message.Image):
                 image_bytes = None
                 if component.base64:
