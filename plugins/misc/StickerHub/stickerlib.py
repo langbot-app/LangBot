@@ -108,9 +108,10 @@ def format_bytes(value: int) -> str:
     except (TypeError, ValueError):
         size = 0.0
     for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            if unit == "B":
-                return f"{int(size)} B"
+        if unit == "B" and size < 1024:
+            return f"{int(size)} B"
+        # Compare the rounded value, so 1048575 bytes reads "1.0 MB", not "1024.0 KB".
+        if unit != "B" and (float(f"{size:.1f}") < 1024 or unit == "GB"):
             return f"{size:.1f} {unit}"
         size /= 1024
     return f"{size:.1f} GB"

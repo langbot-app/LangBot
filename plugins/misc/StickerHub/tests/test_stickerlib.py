@@ -5,6 +5,7 @@ from __future__ import annotations
 from stickerlib import (
     build_media_url,
     filename_for,
+    format_bytes,
     guess_ext,
     media_path,
     normalize_mime,
@@ -100,3 +101,12 @@ def test_parse_data_url_extracts_bytes_and_mime():
     assert mime == "image/png"
     assert data == bytes.fromhex("000000")
     assert parse_data_url("not a data url") == (b"", None)
+
+
+def test_format_bytes_moves_up_when_the_value_rounds_to_1024():
+    assert format_bytes(1023) == "1023 B"
+    assert format_bytes(6980) == "6.8 KB"
+    assert format_bytes(1048524) == "1023.9 KB"
+    assert format_bytes(1048575) == "1.0 MB"
+    assert format_bytes(1073741823) == "1.0 GB"
+    assert format_bytes(1024**4) == "1024.0 GB"

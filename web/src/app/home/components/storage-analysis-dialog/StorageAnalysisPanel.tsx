@@ -29,6 +29,7 @@ import {
 } from '../settings-dialog/panel-layout';
 
 import { uiLocale } from '@/i18n/locale';
+import { formatBytes as formatByteSize } from '@/lib/format-bytes';
 interface StorageSection {
   key: string;
   path: string;
@@ -96,17 +97,7 @@ function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) {
     return '-';
   }
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let value = bytes / 1024;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  return `${value.toFixed(value >= 10 ? 1 : 2)} ${units[unitIndex]}`;
+  return formatByteSize(bytes, { digits: (value) => (value >= 10 ? 1 : 2) });
 }
 
 export default function StorageAnalysisPanel({
