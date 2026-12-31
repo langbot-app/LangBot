@@ -364,6 +364,7 @@ def test_scanned_known_models_gain_reasoning_ability(provider, requester_name, m
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
     monkeypatch.setattr(request, '_supports_function_calling', lambda _: False)
     monkeypatch.setattr(request, '_supports_vision', lambda _: False)
+    monkeypatch.setattr(request, '_safe_litellm_bool_helper', lambda *_: False)
     monkeypatch.setattr(request, '_safe_context_length', lambda _: None)
 
     scanned = request._enrich_scanned_model(model_name)

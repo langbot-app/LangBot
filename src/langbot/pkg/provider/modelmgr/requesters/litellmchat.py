@@ -31,14 +31,11 @@ from litellm.llms.openai.openai import OpenAIChatCompletion
 from litellm.secret_managers.main import get_secret, get_secret_bool
 
 from .. import errors, reasoning, requester
-from . import minimax
+from . import minimax, web_tools
 from ....utils import httpclient, image
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
-
-
-_GEMINI_RESPONSE_FIELDS = ('vertex_ai_grounding_metadata', 'vertex_ai_url_context_metadata')
 
 
 @dataclass
@@ -1007,6 +1004,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             supports_known_reasoning = self._known_reasoning_levels(model_id, family) is not None
             if supports_provider_reported_reasoning or supports_known_reasoning or self._supports_reasoning(model_id):
                 abilities.append('reasoning')
+            # Advertise support separately from the user's opt-in request options.
+            for capability in ('web_search', 'url_context'):
+                if self._safe_litellm_bool_helper(f'supports_{capability}', model_id):
+                    abilities.append(capability)
             scanned_model['abilities'] = abilities
 
             context_length = self._context_length_from_scan_payload(model_payload)
@@ -1032,9 +1033,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             provider_fields = msg_dict.get('provider_specific_fields')
             replay_fields = minimax.take_replay_fields(provider_fields) if isinstance(provider_fields, dict) else {}
             if isinstance(provider_fields, dict):
-                # Response metadata is not conversation history. Keep provider signatures for LiteLLM.
-                for key in ('finish_reason', *_GEMINI_RESPONSE_FIELDS):
-                    provider_fields.pop(key, None)
+                # Stream completion metadata belongs to the response, never to
+                # replayed chat messages. Keep provider signatures for LiteLLM.
+                provider_fields.pop('finish_reason', None)
                 if not provider_fields:
                     msg_dict.pop('provider_specific_fields', None)
             content = msg_dict.get('content')
@@ -1376,37 +1377,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             if self.requester_cfg.get('api_version'):
                 args['api_version'] = self.requester_cfg['api_version']
         return args
-
-    @staticmethod
-    def _apply_gemini_builtin_tools(args: dict) -> None:
-        """Translate per-model and per-call flags into Gemini's native tools."""
-        tools = []
-        for name in ('google_search', 'url_context'):
-            enabled = args.pop(name, False)
-            if not isinstance(enabled, bool):
-                raise errors.RequesterError(f'{name} must be a boolean', code='invalid_policy')
-            if enabled:
-                tools.append({name: {}})
-
-        # Gemini 2.5 cannot combine these with function declarations. Keep
-        # the caller's tool policy and LangBot's function loop intact.
-        if not tools or 'tools' in args or args.get('tool_choice') not in (None, 'auto'):
-            return
-        # LiteLLM maps 'auto' to a functionCallingConfig even without functions.
-        args.pop('tool_choice', None)
-        args['tools'] = tools
-        args['_skip_mcp_handler'] = True
-
-    def _gemini_response_metadata(self, response) -> dict:
-        """Keep sources and search suggestions available to the caller, outside chat text."""
-        if self._get_custom_llm_provider() != 'gemini':
-            return {}
-        fields = {}
-        for name in _GEMINI_RESPONSE_FIELDS:
-            value = getattr(response, name, None)
-            if isinstance(value, list) and value:
-                fields[name] = value
-        return fields
 
     @staticmethod
     def _gemini_native_api_base(base_url: str) -> str:
@@ -1814,6 +1784,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     code='invalid_policy',
                 )
 
+        tools = []
         if funcs:
             tool_key = ('tools', id(funcs))
             if cache_preparation and tool_key in state.prepared:
@@ -1822,16 +1793,15 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 tools = copy.deepcopy(await self.ap.tool_mgr.generate_tools_for_openai(funcs))
                 if cache_preparation:
                     state.prepared[tool_key] = copy.deepcopy(tools)
-            if tools:
-                args['tools'] = tools
-                args.setdefault('tool_choice', 'auto')
-                # LangBot owns tool discovery and execution. LiteLLM 1.92+
-                # otherwise probes its optional MCP gateway for every tool call
-                # and imports proxy-only dependencies such as FastAPI.
-                args['_skip_mcp_handler'] = True
 
-        if chat_provider == 'gemini':
-            self._apply_gemini_builtin_tools(args)
+        web_tools.validate(chat_provider, args, has_functions=bool(tools))
+        if tools:
+            args['tools'] = tools
+            args.setdefault('tool_choice', 'auto')
+            # LangBot owns tool discovery and execution. LiteLLM 1.92+
+            # otherwise probes its optional MCP gateway for every tool call
+            # and imports proxy-only dependencies such as FastAPI.
+            args['_skip_mcp_handler'] = True
 
         cache_family = reasoning_family
         if cache_family == 'openrouter':
@@ -1989,10 +1959,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 truncated_tools = (
                     message_data.get('tool_calls') and getattr(response.choices[0], 'finish_reason', None) == 'length'
                 )
-                metadata = self._gemini_response_metadata(response)
-                if reasoning_content or thinking_blocks or truncated_tools or metadata:
+                if reasoning_content or thinking_blocks or truncated_tools:
                     provider_fields = dict(message_data.get('provider_specific_fields') or {})
-                    provider_fields.update(metadata)
                     if truncated_tools:
                         provider_fields['finish_reason'] = 'length'
                     if reasoning_content:
@@ -2093,10 +2061,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                                 query.variables = {}
                             query.variables[requester.STREAM_USAGE_QUERY_VARIABLE] = usage_info
 
-                    metadata = self._gemini_response_metadata(chunk)
                     if not hasattr(chunk, 'choices') or not chunk.choices:
-                        if metadata:
-                            yield provider_message.MessageChunk(role=role, provider_specific_fields=metadata)
                         continue
 
                     choice = chunk.choices[0]
@@ -2114,7 +2079,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     delta_content = delta.get('content') or ''
                     reasoning_content = delta.get('reasoning_content') or ''
                     provider_fields = dict(delta.get('provider_specific_fields') or {})
-                    provider_fields.update(metadata)
                     if keep_minimax_content:
                         if isinstance(delta.get('content'), str):
                             raw_content_parts.append(delta['content'])

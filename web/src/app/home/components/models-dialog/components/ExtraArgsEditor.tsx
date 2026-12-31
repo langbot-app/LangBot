@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/tooltip';
 import { useTranslation } from 'react-i18next';
 import { ExtraArg, ModelType } from '../types';
+import { emptyJson, parseJsonExtraArg } from '../extra-args';
 
 interface ExtraArgsEditorProps {
   args: ExtraArg[];
@@ -48,28 +49,18 @@ export default function ExtraArgsEditor({
   ) => {
     const newArgs = [...args];
     newArgs[index] = { ...newArgs[index], [field]: value };
-    // When switching to object type, seed an empty JSON object so the textarea
-    // doesn't start with an unparseable empty string.
-    if (
-      field === 'type' &&
-      value === 'object' &&
-      !newArgs[index].value.trim()
-    ) {
-      newArgs[index].value = '{}';
+    if (field === 'type' && (value === 'object' || value === 'array')) {
+      const previous = args[index].type;
+      const raw = args[index].value.trim();
+      if (
+        !raw ||
+        ((previous === 'object' || previous === 'array') &&
+          raw === emptyJson[previous])
+      ) {
+        newArgs[index].value = emptyJson[value];
+      }
     }
     onChange(newArgs);
-  };
-
-  const isInvalidJson = (raw: string) => {
-    if (!raw.trim()) return false;
-    try {
-      const parsed = JSON.parse(raw);
-      return (
-        parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
-      );
-    } catch {
-      return true;
-    }
   };
 
   return (
@@ -113,15 +104,17 @@ export default function ExtraArgsEditor({
         <p className="text-sm text-muted-foreground">{t('common.none')}</p>
       ) : (
         args.map((arg, index) => {
-          const isObject = arg.type === 'object';
-          const jsonError = isObject && isInvalidJson(arg.value);
+          const { type } = arg;
+          const isJson = type === 'object' || type === 'array';
+          const jsonError =
+            isJson && parseJsonExtraArg(type, arg.value) === undefined;
           return (
             <div key={index} className="space-y-1">
               <div className="flex gap-2 items-start">
                 <Input
                   placeholder={t('models.keyName')}
                   value={arg.key}
-                  className={isObject ? 'flex-[2]' : 'flex-1'}
+                  className={isJson ? 'flex-[2]' : 'flex-1'}
                   disabled={disabled}
                   onChange={(e) => handleUpdate(index, 'key', e.target.value)}
                 />
@@ -140,9 +133,10 @@ export default function ExtraArgsEditor({
                       {t('models.boolean')}
                     </SelectItem>
                     <SelectItem value="object">{t('models.object')}</SelectItem>
+                    <SelectItem value="array">{t('models.array')}</SelectItem>
                   </SelectContent>
                 </Select>
-                {!isObject && (
+                {!isJson && (
                   <Input
                     placeholder={t('models.value')}
                     value={arg.value}
@@ -165,9 +159,13 @@ export default function ExtraArgsEditor({
                   </Button>
                 )}
               </div>
-              {isObject && (
+              {isJson && (
                 <Textarea
-                  placeholder={t('models.objectJsonPlaceholder')}
+                  placeholder={
+                    type === 'array'
+                      ? t('models.arrayJsonPlaceholder')
+                      : t('models.objectJsonPlaceholder')
+                  }
                   value={arg.value}
                   className={`w-full font-mono text-xs min-h-[96px] resize-y ${
                     jsonError ? 'border-destructive' : ''
@@ -179,7 +177,9 @@ export default function ExtraArgsEditor({
               )}
               {jsonError && (
                 <p className="text-xs text-destructive pl-1">
-                  {t('models.invalidJsonObject')}
+                  {type === 'array'
+                    ? t('models.invalidJsonArray')
+                    : t('models.invalidJsonObject')}
                 </p>
               )}
             </div>

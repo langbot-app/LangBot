@@ -198,6 +198,7 @@
   "Insufficient balance or quota for this model. Please top up and try again.": "ยอดเงินหรือโควตาสำหรับโมเดลนี้ไม่เพียงพอ โปรดเติมเงินแล้วลองอีกครั้ง",
   "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new.": "ระบบตรวจสอบเนื้อหาของผู้ให้บริการโมเดลบล็อกข้อความนี้ โปรดเรียบเรียงใหม่แล้วลองอีกครั้ง หรือเริ่มการสนทนาใหม่ด้วย /new",
   "No API key is configured for this model provider": "ยังไม่ได้กำหนดค่าคีย์ API สำหรับผู้ให้บริการโมเดลนี้",
+  "Web search or URL reading cannot be combined with function tools or this tool_choice. Remove the web options or use a chat without function tools.": "ไม่สามารถใช้การค้นหาเว็บหรือการอ่าน URL ร่วมกับเครื่องมือฟังก์ชันหรือค่า tool_choice นี้ได้ โปรดนำตัวเลือกเว็บออกหรือใช้แชทที่ไม่มีเครื่องมือฟังก์ชัน",
   "This item is still used by the event bindings of these bots: {bots}. Change those bindings first, then delete it.": "การผูกเหตุการณ์ของบอตต่อไปนี้ยังใช้รายการนี้อยู่: {bots} โปรดเปลี่ยนการผูกเหล่านั้นก่อน แล้วจึงลบ",
   "Artifact operations require an account or API key": "การดำเนินการกับอาร์ติแฟกต์ต้องใช้บัญชีหรือคีย์ API",
   "Artifact has expired": "อาร์ติแฟกต์หมดอายุแล้ว",

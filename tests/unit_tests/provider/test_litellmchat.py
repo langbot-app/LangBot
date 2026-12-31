@@ -1591,6 +1591,7 @@ class TestScanModels:
         requester._supports_function_calling = Mock(side_effect=lambda model_id: model_id == 'gpt-4o')
         requester._supports_vision = Mock(side_effect=lambda model_id: model_id == 'gpt-4o')
         requester._supports_reasoning = Mock(side_effect=lambda model_id: model_id == 'o3')
+        requester._safe_litellm_bool_helper = Mock(return_value=False)
         requester._safe_context_length = Mock(side_effect=lambda model_id: 128000 if model_id == 'gpt-4o' else None)
 
         mock_response = Mock()

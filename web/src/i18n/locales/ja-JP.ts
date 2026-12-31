@@ -1739,6 +1739,8 @@ const jaJP = {
     visionAbility: '視覚機能',
     functionCallAbility: '関数呼び出し',
     reasoningAbility: '推論',
+    webSearchAbility: 'ウェブ検索に対応',
+    urlContextAbility: 'URL の読み取りに対応',
     reasoningLevel: '推論レベル',
     reasoningLevels: {
       providerDefault: 'プロバイダーの既定値を使用',
@@ -1766,6 +1768,9 @@ const jaJP = {
     object: 'オブジェクト',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: '値は有効なJSONオブジェクトである必要があります',
+    array: '配列',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: '有効な JSON 配列を入力してください。',
     selectModelProvider: 'モデルプロバイダーを選択',
     modelProviderDescription: 'プロバイダーが提供するモデル名をご入力ください',
     modelManufacturer: 'モデルメーカー',

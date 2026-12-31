@@ -57,17 +57,19 @@ LangBot Models 是 LangBot 官方提供的模型服务。当您使用 LangBot Sp
 模型本身需要支持 function calling 才能勾选。不确定时请查阅模型供应商的文档。
 </Note>
 
-#### Gemini 搜索接地和网址上下文
+#### 联网搜索和网址读取
 
-选择原生 **Google Gemini** 供应商下支持这些工具的模型，在**额外参数**中添加以下任一参数或同时添加两项。类型选择布尔值，默认均关闭。
+扫描模型时，LangBot 会根据 LiteLLM 提供的信息分别显示模型是否支持联网搜索和网址读取。添加模型后，这两项功能默认关闭。以 **Google Gemini** 供应商的 Gemini 2.5 Pro 为例，编辑模型，在**额外参数**中按需添加以下参数。
 
-- 将 `url_context` 设为 `true`，允许 Gemini 读取提示词中的网址。可以让它总结一个公开网页。请只提供允许 Google 访问的网址。
-- 将 `google_search` 设为 `true`，允许 Gemini 使用 Google 搜索结果回答问题。
+- 联网搜索使用 `web_search_options`，类型选择**对象**，值填 `{}`。LiteLLM 会将这个通用参数转换为 Google 搜索。
+- 读取提示词中的网址使用 `tools`，类型选择**数组**，值填 `[{"url_context": {}}]`。这是 Gemini 的工具格式，LiteLLM 暂无通用的网址读取参数。
 
-请在未配置函数工具的对话中使用这两个选项。如果请求已指定工具列表或强制选择工具，则优先使用已有设置。调用方可以在单次请求中将任一参数设为 `false`。
+可以同时添加这两项。单独测试网址读取时，可以让 Gemini 总结一个允许 Google 访问的公开网页。删除对应参数即可关闭该功能。
 
 <Warning>
-仅在能展示配套搜索建议并符合 [Google 使用要求](https://aistudio.google.com/docs/terms#grounding-with-google-search) 的客户端启用 Google 搜索。纯文本聊天适配器不会展示这些建议。集成方可在 `provider_specific_fields` 的 `vertex_ai_grounding_metadata` 和 `vertex_ai_url_context_metadata` 中读取 LiteLLM 返回的元数据。需要完整元数据时，请使用非流式请求。
+请使用未配置函数工具的对话。在 Gemini 上，如果函数工具或强制工具选择与联网功能冲突，LangBot 会在发出请求前提示错误。请移除冲突的参数，或换一个对话。
+
+仅在能展示配套搜索建议并符合 [Google 使用要求](https://aistudio.google.com/docs/terms#grounding-with-google-search) 的集成中启用 Google 搜索。LangBot 的纯文本聊天适配器不会展示这些建议。
 </Warning>
 
 ### 嵌入模型 (Embedding Model)

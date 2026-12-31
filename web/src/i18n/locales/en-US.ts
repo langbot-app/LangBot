@@ -1730,6 +1730,8 @@ const enUS = {
     visionAbility: 'Vision Ability',
     functionCallAbility: 'Function Call',
     reasoningAbility: 'Reasoning',
+    webSearchAbility: 'Supports web search',
+    urlContextAbility: 'Supports URL reading',
     reasoningLevel: 'Reasoning level',
     reasoningLevels: {
       providerDefault: 'Use provider default',
@@ -1756,6 +1758,9 @@ const enUS = {
     object: 'Object',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: 'Value must be a valid JSON object',
+    array: 'Array',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: 'Enter a valid JSON array.',
     selectModelProvider: 'Select Model Provider',
     modelProviderDescription:
       'Please fill in the model name provided by the provider',

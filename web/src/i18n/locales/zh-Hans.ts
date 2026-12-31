@@ -1629,6 +1629,8 @@ const zhHans = {
     visionAbility: '视觉能力',
     functionCallAbility: '函数调用',
     reasoningAbility: '思考能力',
+    webSearchAbility: '支持联网搜索',
+    urlContextAbility: '支持网址读取',
     reasoningLevel: '思考档位',
     reasoningLevels: {
       providerDefault: '使用供应商默认值',
@@ -1655,6 +1657,9 @@ const zhHans = {
     object: '对象',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: '值必须是有效的 JSON 对象',
+    array: '数组',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: '请输入有效的 JSON 数组。',
     selectModelProvider: '选择模型供应商',
     modelProviderDescription: '请填写供应商向您提供的模型名称',
     modelManufacturer: '模型厂商',

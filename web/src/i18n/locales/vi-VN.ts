@@ -1728,6 +1728,8 @@ const viVN = {
     visionAbility: 'Khả năng thị giác',
     functionCallAbility: 'Gọi hàm',
     reasoningAbility: 'Khả năng suy luận',
+    webSearchAbility: 'Hỗ trợ tìm kiếm trên web',
+    urlContextAbility: 'Hỗ trợ đọc URL',
     reasoningLevel: 'Mức độ suy luận',
     reasoningLevels: {
       providerDefault: 'Dùng giá trị mặc định của nhà cung cấp',
@@ -1754,6 +1756,9 @@ const viVN = {
     object: 'Đối tượng',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: 'Giá trị phải là một đối tượng JSON hợp lệ',
+    array: 'Mảng',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: 'Nhập một mảng JSON hợp lệ.',
     selectModelProvider: 'Chọn nhà cung cấp mô hình',
     modelProviderDescription:
       'Vui lòng điền tên mô hình do nhà cung cấp cung cấp',

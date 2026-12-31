@@ -198,6 +198,7 @@
   "Insufficient balance or quota for this model. Please top up and try again.": "이 모델의 잔액 또는 할당량이 부족합니다. 충전한 후 다시 시도하세요.",
   "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new.": "모델 공급자의 콘텐츠 검토에서 이 입력이 차단되었습니다. 표현을 바꿔 다시 시도하거나 /new로 새 대화를 시작하세요.",
   "No API key is configured for this model provider": "이 모델 공급자에 API 키가 설정되어 있지 않습니다",
+  "Web search or URL reading cannot be combined with function tools or this tool_choice. Remove the web options or use a chat without function tools.": "웹 검색 또는 URL 읽기를 함수 도구나 현재 tool_choice 설정과 함께 사용할 수 없습니다. 웹 옵션을 제거하거나 함수 도구가 없는 채팅을 사용하세요.",
   "This item is still used by the event bindings of these bots: {bots}. Change those bindings first, then delete it.": "다음 봇의 이벤트 바인딩에서 아직 이 항목을 사용 중입니다: {bots}. 바인딩을 먼저 변경한 후 삭제하세요.",
   "Artifact operations require an account or API key": "아티팩트 작업에는 계정 또는 API 키가 필요합니다",
   "Artifact has expired": "아티팩트가 만료되었습니다",

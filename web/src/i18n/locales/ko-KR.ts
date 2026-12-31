@@ -1732,6 +1732,8 @@ const koKR = {
     visionAbility: '비전 기능',
     functionCallAbility: '함수 호출',
     reasoningAbility: '추론',
+    webSearchAbility: '웹 검색 지원',
+    urlContextAbility: 'URL 읽기 지원',
     reasoningLevel: '추론 수준',
     reasoningLevels: {
       providerDefault: '공급자 기본값 사용',
@@ -1758,6 +1760,9 @@ const koKR = {
     object: '객체',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: '값은 올바른 JSON 객체여야 합니다',
+    array: '배열',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: '올바른 JSON 배열을 입력하세요.',
     selectModelProvider: '모델 공급자 선택',
     modelProviderDescription: '공급자가 제공한 모델 이름을 입력하세요',
     modelManufacturer: '모델 제조사',

@@ -198,6 +198,7 @@
   "Insufficient balance or quota for this model. Please top up and try again.": "Số dư hoặc hạn mức cho mô hình này không đủ. Vui lòng nạp thêm và thử lại.",
   "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new.": "Bộ kiểm duyệt nội dung của nhà cung cấp mô hình đã chặn nội dung này. Hãy diễn đạt lại rồi thử lại, hoặc bắt đầu cuộc trò chuyện mới bằng /new.",
   "No API key is configured for this model provider": "Chưa cấu hình khóa API cho nhà cung cấp mô hình này",
+  "Web search or URL reading cannot be combined with function tools or this tool_choice. Remove the web options or use a chat without function tools.": "Không thể kết hợp tìm kiếm trên web hoặc đọc URL với công cụ hàm hoặc giá trị tool_choice này. Hãy xóa các tùy chọn web hoặc dùng cuộc trò chuyện không có công cụ hàm.",
   "This item is still used by the event bindings of these bots: {bots}. Change those bindings first, then delete it.": "Liên kết sự kiện của các bot sau vẫn đang dùng mục này: {bots}. Hãy thay đổi các liên kết đó trước rồi mới xóa.",
   "Artifact operations require an account or API key": "Thao tác với tài nguyên yêu cầu tài khoản hoặc khóa API",
   "Artifact has expired": "Tài nguyên đã hết hạn",

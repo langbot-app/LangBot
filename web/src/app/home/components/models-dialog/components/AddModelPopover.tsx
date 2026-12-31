@@ -36,6 +36,7 @@ import {
   TestResult,
 } from '../types';
 import ExtraArgsEditor from './ExtraArgsEditor';
+import WebCapabilities from './WebCapabilities';
 
 interface AddModelPopoverProps {
   isOpen: boolean;
@@ -561,8 +562,13 @@ export default function AddModelPopover({
                                     }
                                   />
                                   <div className="min-w-0 flex-1">
-                                    <div className="text-sm font-medium break-all">
+                                    <div className="flex flex-wrap items-center gap-2 text-sm font-medium break-all">
                                       {model.name}
+                                      {model.type === 'llm' && (
+                                        <WebCapabilities
+                                          abilities={model.abilities}
+                                        />
+                                      )}
                                     </div>
                                     <div className="text-xs text-muted-foreground">
                                       {model.already_added

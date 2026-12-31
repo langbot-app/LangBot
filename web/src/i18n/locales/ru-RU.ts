@@ -1744,6 +1744,8 @@ const ruRU = {
     visionAbility: 'Распознавание изображений',
     functionCallAbility: 'Вызов функций',
     reasoningAbility: 'Рассуждение',
+    webSearchAbility: 'Поддерживает поиск в интернете',
+    urlContextAbility: 'Поддерживает чтение URL',
     reasoningLevel: 'Уровень рассуждений',
     reasoningLevels: {
       providerDefault: 'Использовать настройки поставщика',
@@ -1771,6 +1773,9 @@ const ruRU = {
     object: 'Объект',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: 'Значение должно быть допустимым объектом JSON',
+    array: 'Массив',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: 'Введите корректный массив JSON.',
     selectModelProvider: 'Выберите провайдера модели',
     modelProviderDescription:
       'Пожалуйста, введите название модели, предоставленное провайдером',

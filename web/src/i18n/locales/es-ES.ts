@@ -1765,6 +1765,8 @@ const esES = {
     visionAbility: 'Capacidad de visión',
     functionCallAbility: 'Llamada a funciones',
     reasoningAbility: 'Razonamiento',
+    webSearchAbility: 'Admite búsquedas web',
+    urlContextAbility: 'Admite lectura de URL',
     reasoningLevel: 'Nivel de razonamiento',
     reasoningLevels: {
       providerDefault: 'Usar valor predeterminado del proveedor',
@@ -1791,6 +1793,9 @@ const esES = {
     object: 'Objeto',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: 'El valor debe ser un objeto JSON válido',
+    array: 'Matriz',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: 'Introduce una matriz JSON válida.',
     selectModelProvider: 'Seleccionar proveedor del modelo',
     modelProviderDescription:
       'Por favor, introduce el nombre del modelo proporcionado por el proveedor',

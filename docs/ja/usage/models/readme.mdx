@@ -40,17 +40,19 @@ LangBot Modelsは、LangBotが公式に提供するモデルサービスです�
 ベースモデル自体が function calling に対応している必要があります。不明な場合はモデル提供元のドキュメントを確認してください。
 </Note>
 
-#### Gemini の Google 検索によるグラウンディングと URL コンテキスト
+#### ウェブ検索と URL の読み取り
 
-ネイティブの **Google Gemini** プロバイダで対応モデルを選び、**追加パラメータ** に次のキーをブール型で追加します。どちらも初期設定では無効で、併用できます。
+モデルをスキャンすると、LiteLLM が報告したウェブ検索と URL の読み取りへの対応状況が個別に表示されます。モデルを追加した時点ではどちらも無効です。**Google Gemini** の Gemini 2.5 Pro などで使用するには、モデルを編集し、**追加パラメータ** に必要な項目を追加します。
 
-- `url_context` を `true` にすると、Gemini がプロンプト内の URL を読み取れます。公開ページの要約などに使えます。Google によるアクセスを許可できる URL だけを指定してください。
-- `google_search` を `true` にすると、Gemini が Google 検索の結果に基づいて回答できます。
+- ウェブ検索には `web_search_options` を**オブジェクト**型で追加し、値を `{}` にします。LiteLLM がこの共通パラメータを Google 検索に変換します。
+- プロンプト内の URL を読み取るには `tools` を**配列**型で追加し、値を `[{"url_context": {}}]` にします。これは Gemini のツール形式です。LiteLLM にはまだ URL 読み取り用の共通パラメータがありません。
 
-関数ツールを設定していないチャットで使用してください。リクエストにツール一覧やツール選択の制約がある場合は、そちらが優先されます。呼び出し側は個別のリクエストで各キーを `false` にできます。
+両方を同時に設定できます。URL の読み取りだけを試すには、Google によるアクセスを許可できる公開ページの要約を依頼してください。各項目を削除すると機能が無効になります。
 
 <Warning>
-Google 検索は、検索候補を回答とともに表示でき、[Google の利用条件](https://aistudio.google.com/docs/terms#grounding-with-google-search) を満たすクライアントでのみ有効にしてください。プレーンテキストのチャットアダプターは候補を表示しません。LiteLLM が返すメタデータは `provider_specific_fields` の `vertex_ai_grounding_metadata` と `vertex_ai_url_context_metadata` から取得できます。完全なメタデータが必要な場合は非ストリーミングでリクエストしてください。
+関数ツールを設定していないチャットで使用してください。Gemini では、関数ツールやツール選択の指定が競合すると、リクエストの送信前にエラーが表示されます。競合する設定を削除するか、別のチャットを選んでください。
+
+Google 検索は、検索候補を表示でき、[Google の利用条件](https://aistudio.google.com/docs/terms#grounding-with-google-search) を満たす環境でのみ有効にしてください。LangBot のプレーンテキストのチャットアダプターは検索候補を表示しません。
 </Warning>
 
 ### 埋め込みモデル (Embedding Model)

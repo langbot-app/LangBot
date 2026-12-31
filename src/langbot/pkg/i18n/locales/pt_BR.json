@@ -198,6 +198,7 @@
   "Insufficient balance or quota for this model. Please top up and try again.": "Saldo ou cota insuficiente para este modelo. Adicione créditos e tente novamente.",
   "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new.": "A revisão de conteúdo do provedor do modelo bloqueou esta entrada. Reformule e tente novamente, ou inicie uma nova conversa com /new.",
   "No API key is configured for this model provider": "Nenhuma chave de API está configurada para este provedor de modelos",
+  "Web search or URL reading cannot be combined with function tools or this tool_choice. Remove the web options or use a chat without function tools.": "A busca na web ou a leitura de URLs não pode ser combinada com ferramentas de função ou com este valor de tool_choice. Remova as opções da web ou use um chat sem ferramentas de função.",
   "This item is still used by the event bindings of these bots: {bots}. Change those bindings first, then delete it.": "Este item ainda é usado pelos vínculos de eventos destes bots: {bots}. Altere esses vínculos primeiro e depois exclua-o.",
   "Artifact operations require an account or API key": "Operações com artefatos exigem uma conta ou chave de API",
   "Artifact has expired": "O artefato expirou",

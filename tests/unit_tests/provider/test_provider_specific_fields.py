@@ -286,31 +286,58 @@ def gemini_chat():
     return req, model
 
 
+@pytest.mark.parametrize(
+    ('search', 'url', 'expected'),
+    [
+        (False, False, []),
+        (True, False, ['web_search']),
+        (False, True, ['url_context']),
+        (True, True, ['web_search', 'url_context']),
+    ],
+)
+def test_web_capabilities_are_discovered_independently(gemini_chat, search, url, expected):
+    req, model = gemini_chat
+    with (
+        patch('litellm.supports_web_search', return_value=search),
+        patch('litellm.supports_url_context', return_value=url),
+    ):
+        scanned = req._enrich_scanned_model(model.model_entity.name)
+    assert [a for a in scanned['abilities'] if a in ('web_search', 'url_context')] == expected
+
+
+@pytest.mark.asyncio
+async def test_web_capabilities_do_not_opt_in_to_network_access(gemini_chat):
+    req, model = gemini_chat
+    model.model_entity.abilities = ['web_search', 'url_context']
+    args = await req._build_completion_args(model, [])
+    assert 'tools' not in args and 'web_search_options' not in args
+    args = await req._build_completion_args(model, [], funcs=[Mock()])
+    assert args['tools'] == req.ap.tool_mgr.generate_tools_for_openai.return_value
+    assert 'web_search_options' not in args
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('stream', [False, True])
-async def test_gemini_search_and_url_context_on_the_wire(gemini_chat, stream):
+@pytest.mark.parametrize('search, url', [(True, False), (False, True), (True, True)])
+async def test_web_options_reach_litellm_and_gemini(gemini_chat, stream, search, url):
     req, model = gemini_chat
-    model.model_entity.extra_args.update(google_search=True, url_context=True)
-    grounding = {
-        'groundingChunks': [{'web': {'uri': 'https://example.org', 'title': 'Example'}}],
-        'searchEntryPoint': {'renderedContent': '<div>Search suggestions</div>'},
-    }
-    context = {
-        'urlMetadata': [{'retrievedUrl': 'https://example.org', 'urlRetrievalStatus': 'URL_RETRIEVAL_STATUS_SUCCESS'}]
-    }
+    if search:
+        model.model_entity.extra_args['web_search_options'] = {}
+    if url:
+        # Supplied explicitly by the user until LiteLLM exposes a common URL option.
+        model.model_entity.extra_args['tools'] = [{'url_context': {}}]
     requests = []
 
     def handle(request):
         requests.append(request)
-        candidate = {
-            'index': 0,
-            'content': {'role': 'model', 'parts': [{'text': 'Done'}]},
-            'finishReason': 'STOP',
-            'groundingMetadata': grounding,
-            'urlContextMetadata': context,
-        }
         payload = {
-            'candidates': [candidate],
+            'candidates': [
+                {
+                    'index': 0,
+                    'content': {'role': 'model', 'parts': [{'text': 'Done'}]},
+                    'finishReason': 'STOP',
+                }
+            ],
             'usageMetadata': {'promptTokenCount': 5, 'candidatesTokenCount': 1, 'totalTokenCount': 6},
         }
         if stream:
@@ -321,7 +348,7 @@ async def test_gemini_search_and_url_context_on_the_wire(gemini_chat, stream):
 
     messages = [provider_message.Message(role='user', content='Check https://example.org')]
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        extra = {'client': _LeasedHTTPHandler(client, 10), 'tool_choice': 'auto'}
+        extra = {'client': _LeasedHTTPHandler(client, 10)}
         with patch('litellm.main._get_encoding'):
             if stream:
                 results = [chunk async for chunk in req.invoke_llm_stream(None, model, messages, extra_args=extra)]
@@ -333,76 +360,62 @@ async def test_gemini_search_and_url_context_on_the_wire(gemini_chat, stream):
     operation = 'streamGenerateContent' if stream else 'generateContent'
     assert requests[0].url.path == f'/v1beta/models/gemini-2.5-pro:{operation}'
     body = json.loads(requests[0].content)
-    search, context_tool = body['tools']
-    assert search in ({'googleSearch': {}}, {'google_search': {}})
-    assert context_tool in ({'urlContext': {}}, {'url_context': {}})
-    assert not {'google_search', 'url_context', 'toolConfig'} & body.keys()
-    assert not {'google_search', 'url_context'} & body.get('generationConfig', {}).keys()
+    assert any('googleSearch' in tool or 'google_search' in tool for tool in body['tools']) is search
+    assert any('urlContext' in tool or 'url_context' in tool for tool in body['tools']) is url
+    assert 'web_search_options' not in body.get('generationConfig', {})
     assert ''.join(result.content or '' for result in results) == 'Done'
-    fields = {key: value for result in results for key, value in (result.provider_specific_fields or {}).items()}
-    assert fields['vertex_ai_grounding_metadata'] == [grounding]
-    assert fields['vertex_ai_url_context_metadata'] == [context]
-    msg = provider_message.Message(role='assistant', content='Done', provider_specific_fields=fields)
-    assert req._convert_messages([msg]) == [{'role': 'assistant', 'content': 'Done'}]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('provider', ['gemini', 'vertex_ai'])
-async def test_gemini_search_metadata_without_choices(gemini_chat, provider):
+@pytest.mark.parametrize(
+    'options',
+    [
+        {'web_search_options': {}},
+        {'tools': [{'url_context': {}}]},
+        {'tools': [{'type': 'web_search'}]},
+        {'tools': [{'type': 'web_search_preview'}]},
+    ],
+)
+async def test_web_options_report_conflict_with_function_tools(gemini_chat, options):
     req, model = gemini_chat
-    req.requester_cfg['custom_llm_provider'] = provider
-    metadata = {'vertex_ai_grounding_metadata': [{'webSearchQueries': ['example']}]}
-
-    async def response():
-        yield SimpleNamespace(choices=[], **metadata)
-
-    with patch.object(req, '_completion', return_value=response()):
-        chunks = [chunk async for chunk in req.invoke_llm_stream(None, model, [])]
-
-    if provider == 'gemini':
-        assert len(chunks) == 1
-        assert chunks[0].provider_specific_fields == metadata
-        assert not chunks[0].content
-    else:
-        assert not chunks
+    model.model_entity.extra_args.update(options)
+    with pytest.raises(errors.RequesterError, match='function tools') as exc:
+        await req._build_completion_args(model, [], funcs=[Mock()])
+    assert exc.value.code == 'invalid_policy'
+    assert not exc.value.retryable
+    with pytest.raises(errors.RequesterError, match='tool_choice'):
+        await req._build_completion_args(model, [], extra_args={'tool_choice': 'none'})
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('option', ['google_search', 'url_context'])
-async def test_gemini_builtin_tools_are_opt_in_and_overridable(gemini_chat, option):
+async def test_web_search_respects_explicit_function_tools_and_provider_support(gemini_chat):
     req, model = gemini_chat
-    assert 'tools' not in await req._build_completion_args(model, [])
-    model.model_entity.extra_args[option] = True
-    args = await req._build_completion_args(model, [])
-    assert args['tools'] == [{option: {}}]
-    assert args['_skip_mcp_handler'] is True
-    assert 'tool_choice' not in args and option not in args
-
-    disabled = await req._build_completion_args(model, [], extra_args={option: False})
-    assert 'tools' not in disabled and option not in disabled
-    assert model.model_entity.extra_args[option] is True
-    with pytest.raises(errors.RequesterError, match=option):
-        await req._build_completion_args(model, [], extra_args={option: 'false'})
-
-
-@pytest.mark.asyncio
-async def test_gemini_builtin_tools_respect_existing_tool_requests(gemini_chat):
-    req, model = gemini_chat
-    model.model_entity.extra_args.update(google_search=True, url_context=True)
-    args = await req._build_completion_args(model, [], funcs=[Mock()])
-    assert args['tools'] == req.ap.tool_mgr.generate_tools_for_openai.return_value
-    assert args['tool_choice'] == 'auto'
-    assert 'google_search' not in args and 'url_context' not in args
-
-    explicit = [{'code_execution': {}}]
-    args = await req._build_completion_args(model, [], extra_args={'tools': explicit})
-    assert args['tools'] == explicit
-    assert 'tools' not in await req._build_completion_args(model, [], extra_args={'tool_choice': 'none'})
-
+    options = {'web_search_options': {}, 'tools': req.ap.tool_mgr.generate_tools_for_openai.return_value}
+    with pytest.raises(errors.RequesterError, match='function tools'):
+        await req._build_completion_args(model, [], extra_args=options)
     req.requester_cfg['custom_llm_provider'] = 'openai'
-    args = await req._build_completion_args(model, [])
-    assert 'tools' not in args
-    assert args['google_search'] is True and args['url_context'] is True
+    args = await req._build_completion_args(model, [], extra_args=options)
+    assert args['tools'] == options['tools'] and args['web_search_options'] == {}
+
+
+@pytest.mark.asyncio
+async def test_web_options_preserve_explicit_mixed_tool_support(gemini_chat):
+    req, model = gemini_chat
+    model.model_entity.name = 'gemini-3-pro-preview'
+    functions = req.ap.tool_mgr.generate_tools_for_openai.return_value
+    options = {'include_server_side_tool_invocations': True, 'tools': [*functions, {'url_context': {}}]}
+    args = await req._build_completion_args(model, [], extra_args=options)
+    assert args['tools'] == options['tools']
+    with pytest.raises(errors.RequesterError, match='function tools'):
+        await req._build_completion_args(model, [], funcs=[Mock()], extra_args=options)
+
+
+@pytest.mark.asyncio
+async def test_web_tool_validation_leaves_unrelated_native_tools_alone(gemini_chat):
+    req, model = gemini_chat
+    extra = {'tools': [{'code_execution': {}}], 'tool_choice': 'none'}
+    args = await req._build_completion_args(model, [], extra_args=extra)
+    assert args['tools'] == extra['tools'] and args['tool_choice'] == 'none'
 
 
 def test_normalize_stream_tool_calls_preserves_provider_specific_fields():

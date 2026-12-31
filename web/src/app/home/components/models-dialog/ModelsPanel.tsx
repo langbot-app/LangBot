@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import ProviderForm from './component/provider-form/ProviderForm';
 import { ProviderCard } from './components';
+import { convertExtraArgsToObject } from './extra-args';
 import {
   ExtraArg,
   DEFAULT_REASONING_CONFIG,
@@ -35,41 +36,6 @@ interface ModelsPanelProps {
   active: boolean;
   // Notify parent when a nested modal (provider form) should block outer-close.
   onBlockingChange?: (blocking: boolean) => void;
-}
-
-type ExtraArgValue = string | number | boolean | Record<string, unknown>;
-
-function convertExtraArgsToObject(
-  args: ExtraArg[],
-): Record<string, ExtraArgValue> {
-  const obj: Record<string, ExtraArgValue> = {};
-  args.forEach((arg) => {
-    if (!arg.key.trim()) return;
-    if (arg.type === 'number') {
-      obj[arg.key] = Number(arg.value);
-    } else if (arg.type === 'boolean') {
-      obj[arg.key] = arg.value === 'true';
-    } else if (arg.type === 'object') {
-      const raw = arg.value.trim() || '{}';
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        throw new Error(`Invalid JSON for extra parameter "${arg.key}"`);
-      }
-      if (
-        parsed === null ||
-        typeof parsed !== 'object' ||
-        Array.isArray(parsed)
-      ) {
-        throw new Error(`Extra parameter "${arg.key}" must be a JSON object`);
-      }
-      obj[arg.key] = parsed as Record<string, unknown>;
-    } else {
-      obj[arg.key] = arg.value;
-    }
-  });
-  return obj;
 }
 
 function parseContextLength(

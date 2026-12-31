@@ -1770,6 +1770,8 @@ const ptBR = {
     visionAbility: 'Visão',
     functionCallAbility: 'Chamada de função',
     reasoningAbility: 'Raciocínio',
+    webSearchAbility: 'Oferece pesquisa na web',
+    urlContextAbility: 'Permite ler URLs',
     reasoningLevel: 'Nível de raciocínio',
     reasoningLevels: {
       providerDefault: 'Usar o padrão do provedor',
@@ -1797,6 +1799,9 @@ const ptBR = {
     object: 'Objeto',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: 'O valor deve ser um objeto JSON válido',
+    array: 'Array',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: 'Insira um array JSON válido.',
     selectModelProvider: 'Selecionar provedor do modelo',
     modelProviderDescription:
       'Informe o nome do modelo fornecido pelo provedor',

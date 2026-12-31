@@ -1627,6 +1627,8 @@ const zhHant = {
     visionAbility: '視覺能力',
     functionCallAbility: '函數呼叫',
     reasoningAbility: '思考能力',
+    webSearchAbility: '支援網路搜尋',
+    urlContextAbility: '支援網址讀取',
     reasoningLevel: '思考等級',
     reasoningLevels: {
       providerDefault: '使用供應商預設值',
@@ -1653,6 +1655,9 @@ const zhHant = {
     object: '物件',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: '值必須是有效的 JSON 物件',
+    array: '陣列',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: '請輸入有效的 JSON 陣列。',
     selectModelProvider: '選擇模型供應商',
     modelProviderDescription: '請填寫供應商向您提供的模型名稱',
     modelManufacturer: '模型廠商',

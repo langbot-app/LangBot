@@ -1697,6 +1697,8 @@ const thTH = {
     visionAbility: 'ความสามารถด้านภาพ',
     functionCallAbility: 'การเรียกฟังก์ชัน',
     reasoningAbility: 'ความสามารถในการให้เหตุผล',
+    webSearchAbility: 'รองรับการค้นหาเว็บ',
+    urlContextAbility: 'รองรับการอ่าน URL',
     reasoningLevel: 'ระดับการให้เหตุผล',
     reasoningLevels: {
       providerDefault: 'ใช้ค่าเริ่มต้นของผู้ให้บริการ',
@@ -1723,6 +1725,9 @@ const thTH = {
     object: 'อ็อบเจกต์',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: 'ค่าต้องเป็นอ็อบเจกต์ JSON ที่ถูกต้อง',
+    array: 'อาร์เรย์',
+    arrayJsonPlaceholder: '[{ "key": "value" }]',
+    invalidJsonArray: 'ป้อนอาร์เรย์ JSON ที่ถูกต้อง',
     selectModelProvider: 'เลือกผู้ให้บริการโมเดล',
     modelProviderDescription: 'กรุณากรอกชื่อโมเดลที่ผู้ให้บริการจัดเตรียมไว้',
     modelManufacturer: 'ผู้ผลิตโมเดล',
