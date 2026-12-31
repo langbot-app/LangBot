@@ -275,7 +275,7 @@ class DigestPlugin(BasePlugin):
 | `retry_policy` | 例如 `{"max_attempts": 2}`，`max_attempts` 为 0–3，默认 0（不重试） |
 | `misfire_policy` | LangBot 停机错过触发时间后的处理：`skip`（默认，跳过）或 `fire_once`（补跑一次） |
 | `jitter_seconds` | 每个 cron 任务的固定延迟上限（秒）。每次运行都顺延相同的时间，运行频率不变。 |
-| `remaining_runs` | 剩余运行次数，用完后任务结束；不传表示不限 |
+| `remaining_runs` | 剩余运行次数，用完后任务结束。不传表示不限。周期任务因熔断或并发限制跳过本次调度时不扣次数，错过执行时间并记为 `misfired` 时扣一次。 |
 
 注意事项：
 

@@ -213,6 +213,110 @@ async def test_skipped_claim_does_not_consume_remaining_runs():
         await engine.dispose()
 
 
+@pytest.mark.parametrize(
+    'schedule, seconds',
+    [
+        ({'schedule_type': 'interval', 'interval_seconds': 60}, 60),
+        ({'schedule_type': 'cron', 'cron_expression': '*/2 * * * *'}, 120),
+    ],
+)
+async def test_skipped_final_run_returns_on_the_next_scheduled_tick(schedule, seconds):
+    engine, repository = await _repository()
+    due = dt.datetime(2026, 1, 1, 9)
+    clock = FakeClock(due - dt.timedelta(seconds=1))
+    calls = []
+    registry = ExecutorRegistry()
+    registry.register('test', lambda _: calls.append(clock.utc_now()) or ScheduledExecutionResult.success())
+    try:
+        task = await repository.create_task(
+            WORKSPACE,
+            name='limited schedule',
+            action_type='test',
+            next_run_at=due,
+            remaining_runs=1,
+            circuit_state='open',
+            circuit_open_until=due + dt.timedelta(seconds=30),
+            **schedule,
+        )
+        scheduler = SchedulerEngine(repository, clock=clock, registry=registry)
+        await scheduler.on_task_changed(task)
+        clock.advance(1)
+        await asyncio.gather(*await scheduler.tick_once())
+        [skip] = await repository.list_runs(WORKSPACE, task.uuid)
+        assert (skip.status, skip.status_reason) == ('skipped', 'circuit_open')
+        assert calls == []
+        stored = await repository.get_task(WORKSPACE, task.uuid)
+        next_due = due + dt.timedelta(seconds=seconds)
+        assert stored.status == 'active' and stored.enabled
+        assert stored.remaining_runs == 1
+        assert stored.next_run_at == next_due
+
+        assert await scheduler.load_horizon() == 1
+        clock.advance(seconds)
+        await asyncio.gather(*await scheduler.tick_once())
+        assert calls == [next_due]
+        stored = await repository.get_task(WORKSPACE, task.uuid)
+        assert stored.status == 'completed' and not stored.enabled
+        assert stored.remaining_runs == 0
+        assert stored.next_run_at is None
+        assert await scheduler.load_horizon() == 0
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    'policy, reason', [('forbid', 'task_concurrency_limit'), ('allow', 'workspace_concurrency_limit')]
+)
+async def test_concurrency_skip_keeps_final_interval_without_a_supplied_cursor(policy, reason):
+    engine, repository = await _repository()
+    due = dt.datetime(2026, 1, 1, 9)
+    try:
+        task = await repository.create_task(
+            WORKSPACE,
+            name='limited interval',
+            action_type='test',
+            schedule_type='interval',
+            interval_seconds=60,
+            concurrency_policy=policy,
+            next_run_at=due,
+            remaining_runs=2,
+        )
+        first = await repository.claim_due(WORKSPACE, task.uuid, task.schedule_version, due, now=due)
+        assert first.status == 'running'
+        second = due + dt.timedelta(minutes=1)
+        skip = await repository.claim_due(
+            WORKSPACE, task.uuid, task.schedule_version + 1, second, now=second, max_concurrent_runs=1
+        )
+        assert (skip.status, skip.status_reason) == ('skipped', reason)
+        stored = await repository.get_task(WORKSPACE, task.uuid)
+        assert stored.enabled and stored.remaining_runs == 1
+        assert stored.next_run_at == due + dt.timedelta(minutes=2)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('cursor', [{}, {'next_run_at': dt.datetime(2026, 1, 2, 9)}])
+async def test_final_misfire_consumes_the_last_run(cursor):
+    engine, repository = await _repository()
+    try:
+        task = await _task(repository, remaining_runs=1)
+        run = await repository.claim_due(
+            WORKSPACE,
+            task.uuid,
+            task.schedule_version,
+            task.next_run_at,
+            now=dt.datetime(2026, 1, 1, 9, 5),
+            **cursor,
+        )
+        assert run.status == 'misfired'
+        stored = await repository.get_task(WORKSPACE, task.uuid)
+        assert stored.status == 'completed' and not stored.enabled
+        assert stored.remaining_runs == 0
+        assert stored.next_run_at is None
+    finally:
+        await engine.dispose()
+
+
 @pytest.mark.parametrize('retry_succeeds', [True, False])
 async def test_temporary_failure_schedules_bounded_retry_without_moving_primary_cursor(retry_succeeds):
     engine, repository = await _repository()

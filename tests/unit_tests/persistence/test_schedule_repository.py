@@ -103,6 +103,26 @@ async def test_claim_due_is_idempotent_and_completes_once_tasks():
         await engine.dispose()
 
 
+async def test_skipped_once_task_has_no_later_occurrence():
+    engine, repository = await _repository()
+    try:
+        task = await _task(
+            repository,
+            WORKSPACE_A,
+            remaining_runs=1,
+            circuit_state='open',
+            circuit_open_until=NOW + datetime.timedelta(minutes=1),
+        )
+        run = await repository.claim_due(WORKSPACE_A, task.uuid, task.schedule_version, NOW, now=NOW)
+        assert run.status == 'skipped'
+        stored = await repository.get_task(WORKSPACE_A, task.uuid)
+        assert stored.status == 'completed' and not stored.enabled
+        assert stored.remaining_runs == 1
+        assert stored.next_run_at is None
+    finally:
+        await engine.dispose()
+
+
 async def test_due_claim_is_one_conditional_write_and_duplicate_key_preserves_cursor():
     engine, repository = await _repository()
     try:
