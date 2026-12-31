@@ -262,3 +262,19 @@ async def test_event_logger_caps_pending_failed_delete_keys():
         await logger.info('trigger-eviction', message_session_id='s1')
 
     assert len(logger._pending_image_deletes) == MAX_PENDING_IMAGE_DELETES
+
+
+@pytest.mark.asyncio
+async def test_image_failures_are_summarized_across_bots(monkeypatch, caplog):
+    monkeypatch.setattr('langbot.pkg.platform.logger._next_failure_warning', 0)
+    image = platform_message.Image(url='file:///tmp/qr.png', base64='data:image/png;base64,aW1hZ2U=')
+    for _ in range(3):
+        logger, storage = _make_logger()
+        storage.save_scoped.side_effect = RuntimeError('sensitive URL')
+        await logger.info('image', images=[image])
+        storage.save_scoped.assert_awaited_once()
+    assert caplog.text.count('Could not save platform event log (RuntimeError)') == 1
+    assert 'sensitive URL' not in caplog.text
+    assert 'Traceback' not in caplog.text
+    with pytest.raises(RuntimeError, match='sensitive URL'):
+        await logger.info('strict', images=[image], no_throw=False)

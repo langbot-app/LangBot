@@ -3457,6 +3457,31 @@ class RuntimeBot:
         self.task_context.set_current_action('Running...')
         self._observe_alert(recovered=True)
 
+    @contextlib.asynccontextmanager
+    async def _adapter_listener(self):
+        """Limit Cloud handshakes and release the slot before lifetime supervision."""
+        slots = getattr(getattr(self.ap, 'platform_mgr', None), 'connection_slots', None)
+        listener = None
+        try:
+            async with slots if slots is not None else contextlib.nullcontext():
+                if slots is not None:
+                    # Placement and entitlement may change while waiting in line.
+                    await self.assert_execution_active()
+                listener = asyncio.create_task(self.adapter.run_async())
+                if slots is not None:
+                    # Some SDKs return on connection, others listen for the life
+                    # of the bot. Bound a stuck handshake and pace the initial
+                    # burst of long-lived listeners without cancelling them.
+                    handshake = getattr(self.adapter, 'startup_returns_when_connected', False)
+                    done, _ = await asyncio.wait({listener}, timeout=30 if handshake else 0.125)
+                    if handshake and not done:
+                        raise TimeoutError('Platform adapter connection timed out')
+            yield listener
+        finally:
+            if listener is not None and not listener.done():
+                listener.cancel()
+                await asyncio.gather(listener, return_exceptions=True)
+
     async def run(self):
         # run_async may return while adapter-owned listeners are still active.
         if self.task_wrapper is not None or self._shutdown_started:
@@ -3475,8 +3500,7 @@ class RuntimeBot:
                         await self.initialize()
                     self.adapter_status = 'starting'
                     self.task_context.set_current_action('Starting...')
-                    listener = asyncio.create_task(self.adapter.run_async())
-                    try:
+                    async with self._adapter_listener() as listener:
                         window = None if getattr(self.adapter, 'startup_returns_when_connected', False) else 30
                         done, _ = await asyncio.wait({listener}, timeout=window)
                         if done:
@@ -3489,10 +3513,6 @@ class RuntimeBot:
                         await listener
                         if window is not None:
                             self.task_context.set_current_action('Exited.')
-                    finally:
-                        if not listener.done():
-                            listener.cancel()
-                            await asyncio.gather(listener, return_exceptions=True)
                     return
                 except Exception as exc:
                     message = bot_error_message(exc, self.bot_entity.adapter_config)
@@ -3576,6 +3596,13 @@ class PlatformManager:
 
     def __init__(self, ap: app.Application = None):
         self.ap = ap
+        cloud = getattr(getattr(ap, 'deployment', None), 'mode', None) == 'cloud'
+        self.connection_slots = asyncio.Semaphore(8) if cloud else None
+        # Forward WebSocket adapters also open sockets on internal retries.
+        self.onebot_connect_slots = asyncio.Semaphore(8) if cloud else None
+        # Existing long-lived sockets keep checking placement during startup.
+        # Bound those background probes separately from new handshakes.
+        self.placement_probe_slots = asyncio.Semaphore(3) if cloud else None
         self._bots_by_key: dict[tuple[str, str, str], RuntimeBot] = {}
         self._bot_keys_by_workspace: dict[
             str,
@@ -4287,13 +4314,15 @@ class PlatformManager:
         return None
 
     async def run(self):
-        # This method will only be called when the application launching
-        for proxy_bot in self.websocket_proxy_bots.values():
-            await proxy_bot.run()
-
-        for bot in self.bots:
+        # Snapshot the registries because HTTP can modify them between starts.
+        for bot in [*self.websocket_proxy_bots.values(), *self.bots]:
+            if self._stopping:
+                return
             if bot.enable:
                 await bot.run()
+                if self.connection_slots is not None:
+                    # Do not enqueue thousands of supervisors in one loop tick.
+                    await asyncio.sleep(0.01)
 
     async def shutdown(self):
         # Set before waiting for the lock: a load that gets it later must not start its Bot.

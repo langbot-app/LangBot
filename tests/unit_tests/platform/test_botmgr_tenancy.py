@@ -466,3 +466,67 @@ async def test_load_bot_ignores_fields_derived_by_the_bot_service():
     )
 
     assert platform_manager.bots == [runtime_bot]
+
+
+@pytest.mark.asyncio
+async def test_cloud_launch_bounds_handshakes_and_skips_a_stalled_bot():
+    ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'))
+    ap.platform_mgr = PlatformManager(ap)
+    ap.platform_mgr.connection_slots = asyncio.Semaphore(2)
+    started = []
+    active = set()
+    other_bots_ready = asyncio.Event()
+    stalled = asyncio.Event()
+
+    async def start(index):
+        bot = _runtime(ap, WORKSPACE_A, BOT_A)
+        bot.assert_execution_active = AsyncMock()
+
+        async def connect():
+            bot.assert_execution_active.assert_awaited_once()
+            started.append(index)
+            active.add(index)
+            try:
+                assert len(active) <= 2
+                if index == 0:
+                    await stalled.wait()
+                else:
+                    await asyncio.sleep(0)
+            finally:
+                active.remove(index)
+
+        bot.adapter = SimpleNamespace(startup_returns_when_connected=True, run_async=connect)
+        async with bot._adapter_listener() as listener:
+            await listener
+            if index == 5:
+                other_bots_ready.set()
+
+    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+        for index in range(6):
+            group.create_task(start(index))
+        await other_bots_ready.wait()
+        assert started == list(range(6)) and active == {0}
+        stalled.set()
+    assert not active
+
+
+@pytest.mark.asyncio
+async def test_cloud_listener_releases_slot_before_shutdown_and_rechecks_queued_placement():
+    ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'))
+    ap.platform_mgr = PlatformManager(ap)
+    ap.platform_mgr.connection_slots = asyncio.Semaphore(1)
+    bot = _runtime(ap, WORKSPACE_A, BOT_A)
+    bot.assert_execution_active = AsyncMock()
+    bot.adapter.run_async = asyncio.Event().wait
+    queued = _runtime(ap, WORKSPACE_B, BOT_B)
+    queued.assert_execution_active = AsyncMock(side_effect=WorkspaceInvariantError('fenced'))
+    queued.adapter.run_async = AsyncMock()
+
+    async with asyncio.timeout(2):
+        async with bot._adapter_listener() as listener:
+            assert not listener.done()
+            with pytest.raises(WorkspaceInvariantError, match='fenced'):
+                async with queued._adapter_listener():
+                    pytest.fail('fenced bot started')
+            queued.adapter.run_async.assert_not_awaited()
+        assert listener.cancelled()

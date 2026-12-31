@@ -7,7 +7,7 @@ import mimetypes
 import time
 import enum
 import pydantic
-import traceback
+import logging
 import uuid
 
 from ..api.http.context import ExecutionContext
@@ -65,6 +65,7 @@ MAX_LOG_COUNT = 200
 DELETE_COUNT_PER_TIME = 50
 MAX_PENDING_IMAGE_DELETES = 500
 MAX_LOG_TEXT_CHARS = 20000
+_next_failure_warning = 0.0
 
 
 class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
@@ -240,11 +241,16 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
             if evicted_image_keys:
                 await self._delete_image_keys(evicted_image_keys)
 
-        except Exception as e:
+        except Exception as exc:
             if not no_throw:
-                raise e
-            else:
-                traceback.print_exc()
+                raise
+            # Many adapters may encounter the same storage outage at boot.
+            # Suppress repeats across bots and never log image data or URLs.
+            global _next_failure_warning
+            now = time.monotonic()
+            if now >= _next_failure_warning:
+                _next_failure_warning = now + 60
+                logging.getLogger(__name__).warning('Could not save platform event log (%s)', type(exc).__name__)
 
     async def info(
         self,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import traceback
 import hmac
 from urllib.parse import urlsplit
@@ -86,6 +87,7 @@ class AiocqhttpAdapter(AiocqhttpAPIMixin, abstract_platform_adapter.AbstractPlat
             self._receive_event,
             self._validate_connection,
             self_id=expected or self_id,
+            placement_probe_slots=getattr(self._runtime.ap.platform_mgr, 'placement_probe_slots', None),
         )
         self.bot.connection = connection
         self.bot_account_id = expected or self_id
@@ -177,24 +179,29 @@ class AiocqhttpAdapter(AiocqhttpAPIMixin, abstract_platform_adapter.AbstractPlat
             return
         delay = 1
         while not self._stopped.is_set():
-            await self._validate_connection()
-            try:
-                async with connect(
-                    self.config['ws_url'],
-                    additional_headers={'Authorization': 'Bearer ' + self.config['access-token']},
-                    open_timeout=10,
-                    close_timeout=5,
-                    ping_interval=20,
-                    ping_timeout=20,
-                    max_size=8 * 1024 * 1024,
-                    proxy=None,
-                ) as socket:
-                    delay = 1
-                    await self.serve_connection(socket.send, socket.recv, socket.close)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                await self.logger.warning(f'OneBot connection lost ({type(exc).__name__}); reconnecting')
+            slots = getattr(self._runtime.ap.platform_mgr, 'onebot_connect_slots', None) if self._runtime else None
+            async with contextlib.AsyncExitStack() as admission:
+                if slots is not None:
+                    await admission.enter_async_context(slots)
+                await self._validate_connection()
+                try:
+                    async with connect(
+                        self.config['ws_url'],
+                        additional_headers={'Authorization': 'Bearer ' + self.config['access-token']},
+                        open_timeout=10,
+                        close_timeout=5,
+                        ping_interval=20,
+                        ping_timeout=20,
+                        max_size=8 * 1024 * 1024,
+                        proxy=None,
+                    ) as socket:
+                        await admission.aclose()
+                        delay = 1
+                        await self.serve_connection(socket.send, socket.recv, socket.close)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    await self.logger.warning(f'OneBot connection lost ({type(exc).__name__}); reconnecting')
             try:
                 await asyncio.wait_for(self._stopped.wait(), timeout=delay)
             except TimeoutError:
