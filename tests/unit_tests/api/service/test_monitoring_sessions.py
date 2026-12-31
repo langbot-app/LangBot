@@ -329,6 +329,18 @@ async def test_session_candidates(service):
     await check_selector_candidates(service, ctx, other, lambda **kw: service.get_session_candidates(ctx, **kw))
 
 
+@pytest.mark.parametrize('shape', ['group_{}', 'group_{}#desk', 'GROUP_{}#desk', 'groupmember_4_{}_42'])
+async def test_launcher_filter_preserves_group_identity_for_members_and_topics(service, shape):
+    for group in ('A_b%', 'a_b%', 'Axb1'):
+        await service.record_message(
+            context('a'), **resource('a'), session_id=shape.format(group), message_content='question'
+        )
+    for launcher in ('A_b%', 'group_A_b%', 'GROUP_A_b%'):
+        rows, total = await service.get_sessions(context(), launcher_id=launcher)
+        assert total == 1
+        assert [r['session_id'] for r in rows] == [shape.format('A_b%')]
+
+
 @pytest.mark.asyncio(loop_scope='module')
 @pytest.mark.postgres
 async def test_postgres_session_candidates(cloud_database):  # noqa: F811

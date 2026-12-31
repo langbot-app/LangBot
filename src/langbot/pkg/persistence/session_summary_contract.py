@@ -4,6 +4,8 @@ from dataclasses import dataclass
 import datetime
 from typing import Protocol
 
+import sqlalchemy as sa
+
 
 @dataclass(frozen=True, slots=True)
 class SessionListFilter:
@@ -48,6 +50,12 @@ class SessionSummaryChange:
 def message_source_key(message_id: str) -> str:
     """Distinct message records remain distinct even when they share an event."""
     return f'message:{message_id}'
+
+
+def group_member_match(session_id, group_id: str):
+    """Match the literal group prefix. SQL LIKE folds ASCII case on SQLite."""
+    prefix = f'groupmember_{len(group_id)}_{group_id}_'
+    return sa.func.substr(session_id, 1, len(prefix)) == prefix
 
 
 def parse_group_member_id(value: str) -> tuple[str, str] | None:
