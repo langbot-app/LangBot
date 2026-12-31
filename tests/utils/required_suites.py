@@ -216,6 +216,8 @@ REQUIRED_CONTRACTS = {
         'semantic_search_probe',
         'semantic_search_recovery',
         'semantic_search_switch',
+        'semantic_shared_equivalence',
+        'semantic_shared_history',
         'semantic_skill_edit_equivalence',
         'semantic_skill_history',
         'semantic_skill_preview',
