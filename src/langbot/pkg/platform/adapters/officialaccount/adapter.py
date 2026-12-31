@@ -10,6 +10,7 @@ import pydantic
 from langbot.libs.official_account_api.api import OAClient, OAClientForLongerResponse
 from langbot.libs.official_account_api.menu_api import MenuAPI
 from langbot.libs.official_account_api.oaevent import OAEvent
+from langbot.libs.official_account_api.text_split import split_text
 from langbot.pkg.platform.adapters.officialaccount.api_impl import OfficialAccountAPIMixin
 from langbot.pkg.platform.adapters.officialaccount.event_converter import OfficialAccountEventConverter
 from langbot.pkg.platform.adapters.officialaccount.errors import NotSupportedError, OfficialAccountSendError
@@ -120,8 +121,12 @@ class OfficialAccountAdapter(OfficialAccountAPIMixin, abstract_platform_adapter.
         content = ''.join(component.text for component in message)
         if not content.strip():
             raise ValueError('OfficialAccount send_message requires non-empty text')
+        errcode = 0
         try:
-            errcode = await self.bot.customer_service.send(target_id, content)
+            for part in split_text(content):
+                errcode = await self.bot.customer_service.send(target_id, part)
+                if errcode != 0:
+                    break
         except Exception as exc:
             raise RuntimeError(f'OfficialAccount customer message failed ({type(exc).__name__})') from None
         if errcode != 0:
