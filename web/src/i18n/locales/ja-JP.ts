@@ -4454,7 +4454,7 @@ const jaJP = {
       dragAndDrop: 'ファイルをドロップするか、クリックして複数選択',
       uploading: 'アップロード中...',
       supportedFormats: '{{formats}} · 1 ファイル最大 10 MB',
-      uploadSuccess: '{{name}} をアップロードしました',
+      uploadSuccess: '{{name}} の処理をリクエストしました',
       uploadError: 'アップロードに失敗しました。もう一度お試しください。',
       langragUnavailable: 'LangRAG を利用できません',
       langragRecovery:
@@ -4471,7 +4471,7 @@ const jaJP = {
       addFiles: 'ファイルを追加',
       removeFile: '{{name}} を外す',
       submitted: '送信済み',
-      batchSubmitted: '{{count}} 件を送信しました',
+      batchSubmitted: '{{count}} 件のファイルの処理をリクエストしました',
       batchProgress: '{{done}} / {{total}} 件送信済み',
       emptyFile: 'ファイルが空です。内容のあるファイルを選択してください。',
       convertDoc:

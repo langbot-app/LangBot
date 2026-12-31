@@ -4521,7 +4521,7 @@ const ptBR = {
       dragAndDrop: 'Arraste arquivos ou clique para selecionar',
       uploading: 'Enviando...',
       supportedFormats: '{{formats}} · Até 10 MB por arquivo',
-      uploadSuccess: '{{name}} enviado',
+      uploadSuccess: '{{name}} enviado para processamento',
       uploadError: 'Falha no envio. Tente novamente.',
       langragUnavailable: 'O LangRAG está indisponível',
       langragRecovery:
@@ -4539,7 +4539,7 @@ const ptBR = {
       addFiles: 'Adicionar arquivos',
       removeFile: 'Remover {{name}}',
       submitted: 'Enviado',
-      batchSubmitted: 'Enviados {{count}}',
+      batchSubmitted: 'Arquivos enviados para processamento: {{count}}',
       batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'Este arquivo está vazio. Escolha um arquivo com conteúdo.',
       convertDoc: 'Salve o arquivo DOC como DOCX antes de enviar.',

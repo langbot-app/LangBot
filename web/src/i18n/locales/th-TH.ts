@@ -4344,7 +4344,7 @@ const thTH = {
       dragAndDrop: 'ลากไฟล์มาวางที่นี่หรือคลิกเพื่อเลือกหลายไฟล์',
       uploading: 'กำลังอัปโหลด...',
       supportedFormats: '{{formats}} · ไม่เกิน 10 MB ต่อไฟล์',
-      uploadSuccess: 'อัปโหลด {{name}} แล้ว',
+      uploadSuccess: 'ส่ง {{name}} เพื่อประมวลผลแล้ว',
       uploadError: 'อัปโหลดไม่สำเร็จ โปรดลองอีกครั้ง',
       langragUnavailable: 'ไม่สามารถใช้งาน LangRAG ได้',
       langragRecovery:
@@ -4361,7 +4361,7 @@ const thTH = {
       addFiles: 'เพิ่มไฟล์',
       removeFile: 'นำ {{name}} ออก',
       submitted: 'ส่งแล้ว',
-      batchSubmitted: 'ส่งแล้ว {{count}} ไฟล์',
+      batchSubmitted: 'ส่งไฟล์ {{count}} ไฟล์เพื่อประมวลผลแล้ว',
       batchProgress: 'ส่งแล้ว {{done}} จาก {{total}}',
       emptyFile: 'ไฟล์นี้ว่างเปล่า โปรดเลือกไฟล์ที่มีเนื้อหา',
       convertDoc: 'บันทึกไฟล์ DOC เป็น DOCX ก่อนอัปโหลด',

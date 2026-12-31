@@ -236,7 +236,7 @@ export default function FileUploadZone({
       onSubmitting(false);
     }
     if (count) {
-      toast.success(
+      toast.info(
         batch
           ? t('knowledge.documentsTab.batchSubmitted', { count })
           : t('knowledge.documentsTab.uploadSuccess', {

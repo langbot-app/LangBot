@@ -4168,7 +4168,7 @@ const zhHant = {
       dragAndDrop: '拖入檔案或點擊選擇，可多選',
       uploading: '上傳中...',
       supportedFormats: '{{formats}} · 每個檔案最大 10 MB',
-      uploadSuccess: '已上傳 {{name}}',
+      uploadSuccess: '已提交 {{name}}，等待處理',
       uploadError: '上傳失敗，請重試。',
       langragUnavailable: 'LangRAG 暫時無法使用',
       langragRecovery:
@@ -4184,7 +4184,7 @@ const zhHant = {
       addFiles: '繼續新增檔案',
       removeFile: '移除 {{name}}',
       submitted: '已提交',
-      batchSubmitted: '已提交 {{count}} 個檔案',
+      batchSubmitted: '已提交 {{count}} 個檔案，等待處理',
       batchProgress: '已提交 {{done}} / {{total}}',
       emptyFile: '檔案為空，請選擇有內容的檔案。',
       convertDoc: '請先將 DOC 檔案另存為 DOCX 後再上傳。',

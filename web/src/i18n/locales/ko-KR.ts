@@ -4409,7 +4409,7 @@ const koKR = {
       dragAndDrop: '여기에 파일을 끌어다 놓거나 클릭해 선택하세요',
       uploading: '업로드 중...',
       supportedFormats: '{{formats}} · 파일당 최대 10 MB',
-      uploadSuccess: '{{name}}을(를) 업로드했습니다',
+      uploadSuccess: '{{name}} 처리를 요청했습니다',
       uploadError: '업로드에 실패했습니다. 다시 시도하세요.',
       langragUnavailable: 'LangRAG를 사용할 수 없습니다',
       langragRecovery:
@@ -4426,7 +4426,7 @@ const koKR = {
       addFiles: '파일 추가',
       removeFile: '{{name}} 제거',
       submitted: '제출됨',
-      batchSubmitted: '{{count}}개 제출됨',
+      batchSubmitted: '파일 {{count}}개 처리를 요청했습니다',
       batchProgress: '{{total}}개 중 {{done}}개 제출됨',
       emptyFile: '빈 파일입니다. 내용이 있는 파일을 선택하세요.',
       convertDoc: 'DOC 파일을 DOCX로 저장한 후 업로드하세요.',

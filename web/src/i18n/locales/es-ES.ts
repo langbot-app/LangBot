@@ -4509,7 +4509,7 @@ const esES = {
       dragAndDrop: 'Arrastra archivos aquí o haz clic para elegirlos',
       uploading: 'Subiendo...',
       supportedFormats: '{{formats}} · Hasta 10 MB por archivo',
-      uploadSuccess: 'Se ha subido {{name}}',
+      uploadSuccess: 'Se envió {{name}} para su procesamiento',
       uploadError: 'Error al subir el archivo. Inténtalo de nuevo.',
       langragUnavailable: 'LangRAG no está disponible',
       langragRecovery:
@@ -4526,7 +4526,7 @@ const esES = {
       addFiles: 'Añadir archivos',
       removeFile: 'Quitar {{name}}',
       submitted: 'Enviado',
-      batchSubmitted: 'Enviados {{count}}',
+      batchSubmitted: 'Archivos enviados para su procesamiento: {{count}}',
       batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
       convertDoc: 'Guarda el archivo DOC como DOCX antes de subirlo.',

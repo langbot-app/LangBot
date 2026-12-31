@@ -4169,7 +4169,7 @@ const zhHans = {
       dragAndDrop: '拖入文件或点击选择，支持多选',
       uploading: '上传中...',
       supportedFormats: '{{formats}} · 每个文件最大 10 MB',
-      uploadSuccess: '已上传 {{name}}',
+      uploadSuccess: '已提交 {{name}}，等待处理',
       uploadError: '上传失败，请重试。',
       langragUnavailable: 'LangRAG 暂不可用',
       langragRecovery:
@@ -4185,7 +4185,7 @@ const zhHans = {
       addFiles: '继续添加文件',
       removeFile: '移除 {{name}}',
       submitted: '已提交',
-      batchSubmitted: '已提交 {{count}} 个文件',
+      batchSubmitted: '已提交 {{count}} 个文件，等待处理',
       batchProgress: '已提交 {{done}} / {{total}}',
       emptyFile: '文件为空，请选择有内容的文件。',
       convertDoc: '请先将 DOC 文件另存为 DOCX 后再上传。',

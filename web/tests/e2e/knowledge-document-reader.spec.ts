@@ -1178,6 +1178,9 @@ for (const mode of ['full_text', 'hybrid']) {
     await expect(dialog.getByRole('switch')).toHaveCount(0);
     await submit.click();
     await expect(dialog).toHaveCount(0);
+    await expect(
+      page.locator('[data-sonner-toast][data-type="info"]'),
+    ).toContainText('Submitted 5 for processing');
     expect(added).toEqual(Array(5).fill({ file_id: 'upload' }));
   });
 }
@@ -1248,6 +1251,9 @@ test('binary files LangRAG cannot read are stopped while text still uploads', as
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await expect.poll(() => added.length).toBe(1);
   expect(added[0]).toEqual({ file_id: 'upload' });
+  await expect(
+    page.locator('[data-sonner-toast][data-type="info"]'),
+  ).toContainText('Submitted prices.csv for processing');
 });
 
 test('upload identifies the failing step and replaces diagnostics on retry', async ({

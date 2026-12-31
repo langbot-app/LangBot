@@ -4417,7 +4417,7 @@ const viVN = {
       dragAndDrop: 'Thả tệp vào đây hoặc nhấp để chọn nhiều tệp',
       uploading: 'Đang tải lên...',
       supportedFormats: '{{formats}} · Tối đa 10 MB mỗi tệp',
-      uploadSuccess: 'Đã tải {{name}} lên',
+      uploadSuccess: 'Đã gửi {{name}} để xử lý',
       uploadError: 'Không tải được tệp. Vui lòng thử lại.',
       langragUnavailable: 'LangRAG không khả dụng',
       langragRecovery:
@@ -4434,7 +4434,7 @@ const viVN = {
       addFiles: 'Thêm tệp',
       removeFile: 'Bỏ {{name}}',
       submitted: 'Đã gửi',
-      batchSubmitted: 'Đã gửi {{count}} tệp',
+      batchSubmitted: 'Đã gửi {{count}} tệp để xử lý',
       batchProgress: 'Đã gửi {{done}} / {{total}}',
       emptyFile: 'Tệp trống. Vui lòng chọn tệp có nội dung.',
       convertDoc: 'Hãy lưu tệp DOC thành DOCX trước khi tải lên.',

@@ -4436,7 +4436,7 @@ const enUS = {
       dragAndDrop: 'Drop files here or click to choose',
       uploading: 'Uploading...',
       supportedFormats: '{{formats}} · Up to 10 MB per file',
-      uploadSuccess: 'Uploaded {{name}}',
+      uploadSuccess: 'Submitted {{name}} for processing',
       uploadError: 'Upload failed. Please try again.',
       langragUnavailable: 'LangRAG is unavailable',
       langragRecovery:
@@ -4453,7 +4453,7 @@ const enUS = {
       addFiles: 'Add files',
       removeFile: 'Remove {{name}}',
       submitted: 'Submitted',
-      batchSubmitted: 'Submitted {{count}}',
+      batchSubmitted: 'Submitted {{count}} for processing',
       batchProgress: '{{done}} of {{total}} submitted',
       emptyFile: 'This file is empty. Choose a file with content.',
       convertDoc: 'Save the DOC file as DOCX before uploading.',

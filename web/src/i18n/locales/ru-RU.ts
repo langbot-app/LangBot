@@ -4471,7 +4471,7 @@ const ruRU = {
       dragAndDrop: 'Перетащите файлы или нажмите для выбора',
       uploading: 'Загрузка...',
       supportedFormats: '{{formats}} · До 10 МБ на файл',
-      uploadSuccess: 'Файл {{name}} загружен',
+      uploadSuccess: 'Файл {{name}} отправлен на обработку',
       uploadError: 'Не удалось загрузить файл. Повторите попытку.',
       langragUnavailable: 'LangRAG недоступен',
       langragRecovery:
@@ -4488,7 +4488,7 @@ const ruRU = {
       addFiles: 'Добавить файлы',
       removeFile: 'Убрать {{name}}',
       submitted: 'Отправлено',
-      batchSubmitted: 'Отправлено {{count}}',
+      batchSubmitted: 'Отправлено файлов на обработку: {{count}}',
       batchProgress: 'Отправлено {{done}} из {{total}}',
       emptyFile: 'Файл пуст. Выберите файл с содержимым.',
       convertDoc: 'Перед загрузкой сохраните файл DOC в формате DOCX.',
