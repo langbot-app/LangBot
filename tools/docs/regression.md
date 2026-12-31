@@ -869,6 +869,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | Retrieval | Winning metadata for repeated chunk IDs, partial rerank results and page-by-page context from the current index generation |
 | Tools | Structured MCP results through the next model request, call IDs after out-of-order completions, partial failures and termination of a batch |
 | [Agent handoffs](../../tests/daily/semantic/test_handoffs.py) | Submission replay and conflicts, expired claims, cancellation versus delayed results, restart from durable events |
+| [Delegation histories](../../tests/daily/semantic/test_delegation_history.py) and [equivalence](../../tests/daily/semantic/test_delegation_equivalence.py) | Check request identities, card status and actual Runner invocations across lost requests, cancellations, retries and restart. Compare direct submission with reversed submission and repeated delivery after a lost reply. |
 | [Plugin delegation](../../tests/daily/semantic/test_delegated_runs.py) | AgentTeam submit retries across restarts, final replies through tool events and independent outcomes for simultaneous assignments |
 | [Shared inputs histories](../../tests/daily/semantic/test_shared_history.py) and [equivalence](../../tests/daily/semantic/test_shared_equivalence.py) | Check queue, schedule and user holds against stored bytes after each handoff and collection. Compare ordered delivery and surviving files under bulk and paged cleanup. |
 | [Handoff files](../../tests/daily/semantic/test_artifact_handoffs.py) | Runner attachment order and bytes after submission retry, shared schedule and queue references through cancellation, and cleanup after worker loss |
@@ -927,6 +928,7 @@ fresh storage and checks the same business invariants at every step.
 
 | State machine | Steps | Extra histories (maximum) | First replay |
 | --- | ---: | ---: | --- |
+| Delegation | 8 | 24 | Lose an acknowledgement, start a second assignment, cancel the first, reopen, redeliver and drain |
 | Skills | 8 | 24 | Activate, preview, replace with a same-name install, reject stale preview, reopen and read the pinned resource |
 | Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
