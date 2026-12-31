@@ -211,3 +211,22 @@ async def test_unseen_optional_source_is_not_marked_complete(replicas, monkeypat
     assert await migration.initialize_storage_migration(a.app) == {'files': 0, 'bytes': 0}
     with pytest.raises(ValueError, match='active Workspace'):
         await migration.initialize_storage_migration(a.app, source_required=True)
+
+
+async def test_cloud_empty_optional_storage_does_not_create_migration_leases(replicas, monkeypatch):
+    from langbot.pkg.workspace.policy import CloudWorkspacePolicy
+
+    replica = replicas.a
+    app = replica.app
+    monkeypatch.setattr(app.workspace_service, 'policy', CloudWorkspacePolicy())
+    root = Path(localstorage.LOCAL_STORAGE_PATH)
+    root.mkdir(parents=True, exist_ok=True)
+    app.legacy_storage_source_exists = True
+    metadata = {replica.context.workspace_uuid: {}}
+    assert await migration.initialize_storage_migration(app, startup_metadata=metadata) == {'files': 0, 'bytes': 0}
+    owner = WorkspaceMigration(app, replica.context, migration.MIGRATION_DOMAIN)
+    assert await owner.checkpoint() is None
+    # A later mount must still be validated.
+    (root / 'unknown').write_bytes(b'legacy')
+    with pytest.raises(ValueError, match='Unsupported legacy storage layout'):
+        await migration.initialize_storage_migration(app, startup_metadata=metadata)

@@ -27,6 +27,7 @@ from langbot.pkg.plugin.connector import (
     PluginInstallationDesiredState,
     PluginRuntimeConnector,
 )
+from langbot.pkg.workspace.service import WorkspaceService
 from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError, PluginTombstonedError
 
 
@@ -144,11 +145,16 @@ def shared_connector(
                     return binding
         raise AssertionError(f'unexpected Workspace {workspace_uuid}')
 
+    projection = iter(projected_bindings)
+
+    async def read_active_workspaces(read):
+        return [await read(binding) for binding in next(projection)]
+
     app = SimpleNamespace(
         instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
         deployment=SimpleNamespace(mode='cloud'),
         workspace_service=SimpleNamespace(
-            list_active_execution_bindings=AsyncMock(side_effect=projected_bindings),
+            read_active_workspaces=read_active_workspaces,
             get_execution_binding=AsyncMock(side_effect=get_execution_binding),
         ),
         persistence_mgr=SimpleNamespace(tenant_uow=None),
@@ -391,11 +397,24 @@ async def test_shared_reconcile_reads_each_workspace_in_one_tenant_transaction_a
         max_active = max(max_active, len(active))
         try:
             await asyncio.sleep(0)
-            yield SimpleNamespace()
+            yield SimpleNamespace(session=workspace_uuid)
         finally:
             active.discard(workspace_uuid)
 
+    async def validate(workspace, *, session):
+        assert workspace == session and workspace in active
+        return execution_binding(workspace)
+
+    async def load(context):
+        assert context.workspace_uuid in active
+        return settings[context.workspace_uuid]
+
     connector.ap.persistence_mgr = SimpleNamespace(tenant_uow=tenant_uow)
+    service = WorkspaceService(connector.ap)
+    service._discover_active_workspace_uuids = AsyncMock(return_value=workspaces)
+    service.get_execution_binding = validate
+    connector.ap.workspace_service = service
+    connector._load_workspace_settings = load
     handler = runtime_handler()
     connector.handler = handler
     await connector._prepare_connected_runtime()

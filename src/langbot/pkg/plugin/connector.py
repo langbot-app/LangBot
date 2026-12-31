@@ -1152,13 +1152,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             raise RuntimeError('Plugin Runtime requires the Workspace projection service')
 
         if self.runtime_profile == 'shared':
-            list_bindings = getattr(workspace_service, 'list_active_execution_bindings', None)
-            if not callable(list_bindings):
-                raise RuntimeError('Shared plugin Runtime requires instance-scoped Workspace discovery')
-            projected_bindings = await list_bindings()
-            await self.reconcile_projected_workspaces(
-                self._execution_from_binding(binding) for binding in projected_bindings
-            )
+            await self.reconcile_projected_workspaces()
             self._schedule_marketplace_upgrade()
             self._start_tombstone_sweep()
             return
@@ -1205,7 +1199,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
 
     async def reconcile_projected_workspaces(
         self,
-        contexts: typing.Iterable[ExecutionContext],
+        contexts: typing.Iterable[ExecutionContext] | None = None,
     ) -> dict[str, Any]:
         """Replay a closed control plane's complete projected Workspace set.
 
@@ -1221,9 +1215,17 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         async with self._state_lock:
             all_states: dict[str, PluginInstallationDesiredState] = {}
             workspace_installations: dict[str, set[str]] = {}
-            context_list = list(contexts)
-            workspace_count = len(context_list)
-            loaded = await self._load_projected_workspaces(context_list)
+            if contexts is None:
+                # A reconnect needs fresh desired state. Read it under the same
+                # tenant transaction as placement validation, inside the gate.
+                async def load(binding):
+                    context = self._execution_from_binding(binding)
+                    return context, await self._load_workspace_desired_states(context)
+
+                loaded = await self.ap.workspace_service.read_active_workspaces(load)
+            else:
+                loaded = await self._load_projected_workspaces(list(contexts))
+            workspace_count = len(loaded)
             for execution_context, states in loaded:
                 installation_ids = {state.binding.installation_uuid for state in states}
                 if installation_ids:

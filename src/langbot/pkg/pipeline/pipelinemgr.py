@@ -20,6 +20,7 @@ import langbot_plugin.api.entities.builtin.provider.message as provider_message
 from ..utils import importutil
 from ..api.http.authz import WorkspaceRequiredError
 from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType, RequestContext
+from ..workspace.startup import load_cloud_rows
 from ..workspace.errors import WorkspaceError, WorkspaceInvariantError
 from .binding_guard import (
     anext_tracking_suspension,
@@ -1135,31 +1136,24 @@ class PipelineManager:
         self._pipelines_by_key = {}
         self._pipeline_keys_by_scope = {}
         self._scope_generations = {}
-        list_bindings = getattr(self.ap.workspace_service, 'list_active_execution_bindings', None)
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
         cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
         if cloud_runtime:
-            if not callable(list_bindings) or not callable(tenant_uow):
-                raise RuntimeError('Cloud pipeline loading requires explicit instance discovery and tenant UoWs')
-            for binding in await list_bindings():
-                async with tenant_uow(binding.workspace_uuid):
-                    result = await self.ap.persistence_mgr.execute_async(
-                        sqlalchemy.select(persistence_pipeline.LegacyPipeline)
-                        .where(persistence_pipeline.LegacyPipeline.workspace_uuid == binding.workspace_uuid)
-                        .order_by(persistence_pipeline.LegacyPipeline.uuid)
+
+            async def consume(binding, rows):
+                for pipeline in rows:
+                    await self.load_pipeline(
+                        ExecutionContext(
+                            instance_uuid=binding.instance_uuid,
+                            workspace_uuid=binding.workspace_uuid,
+                            placement_generation=binding.placement_generation,
+                            pipeline_uuid=pipeline.uuid,
+                            trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
+                        ),
+                        pipeline,
+                        _binding_validated=True,
                     )
-                    for pipeline in result.all():
-                        await self.load_pipeline(
-                            ExecutionContext(
-                                instance_uuid=binding.instance_uuid,
-                                workspace_uuid=binding.workspace_uuid,
-                                placement_generation=binding.placement_generation,
-                                pipeline_uuid=pipeline.uuid,
-                                trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
-                            ),
-                            pipeline,
-                            _binding_validated=True,
-                        )
+
+            await load_cloud_rows(self.ap, persistence_pipeline.LegacyPipeline, consume)
             return
 
         # Compatibility path for isolated manager tests and older embedders.

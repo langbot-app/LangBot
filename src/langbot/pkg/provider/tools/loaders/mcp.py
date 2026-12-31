@@ -37,6 +37,7 @@ from ....core import app
 from ....core.task_boundary import create_detached_task, run_in_workspace_uow
 from ....api.http.context import ExecutionContext
 from ....api.http.service.tenant import TenantContext, require_workspace_uuid
+from ....workspace.startup import load_cloud_rows
 from ....workspace.errors import WorkspaceError, WorkspaceInvariantError
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
@@ -2168,21 +2169,14 @@ class MCPLoader(loader.ToolLoader):
                 return
             pending_hosts.append((execution_context, config))
 
-        list_bindings = getattr(self.ap.workspace_service, 'list_active_execution_bindings', None)
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
         cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
         if cloud_runtime:
-            if not callable(list_bindings) or not callable(tenant_uow):
-                raise RuntimeError('Cloud MCP loading requires explicit instance discovery and tenant UoWs')
-            for binding in await list_bindings():
-                async with tenant_uow(binding.workspace_uuid):
-                    result = await self.ap.persistence_mgr.execute_async(
-                        sqlalchemy.select(persistence_mcp.MCPServer)
-                        .where(persistence_mcp.MCPServer.workspace_uuid == binding.workspace_uuid)
-                        .order_by(persistence_mcp.MCPServer.uuid)
-                    )
-                    for server in result.all():
-                        await queue_server(binding, server)
+
+            async def consume(binding, rows):
+                for server in rows:
+                    await queue_server(binding, server)
+
+            await load_cloud_rows(self.ap, persistence_mcp.MCPServer, consume)
         else:
             # Compatibility path for isolated loader tests and older embedders.
             result = await self.ap.persistence_mgr.execute_async(sqlalchemy.select(persistence_mcp.MCPServer))

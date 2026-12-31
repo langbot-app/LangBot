@@ -282,6 +282,19 @@ async def test_prime_opens_gate_from_discovered_workspace_bindings(trace_env):
     assert application.operation_trace_active is True
 
 
+async def test_prime_from_startup_metadata_respects_opt_in(trace_env):
+    service, application, _ = trace_env
+    await service.prime_global_flag(startup_metadata={IDLE_WORKSPACE: {}})
+    assert application.operation_trace_active is False
+    await service.prime_global_flag(
+        startup_metadata={
+            IDLE_WORKSPACE: {},
+            TRACED_WORKSPACE: {service_module.OPERATION_LEVEL_KEY: str(service_module.OPERATION_LEVEL_MUTATION)},
+        }
+    )
+    assert application.operation_trace_active is True
+
+
 async def test_prime_keeps_gate_closed_when_no_workspace_traces(trace_env):
     """A disabled instance still pays nothing on the request path."""
 

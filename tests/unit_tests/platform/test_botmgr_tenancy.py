@@ -10,6 +10,7 @@ import pytest
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence.bot import Bot
+from langbot.pkg.platform import botmgr
 from langbot.pkg.platform.botmgr import PlatformManager, RuntimeBot
 from langbot.pkg.platform.adapter_names import OMNI_ADAPTER_NAMES
 from langbot.pkg.workspace.entities import WorkspaceExecutionBinding
@@ -466,3 +467,130 @@ async def test_load_bot_ignores_fields_derived_by_the_bot_service():
     )
 
     assert platform_manager.bots == [runtime_bot]
+
+
+@pytest.mark.asyncio
+async def test_cloud_launch_bounds_handshakes_and_skips_a_stalled_bot():
+    ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'))
+    ap.platform_mgr = PlatformManager(ap)
+    ap.platform_mgr.handshake_slots = asyncio.Semaphore(2)
+    started = []
+    active = set()
+    other_bots_ready = asyncio.Event()
+    stalled = asyncio.Event()
+
+    async def start(index):
+        bot = _runtime(ap, WORKSPACE_A, BOT_A)
+        bot.assert_execution_active = AsyncMock()
+
+        async def connect():
+            bot.assert_execution_active.assert_awaited_once()
+            started.append(index)
+            active.add(index)
+            try:
+                assert len(active) <= 2
+                if index == 0:
+                    await stalled.wait()
+                else:
+                    await asyncio.sleep(0)
+            finally:
+                active.remove(index)
+
+        bot.adapter = SimpleNamespace(startup_returns_when_connected=True, run_async=connect)
+        async with bot._adapter_listener() as listener:
+            await listener
+            if index == 5:
+                other_bots_ready.set()
+
+    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+        for index in range(6):
+            group.create_task(start(index))
+        await other_bots_ready.wait()
+        assert started == list(range(6)) and active == {0}
+        stalled.set()
+    assert not active
+
+
+@pytest.mark.asyncio
+async def test_cloud_stalled_handshakes_release_every_slot_before_they_time_out(monkeypatch):
+    monkeypatch.setattr(botmgr, '_HANDSHAKE_SLOT_SECONDS', 0.01)
+    monkeypatch.setattr(botmgr, '_HANDSHAKE_TIMEOUT_SECONDS', 0.2)
+    ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'))
+    ap.platform_mgr = PlatformManager(ap)
+    ap.platform_mgr.handshake_slots = asyncio.Semaphore(2)
+    order = []
+
+    async def start(name, run_async):
+        bot = _runtime(ap, WORKSPACE_A, BOT_A)
+        bot.assert_execution_active = AsyncMock()
+        bot.adapter = SimpleNamespace(startup_returns_when_connected=True, run_async=run_async)
+        try:
+            async with bot._adapter_listener():
+                order.append(name)
+        except TimeoutError:
+            order.append(f'{name} timed out')
+
+    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+        for index in range(4):
+            group.create_task(start(f'stalled-{index}', asyncio.Event().wait))
+        group.create_task(start('healthy', AsyncMock()))
+
+    assert order[0] == 'healthy'
+    assert sorted(order[1:]) == [f'stalled-{index} timed out' for index in range(4)]
+
+
+@pytest.mark.asyncio
+async def test_cloud_stalled_handshakes_cannot_queue_lifetime_listeners(monkeypatch):
+    # Freeze the whole first wave until the other adapters have started.
+    monkeypatch.setattr(botmgr, '_HANDSHAKE_SLOT_SECONDS', 30)
+    ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'), workspace_service=_WorkspaceService())
+    ap.entitlement_resolver = SimpleNamespace(resolve=AsyncMock(return_value=SimpleNamespace(features={})))
+    ap.platform_mgr = PlatformManager(ap)
+    release = asyncio.Event()
+    started = 0
+
+    async def stalled():
+        nonlocal started
+        started += 1
+        await release.wait()
+
+    async def idle():
+        await asyncio.sleep(0)
+
+    async def launch(handshake):
+        bot = _runtime(ap, WORKSPACE_A, BOT_A)
+        bot.adapter = SimpleNamespace(
+            startup_returns_when_connected=handshake, run_async=stalled if handshake else idle
+        )
+        async with bot._adapter_listener() as listener:
+            await listener
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        for _ in range(217):
+            group.create_task(launch(True))
+        await asyncio.gather(*(launch(False) for _ in range(800)))
+        assert started == 8
+        release.set()
+    assert started == 217
+
+
+@pytest.mark.asyncio
+async def test_cloud_listener_releases_slot_before_shutdown_and_rechecks_queued_placement():
+    ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'))
+    ap.platform_mgr = PlatformManager(ap)
+    ap.platform_mgr.connection_slots = asyncio.Semaphore(1)
+    bot = _runtime(ap, WORKSPACE_A, BOT_A)
+    bot.assert_execution_active = AsyncMock()
+    bot.adapter.run_async = asyncio.Event().wait
+    queued = _runtime(ap, WORKSPACE_B, BOT_B)
+    queued.assert_execution_active = AsyncMock(side_effect=WorkspaceInvariantError('fenced'))
+    queued.adapter.run_async = AsyncMock()
+
+    async with asyncio.timeout(2):
+        async with bot._adapter_listener() as listener:
+            assert not listener.done()
+            with pytest.raises(WorkspaceInvariantError, match='fenced'):
+                async with queued._adapter_listener():
+                    pytest.fail('fenced bot started')
+            queued.adapter.run_async.assert_not_awaited()
+        assert listener.cancelled()

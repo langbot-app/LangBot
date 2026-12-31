@@ -648,7 +648,8 @@ async def test_run_uses_incremental_passes_until_the_full_interval_elapses(monke
     assert calls == [True, True, False]
 
 
-async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_path) -> None:
+@pytest.mark.parametrize('prefetched', [True, False])
+async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_path, prefetched, monkeypatch) -> None:
     """A restart must not reload ~50 model rows per Workspace when nothing changed.
 
     The persisted marker lets boot skip unchanged Workspaces; a changed catalog
@@ -700,8 +701,17 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
         # and therefore not even read this Workspace's model rows.
         async with engine.begin() as connection:
             await connection.execute(sqlalchemy.delete(LLMModel).where(LLMModel.uuid == chat_model_a))
+        metadata = None
+        if prefetched:
+            metadata = {
+                ws: {model_catalog.APPLIED_CATALOG_MARKER_KEY: first_boot._applied_marker(digest)}
+                for ws, digest in first_boot._applied_digests.items()
+            }
         second_boot = new_process()
-        await second_boot.initialize()
+        with monkeypatch.context() as patch:
+            if prefetched:
+                patch.setattr(manager, 'tenant_uow', lambda *_: pytest.fail('unchanged marker opened another UoW'))
+            await second_boot.initialize(startup_metadata=metadata)
         assert await chat_model_names() == []
 
         full_pass = await second_boot.sync_once(reload_runtime=False)
@@ -711,7 +721,7 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
         # A catalog change is applied at boot even with markers present.
         provider.snapshot = _snapshot(model_id='gpt-test-2')
         third_boot = new_process()
-        await third_boot.initialize()
+        await third_boot.initialize(startup_metadata=metadata)
         assert await chat_model_names() == ['gpt-test-2']
     finally:
         await engine.dispose()

@@ -49,6 +49,24 @@ async def test_failed_summary_initialization_prevents_producer_startup():
     assert started == []
 
 
+@pytest.mark.session_summary
+@pytest.mark.contract('summary_backfill')
+async def test_cloud_summary_checks_do_not_scan_workspaces_before_producers():
+    application = Application()
+    application.deployment = SimpleNamespace(multi_workspace_enabled=True)
+    application.workspace_service = AsyncMock()
+    application.monitoring_service = AsyncMock()
+
+    def producers_starting():
+        raise RuntimeError('starting producers')
+
+    application.event_loop_monitor = SimpleNamespace(start=producers_starting)
+    with pytest.raises(RuntimeError, match='starting producers'):
+        await application.run()
+    application.workspace_service.list_active_execution_bindings.assert_not_awaited()
+    application.monitoring_service.initialize_session_summaries.assert_not_awaited()
+
+
 async def test_resource_maintenance_waits_and_shares_workspace_discovery(monkeypatch) -> None:
     async def idle_leases(_ap):
         await _wait_forever()
