@@ -163,6 +163,48 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.metadata["has_tables"])
         self.assertEqual(result.sections[0].heading, "Release Notes")
 
+    @unittest.skipUnless(DOCX_AVAILABLE, "python-docx not installed")
+    async def test_docx_keeps_text_in_content_controls_and_tracked_insertions(self):
+        from docx import Document
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
+
+        def run(text):
+            return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+        def control(content, properties=""):
+            return f"<w:sdt><w:sdtPr>{properties}</w:sdtPr><w:sdtContent>{content}</w:sdtContent></w:sdt>"
+
+        def cell(text):
+            return f"<w:tc><w:p>{run(text)}</w:p></w:tc>"
+
+        toc = '<w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj>'
+        blocks = (
+            control(f"<w:p>{run('Contents 3')}</w:p>", toc),
+            control(f"<w:p>{run('Contract no. 17')}</w:p>"),
+            f"<w:p>{run('Customer: ')}{control(run('Ana'))}</w:p>",
+            f"<w:p>{run('Pay within ')}<w:del><w:r><w:delText>30</w:delText></w:r></w:del>"
+            f"<w:ins>{run('14')}</w:ins>{run(' days.')}</w:p>",
+            f'<w:p>{run("Signed on ")}<w:fldSimple w:instr="DATE">{run("May 2")}</w:fldSimple></w:p>',
+            f"<w:tbl><w:tr>{cell('Item')}{cell('Price')}</w:tr>"
+            + control(f"<w:tr>{cell('Desk')}{control(cell('120'))}</w:tr>")
+            + "</w:tbl>",
+        )
+        doc = Document()
+        for block in blocks:
+            element = parse_xml(f"<w:body {nsdecls('w')}>{block}</w:body>")[0]
+            doc.element.body.insert(len(doc.element.body) - 1, element)
+        buf = io.BytesIO()
+        doc.save(buf)
+
+        result = await FileParser().parse_document(buf.getvalue(), "contract.docx")
+
+        self.assertEqual(
+            result.text,
+            "Contract no. 17\nCustomer: Ana\nPay within 14 days.\nSigned on May 2\n\n"
+            "| Item | Price |\n| --- | --- |\n| Desk | 120 |",
+        )
+
     @unittest.skipUnless(PYMUPDF_AVAILABLE, "PyMuPDF not installed")
     async def test_pdf_isolated_worker_headings_pages_and_scanned_ocr(self):
         png = _make_solid_png(120, 120)
