@@ -1484,14 +1484,15 @@ The default comparison allows at most 20% P95 growth and 10% successful-throughp
 loss, requires 30 requests per case in both runs, and rejects invalid metrics or
 incomplete ledger closeout. Set tolerances from repeated controls on your host.
 
-For unpinned scheduled Daily runs, a change limited to versions of the
-same plugins or SHA-256 digests of the same oracle files starts a new
-series after both runs pass all per-phase evidence checks, including
-positive dispatch throughput in the second half of sustained load. The report
-records `BASELINE_ONLY` with `passed: false` and no relative metrics. The job
-can complete and supply the next scheduled reference. Manual comparisons,
-pinned baselines, changes to other workload fields and missing evidence
-remain strict. Comparable pairs still enforce the regression thresholds.
+Only an unpinned scheduled Daily can automatically start a new series.
+Eligible changes are revisions of the same oracle files, versions of the
+same plugins, or an explicitly reviewed [workload migration](agent-regressions.md#review-a-workload-migration).
+Both runs must pass all per-phase evidence checks, including positive
+dispatch throughput in the second half of sustained load. The report
+records `BASELINE_ONLY` with `passed: false` and no relative metrics. A
+successful gate supplies the next scheduled reference. Unknown changes
+or missing evidence remain `INCOMPLETE`. Manual and pinned comparisons
+stay strict. Comparable pairs still enforce the regression thresholds.
 When the reference predates OpenSandbox, the current OpenSandbox jobs must
 still pass before this Daily can become a reference.
 
