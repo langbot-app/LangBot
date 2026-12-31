@@ -829,8 +829,8 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(local_age
                 'retrieval-top-k': 1,
                 'max-tool-iterations': 4,
                 'tool-execution-mode': 'serial',
-                # Keep the message budget fixed. The figure action adds 127 JSON chars at four chars/token.
-                'context-window-tokens': 1050 + 310 + 32,
+                # Reserve 1,504 JSON characters at four chars/token for the lookup and knowledge schemas.
+                'context-window-tokens': 1050 + 376,
                 'context-reserve-tokens': 300,
                 'context-keep-recent-tokens': 140,
                 'context-summary-tokens': 260,

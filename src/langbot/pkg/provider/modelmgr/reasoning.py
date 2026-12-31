@@ -122,8 +122,14 @@ def validate_reasoning_capabilities(
         legacy_levels = []
     if capabilities.get('supported') is not True or (level not in available_levels and level not in legacy_levels):
         available_text = ', '.join(str(item) for item in available_levels) or 'provider_default'
+        hint = ''
+        if capabilities.get('source') == 'unknown':
+            hint = (
+                '. Check the model name or set the reasoning level to provider_default '
+                'in the model settings and any pipeline, agent or workflow overrides.'
+            )
         raise ValueError(
-            f'Reasoning level "{level}" is not supported by model {model_name}. Available levels: {available_text}'
+            f'Reasoning level "{level}" is not supported by model {model_name}. Available levels: {available_text}{hint}'
         )
 
 

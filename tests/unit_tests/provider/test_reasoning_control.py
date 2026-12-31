@@ -418,6 +418,25 @@ def test_new_api_unknown_alias_stays_conservative(monkeypatch):
     }
 
 
+def test_preserved_legacy_alias_level_has_an_explicit_recovery_path(monkeypatch):
+    request = _requester('openai', 'new-api-chat-completions')
+    monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
+    model = _runtime_model(request, 'high', name='company-internal-alias')
+    model.provider = requester.RuntimeProvider(
+        model.execution_context, model.provider.provider_entity, model.provider.token_mgr, request
+    )
+
+    with pytest.raises(ValueError, match='company-internal-alias.*set.*provider_default'):
+        model.provider._validate_reasoning(model, {})
+    with pytest.raises(ValueError, match='company-internal-alias.*set.*provider_default'):
+        reasoning.model_with_reasoning_level(model, 'high')
+
+    recovered = reasoning.model_with_reasoning_level(model, 'provider_default')
+    model.provider._validate_reasoning(recovered, {})
+    assert request._build_reasoning_args(recovered) == {}
+    assert model.model_entity.reasoning_config == {'level': 'high'}
+
+
 def test_reasoning_argument_translation(monkeypatch):
     openai_request = _requester('openai', 'openai-chat-completions')
     monkeypatch.setattr(openai_request, '_supports_reasoning', lambda _: True)

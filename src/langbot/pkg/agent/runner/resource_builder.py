@@ -587,7 +587,9 @@ class AgentResourceBuilder:
                     'provider': getattr(getattr(model, 'provider_entity', None), 'name', None),
                     'operations': operations,
                 }
-                resource['_context'] = model_context(model.model_entity)
+                # A resolved null window is a snapshot too. Older entities may lack the field entirely.
+                if hasattr(model.model_entity, 'context_length'):
+                    resource['_context'] = model_context(model.model_entity)
                 models.append(resource)
                 seen_model_ids.add(model_uuid)
         except Exception as e:

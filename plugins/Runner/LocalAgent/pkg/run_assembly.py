@@ -64,7 +64,7 @@ class AgentRunAssembler:
             tool
             for tool in input_tools.mcp_tools()
             if tool["name"] == "langbot_read_input_attachment"
-            or (tool["name"] == "langbot_read_run_file" and self.ctx.config.get("box-enabled", True))
+            or (tool["name"] == "langbot_read_run_file" and box is not None)
         ]
         allowed_tools.difference_update(tool["name"] for tool in readers)
 

@@ -6,12 +6,14 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
+from langbot_plugin.api.entities.builtin.provider import session as provider_session
+from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.pipeline import entities
 from langbot.pkg.pipeline.longtext.strategies.image import Text2ImageStrategy
 from langbot.pkg.pipeline.longtext.longtext import LongTextProcessStage
 from langbot.pkg.pipeline.preproc.preproc import PreProcessor
 from langbot.pkg.provider.modelmgr.errors import RequesterError
-from tests.factories import text_query
+from tests.factories import FakeApp, text_query
 
 
 def _preprocessor(**application_attrs):
@@ -21,32 +23,56 @@ def _preprocessor(**application_attrs):
     return PreProcessor(SimpleNamespace(logger=logger, **application_attrs))
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ('descriptor', 'uses_host_models', 'model', 'expected'),
-    [
-        (None, False, None, True),
-        (SimpleNamespace(capabilities=SimpleNamespace(multimodal_input=False)), False, None, False),
-        (SimpleNamespace(capabilities=SimpleNamespace(multimodal_input=True)), False, None, True),
-        (
-            SimpleNamespace(capabilities=SimpleNamespace(multimodal_input=True)),
-            True,
-            SimpleNamespace(model_entity=SimpleNamespace()),
-            False,
-        ),
-        (
-            SimpleNamespace(capabilities=SimpleNamespace(multimodal_input=True)),
-            True,
-            SimpleNamespace(model_entity=SimpleNamespace()),
-            True,
-        ),
-    ],
+    ('host_model', 'multimodal', 'keep_image'),
+    [(False, None, True), (False, False, False), (False, True, True), (True, False, False), (True, True, False)],
 )
-def test_preprocessor_image_policy_combines_runner_and_model_capabilities(
-    descriptor, uses_host_models, model, expected
-):
-    preprocessor = _preprocessor()
+async def test_preprocessor_history_respects_runner_protocol(host_model, multimodal, keep_image):
+    app = FakeApp()
+    query = text_query('follow up')
+    original = provider_message.Message(
+        role='user', content=[provider_message.ContentElement.from_image_url('https://example.com/image.png')]
+    )
+    conversation = SimpleNamespace(uuid=None, prompt=Mock(), messages=[original])
+    conversation.prompt.copy.return_value = SimpleNamespace(messages=[])
+    app.sess_mgr.get_conversation = AsyncMock(return_value=conversation)
+    app.sess_mgr.get_session = AsyncMock(
+        return_value=provider_session.Session(
+            launcher_type=provider_session.LauncherTypes.PERSON,
+            launcher_id=12345,
+            sender_id=12345,
+            bot_uuid=query.bot_uuid,
+        )
+    )
+    app.model_mgr.get_model_by_uuid = AsyncMock(
+        return_value=SimpleNamespace(model_entity=SimpleNamespace(uuid='model'))
+    )
+    descriptor = None
+    if multimodal is not None:
+        descriptor = RunnerDescriptor(
+            id='plugin:test/runner/default',
+            source='plugin',
+            label={'en_US': 'Runner'},
+            plugin_author='test',
+            plugin_name='runner',
+            runner_name='default',
+            usages=['agent'],
+            config_schema=[{'name': 'model', 'type': 'model-fallback-selector'}] if host_model else [],
+            capabilities={'multimodal_input': multimodal, 'tool_calling': False, 'knowledge_retrieval': False},
+        )
+    app.runner_registry = SimpleNamespace(get=AsyncMock(return_value=descriptor))
+    app.plugin_connector.emit_event = AsyncMock(side_effect=lambda event, _: SimpleNamespace(event=event))
 
-    assert preprocessor._should_keep_image_inputs(descriptor, uses_host_models, model) is expected
+    result = await PreProcessor(app).process(query, 'PreProcessor')
+
+    assert result.result_type == entities.ResultType.CONTINUE
+    history = result.new_query.messages[0]
+    if keep_image:
+        assert history.content == original.content
+    else:
+        assert isinstance(history.content, str) and 'reattach' in history.content
+    assert conversation.messages[0].content[0].type == 'image_url'
 
 
 def test_preprocessor_strips_only_image_history_elements():

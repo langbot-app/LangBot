@@ -299,7 +299,8 @@ async def test_saved_inline_images_are_deduplicated_and_invalid_images_do_not_pu
         await service.create_document(d.context, d.kb_id, 'too many', too_many)
 
 
-async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_back_to_history(documents):
+@pytest.mark.parametrize('dropped', ['passage', 'receipt'])
+async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_back_to_history(documents, dropped):
     d = documents
     content = _png()
     doc = await d.ap.knowledge_service.create_document(
@@ -341,12 +342,28 @@ async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_b
     assert session['figure_offers'] == before
     receipt = select_figure(session, registry, ref)
     messages.append(Message(role='tool', content=json.dumps(receipt), tool_call_id='figure'))
+    # LocalAgent summarizes in the same run without the knowledge tool. Its prompt
+    # can omit the passage or quote it, but neither request owns the figure selection.
+    for prompt in ('Summarize older messages', 'langbot_retrieved_context Route 39'):
+        summary = [Message(role='system', content='Summarize'), Message(role='user', content=prompt)]
+        auxiliary = await vision.with_knowledge_images(
+            d.ap, ExecutionContext.from_request(d.context), query, summary, session, registry, can_read=False
+        )
+        assert not any(part.image_base64 for msg in auxiliary if isinstance(msg.content, list) for part in msg.content)
+        assert session['figure_offers'] == before
+        assert session['selected_figures'] == {ref}
     data = (await resolved())[-1].content[-1].image_base64
     assert data.startswith('data:image/jpeg;base64,')
     preview = base64.b64decode(data.split(',', 1)[1])
     with Image.open(io.BytesIO(preview)) as image:
         assert max(image.size) <= vision.MAX_EDGE and image.getpixel((0, 0))[2] > 200
     assert 'base64' not in str(entry) and 'base64' not in messages[0].content
+    if dropped == 'passage':
+        messages.pop(0)
+        assert await resolved() is messages
+        assert not session['figure_offers'] and not session['selected_figures']
+        assert 'error' in select_figure(session, registry, ref)
+        return
     # If compaction drops the receipt, the same passage must no longer inject media.
     messages.pop()
     assert not any(part.image_base64 for part in (await resolved())[-1].content)

@@ -131,6 +131,8 @@ def _selected(hits, body, tool):
 
 
 def _used_hits(hits, messages):
+    if not hits:
+        return
     # LocalAgent renders a JSON RAG block after dedup/reranking and
     # JSON tool results. Keep binary data out of both.
     for message in reversed(messages):
@@ -200,15 +202,17 @@ async def with_knowledge_images(ap, execution, query, messages, session, registr
     if not session:
         return messages
     previous = session.get('figure_offers', {})
-    if publish:
-        session['figure_offers'] = {}
-    if not hits:
-        return messages
+    # Only a generation that offers the knowledge tool owns the run's references.
+    # Tool-free summaries share this session and may quote a retrieved passage.
+    publish = publish and can_read
     used = {}
     for hit in _used_hits(hits, messages):
         if registry.is_resource_allowed(session, 'knowledge_base', hit.kb_id, 'retrieve'):
             used.setdefault((hit.kb_id, hit.file_id), set()).add((hit.text, hit.page))
     if not used:
+        if publish:
+            session['figure_offers'] = {}
+            session['selected_figures'] = set()
         return messages
 
     # Keep the selection only while both the source passage and tool receipt survive compaction.
