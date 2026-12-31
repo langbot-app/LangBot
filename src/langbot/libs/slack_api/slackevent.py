@@ -13,7 +13,9 @@ class SlackEvent(dict):
     @property
     def text(self) -> str:
         if self.get('event', {}).get('text') is not None:
-            return self['event']['text']
+            # Slack escapes these three characters in message text, and no others.
+            text = self['event']['text']
+            return text.replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&')
         if self.get('event', {}).get('channel_type') == 'im':
             blocks = self.get('event', {}).get('blocks', [])
             if not blocks:
