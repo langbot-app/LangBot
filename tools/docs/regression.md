@@ -883,6 +883,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Library lifecycle](../../tests/daily/semantic/test_library_lifecycle.py) | Retrieval settings across warm Core instances, vector rebuilds after partial failures and late results after same-name recreation |
 | [Workspace search](../../tests/daily/semantic/test_search_settings.py) | Workspace provider changes between assistant rounds, connection probes with a warm or cold cache and recovery after unsuccessful responses |
 | [Document search](../../tests/daily/semantic/test_knowledge_documents.py) | Markdown edits, conflicting publications, timeouts and rollback through LangRAG and SQLite FTS5, including Agent citations after renames |
+| [Skill publications](../../tests/daily/semantic/test_skill_sequences.py) and [equivalence](../../tests/daily/semantic/test_skill_equivalence.py) | Check version pins in the Agent ledger across preview, deletion and reinstallation. Compare direct resource edits with whole-package publication after reopening. |
 | [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
 | [Pipeline upgrades](../../tests/daily/semantic/test_pipeline_cutover.py) | Query routing, plugin bindings and session invalidation after chat upgrades, activation retry after pruning missing resources and recovery of partially migrated batches |
 | [Chat routing histories](../../tests/daily/semantic/test_routing_history.py) and [equivalence](../../tests/daily/semantic/test_routing_equivalence.py) | Compare Bot bindings, the live route and the selected Chat after retirement races. Save the whole Bot or just one route and check the same messages and fallback. |
@@ -925,6 +926,7 @@ fresh storage and checks the same business invariants at every step.
 
 | State machine | Steps | Extra histories (maximum) | First replay |
 | --- | ---: | ---: | --- |
+| Skills | 8 | 24 | Activate, preview, replace with a same-name install, reject stale preview, reopen and read the pinned resource |
 | Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
 | Tasks | 8 | 24 | Publish, fail, retry, publish again, archive, restart and recover the original receipt |
