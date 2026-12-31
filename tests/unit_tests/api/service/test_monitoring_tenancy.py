@@ -337,6 +337,40 @@ async def test_feedback_upsert_and_cancel_are_workspace_scoped(service):
     assert (await service.get_feedback_stats(context_b))['total_feedback'] == 1
 
 
+@pytest.mark.parametrize('link', ['direct', 'platform', 'collision', 'unmapped'])
+async def test_feedback_filters_follow_the_monitoring_record_of_the_answer(service, link):
+    ctx = _context(WORKSPACE_A)
+    source = await _record_message(service, ctx, 'rated')
+    failed = await _record_message(service, ctx, 'unrelated', status='error')
+    # Web widgets carry a per-conversation bubble number and a separate monitoring ID.
+    message_id = {'direct': source, 'platform': '2', 'collision': failed, 'unmapped': source}[link]
+    stream_id = {'direct': None, 'platform': source, 'collision': source, 'unmapped': 'native-stream'}[link]
+    await service.record_feedback(ctx, 'vote', 1, bot_id='same-bot', message_id=message_id, stream_id=stream_id)
+
+    for filters in (
+        {'execution_statuses': ['completed']},
+        {'mode': 'real'},
+        {'pipeline_ids': ['same-pipeline']},
+    ):
+        page, total = await service.get_feedback_list(ctx, **filters)
+        assert total == 1 and [r['feedback_id'] for r in page] == ['vote']
+        assert (await service.get_feedback_stats(ctx, **filters))['total_likes'] == 1
+    assert (await service.get_feedback_list(ctx, execution_statuses=['failed'])) == ([], 0)
+    [exported] = await service.export_feedback(ctx, pipeline_ids=['same-pipeline'])
+    assert (exported['message_id'], exported['stream_id']) == (message_id, stream_id)
+
+
+async def test_stream_feedback_cannot_link_a_different_workspace_or_bot(service):
+    ctx = _context(WORKSPACE_A)
+    local = await _record_message(service, ctx, 'local')
+    foreign = await _record_message(service, _context(WORKSPACE_B), 'other')
+    await service.record_feedback(ctx, 'foreign', 1, bot_id='same-bot', stream_id=foreign)
+    await service.record_feedback(ctx, 'other-bot', 2, bot_id='second-bot', stream_id=local)
+    assert (await service.get_feedback_stats(ctx))['total_feedback'] == 2
+    assert (await service.get_feedback_list(ctx, mode='real')) == ([], 0)
+    assert await service.export_feedback(ctx, pipeline_ids=['same-pipeline']) == []
+
+
 async def test_monitoring_queries_and_detail_views_are_strictly_bounded(service):
     context = _context(WORKSPACE_A)
     service.ap.instance_config.data['monitoring'] = {
