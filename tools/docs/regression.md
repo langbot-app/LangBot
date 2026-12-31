@@ -902,6 +902,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Reporting transformations](../../tests/daily/semantic/test_reporting_relations.py) | Compare assistant exports across equivalent time zones and page boundaries, recombine usage windows and check provider totals through Chat and Workflow calls |
 | [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
+| [Interactive Workflow histories](../../tests/daily/semantic/test_resume_history.py) and [equivalence](../../tests/daily/semantic/test_resume_equivalence.py) | Reconcile answers, cancellations and late submissions with execution steps and memory. Compare direct form submission with an equivalent numeric string after retries and concurrent edits. |
 | [Interrupted workflows](../../tests/daily/semantic/test_interrupted_workflows.py) | History cleanup during waits, local and elapsed memory expiry after a delay, interleaved messages and cancellation in a shared chat |
 | [One-time schedules](../../tests/daily/semantic/test_schedule_relations.py) | Express the same instant in different time zones and compare dispatch, receipts and restart behavior |
 | [Scheduled workflows](../../tests/daily/semantic/test_scheduled_workflows.py) | Local intervals after midnight, pause and restore, delivery to edited targets, version pins and receipts matched to persisted executions |
@@ -938,6 +939,7 @@ fresh storage and checks the same business invariants at every step.
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
 | Session transfers | 8 | 24 | Reply in a topic, identify a member, record a message, roll back a link, clean an old receipt, link and replay |
 | Retry | 8 | 24 | Answer, reject a retry at capacity and retry after release |
+| Interactive Workflow | 8 | 24 | Open two tests, submit twice, cancel the sibling, reject late and invalid forms and complete the first test |
 | Routing | 8 | 24 | Copy a Chat, move a Bot away and back, retire during a new binding and reload |
 
 Set `LANGBOT_GUIDANCE_DIR` to an existing directory for local reports.
