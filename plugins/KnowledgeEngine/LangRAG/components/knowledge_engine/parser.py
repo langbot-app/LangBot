@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from importlib import import_module
+import io
 import logging
 import re
 from typing import Any, Callable, Optional, Union
+import zipfile
 
 import chardet
 from components.offload import BoundedOffload
@@ -115,6 +117,20 @@ def _select_extension(filename: str, mime_type: str) -> tuple[str, str, str | No
     if filename_extension:
         return filename_extension, 'filename', None
     return '', 'unknown', None
+
+
+def _content_extension(file_bytes: bytes) -> str:
+    """Recognize documents whose file name lost its extension."""
+    if file_bytes.startswith(b'%PDF-'):
+        return 'pdf'
+    if file_bytes.startswith(b'PK\x03\x04'):
+        try:
+            with zipfile.ZipFile(io.BytesIO(file_bytes)) as archive:
+                archive.getinfo('word/document.xml')
+        except (zipfile.BadZipFile, KeyError):
+            return ''
+        return 'docx'
+    return ''
 
 
 _FENCE_OPEN_RE = re.compile(r'^[ ]{0,3}(`{3,}|~{3,})(.*)$')
@@ -389,6 +405,10 @@ class FileParser:
             raise ValueError('File exceeds the 16 MiB internal parser limit')
 
         extension, extension_source, extension_warning = _select_extension(filename, mime_type)
+        if extension not in PARSERS:
+            detected = await self._run_sync(_content_extension, file_bytes)
+            if detected:
+                extension, extension_source = detected, 'content'
 
         extra_metadata: dict[str, Any] = {}
         if extension in PARSERS:
@@ -418,6 +438,13 @@ class FileParser:
         else:
             logger.warning(f'Unsupported file format: {extension} for file {filename}, trying as text')
             text = await self._run_sync(self._decode_text, file_bytes)
+            # Decoded text never contains NUL. Indexing it would store binary data as
+            # passages, and PostgreSQL rejects the character with an unrelated error.
+            if '\x00' in text:
+                raise ValueError(
+                    f'{filename} is not a text file and its format was not recognized. '
+                    'Upload it with its file extension, such as .docx or .pdf.'
+                )
 
         if text is None:
             text = ''
