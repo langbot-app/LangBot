@@ -985,11 +985,12 @@ class SchedulerRepository:
         lease = await self._lease(workspace_uuid)
         async with self._write_uow(workspace_uuid) as uow:
             task = await self._locked_task(uow, workspace_uuid, task_uuid, expected_version)
-            if task is None or task.status == 'archived' or not task.enabled:
+            if task is None:
                 return None
             existing = (
                 await uow.execute(
                     sa.select(ScheduledTaskRun).where(
+                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
                         ScheduledTaskRun.task_uuid == task_uuid,
                         ScheduledTaskRun.occurrence_key == occurrence_key,
                     )
@@ -999,6 +1000,9 @@ class SchedulerRepository:
                 # A running receipt belongs to the original dispatcher even before ledger creation.
                 existing._replayed = True
                 return existing
+            # Closing a task blocks new work, but its retained receipts can still be replayed.
+            if task.status == 'archived' or not task.enabled:
+                return None
             counter = await self._counter(uow, workspace_uuid)
             if counter.running_count >= 5:
                 task.schedule_version += 1
