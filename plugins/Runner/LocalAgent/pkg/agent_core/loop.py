@@ -357,7 +357,9 @@ class AgentLoop:
                     # The hook narrows the context on each call and returns False once nothing is left to drop.
                     if not stream_started and e.code == "content_policy" and await self.hooks.recover_content_policy(e):
                         continue
-                    code = "runner.content_policy" if e.code == "content_policy" else "runner.llm_error"
+                    code = (
+                        f"runner.{e.code}" if e.code in ("content_policy", "unsupported_tools") else "runner.llm_error"
+                    )
                     yield self._failure_event(e, code, retryable=e.retryable)
                     return
                 except Exception as e:

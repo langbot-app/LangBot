@@ -985,3 +985,79 @@ test('schedule targets and the send step pick chats, or keep a variable', async 
   await panel.getByRole('button', { name: 'Pick a chat' }).click();
   await expect(panel.getByTestId('template-field')).toHaveCount(1);
 });
+
+for (const source of ['node', 'model', 'advanced']) {
+  test(`a legacy workflow level from the ${source} can be reset without changing its model`, async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { authenticated: true });
+    await page.route('**/api/v1/provider/models/llm**', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            models: [
+              {
+                uuid: 'alias',
+                name: 'old-alias',
+                provider_uuid: 'custom',
+                provider: { uuid: 'custom', name: 'Custom' },
+                extra_args:
+                  source === 'advanced'
+                    ? { reasoning_config: { level: 'high' } }
+                    : {},
+                reasoning_config: {
+                  level: source === 'model' ? 'high' : 'provider_default',
+                },
+                reasoning_capabilities: {
+                  supported: false,
+                  levels: ['provider_default'],
+                  source: 'unknown',
+                },
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const calls = await mockWorkflow(page, {
+      nodes: [
+        step('msg', 'start', { type: 'message' }),
+        step(
+          'welcome',
+          'llm',
+          {
+            model_uuid: 'alias',
+            reasoning: source === 'node' ? 'high' : undefined,
+            prompt: 'Hi',
+          },
+          0,
+          300,
+        ),
+      ],
+      edges: [{ from: 'msg', to: 'welcome' }],
+    });
+    await openEditor(page);
+    await page
+      .getByTestId('step-welcome')
+      .click({ position: { x: 60, y: 12 } });
+    await page
+      .getByRole('button', { name: /High.*Use provider default/ })
+      .click();
+    await expect(
+      page.getByRole('button', { name: /High.*Use provider default/ }),
+    ).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect
+      .poll(
+        () =>
+          calls.saved?.graph.nodes.find((node) => node.id === 'welcome')
+            ?.config,
+      )
+      .toMatchObject({
+        model_uuid: 'alias',
+        reasoning: 'provider_default',
+        prompt: 'Hi',
+      });
+  });
+}

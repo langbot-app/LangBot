@@ -12,8 +12,8 @@ import {
 
 export type ExtraArg = {
   key: string;
-  type: 'string' | 'number' | 'boolean' | 'object';
-  // For 'object' type, value holds a JSON string that will be parsed on save.
+  type: 'string' | 'number' | 'boolean' | 'object' | 'json';
+  // The JSON editor also preserves arrays and null returned by the API.
   value: string;
 };
 

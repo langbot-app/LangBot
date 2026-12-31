@@ -162,10 +162,14 @@ def _make_rag_error_response(error: Exception, error_type: str, **extra_context)
 
 def _model_error_response(exc: Exception) -> handler.ActionResponse | None:
     """Expose only stable, actionable provider codes to Runner clients."""
-    if not isinstance(exc, model_errors.RequesterError) or exc.code not in ('content_policy', 'unsupported_pdf_input'):
+    if not isinstance(exc, model_errors.RequesterError) or exc.code not in (
+        'content_policy',
+        'unsupported_pdf_input',
+        'unsupported_tools',
+    ):
         return None
     error = {'code': exc.code, 'message': str(exc), 'retryable': False}
-    if exc.code == 'unsupported_pdf_input' and exc.phase == 'stream_started':
+    if exc.code in ('unsupported_pdf_input', 'unsupported_tools') and exc.phase == 'stream_started':
         error['details'] = {'stream_started': True}
     return handler.ActionResponse.error(message=str(exc), data={'error': error})
 

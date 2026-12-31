@@ -128,10 +128,12 @@ async function setup(
             name: uuid,
             provider_uuid: 'provider-valid',
             provider: { uuid: 'provider-valid', name: 'Mock Provider' },
-            reasoning: { level: 'high' },
+            reasoning_config: { level: 'provider_default' },
             reasoning_capabilities: {
               supported: reasoningEnabled,
-              levels: ['provider_default', 'low', 'high'],
+              levels: reasoningEnabled
+                ? ['provider_default', 'low', 'high']
+                : ['provider_default'],
             },
           })),
         },
@@ -197,15 +199,132 @@ test('explicit reasoning choices persist independently for primary and fallback 
   expect(writes[1].config.output).toEqual(writes[0].config.output);
 });
 
-test('models without provider support hide reasoning controls', async ({
+test('legacy primary and fallback levels can be reset without provider support', async ({
   page,
 }) => {
-  await setup(page, 'LocalAgent', 'LocalAgent', null, undefined, false);
+  const { writes, id } = await setup(
+    page,
+    'LocalAgent',
+    'LocalAgent',
+    null,
+    undefined,
+    false,
+  );
   await expect(page.getByRole('combobox').first()).toBeVisible();
+  const reset = page.getByRole('button', { name: /Use provider default/ });
+  await expect(reset).toHaveCount(2);
   await expect(
     page.getByRole('button', { name: /^Reasoning level:/ }),
   ).toHaveCount(0);
+  await page
+    .getByRole('button', { name: /High.*Use provider default/ })
+    .click();
+  await page.getByRole('button', { name: /Low.*Use provider default/ }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].config.ai.runner_config[id].model.reasoning).toEqual({
+    'llm-valid': 'provider_default',
+    'llm-fallback': 'provider_default',
+  });
+  await page.reload();
+  await expect(page.getByRole('combobox').first()).toBeVisible();
+  await expect(reset).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeDisabled();
 });
+
+for (const source of ['model', 'advanced']) {
+  test(`resetting a legacy level from ${source} is explicit and survives a reload`, async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { authenticated: true });
+    const provider = {
+      uuid: 'fixture-provider',
+      name: 'Custom alias provider',
+      requester: 'openai-chat-completions',
+      base_url: '',
+      api_keys: [],
+      llm_count: 1,
+      embedding_count: 0,
+      rerank_count: 0,
+    };
+    const otherArgs = {
+      temperature: 0.3,
+      stop: ['end', 'stop'],
+      seed: null,
+      extra_body: { labels: ['one', 'two'] },
+    };
+    const model = {
+      uuid: 'alias',
+      name: 'old-alias',
+      provider_uuid: provider.uuid,
+      provider,
+      extra_args:
+        source === 'advanced'
+          ? { ...otherArgs, reasoning_config: { level: 'high' } }
+          : otherArgs,
+      context_length: 32000,
+      reasoning_config: {
+        level: source === 'model' ? 'high' : 'provider_default',
+      },
+      reasoning_capabilities: {
+        supported: false,
+        levels: ['provider_default'],
+        source: 'unknown',
+      },
+    };
+    const writes: Record<string, unknown>[] = [];
+    await page.route('**/api/v1/provider/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const ok = (data: unknown) => route.fulfill({ json: { code: 0, data } });
+      if (path.endsWith('/providers')) return ok({ providers: [provider] });
+      if (path.endsWith('/requesters')) return ok({ requesters: [] });
+      if (
+        path.endsWith('/models/llm/alias') &&
+        route.request().method() === 'PUT'
+      ) {
+        const body = route.request().postDataJSON();
+        writes.push(body);
+        Object.assign(model, body);
+        return ok({});
+      }
+      if (path.includes('/models/'))
+        return ok({ models: path.endsWith('/llm') ? [model] : [] });
+      return ok({ provider });
+    });
+    const open = async () => {
+      const card = page
+        .locator('[data-slot="card"]')
+        .filter({ hasText: provider.name });
+      await card.getByRole('button', { name: 'Expand', exact: true }).click();
+      await card.getByText(model.name, { exact: true }).click();
+      await expect(page.locator('#edit-context-length-alias')).toHaveValue(
+        '32000',
+      );
+    };
+    await page.goto('/home/bots');
+    await page.getByRole('button', { name: 'Models', exact: true }).click();
+    await open();
+    const reset = page.getByRole('button', {
+      name: /High.*Use provider default/,
+    });
+    await reset.click();
+    expect(writes).toHaveLength(0);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => writes.length).toBe(1);
+    expect(writes[0]).toEqual({
+      name: 'old-alias',
+      provider_uuid: provider.uuid,
+      context_length: 32000,
+      extra_args: otherArgs,
+      reasoning_config: { level: 'provider_default' },
+    });
+    await page.reload();
+    await open();
+    await expect(reset).toHaveCount(0);
+  });
+}
 
 test('standalone picker keeps its original levels and provider default API', async ({
   page,

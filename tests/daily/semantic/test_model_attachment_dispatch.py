@@ -22,7 +22,7 @@ async def test_attachment_read_is_independent_of_sandbox_capacity(action, elapse
     import time
 
     now = time.time()
-    monkeypatch.setattr(time, 'time', lambda: now + elapsed)
+    monkeypatch.setattr(time, 'time', lambda: now)
     reader = 'langbot_read_input_attachment'
     image = 'data:image/png;base64,cGl4ZWw='
     granted = action != 'denied'
@@ -46,7 +46,7 @@ async def test_attachment_read_is_independent_of_sandbox_capacity(action, elapse
                 'conversation_id': 'conversation',
                 'available_apis': {'box': True, 'input_attachments': granted},
             },
-            'runtime': {'query_id': 1},
+            'runtime': {},
             'config': {'model': {'primary': 'm'}, 'box-enabled': True},
         }
     )
@@ -65,27 +65,40 @@ async def test_attachment_read_is_independent_of_sandbox_capacity(action, elapse
         get_allowed_skills=lambda: [],
         state_get=AsyncMock(return_value={'value': None}),
         count_tokens=AsyncMock(return_value=100),
-        invoke_llm_with_usage=AsyncMock(side_effect=responses),
+        invoke_llm_with_usage=AsyncMock(),
         read_input_attachment_content=AsyncMock(return_value=[{'type': 'image_base64', 'image_base64': image}]),
         get_box_status=AsyncMock(return_value=BoxStatus(enabled=True, available=False, reason='node quota full')),
         acquire_box=AsyncMock(),
         call_tool=AsyncMock(),
     )
-    ctx._api = api
-    loop = await AgentRunAssembler(api, ctx).assemble()
-    events = [event async for event in loop.run()]
-    assert events[-1].type == AgentLoopEventType.AGENT_END, events[-1]
-    calls = api.invoke_llm_with_usage.await_args_list
-    assert len(calls) == len(responses)
-    names = {tool.name for tool in calls[0].kwargs['funcs']}
-    assert (reader in names) == (granted and action != 'text')
-    assert ('exec' in names) == granted
-    assert image not in str(calls[0].kwargs['messages'])
-    assert api.read_input_attachment_content.await_count == int(action == 'read')
-    assert api.get_box_status.await_count == int(action == 'exec')
-    api.acquire_box.assert_not_awaited()
-    api.call_tool.assert_not_awaited()
-    if action == 'read':
-        assert image in str(calls[1].kwargs['messages'])
-    if action == 'exec':
-        assert 'node quota full' in str(calls[1].kwargs['messages'])
+    # Resend to the same conversation and full node immediately or after the idle TTL.
+    # Each submission gets fresh run-scoped grants and a distinct event.
+    for turn in range(2):
+        if turn:
+            now += elapsed
+        current = ctx.model_copy(deep=True)
+        current.run_id = f'{ctx.run_id}-{turn}'
+        current.event.event_id = f'evt-{turn}'
+        api.ctx = current
+        current._api = api
+        api.invoke_llm_with_usage.reset_mock()
+        api.invoke_llm_with_usage.side_effect = [item.model_copy(deep=True) for item in responses]
+        api.get_box_status.reset_mock()
+        api.read_input_attachment_content.reset_mock()
+        loop = await AgentRunAssembler(api, current).assemble()
+        events = [event async for event in loop.run()]
+        assert events[-1].type == AgentLoopEventType.AGENT_END, events[-1]
+        calls = api.invoke_llm_with_usage.await_args_list
+        assert len(calls) == len(responses)
+        names = {tool.name for tool in calls[0].kwargs['funcs']}
+        assert (reader in names) == (granted and action != 'text')
+        assert ('exec' in names) == granted
+        assert image not in str(calls[0].kwargs['messages'])
+        assert api.read_input_attachment_content.await_count == int(action == 'read')
+        assert api.get_box_status.await_count == int(action == 'exec')
+        api.acquire_box.assert_not_awaited()
+        api.call_tool.assert_not_awaited()
+        if action == 'read':
+            assert image in str(calls[1].kwargs['messages'])
+        if action == 'exec':
+            assert 'node quota full' in str(calls[1].kwargs['messages'])

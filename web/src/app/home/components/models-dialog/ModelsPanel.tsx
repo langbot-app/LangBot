@@ -40,7 +40,8 @@ interface ModelsPanelProps {
   onBlockingChange?: (blocking: boolean) => void;
 }
 
-type ExtraArgValue = string | number | boolean | Record<string, unknown>;
+type ExtraArgValue =
+  string | number | boolean | Record<string, unknown> | unknown[] | null;
 
 function convertExtraArgsToObject(
   args: ExtraArg[],
@@ -52,7 +53,7 @@ function convertExtraArgsToObject(
       obj[arg.key] = Number(arg.value);
     } else if (arg.type === 'boolean') {
       obj[arg.key] = arg.value === 'true';
-    } else if (arg.type === 'object') {
+    } else if (arg.type === 'object' || arg.type === 'json') {
       const raw = arg.value.trim() || '{}';
       let parsed: unknown;
       try {
@@ -61,13 +62,12 @@ function convertExtraArgsToObject(
         throw new Error(`Invalid JSON for extra parameter "${arg.key}"`);
       }
       if (
-        parsed === null ||
-        typeof parsed !== 'object' ||
-        Array.isArray(parsed)
+        arg.type === 'object' &&
+        (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
       ) {
         throw new Error(`Extra parameter "${arg.key}" must be a JSON object`);
       }
-      obj[arg.key] = parsed as Record<string, unknown>;
+      obj[arg.key] = parsed as ExtraArgValue;
     } else {
       obj[arg.key] = arg.value;
     }

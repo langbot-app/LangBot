@@ -1688,7 +1688,7 @@ class TestAgentRunProxyActions:
         assert [response.data['chunk']['content'] for response in responses] == ['ok', ' done']
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize('code', ['content_policy', 'unsupported_pdf_input', 'bad_request'])
+    @pytest.mark.parametrize('code', ['content_policy', 'unsupported_pdf_input', 'unsupported_tools', 'bad_request'])
     async def test_invoke_llm_stream_reports_actionable_structured_errors(self, app, code):
         """Runners get stable codes for actionable refusals; other requester errors keep their path."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry
@@ -1696,7 +1696,7 @@ class TestAgentRunProxyActions:
 
         class RefusingProvider:
             async def invoke_llm_stream(self, **kwargs):
-                raise RequesterError('blocked', code=code, status_code=400)
+                raise RequesterError('blocked', code=code, status_code=400, phase='stream_started')
                 yield  # pragma: no cover
 
         run_id = f'run_proxy_invoke_llm_stream_{code}'
@@ -1742,6 +1742,8 @@ class TestAgentRunProxyActions:
             assert responses[0].code != 0, responses
             assert responses[0].data['error']['code'] == code, responses[0]
             assert responses[0].data['error']['retryable'] is False
+            if code in ('unsupported_pdf_input', 'unsupported_tools'):
+                assert responses[0].data['error']['details'] == {'stream_started': True}
             assert 'blocked' in responses[0].message
         else:
             assert responses == []

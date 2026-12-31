@@ -710,9 +710,52 @@ async def test_model_flags_roundtrip_preserves_workspace_settings(convergence_en
         )
         for i, flags in enumerate([[], ['vision'], ['vision', 'func_call'], ['reasoning', 'pdf_input', 'legacy']])
     ]
+    runner = 'plugin:langbot-team/LocalAgent/default'
+    agents = Base.metadata.tables['agents']
+    pipelines = Base.metadata.tables['legacy_pipelines']
+    defaults = Base.metadata.tables['workspace_metadata']
+    workspaces = Base.metadata.tables['workspaces']
+
+    async def bindings(conn):
+        return [
+            (await conn.execute(sa.select(source).order_by(source.c.workspace_uuid))).mappings().all()
+            for source in (agents, pipelines, defaults)
+        ]
+
     async with engine.begin() as conn:
         await conn.run_sync(metadata.create_all)
+        await conn.run_sync(
+            lambda sync: Base.metadata.create_all(
+                sync, tables=[Base.metadata.tables['users'], workspaces, agents, pipelines, defaults]
+            )
+        )
         await conn.execute(table.insert(), rows)
+        for i in range(2):
+            workspace = f'workspace-{i}'
+            primary, backup = f'm{i}', f'm{i + 2}'
+            await conn.execute(
+                workspaces.insert().values(
+                    uuid=workspace, instance_uuid='instance', name=workspace, slug=workspace, source='cloud_projection'
+                )
+            )
+            await conn.execute(
+                defaults.insert().values(workspace_uuid=workspace, key='starred_llm_model', value=backup)
+            )
+            for source, first, second in ((agents, backup, primary), (pipelines, primary, backup)):
+                config = {
+                    'runner': {'id': runner},
+                    'runner_config': {
+                        runner: {'model': {'primary': first, 'fallbacks': [second], 'reasoning': {backup: 'high'}}}
+                    },
+                }
+                values = dict(workspace_uuid=workspace, uuid=f'{source.name}-{i}', name=workspace, config=config)
+                if source is pipelines:
+                    values.update(
+                        config={'ai': config}, description='', stages=[], for_version='4.12.4', is_default=True
+                    )
+                await conn.execute(source.insert().values(**values))
+        original = await bindings(conn)
+        assert [len(group) for group in original] == [2, 2, 2]
     await run_alembic_stamp(engine, '0081_editor_revisions')
     for target in (
         '0082_drop_model_abilities',
@@ -730,3 +773,4 @@ async def test_model_flags_roundtrip_preserves_workspace_settings(convergence_en
             if rollback:
                 expected = [dict(row, abilities=[]) for row in expected]
             assert actual == expected
+            assert await bindings(conn) == original

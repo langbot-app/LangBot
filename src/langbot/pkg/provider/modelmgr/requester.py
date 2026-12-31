@@ -340,7 +340,11 @@ class RuntimeProvider:
                     return
                 except Exception as exc:
                     # Some providers emit raw events (e.g. hidden reasoning) before a visible SDK chunk.
-                    if state.raw_started and isinstance(exc, RequesterError) and exc.code == 'unsupported_pdf_input':
+                    if (
+                        state.raw_started
+                        and isinstance(exc, RequesterError)
+                        and exc.code in ('unsupported_pdf_input', 'unsupported_tools')
+                    ):
                         exc.phase = 'stream_started'
                     if not await state.retry(exc):
                         raise

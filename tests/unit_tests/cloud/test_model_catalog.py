@@ -708,6 +708,39 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
         await first_boot.initialize()
         assert await chat_model_names() == ['gpt-test']
 
+        # Reopen SQLite and alternate retired metadata with a clean snapshot.
+        # Neither variant should invalidate the marker or rewrite workspace settings.
+        settings = dict(context_length=24576, extra_args={'temperature': 0.2}, reasoning_config={'level': 'high'})
+        async with engine.begin() as connection:
+            await connection.execute(
+                sqlalchemy.update(LLMModel).where(LLMModel.uuid == chat_model_a).values(**settings)
+            )
+        clean = provider.snapshot.model_dump(mode='json')
+        for legacy in (True, False):
+            await engine.dispose()
+            payload = provider.snapshot.model_dump(mode='json')
+            if legacy:
+                payload['models'][0].update(abilities=['vision'], llm_abilities=['func_call'])
+            provider.snapshot = CloudModelCatalogSnapshot.model_validate(payload)
+            assert provider.snapshot.model_dump(mode='json') == clean
+            restarted = new_process()
+            await restarted.initialize()
+            assert await restarted.sync_once() == {'workspaces': 2, 'created': 0, 'updated': 0, 'deleted': 0}
+            async with engine.connect() as connection:
+                saved = (
+                    (
+                        await connection.execute(
+                            sqlalchemy.select(LLMModel.__table__).where(LLMModel.uuid == chat_model_a)
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                assert {k: saved[k] for k in settings} == settings
+                assert saved['provider_uuid'] == system_provider_uuid(WORKSPACE_A)
+                assert 'abilities' not in saved
+                assert await connection.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(LLMModel)) == 2
+
         # Drift that only a full pass may repair: boot must trust the marker
         # and therefore not even read this Workspace's model rows.
         async with engine.begin() as connection:

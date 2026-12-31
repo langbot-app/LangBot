@@ -2136,3 +2136,36 @@ async def test_pdf_refusal_is_not_replaced_with_token_estimation(suffix):
             await counter.count(messages)
     assert error.value.code == "unsupported_pdf_input"
     assert not counter.using_estimate
+
+
+@pytest.mark.parametrize("stage", ["invoke", "stream", "hidden", "visible"])
+async def test_tool_refusal_only_tries_uncommitted_candidates_and_preserves_final_error(stage):
+    attempted = []
+
+    def refuse(llm_model_uuid, **kwargs):
+        attempted.append(llm_model_uuid)
+        error = AgentAPIError(code="unsupported_tools", message="Tools rejected")
+        if stage == "hidden":
+            error.details["stream_started"] = True
+        raise AgentAPIException(error)
+
+    async def stream(**kwargs):
+        if stage == "visible":
+            yield MessageChunk(role="assistant", content="partial", is_final=False)
+        refuse(**kwargs)
+
+    api = SimpleNamespace(invoke_llm_with_usage=AsyncMock(side_effect=refuse), invoke_llm_stream_events=stream)
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, set()),
+        model_ids=["primary", "backup"],
+        messages=[Message(role="user", content="Look up a record")],
+        tools=[],
+        streaming=stage != "invoke",
+        max_tool_iterations=2,
+    )
+    events = await _collect_events(loop)
+    assert attempted == (["primary", "backup"] if stage in ("invoke", "stream") else ["primary"])
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.unsupported_tools"
+    assert events[-1].retryable is False

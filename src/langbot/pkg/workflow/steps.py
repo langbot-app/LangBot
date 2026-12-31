@@ -100,7 +100,7 @@ async def model_text(ap, runtime, config, conversation, *, remove_think=False):
             'llm_model_uuid': config['model_uuid'],
             'messages': conversation,
             'extra_args': {key: config[key] for key in ('temperature', 'max_tokens') if config.get(key) is not None},
-            'reasoning_level': level if level and level != 'provider_default' else None,
+            'reasoning_level': level or None,
             'remove_think': remove_think,
         },
     )

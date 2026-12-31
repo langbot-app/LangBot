@@ -86,6 +86,7 @@ import ToolResourceSelectors from '@/app/home/components/dynamic-form/ToolResour
 import ToolGroupChecklist from '@/app/home/components/tool-groups/ToolGroupChecklist';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '@/app/home/components/models-dialog/types';
 import ReasoningLevelPicker, {
+  ResetReasoningLevel,
   REASONING_LEVELS,
 } from '@/app/home/components/reasoning/ReasoningLevelPicker';
 import {
@@ -1479,9 +1480,19 @@ export default function DynamicFormItemComponent({
         const model = llmModels.find(
           (candidate) => candidate.uuid === modelUuid,
         );
-        if (!hasModelReasoningAbility(model)) return null;
         const currentLevel =
           modelValue.reasoning[modelUuid] || 'provider_default';
+        if (!model) return null;
+        if (!hasModelReasoningAbility(model)) {
+          return (
+            <ResetReasoningLevel
+              value={currentLevel}
+              onReset={() =>
+                updateModelReasoning(modelUuid, 'provider_default')
+              }
+            />
+          );
+        }
         const availableLevels = model?.reasoning_capabilities?.levels || [
           'provider_default',
         ];

@@ -10,6 +10,8 @@ import {
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import ReasoningLevelPicker, {
+  ResetReasoningLevel,
+  savedReasoningLevel,
   REASONING_LEVELS,
 } from '@/app/home/components/reasoning/ReasoningLevelPicker';
 import { hasModelReasoningAbility } from '@/app/home/components/reasoning/model-reasoning';
@@ -271,7 +273,10 @@ function ModelWithReasoning({
   const model = resources.models.find(
     (item) => item.uuid === config.model_uuid,
   );
-  const level = (str(config.reasoning) || 'provider_default') as ReasoningLevel;
+  // An absent override inherits the model setting. An explicit provider
+  // default must bypass even a saved level that is no longer supported.
+  const level = (str(config.reasoning) ||
+    savedReasoningLevel(model)) as ReasoningLevel;
   const offered = model?.reasoning_capabilities?.levels ?? [];
   const levels = REASONING_LEVELS.filter(
     (item) => offered.includes(item) || item === level,
@@ -285,6 +290,12 @@ function ModelWithReasoning({
         onChange={(value) => set({ model_uuid: value, reasoning: undefined })}
         invalid={invalid}
       />
+      {model && !thinks && (
+        <ResetReasoningLevel
+          value={level}
+          onReset={() => set({ reasoning: 'provider_default' })}
+        />
+      )}
       {thinks && levels.length > 1 && (
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm text-muted-foreground">
@@ -293,11 +304,7 @@ function ModelWithReasoning({
           <ReasoningLevelPicker
             value={level}
             levels={levels}
-            onChange={(value) =>
-              set({
-                reasoning: value === 'provider_default' ? undefined : value,
-              })
-            }
+            onChange={(value) => set({ reasoning: value })}
           />
         </div>
       )}

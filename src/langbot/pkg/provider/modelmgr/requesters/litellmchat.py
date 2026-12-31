@@ -1417,6 +1417,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         r'内容审核|敏感词|违规内容|data[ _-]?inspection[ _-]?failed',
         re.IGNORECASE,
     )
+    _UNSUPPORTED_TOOLS_PATTERN = re.compile(
+        r"""\bdoes not support (?:tools|function calling)\b|['"]tools['"] is not supported (?:with|by) this model\b""",
+        re.IGNORECASE,
+    )
     _SAFE_ERROR_CODE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
 
     @staticmethod
@@ -1531,6 +1535,16 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             raise errors.RequesterError(
                 t('The selected model does not support native PDF input; read the PDF as text instead.'),
                 code='unsupported_pdf_input',
+                retryable=False,
+                **metadata,
+            ) from e
+        if status in (400, 422) and (
+            upstream_code in ('unsupported_tools', 'unsupported_function_calling')
+            or self._UNSUPPORTED_TOOLS_PATTERN.search(upstream_text)
+        ):
+            raise errors.RequesterError(
+                t('This model rejected tool calls. Choose a model that supports tools or disable tools for this run.'),
+                code='unsupported_tools',
                 retryable=False,
                 **metadata,
             ) from e

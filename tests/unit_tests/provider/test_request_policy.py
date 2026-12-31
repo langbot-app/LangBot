@@ -730,10 +730,11 @@ async def test_empty_stream_is_flagged_but_tool_call_stream_is_not(runtime_provi
         assert (kwargs['error_message'] is not None) is (expected is not None)
 
 
-async def test_raw_provider_event_prevents_native_pdf_replay(runtime_provider, runtime_llm_model):
+@pytest.mark.parametrize('code', ['unsupported_pdf_input', 'unsupported_tools'])
+async def test_raw_provider_event_prevents_replay(runtime_provider, runtime_llm_model, code):
     async def stream(**kwargs):
         current_call.get().raw_started = True
-        raise RequesterError('rejected after hidden reasoning', code='unsupported_pdf_input')
+        raise RequesterError('rejected after hidden reasoning', code=code)
         yield  # pragma: no cover
 
     runtime_provider.requester.invoke_llm_stream = stream

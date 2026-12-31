@@ -184,6 +184,12 @@ async def _first_response(
                 if exc.error.details.get("stream_started"):
                     raise ModelCallError(str(exc)) from exc
                 raise ModelCallError(str(exc), code=exc.error.code) from exc
+            if isinstance(exc, AgentAPIException) and exc.error.code == "unsupported_tools":
+                if exc.error.details.get("stream_started"):
+                    raise ModelCallError(str(exc), code=exc.error.code) from exc
+                if index == len(model_ids) - 1:
+                    # Let the loop prepare the next candidate, but never retry an exhausted list.
+                    raise ModelSetupError(str(exc), code=exc.error.code) from exc
             if is_deadline_exceeded_error(exc):
                 # A model RPC can time out before the run deadline. Only the
                 # transport timeout of this exact action permits another model.
@@ -377,6 +383,8 @@ class StreamingModelCaller:
                 )
             if isinstance(e, ModelCallError):
                 raise
+            if isinstance(e, AgentAPIException) and e.error.code == "unsupported_tools":
+                raise ModelCallError(str(e), code=e.error.code) from e
             raise ModelCallError(
                 f"Model {model_id} failed after first chunk (no fallback possible): {e}",
                 retryable=False,
