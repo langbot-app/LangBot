@@ -70,6 +70,17 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.sections), 1)
         self.assertEqual(result.sections[0].heading, "Parser Golden Case")
 
+    async def test_html_comments_and_doctype_are_not_text(self):
+        for html in (
+            "<!DOCTYPE html><html><body><!-- old price: 10 --><p>Price: 20</p><div>Stock: 5<!-- check --></div>"
+            "<!--[if lt IE 9]><script src='x.js'></script><![endif]--></body></html>",
+            # Without a body element, the doctype is next to the text.
+            "<!DOCTYPE html><!-- draft --><p>Price: 20</p><div>Stock: 5</div>",
+        ):
+            with self.subTest(html=html):
+                result = await FileParser().parse_document(html.encode(), "price.html", mime_type="text/html")
+                self.assertEqual(result.text, "Price: 20\nStock: 5")
+
     async def test_html_table_row_headers_stay_with_their_values(self):
         pricing = """<table>
         <thead><tr><td></td><th scope="col">Basic</th><th scope="col">Pro</th></tr></thead>

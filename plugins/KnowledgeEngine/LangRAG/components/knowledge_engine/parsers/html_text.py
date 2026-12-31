@@ -6,6 +6,7 @@ import re
 from typing import Callable, Optional
 
 from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4.element import PreformattedString
 
 from components.offload import BoundedOffload
 from ..utils import decode_text, escape_markdown_table_cell
@@ -196,6 +197,10 @@ def _extract_structured_text(container) -> list[str]:
     text_parts: list[str] = []
 
     def walk(node) -> None:
+        if isinstance(node, PreformattedString):
+            # A comment, the doctype or another declaration, which a browser does not show.
+            return
+
         if isinstance(node, NavigableString):
             text = str(node).strip()
             if text:
