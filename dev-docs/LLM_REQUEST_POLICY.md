@@ -185,6 +185,18 @@ invocations. Token counting runs in the application's executor instead of blocki
 the event loop. These reduce local overhead; they do not guarantee faster upstream
 inference or a cache hit.
 
+## Model capabilities
+
+For context size, a provider's scan result takes precedence over LiteLLM's
+model info. If resolution fails, Core checks exact catalog entries, including
+provider-qualified names. A private alias without metadata has no inferred
+limit just because its name starts with a familiar model family.
+
+When available, LiteLLM's explicit OpenAI effort list and Claude adaptive
+and always-on flags take precedence over local defaults. The DeepSeek chat
+adapter translates effort levels on its native route. OpenAI-compatible
+gateways keep receiving the existing thinking fields in the request body.
+
 ## Unified thinking budgets
 
 Existing effort levels and Runner/SDK signatures remain unchanged. Model

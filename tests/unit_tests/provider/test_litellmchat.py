@@ -1748,6 +1748,29 @@ class TestScanModels:
             assert requester._safe_context_length('deepseek-v4-pro') == 1_000_000
             assert requester._safe_context_length('deepseek-v4-flash') == 1_000_000
 
+    @pytest.mark.parametrize(
+        'name,catalog_id',
+        [
+            ('deepseek-v4-pro', 'deepseek/deepseek-v4-pro'),
+            ('deepseek-v4-flash', 'deepseek/deepseek-v4-flash'),
+            ('kimi-k2.6', 'moonshot/kimi-k2.6'),
+            ('moonshot-v1-8k', 'moonshot/moonshot-v1-8k'),
+        ],
+    )
+    def test_context_length_uses_catalog_when_provider_resolution_fails(self, monkeypatch, name, catalog_id):
+        monkeypatch.setattr(litellmchat.litellm, 'model_cost', {catalog_id: {'max_input_tokens': 123456}})
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(),
+            config={
+                'base_url': 'https://api.deepseek.com',
+                'custom_llm_provider': 'deepseek',
+            },
+        )
+
+        with patch.object(litellmchat.litellm, 'get_model_info', side_effect=Exception('not mapped')):
+            assert requester._safe_context_length(name) == 123456
+            assert requester._safe_context_length(name + '-private') is None
+
     @pytest.mark.asyncio
     async def test_scan_models_no_base_url(self):
         """Test scan_models without base_url raises error"""
