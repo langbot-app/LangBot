@@ -955,6 +955,21 @@ report but permits gaps when a budget is exhausted. Coverage measures
 adjacent business actions, including the first action, within the model
 and step limits. It does not measure source lines or all possible values.
 
+Daily runs two pytest processes on the same runner. Both check the entire
+required contract set before they take alternating files in sorted order.
+Each process runs the unchanged examples and replays for its files. The
+job checks both JUnit reports against the collected IDs, writes the combined
+`semantic.xml` and reports elapsed time for each batch and the whole step.
+For the same file assignment locally, use a fresh output directory:
+
+```sh
+export SEMANTIC_SEED=4096 HYPOTHESIS_PROFILE=nightly
+export LANGBOT_GUIDANCE_DIR="$(mktemp -d)" GITHUB_SHA="$(git rev-parse HEAD)"
+export GITHUB_STEP_SUMMARY="$LANGBOT_GUIDANCE_DIR/summary.md"
+uv run --no-sync python -m tools.ci_daily_semantic
+uv run --no-sync python -m tests.daily.semantic.verify_guidance
+```
+
 The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
 providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find
 `semantic-seed.txt` and `semantic.xml` in the Daily user journeys artifact.

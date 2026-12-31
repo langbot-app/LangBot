@@ -389,23 +389,22 @@ class DailyJourneyTests(unittest.TestCase):
 
     def test_semantic_suite_keeps_a_replay_seed_and_requires_its_report(self):
         steps = workflow('daily-journeys')['jobs']['journeys']['steps']
-        semantic = next(step for step in steps if '--required-suite daily_semantic' in step.get('run', ''))
+        semantic = next(step for step in steps if 'python -m tools.ci_daily_semantic' in step.get('run', ''))
         self.assertEqual(semantic['env']['SEMANTIC_SEED'], '${{ github.run_id }}')
-        self.assertIn('--hypothesis-seed="$SEMANTIC_SEED"', semantic['run'])
+        self.assertEqual(semantic['env']['HYPOTHESIS_PROFILE'], 'nightly')
         self.assertIn('.qa/journeys/semantic-seed.txt', semantic['run'])
-        self.assertIn('tests/daily/semantic', semantic['run'])
         self.assertEqual(semantic['env']['LANGBOT_GUIDANCE_DIR'], '.qa/journeys')
         self.assertIn('python -m tests.daily.semantic.verify_guidance >> "$GITHUB_STEP_SUMMARY"', semantic['run'])
         self.assertFalse(semantic.get('continue-on-error'))
         verify = next(step for step in steps if 'tools/verify_junit.py' in step.get('run', ''))
-        self.assertIn('.qa/journeys/semantic.xml', semantic['run'])
         self.assertIn('.qa/journeys/semantic.xml', verify['run'])
+        self.assertNotIn('ci_daily_semantic', (WORKFLOWS / 'run-tests.yml').read_text())
         self.assertNotIn('daily_semantic', (WORKFLOWS / 'run-tests.yml').read_text())
 
     def test_required_contracts_and_diagnostics(self):
         for filename, job, suites in (
             ('daily-agent-team', 'team', ('agent_team_journey',)),
-            ('daily-journeys', 'journeys', ('daily_journey', 'historical_escapes', 'daily_semantic')),
+            ('daily-journeys', 'journeys', ('daily_journey', 'historical_escapes')),
             ('daily-journeys', 'lifecycle', ()),
             ('daily-journeys', 'browser', ('daily_browser',)),
         ):
