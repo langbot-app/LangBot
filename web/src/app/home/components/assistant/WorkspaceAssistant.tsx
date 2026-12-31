@@ -140,13 +140,15 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
       try {
         const { models } = await backendClient.getProviderLLMModels();
         if (active && currentCheck === latestCheck) {
+          const canUseSpaceModels =
+            userInfo?.account_type === 'space' &&
+            !systemInfo.disable_models_service;
           const usableModels = models.filter(
             (model) =>
               !!model.uuid?.trim() &&
               (model.provider?.requester !==
                 LANGBOT_MODELS_PROVIDER_REQUESTER ||
-                (userInfo?.account_type === 'space' &&
-                  !systemInfo.disable_models_service)),
+                canUseSpaceModels),
           );
           setAvailable(usableModels.length > 0);
           setModels(
@@ -157,8 +159,9 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
                 provider?.requester === LANGBOT_MODELS_PROVIDER_REQUESTER,
             })),
           );
-          const firstLocalModel =
-            userInfo?.account_type !== 'space' ? usableModels[0] : undefined;
+          const firstLocalModel = canUseSpaceModels
+            ? undefined
+            : usableModels[0];
           setLocalModel(
             firstLocalModel
               ? { uuid: firstLocalModel.uuid, name: firstLocalModel.name }

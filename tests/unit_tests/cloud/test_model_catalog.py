@@ -715,16 +715,18 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
             await connection.execute(
                 sqlalchemy.update(LLMModel).where(LLMModel.uuid == chat_model_a).values(**settings)
             )
-        clean = provider.snapshot.model_dump(mode='json')
+        # Python mode preserves the synthetic billing key used by the workspace digest.
+        clean = provider.snapshot.model_dump()
         for legacy in (True, False):
             await engine.dispose()
-            payload = provider.snapshot.model_dump(mode='json')
+            payload = provider.snapshot.model_dump()
             if legacy:
                 payload['models'][0].update(abilities=['vision'], llm_abilities=['func_call'])
             provider.snapshot = CloudModelCatalogSnapshot.model_validate(payload)
-            assert provider.snapshot.model_dump(mode='json') == clean
+            assert provider.snapshot.model_dump() == clean
             restarted = new_process()
             await restarted.initialize()
+            assert restarted._applied_digests == first_boot._applied_digests
             assert await restarted.sync_once() == {'workspaces': 2, 'created': 0, 'updated': 0, 'deleted': 0}
             async with engine.connect() as connection:
                 saved = (

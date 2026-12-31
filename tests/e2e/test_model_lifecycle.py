@@ -8,6 +8,18 @@ import pytest
 pytestmark = pytest.mark.e2e
 
 
+@pytest.mark.parametrize(('method', 'suffix'), [('POST', ''), ('PUT', '/missing'), ('POST', '/missing/test')])
+@pytest.mark.parametrize('payload', ['null', '[]', '"model"'])
+def test_llm_routes_require_json_objects(e2e_client, e2e_headers, method, suffix, payload):
+    response = e2e_client.request(
+        method,
+        f'/api/v1/provider/models/llm{suffix}',
+        headers={**e2e_headers, 'Content-Type': 'application/json'},
+        content=payload,
+    )
+    assert response.status_code == 400, response.text
+
+
 def test_legacy_model_settings_do_not_round_trip(e2e_client, e2e_headers, e2e_db_path):
     providers = '/api/v1/provider/providers'
     models = '/api/v1/provider/models/llm'

@@ -106,7 +106,7 @@ class LLMModelsRouterGroup(group.RouterGroup):
             permission=Permission.PROVIDER_SECRET_MANAGE,
         )
         async def _(model_uuid: str, request_context: RequestContext) -> str:
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             try:
                 previous = await self.ap.llm_model_service.get_llm_model(request_context, model_uuid)
             except Exception:
@@ -151,7 +151,7 @@ class LLMModelsRouterGroup(group.RouterGroup):
                 await self.ap.llm_model_service.test_llm_model(
                     request_context,
                     model_uuid,
-                    await quart.request.json,
+                    await group.require_json_object(),
                 )
             except provider_errors.RequesterError as exc:
                 return self.http_status(400, MODEL_TEST_ERROR_CODE, str(exc))
