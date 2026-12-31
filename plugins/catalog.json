@@ -15,7 +15,7 @@
   },
   {
     "id": "langbot-team/LangRAG",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LangRAG",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG"
@@ -64,7 +64,7 @@
   },
   {
     "id": "langbot-team/ClaudeCodeAgent",
-    "version": "0.1.18",
+    "version": "0.1.19",
     "category": "Runner",
     "path": "Runner/claude-code-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent"
@@ -183,7 +183,7 @@
   },
   {
     "id": "RockChinQ/GitHubKit",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "category": "misc",
     "path": "misc/GitHubKit",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GitHubKit"
