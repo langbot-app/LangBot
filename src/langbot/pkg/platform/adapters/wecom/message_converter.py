@@ -9,7 +9,11 @@ from langbot_plugin.api.entities.builtin.platform import message as platform_mes
 
 
 def split_string_by_bytes(text: str, limit: int = 2048, encoding: str = 'utf-8') -> list[str]:
-    """Split text without cutting a multi-byte character in half."""
+    """Split text without cutting a multi-byte character in half.
+
+    A part ends after a line break or a space when its second half has one, so that words and
+    links stay whole.
+    """
     bytes_data = text.encode(encoding)
     total_len = len(bytes_data)
     parts: list[str] = []
@@ -19,6 +23,12 @@ def split_string_by_bytes(text: str, limit: int = 2048, encoding: str = 'utf-8')
         end = min(start + limit, total_len)
         chunk = bytes_data[start:end]
         part = chunk.decode(encoding, errors='ignore')
+        if end < total_len:
+            for separator in ('\n', ' '):
+                position = part.rfind(separator)
+                if position >= len(part) // 2:
+                    part = part[: position + 1]
+                    break
         part_len = len(part.encode(encoding))
         if part_len == 0 and end < total_len:
             start += 1
