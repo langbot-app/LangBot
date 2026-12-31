@@ -14,6 +14,7 @@ REQUIRED = {
     'index': (8, 24),
     'catalog': (10, 32),
     'shared': (8, 24),
+    'feedback': (8, 24),
     'tasks': (8, 24),
     'schedule': (8, 24),
     'sessions': (8, 24),

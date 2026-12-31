@@ -898,6 +898,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Session transfer histories](../../tests/daily/semantic/test_session_history.py) and [equivalence](../../tests/daily/semantic/test_session_equivalence.py) | Check group membership, topic counts and the chat picker after late links, rollback and receipt expiry. Compare immediate and delayed links in a limited Workflow history window with repeated deliveries and traffic from a different group. |
 | [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
 | [Session metamorphic checks](../../tests/daily/semantic/test_session_relations.py) | Compare a conversation with its per-member partition, the live summaries with a resumed backfill, and the history before and after redelivery. A distinct message on a reused event must still add one credit. |
+| [Feedback histories](../../tests/daily/semantic/test_feedback_history.py) and [equivalence](../../tests/daily/semantic/test_feedback_equivalence.py) | Track platform reactions through execution filters, paged lists, totals and exports. Compare direct links with delayed, reversed and replayed callbacks. |
 | [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
 | [Reporting transformations](../../tests/daily/semantic/test_reporting_relations.py) | Compare assistant exports across equivalent time zones and page boundaries, recombine usage windows and check provider totals through Chat and Workflow calls |
 | [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
@@ -934,6 +935,7 @@ fresh storage and checks the same business invariants at every step.
 | Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
 | Shared inputs | 8 | 24 | Queue and retain a file, point the schedule elsewhere, release, restart, deliver, collect and reject a stale edit |
+| Feedback | 8 | 24 | Expire a vote, rate, roll back, finish, reverse, replay, cancel and rate again |
 | Tasks | 8 | 24 | Publish, fail, retry, publish again, archive, restart and recover the original receipt |
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
 | Session transfers | 8 | 24 | Reply in a topic, identify a member, record a message, roll back a link, clean an old receipt, link and replay |

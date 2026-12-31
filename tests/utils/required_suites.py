@@ -166,6 +166,8 @@ REQUIRED_CONTRACTS = {
         'semantic_document_agent_citations',
         'semantic_document_restore_search',
         'semantic_document_staged_write',
+        'semantic_feedback_equivalence',
+        'semantic_feedback_history',
         'semantic_index_delete_ack',
         'semantic_index_edit_equivalence',
         'semantic_index_history',
