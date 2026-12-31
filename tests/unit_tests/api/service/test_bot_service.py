@@ -377,6 +377,7 @@ class TestBotServiceCreateBot:
         assert all(not call.args[0].is_insert for call in ap.persistence_mgr.execute_async.await_args_list)
         ap.platform_mgr.load_bot.assert_not_awaited()
 
+    @pytest.mark.usefixtures('statement_only_routes')
     async def test_create_bot_no_limit(self):
         """Creates bot without limit check when max_bots=-1."""
         # Setup
@@ -443,6 +444,7 @@ class TestBotServiceCreateBot:
         assert values['event_bindings'][1]['filters'][-1] == {'field': 'is_at_bot', 'operator': 'eq', 'value': True}
         ap.platform_mgr.load_bot.assert_not_awaited()
 
+    @pytest.mark.usefixtures('statement_only_routes')
     async def test_create_bot_scopes_insert_without_legacy_pipeline_fields(self):
         """Creates a Workspace-owned Bot without restoring removed pipeline columns."""
         # Setup
@@ -496,6 +498,7 @@ class TestBotServiceCreateBot:
         from sqlalchemy.ext.asyncio import create_async_engine
 
         from langbot.pkg.api.http.service.bot_errors import BotApplyError
+        from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
         from langbot.pkg.entity.persistence.user import User
         from langbot.pkg.entity.persistence.workspace import Workspace
         from langbot.pkg.persistence.mgr import PersistenceManager
@@ -527,9 +530,21 @@ class TestBotServiceCreateBot:
                 await connection.run_sync(User.__table__.create)
                 await connection.run_sync(Workspace.__table__.create)
                 await connection.run_sync(Bot.__table__.create)
+                await connection.run_sync(LegacyPipeline.__table__.create)
                 await connection.execute(
                     sqlalchemy.insert(Workspace).values(
                         uuid=WORKSPACE_UUID, instance_uuid='instance-a', name='Test', slug='test'
+                    )
+                )
+                await connection.execute(
+                    sqlalchemy.insert(LegacyPipeline).values(
+                        uuid='default-pipeline',
+                        workspace_uuid=WORKSPACE_UUID,
+                        name='Default',
+                        description='',
+                        stages=[],
+                        config={},
+                        for_version='4.11',
                     )
                 )
 

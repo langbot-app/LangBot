@@ -13,6 +13,7 @@ from langbot.pkg.api.http.service.bot import BotService
 from langbot.pkg.api.http.service.bot_errors import BotApplyError
 from langbot.pkg.core.taskmgr import AsyncTaskManager
 from langbot.pkg.entity.persistence.bot import Bot
+from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
 from langbot.pkg.entity.errors.platform import AdapterConfigurationError
 from langbot.pkg.persistence.mgr import PersistenceManager
 from langbot.pkg.platform import botmgr
@@ -55,6 +56,18 @@ async def service():
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Bot.__table__.create)
+            await conn.run_sync(LegacyPipeline.__table__.create)
+            await conn.execute(
+                LegacyPipeline.__table__.insert().values(
+                    uuid='default',
+                    workspace_uuid=OWNER.workspace_uuid,
+                    name='Default',
+                    description='',
+                    stages=[],
+                    config={},
+                    for_version='4.11',
+                )
+            )
         yield BotService(ap)
     finally:
         await ap.platform_mgr.shutdown()
