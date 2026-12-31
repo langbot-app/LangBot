@@ -57,7 +57,7 @@ from ...cloud import support_admin as cloud_support_admin_module
 from ...cloud.directory import directory_projection_limits_from_config
 from ...cloud.directory_projection import DirectoryProjectionService
 from ...cloud.entitlements import EntitlementResolver
-from ...cloud.model_catalog import CloudModelCatalogSyncService
+from ...cloud.model_catalog import APPLIED_CATALOG_MARKER_KEY, CloudModelCatalogSyncService
 from ...api.http.context import ExecutionContext, PrincipalContext, PrincipalType
 from ...api.application import ApplicationAPI
 from ...api.http.authz import WorkspaceRequiredError
@@ -237,12 +237,22 @@ class BuildAppStage(stage.BootingStage):
         ap.workspace_service = workspace_service_inst
         await bot_command_migration.migrate_global_command_config(ap)
         lap('workspace_service')
+        from ...persistence.legacy_migration import WorkspaceMigration
+        from ...skill.migration import MIGRATION_DOMAIN as skill_domain, initialize_skill_migration
+        from ...storage.migration import MIGRATION_DOMAIN as storage_domain, initialize_storage_migration
+
+        startup_metadata = None
         if workspace_policy.multi_workspace_enabled:
-            # Directory refresh starts in Application.run(), after this serial
-            # build graph. Share one validated immutable binding snapshot
-            # across model/platform/pipeline/RAG/plugin initialization instead
-            # of repeating tenant validation for every manager.
-            await workspace_service_inst.prime_startup_execution_bindings()
+            startup_metadata = (
+                await workspace_service_inst.prime_startup_execution_bindings(
+                    metadata_keys=(
+                        APPLIED_CATALOG_MARKER_KEY,
+                        operation_trace_service.OPERATION_LEVEL_KEY,
+                        WorkspaceMigration.checkpoint_key(constants.instance_id, skill_domain),
+                        WorkspaceMigration.checkpoint_key(constants.instance_id, storage_domain),
+                    ),
+                )
+            ).metadata
             lap('startup_execution_bindings')
 
             if not isinstance(deployment, cloud_bootstrap.VerifiedCloudDeployment):
@@ -252,7 +262,7 @@ class BuildAppStage(stage.BootingStage):
                 deployment.model_catalog_provider,
                 constants.instance_id,
             )
-            await cloud_model_catalog_service.initialize()
+            await cloud_model_catalog_service.initialize(startup_metadata=startup_metadata)
             lap('cloud_model_catalog')
             ap.cloud_model_catalog_service = cloud_model_catalog_service
             if deployment.sandbox_config_provider is not None:
@@ -273,7 +283,7 @@ class BuildAppStage(stage.BootingStage):
         # enabled, so a restart resumes recording without ever checking the
         # database on the request path.
         if ap.workspace_settings_service is not None:
-            await ap.workspace_settings_service.prime_global_flag()
+            await ap.workspace_settings_service.prime_global_flag(startup_metadata=startup_metadata)
 
         ap.workspace_collaboration_service = workspace_collaboration_module.WorkspaceCollaborationService(
             ap,
@@ -338,15 +348,17 @@ class BuildAppStage(stage.BootingStage):
         lap('session_and_box')
 
         # No HTTP, plugin or bot writer may observe a partially imported catalog.
-        from ...skill.migration import initialize_skill_migration
-        from ...storage.migration import initialize_storage_migration
 
         config = ap.instance_config.data
         await initialize_skill_migration(
-            ap, source_required=config.get('skills', {}).get('migration', {}).get('require_source', False)
+            ap,
+            startup_metadata=startup_metadata,
+            source_required=config.get('skills', {}).get('migration', {}).get('require_source', False),
         )
         await initialize_storage_migration(
-            ap, source_required=config.get('storage', {}).get('migration', {}).get('require_source', False)
+            ap,
+            startup_metadata=startup_metadata,
+            source_required=config.get('storage', {}).get('migration', {}).get('require_source', False),
         )
         lap('skill_and_storage_migrations')
 

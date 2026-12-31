@@ -54,6 +54,7 @@ from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType
 from ..api.http.authz import WorkspaceRequiredError
 from ..api.http.service.bot_errors import bot_error_message
 from ..workspace.errors import WorkspaceInvariantError
+from ..workspace.startup import load_cloud_rows
 
 from .logger import EventLogger
 from .ingress_dedup import InboundDeliveries, InboundDelivery, delivery_key
@@ -3961,27 +3962,12 @@ class PlatformManager:
                 except Exception as exc:
                     self.ap.logger.warning(f'Failed to stop old platform runtime during reload: {exc}')
 
-        list_bindings = getattr(
-            self.ap.workspace_service,
-            'list_active_execution_bindings',
-            None,
-        )
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-        cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
-        if cloud_runtime:
-            if not callable(list_bindings) or not callable(tenant_uow):
-                raise RuntimeError('Cloud platform loading requires explicit instance discovery and tenant UoWs')
-            for binding in await list_bindings():
-                try:
-                    async with tenant_uow(binding.workspace_uuid):
-                        await self._load_workspace_bots(
-                            binding.workspace_uuid,
-                            _binding=binding,
-                        )
-                except Exception as exc:
-                    self.ap.logger.error(
-                        f'Failed to load Workspace bots for {binding.workspace_uuid}: {exc}\n{traceback.format_exc()}'
-                    )
+        if getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime':
+
+            async def consume(binding, rows):
+                await self._load_bot_rows(binding.workspace_uuid, rows, binding)
+
+            await load_cloud_rows(self.ap, persistence_bot.Bot, consume)
             return
 
         instance_uow = getattr(self.ap.persistence_mgr, 'instance_discovery_uow', None)
@@ -4031,8 +4017,10 @@ class PlatformManager:
             .where(persistence_bot.Bot.workspace_uuid == workspace_uuid)
             .order_by(persistence_bot.Bot.uuid)
         )
-        binding = _binding
-        for bot in result.all():
+        await self._load_bot_rows(workspace_uuid, result.all(), _binding)
+
+    async def _load_bot_rows(self, workspace_uuid, rows, binding) -> None:
+        for bot in rows:
             # Disabled drafts may not have the credentials needed to construct
             # an adapter. They become runtime bots when explicitly enabled.
             if not bot.enable:

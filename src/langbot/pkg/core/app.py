@@ -438,8 +438,11 @@ class Application:
             self.logger.warning(f'Projecting workflow schedules failed: {type(exc).__name__}: {exc}')
 
     async def run(self):
-        for binding in await self.workspace_service.list_active_execution_bindings():
-            await self.monitoring_service.initialize_session_summaries(binding.workspace_uuid)
+        # Cloud backfill is an offline release operation. Every source write
+        # still checks its own Workspace's initialization marker in transaction.
+        if not getattr(self.deployment, 'multi_workspace_enabled', False):
+            for binding in await self.workspace_service.list_active_execution_bindings():
+                await self.monitoring_service.initialize_session_summaries(binding.workspace_uuid)
         if self.startup_timer is not None:
             self.startup_timer.lap('session_summaries')
         self.event_loop_monitor.start()

@@ -1236,7 +1236,10 @@ class TestPostgreSQLTenantRuntime:
             wall_started = time.monotonic()
             cpu_started = time.process_time()
 
-            bindings = await runtime_application.workspace_service.prime_startup_execution_bindings()
+            startup = await runtime_application.workspace_service.prime_startup_execution_bindings(
+                metadata_keys=('cloud_model_catalog.applied',)
+            )
+            bindings = startup.bindings
             assert len(bindings) == workspace_count
 
             model_manager = ModelManager(runtime_application)
@@ -1310,7 +1313,8 @@ class TestPostgreSQLTenantRuntime:
                 )
                 for binding in bindings
             ]
-            await plugin_connector.reconcile_projected_workspaces(contexts)
+            runtime_application.workspace_service.release_startup_execution_bindings()
+            await plugin_connector.reconcile_projected_workspaces()
 
             elapsed = time.monotonic() - wall_started
             cpu_seconds = time.process_time() - cpu_started
@@ -2142,9 +2146,9 @@ class TestPostgreSQLTenantRuntime:
                 assert (await discovery.session.execute(sa.select(WorkspaceMetadata))).all() == []
 
             platform_manager = PlatformManager(runtime_application)
-            platform_manager._load_workspace_bots = AsyncMock()
+            platform_manager._load_bot_rows = AsyncMock()
             await platform_manager.load_bots_from_db()
-            assert {call.args[0] for call in platform_manager._load_workspace_bots.await_args_list} == {
+            assert {call.args[0] for call in platform_manager._load_bot_rows.await_args_list} == {
                 workspace_a,
                 workspace_b,
             }

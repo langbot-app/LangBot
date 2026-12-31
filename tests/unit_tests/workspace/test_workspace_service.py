@@ -693,28 +693,52 @@ async def test_cloud_policy_never_creates_or_guesses_a_workspace(workspace_test_
 
 
 async def test_startup_binding_snapshot_avoids_repeated_discovery():
-    service = WorkspaceService(
-        SimpleNamespace(persistence_mgr=SimpleNamespace()),
-        policy=CloudWorkspacePolicy(),
-        instance_uuid='instance-service-test',
-    )
-    binding = WorkspaceExecutionBinding(
-        instance_uuid='instance-service-test',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-        write_fenced=False,
-        state='active',
-    )
-    service._discover_active_execution_bindings = AsyncMock(return_value=[binding])
+    active = set()
+    seen = []
+    peak = 0
 
-    assert await service.prime_startup_execution_bindings() == [binding]
-    assert await service.list_active_execution_bindings() == [binding]
-    assert await service.list_active_execution_bindings() == [binding]
-    service._discover_active_execution_bindings.assert_awaited_once()
+    @contextlib.asynccontextmanager
+    async def tenant(workspace):
+        nonlocal peak
+        seen.append(workspace)
+        active.add(workspace)
+        peak = max(peak, len(active))
+        try:
+            await asyncio.sleep(0)
+            yield SimpleNamespace(session=workspace)
+        finally:
+            active.remove(workspace)
 
+    async def binding(workspace, *, session):
+        assert workspace == session and workspace in active
+        if workspace == 'fenced':
+            raise WorkspaceExecutionUnavailableError('fenced')
+        return WorkspaceExecutionBinding('instance', workspace, 1, False, 'active')
+
+    async def execute(query, parameters=None):
+        if parameters is None:
+            return SimpleNamespace(all=lambda: [('level', '1')])
+        assert parameters['workspace'] in active
+        return SimpleNamespace(all=lambda: [])
+
+    ap = SimpleNamespace(logger=Mock(), persistence_mgr=SimpleNamespace(tenant_uow=tenant, execute_async=execute))
+    service = WorkspaceService(ap, policy=CloudWorkspacePolicy(), instance_uuid='instance')
+    ap.workspace_service = service
+    workspaces = [str(i) for i in range(12)]
+    service._discover_active_workspace_uuids = AsyncMock(return_value=[*workspaces, 'fenced'])
+    service.get_execution_binding = binding
+    data = await service.prime_startup_execution_bindings(metadata_keys=('level',))
+    assert [item.workspace_uuid for item in data.bindings] == workspaces
+    assert data.metadata == {workspace: {'level': '1'} for workspace in workspaces}
+    assert await service.list_active_execution_bindings() == data.bindings
+    assert await service.list_active_execution_bindings() == data.bindings
+    assert seen == [*workspaces, 'fenced']
+    assert not active and 1 < peak <= 4
+    service._discover_active_workspace_uuids.assert_awaited_once()
     service.release_startup_execution_bindings()
-    assert await service.list_active_execution_bindings() == [binding]
-    assert service._discover_active_execution_bindings.await_count == 2
+    service._discover_active_execution_bindings = AsyncMock(return_value=[])
+    assert await service.list_active_execution_bindings() == []
+    assert service.startup_data is None
 
 
 async def test_active_workspace_uuids_are_listed_without_validating_each_tenant():
@@ -732,3 +756,17 @@ async def test_active_workspace_uuids_are_listed_without_validating_each_tenant(
 
     service._require_directory_projection.assert_called_once()
     service.get_execution_binding.assert_not_awaited()
+
+
+async def test_startup_snapshot_is_not_published_when_directory_goes_stale():
+    projection = Mock()
+    projection.require_ready.side_effect = [None, RuntimeError('Cloud directory projection is stale')]
+    ap = SimpleNamespace(
+        deployment=SimpleNamespace(multi_workspace_enabled=True), directory_projection_service=projection
+    )
+    service = WorkspaceService(ap, policy=CloudWorkspacePolicy(), instance_uuid='instance')
+    ap.workspace_service = service
+    service._discover_active_workspace_uuids = AsyncMock(return_value=[])
+    with pytest.raises(WorkspaceExecutionUnavailableError, match='projection is stale'):
+        await service.prime_startup_execution_bindings(metadata_keys=())
+    assert service.startup_data is None
