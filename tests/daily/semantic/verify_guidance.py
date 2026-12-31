@@ -14,6 +14,7 @@ REQUIRED = {
     'tasks': (8, 24),
     'schedule': (8, 24),
     'retry': (8, 24),
+    'routing': (8, 24),
 }
 
 

@@ -885,6 +885,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Document search](../../tests/daily/semantic/test_knowledge_documents.py) | Markdown edits, conflicting publications, timeouts and rollback through LangRAG and SQLite FTS5, including Agent citations after renames |
 | [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
 | [Pipeline upgrades](../../tests/daily/semantic/test_pipeline_cutover.py) | Query routing, plugin bindings and session invalidation after chat upgrades, activation retry after pruning missing resources and recovery of partially migrated batches |
+| [Chat routing histories](../../tests/daily/semantic/test_routing_history.py) and [equivalence](../../tests/daily/semantic/test_routing_equivalence.py) | Compare Bot bindings, the live route and the selected Chat after retirement races. Save the whole Bot or just one route and check the same messages and fallback. |
 | [Bot routing](../../tests/daily/semantic/test_bot_routing.py) | Draft and saved route precedence, matching across message parts, quota previews and policy reloads |
 | [Workspace Chats](../../tests/daily/semantic/test_workspace_chats.py) | Same-name Chats in separate workspaces, concurrent binding edits, live Query policies and retirement after the last bot moves |
 | [Workflow data](../../tests/daily/semantic/test_data_flow.py) | Item positions, missing and typed answers, import failures, branch priority and delivered text |
@@ -929,6 +930,7 @@ fresh storage and checks the same business invariants at every step.
 | Tasks | 8 | 24 | Publish, fail, retry, publish again, archive, restart and recover the original receipt |
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
 | Retry | 8 | 24 | Answer, reject a retry at capacity and retry after release |
+| Routing | 8 | 24 | Copy a Chat, move a Bot away and back, retire during a new binding and reload |
 
 Set `LANGBOT_GUIDANCE_DIR` to an existing directory for local reports.
 Daily uploads one `<machine>-guidance.json` for each state machine. Each
