@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -308,6 +309,39 @@ def _plugin_request():
         principal=PrincipalContext(PrincipalType.PLUGIN, installation_uuid='mine'),
         workspace=WorkspaceContext(WORKSPACE, None, None, frozenset()),
     )
+
+
+@pytest.mark.parametrize('closed', ['archived', 'exhausted'])
+async def test_keyed_trigger_recovers_retained_receipt_after_schedule_closes(closed):
+    engine, repository = await _repository()
+    launches = []
+    service = _service(
+        repository, SimpleNamespace(repository=repository, start_run=lambda run, _: launches.append(run.uuid))
+    )
+    caller = _plugin_request()
+    other = replace(caller, principal=replace(caller.principal, installation_uuid='other'))
+    try:
+        task = await _task(repository, schedule_type='once', interval_seconds=None, run_at=dt.datetime(2026, 1, 1))
+        first = await service.trigger_schedule(caller, task.uuid, idempotency_key='report')
+        await repository.complete_run(WORKSPACE, first['uuid'], 'completed')
+        if closed == 'archived':
+            await service.archive_schedule(caller, task.uuid)
+        else:
+            claimed = await repository.claim_due(
+                WORKSPACE, task.uuid, task.schedule_version, task.next_run_at, now=task.next_run_at, next_run_at=None
+            )
+            assert claimed.status == 'running'
+
+        assert await service.trigger_schedule(caller, task.uuid, idempotency_key='new') is None
+        assert await service.trigger_schedule(other, task.uuid, idempotency_key='report') is None
+        assert await service.trigger_schedule(caller, task.uuid) is None
+        replay = await service.trigger_schedule(caller, task.uuid, idempotency_key='report')
+        assert replay is not None and (replay['uuid'], replay['status']) == (first['uuid'], 'completed')
+        assert await repository.cleanup_terminal_runs(WORKSPACE, dt.datetime.max) == 1
+        assert await service.trigger_schedule(caller, task.uuid, idempotency_key='report') is None
+        assert launches == [first['uuid']]
+    finally:
+        await engine.dispose()
 
 
 async def test_plugin_caller_cannot_schedule_another_plugins_handler():
