@@ -124,8 +124,22 @@ test('a desktop launch opens the dashboard without a second sign-in', async ({
   expect((await redeemed).status()).toBe(200);
   await expect(page).toHaveURL('/home');
   await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
+  // The first-run guide can hide the sidebar. Check the reloaded page's own
+  // authenticated data request, not a late response from the first visit.
+  const [dashboard] = await Promise.all([
+    page.waitForRequest(
+      (r) =>
+        r.method() === 'GET' &&
+        new URL(r.url()).pathname === '/api/v1/monitoring/data',
+      { timeout: 5_000 },
+    ),
+    page.reload(),
+  ]);
+  const response = await dashboard.response();
+  expect(response?.status()).toBe(200);
+  expect((await response?.json()).code).toBe(0);
+  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/);
+  await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
 });
 
 test('retry after a backend outage restores the bookmarked pipeline', async ({
