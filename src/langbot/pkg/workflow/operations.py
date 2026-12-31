@@ -86,7 +86,7 @@ def message_text(content):
 
 
 async def history(config, ap, runtime):
-    from ..persistence.session_summary_contract import build_monitoring_session_id
+    from ..persistence.session_summary_contract import build_monitoring_session_id, group_member_match
 
     if getattr(runtime, 'test_history', None) is not None:
         messages = [
@@ -107,8 +107,7 @@ async def history(config, ap, runtime):
         raise ValueError('Group history requires a group conversation')
     model = MonitoringMessage
     if config.get('scope') == 'group':
-        members = f'groupmember_{len(chat)}_{chat}_'
-        where = sa.or_(model.session_id == runtime.session_id, model.session_id.startswith(members, autoescape=True))
+        where = sa.or_(model.session_id == runtime.session_id, group_member_match(model.session_id, chat))
     else:
         where = model.session_id == build_monitoring_session_id(kind, chat, runtime.user_id or None)
     query = sa.select(model.timestamp, model.user_name, model.role, model.message_content).where(
