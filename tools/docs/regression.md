@@ -901,6 +901,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [One-time schedules](../../tests/daily/semantic/test_schedule_relations.py) | Express the same instant in different time zones and compare dispatch, receipts and restart behavior |
 | [Scheduled workflows](../../tests/daily/semantic/test_scheduled_workflows.py) | Local intervals after midnight, pause and restore, delivery to edited targets, version pins and receipts matched to persisted executions |
 | [Workflow schedule histories](../../tests/daily/semantic/test_workflow_schedule_history.py) | Match workflow edits and version restoration to scheduler identity, manual pause and resume during a save, restart and the exact set of dispatchable starts |
+| [Task output histories](../../tests/daily/semantic/test_task_history.py) and [equivalence](../../tests/daily/semantic/test_task_equivalence.py) | Check Task attempts, receipt replay, retention and actual Artifact bytes. Compare a single publication with reordered batches across restart and release. |
 | [Task receipts](../../tests/daily/semantic/test_task_publication.py) | Keyed redelivery on separate connections, competing run links and published file contents after restart |
 | Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
 | Schedules | Local clock changes and repeated times, missed intervals, remaining runs and delivery records |
@@ -925,6 +926,7 @@ fresh storage and checks the same business invariants at every step.
 | --- | ---: | ---: | --- |
 | Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
+| Tasks | 8 | 24 | Publish, fail, retry, publish again, archive, restart and recover the original receipt |
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
 | Retry | 8 | 24 | Answer, reject a retry at capacity and retry after release |
 
