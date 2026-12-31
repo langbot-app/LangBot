@@ -1601,7 +1601,6 @@ const zhHant = {
     modelName: '模型名稱',
     modelProvider: '模型供應商',
     modelBaseURL: '基礎 URL',
-    modelAbilities: '模型能力',
     saveSuccess: '儲存成功',
     saveError: '儲存失敗：',
     createSuccess: '建立成功',
@@ -1622,10 +1621,6 @@ const zhHant = {
     scanURLDescription:
       '當模型掃描與模型調用不使用相同地址時，請填寫實際的模型列表端點。',
     apiKey: 'API Key',
-    abilities: '能力',
-    selectModelAbilities: '選擇模型能力',
-    visionAbility: '視覺能力',
-    functionCallAbility: '函數呼叫',
     reasoningAbility: '思考能力',
     reasoningLevel: '思考等級',
     reasoningLevels: {

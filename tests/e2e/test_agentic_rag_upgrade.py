@@ -162,8 +162,8 @@ def test_installed_upgrade(
             base_url=backend.base_url,
             api_keys=['fixture'],
         )['uuid']
-        model = post('provider/models/llm', name='support', provider_uuid=provider, abilities=['func_call'])['uuid']
-        backup = post('provider/models/llm', name='backup', provider_uuid=provider, abilities=[])['uuid']
+        model = post('provider/models/llm', name='support', provider_uuid=provider)['uuid']
+        backup = post('provider/models/llm', name='backup', provider_uuid=provider)['uuid']
         bot = create_route(
             client,
             'upgrade',

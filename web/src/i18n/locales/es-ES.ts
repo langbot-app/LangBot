@@ -1739,7 +1739,6 @@ const esES = {
     modelName: 'Nombre del modelo',
     modelProvider: 'Proveedor del modelo',
     modelBaseURL: 'URL base',
-    modelAbilities: 'Capacidades del modelo',
     saveSuccess: 'Guardado correctamente',
     saveError: 'Error al guardar: ',
     createSuccess: 'Creado correctamente',
@@ -1760,10 +1759,6 @@ const esES = {
     scanURLDescription:
       'Ingresa el endpoint real de la lista de modelos cuando el escaneo de modelos no utiliza la misma dirección que la invocación del modelo.',
     apiKey: 'Clave API',
-    abilities: 'Capacidades',
-    selectModelAbilities: 'Seleccionar capacidades del modelo',
-    visionAbility: 'Capacidad de visión',
-    functionCallAbility: 'Llamada a funciones',
     reasoningAbility: 'Razonamiento',
     reasoningLevel: 'Nivel de razonamiento',
     reasoningLevels: {

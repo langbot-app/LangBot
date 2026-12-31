@@ -1,12 +1,10 @@
 import {
   Bot,
   BrainCircuit,
-  Eye,
   Puzzle,
   SquareTerminal,
   Waypoints,
   Workflow,
-  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -69,7 +67,6 @@ export function ModelProviderIcon({ requester }: { requester?: string }) {
 export interface ModelOptionData {
   uuid: string;
   name: string;
-  abilities?: string[];
   reasoning_capabilities?: ReasoningCapabilities;
   provider?: { requester?: string };
 }
@@ -96,12 +93,6 @@ export function ModelOption({
           </span>
         )}
         <span className="truncate">{model.name}</span>
-        {model.abilities?.includes('vision') && (
-          <Eye className="h-3 w-3 text-muted-foreground" />
-        )}
-        {model.abilities?.includes('func_call') && (
-          <Wrench className="h-3 w-3 text-muted-foreground" />
-        )}
         {hasModelReasoningAbility(model) && (
           <BrainCircuit
             className="h-3 w-3 shrink-0 text-muted-foreground"

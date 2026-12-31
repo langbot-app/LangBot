@@ -36,7 +36,6 @@ export type TestResult =
 
 export type SelectedScannedModel = {
   model: ScannedProviderModel;
-  abilities: string[];
 };
 
 export type ScanModelsResult = {
@@ -58,14 +57,12 @@ export interface ModelItemProps {
   onDelete: () => void;
   onUpdate: (
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
   ) => Promise<void>;
   onTest: (
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
   ) => Promise<void>;
@@ -97,7 +94,6 @@ export interface ProviderCardProps {
   onAddModel: (
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -113,7 +109,6 @@ export interface ProviderCardProps {
     modelId: string,
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -124,7 +119,6 @@ export interface ProviderCardProps {
   onTestModel: (
     name: string,
     modelType: ModelType,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
   ) => Promise<void>;

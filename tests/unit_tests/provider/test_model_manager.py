@@ -650,7 +650,6 @@ async def test_model_manager_init_temporary_runtime_llm_model(fake_requester_reg
             'base_url': 'https://temp.example.com',
             'api_keys': ['temp-key'],
         },
-        'abilities': ['func_call'],
         'context_length': 128000,
         'extra_args': {'temperature': 0.5},
     }
@@ -914,7 +913,6 @@ async def test_model_manager_logs_warning_for_missing_provider(fake_requester_re
                 uuid='model-with-missing-provider',
                 name='MissingProviderModel',
                 provider_uuid='missing-provider-uuid',
-                abilities=[],
                 extra_args={},
             )
             return _make_mock_result([_make_row_mock(fake_model)])
@@ -952,7 +950,6 @@ async def test_model_manager_handles_requester_not_found_gracefully(fake_request
                 uuid='model-uuid',
                 name='Model',
                 provider_uuid='provider-with-unknown-requester',
-                abilities=[],
                 extra_args={},
             )
             return _make_mock_result([_make_row_mock(fake_model)])
@@ -1025,7 +1022,6 @@ async def test_runtime_cache_isolates_same_resource_uuid_between_workspaces(fake
                 uuid='shared-model',
                 name=f'Model {workspace_uuid}',
                 provider_uuid='shared-provider',
-                abilities=[],
                 extra_args={},
             ),
             provider,
@@ -1169,3 +1165,56 @@ def test_provider_not_found_error_str():
 
     assert str(error) == 'Provider test-provider not found'
     assert error.provider_name == 'test-provider'
+
+
+@pytest.mark.parametrize('legacy_first', [True, False])
+async def test_space_chat_sync_ignores_legacy_metadata_across_restarts(mock_app_for_modelmgr, legacy_first):
+    from langbot.pkg.entity.dto.space_model import SpaceModel
+
+    app = mock_app_for_modelmgr
+    provider = SimpleNamespace(uuid='space-provider')
+    app.persistence_mgr.execute_async = AsyncMock(return_value=_make_mock_result([provider], first_item=provider))
+    app.llm_model_service = AsyncMock()
+    service = app.llm_model_service
+    app.embedding_models_service.get_embedding_models = AsyncMock(return_value=[])
+    app.rerank_models_service = AsyncMock()
+    app.rerank_models_service.get_rerank_models.return_value = []
+    app.tts_models_service = app.asr_models_service = AsyncMock()
+    app.space_service.get_models = AsyncMock()
+    service.get_llm_models.return_value = []
+
+    for index, legacy in enumerate((legacy_first, not legacy_first, legacy_first, not legacy_first)):
+        entry = dict(
+            uuid='model',
+            model_id='alias',
+            category='chat',
+            provider='custom',
+            status='active',
+            featured_order=10 if index < 2 else 20,
+        )
+        if legacy:
+            entry.update(abilities=['func_call'], llm_abilities=['unknown'])
+        model = SpaceModel.model_validate(entry)
+        assert not {'abilities', 'llm_abilities'}.intersection(model.model_dump())
+        app.space_service.get_models.return_value = [model]
+        await ModelManager(app).sync_new_models_from_space(TEST_EXECUTION_CONTEXT)
+        if index == 0:
+            row = service.create_llm_model.await_args.args[1]
+            assert not {'abilities', 'llm_abilities'}.intersection(row)
+            service.get_llm_models.return_value = [
+                {
+                    **row,
+                    'reasoning_config': {'level': 'high'},
+                    'extra_args': {'temperature': 0.1},
+                    'context_length': 32000,
+                }
+            ]
+        if index == 2:
+            service.get_llm_models.return_value[0].update(service.update_llm_model.await_args.args[2])
+    service.create_llm_model.assert_awaited_once()
+    service.update_llm_model.assert_awaited_once_with(
+        TEST_EXECUTION_CONTEXT,
+        'model',
+        {'name': 'alias', 'provider_uuid': 'space-provider', 'prefered_ranking': 20},
+        catalog_sync=True,
+    )

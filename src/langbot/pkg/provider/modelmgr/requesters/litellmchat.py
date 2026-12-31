@@ -607,11 +607,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 return length
         return None
 
-    def _supports_function_calling(self, model_name: str) -> bool:
-        return self._safe_litellm_bool_helper('supports_function_calling', model_name)
-
-    def _supports_vision(self, model_name: str) -> bool:
-        return self._safe_litellm_bool_helper('supports_vision', model_name)
+    def supports_pdf_input(self, model: requester.RuntimeLLMModel) -> bool:
+        return self._safe_litellm_bool_helper('supports_pdf_input', model.model_entity.name)
 
     def _supports_reasoning(self, model_name: str) -> bool:
         return self._safe_litellm_bool_helper('supports_reasoning', model_name)
@@ -721,6 +718,13 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     def _known_reasoning_levels(self, model_name: str, family: str) -> list[str] | None:
         normalized_name = model_name.lower().rsplit('/', 1)[-1]
 
+        if family in ('ollama', 'ollama_chat'):
+            if normalized_name.startswith('gpt-oss'):
+                return ['provider_default', 'disabled', 'low', 'medium', 'high']
+            if normalized_name.startswith('qwen3'):
+                return ['provider_default', 'disabled', 'enabled']
+        if family == 'volcengine' and normalized_name.startswith('doubao-seed'):
+            return ['provider_default', 'disabled', 'enabled']
         if family == 'minimax':
             return minimax.reasoning_levels(normalized_name)
 
@@ -807,12 +811,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
     def get_reasoning_capabilities(self, model: requester.RuntimeLLMModel) -> dict[str, typing.Any]:
         model_name = model.model_entity.name
-        abilities = model.model_entity.abilities or []
         detected = self._supports_reasoning(model_name)
-        declared = 'reasoning' in abilities
         family = self._reasoning_family(model_name, model)
         known_levels = self._known_reasoning_levels(model_name, family)
-        supported = detected or declared or known_levels is not None
+        supported = detected or known_levels is not None
         if not supported:
             return reasoning.default_reasoning_capabilities()
 
@@ -849,7 +851,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         capabilities = {
             'supported': True,
             'levels': list(dict.fromkeys(levels)),
-            'source': 'litellm' if detected else ('provider' if known_levels is not None else 'manual'),
+            'source': 'litellm' if detected else 'provider',
         }
         if family == 'qwen' and 'disabled' in capabilities['levels'] and 'enabled' not in capabilities['levels']:
             capabilities['legacy_levels'] = ['enabled']
@@ -963,21 +965,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return None
         if kind == 'embedding':
             return {**item, 'type': 'embedding'}
-        capabilities = item.get('capabilities') if isinstance(item.get('capabilities'), dict) else {}
-        modalities = item.get('modalities') if isinstance(item.get('modalities'), dict) else {}
         limit = item.get('limit') if isinstance(item.get('limit'), dict) else {}
-
-        def supported(name):
-            value = capabilities.get(name)
-            return isinstance(value, dict) and value.get('supported') is True
-
-        inputs = modalities.get('input') if isinstance(modalities.get('input'), list) else []
         return {
             **item,
             'type': 'llm',
-            'supports_function_calling': supported('tools'),
-            'supports_reasoning': supported('reasoning'),
-            'supports_vision': any(isinstance(v, str) and v.startswith('image/') for v in inputs),
             'context_length': limit.get('context'),
         }
 
@@ -994,26 +985,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         }
 
         if model_type == 'llm':
-            abilities = []
-            if (model_payload and model_payload.get('supports_function_calling') is True) or (
-                self._supports_function_calling(model_id)
-            ):
-                abilities.append('func_call')
-            supports_provider_reported_vision = bool(
-                model_payload
-                and (model_payload.get('supports_image_in') is True or model_payload.get('supports_vision') is True)
-            )
-            if supports_provider_reported_vision or self._supports_vision(model_id):
-                abilities.append('vision')
-            supports_provider_reported_reasoning = bool(
-                model_payload and model_payload.get('supports_reasoning') is True
-            )
-            family = self._reasoning_family(model_id)
-            supports_known_reasoning = self._known_reasoning_levels(model_id, family) is not None
-            if supports_provider_reported_reasoning or supports_known_reasoning or self._supports_reasoning(model_id):
-                abilities.append('reasoning')
-            scanned_model['abilities'] = abilities
-
             context_length = self._context_length_from_scan_payload(model_payload)
             if context_length is None:
                 context_length = self._safe_context_length(model_id)
@@ -1028,7 +999,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         reasoning_family: str = '',
         include_reasoning_context: bool = True,
         model_name: str | None = None,
-        pdf_input_declared: bool = False,
+        pdf_supported: bool | None = None,
     ) -> list[dict]:
         """Convert LangBot messages to LiteLLM/OpenAI format."""
         req_messages = []
@@ -1108,9 +1079,13 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     if isinstance(part, dict) and part.get('type') in ('file_base64', 'file_url'):
                         file_data = part.get('file_base64') or part.get('file_url')
                         if isinstance(file_data, str) and file_data.startswith('data:application/pdf;base64,'):
-                            supported = pdf_input_declared or (
-                                model_name is not None
-                                and self._safe_litellm_bool_helper('supports_pdf_input', model_name)
+                            supported = (
+                                pdf_supported
+                                if pdf_supported is not None
+                                else (
+                                    model_name is not None
+                                    and self._safe_litellm_bool_helper('supports_pdf_input', model_name)
+                                )
                             )
                             if not supported:
                                 raise errors.RequesterError(
@@ -1552,6 +1527,13 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 retryable=False,
                 **metadata,
             ) from e
+        if status in (400, 415, 422) and upstream_code == 'unsupported_pdf_input':
+            raise errors.RequesterError(
+                t('The selected model does not support native PDF input; read the PDF as text instead.'),
+                code='unsupported_pdf_input',
+                retryable=False,
+                **metadata,
+            ) from e
         mappings = (
             (litellm.ContextWindowExceededError, 'context_length', t('Context length exceeded'), False),
             (litellm.AuthenticationError, 'authentication', t('Invalid API key'), False),
@@ -1708,14 +1690,14 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         model = scoped_model
         reasoning_family = self._reasoning_family(model.model_entity.name, model)
         reasoning_level = self._reasoning_level(model)
-        pdf_input_declared = 'pdf_input' in (model.model_entity.abilities or [])
+        pdf_supported = self.supports_pdf_input(model)
         message_key = (
             'messages',
             id(messages),
             reasoning_family,
             reasoning_level != 'disabled',
             model.model_entity.name,
-            pdf_input_declared,
+            pdf_supported,
         )
         if cache_preparation and message_key in state.prepared:
             req_messages = copy.deepcopy(state.prepared[message_key])
@@ -1726,7 +1708,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 reasoning_family=reasoning_family,
                 include_reasoning_context=reasoning_level != 'disabled',
                 model_name=model.model_entity.name,
-                pdf_input_declared=pdf_input_declared,
+                pdf_supported=pdf_supported,
             )
             if cache_preparation:
                 state.prepared[message_key] = copy.deepcopy(req_messages)
@@ -1832,7 +1814,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             reasoning_family=self._reasoning_family(model.model_entity.name, model),
             include_reasoning_context=reasoning_config['level'] != 'disabled',
             model_name=model.model_entity.name,
-            pdf_input_declared='pdf_input' in (model.model_entity.abilities or []),
+            pdf_supported=self.supports_pdf_input(model),
         )
         chat_provider = self._chat_provider(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)

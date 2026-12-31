@@ -67,7 +67,7 @@ Artifact の削除は、配信済みのプラットフォームファイルや�
 
 ## MCP
 
-ネイティブPDF入力には信頼できるモデル能力情報が必要です。提供元がPDF対応を確認済みでも能力カタログにない別名の場合、管理者はモデルの既存の `abilities` に `pdf_input` を指定できます。宣言がなく能力が不明な場合、ネイティブPDFは明示的に拒否されますが、テキストモードは利用できます。
+ネイティブ PDF 入力はプロバイダーの仕様とモデルのメタデータに基づきます。対応が不明な別名では `auto` または `text` を使用してください。モデル出力前にネイティブ PDF が明示的に拒否され、今回の添付 PDF を一つに特定できる場合、LocalAgent は権限を再確認し、上限内で抽出したテキストを使って同じモデルで一度だけ再試行します。画像とレイアウトは保持されません。再開後はファイルを選び直してください。
 
 組み込み `/mcp` サーバーは、同じ所有者と権限のチェックを適用する `create_artifact`、`get_artifact`、`read_artifact`、`retain_artifact`、`release_artifact`、`delete_artifact` を提供します。作成には `filename`、`content_base64`、任意の `mime_type` と `ttl_seconds` を渡します。読み取りには `artifact_id` と任意の `max_bytes` を渡し、base64 とメタデータを受け取ります。
 

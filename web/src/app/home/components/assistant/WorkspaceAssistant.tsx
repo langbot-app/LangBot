@@ -143,7 +143,6 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
           const usableModels = models.filter(
             (model) =>
               !!model.uuid?.trim() &&
-              model.abilities?.includes('func_call') &&
               (model.provider?.requester !==
                 LANGBOT_MODELS_PROVIDER_REQUESTER ||
                 (userInfo?.account_type === 'space' &&
@@ -1968,7 +1967,6 @@ function AssistantPanel({
                             ref: () => {},
                             disabled: false,
                           }}
-                          requiredModelAbility="func_call"
                           compactModelSelector
                           selectedModelLabel={modelName}
                         />

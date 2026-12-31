@@ -562,7 +562,6 @@ function providerModelList() {
           name: 'Mock Provider',
           requester: 'mock-provider',
         },
-        abilities: ['func_call'],
       },
     ],
   };

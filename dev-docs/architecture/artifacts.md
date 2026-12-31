@@ -133,7 +133,7 @@ Errors: missing, deleted and unauthorized asset IDs return 404 without disclosin
 
 ## Acceptance
 
-Native PDF uses LiteLLM capability metadata or the administrator's explicit `pdf_input` model ability for a provider-confirmed alias. Unknown capability without that declaration fails explicitly. Content reads charge source materialization once per attachment, and separately cap cumulative returned content at the run read budget; the legacy raw-byte API continues to charge each full read.
+Native PDF requires provider confirmation from protocol or metadata. Unknown aliases should use `auto` or `text`. A structured `unsupported_pdf_input` refusal before output allows LocalAgent one same-model retry with bounded text for a uniquely identified, authorized native PDF read from this run. No images or layout survive extraction. A restored summary alone never authorizes another read. Content reads charge source materialization once per attachment, and separately cap cumulative returned content at the run read budget; the legacy raw-byte API continues to charge each full read.
 
 Exercise authenticated HTTP and MCP against real persistence: byte-for-byte upload/download and digest, principal and Workspace isolation, limited permissions, expiry, retain/release/delete, malformed and excessive inputs, cancellation, GC concurrency and cleanup failure. PostgreSQL/MinIO acceptance includes restricted-role RLS and a second Core/restart reading persistent assets without shared cache roots. See [cross-component testing](../CROSS_COMPONENT_TESTING.md). A successful base64 transfer does not establish model understanding of an image or PDF.
 
@@ -192,7 +192,7 @@ and media payload bytes. Every continuation reauthorizes the source even when
 its materialization was previously charged. The legacy text path is unchanged.
 Structured binary results must go through the shared Artifact reader and existing
 model content adapters; a base64-bearing ordinary string is not model media input.
-Native PDF capability checks and the lack of page rendering remain unchanged.
+PDF page rendering remains unavailable.
 See the [phase-four acceptance handoff](../review/artifact-phase4/README.md) for
 verification boundaries; documented behavior alone is not acceptance evidence.
 

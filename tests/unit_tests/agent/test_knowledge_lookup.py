@@ -137,7 +137,7 @@ async def test_retrieve_grant_enables_search_and_read_without_listing():
     api = _api(knowledge_bases=[_base('a', 'retrieve'), _base('b', 'retrieve')])
     api.retrieve_knowledge.side_effect = [RuntimeError('private provider details'), [{'id': 'hit', 'content': 'ok'}]]
     tool = _tool(api, _config('a', 'b'))
-    assert tool.parameters['properties']['action']['enum'] == ['search', 'read']
+    assert tool.parameters['properties']['action']['enum'] == ['search', 'read', 'read_figure']
     assert 'chunk_id' in tool.parameters['properties']
     assert 'error' in await tool.func(action='list')
     api.read_knowledge_base = AsyncMock(return_value={'items': [{'text': 'passage'}]})
@@ -199,3 +199,39 @@ async def test_subset_is_validated_before_any_lookup():
     assert [c.kwargs['kb_id'] for c in api.retrieve_knowledge.await_args_list] == ['c', 'a']
     assert result['failed_kb_ids'] == ['a']
     assert result['results'][0]['text'] == 'only C'
+
+
+async def test_read_figure_requires_active_lookup_grant_and_current_offer(monkeypatch):
+    from langbot.pkg.agent.runner import knowledge_lookup, knowledge_tools
+
+    config = _config('kb')
+    tool = lookup_tool(config, [_base('kb', 'retrieve')], ['call'])
+    assert 'read_figure' in tool['parameters']['properties']['action']['enum']
+    session = {
+        'run_id': 'run',
+        'authorization': {'workspace_id': 'workspace', 'knowledge_config': config, 'resources': {'tools': [tool]}},
+        'figure_offers': {'fig-current': ('kb', 'file', 1, 'artifact')},
+    }
+    registry = SimpleNamespace(get=AsyncMock(return_value=session), is_resource_allowed=lambda *args: True)
+    monkeypatch.setattr(knowledge_tools, 'get_session_registry', lambda: registry)
+    monkeypatch.setattr(knowledge_lookup, 'get_session_registry', lambda: registry)
+
+    async def choose(ref, **kwargs):
+        return await knowledge_tools.execute_knowledge_tool(
+            None,
+            SimpleNamespace(workspace_uuid='workspace'),
+            session,
+            None,
+            'knowledge',
+            {'action': 'read_figure', 'figure_ref': ref, **kwargs},
+        )
+
+    assert 'error' in await choose('fig-previous')
+    assert 'error' in await choose('fig-current', kb_id='other')
+    assert await choose('fig-current') == {'selected_figure': 'fig-current'}
+    assert session['selected_figures'] == {'fig-current'}
+    registry.is_resource_allowed = lambda *args: False
+    assert 'error' in await choose('fig-current')
+    registry.get.return_value = None
+    with pytest.raises(PermissionError):
+        await choose('fig-current')

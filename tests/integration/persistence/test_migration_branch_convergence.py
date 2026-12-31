@@ -283,11 +283,11 @@ async def _assert_merged_schema_and_data(engine, source):
         assert await conn.scalar(sa.text('SELECT COUNT(*) FROM workspace_memberships')) == 1
         assert await conn.scalar(sa.text('SELECT name FROM model_providers')) == 'Fixture provider'
         models = await conn.run_sync(lambda sync: sa.Table('llm_models', sa.MetaData(), autoload_with=sync))
+        assert 'abilities' not in models.c
         model = (
             await conn.execute(
                 sa.select(
                     models.c.name,
-                    models.c.abilities,
                     models.c.extra_args,
                     models.c.prefered_ranking,
                     models.c.reasoning_config,
@@ -296,7 +296,6 @@ async def _assert_merged_schema_and_data(engine, source):
         ).one()
         assert tuple(model) == (
             'Fixture model',
-            ['vision'],
             {'sentinel': 'preserve-model'},
             7,
             {'level': 'provider_default'},
@@ -676,3 +675,58 @@ async def test_merge_only_downgrade_preserves_both_branch_schemas(convergence_en
     await run_alembic_upgrade(engine, 'head')
     await _assert_merged_schema_and_data(engine, 'master')
     await _assert_merged_schema_and_data(engine, 'beta')
+
+
+@pytest.mark.asyncio
+async def test_model_flags_roundtrip_preserves_workspace_settings(convergence_engine):
+    engine = convergence_engine
+    from langbot.pkg.persistence.alembic_runner import run_alembic_stamp
+
+    metadata = sa.MetaData()
+    table = sa.Table(
+        'llm_models',
+        metadata,
+        sa.Column('uuid', sa.String, primary_key=True),
+        sa.Column('workspace_uuid', sa.String, nullable=False),
+        sa.Column('provider_uuid', sa.String, nullable=False),
+        sa.Column('name', sa.String, nullable=False),
+        sa.Column('abilities', sa.JSON, nullable=False),
+        sa.Column('reasoning_config', sa.JSON, nullable=False),
+        sa.Column('extra_args', sa.JSON, nullable=False),
+        sa.Column('context_length', sa.Integer),
+        sa.Column('prefered_ranking', sa.Integer),
+    )
+    rows = [
+        dict(
+            uuid=f'm{i}',
+            workspace_uuid=f'workspace-{i % 2}',
+            provider_uuid=f'provider-{i % 2}',
+            name=f'model-{i}',
+            abilities=flags,
+            reasoning_config={'level': 'high'},
+            extra_args={'temperature': 0.3},
+            context_length=32000,
+            prefered_ranking=i,
+        )
+        for i, flags in enumerate([[], ['vision'], ['vision', 'func_call'], ['reasoning', 'pdf_input', 'legacy']])
+    ]
+    async with engine.begin() as conn:
+        await conn.run_sync(metadata.create_all)
+        await conn.execute(table.insert(), rows)
+    await run_alembic_stamp(engine, '0081_editor_revisions')
+    for target in (
+        '0082_drop_model_abilities',
+        '0082_drop_model_abilities',
+        '0081_editor_revisions',
+        '0082_drop_model_abilities',
+    ):
+        rollback = target == '0081_editor_revisions'
+        await (run_alembic_downgrade if rollback else run_alembic_upgrade)(engine, target)
+        async with engine.connect() as conn:
+            current = await conn.run_sync(lambda sync: sa.Table('llm_models', sa.MetaData(), autoload_with=sync))
+            assert ('abilities' in current.c) == rollback
+            actual = (await conn.execute(sa.select(current).order_by(current.c.uuid))).mappings().all()
+            expected = [{k: v for k, v in row.items() if k != 'abilities'} for row in rows]
+            if rollback:
+                expected = [dict(row, abilities=[]) for row in expected]
+            assert actual == expected

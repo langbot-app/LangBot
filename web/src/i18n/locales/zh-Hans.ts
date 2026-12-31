@@ -1603,7 +1603,6 @@ const zhHans = {
     modelName: '模型名称',
     modelProvider: '模型提供商',
     modelBaseURL: '基础 URL',
-    modelAbilities: '模型能力',
     saveSuccess: '保存成功',
     saveError: '保存失败：',
     createSuccess: '创建成功',
@@ -1624,10 +1623,6 @@ const zhHans = {
     scanURLDescription:
       '当模型扫描接口与模型调用接口不是同一个地址时，在这里填写实际的模型列表接口。',
     apiKey: 'API Key',
-    abilities: '能力',
-    selectModelAbilities: '选择模型能力',
-    visionAbility: '视觉能力',
-    functionCallAbility: '函数调用',
     reasoningAbility: '思考能力',
     reasoningLevel: '思考档位',
     reasoningLevels: {

@@ -1474,7 +1474,6 @@ test('the chosen model stays chosen until it is gone', async ({ page }) => {
           models: offered.map(([uuid, name]) => ({
             uuid,
             name,
-            abilities: ['func_call'],
             provider: { uuid: 'p', name: 'Provider', requester: 'openai' },
           })),
         },
@@ -2742,7 +2741,6 @@ async function useLangBotModels(page: import('@playwright/test').Page) {
                 name: 'LangBot Models',
                 requester: 'space-chat-completions',
               },
-              abilities: ['func_call'],
             },
           ],
         },

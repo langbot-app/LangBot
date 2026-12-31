@@ -36,7 +36,7 @@ Open the bot, select the Chat you created, save and make sure the bot is enabled
 Press **Start** in a private chat with the bot and send a message. In groups, the message must match the trigger rules in the bot's message policy (for example, mention the bot or reply to it).
 
 ## Troubleshooting
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - Only one running instance may poll a token. If replies are missing, make sure the same bot is not enabled in another LangBot instance or script.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.
 

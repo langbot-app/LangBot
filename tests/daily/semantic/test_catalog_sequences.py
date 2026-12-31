@@ -178,6 +178,7 @@ class Catalog(RuleBasedStateMachine):
     async def _check(self):
         rows = await self.ap.llm_model_service.get_llm_models(CTX)
         assert len(rows) == len(self.saved)
+        assert all('abilities' not in row and 'llm_abilities' not in row for row in rows)
         assert {r['uuid']: (r['provider_uuid'], r['name']) for r in rows} == self.saved
         available = await self.invoke('get_llm_models', {}, {})
         assert sorted(available['llm_models']) == sorted(self.saved)

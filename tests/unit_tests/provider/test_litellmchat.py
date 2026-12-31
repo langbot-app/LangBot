@@ -25,7 +25,6 @@ class MockRuntimeModel:
         self.model_entity = Mock()
         self.model_entity.name = model_name
         self.model_entity.extra_args = {}
-        self.model_entity.abilities = []
         self.provider = Mock()
         self.provider.token_mgr = Mock()
         self.provider.token_mgr.get_token = Mock(return_value=api_key)
@@ -1579,8 +1578,8 @@ class TestScanModels:
             assert len(embedding_models) == 1
 
     @pytest.mark.asyncio
-    async def test_scan_models_enriches_llm_abilities_and_context_length(self):
-        """Scanned LLM models get LiteLLM-derived abilities and context length."""
+    async def test_scan_models_preserves_llm_context_length(self):
+        """Scanned LLM models get LiteLLM-derived context length."""
         requester = litellmchat.LiteLLMRequester(
             ap=Mock(),
             config={
@@ -1588,8 +1587,6 @@ class TestScanModels:
                 'timeout': 60,
             },
         )
-        requester._supports_function_calling = Mock(side_effect=lambda model_id: model_id == 'gpt-4o')
-        requester._supports_vision = Mock(side_effect=lambda model_id: model_id == 'gpt-4o')
         requester._supports_reasoning = Mock(side_effect=lambda model_id: model_id == 'o3')
         requester._safe_context_length = Mock(side_effect=lambda model_id: 128000 if model_id == 'gpt-4o' else None)
 
@@ -1613,9 +1610,9 @@ class TestScanModels:
             result = await requester.scan_models(api_key='test-key')
 
         by_id = {model['id']: model for model in result['models']}
-        assert by_id['gpt-4o']['abilities'] == ['func_call', 'vision']
+        assert 'abilities' not in by_id['gpt-4o']
         assert by_id['gpt-4o']['context_length'] == 128000
-        assert by_id['o3']['abilities'] == ['reasoning']
+        assert 'abilities' not in by_id['o3']
         assert by_id['text-embedding-3-small']['type'] == 'embedding'
         assert by_id['bge-reranker-v2']['type'] == 'rerank'
 
@@ -1629,8 +1626,6 @@ class TestScanModels:
                 'timeout': 60,
             },
         )
-        requester._supports_function_calling = Mock(return_value=False)
-        requester._supports_vision = Mock(return_value=False)
         requester._safe_context_length = Mock(return_value=None)
 
         mock_response = Mock()
@@ -1683,7 +1678,7 @@ class TestScanModels:
             assert requester._safe_context_length('gpt-4o') == 128000
 
     def test_litellm_bool_helper_tries_moonshot_metadata_alias(self):
-        """OpenAI-compatible Moonshot endpoints still use Moonshot metadata for abilities."""
+        """OpenAI-compatible Moonshot endpoints still use Moonshot metadata for reasoning."""
         requester = litellmchat.LiteLLMRequester(
             ap=Mock(),
             config={
@@ -1692,16 +1687,16 @@ class TestScanModels:
             },
         )
 
-        with patch.object(litellmchat.litellm, 'supports_function_calling') as mock_supports_function_calling:
-            mock_supports_function_calling.side_effect = lambda model, custom_llm_provider=None: (
+        with patch.object(litellmchat.litellm, 'supports_reasoning') as mock_supports_reasoning:
+            mock_supports_reasoning.side_effect = lambda model, custom_llm_provider=None: (
                 model == 'moonshot/kimi-k2.6' and custom_llm_provider is None
             )
 
-            assert requester._supports_function_calling('kimi-k2.6') is True
+            assert requester._supports_reasoning('kimi-k2.6') is True
 
     @pytest.mark.asyncio
-    async def test_scan_models_uses_provider_payload_for_vision_ability(self):
-        """Provider-supplied vision support is used when scanning models."""
+    async def test_scan_models_omits_provider_vision_flags(self):
+        """Provider metadata does not add model flags."""
         requester = litellmchat.LiteLLMRequester(
             ap=Mock(),
             config={
@@ -1709,8 +1704,6 @@ class TestScanModels:
                 'timeout': 60,
             },
         )
-        requester._supports_function_calling = Mock(return_value=False)
-        requester._supports_vision = Mock(return_value=False)
         requester._safe_context_length = Mock(return_value=None)
 
         mock_response = Mock()
@@ -1732,7 +1725,7 @@ class TestScanModels:
 
             result = await requester.scan_models(api_key='test-key')
 
-        assert result['models'][0]['abilities'] == ['vision']
+        assert 'abilities' not in result['models'][0]
 
     def test_safe_context_length_falls_back_for_deepseek_v4_models(self):
         """DeepSeek V4 API ids have a known 1M context even before LiteLLM maps them."""
@@ -1896,3 +1889,13 @@ class TestGeminiNativeRouting:
             headers={'Authorization': 'Bearer test-key'},
         )
         assert [model['id'] for model in result['models']] == ['gemini-2.5-flash']
+
+
+@pytest.mark.parametrize('code', ['unsupported_pdf_input', 'bad_request'])
+def test_native_pdf_refusal_requires_explicit_upstream_code(code):
+    requester = litellmchat.LiteLLMRequester(ap=Mock(), config={})
+    error = litellm.BadRequestError(message='unsupported_pdf_input', model='alias', llm_provider='openai')
+    error.body = {'error': {'code': code}}
+    with pytest.raises(errors.RequesterError) as failure:
+        requester._handle_litellm_error(error)
+    assert failure.value.code == code

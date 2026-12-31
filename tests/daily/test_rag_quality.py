@@ -100,7 +100,7 @@ def test_rerank_revised_policy(installed_rag, runner_e2e_tmpdir, mock_llm, fallb
         api_keys=['fixture'],
     )['uuid']
     embedding = post('provider/models/embedding', name='mock-embedding', provider_uuid=provider)['uuid']
-    ranker = post('provider/models/llm', name='ranker', provider_uuid=provider, abilities=[])['uuid']
+    ranker = post('provider/models/llm', name='ranker', provider_uuid=provider)['uuid']
     kb = post(
         'knowledge/bases',
         name=f'Returns {label}',
@@ -120,7 +120,7 @@ def test_rerank_revised_policy(installed_rag, runner_e2e_tmpdir, mock_llm, fallb
     document = post(base + '/documents', name='headsets.md', markdown=policy)
 
     def ask(name, expected, stale):
-        model = post('provider/models/llm', name=name, provider_uuid=provider, abilities=[])['uuid']
+        model = post('provider/models/llm', name=name, provider_uuid=provider)['uuid']
         config = {
             'model': {'primary': model},
             'knowledge-bases': [kb],

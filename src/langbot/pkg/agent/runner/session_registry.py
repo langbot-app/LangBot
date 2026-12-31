@@ -90,6 +90,8 @@ class AgentRunSession(typing.TypedDict):
     authorization: RunAuthorizationSnapshot
     status: AgentRunSessionStatus
     reply_streams: typing.Any
+    figure_offers: typing.NotRequired[dict[str, tuple[str, str, int, str]]]
+    selected_figures: typing.NotRequired[set[str]]
     steering_queue: list[SteeringQueueItem]
     processor_type: typing.NotRequired[str | None]
     processor_id: typing.NotRequired[str | None]

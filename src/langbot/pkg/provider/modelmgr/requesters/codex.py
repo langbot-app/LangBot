@@ -481,16 +481,10 @@ class CodexRequester(requester.ProviderAPIRequester):
                         if not isinstance(name, str) or not name or item.get('visibility') == 'hide':
                             continue
                         modalities = item.get('input_modalities') or ['text']
-                        abilities = ['func_call']
-                        if 'image' in modalities:
-                            abilities.append('vision')
-                        if item.get('supported_reasoning_levels'):
-                            abilities.append('reasoning')
                         result[name] = {
                             'id': name,
                             'name': name,
                             'type': 'llm',
-                            'abilities': abilities,
                             'display_name': item.get('display_name'),
                             'description': item.get('description'),
                             'context_length': item.get('context_window'),

@@ -1105,7 +1105,6 @@ class TestPostgreSQLTenantRuntime:
                                 workspace_uuid=workspace_uuid,
                                 name='Capacity LLM',
                                 provider_uuid=provider_uuid,
-                                abilities=[],
                                 extra_args={},
                             ),
                             persistence_model.EmbeddingModel(

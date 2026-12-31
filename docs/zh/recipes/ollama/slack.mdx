@@ -47,7 +47,7 @@ Socket Mode 下 LangBot 主动连接 Slack，不需要公网事件地址；Webho
 
 ## 常见问题排查
 
-- 小型本地模型的工具调用能力可能较弱；不支持函数调用的模型请不要勾选 **工具调用**。
+- 本地模型不支持函数调用时，请在 Agent 设置中禁用工具。
 - 不要把 App Configuration 的 Access/Refresh Token 填进 App-Level Token 字段，这里需要同一个应用的 `xapp-` Token。
 - App-Level Token 不要开启 Token rotation。
 - 在 WebUI 的 **监控** 页面可以看到每条消息、每次聊天运行和错误详情。

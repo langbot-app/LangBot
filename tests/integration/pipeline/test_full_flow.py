@@ -147,7 +147,6 @@ def pipeline_app():
     mock_model.model_entity = Mock()
     mock_model.model_entity.uuid = 'test-model-uuid'
     mock_model.model_entity.name = 'test-model'
-    mock_model.model_entity.abilities = ['func_call', 'vision']
     app.model_mgr.get_model_by_uuid = AsyncMock(return_value=mock_model)
 
     # Tool manager mock

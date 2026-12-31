@@ -63,8 +63,6 @@ class ModelContext(typing.TypedDict, total=False):
     """Request budgeting hints, never grants."""
 
     context_window_tokens: int
-    supports_tools: bool
-    tool_names: list[str]
 
 
 def model_context(entity: typing.Any) -> ModelContext:
@@ -74,9 +72,6 @@ def model_context(entity: typing.Any) -> ModelContext:
         window = int(window)
     if isinstance(window, int) and not isinstance(window, bool) and window > 0:
         hints['context_window_tokens'] = window
-    abilities = getattr(entity, 'abilities', None)
-    if isinstance(abilities, list):
-        hints['supports_tools'] = 'func_call' in abilities
     return hints
 
 
@@ -400,7 +395,7 @@ class RunnerContextBuilder:
             models = [item.copy() for item in resources['models']]
             for item in models:
                 hints = item.pop('_context', None)
-                if hints and self._is_llm_model_resource(item):
+                if hints is not None and self._is_llm_model_resource(item):
                     model_contexts[item['model_id']] = hints
             resources = {**resources, 'models': models}
 

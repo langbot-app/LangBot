@@ -80,7 +80,6 @@ async function fixture(page: Page, requester = 'openai', empty = false) {
                 name: `Fixture ${type} model`,
                 provider_uuid: provider.uuid,
                 provider,
-                abilities: [],
                 extra_args: {},
               },
             ],

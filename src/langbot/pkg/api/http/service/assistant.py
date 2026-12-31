@@ -691,8 +691,6 @@ class AssistantService:
             model = await self.ap.model_mgr.get_model_by_uuid(
                 ExecutionContext.from_request(context), recommended['uuid']
             )
-            if 'func_call' not in (model.model_entity.abilities or []):
-                raise ValueError('Recommended model does not support tools')
             return {'uuid': recommended['uuid'], 'name': model.model_entity.name}
         except Exception as exc:
             raise AssistantError('model_unavailable', 503) from exc
@@ -1008,8 +1006,6 @@ class AssistantService:
                     selected_model = await self.ap.model_mgr.get_model_by_uuid(
                         ExecutionContext.from_request(context), model_uuid
                     )
-                    if 'func_call' not in (selected_model.model_entity.abilities or []):
-                        raise ValueError('Model does not support tool calls')
                 except Exception as exc:
                     raise AssistantError('model_unavailable', 400) from exc
             result = await self.ap.persistence_mgr.execute_async(
@@ -1109,8 +1105,6 @@ class AssistantService:
                         model = selected_model or await self.ap.model_mgr.get_model_by_uuid(
                             execution, conversation['model_uuid']
                         )
-                        if 'func_call' not in (model.model_entity.abilities or []):
-                            raise ValueError('Recommended model does not support tool calls')
                         conversation['model_name'] = model.model_entity.name
                     except Exception:
                         await self._save(context, conversation, 'failed', 'model_unavailable')

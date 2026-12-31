@@ -119,16 +119,12 @@ class AgentRunAssembler:
         def model_context(model_id: str) -> ContextCompactor:
             hints = contexts.get(model_id, {})
             level = levels.get(model_id, "provider_default")
-            funcs = tools
-            if hints.get("supports_tools") is False:
-                names = hints.get("tool_names", ())
-                funcs = [tool for tool in tools if tool.name in names]
             return ContextCompactor(
                 ContextBudget.from_context(self.ctx, hints),
                 summarizer=LLMContextSummarizer(
                     self.api, model_id, record_usage=usage.record, remove_think=remove_think, reasoning_level=level
                 ),
-                token_counter=HostContextTokenCounter(self.api, model_id, funcs, reasoning_level=level),
+                token_counter=HostContextTokenCounter(self.api, model_id, tools, reasoning_level=level),
             )
 
         primary = model_context(model_ids[0])

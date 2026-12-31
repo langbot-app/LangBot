@@ -67,7 +67,7 @@ PDF 结构化读取（包括原生模式）会拒绝损坏或受密码保护的�
 
 ## MCP
 
-原生 PDF 需要可信的模型能力信息；对于已由供应商确认支持、但能力目录尚未识别的模型别名，可由管理员在模型的现有 `abilities` 字段中声明 `pdf_input`。未声明且能力未知时会明确拒绝原生 PDF，仍可使用文本模式。
+原生 PDF 输入由供应商协议和模型元数据决定。自定义别名无法确认支持时，请使用 `auto` 或 `text`。如果在模型输出前收到明确的原生 PDF 拒绝，且能定位本轮唯一的 PDF，LocalAgent 会重新校验附件权限，限量提取文本并用同一模型重试一次。提取的文本不保留排版和图片。运行恢复后请重新选择文件。
 
 内置 `/mcp` 服务提供 `create_artifact`、`get_artifact`、`read_artifact`、`read_artifact_content`、`retain_artifact`、`release_artifact` 和 `delete_artifact`，使用相同的归属及权限检查。创建参数为 `filename`、`content_base64`，以及可选的 `mime_type` 和 `ttl_seconds`。原始读取参数为 `artifact_id` 及可选的 `max_bytes`，返回 base64 和元信息。`read_artifact_content` 沿用 HTTP `/read` 的读取参数，返回原生 MCP 文本、图片或嵌入 PDF 内容，不把 base64 放入普通文本。对应 Workspace 操作为 `artifact.read_content`。
 

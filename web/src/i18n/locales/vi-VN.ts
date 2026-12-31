@@ -1702,7 +1702,6 @@ const viVN = {
     modelName: 'Tên mô hình',
     modelProvider: 'Nhà cung cấp mô hình',
     modelBaseURL: 'URL cơ sở',
-    modelAbilities: 'Khả năng mô hình',
     saveSuccess: 'Lưu thành công',
     saveError: 'Lưu thất bại: ',
     createSuccess: 'Tạo thành công',
@@ -1723,10 +1722,6 @@ const viVN = {
     scanURLDescription:
       'Điền điểm cuối danh sách mô hình thực tế khi quét mô hình không sử dụng cùng địa chỉ với việc gọi mô hình.',
     apiKey: 'API Key',
-    abilities: 'Khả năng',
-    selectModelAbilities: 'Chọn khả năng mô hình',
-    visionAbility: 'Khả năng thị giác',
-    functionCallAbility: 'Gọi hàm',
     reasoningAbility: 'Khả năng suy luận',
     reasoningLevel: 'Mức độ suy luận',
     reasoningLevels: {

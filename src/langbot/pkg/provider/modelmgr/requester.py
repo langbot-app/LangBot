@@ -18,6 +18,7 @@ import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 from . import token
 from . import reasoning
 from . import request_policy
+from .errors import RequesterError
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
 
@@ -136,6 +137,15 @@ class RuntimeProvider:
             raise WorkspaceInvariantError('LLM invocation requires an ExecutionContext when query is absent')
         return execution_context
 
+    def _validate_reasoning(self, model, extra_args):
+        config = reasoning.resolve_reasoning_config(model, extra_args)
+        if config['level'] != 'provider_default':
+            reasoning.validate_reasoning_config(config, model.model_entity.extra_args)
+            reasoning.validate_reasoning_config(config, extra_args)
+            reasoning.validate_reasoning_capabilities(
+                config, self.requester.get_reasoning_capabilities(model), model.model_entity.name
+            )
+
     def _call_state(self, query, model, extra_args, context):
         config = getattr(self.requester, 'requester_cfg', {})
         policy = request_policy.RequestPolicy.resolve(config, model.model_entity.extra_args, extra_args)
@@ -215,6 +225,7 @@ class RuntimeProvider:
         """Preserve the legacy Message return while owning retries and deadlines."""
         context = self._resolve_llm_execution_context(query, execution_context)
         self._validate_invocation(model, context)
+        self._validate_reasoning(model, extra_args)
         state = self._call_state(query, model, extra_args, context)
         status, error = 'success', None
         produced_output: bool | None = None
@@ -275,6 +286,7 @@ class RuntimeProvider:
         """Never retry after a raw upstream event or a legacy adapter chunk."""
         context = self._resolve_llm_execution_context(query, execution_context)
         self._validate_invocation(model, context)
+        self._validate_reasoning(model, extra_args)
         state = self._call_state(query, model, extra_args, context)
         status, error = 'success', None
         produced_output = False
@@ -327,6 +339,9 @@ class RuntimeProvider:
                     state.mark('response_completed_ms')
                     return
                 except Exception as exc:
+                    # Some providers emit raw events (e.g. hidden reasoning) before a visible SDK chunk.
+                    if state.raw_started and isinstance(exc, RequesterError) and exc.code == 'unsupported_pdf_input':
+                        exc.phase = 'stream_started'
                     if not await state.retry(exc):
                         raise
         except (asyncio.CancelledError, GeneratorExit):
@@ -720,10 +735,10 @@ class ProviderAPIRequester(metaclass=abc.ABCMeta):
 
     def get_reasoning_capabilities(self, model: RuntimeLLMModel) -> dict[str, typing.Any]:
         """Return normalized reasoning controls supported by a model."""
-        return reasoning.default_reasoning_capabilities(
-            supported='reasoning' in (model.model_entity.abilities or []),
-            source='manual' if 'reasoning' in (model.model_entity.abilities or []) else 'unknown',
-        )
+        return reasoning.default_reasoning_capabilities()
+
+    def supports_pdf_input(self, model: RuntimeLLMModel) -> bool:
+        return False
 
     @abc.abstractmethod
     async def invoke_llm(

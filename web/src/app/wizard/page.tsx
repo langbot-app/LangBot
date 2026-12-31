@@ -1024,7 +1024,6 @@ export default function WizardPage() {
           const model = await backendClient.createProviderLLMModel({
             name: ownModelSelection.model.name,
             provider_uuid: ownModelSelection.providerUuid,
-            abilities: ownModelSelection.model.abilities ?? [],
             reasoning_config: { level: 'provider_default' },
             context_length: ownModelSelection.model.context_length ?? null,
             extra_args: {},

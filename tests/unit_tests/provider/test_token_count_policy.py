@@ -13,10 +13,9 @@ from tests.unit_tests.provider.test_reasoning_control import _requester, _runtim
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('abilities', [[], ['reasoning']])
-async def test_count_ignores_unsupported_reasoning_without_reading_credentials(monkeypatch, abilities):
+async def test_count_ignores_unsupported_reasoning_without_reading_credentials(monkeypatch):
     request = _requester('anthropic')
-    model = _runtime_model(request, name='claude-sonnet-5', abilities=abilities)
+    model = _runtime_model(request, name='claude-sonnet-5')
     model.reasoning_config_override = {'level': 'minimal'}
     model.provider.token_mgr.get_token = Mock(side_effect=AssertionError('Counting does not need credentials'))
     counter = Mock(return_value=13)

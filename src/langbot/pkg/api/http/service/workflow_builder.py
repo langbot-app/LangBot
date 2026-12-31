@@ -91,8 +91,7 @@ async def default_model(ap, context) -> str | None:
     chosen = await ap.llm_model_service.get_default_model(context)
     if chosen and any(model.get('uuid') == chosen for model in models):
         return chosen
-    capable = [model for model in models if 'func_call' in (model.get('abilities') or [])]
-    return (capable or models or [{}])[0].get('uuid')
+    return (models or [{}])[0].get('uuid')
 
 
 async def _expand_agent(ap, context, config, stored, model_uuid) -> dict:

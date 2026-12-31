@@ -1713,7 +1713,6 @@ const jaJP = {
     modelName: 'モデル名',
     modelProvider: 'モデルプロバイダー',
     modelBaseURL: 'ベースURL',
-    modelAbilities: 'モデル機能',
     saveSuccess: '保存に成功しました',
     saveError: '保存に失敗しました：',
     createSuccess: '作成に成功しました',
@@ -1734,10 +1733,6 @@ const jaJP = {
     scanURLDescription:
       'モデルスキャンがモデル呼び出しと同じアドレスを使用しない場合は、実際のモデルリストのエンドポイントを入力してください。',
     apiKey: 'APIキー',
-    abilities: '機能',
-    selectModelAbilities: 'モデル機能を選択',
-    visionAbility: '視覚機能',
-    functionCallAbility: '関数呼び出し',
     reasoningAbility: '推論',
     reasoningLevel: '推論レベル',
     reasoningLevels: {

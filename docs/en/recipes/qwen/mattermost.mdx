@@ -21,7 +21,7 @@ LangBot only needs to reach your Mattermost server; Mattermost does not need to 
 
 1. Create an API key in the Aliyun Bailian (DashScope) console.
 2. In LangBot, open **Models**, add an LLM model with the provider set to Aliyun Bailian (DashScope) and request URL `https://dashscope.aliyuncs.com/compatible-mode/v1`, then paste the API key and the model ID.
-3. Enable **Tool Use** if the model supports function calling; MCP tools, Skills and the sandbox need it.
+3. For MCP, Skills and sandbox tools, choose a model that supports tool calls and grant the Agent access.
 4. Use a Qwen model ID listed in Model Studio.
 
 ## 2. Create a Chat

@@ -30,13 +30,13 @@ def _preprocessor(**application_attrs):
         (
             SimpleNamespace(capabilities=SimpleNamespace(multimodal_input=True)),
             True,
-            SimpleNamespace(model_entity=SimpleNamespace(abilities=['func_call'])),
+            SimpleNamespace(model_entity=SimpleNamespace()),
             False,
         ),
         (
             SimpleNamespace(capabilities=SimpleNamespace(multimodal_input=True)),
             True,
-            SimpleNamespace(model_entity=SimpleNamespace(abilities=['vision'])),
+            SimpleNamespace(model_entity=SimpleNamespace()),
             True,
         ),
     ],
@@ -69,9 +69,9 @@ async def test_preprocessor_fallback_models_skip_sentinels_and_invalid_models():
     preprocessor = _preprocessor(model_mgr=model_mgr)
     query = text_query('hello')
 
-    assert await preprocessor._resolve_fallback_models(
-        query, ['__none__', 'model-ok', 'model-missing', '']
-    ) == ['model-ok']
+    assert await preprocessor._resolve_fallback_models(query, ['__none__', 'model-ok', 'model-missing', '']) == [
+        'model-ok'
+    ]
     assert model_mgr.get_model_by_uuid.await_count == 2
 
 

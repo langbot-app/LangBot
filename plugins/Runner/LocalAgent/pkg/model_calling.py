@@ -180,6 +180,10 @@ async def _first_response(
         try:
             return await attempt(model_id), model_id
         except Exception as exc:
+            if isinstance(exc, AgentAPIException) and exc.error.code == "unsupported_pdf_input":
+                if exc.error.details.get("stream_started"):
+                    raise ModelCallError(str(exc)) from exc
+                raise ModelCallError(str(exc), code=exc.error.code) from exc
             if is_deadline_exceeded_error(exc):
                 # A model RPC can time out before the run deadline. Only the
                 # transport timeout of this exact action permits another model.

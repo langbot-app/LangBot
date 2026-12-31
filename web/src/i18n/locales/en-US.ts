@@ -1704,7 +1704,6 @@ const enUS = {
     modelName: 'Model Name',
     modelProvider: 'Model Provider',
     modelBaseURL: 'Base URL',
-    modelAbilities: 'Model Abilities',
     saveSuccess: 'Saved successfully',
     saveError: 'Save failed: ',
     createSuccess: 'Created successfully',
@@ -1725,10 +1724,6 @@ const enUS = {
     scanURLDescription:
       'Fill in the actual model-list endpoint when model scanning does not use the same address as model invocation.',
     apiKey: 'API Key',
-    abilities: 'Abilities',
-    selectModelAbilities: 'Select model abilities',
-    visionAbility: 'Vision Ability',
-    functionCallAbility: 'Function Call',
     reasoningAbility: 'Reasoning',
     reasoningLevel: 'Reasoning level',
     reasoningLevels: {

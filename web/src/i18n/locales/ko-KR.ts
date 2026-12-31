@@ -1706,7 +1706,6 @@ const koKR = {
     modelName: '모델 이름',
     modelProvider: '모델 공급자',
     modelBaseURL: 'Base URL',
-    modelAbilities: '모델 기능',
     saveSuccess: '저장했습니다',
     saveError: '저장 실패: ',
     createSuccess: '만들었습니다',
@@ -1727,10 +1726,6 @@ const koKR = {
     scanURLDescription:
       '모델 검색 주소가 모델 호출 주소와 다르면 실제 모델 목록 엔드포인트를 입력하세요.',
     apiKey: 'API Key',
-    abilities: '기능',
-    selectModelAbilities: '모델 기능 선택',
-    visionAbility: '비전 기능',
-    functionCallAbility: '함수 호출',
     reasoningAbility: '추론',
     reasoningLevel: '추론 수준',
     reasoningLevels: {

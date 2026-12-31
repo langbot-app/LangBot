@@ -16,6 +16,7 @@ from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from langbot.pkg.api.application import ApplicationAPIException
 from langbot.pkg.api.authz import Permission
+from langbot.pkg.agent.runner.knowledge_lookup import select_figure
 from langbot.pkg.api.context import ExecutionContext
 from langbot.pkg.rag.knowledge import document_images, vision
 from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseRouterGroup
@@ -311,32 +312,56 @@ async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_b
     entry = {'content': [{'type': 'text', 'text': 'Route 39'}], 'metadata': {'file_id': doc['file_id']}}
     vision.remember_hits(query, d.kb_id, [entry])
     registry = SimpleNamespace(is_resource_allowed=lambda *args: True)
-    model = SimpleNamespace(model_entity=SimpleNamespace(abilities=['vision']))
+    session = {'run_id': 'run'}
+    can_read = True
     messages = [Message(role='tool', content=json.dumps([entry]), tool_call_id='lookup')]
 
     async def resolved():
         return await vision.with_knowledge_images(
-            d.ap, ExecutionContext.from_request(d.context), query, model, messages, {'run_id': 'run'}, registry
+            d.ap, ExecutionContext.from_request(d.context), query, messages, session, registry, can_read=can_read
         )
 
     result = await resolved()
     assert len(messages) == 1 and len(result) == 2 and result[-1].role == 'user'
-    data = result[-1].content[-1].image_base64
+    assert not any(part.image_base64 for part in result[-1].content)
+    (ref,) = session['figure_offers']
+    assert ref in result[-1].content[0].text
+    assert 'error' in select_figure({}, registry, ref)
+    before = dict(session['figure_offers'])
+    await vision.with_knowledge_images(
+        d.ap,
+        ExecutionContext.from_request(d.context),
+        query,
+        messages,
+        session,
+        registry,
+        can_read=True,
+        publish=False,
+    )
+    assert session['figure_offers'] == before
+    receipt = select_figure(session, registry, ref)
+    messages.append(Message(role='tool', content=json.dumps(receipt), tool_call_id='figure'))
+    data = (await resolved())[-1].content[-1].image_base64
     assert data.startswith('data:image/jpeg;base64,')
     preview = base64.b64decode(data.split(',', 1)[1])
     with Image.open(io.BytesIO(preview)) as image:
         assert max(image.size) <= vision.MAX_EDGE and image.getpixel((0, 0))[2] > 200
     assert 'base64' not in str(entry) and 'base64' not in messages[0].content
+    # If compaction drops the receipt, the same passage must no longer inject media.
+    messages.pop()
+    assert not any(part.image_base64 for part in (await resolved())[-1].content)
+    assert not session['selected_figures']
     registry.is_resource_allowed = lambda *args: False
+    assert 'error' in select_figure(session, registry, ref)
     assert await resolved() is messages
     registry.is_resource_allowed = lambda *args: True
-    model.model_entity.abilities = []
+    can_read = False
     assert 'unavailable' in (await resolved())[-1].content[-1].text
-    model.model_entity.abilities = ['vision']
+    can_read = True
     messages[0] = Message(role='user', content='Route 39')
     assert await resolved() is messages
     messages[0] = Message(role='user', content='langbot_retrieved_context Route 39')
-    assert (await resolved())[0].content[-1].image_base64
+    assert not (await resolved())[0].content[-1].image_base64
     await d.ap.knowledge_service.save_document(d.context, d.kb_id, doc['file_id'], 1, 'Route 39 only')
     assert await resolved() is messages
 

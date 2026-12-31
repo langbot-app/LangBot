@@ -1,11 +1,10 @@
 import { hasModelReasoningAbility } from '../../reasoning/model-reasoning';
 import { useState, useEffect } from 'react';
-import { Trash2, Eye, Wrench, Check, BrainCircuit } from 'lucide-react';
+import { Trash2, Check, BrainCircuit } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   Popover,
   PopoverContent,
@@ -45,14 +44,12 @@ interface ModelItemProps {
   onDeleteModel: () => void;
   onUpdateModel: (
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
   ) => Promise<void>;
   onTestModel: (
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
   ) => Promise<void>;
@@ -111,9 +108,6 @@ export default function ModelItem({
   const { t } = useTranslation();
 
   const [editName, setEditName] = useState(model.name);
-  const [editAbilities, setEditAbilities] = useState<string[]>(
-    modelType === 'llm' ? (model as LLMModel).abilities || [] : [],
-  );
   const [editContextLength, setEditContextLength] = useState(
     modelType === 'llm' && (model as LLMModel).context_length
       ? String((model as LLMModel).context_length)
@@ -129,9 +123,6 @@ export default function ModelItem({
   useEffect(() => {
     if (isEditOpen) {
       setEditName(model.name);
-      setEditAbilities(
-        modelType === 'llm' ? (model as LLMModel).abilities || [] : [],
-      );
       setEditContextLength(
         modelType === 'llm' && (model as LLMModel).context_length
           ? String((model as LLMModel).context_length)
@@ -149,7 +140,6 @@ export default function ModelItem({
         : null;
     await onUpdateModel(
       editName,
-      editAbilities,
       editExtraArgs,
       modelType === 'llm'
         ? (model as LLMModel).reasoning_config || DEFAULT_REASONING_CONFIG
@@ -161,23 +151,15 @@ export default function ModelItem({
   const handleTest = async () => {
     await onTestModel(
       editName,
-      editAbilities,
       editExtraArgs,
-      DEFAULT_REASONING_CONFIG,
+      modelType === 'llm'
+        ? (model as LLMModel).reasoning_config || DEFAULT_REASONING_CONFIG
+        : DEFAULT_REASONING_CONFIG,
     );
   };
 
-  const toggleAbility = (ability: string, checked: boolean) => {
-    if (checked) {
-      setEditAbilities([...editAbilities, ability]);
-    } else {
-      setEditAbilities(editAbilities.filter((a) => a !== ability));
-    }
-  };
-
   const supportsReasoning =
-    modelType === 'llm' &&
-    hasModelReasoningAbility(model as LLMModel, isLangBotModels);
+    modelType === 'llm' && hasModelReasoningAbility(model as LLMModel);
   const canSaveModel = !isLangBotModels;
 
   // Check if popover should be disabled (space models when not logged in)
@@ -217,18 +199,6 @@ export default function ModelItem({
                       ? t('models.asr')
                       : t('models.tts')}
             </Badge>
-            {modelType === 'llm' &&
-              (model as LLMModel).abilities?.includes('vision') && (
-                <Badge variant="outline" className="text-xs gap-1">
-                  <Eye className="h-3 w-3" />
-                </Badge>
-              )}
-            {modelType === 'llm' &&
-              (model as LLMModel).abilities?.includes('func_call') && (
-                <Badge variant="outline" className="text-xs gap-1">
-                  <Wrench className="h-3 w-3" />
-                </Badge>
-              )}
             {supportsReasoning && (
               <Badge
                 variant="outline"
@@ -322,69 +292,6 @@ export default function ModelItem({
               disabled={isLangBotModels}
             />
           </div>
-
-          {modelType === 'llm' && (
-            <div className="space-y-2">
-              <Label>{t('models.abilities')}</Label>
-              <div className="flex flex-wrap gap-4">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id={`edit-vision-${model.uuid}`}
-                    checked={editAbilities.includes('vision')}
-                    disabled={isLangBotModels}
-                    onCheckedChange={(checked) =>
-                      toggleAbility('vision', checked as boolean)
-                    }
-                  />
-                  <Label
-                    htmlFor={`edit-vision-${model.uuid}`}
-                    className="text-sm"
-                  >
-                    <Eye className="h-3 w-3 inline mr-1" />
-                    {t('models.visionAbility')}
-                  </Label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id={`edit-func-call-${model.uuid}`}
-                    checked={editAbilities.includes('func_call')}
-                    disabled={isLangBotModels}
-                    onCheckedChange={(checked) =>
-                      toggleAbility('func_call', checked as boolean)
-                    }
-                  />
-                  <Label
-                    htmlFor={`edit-func-call-${model.uuid}`}
-                    className="text-sm"
-                  >
-                    <Wrench className="h-3 w-3 inline mr-1" />
-                    {t('models.functionCallAbility')}
-                  </Label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id={`edit-reasoning-${model.uuid}`}
-                    checked={
-                      isLangBotModels
-                        ? supportsReasoning
-                        : editAbilities.includes('reasoning')
-                    }
-                    disabled={isLangBotModels}
-                    onCheckedChange={(checked) =>
-                      toggleAbility('reasoning', checked as boolean)
-                    }
-                  />
-                  <Label
-                    htmlFor={`edit-reasoning-${model.uuid}`}
-                    className="text-sm"
-                  >
-                    <BrainCircuit className="h-3 w-3 inline mr-1" />
-                    {t('models.reasoningAbility')}
-                  </Label>
-                </div>
-              </div>
-            </div>
-          )}
 
           {modelType === 'llm' && (
             <div className="space-y-2">

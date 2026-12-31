@@ -208,7 +208,7 @@ async def test_catalog_mapping_filtering_and_deduplication(monkeypatch):
     obj = requester(monkeypatch, handler)
     catalog = await obj.scan_models()
     assert len(catalog['models']) == 1
-    assert catalog['models'][0]['abilities'] == ['func_call', 'vision', 'reasoning']
+    assert 'abilities' not in catalog['models'][0]
     assert catalog['debug'] is None
     assert requests[0].url.path.endswith('/codex/models')
     assert 'client_version' in requests[0].url.params

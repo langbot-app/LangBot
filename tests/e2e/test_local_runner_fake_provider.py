@@ -512,10 +512,12 @@ def test_local_runner_compacts_history_and_persists_checkpoint(local_agent):
 def _assert_tool_schemas_counted(requester):
     # The fixture records both sides of the SDK boundary. A messages-only
     # count must not pass just because the final answer has the sentinel.
-    counted = [
-        [part['name'] for part in payload if 'parameters' in part] for payload in requester._count_tokens_payloads
+    counted = [[part for part in payload if 'parameters' in part] for payload in requester._count_tokens_payloads]
+    issued = [
+        [dict(name=tool.name, description=tool.description, parameters=tool.parameters) for tool in call['funcs']]
+        for call in requester._invoke_payloads
+        if call['funcs']
     ]
-    issued = [[tool.name for tool in call['funcs']] for call in requester._invoke_payloads if call['funcs']]
     assert issued and all(names in counted for names in issued)
 
 
@@ -557,7 +559,7 @@ def test_local_runner_compacts_without_persisting_artifact_bytes(
         from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
         from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
-        fake = await inject_llm_model(ap, abilities=['func_call', 'vision', 'pdf_input'])
+        fake = await inject_llm_model(ap)
         execution = await ap.plugin_connector._current_execution_context()
         request = RequestContext(
             instance_uuid=execution.instance_uuid,
@@ -827,8 +829,8 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(local_age
                 'retrieval-top-k': 1,
                 'max-tool-iterations': 4,
                 'tool-execution-mode': 'serial',
-                # Preserve the original message budget plus the lookup and attachment schemas.
-                'context-window-tokens': 1050 + 310,
+                # Keep the message budget fixed. The figure action adds 127 JSON chars at four chars/token.
+                'context-window-tokens': 1050 + 310 + 32,
                 'context-reserve-tokens': 300,
                 'context-keep-recent-tokens': 140,
                 'context-summary-tokens': 260,
@@ -1302,5 +1304,136 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                     },
                 )
                 assert cleanup.exit_code == 0, cleanup
+
+    local_agent.run(probe)
+
+
+@pytest.mark.contract('agent_image_selection')
+@pytest.mark.parametrize('with_knowledge', [False, True])
+def test_local_runner_reads_only_selected_image(local_agent, with_knowledge, monkeypatch):
+    import base64
+    from unittest.mock import AsyncMock
+
+    from langbot.pkg.agent.runner.run_inputs import RunInputs
+    from langbot.pkg.box.runner import RunnerBoxService
+
+    reads = []
+    read = RunInputs.read_content
+    bind = AsyncMock(side_effect=AssertionError('Reading an attachment must not start Box'))
+
+    async def observed(self, ap, query, run_id, context, ref, **options):
+        reads.append(ref)
+        return await read(self, ap, query, run_id, context, ref, **options)
+
+    monkeypatch.setattr(RunInputs, 'read_content', observed)
+    monkeypatch.setattr(RunnerBoxService, 'bind', bind)
+
+    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
+    from tests.utils.artifact_media import make_artifact_media
+
+    async def probe(ap):
+        fake = await inject_llm_model(ap)
+        images = [make_artifact_media(f'selected-{i}', seed=i)[0] for i in (1, 2)]
+        event = make_event(
+            event_id='select-image',
+            conversation_id='select-image',
+            text='Read only the second image. [attachment att-1: image] [attachment att-2: image]',
+        )
+        event.input.attachments = [
+            InputAttachment(
+                type='image', name=item.filename, mime_type=item.mime_type, content=base64.b64encode(item.data).decode()
+            )
+            for item in images
+        ]
+        if with_knowledge:
+            inject_knowledge_base(ap, 'plain knowledge')
+
+        def choose(**kwargs):
+            names = {tool.name for tool in kwargs['funcs']}
+            assert 'langbot_read_input_attachment' in names
+            assert ('knowledge' in names) is with_knowledge
+            text = ' '.join(map(message_text, kwargs['messages']))
+            start = text.index('{"type": "langbot_input_attachments"')
+            plan, _ = json.JSONDecoder().raw_decode(text[start:])
+            refs = [item['ref'] for item in plan['attachments']]
+            assert len(refs) == 2
+            assert all(item.content not in str(kwargs['messages']) for item in event.input.attachments if item.content)
+            call = scripted_tool_call('langbot_read_input_attachment', call_id='selected')
+            call.tool_calls[0].function.arguments = json.dumps({'ref': refs[1], 'mode': 'native'})
+            return call
+
+        fake.queue_llm_responses(choose, 'Done.')
+        binding = make_binding(
+            allowed_kb_uuids=[E2E_KB_UUID] if with_knowledge else [],
+            runner_config={
+                'box-enabled': False,
+                'knowledge-bases': [E2E_KB_UUID] if with_knowledge else [],
+                'knowledge-tool-enabled': with_knowledge,
+            },
+        )
+        await run_turn(ap, event, binding)
+        assert reads == ['att-2']
+        bind.assert_not_awaited()
+        _assert_tool_schemas_counted(fake)
+        first, second = fake._invoke_payloads
+        for invocation, expected in ((first, []), (second, [images[1]])):
+            parts = [
+                part.image_base64
+                for msg in invocation['messages']
+                if isinstance(msg.content, list)
+                for part in msg.content
+                if part.type == 'image_base64'
+            ]
+            assert parts == [
+                f'data:{item.mime_type};base64,{base64.b64encode(item.data).decode()}' for item in expected
+            ]
+
+    local_agent.run(probe)
+
+
+@pytest.mark.contract('agent_pdf_fallback')
+@pytest.mark.parametrize('phase', ['count', 'generate'])
+def test_local_runner_retries_native_pdf_as_text(local_agent, phase):
+    import base64
+
+    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
+    from langbot.pkg.provider.modelmgr.errors import RequesterError
+    from tests.utils.artifact_media import text_pdf
+
+    async def probe(ap):
+        fake = await inject_llm_model(ap)
+        count = fake.count_tokens
+        marker = 'pdf-content-917'
+        payload = base64.b64encode(text_pdf(marker)).decode()
+        refused = []
+
+        async def reject_native(**kwargs):
+            if payload in str(kwargs['messages']):
+                refused.append(True)
+                raise RequesterError('PDF not accepted', code='unsupported_pdf_input', status_code=415)
+            return await count(**kwargs)
+
+        if phase == 'count':
+            fake.count_tokens = reject_native
+        event = make_event(event_id='pdf-fallback', conversation_id='pdf-fallback', text='Read the attached PDF.')
+        event.input.attachments = [
+            InputAttachment(type='file', name='note.pdf', mime_type='application/pdf', content=payload)
+        ]
+        call = scripted_tool_call('langbot_read_input_attachment', call_id='pdf-read')
+        call.tool_calls[0].function.arguments = json.dumps({'ref': 'att-1', 'mode': 'native'})
+        if phase == 'count':
+            fake.queue_llm_responses(call, 'Done.')
+        else:
+            fake.queue_llm_responses(call, reject_native, 'Done.')
+        await run_turn(ap, event, make_binding(runner_config={'box-enabled': False}))
+        assert refused == [True]
+        first, *attempts, retry = fake._invoke_payloads
+        assert len(attempts) == int(phase == 'generate')
+        if attempts:
+            assert payload in str(attempts[0]['messages'])
+        assert marker not in str(first['messages'])
+        assert all(payload not in str(req['messages']) for req in (first, retry))
+        results = [m for m in retry['messages'] if m.role == 'tool' and m.tool_call_id == 'pdf-read']
+        assert len(results) == 1 and marker in str(results[0].content) and 'text_only' in str(results[0].content)
 
     local_agent.run(probe)

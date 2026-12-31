@@ -345,6 +345,25 @@ class LangBotToolExecutor:
                 raise
             return self.finalize(prepared, result=None, error=f"Tool execution failed: {e}")
 
+    async def read_pdf_text(self, call_id: str, ref: str) -> Message | None:
+        """Re-enter the scoped attachment reader so authorization and extraction limits still apply."""
+        name = "langbot_read_input_attachment"
+        if name not in self.allowed_tools or name not in self.local_tools:
+            return None
+        try:
+            parts = await self.local_tools[name](ref=ref, mode="text")
+            data = json.loads(parts[0]["text"])
+            if (
+                data["mode"] != "text"
+                or data["artifact"]["ref"] != ref
+                or not re.sub(r"(?m)^\[Page \d+\]$", "", data["text"]).strip()
+            ):
+                return None
+            return build_tool_call_message(call_id, name, data, max_result_chars=self.max_result_chars)
+        except Exception as exc:
+            logger.warning("PDF text recovery unavailable (%s)", type(exc).__name__)
+            return None
+
     def finalize(
         self,
         prepared: PreparedToolCall,

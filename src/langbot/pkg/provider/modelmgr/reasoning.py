@@ -74,16 +74,12 @@ def normalize_reasoning_config(value: typing.Any) -> dict[str, typing.Any]:
 
 def validate_reasoning_config(
     value: typing.Any,
-    abilities: typing.Iterable[str] | None,
     extra_args: typing.Any,
 ) -> dict[str, typing.Any]:
     """Validate a model-facing reasoning config and conflicting raw arguments."""
     config = normalize_reasoning_config(value)
     if config['level'] == 'provider_default':
         return config
-
-    if 'reasoning' not in set(abilities or []):
-        raise ValueError('The reasoning ability must be enabled before selecting a reasoning level')
 
     conflicts = find_reasoning_arg_conflicts(extra_args)
     if conflicts:
@@ -149,21 +145,15 @@ def model_with_reasoning_level(
     """Clone only the runtime wrapper, after the caller has authorized the model.
 
     Do not mutate shared model entities or providers. Requesters retain ownership
-    of ability/capability validation and provider-specific argument translation.
+    of capability validation and provider-specific argument translation.
     """
     if level is None:
         return model
-    abilities = set(model.model_entity.abilities or [])
-    # Managed Space models are read-only. Their detected capability is also what
-    # the model API and UI expose, even when the catalog omits the ability flag.
-    # Custom providers still require the user's explicit ability setting.
-    if (
-        'reasoning' not in abilities
-        and model.provider.provider_entity.requester == 'space-chat-completions'
-        and model.provider.requester.get_reasoning_capabilities(model).get('supported') is True
-    ):
-        abilities.add('reasoning')
-    config = validate_reasoning_config({'level': level}, abilities, model.model_entity.extra_args)
+    config = validate_reasoning_config({'level': level}, model.model_entity.extra_args)
+    if level != 'provider_default':
+        validate_reasoning_capabilities(
+            config, model.provider.requester.get_reasoning_capabilities(model), model.model_entity.name
+        )
     scoped_model = copy.copy(model)
     scoped_model.reasoning_config_override = copy.deepcopy(config)
     return scoped_model

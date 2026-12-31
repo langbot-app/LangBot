@@ -279,9 +279,9 @@ class TestContextValidation:
     async def test_model_contexts_reuse_only_granted_model_snapshots(self, primary_window):
         mock_app = self._make_mock_app()
         models = {
-            'primary': SimpleNamespace(context_length=primary_window, abilities=['func_call']),
-            'fallback': SimpleNamespace(context_length=4096, abilities=[]),
-            'removed': SimpleNamespace(context_length=12345, abilities=['func_call']),
+            'primary': SimpleNamespace(context_length=primary_window),
+            'fallback': SimpleNamespace(context_length=4096),
+            'removed': SimpleNamespace(context_length=12345),
         }
         lookup = AsyncMock(side_effect=lambda ctx, uid: SimpleNamespace(model_entity=models[uid]))
         mock_app.model_mgr = SimpleNamespace(get_model_by_uuid=lookup)
@@ -308,13 +308,13 @@ class TestContextValidation:
         assert lookup.await_count == len(models)
         assert all('_context' not in item for item in payload['resources']['models'])
         metadata = RunnerContext.model_validate(payload).runtime.metadata
-        primary = {'supports_tools': True}
+        primary = {}
         if primary_window == '8192':
             primary['context_window_tokens'] = 8192
         assert metadata['model_context_window_tokens'] == primary.get('context_window_tokens')
         assert metadata['model_contexts'] == {
             'primary': primary,
-            'fallback': {'context_window_tokens': 4096, 'supports_tools': False},
+            'fallback': {'context_window_tokens': 4096},
         }
 
     @pytest.mark.asyncio

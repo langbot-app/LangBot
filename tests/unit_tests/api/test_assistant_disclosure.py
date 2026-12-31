@@ -459,7 +459,7 @@ async def assistant_env(tmp_path, mock_app):
     provider = SimpleNamespace(invoke_llm=AsyncMock())
     model = SimpleNamespace(
         provider=provider,
-        model_entity=SimpleNamespace(name='test-model', abilities=['func_call'], extra_args={}),
+        model_entity=SimpleNamespace(name='test-model', extra_args={}),
     )
     mock_app.space_service = SimpleNamespace(get_recommended_assistant_model=AsyncMock(return_value={'uuid': 'model'}))
     mock_app.model_mgr = SimpleNamespace(get_model_by_uuid=AsyncMock(return_value=model))

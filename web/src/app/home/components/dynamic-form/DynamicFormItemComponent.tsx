@@ -146,7 +146,6 @@ export default function DynamicFormItemComponent({
   onFileUploaded,
   setFormValue,
   systemContext,
-  requiredModelAbility,
   compactModelSelector = false,
   selectedModelLabel,
 }: {
@@ -156,7 +155,6 @@ export default function DynamicFormItemComponent({
   onFileUploaded?: (fileKey: string) => void;
   setFormValue?: (name: string, value: unknown) => void;
   systemContext?: Record<string, unknown>;
-  requiredModelAbility?: string;
   compactModelSelector?: boolean;
   selectedModelLabel?: string;
 }) {
@@ -632,11 +630,7 @@ export default function DynamicFormItemComponent({
       );
 
     case DynamicFormItemType.LLM_MODEL_SELECTOR:
-      const selectableModels = llmModels.filter(
-        (model) =>
-          !requiredModelAbility ||
-          model.abilities?.includes(requiredModelAbility),
-      );
+      const selectableModels = llmModels;
       // Separate space models from regular models
       const spaceModels = sortModelsByCatalog(
         selectableModels.filter(

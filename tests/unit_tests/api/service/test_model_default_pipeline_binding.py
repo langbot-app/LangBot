@@ -59,7 +59,6 @@ async def test_model_creation_delegates_default_pipeline_binding_to_runner_schem
         {
             'name': 'deepseek-chat',
             'provider_uuid': 'provider-a',
-            'abilities': ['func_call'],
         },
     )
 
@@ -99,7 +98,7 @@ async def test_unmigrated_pipeline_still_gets_a_legacy_model(monkeypatch):
 
     uuid_value = await service.create_llm_model(
         'workspace-a',
-        {'name': 'deepseek-chat', 'provider_uuid': 'provider-a', 'abilities': ['func_call']},
+        {'name': 'deepseek-chat', 'provider_uuid': 'provider-a'},
     )
 
     assert pipeline.config['ai']['local-agent']['model']['primary'] == uuid_value

@@ -128,10 +128,9 @@ async function setup(
             name: uuid,
             provider_uuid: 'provider-valid',
             provider: { uuid: 'provider-valid', name: 'Mock Provider' },
-            abilities: reasoningEnabled ? ['reasoning'] : [],
             reasoning: { level: 'high' },
             reasoning_capabilities: {
-              supported: true,
+              supported: reasoningEnabled,
               levels: ['provider_default', 'low', 'high'],
             },
           })),
@@ -198,7 +197,7 @@ test('explicit reasoning choices persist independently for primary and fallback 
   expect(writes[1].config.output).toEqual(writes[0].config.output);
 });
 
-test('custom models without reasoning enabled hide budget controls despite inferred support', async ({
+test('models without provider support hide reasoning controls', async ({
   page,
 }) => {
   await setup(page, 'LocalAgent', 'LocalAgent', null, undefined, false);
@@ -270,7 +269,7 @@ test('standalone picker keeps its original levels and provider default API', asy
   );
 });
 
-test('LangBot Models reasoning checkbox matches the capability icon', async ({
+test('LangBot Models show detected reasoning without a capability checkbox', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
@@ -311,7 +310,6 @@ test('LangBot Models reasoning checkbox matches the capability icon', async ({
                 name: 'Space reasoning model',
                 provider_uuid: provider.uuid,
                 provider,
-                abilities: ['vision', 'func_call'],
                 extra_args: {},
                 reasoning_capabilities: {
                   supported: true,
@@ -333,6 +331,5 @@ test('LangBot Models reasoning checkbox matches the capability icon', async ({
     name: 'Reasoning',
     exact: true,
   });
-  await expect(checkbox).toBeChecked();
-  await expect(checkbox).toBeDisabled();
+  await expect(checkbox).toHaveCount(0);
 });

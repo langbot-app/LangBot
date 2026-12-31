@@ -200,7 +200,6 @@ def replica(root, number, args):
             {
                 'name': 'gpt-4o',
                 'provider_uuid': provider,
-                'abilities': ['func_call'],
                 'extra_args': {'request_policy': {'retries': 0}},
             },
         )['uuid']

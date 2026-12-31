@@ -1744,7 +1744,6 @@ const ptBR = {
     modelName: 'Nome do modelo',
     modelProvider: 'Provedor do modelo',
     modelBaseURL: 'URL base',
-    modelAbilities: 'Recursos do modelo',
     saveSuccess: 'Salvo com sucesso',
     saveError: 'Falha ao salvar: ',
     createSuccess: 'Criado com sucesso',
@@ -1765,10 +1764,6 @@ const ptBR = {
     scanURLDescription:
       'Informe o endpoint real da lista de modelos quando a varredura de modelos não usar o mesmo endereço da invocação do modelo.',
     apiKey: 'Chave de API',
-    abilities: 'Recursos',
-    selectModelAbilities: 'Selecione os recursos do modelo',
-    visionAbility: 'Visão',
-    functionCallAbility: 'Chamada de função',
     reasoningAbility: 'Raciocínio',
     reasoningLevel: 'Nível de raciocínio',
     reasoningLevels: {

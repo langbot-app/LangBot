@@ -160,18 +160,14 @@ def _make_rag_error_response(error: Exception, error_type: str, **extra_context)
     return handler.ActionResponse.error(message=message)
 
 
-def _content_policy_error_response(exc: Exception) -> handler.ActionResponse | None:
-    """Return a structured error for provider content-review refusals.
-
-    Runners receive the stable ``content_policy`` code instead of only the
-    localized text, so they can recover without parsing translated messages.
-    """
-    if not isinstance(exc, model_errors.RequesterError) or exc.code != 'content_policy':
+def _model_error_response(exc: Exception) -> handler.ActionResponse | None:
+    """Expose only stable, actionable provider codes to Runner clients."""
+    if not isinstance(exc, model_errors.RequesterError) or exc.code not in ('content_policy', 'unsupported_pdf_input'):
         return None
-    return handler.ActionResponse.error(
-        message=str(exc),
-        data={'error': {'code': 'content_policy', 'message': str(exc), 'retryable': False}},
-    )
+    error = {'code': exc.code, 'message': str(exc), 'retryable': False}
+    if exc.code == 'unsupported_pdf_input' and exc.phase == 'stream_started':
+        error['details'] = {'stream_started': True}
+    return handler.ActionResponse.error(message=str(exc), data={'error': error})
 
 
 def _pop_query_llm_usage(query: Any) -> dict[str, Any] | None:
@@ -406,14 +402,10 @@ def _plugin_monitoring_variables(
     }
 
 
-def _model_tools(model, tools, session):
-    if 'func_call' in (model.model_entity.abilities or []):
-        return tools
+def _can_read_figures(session, funcs):
     from ..agent.runner.knowledge_tools import LOOKUP, frozen_tool
 
-    if frozen_tool(session, 'call', LOOKUP):
-        return [tool for tool in tools if tool.name == LOOKUP]
-    return []
+    return bool(frozen_tool(session, 'call', LOOKUP)) and any(tool.name == LOOKUP for tool in funcs)
 
 
 def _resolve_remove_think(data: dict[str, Any], query: Any | None) -> bool:
@@ -1783,6 +1775,17 @@ class RuntimeConnectionHandler(handler.Handler):
                 messages_obj = await refresh_model_images(
                     self.ap, self._execution_context(action_context), query, messages_obj
                 )
+                if session and getattr(query, '_kb_hits', None):
+                    messages_obj = await knowledge_vision.with_knowledge_images(
+                        self.ap,
+                        self._execution_context(action_context),
+                        query,
+                        messages_obj,
+                        session,
+                        get_session_registry(),
+                        can_read=_can_read_figures(session, funcs_obj),
+                        publish=False,
+                    )
                 if suffix is None:
                     return handler.ActionResponse.success(data={'tokens': await count(messages_obj, funcs_obj)})
 
@@ -1792,7 +1795,9 @@ class RuntimeConnectionHandler(handler.Handler):
                 tokens = await count(messages_obj, funcs_obj) if suffix_tokens <= suffix['max_tokens'] else None
                 return handler.ActionResponse.success(data={'suffix_tokens': suffix_tokens, 'tokens': tokens})
             except Exception as exc:
-                return handler.ActionResponse.error(message=f'Token counting failed: {exc}')
+                return _model_error_response(exc) or handler.ActionResponse.error(
+                    message=f'Token counting failed: {exc}'
+                )
 
         @self.action(PluginToRuntimeAction.INVOKE_LLM)
         async def invoke_llm(data: dict[str, Any]) -> handler.ActionResponse:
@@ -1844,17 +1849,16 @@ class RuntimeConnectionHandler(handler.Handler):
                 query = _build_plugin_action_query(action_context, plugin_identity)
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             remove_think = _resolve_remove_think(data, query)
-            effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
             if session and getattr(query, '_kb_hits', None):
                 messages = await knowledge_vision.with_knowledge_images(
                     self.ap,
                     execution_context,
                     query,
-                    llm_model,
                     [provider_message.Message.model_validate(message) for message in messages],
                     session,
                     get_session_registry(),
+                    can_read=_can_read_figures(session, funcs_obj),
                 )
             try:
                 result = await capabilities.invoke_llm(
@@ -1863,12 +1867,12 @@ class RuntimeConnectionHandler(handler.Handler):
                     llm_model,
                     messages,
                     query=query,
-                    funcs=effective_funcs,
+                    funcs=funcs_obj,
                     extra_args=extra_args,
                     remove_think=remove_think,
                 )
             except model_errors.RequesterError as exc:
-                error_response = _content_policy_error_response(exc)
+                error_response = _model_error_response(exc)
                 if error_response is None:
                     raise
                 return error_response
@@ -1950,16 +1954,15 @@ class RuntimeConnectionHandler(handler.Handler):
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             effective_extra_args = _merge_model_extra_args(llm_model, extra_args, llm_policy=True)
             remove_think = _resolve_remove_think(data, query)
-            effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
             messages_obj = await knowledge_vision.with_knowledge_images(
                 self.ap,
                 execution_context,
                 query,
-                llm_model,
                 messages_obj,
                 session,
                 get_session_registry(),
+                can_read=_can_read_figures(session, funcs_obj),
             )
             try:
                 async with aclosing(
@@ -1967,7 +1970,7 @@ class RuntimeConnectionHandler(handler.Handler):
                         query=query,
                         model=llm_model,
                         messages=messages_obj,
-                        funcs=effective_funcs,
+                        funcs=funcs_obj,
                         extra_args=effective_extra_args,
                         remove_think=remove_think,
                         execution_context=execution_context,
@@ -1982,7 +1985,7 @@ class RuntimeConnectionHandler(handler.Handler):
                             },
                         )
             except model_errors.RequesterError as exc:
-                error_response = _content_policy_error_response(exc)
+                error_response = _model_error_response(exc)
                 if error_response is None:
                     raise
                 yield error_response

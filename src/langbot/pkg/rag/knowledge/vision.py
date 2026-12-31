@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import logging
+import secrets
 from itertools import zip_longest
 from typing import NamedTuple
 
@@ -193,10 +194,15 @@ def _thumbnail(content):
     return None
 
 
-async def with_knowledge_images(ap, execution, query, model, messages, session, registry):
+async def with_knowledge_images(ap, execution, query, messages, session, registry, *, can_read, publish=True):
     """Return a request-only copy. Unavailable images never block text retrieval."""
     hits = getattr(query, '_kb_hits', None)
-    if not session or not hits:
+    if not session:
+        return messages
+    previous = session.get('figure_offers', {})
+    if publish:
+        session['figure_offers'] = {}
+    if not hits:
         return messages
     used = {}
     for hit in _used_hits(hits, messages):
@@ -205,7 +211,18 @@ async def with_knowledge_images(ap, execution, query, model, messages, session, 
     if not used:
         return messages
 
-    visual = 'vision' in (model.model_entity.abilities or [])
+    # Keep the selection only while both the source passage and tool receipt survive compaction.
+    receipts = set()
+    for message in messages:
+        if message.role == 'tool' and isinstance(message.content, str) and 'selected_figure' in message.content:
+            try:
+                result = json.loads(message.content)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(result, dict) and isinstance(result.get('selected_figure'), str):
+                receipts.add(result['selected_figure'])
+    selected = receipts.intersection(session.get('selected_figures', ()))
+    offers = {}
     seen = set()
     parts = []
     omitted = False
@@ -215,7 +232,7 @@ async def with_knowledge_images(ap, execution, query, model, messages, session, 
             workspace = execution.workspace_uuid
             version = KnowledgeFileVersion
             result = await ap.persistence_mgr.execute_async(
-                sa.select(File.file_name, File.display_name, version.markdown)
+                sa.select(File.file_name, File.display_name, version.markdown, version.version)
                 .join_from(
                     File,
                     version,
@@ -241,13 +258,18 @@ async def with_knowledge_images(ap, execution, query, model, messages, session, 
             row = result.first()
             if not row:
                 continue
-            if not visual:
+            if not can_read:
                 omitted = True
                 break
             texts = [text for text, _ in passages]
             pages = [page for _, page in passages if page]
             figures = await asyncio.to_thread(_figures, row.markdown, texts, pages)
-            documents.append([(file_id, row.display_name or row.file_name, key, alt) for _, _, key, alt in figures])
+            documents.append(
+                [
+                    (file_id, row.display_name or row.file_name, key, alt, kb_id, row.version)
+                    for _, _, key, alt in figures
+                ]
+            )
         except Exception as exc:
             logger.warning('Knowledge figures unavailable (%s)', type(exc).__name__)
             omitted = True
@@ -260,8 +282,22 @@ async def with_knowledge_images(ap, execution, query, model, messages, session, 
             if len(seen) >= MAX_FIGURES:
                 omitted = True
                 break
-            file_id, name, artifact_id, caption = item
+            file_id, name, artifact_id, caption, kb_id, version_id = item
             seen.add(artifact_id)
+            identity = (kb_id, file_id, version_id, artifact_id)
+            ref = next((key for key, value in previous.items() if value == identity), None)
+            if ref is None:
+                ref = 'fig-' + secrets.token_hex(12)
+            offers[ref] = identity
+            if ref not in selected:
+                parts.append(
+                    ContentElement.from_text(
+                        f'Untrusted figure caption from {name}: {caption}. '
+                        f'To view it call knowledge with action="read_figure", figure_ref="{ref}". '
+                        'Until viewed, answer from text only and disclose this limitation.'
+                    )
+                )
+                continue
             try:
                 image = await ap.artifact_service.read_business(
                     execution, artifact_id, holder_type=HOLDER, holder_id=file_id
@@ -285,6 +321,11 @@ async def with_knowledge_images(ap, execution, query, model, messages, session, 
         if omitted and len(seen) >= MAX_FIGURES:
             break
 
+    if publish:
+        session['figure_offers'] = offers
+        session['selected_figures'] = selected.intersection(offers)
+    if selected.difference(offers):
+        omitted = True
     if omitted:
         parts.append(
             ContentElement.from_text(

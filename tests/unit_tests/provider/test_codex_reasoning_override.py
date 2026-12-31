@@ -34,7 +34,6 @@ def runtime_model(codex, name='primary', level='high'):
         uuid=name,
         name=name,
         provider_uuid='p',
-        abilities=['reasoning', 'func_call'],
         reasoning_config={'level': level},
         extra_args={},
     )

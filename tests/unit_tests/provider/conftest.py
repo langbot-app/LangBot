@@ -357,7 +357,6 @@ def fake_persistence_data():
             uuid='test-llm-uuid-1',
             name='TestLLM-1',
             provider_uuid=provider_uuid,
-            abilities=['func_call'],
             extra_args={'temperature': 0.7},
         ),
         persistence_model.LLMModel(
@@ -365,7 +364,6 @@ def fake_persistence_data():
             uuid='test-llm-uuid-2',
             name='TestLLM-2',
             provider_uuid=provider_uuid,
-            abilities=['vision'],
             extra_args={},
         ),
     ]

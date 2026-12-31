@@ -176,13 +176,18 @@ def _snapshot(
     )
 
 
-async def test_catalog_snapshot_treats_null_model_abilities_as_empty() -> None:
+async def test_catalog_ignores_retired_fields_before_validation_and_digest() -> None:
     payload = _snapshot().model_dump(mode='json')
     payload['models'][0]['llm_abilities'] = None
 
     snapshot = CloudModelCatalogSnapshot.model_validate(payload)
 
-    assert snapshot.models[0].llm_abilities == ()
+    assert 'llm_abilities' not in snapshot.models[0].model_dump()
+    payload['models'][0].update(abilities=['legacy'], llm_abilities=['x', 'x'])
+    assert CloudModelCatalogSnapshot.model_validate(payload) == snapshot
+    payload['models'][0]['unrelated_unknown_field'] = True
+    with pytest.raises(ValueError, match='unrelated_unknown_field'):
+        CloudModelCatalogSnapshot.model_validate(payload)
 
 
 async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_and_downlisting(tmp_path) -> None:
@@ -243,7 +248,6 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
                     workspace_uuid=WORKSPACE_A,
                     name='custom-model',
                     provider_uuid='custom-provider',
-                    abilities=['chat'],
                     extra_args={},
                     prefered_ranking=0,
                 )
@@ -277,6 +281,10 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
             assert await connection.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(LLMModel)) == 3
             assert await connection.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(EmbeddingModel)) == 2
 
+        managed = LLMModel.provider_uuid == system_provider_uuid(WORKSPACE_A)
+        custom = dict(context_length=16384, extra_args={'temperature': 0.5}, reasoning_config={'level': 'high'})
+        async with engine.begin() as connection:
+            await connection.execute(sqlalchemy.update(LLMModel).where(managed).values(**custom))
         second = await service.sync_once()
         assert second == {'workspaces': 2, 'created': 0, 'updated': 0, 'deleted': 0}
         assert reload_counter.workspaces == [WORKSPACE_A, WORKSPACE_B]
@@ -295,6 +303,9 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
                 sqlalchemy.select(ModelProvider.api_keys).where(ModelProvider.uuid == system_provider_uuid(WORKSPACE_A))
             )
             assert provider_a_keys == ['new-owner-key']
+            row = (await connection.execute(sqlalchemy.select(LLMModel.__table__).where(managed))).mappings().one()
+            assert all(row[key] == value for key, value in custom.items())
+            assert 'abilities' not in row
             system_model_names = (
                 (
                     await connection.execute(

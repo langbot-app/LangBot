@@ -70,7 +70,6 @@ def _prompt_preprocessing_context():
 async def test_preprocessor_keeps_image_placeholder_for_text_only_local_agent(mock_app, sample_query):
     model = Mock()
     model.model_entity.uuid = 'text-only-model'
-    model.model_entity.abilities = []
 
     mock_app.model_mgr.get_model_by_uuid = AsyncMock(return_value=model)
     _attach_runner_descriptor(mock_app)
@@ -115,7 +114,6 @@ async def test_preprocessor_accepts_slack_thread_quote_with_empty_origin(mock_ap
 
     model = Mock()
     model.model_entity.uuid = 'text-only-model'
-    model.model_entity.abilities = []
     mock_app.model_mgr.get_model_by_uuid = AsyncMock(return_value=model)
     _attach_runner_descriptor(mock_app)
     mock_app.sess_mgr.get_session = AsyncMock(

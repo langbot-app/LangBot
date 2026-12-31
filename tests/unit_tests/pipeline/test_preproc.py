@@ -96,7 +96,7 @@ class TestPreProcessorNormalText:
         conversation.uuid = None
         app.sess_mgr.get_conversation = AsyncMock(return_value=conversation)
         model = Mock()
-        model.model_entity = Mock(uuid='test-model', abilities=['func_call'])
+        model.model_entity = Mock(uuid='test-model')
         app.model_mgr.get_model_by_uuid = AsyncMock(return_value=model)
         observed_hooks = []
         attach_runner_descriptor(app)
@@ -151,7 +151,6 @@ class TestPreProcessorNormalText:
         mock_model = Mock()
         mock_model.model_entity = Mock()
         mock_model.model_entity.uuid = 'test-model-uuid'
-        mock_model.model_entity.abilities = ['func_call', 'vision']
         app.model_mgr.get_model_by_uuid = AsyncMock(return_value=mock_model)
 
         # Mock tool manager
@@ -203,7 +202,7 @@ class TestPreProcessorNormalText:
         app.sess_mgr.get_conversation = AsyncMock(return_value=mock_conversation)
 
         mock_model = Mock()
-        mock_model.model_entity = Mock(uuid='test-model', abilities=['func_call'])
+        mock_model.model_entity = Mock(uuid='test-model')
         app.model_mgr.get_model_by_uuid = AsyncMock(return_value=mock_model)
         app.tool_mgr.get_all_tools = AsyncMock(return_value=[])
 
@@ -262,10 +261,25 @@ class TestPreProcessorEmptyMessage:
 class TestPreProcessorImageSegment:
     """Tests for image segment handling."""
 
+    def test_history_projection_preserves_text_and_does_not_mutate_the_original(self):
+        from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
+
+        original = Message(
+            role='user',
+            content=[
+                ContentElement.from_text('question'),
+                ContentElement.from_image_base64('data:image/png;base64,AAAA'),
+            ],
+        )
+        query = Mock(messages=[original])
+        get_preproc_module().PreProcessor(FakeApp())._strip_images_from_history(query)
+        assert query.messages[0].content == [ContentElement.from_text('question')]
+        assert len(original.content) == 2
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize('image_source', ['base64', 'url'])
-    async def test_image_with_vision_model(self, image_source):
-        """Image should be included when model supports vision."""
+    async def test_current_image_is_exposed_by_reference(self, image_source):
+        """Image bytes stay on the Host until the Agent selects the reference."""
         preproc = get_preproc_module()
 
         app = FakeApp()
@@ -279,9 +293,8 @@ class TestPreProcessorImageSegment:
         mock_conversation.uuid = None
         app.sess_mgr.get_conversation = AsyncMock(return_value=mock_conversation)
 
-        # Model with vision support
         mock_model = Mock()
-        mock_model.model_entity = Mock(uuid='vision-model', abilities=['func_call', 'vision'])
+        mock_model.model_entity = Mock(uuid='vision-model')
         app.model_mgr.get_model_by_uuid = AsyncMock(return_value=mock_model)
         attach_runner_descriptor(app)
         app.tool_mgr.get_all_tools = AsyncMock(return_value=[])
@@ -330,8 +343,8 @@ class TestPreProcessorImageSegment:
             assert attachments[0].mime_type == 'image/png'
 
     @pytest.mark.asyncio
-    async def test_image_without_vision_model(self):
-        """Image should be excluded when model doesn't support vision."""
+    async def test_image_preserves_text_and_position(self):
+        """The marker occupies the position of the image."""
         preproc = get_preproc_module()
 
         app = FakeApp()
@@ -345,9 +358,8 @@ class TestPreProcessorImageSegment:
         mock_conversation.uuid = None
         app.sess_mgr.get_conversation = AsyncMock(return_value=mock_conversation)
 
-        # Model WITHOUT vision support
         mock_model = Mock()
-        mock_model.model_entity = Mock(uuid='text-only-model', abilities=['func_call'])
+        mock_model.model_entity = Mock(uuid='text-only-model')
         app.model_mgr.get_model_by_uuid = AsyncMock(return_value=mock_model)
         attach_runner_descriptor(app)
         app.tool_mgr.get_all_tools = AsyncMock(return_value=[])
@@ -390,7 +402,7 @@ class TestPreProcessorModelSelection:
         app.sess_mgr.get_conversation = AsyncMock(return_value=mock_conversation)
 
         mock_model = Mock()
-        mock_model.model_entity = Mock(uuid='primary-model-uuid', abilities=['func_call'])
+        mock_model.model_entity = Mock(uuid='primary-model-uuid')
         app.model_mgr.get_model_by_uuid = AsyncMock(return_value=mock_model)
         attach_runner_descriptor(app)
 
@@ -438,10 +450,10 @@ class TestPreProcessorModelSelection:
 
         # Primary model
         mock_primary = Mock()
-        mock_primary.model_entity = Mock(uuid='primary-uuid', abilities=['func_call'])
+        mock_primary.model_entity = Mock(uuid='primary-uuid')
         # Fallback model
         mock_fallback = Mock()
-        mock_fallback.model_entity = Mock(uuid='fallback-uuid', abilities=['func_call'])
+        mock_fallback.model_entity = Mock(uuid='fallback-uuid')
 
         async def mock_get_model(_context, uuid):
             if uuid == 'primary-uuid':
@@ -581,7 +593,7 @@ class TestPreProcessorToolSelection:
         app.sess_mgr.get_conversation = AsyncMock(return_value=mock_conversation)
 
         mock_model = Mock()
-        mock_model.model_entity = Mock(uuid='primary-model-uuid', abilities=['func_call'])
+        mock_model.model_entity = Mock(uuid='primary-model-uuid')
         app.model_mgr.get_model_by_uuid = AsyncMock(return_value=mock_model)
         attach_runner_descriptor(app)
         app.tool_mgr.get_resolved_tool_catalog = AsyncMock(
@@ -641,7 +653,7 @@ async def test_face_component_is_visible_to_preprocessor_model_text(face_kwargs,
     conversation.uuid = None
     app.sess_mgr.get_conversation = AsyncMock(return_value=conversation)
     model = Mock()
-    model.model_entity = Mock(uuid='test-model', abilities=['func_call'])
+    model.model_entity = Mock(uuid='test-model')
     app.model_mgr.get_model_by_uuid = AsyncMock(return_value=model)
     app.plugin_connector.emit_event = AsyncMock(return_value=Mock(event=Mock(default_prompt=[], prompt=[])))
 

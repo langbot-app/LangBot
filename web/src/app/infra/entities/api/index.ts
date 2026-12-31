@@ -92,7 +92,6 @@ export interface ScannedProviderModel {
   id: string;
   name: string;
   type: 'llm' | 'embedding';
-  abilities?: string[];
   display_name?: string;
   description?: string;
   context_length?: number | null;
@@ -121,7 +120,6 @@ export interface LLMModel {
   name: string;
   provider_uuid: string;
   provider?: ModelProvider;
-  abilities?: string[];
   context_length?: number | null;
   reasoning_config?: ReasoningConfig;
   reasoning_capabilities?: ReasoningCapabilities;

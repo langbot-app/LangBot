@@ -100,9 +100,7 @@ def test_content_policy_refusal_does_not_block_the_conversation(runner_client, l
         'provider/providers',
         json={'name': 'Audit', 'requester': 'openai-chat-completions', 'base_url': model.base_url, 'api_keys': ['k']},
     )['uuid']
-    llm = api('POST', 'provider/models/llm', json={'name': 'audit-model', 'provider_uuid': provider, 'abilities': []})[
-        'uuid'
-    ]
+    llm = api('POST', 'provider/models/llm', json={'name': 'audit-model', 'provider_uuid': provider})['uuid']
     pipeline = api('POST', 'pipelines', json={'name': 'Content policy QA'})['uuid']
     config = api('GET', f'pipelines/{pipeline}')['pipeline']['config']
     config['ai'].update(runner={'id': LOCAL_RUNNER_ID}, runner_config={LOCAL_RUNNER_ID: {'model': {'primary': llm}}})

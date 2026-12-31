@@ -53,7 +53,6 @@ def _existing_llm_data(provider_uuid: str = 'provider-uuid') -> dict:
         'workspace_uuid': WORKSPACE_UUID,
         'name': 'Existing Model',
         'provider_uuid': provider_uuid,
-        'abilities': [],
         'context_length': None,
         'extra_args': {},
         'prefered_ranking': 0,
@@ -64,7 +63,6 @@ def _create_mock_llm_model(
     model_uuid: str = 'llm-uuid',
     name: str = 'Test LLM',
     provider_uuid: str = 'provider-uuid',
-    abilities: list = None,
     context_length: int | None = None,
     extra_args: dict = None,
     reasoning_config: dict = None,
@@ -75,7 +73,6 @@ def _create_mock_llm_model(
     model.uuid = model_uuid
     model.name = name
     model.provider_uuid = provider_uuid
-    model.abilities = abilities or []
     model.context_length = context_length
     model.extra_args = extra_args or {}
     model.reasoning_config = reasoning_config or {'level': 'provider_default'}
@@ -190,6 +187,8 @@ def _assert_created_model(ap, model_class, expected):
     assert statement.table.name == model_class.__tablename__
     values = statement.compile().params
     assert {key: values.get(key) for key in expected} == expected
+    if model_class is LLMModel:
+        assert not {'abilities', 'llm_abilities'}.intersection(values)
     kind = {LLMModel: 'llm', EmbeddingModel: 'embedding', RerankModel: 'rerank'}[model_class]
     load = getattr(ap.model_mgr, f'load_{kind}_model_with_provider')
     load.assert_awaited_once()
@@ -262,12 +261,11 @@ class TestRuntimeModelData:
         update_payload = {
             'name': 'Model',
             'provider_uuid': 'provider',
-            'abilities': ['vision'],
             'context_length': 128000,
             'extra_args': {'temp': 0.7},
         }
         result = _runtime_model_data('uuid', update_payload)
-        assert result['abilities'] == ['vision']
+        assert 'abilities' not in result
         assert result['context_length'] == 128000
         assert result['extra_args'] == {'temp': 0.7}
 
@@ -275,7 +273,6 @@ class TestRuntimeModelData:
 class TestSerializeLLMModel:
     def test_includes_runtime_reasoning_capabilities(self):
         model = _create_mock_llm_model(
-            abilities=['reasoning'],
             reasoning_config={'level': 'high'},
         )
         capabilities = {
@@ -541,7 +538,8 @@ class TestLLMModelsServiceCreateLLMModel:
             {
                 'name': 'New LLM',
                 'provider_uuid': 'provider-uuid',
-                'abilities': [],
+                'abilities': ['legacy'],
+                'llm_abilities': ['unexpected'],
                 'extra_args': {},
             },
         )
@@ -579,7 +577,6 @@ class TestLLMModelsServiceCreateLLMModel:
                 'uuid': 'preserved-uuid',
                 'name': 'Preserved UUID Model',
                 'provider_uuid': 'provider-uuid',
-                'abilities': [],
                 'extra_args': {},
             },
             preserve_uuid=True,
@@ -619,7 +616,6 @@ class TestLLMModelsServiceCreateLLMModel:
                 'uuid': 'model-with-context',
                 'name': 'Context Model',
                 'provider_uuid': 'provider-uuid',
-                'abilities': ['func_call'],
                 'context_length': 128000,
                 'extra_args': {'temperature': 0.2},
             },
@@ -663,7 +659,6 @@ class TestLLMModelsServiceCreateLLMModel:
                 {
                     'name': 'No Provider Model',
                     'provider_uuid': 'nonexistent-provider',
-                    'abilities': [],
                     'extra_args': {},
                 },
             )
@@ -701,7 +696,6 @@ class TestLLMModelsServiceCreateLLMModel:
                     'base_url': 'https://api.openai.com',
                     'api_keys': ['key'],
                 },
-                'abilities': [],
                 'extra_args': {},
             },
         )
@@ -732,7 +726,6 @@ class TestLLMModelsServiceCreateLLMModel:
                 'uuid': 'reasoning-model',
                 'name': 'Reasoning Model',
                 'provider_uuid': 'provider-uuid',
-                'abilities': ['reasoning'],
                 'reasoning_config': {'level': 'high'},
                 'extra_args': {},
             },
@@ -763,7 +756,6 @@ class TestLLMModelsServiceCreateLLMModel:
                 {
                     'name': 'Unknown Reasoning Model',
                     'provider_uuid': 'provider-uuid',
-                    'abilities': ['reasoning'],
                     'reasoning_config': {'level': 'high'},
                     'extra_args': {},
                 },
@@ -774,6 +766,16 @@ class TestLLMModelsServiceCreateLLMModel:
 
 
 class TestLLMModelsServiceUpdateLLMModel:
+    async def test_legacy_only_update_does_not_write_or_reload(self):
+        ap = SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=AsyncMock()), model_mgr=Mock())
+        service = LLMModelsService(ap)
+        service.get_llm_model = AsyncMock(return_value=_existing_llm_data())
+        await service.update_llm_model(
+            WORKSPACE_UUID, 'existing-uuid', {'abilities': ['vision'], 'llm_abilities': None}
+        )
+        ap.persistence_mgr.execute_async.assert_not_awaited()
+        assert not ap.model_mgr.mock_calls
+
     """Tests for LLMModelsService.update_llm_model method."""
 
     async def test_update_llm_model_removes_uuid_from_data(self):
@@ -859,7 +861,6 @@ class TestLLMModelsServiceUpdateLLMModel:
             {
                 'name': 'Updated Name',
                 'provider_uuid': 'provider-uuid',
-                'abilities': ['vision'],
                 'context_length': 64000,
                 'extra_args': {'temperature': 0.4},
             },

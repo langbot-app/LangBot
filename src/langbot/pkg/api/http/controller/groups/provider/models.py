@@ -122,7 +122,7 @@ class LLMModelsRouterGroup(group.RouterGroup):
             changes = settings_service.changed_fields(
                 previous if isinstance(previous, dict) else {},
                 json_data if isinstance(json_data, dict) else {},
-                ignore=('uuid', 'created_at', 'updated_at'),
+                ignore=('uuid', 'created_at', 'updated_at', 'abilities', 'llm_abilities'),
             )
             rule = settings_service.ACTION_RULES_BY_ACTION.get('update')
             quart.g.operation_log_changes = changes

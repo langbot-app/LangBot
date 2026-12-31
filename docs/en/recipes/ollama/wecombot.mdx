@@ -47,7 +47,7 @@ Find the bot in the WeCom client, chat with it directly, then add it to a group 
 
 ## Troubleshooting
 
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - The long-connection Secret differs from the callback Token/EncodingAESKey. Switching the API mode to callback URL invalidates existing long connections.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.
 

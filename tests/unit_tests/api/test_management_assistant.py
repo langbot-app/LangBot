@@ -151,9 +151,7 @@ async def assistant(tmp_path):
     provider = SimpleNamespace(
         invoke_llm=AsyncMock(side_effect=[proposal(), Message(role='assistant', content='Done')])
     )
-    model = SimpleNamespace(
-        provider=provider, model_entity=SimpleNamespace(name='test-model', abilities=['func_call'], extra_args={})
-    )
+    model = SimpleNamespace(provider=provider, model_entity=SimpleNamespace(name='test-model', extra_args={}))
 
     cached_media = {}
 
@@ -560,7 +558,6 @@ async def test_failed_model_request_can_resume_and_switch_model(assistant):
         model_entity=SimpleNamespace(
             uuid='uuid-backup-model',
             name='backup-model',
-            abilities=['func_call'],
             extra_args={},
         ),
     )
@@ -713,7 +710,7 @@ async def test_model_switch_preserves_history_and_rejects_invalid_selection(assi
     cid = conversation['uuid']
     await service.turn(ctx, cid, 0, text='Create')
     await service.turn(ctx, cid, 1, approved=True)
-    for invalid in (ValueError('not in workspace'), SimpleNamespace(model_entity=SimpleNamespace(abilities=[]))):
+    for invalid in (ValueError('not in workspace'), LookupError('missing')):
         ap.model_mgr.get_model_by_uuid.side_effect = [invalid]
         with pytest.raises(AssistantError, match='model_unavailable'):
             await service.turn(ctx, cid, 2, text='Continue', model_uuid='invalid')
@@ -723,7 +720,7 @@ async def test_model_switch_preserves_history_and_rejects_invalid_selection(assi
     ap.model_mgr.get_model_by_uuid.side_effect = None
     ap.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
         provider=next_provider,
-        model_entity=SimpleNamespace(name='second-model', abilities=['func_call'], extra_args={}),
+        model_entity=SimpleNamespace(name='second-model', extra_args={}),
     )
     switched = await service.turn(ctx, cid, 2, text='Continue', model_uuid='second')
     assert switched['status'] == 'ready'
@@ -743,8 +740,7 @@ async def test_recommendation_resolved_before_any_turn(assistant):
     service, ap, provider = assistant
     assert await service.recommended_model(context()) == {'uuid': 'model', 'name': 'test-model'}
     provider.invoke_llm.assert_not_awaited()
-    model = ap.model_mgr.get_model_by_uuid.return_value
-    model.model_entity.abilities = []
+    ap.model_mgr.get_model_by_uuid.side_effect = LookupError('missing model')
     with pytest.raises(AssistantError, match='model_unavailable'):
         await service.recommended_model(context())
 
@@ -778,7 +774,7 @@ async def test_stream_selected_model_deltas_tools_and_approval(assistant):
 
     chosen = SimpleNamespace(
         provider=SimpleNamespace(invoke_llm_stream=stream),
-        model_entity=SimpleNamespace(name='manual-model', abilities=['func_call'], extra_args={}),
+        model_entity=SimpleNamespace(name='manual-model', extra_args={}),
     )
     ap.model_mgr.get_model_by_uuid.return_value = chosen
 

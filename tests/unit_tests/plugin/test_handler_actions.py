@@ -1142,7 +1142,6 @@ class TestAgentRunProxyActions:
         )
         model = SimpleNamespace(
             model_entity=SimpleNamespace(
-                abilities=['func_call'],
                 extra_args={'temperature': 0.2, 'top_p': 0.8},
             ),
             provider=provider,
@@ -1217,7 +1216,7 @@ class TestAgentRunProxyActions:
         )
 
         model = SimpleNamespace(
-            model_entity=SimpleNamespace(abilities=[], extra_args={}),
+            model_entity=SimpleNamespace(extra_args={}),
             provider=UsageProvider(),
         )
         app.model_mgr.get_model_by_uuid.return_value = model
@@ -1284,7 +1283,7 @@ class TestAgentRunProxyActions:
         """An anchored count charges tools only on the full request and only if the suffix fits."""
         requester = SimpleNamespace(count_tokens=AsyncMock(side_effect=[3, 37] if suffix else [37]))
         model = SimpleNamespace(
-            model_entity=SimpleNamespace(abilities=[], extra_args={'temperature': 0.2}),
+            model_entity=SimpleNamespace(extra_args={'temperature': 0.2}),
             provider=SimpleNamespace(requester=requester),
         )
         app.model_mgr.get_model_by_uuid.return_value = model
@@ -1600,7 +1599,7 @@ class TestAgentRunProxyActions:
 
         provider = StreamProvider()
         model = SimpleNamespace(
-            model_entity=SimpleNamespace(abilities=[], extra_args={'max_tokens': 128}),
+            model_entity=SimpleNamespace(extra_args={'max_tokens': 128}),
             provider=provider,
         )
         app.model_mgr.get_model_by_uuid.return_value = model
@@ -1635,7 +1634,7 @@ class TestAgentRunProxyActions:
         assert provider.kwargs['query'] is query
         assert provider.kwargs['extra_args'] == {'max_tokens': 256}
         assert provider.kwargs['remove_think'] is True
-        assert provider.kwargs['funcs'] == []
+        assert [tool.name for tool in provider.kwargs['funcs']] == ['search']
 
     @pytest.mark.asyncio
     async def test_invoke_llm_stream_skips_none_chunks(self, app):
@@ -1664,7 +1663,7 @@ class TestAgentRunProxyActions:
         )
 
         model = SimpleNamespace(
-            model_entity=SimpleNamespace(abilities=[], extra_args={}),
+            model_entity=SimpleNamespace(extra_args={}),
             provider=StreamProvider(),
         )
         app.model_mgr.get_model_by_uuid.return_value = model
@@ -1689,9 +1688,9 @@ class TestAgentRunProxyActions:
         assert [response.data['chunk']['content'] for response in responses] == ['ok', ' done']
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize('code', ['content_policy', 'bad_request'])
-    async def test_invoke_llm_stream_reports_content_policy_as_structured_error(self, app, code):
-        """Runners get the stable content_policy code; other requester errors keep their path."""
+    @pytest.mark.parametrize('code', ['content_policy', 'unsupported_pdf_input', 'bad_request'])
+    async def test_invoke_llm_stream_reports_actionable_structured_errors(self, app, code):
+        """Runners get stable codes for actionable refusals; other requester errors keep their path."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry
         from langbot.pkg.provider.modelmgr.errors import RequesterError
 
@@ -1713,7 +1712,7 @@ class TestAgentRunProxyActions:
             resources=make_agent_resources(models=[{'model_id': 'llm_stream_003'}]),
         )
         app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
-            model_entity=SimpleNamespace(abilities=[], extra_args={}),
+            model_entity=SimpleNamespace(extra_args={}),
             provider=RefusingProvider(),
         )
         runtime_handler = make_handler(app)
@@ -1728,7 +1727,7 @@ class TestAgentRunProxyActions:
                     'messages': [{'role': 'user', 'content': 'hello'}],
                 }
             )
-            if code == 'content_policy':
+            if code != 'bad_request':
                 async for response in stream:
                     responses.append(response)
             else:
@@ -1738,10 +1737,10 @@ class TestAgentRunProxyActions:
         finally:
             await registry.unregister(run_id)
 
-        if code == 'content_policy':
+        if code != 'bad_request':
             assert len(responses) == 1, responses
             assert responses[0].code != 0, responses
-            assert responses[0].data['error']['code'] == 'content_policy', responses[0]
+            assert responses[0].data['error']['code'] == code, responses[0]
             assert responses[0].data['error']['retryable'] is False
             assert 'blocked' in responses[0].message
         else:
@@ -1781,7 +1780,7 @@ class TestAgentRunProxyActions:
         )
 
         model = SimpleNamespace(
-            model_entity=SimpleNamespace(abilities=[], extra_args={}),
+            model_entity=SimpleNamespace(extra_args={}),
             provider=StreamProvider(),
         )
         app.model_mgr.get_model_by_uuid.return_value = model
@@ -3023,21 +3022,16 @@ async def test_plugin_actions_reach_real_platform_manager_websocket_proxy():
 
 
 def test_lookup_is_bound_to_frozen_source_for_any_runner():
-    from langbot.pkg.plugin.handler import _model_tools
+    from langbot.pkg.agent.runner.knowledge_tools import frozen_tool
 
-    model = SimpleNamespace(model_entity=SimpleNamespace(abilities=[]))
-    lookup = SimpleNamespace(name='knowledge')
-    tools = [lookup, SimpleNamespace(name='echo')]
     grant = {'tool_name': 'knowledge', 'source': 'knowledge', 'source_id': 'knowledge', 'operations': ['call']}
     resources = {'tools': [grant]}
     session = {'runner_id': 'external', 'authorization': {'resources': resources}}
-    assert _model_tools(model, tools, session) == [lookup]
-    assert not _model_tools(model, tools, None)
+    assert frozen_tool(session, 'call', 'knowledge') is grant
+    assert not frozen_tool(None, 'call', 'knowledge')
     resources['tools'] = [{**grant, 'source': 'plugin'}]
-    assert not _model_tools(model, tools, session)
+    assert not frozen_tool(session, 'call', 'knowledge')
     resources['tools'] = [grant, grant]
-    assert not _model_tools(model, tools, session)
+    assert not frozen_tool(session, 'call', 'knowledge')
     resources['tools'] = [{**grant, 'operations': ['detail']}]
-    assert not _model_tools(model, tools, session)
-    model.model_entity.abilities = ['func_call']
-    assert _model_tools(model, tools, session) == tools
+    assert not frozen_tool(session, 'call', 'knowledge')

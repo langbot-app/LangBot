@@ -76,6 +76,8 @@ class AgentLoop:
         self.model_ids = list(model_ids)
         self.messages = [copy_message(message) for message in messages]
         self._model_only_messages: list[Message] = []
+        self._native_pdfs: dict[int, tuple[str, str]] = {}
+        self._pdf_retry_used = False
         self._follow_up: list[Message] = []
         self._prepared_model_messages = list(self.messages)
         self.tools = list(tools)
@@ -125,6 +127,36 @@ class AgentLoop:
             raise ModelCallError("Context budget cannot fit pending steering input")
         self._prepared_model_messages = messages
         self.messages = [copy_message(message) for message in messages[:end]]
+
+    async def _recover_native_pdf(self) -> bool:
+        """Only a unique, live local read may be retried. Never infer a ref from history."""
+        if self._pdf_retry_used:
+            return False
+        sources = [
+            message
+            for message in self.messages + self._model_only_messages
+            if isinstance(message.content, list)
+            for part in message.content
+            if part.type in ("file_base64", "file_url")
+            and str(getattr(part, part.type)).startswith("data:application/pdf;base64,")
+        ]
+        if len(sources) != 1 or len(sources[0].content) != 1:
+            return False
+        source = self._native_pdfs.get(id(sources[0]))
+        if not source:
+            return False
+        call_id, ref = source
+        indices = [i for i, msg in enumerate(self.messages) if msg.role == "tool" and msg.tool_call_id == call_id]
+        if len(indices) != 1:
+            return False
+        self._pdf_retry_used = True
+        replacement = await self.tool_executor.read_pdf_text(call_id, ref)
+        if replacement is None:
+            return False
+        self.messages[indices[0]] = replacement
+        self._model_only_messages = [msg for msg in self._model_only_messages if msg is not sources[0]]
+        self._native_pdfs.clear()
+        return True
 
     async def _recover_context_overflow(self, error: ModelCallError) -> bool:
         messages = await self.hooks.recover_context_overflow(self._prepared_model_messages, error)
@@ -188,6 +220,14 @@ class AgentLoop:
             if outcome is None or outcome.message is None:
                 continue
             self.messages.append(outcome.message)
+            if (
+                outcome.request.name == "langbot_read_input_attachment"
+                and outcome.parameters.get("mode") == "native"
+                and isinstance(outcome.parameters.get("ref"), str)
+                and outcome.request.id
+                and len(outcome.model_only_messages) == 1
+            ):
+                self._native_pdfs[id(outcome.model_only_messages[0])] = (outcome.request.id, outcome.parameters["ref"])
             self._model_only_messages.extend(outcome.model_only_messages)
             tool_results.append(outcome.message)
             yield AgentLoopEvent.message_start(outcome.message)
@@ -298,6 +338,11 @@ class AgentLoop:
                         raise ModelCallError("Model output limit reached before tool calls finished")
                     break
                 except ModelCallError as e:
+                    if e.code == "unsupported_pdf_input":
+                        if not stream_started and await self._recover_native_pdf():
+                            continue
+                        yield self._failure_event(e, "runner.unsupported_pdf_input", retryable=False)
+                        return
                     if isinstance(e, ModelSetupError) and not stream_started and len(model_ids) > 1:
                         logger.warning(
                             "Model %s failed before output, trying %s", model_ids[0], model_ids[1], exc_info=True

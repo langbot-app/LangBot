@@ -587,8 +587,7 @@ class AgentResourceBuilder:
                     'provider': getattr(getattr(model, 'provider_entity', None), 'name', None),
                     'operations': operations,
                 }
-                if hints := model_context(model.model_entity):
-                    resource['_context'] = hints
+                resource['_context'] = model_context(model.model_entity)
                 models.append(resource)
                 seen_model_ids.add(model_uuid)
         except Exception as e:
