@@ -534,6 +534,7 @@ class TestPipelineServiceUpdatePipeline:
 class TestPipelineServiceDeletePipeline:
     """Tests for delete_pipeline method."""
 
+    @pytest.mark.usefixtures('statement_only_routes')
     async def test_delete_pipeline_calls_remove_and_delete(self):
         """Calls both pipeline_mgr.remove_pipeline and persistence delete."""
         # Setup
@@ -554,6 +555,7 @@ class TestPipelineServiceDeletePipeline:
         ap.pipeline_mgr.remove_pipeline.assert_called_once_with(WORKSPACE_UUID, 'test-uuid')
         ap.persistence_mgr.execute_async.assert_called_once()
 
+    @pytest.mark.usefixtures('statement_only_routes')
     async def test_delete_pipeline_nonexistent_uuid(self):
         """Missing persisted Pipelines do not remove runtime instances."""
         # Setup
@@ -1047,6 +1049,7 @@ class TestPipelineDeleteBoundToBot:
         service.get_bots = AsyncMock(return_value=bots)
         return service
 
+    @pytest.mark.usefixtures('statement_only_routes')
     async def test_delete_refused_while_bound_and_nothing_is_removed(self):
         from langbot.pkg.api.application.contracts import ApplicationAPIException
 

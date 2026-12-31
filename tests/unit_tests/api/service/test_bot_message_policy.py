@@ -292,6 +292,7 @@ async def test_saving_routes_without_policy_keeps_stored_overrides():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures('statement_only_routes')
 async def test_update_bot_keeps_overrides_of_routes_resubmitted_without_them():
     stored = {'uuid': 'bot', 'enable': False, 'event_bindings': [route('r1', policy=OVERRIDE)]}
     service = make_service(stored_bot=stored)
