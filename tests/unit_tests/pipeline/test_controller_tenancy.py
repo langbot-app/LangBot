@@ -58,6 +58,7 @@ async def test_consumer_schedules_query_after_running_transition(
     def create_process_task(coro, **_kwargs):
         process_tasks.append(asyncio.create_task(coro))
         task_created.set()
+        return SimpleNamespace(task=process_tasks[-1])
 
     mock_app.task_mgr.create_task = Mock(side_effect=create_process_task)
     controller = Controller(mock_app)
