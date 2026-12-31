@@ -364,7 +364,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     async def _client_args(self, args):
         pool = getattr(self, '_http_pool', None)
         provider = args.get('custom_llm_provider') or self._get_custom_llm_provider()
-        if pool is None or provider not in ('openai', 'openrouter') or args.get('client') is not None:
+        chat = self.requester_cfg.get('litellm_chat', {})
+        if pool is None or args.get('client') is not None:
+            yield args
+            return
+        if provider not in ('openai', 'openrouter') and not (provider and provider == chat.get('provider')):
             yield args
             return
         # Preserve explicitly customized LiteLLM transports and TLS settings.
@@ -392,7 +396,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 state.metrics['transport_setup_ms'] = round(
                     state.metrics.get('transport_setup_ms', 0) + (time.perf_counter() - transport_started) * 1000, 3
                 )
-            if provider == 'openrouter' or get_secret_bool('EXPERIMENTAL_OPENAI_BASE_LLM_HTTP_HANDLER'):
+            if (
+                provider == 'openrouter'
+                or (provider == chat.get('provider') and chat.get('client') == 'httpx')
+                or get_secret_bool('EXPERIMENTAL_OPENAI_BASE_LLM_HTTP_HANDLER')
+            ):
                 yield {**args, 'client': _LeasedHTTPHandler(client, args.get('timeout', 120))}
                 return
             # A fresh lightweight SDK wrapper keeps rotating keys, organization
@@ -454,9 +462,23 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     def _get_custom_llm_provider(self) -> str | None:
         return self.requester_cfg.get('custom_llm_provider') or None
 
+    def _chat_provider(self, model: requester.RuntimeLLMModel, extra_args: dict) -> str | None:
+        if self._uses_openrouter_protocol():
+            return 'openrouter'
+        default = self._get_custom_llm_provider()
+        chat = self.requester_cfg.get('litellm_chat')
+        if not chat or '/' in model.model_entity.name:
+            return default
+        # Preserve redirected calls and options a native adapter may silently drop.
+        for params in (model.model_entity.extra_args, extra_args):
+            if params and any(
+                key in params
+                for key in ('model', 'api_base', 'base_url', 'custom_llm_provider', 'client', 'web_search_options')
+            ):
+                return default
+        return chat['provider']
+
     def _uses_openrouter_protocol(self) -> bool:
-        # OpenRouter's shipped metadata also serves OpenAI-compatible non-chat
-        # operations. Select gateway chat semantics independently of it.
         return (
             self._get_custom_llm_provider() == 'openrouter'
             or self.requester_cfg.get('requester_name') == 'openrouter-chat-completions'
@@ -1708,9 +1730,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             )
             if cache_preparation:
                 state.prepared[message_key] = copy.deepcopy(req_messages)
-        # OpenRouter shares requester metadata with OpenAI-compatible non-chat
-        # operations, but chat needs its own adapter to preserve cache markers.
-        chat_provider = 'openrouter' if self._uses_openrouter_protocol() else self._get_custom_llm_provider()
+        chat_provider = self._chat_provider(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
         model_name = self._build_litellm_model_name(model.model_entity.name, chat_provider)
         api_key = model.provider.token_mgr.get_token()
@@ -1725,7 +1745,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             args['stream_options'] = {'include_usage': True}
         self._build_common_args(args)
 
-        if chat_provider == 'openrouter':
+        if chat_provider == 'openrouter' or chat_provider != self._get_custom_llm_provider():
             args['custom_llm_provider'] = chat_provider
 
         # Apply model-level extra_args first, then call-level extra_args
@@ -1814,7 +1834,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             model_name=model.model_entity.name,
             pdf_input_declared='pdf_input' in (model.model_entity.abilities or []),
         )
-        chat_provider = 'openrouter' if self._uses_openrouter_protocol() else self._get_custom_llm_provider()
+        chat_provider = self._chat_provider(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
         conversion_ms = (time.perf_counter() - conversion_started) * 1000
         count_args: dict[str, typing.Any] = {
