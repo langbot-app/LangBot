@@ -12,6 +12,7 @@ REQUIRED = {
     'skills': (8, 24),
     'index': (8, 24),
     'catalog': (10, 32),
+    'shared': (8, 24),
     'tasks': (8, 24),
     'schedule': (8, 24),
     'retry': (8, 24),

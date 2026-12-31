@@ -870,6 +870,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | Tools | Structured MCP results through the next model request, call IDs after out-of-order completions, partial failures and termination of a batch |
 | [Agent handoffs](../../tests/daily/semantic/test_handoffs.py) | Submission replay and conflicts, expired claims, cancellation versus delayed results, restart from durable events |
 | [Plugin delegation](../../tests/daily/semantic/test_delegated_runs.py) | AgentTeam submit retries across restarts, final replies through tool events and independent outcomes for simultaneous assignments |
+| [Shared inputs histories](../../tests/daily/semantic/test_shared_history.py) and [equivalence](../../tests/daily/semantic/test_shared_equivalence.py) | Check queue, schedule and user holds against stored bytes after each handoff and collection. Compare ordered delivery and surviving files under bulk and paged cleanup. |
 | [Handoff files](../../tests/daily/semantic/test_artifact_handoffs.py) | Runner attachment order and bytes after submission retry, shared schedule and queue references through cancellation, and cleanup after worker loss |
 | [Streams](../../tests/daily/semantic/test_streams.py) | Chunked and complete answers agree, tool rounds keep separate histories and usage snapshots, an interrupted stream stays incomplete |
 | [Chat history](../../tests/daily/semantic/test_conversations.py) | Busy and repeated resets, model history and search visibility across tabs and workspaces, text retry on interleaved threads |
@@ -929,6 +930,7 @@ fresh storage and checks the same business invariants at every step.
 | Skills | 8 | 24 | Activate, preview, replace with a same-name install, reject stale preview, reopen and read the pinned resource |
 | Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
+| Shared inputs | 8 | 24 | Queue and retain a file, point the schedule elsewhere, release, restart, deliver, collect and reject a stale edit |
 | Tasks | 8 | 24 | Publish, fail, retry, publish again, archive, restart and recover the original receipt |
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
 | Retry | 8 | 24 | Answer, reject a retry at capacity and retry after release |
