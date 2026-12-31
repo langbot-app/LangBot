@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import traceback
 
 from ..core import app
 from ..core import entities as core_entities
+from ..persistence.replica_coordination import (
+    LEASE_KIND_SESSION_TURN,
+    ReplicaLeaseGrant,
+    build_session_lease_key,
+)
+from ..persistence.session_summary_contract import conversation_scope
 from ..provider.session.sessionmgr import SessionCacheFullError
 from ..utils import perf
 from ..workspace.errors import WorkspaceError
@@ -111,15 +118,32 @@ class Controller:
             )
             return False
 
+    def _replica_coordinator(self):
+        return getattr(self.ap, 'replica_coordinator', None)
+
+    @staticmethod
+    def _replica_session_key(query: pipeline_query.Query) -> str | None:
+        execution_context = get_query_execution_context(query)
+        bot_uuid = getattr(query, 'bot_uuid', None)
+        if not isinstance(bot_uuid, str) or not bot_uuid.strip():
+            return None
+        return build_session_lease_key(
+            execution_context.workspace_uuid,
+            bot_uuid,
+            conversation_scope(query),
+        )
+
     async def _process_query(
         self,
         selected_query: pipeline_query.Query,
         *,
         selected_session=None,
         global_slot_reserved: bool = False,
+        replica_session_lease: ReplicaLeaseGrant | None = None,
     ) -> None:
         """Run one selected query and always release its scheduling slot."""
 
+        coordinator = self._replica_coordinator() if replica_session_lease is not None else None
         try:
             queued_context = get_query_execution_context(selected_query)
 
@@ -142,15 +166,35 @@ class Controller:
                     else:
                         self.ap.logger.warning(f'No pipeline_uuid for query {selected_query.query_id}, query dropped')
 
+            async def run_with_replica_lease() -> None:
+                if coordinator is None or replica_session_lease is None:
+                    await run_scoped_query()
+                    return
+                current_task = asyncio.current_task()
+                async with coordinator.maintain_lease(
+                    replica_session_lease,
+                    on_lost=(current_task.cancel if current_task is not None else None),
+                ) as held:
+                    try:
+                        await run_scoped_query()
+                    except asyncio.CancelledError:
+                        if held.lost:
+                            self.ap.logger.warning(
+                                f'Fenced query {selected_query.query_id} after losing replica session lease '
+                                f'{held.resource_key} (token={held.fencing_token})'
+                            )
+                            return
+                        raise
+
             tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
             cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
             if cloud_runtime:
                 if not callable(tenant_scope):
                     raise RuntimeError('Cloud query processing requires an explicit tenant scope')
                 async with tenant_scope(queued_context.workspace_uuid):
-                    await run_scoped_query()
+                    await run_with_replica_lease()
             else:
-                await run_scoped_query()
+                await run_with_replica_lease()
         except WorkspaceError as exc:
             self.ap.logger.info(
                 f'Dropped query {selected_query.query_id} because its Workspace execution binding is stale: {exc}'
@@ -186,16 +230,27 @@ class Controller:
         except Exception:
             pass
 
-    async def _drop_selected_query(self, selected_query, selected_session) -> None:
+    async def _drop_selected_query(
+        self,
+        selected_query,
+        selected_session,
+        *,
+        replica_session_lease: ReplicaLeaseGrant | None = None,
+    ) -> None:
         """Undo scheduler ownership when work cannot be handed to a task."""
 
         self._settle_telemetry_handoff(selected_query, 'Query dropped before its Pipeline ran')
+        coordinator = self._replica_coordinator() if replica_session_lease is not None else None
         try:
             await self.ap.query_pool.remove_query(selected_query)
         finally:
-            async with self.ap.query_pool:
-                selected_session._semaphore.release()
-                self.ap.query_pool.condition.notify_all()
+            try:
+                if coordinator is not None and replica_session_lease is not None:
+                    await coordinator.release_lease(replica_session_lease)
+            finally:
+                async with self.ap.query_pool:
+                    selected_session._semaphore.release()
+                    self.ap.query_pool.condition.notify_all()
 
     async def consumer(self):
         """事件处理循环"""
@@ -203,7 +258,11 @@ class Controller:
             try:
                 selected_query: pipeline_query.Query = None
                 selected_session = None
+                selected_replica_lease: ReplicaLeaseGrant | None = None
                 claimed_steering_query: pipeline_query.Query = None
+                remote_contended = False
+                coordinator = self._replica_coordinator()
+                use_replica_leases = coordinator is not None and coordinator.enabled
 
                 # 取请求
                 async with self.ap.query_pool:
@@ -223,8 +282,23 @@ class Controller:
                             continue
 
                         if not session._semaphore.locked():
+                            candidate_lease: ReplicaLeaseGrant | None = None
+                            if use_replica_leases and coordinator is not None:
+                                session_key = self._replica_session_key(query)
+                                if session_key is not None:
+                                    candidate_lease = await coordinator.try_acquire_lease(
+                                        LEASE_KIND_SESSION_TURN,
+                                        session_key,
+                                    )
+                                    if candidate_lease is None:
+                                        remote_contended = True
+                                        if await self._try_claim_steering_before_session_slot(query):
+                                            claimed_steering_query = query
+                                            break
+                                        continue
                             selected_query = query
                             selected_session = session
+                            selected_replica_lease = candidate_lease
                             await session._semaphore.acquire()
                             self.ap.query_pool.mark_query_running_locked(query)
                             # Only log when actually selecting a query
@@ -239,7 +313,19 @@ class Controller:
                         self.ap.query_pool.condition.notify_all()
                         continue
                     if selected_query is None:  # 没找到 说明：没有请求 或者 所有query对应的session都已达到并发上限
-                        await self.ap.query_pool.condition.wait()
+                        wait_timeout = (
+                            coordinator.config.session_wait_poll_seconds
+                            if remote_contended and coordinator is not None
+                            else None
+                        )
+                        if wait_timeout is not None:
+                            with contextlib.suppress(TimeoutError):
+                                await asyncio.wait_for(
+                                    self.ap.query_pool.condition.wait(),
+                                    timeout=wait_timeout,
+                                )
+                        else:
+                            await self.ap.query_pool.condition.wait()
                         continue
 
                 if selected_query:
@@ -252,7 +338,11 @@ class Controller:
                         with perf.span('pipeline.slot', trace_id=trace_id):
                             await self.semaphore.acquire()
                     except asyncio.CancelledError:
-                        await self._drop_selected_query(selected_query, selected_session)
+                        await self._drop_selected_query(
+                            selected_query,
+                            selected_session,
+                            replica_session_lease=selected_replica_lease,
+                        )
                         raise
 
                     execution_context = get_query_execution_context(selected_query)
@@ -260,6 +350,7 @@ class Controller:
                         selected_query,
                         selected_session=selected_session,
                         global_slot_reserved=True,
+                        replica_session_lease=selected_replica_lease,
                     )
                     try:
                         self.ap.task_mgr.create_task(
@@ -277,7 +368,11 @@ class Controller:
                     except Exception:
                         process_coro.close()
                         self.semaphore.release()
-                        await self._drop_selected_query(selected_query, selected_session)
+                        await self._drop_selected_query(
+                            selected_query,
+                            selected_session,
+                            replica_session_lease=selected_replica_lease,
+                        )
                         raise
 
             except asyncio.CancelledError:

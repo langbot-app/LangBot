@@ -11,6 +11,12 @@ import quart
 from langbot_plugin.api.definition.abstract.platform.adapter import AbstractPlatformAdapter
 from langbot_plugin.api.entities.builtin.platform import events
 
+from ....persistence.replica_coordination import (
+    LEASE_KIND_SESSION_SYNC,
+    ReplicaLeaseBusyError,
+    build_session_lease_key,
+)
+from ...sources.http_bot import _IDEMPOTENCY_TTL
 from ...sources.http_bot import HttpBotAdapter as HttpTransport
 from ...sources.http_bot_signing import HEADER_IDEMPOTENCY
 from .event_converter import received
@@ -19,8 +25,51 @@ from .event_converter import received
 class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
     _sync_targets: dict[str, tuple[str, str]] = pydantic.PrivateAttr(default_factory=dict)
     _activities: dict[tuple[str, str], list[dict]] = pydantic.PrivateAttr(default_factory=dict)
+    _workspace_uuid: str = pydantic.PrivateAttr(default='')
 
     _event_listeners: dict = pydantic.PrivateAttr(default_factory=dict)
+
+    def set_workspace_uuid(self, workspace_uuid: str) -> None:
+        """Bind the owning Workspace UUID for cross-replica coordination keys."""
+        self._workspace_uuid = str(workspace_uuid or '')
+
+    def _replica_coordinator(self):
+        return getattr(self.ap, 'replica_coordinator', None)
+
+    def _idempotency_namespace(self) -> str:
+        workspace = self._workspace_uuid
+        if not workspace and self.ap is not None:
+            workspace_service = getattr(self.ap, 'workspace_service', None)
+            if workspace_service is not None:
+                workspace = str(getattr(workspace_service, 'instance_uuid', '') or '')
+        return f'http_bot:{workspace}:{self.bot_uuid}'
+
+    async def _reserve_idempotency_key_async(self, key: str) -> str:
+        local_result = self._reserve_idempotency_key(key)
+        if local_result != 'accepted':
+            return local_result
+        coordinator = self._replica_coordinator()
+        if coordinator is None or not coordinator.enabled:
+            return 'accepted'
+        claimed = await coordinator.claim_idempotency_key(
+            self._idempotency_namespace(),
+            key,
+            ttl_seconds=_IDEMPOTENCY_TTL,
+        )
+        if not claimed:
+            self.idempotency_cache.pop(key, None)
+            return 'duplicate'
+        return 'accepted'
+
+    async def _release_idempotency_key_async(self, key: str) -> None:
+        self.idempotency_cache.pop(key, None)
+        coordinator = self._replica_coordinator()
+        if coordinator is None or not coordinator.enabled:
+            return
+        try:
+            await coordinator.release_idempotency_key(self._idempotency_namespace(), key)
+        except Exception:
+            pass
 
     def register_listener(self, event_type, func):
         self._event_listeners[event_type] = func
@@ -65,7 +114,7 @@ class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
 
         key = request.headers.get(HEADER_IDEMPOTENCY)
         if key:
-            reservation = self._reserve_idempotency_key(key)
+            reservation = await self._reserve_idempotency_key_async(key)
             if reservation == 'duplicate':
                 return self._err('duplicate', 'idempotency key already accepted')
             if reservation == 'overloaded':
@@ -75,11 +124,11 @@ class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
             response, status = await self._run_sync(event, listener, session_id, message_id)
             if key and status in (409, 503):
                 # Both responses are issued before a listener starts.
-                self.idempotency_cache.pop(key, None)
+                await self._release_idempotency_key_async(key)
             return response, status
         if self._start_inbound_task(listener(event, self)) is None:
             if key:
-                self.idempotency_cache.pop(key, None)
+                await self._release_idempotency_key_async(key)
             return self._err('overloaded', 'too many inbound messages are already being processed')
         return quart.jsonify(
             code=0,
@@ -169,6 +218,26 @@ class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
     async def _run_sync(self, event, listener, session_id, message_id):
         if session_id in self.sync_waiters:
             return self._err('duplicate', 'a sync request is already in flight for this session')
+        coordinator = self._replica_coordinator()
+        if coordinator is not None and coordinator.enabled:
+            sync_key = build_session_lease_key(
+                self._workspace_uuid,
+                self.bot_uuid,
+                str(session_id),
+            )
+            try:
+                async with coordinator.hold_lease(
+                    LEASE_KIND_SESSION_SYNC,
+                    sync_key,
+                    fail_fast=True,
+                    reentrant=False,
+                ):
+                    return await self._run_sync_local(event, listener, session_id, message_id)
+            except ReplicaLeaseBusyError:
+                return self._err('duplicate', 'a sync request is already in flight for this session')
+        return await self._run_sync_local(event, listener, session_id, message_id)
+
+    async def _run_sync_local(self, event, listener, session_id, message_id):
         group = isinstance(event, events.GroupMessage) or getattr(event, 'chat_type', None) == 'group'
         self._sync_targets[session_id] = (message_id, 'group' if group else 'person')
         object.__setattr__(event, '_langbot_standalone_turn', True)

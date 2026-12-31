@@ -564,6 +564,7 @@ jobs:
             --ignore=tests/e2e/test_skill_legacy_upgrade.py \
             --ignore=tests/e2e/test_skill_network_runtime.py \
             --ignore=tests/e2e/test_skill_persistence_replicas.py \
+            --ignore=tests/e2e/test_multi_replica_core.py \
             -k "not test_historical_sdk_proxy_and_message_entities" \
             -o xfail_strict=true -q --tb=short -rs --junitxml=e2e-results.xml
           python tools/verify_junit.py e2e-results.xml

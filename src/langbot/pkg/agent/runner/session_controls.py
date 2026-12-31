@@ -7,6 +7,11 @@ import contextlib
 import json
 
 from ...i18n import t
+from ...persistence.replica_coordination import (
+    LEASE_KIND_SESSION_TURN,
+    ReplicaLeaseBusyError,
+    build_session_lease_key,
+)
 from .persistent_state_store import get_persistent_state_store
 from .state_scope import get_binding_identity
 
@@ -79,7 +84,7 @@ class SessionAdmission:
 
 async def session_operation(orchestrator, context, event, binding, descriptor, operation, argument=''):
     """Invoke only the typed session handler. It has no agent tools or separate state namespace."""
-    from langbot_plugin.api.entities.builtin.runner.session_controls import SessionReply, SessionRequest
+    from langbot_plugin.api.entities.builtin.runner.session_controls import SessionRequest
 
     controls = declaration(descriptor, binding.runner_config)
     if (
@@ -106,50 +111,78 @@ async def session_operation(orchestrator, context, event, binding, descriptor, o
     ):
         raise ValueError('Invalid session control scope')
     request = SessionRequest(operation=operation, argument=argument)
+    coordinator = getattr(orchestrator.ap, 'replica_coordinator', None)
     with orchestrator.session_admission.reserve(event, binding):
-
-        async def invoke(command):
-            payload = await orchestrator.context_builder.build_context_from_event(
-                execution_context=context, event=event, binding=binding, descriptor=descriptor, resources={}
+        if coordinator is not None and coordinator.enabled:
+            scope_tuple = scope(event, binding)
+            lease_key = build_session_lease_key(
+                str(scope_tuple[0] or ''),
+                str(scope_tuple[1] or ''),
+                str(scope_tuple[4] or ''),
+                str(scope_tuple[5] or '') or None,
             )
-            payload['session_control'] = command.model_dump(mode='json')
-            payload['context']['available_apis'] = {}
-            payload['input'] = {'text': '', 'contents': [], 'attachments': []}
-            payload['state'] = {'conversation': payload['state']['conversation']}
-            async with (
-                asyncio.timeout(30),
-                contextlib.aclosing(orchestrator.invoker.invoke(descriptor, payload)) as stream,
-            ):
-                result = await anext(stream, None)
-                if not result or result.get('type') != 'run.completed' or result.get('run_id') != payload['run_id']:
-                    raise ValueError('Runner session operation failed')
-                return SessionReply.model_validate(result['data']['session_control'])
+            try:
+                async with coordinator.hold_lease(
+                    LEASE_KIND_SESSION_TURN,
+                    lease_key,
+                    fail_fast=True,
+                ):
+                    return await _run_session_operation_body(
+                        orchestrator, context, event, binding, descriptor, operation, argument, invoke_request=request
+                    )
+            except ReplicaLeaseBusyError as exc:
+                raise SessionBusy from exc
+        return await _run_session_operation_body(
+            orchestrator, context, event, binding, descriptor, operation, argument, invoke_request=request
+        )
 
-        if is_setting(operation):
-            capabilities = await invoke(SessionRequest(operation='describe'))
-            setting = capabilities.settings.get(operation)
-            if not setting:
-                return SessionReply(text=t('This processor does not support this command'))
-            if setting.scope != 'session' or not setting.writable:
-                label = (
-                    t('Account setting (read-only)') if setting.scope == 'account' else t('Session setting (read-only)')
-                )
-                return SessionReply(text=f'{label} · {operation} = {setting.current or "?"}')
-            if argument and argument not in setting.allowed:
-                return SessionReply(text=t('Allowed values') + ' · ' + ', '.join(setting.allowed))
-        reply = await invoke(request)
-        if operation == 'describe':
-            reply.settings = {name: item for name, item in reply.settings.items() if name in controls['commands']}
-        if reply.changes:
-            if operation not in ('sessions', 'resume', 'back', 'new'):
-                raise ValueError('Unexpected selection update')
-            store = get_persistent_state_store(orchestrator.ap.persistence_mgr.get_db_engine())
-            success, error = await store.apply_patch_from_event(
-                event, binding, descriptor, 'conversation', reply.changes
-            )
-            if not success:
-                raise ValueError(error)
-        return reply
+
+async def _run_session_operation_body(
+    orchestrator, context, event, binding, descriptor, operation, argument, *, invoke_request
+):
+    from langbot_plugin.api.entities.builtin.runner.session_controls import SessionReply, SessionRequest
+
+    controls = declaration(descriptor, binding.runner_config)
+    request = invoke_request
+
+    async def invoke(command):
+        payload = await orchestrator.context_builder.build_context_from_event(
+            execution_context=context, event=event, binding=binding, descriptor=descriptor, resources={}
+        )
+        payload['session_control'] = command.model_dump(mode='json')
+        payload['context']['available_apis'] = {}
+        payload['input'] = {'text': '', 'contents': [], 'attachments': []}
+        payload['state'] = {'conversation': payload['state']['conversation']}
+        async with (
+            asyncio.timeout(30),
+            contextlib.aclosing(orchestrator.invoker.invoke(descriptor, payload)) as stream,
+        ):
+            result = await anext(stream, None)
+            if not result or result.get('type') != 'run.completed' or result.get('run_id') != payload['run_id']:
+                raise ValueError('Runner session operation failed')
+            return SessionReply.model_validate(result['data']['session_control'])
+
+    if is_setting(operation):
+        capabilities = await invoke(SessionRequest(operation='describe'))
+        setting = capabilities.settings.get(operation)
+        if not setting:
+            return SessionReply(text=t('This processor does not support this command'))
+        if setting.scope != 'session' or not setting.writable:
+            label = t('Account setting (read-only)') if setting.scope == 'account' else t('Session setting (read-only)')
+            return SessionReply(text=f'{label} · {operation} = {setting.current or "?"}')
+        if argument and argument not in setting.allowed:
+            return SessionReply(text=t('Allowed values') + ' · ' + ', '.join(setting.allowed))
+    reply = await invoke(request)
+    if operation == 'describe':
+        reply.settings = {name: item for name, item in reply.settings.items() if name in controls['commands']}
+    if reply.changes:
+        if operation not in ('sessions', 'resume', 'back', 'new'):
+            raise ValueError('Unexpected selection update')
+        store = get_persistent_state_store(orchestrator.ap.persistence_mgr.get_db_engine())
+        success, error = await store.apply_patch_from_event(event, binding, descriptor, 'conversation', reply.changes)
+        if not success:
+            raise ValueError(error)
+    return reply
 
 
 async def reply_busy(query):

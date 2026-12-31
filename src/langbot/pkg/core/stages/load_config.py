@@ -14,6 +14,12 @@ import time
 from .. import stage, app
 from ..bootutils import config
 from ...notification import email as email_notification
+from ...persistence.replica_coordination import (
+    DEFAULT_LEASE_TTL_SECONDS,
+    DEFAULT_RENEW_INTERVAL_SECONDS,
+    DEFAULT_SESSION_WAIT_POLL_SECONDS,
+    validate_replica_config,
+)
 
 
 _RUNTIME_POLICY_DEFAULTS = {
@@ -99,6 +105,12 @@ _RUNTIME_POLICY_DEFAULTS = {
         'limits': {
             'max_workspace_entries': 100000,
         }
+    },
+    'replica': {
+        'enabled': False,
+        'lease_ttl_seconds': DEFAULT_LEASE_TTL_SECONDS,
+        'renew_interval_seconds': DEFAULT_RENEW_INTERVAL_SECONDS,
+        'session_wait_poll_seconds': DEFAULT_SESSION_WAIT_POLL_SECONDS,
     },
 }
 
@@ -375,6 +387,10 @@ class LoadConfigStage(stage.BootingStage):
             max_pending=blocking_config['max_pending'],
             max_inflight_per_scope=blocking_config['max_inflight_per_scope'],
         )
+
+        # Fail closed before persisting config or starting producers if multi-replica
+        # coordination is enabled without PostgreSQL or a shared system.instance_id.
+        validate_replica_config(ap.instance_config.data)
 
         await ap.instance_config.dump_config()
 

@@ -15,6 +15,7 @@ from ...rag.service import RAGRuntimeService
 from ...platform import botmgr as im_mgr
 from ...platform.webhook_pusher import WebhookPusher
 from ...persistence import mgr as persistencemgr
+from ...persistence import replica_coordination
 from ...persistence.repositories.schedule import SchedulerRepository
 from ...schedule.engine import SchedulerEngine
 from ...api.http.controller import main as http_controller
@@ -198,6 +199,15 @@ class BuildAppStage(stage.BootingStage):
         )
         ap.persistence_mgr = persistence_mgr_inst
         await persistence_mgr_inst.initialize()
+        replica_cfg = replica_coordination.validate_replica_config(
+            ap.instance_config.data,
+            require_explicit_instance_id=False,
+        )
+        ap.replica_coordinator = replica_coordination.ReplicaCoordinator(
+            persistence_mgr_inst.get_db_engine(),
+            replica_cfg,
+            logger=ap.logger,
+        )
         lap('persistence')
         schedule_repository = SchedulerRepository(ap.persistence_mgr)
         ap.schedule_service = schedule_service.ScheduleService(ap, repository=schedule_repository)

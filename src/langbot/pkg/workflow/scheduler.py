@@ -12,6 +12,10 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .triggers import schedule_due, triggers_of
+from ..persistence.replica_coordination import (
+    LEASE_KIND_WORKFLOW_SLOT,
+    build_session_lease_key,
+)
 
 
 def _local(moment: datetime, name: str | None) -> datetime:
@@ -65,6 +69,22 @@ class WorkflowScheduler:
                         continue
                     if not due:
                         continue
+                    coordinator = getattr(self.ap, 'replica_coordinator', None)
+                    if coordinator is not None and coordinator.enabled:
+                        workspace_uuid = str(getattr(bot, 'workspace_uuid', '') or '')
+                        claim_key = build_session_lease_key(
+                            workspace_uuid,
+                            str(workflow['uuid']),
+                            f'{index}:{slot}',
+                        )
+                        claimed = await coordinator.try_acquire_lease(
+                            LEASE_KIND_WORKFLOW_SLOT,
+                            claim_key,
+                            ttl_seconds=max(coordinator.config.lease_ttl_seconds, 3600.0),
+                            metadata={'workflow_uuid': workflow['uuid'], 'slot': slot},
+                        )
+                        if claimed is None:
+                            continue
                     self._fired.add(key)
                     for target in trigger.get('targets') or []:
                         started.append(
