@@ -887,6 +887,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Document search](../../tests/daily/semantic/test_knowledge_documents.py) | Markdown edits, conflicting publications, timeouts and rollback through LangRAG and SQLite FTS5, including Agent citations after renames |
 | [Skill publications](../../tests/daily/semantic/test_skill_sequences.py) and [equivalence](../../tests/daily/semantic/test_skill_equivalence.py) | Check version pins in the Agent ledger across preview, deletion and reinstallation. Compare direct resource edits with whole-package publication after reopening. |
 | [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
+| [Chat upgrade histories](../../tests/daily/semantic/test_cutover_history.py) and [equivalence](../../tests/daily/semantic/test_cutover_equivalence.py) | Track revisions, activation retries, snapshot ownership and the resources used by real queries. Compare a batch upgrade with reversed, interrupted upgrades after resources reappear. |
 | [Pipeline upgrades](../../tests/daily/semantic/test_pipeline_cutover.py) | Query routing, plugin bindings and session invalidation after chat upgrades, activation retry after pruning missing resources and recovery of partially migrated batches |
 | [Chat routing histories](../../tests/daily/semantic/test_routing_history.py) and [equivalence](../../tests/daily/semantic/test_routing_equivalence.py) | Compare Bot bindings, the live route and the selected Chat after retirement races. Save the whole Bot or just one route and check the same messages and fallback. |
 | [Bot routing](../../tests/daily/semantic/test_bot_routing.py) | Draft and saved route precedence, matching across message parts, quota previews and policy reloads |
@@ -933,6 +934,7 @@ fresh storage and checks the same business invariants at every step.
 | Delegation | 8 | 24 | Lose an acknowledgement, start a second assignment, cancel the first, reopen, redeliver and drain |
 | Skills | 8 | 24 | Activate, preview, replace with a same-name install, reject stale preview, reopen and read the pinned resource |
 | Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
+| Chat upgrade | 8 | 24 | Fail publication, migrate another Chat, reload, reject stale edits, retry and edit the other Chat |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
 | Shared inputs | 8 | 24 | Queue and retain a file, point the schedule elsewhere, release, restart, deliver, collect and reject a stale edit |
 | Tasks | 8 | 24 | Publish, fail, retry, publish again, archive, restart and recover the original receipt |

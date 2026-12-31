@@ -12,6 +12,7 @@ REQUIRED = {
     'delegation': (8, 24),
     'skills': (8, 24),
     'index': (8, 24),
+    'cutover': (8, 24),
     'catalog': (10, 32),
     'shared': (8, 24),
     'tasks': (8, 24),

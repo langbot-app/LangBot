@@ -153,6 +153,8 @@ REQUIRED_CONTRACTS = {
         'semantic_committed_provider',
         'semantic_context_window',
         'semantic_cutover_activation',
+        'semantic_cutover_equivalence',
+        'semantic_cutover_history',
         'semantic_cutover_partial',
         'semantic_cutover_query',
         'semantic_debug_reset',
