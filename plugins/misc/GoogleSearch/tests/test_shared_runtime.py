@@ -23,6 +23,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import httpx
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
@@ -135,6 +137,48 @@ class GoogleSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         await self.tool.call({"query": "query"})
                     self.assertNotIn("provider details", str(raised.exception))
                 self.assertEqual(await self.tool.call({"query": "query"}), {"organic_results": []})
+
+    async def test_serpapi_status_distinguishes_no_results_from_failures(self) -> None:
+        # SerpApi documents that a successful but empty search may include an error.
+        # Exercise real httpx response handling without an API key or network access.
+        cases = [
+            (200, {"search_metadata": {"status": "Success"},
+                   "error": "Google hasn't returned any results for this query."}, {}),
+            (200, {"search_metadata": {"status": "Success"},
+                   "organic_results": []}, {"organic_results": []}),
+            (200, {"search_metadata": {"status": "Success"},
+                   "organic_results": [{"title": "t", "link": "l", "snippet": "s"}]},
+             {"organic_results": [{"title": "t", "link": "l", "snippet": "s"}]}),
+            (200, {"search_metadata": {"status": "Error"}}, RuntimeError),
+            (200, {"error": "provider details"}, RuntimeError),
+            (200, {"search_metadata": {"status": "Processing"},
+                   "error": "provider details"}, RuntimeError),
+            (503, {"search_metadata": {"status": "Success"},
+                   "error": "provider details"}, httpx.HTTPStatusError),
+        ]
+        client_cls = httpx.AsyncClient
+        for status_code, payload, expected in cases:
+            with self.subTest(status_code=status_code, payload=payload):
+                calls = []
+
+                def handler(request: httpx.Request) -> httpx.Response:
+                    calls.append(request)
+                    return httpx.Response(status_code, json=payload)
+
+                def client(*args, **kwargs):
+                    return client_cls(*args, transport=httpx.MockTransport(handler), **kwargs)
+
+                with mock.patch.object(google_module.httpx, "AsyncClient", client), self._drive("a", "key", "query"):
+                    if expected is RuntimeError:
+                        with self.assertRaisesRegex(RuntimeError, "^SerpApi reported a search failure$"):
+                            await self.tool.call({"query": "query"})
+                    elif expected is httpx.HTTPStatusError:
+                        with self.assertRaises(httpx.HTTPStatusError):
+                            await self.tool.call({"query": "query"})
+                    else:
+                        self.assertEqual(await self.tool.call({"query": "query"}), expected)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0].url.params["q"], "query")
 
     async def test_request_uses_current_invocation_config(self) -> None:
         with mock.patch.object(google_module.httpx, "AsyncClient", _RecordingAsyncClient), \
