@@ -334,6 +334,50 @@ async def test_activation_pending_explicit_retry_without_second_backup(env):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('editor', ['settings', 'extensions'])
+async def test_migration_invalidates_stale_editors_before_activation_retry(env, monkeypatch, editor):
+    from langbot.pkg.api.http.service.config_revision import ConfigConflict
+    from langbot.pkg.api.http.service.pipeline import PipelineService
+
+    def with_binding(config, preferences):
+        plan = planner(config, preferences)
+        if editor == 'extensions' and plan['state'] == 'ready':
+            plan['extensions_preferences'] = {
+                'enable_all_plugins': False,
+                'plugins': [{'author': 'langbot-team', 'name': 'TestAgent'}],
+            }
+        return plan
+
+    monkeypatch.setattr(env.m, 'plan_legacy_pipeline', with_binding)
+    service = PipelineService(env.ap)
+    env.ap.pipeline_mgr.remove_pipeline = AsyncMock()
+    env.ap.pipeline_mgr.load_pipeline = AsyncMock()
+    async with env.pm.tenant_scope(WS):
+        original = await service.get_pipeline(context(), 'one')
+    env.ap.pipeline_mgr.publish_pipeline.side_effect = RuntimeError('offline')
+    task = await execute(env)
+    assert task.task_context.metadata['results'][0]['state'] == 'activation_pending'
+    env.ap.pipeline_mgr.publish_pipeline.side_effect = None
+    async with env.pm.tenant_scope(WS):
+        pending = await service.get_pipeline(context(), 'one')
+        with pytest.raises(ConfigConflict):
+            if editor == 'extensions':
+                await service.update_pipeline_extensions(
+                    context(), 'one', [], enable_all_plugins=False, expected_revision=original['extensions_revision']
+                )
+            else:
+                await service.update_pipeline(
+                    context(), 'one', {'name': 'stale'}, expected_revision=original['config_revision']
+                )
+        assert (pending['extensions_revision'] != original['extensions_revision']) == (editor == 'extensions')
+
+    task = await execute(env)
+    assert task.task_context.metadata['results'][0]['state'] == 'migrated'
+    async with env.pm.tenant_scope(WS):
+        assert await service.get_pipeline(context(), 'one') == pending
+
+
+@pytest.mark.asyncio
 async def test_double_execute_commits_once_and_partial_results(env):
     body = await selection(env, ('one', 'two'))
     original_prepare = env.ap.pipeline_mgr.prepare_pipeline
