@@ -13,6 +13,7 @@ import threading
 import asyncio
 from langbot.libs.webhook_tasks import WebhookTasks
 import base64
+import bisect
 import hashlib
 import hmac
 import json
@@ -98,6 +99,10 @@ _TABLE_DELIMITER_CELL_PATTERN = re.compile(r':?-+:?')
 _UNESCAPED_PIPE_PATTERN = re.compile(r'(?<!\\)\|')
 # Feishu renders at most four tables in one card Markdown component.
 _MAX_CARD_MARKDOWN_TABLES = 4
+# Feishu refuses a request body over 150 KB for a text and 30 KB for a post (error 230025).
+# 2 KB of each are kept for the other request fields.
+_MAX_TEXT_BYTES = 148 * 1024
+_MAX_POST_BYTES = 28 * 1024
 
 
 def _table_cells(line: str) -> list[str]:
@@ -155,6 +160,55 @@ def _card_markdown(text_elements: list[list[dict]]) -> str:
             previous_tag, previous_has_table = tag, has_table
         paragraphs.append(text)
     return '\n\n'.join(paragraphs)
+
+
+def _request_size(content: typing.Any) -> int:
+    """Count the bytes of content in the request body, which holds it as a JSON string inside JSON."""
+    return len(json.dumps(json.dumps(content, ensure_ascii=False), ensure_ascii=False).encode('utf-8'))
+
+
+def _cut_text(text: str, limit: int) -> tuple[str, str]:
+    """Cut off the longest start of text that fits the limit, up to a line break if there is one nearby."""
+    lengths = range(1, min(len(text), limit) + 1)
+    cut = bisect.bisect_right(lengths, limit, key=lambda length: _request_size(text[:length]))
+    if cut < len(text):
+        cut = text.rfind('\n', cut // 2, cut) + 1 or max(cut, 1)
+    return text[:cut], text[cut:]
+
+
+def _split_text(text: str) -> list[str]:
+    parts = []
+    while text:
+        part, text = _cut_text(text, _MAX_TEXT_BYTES)
+        parts.append(part)
+    return parts or [text]
+
+
+def _split_post(text_elements: list[list[dict]]) -> list[list[list[dict]]]:
+    """Share the paragraphs out over posts that fit the limit, cutting only a text that is too long."""
+    if _request_size(text_elements) <= _MAX_POST_BYTES:
+        return [text_elements]
+    posts: list[list[list[dict]]] = [[]]
+    room = _MAX_POST_BYTES
+    for paragraph in text_elements:
+        row: list[dict] = []
+        posts[-1].append(row)
+        pending = paragraph[::-1]
+        while pending:
+            ele = pending.pop()
+            if _request_size([[ele]]) > room and room < _MAX_POST_BYTES // 2:
+                if not row:
+                    posts[-1].pop()
+                row = []
+                posts.append([row])
+                room = _MAX_POST_BYTES
+            if _request_size([[ele]]) > room:
+                text, rest = _cut_text(ele['text'], room - _request_size([[{**ele, 'text': ''}]]))
+                pending.append({**ele, 'text': rest})
+                ele = {**ele, 'text': text}
+            row.append(ele)
+            room -= _request_size([[ele]])
+    return posts
 
 
 class AESCipher:
@@ -572,14 +626,16 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
                     )
                 )
             elif needs_post:
-                payloads.append(('post', {'zh_Hans': {'title': '', 'content': text_elements}}))
+                for content in _split_post(text_elements):
+                    payloads.append(('post', {'zh_Hans': {'title': '', 'content': content}}))
             else:
                 parts = []
                 for paragraph in text_elements:
                     text = ''.join(ele.get('text', '') for ele in paragraph)
                     if text:
                         parts.append(text)
-                payloads.append(('text', {'text': '\n\n'.join(parts)}))
+                for text in _split_text('\n\n'.join(parts)):
+                    payloads.append(('text', {'text': text}))
         for media in media_items:
             payloads.append((media['msg_type'], media['content']))
         return payloads
