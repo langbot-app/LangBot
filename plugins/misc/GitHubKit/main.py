@@ -628,8 +628,7 @@ class GitHubKitPlugin(BasePlugin):
         if not new_events or last_id is None:
             return
 
-        new_events.reverse()  # chronological order
-        new_events = new_events[-poller.config["max_events"] :]
+        limit = poller.config["max_events"]
 
         for session_id, sub in subscribers.items():
             wanted = sub.get("events")  # None = all
@@ -642,9 +641,11 @@ class GitHubKitPlugin(BasePlugin):
                 line = _format_event(lang, repo, ev)
                 if line:
                     msgs.append(line)
+                    if len(msgs) == limit:
+                        break
             if not msgs:
                 continue
-            text = get_text(lang, "push.header", repo=repo) + "\n" + "\n".join(msgs)
+            text = get_text(lang, "push.header", repo=repo) + "\n" + "\n".join(reversed(msgs))
             await self._push(sub, text, poller.binding)
 
     async def _push(self, sub: dict, text: str, binding=None) -> None:
