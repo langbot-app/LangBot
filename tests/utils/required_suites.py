@@ -206,6 +206,8 @@ REQUIRED_CONTRACTS = {
         'semantic_reporting_workflow_usage',
         'semantic_rerank_order',
         'semantic_resume_checkpoint',
+        'semantic_resume_equivalence',
+        'semantic_resume_history',
         'semantic_retry_equivalence',
         'semantic_retry_history',
         'semantic_retry_turns',
