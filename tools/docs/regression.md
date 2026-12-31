@@ -895,6 +895,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Run recovery](../../tests/daily/semantic/test_run_lifecycle.py) | Completed tool results across event pages and which interrupted questions can be asked again |
 | [Retry equivalence](../../tests/daily/semantic/test_retry_equivalence.py) | Compare a structured text retry with undo followed by a fresh turn at the transcript and Runner boundaries |
 | [Retry histories](../../tests/daily/semantic/test_retry_history.py) | Check both users' transcripts and Runner requests after queue saturation, retry, undo, reset and restart |
+| [Session transfer histories](../../tests/daily/semantic/test_session_history.py) and [equivalence](../../tests/daily/semantic/test_session_equivalence.py) | Check group membership, topic counts and the chat picker after late links, rollback and receipt expiry. Compare immediate and delayed links in a limited Workflow history window with repeated deliveries and traffic from a different group. |
 | [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
 | [Session metamorphic checks](../../tests/daily/semantic/test_session_relations.py) | Compare a conversation with its per-member partition, the live summaries with a resumed backfill, and the history before and after redelivery. A distinct message on a reused event must still add one credit. |
 | [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
@@ -935,6 +936,7 @@ fresh storage and checks the same business invariants at every step.
 | Shared inputs | 8 | 24 | Queue and retain a file, point the schedule elsewhere, release, restart, deliver, collect and reject a stale edit |
 | Tasks | 8 | 24 | Publish, fail, retry, publish again, archive, restart and recover the original receipt |
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
+| Session transfers | 8 | 24 | Reply in a topic, identify a member, record a message, roll back a link, clean an old receipt, link and replay |
 | Retry | 8 | 24 | Answer, reject a retry at capacity and retry after release |
 | Routing | 8 | 24 | Copy a Chat, move a Bot away and back, retire during a new binding and reload |
 
