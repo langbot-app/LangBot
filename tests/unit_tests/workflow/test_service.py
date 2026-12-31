@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -309,6 +310,50 @@ async def test_interactive_test_run_waits_for_the_tester():
             answer={'interaction_id': stopped['question']['interaction_id'], 'cancel': True},
         )
         assert cancelled['status'] == 'cancelled' and not workflow_run._waiting
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('first', ['answer', 'cancel'])
+@pytest.mark.parametrize('second', ['answer', 'cancel'])
+async def test_only_one_submission_can_consume_a_waiting_question(first, second):
+    from tests.unit_tests.workflow.test_loops_tables import node
+
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    persistence = PersistenceManager(SimpleNamespace())
+    persistence.db = SimpleNamespace(get_engine=lambda: engine)
+    app = SimpleNamespace(persistence_mgr=persistence)
+    app.workflow_service = WorkflowService(app)
+    context = request_context()
+    graph = {
+        'nodes': [
+            node('start', 'start'),
+            node('pick', 'ask', text='Go?', options=[{'id': 'yes', 'label': 'Yes'}]),
+            node('end', 'reply', text='Done'),
+        ],
+        'edges': [{'from': 'start', 'to': 'pick'}, {'from': 'pick', 'branch': 'yes', 'to': 'end'}],
+    }
+    try:
+        async with engine.begin() as conn:
+            tables = [WorkspaceMetadata, Workflow, WorkflowExecution, WorkflowExecutionStep, WorkflowMemory]
+            await conn.run_sync(
+                lambda sync: Base.metadata.create_all(sync, tables=[model.__table__ for model in tables])
+            )
+            await conn.execute(
+                sa.insert(Workflow).values(uuid='wf', workspace_uuid='workspace', name='Ask', graph=graph)
+            )
+        waiting = await run_workflow(app, context, 'wf', 'hello', interactive=True)
+        interaction = waiting['question']['interaction_id']
+
+        async def submit(kind):
+            answer = {'interaction_id': interaction, 'action_id': 'yes', 'cancel': kind == 'cancel'}
+            return await run_workflow(app, context, 'wf', '', answer=answer)
+
+        winner, retry = await asyncio.gather(submit(first), submit(second), return_exceptions=True)
+        assert isinstance(retry, ValueError) and 'no longer waiting' in str(retry)
+        assert winner['status'] == ('completed' if first == 'answer' else 'cancelled')
+        if first == 'answer':
+            assert [item['text'] for item in winner['history']] == ['hello', 'Go?', 'Yes', 'Done']
     finally:
         await engine.dispose()
 

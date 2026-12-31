@@ -307,7 +307,15 @@ async def _answer(context, workflow_uuid, answer) -> dict:
         raise ValueError('answer.interaction_id is required')
     run = _waiting.get(answer['interaction_id'])
     workspace = ExecutionContext.from_request(context).workspace_uuid
-    if run is None or run.workspace != workspace or run.workflow_uuid != workflow_uuid or run.future is None:
+    # A second request can arrive after an answer or cancellation but before the waiting task cleans up.
+    if (
+        run is None
+        or run.workspace != workspace
+        or run.workflow_uuid != workflow_uuid
+        or run.future is None
+        or run.future.done()
+        or run.task.cancelling()
+    ):
         raise ValueError('This question is no longer waiting for an answer')
     if answer.get('cancel') is True:
         run.task.cancel()
