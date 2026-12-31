@@ -473,7 +473,7 @@ async def test_load_bot_ignores_fields_derived_by_the_bot_service():
 async def test_cloud_launch_bounds_handshakes_and_skips_a_stalled_bot():
     ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'))
     ap.platform_mgr = PlatformManager(ap)
-    ap.platform_mgr.connection_slots = asyncio.Semaphore(2)
+    ap.platform_mgr.handshake_slots = asyncio.Semaphore(2)
     started = []
     active = set()
     other_bots_ready = asyncio.Event()
@@ -517,7 +517,7 @@ async def test_cloud_stalled_handshakes_release_every_slot_before_they_time_out(
     monkeypatch.setattr(botmgr, '_HANDSHAKE_TIMEOUT_SECONDS', 0.2)
     ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'))
     ap.platform_mgr = PlatformManager(ap)
-    ap.platform_mgr.connection_slots = asyncio.Semaphore(2)
+    ap.platform_mgr.handshake_slots = asyncio.Semaphore(2)
     order = []
 
     async def start(name, run_async):
@@ -537,6 +537,41 @@ async def test_cloud_stalled_handshakes_release_every_slot_before_they_time_out(
 
     assert order[0] == 'healthy'
     assert sorted(order[1:]) == [f'stalled-{index} timed out' for index in range(4)]
+
+
+@pytest.mark.asyncio
+async def test_cloud_stalled_handshakes_cannot_queue_lifetime_listeners(monkeypatch):
+    # Freeze the whole first wave until the other adapters have started.
+    monkeypatch.setattr(botmgr, '_HANDSHAKE_SLOT_SECONDS', 30)
+    ap = SimpleNamespace(deployment=SimpleNamespace(mode='cloud'), workspace_service=_WorkspaceService())
+    ap.entitlement_resolver = SimpleNamespace(resolve=AsyncMock(return_value=SimpleNamespace(features={})))
+    ap.platform_mgr = PlatformManager(ap)
+    release = asyncio.Event()
+    started = 0
+
+    async def stalled():
+        nonlocal started
+        started += 1
+        await release.wait()
+
+    async def idle():
+        await asyncio.sleep(0)
+
+    async def launch(handshake):
+        bot = _runtime(ap, WORKSPACE_A, BOT_A)
+        bot.adapter = SimpleNamespace(
+            startup_returns_when_connected=handshake, run_async=stalled if handshake else idle
+        )
+        async with bot._adapter_listener() as listener:
+            await listener
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        for _ in range(217):
+            group.create_task(launch(True))
+        await asyncio.gather(*(launch(False) for _ in range(800)))
+        assert started == 8
+        release.set()
+    assert started == 217
 
 
 @pytest.mark.asyncio

@@ -354,7 +354,7 @@ async def test_idle_probes_share_slots_without_skipping_validation(monkeypatch):
     assert checks == 8
 
 
-async def test_forward_handshake_slot_is_released_while_socket_is_live():
+async def test_forward_placement_slot_is_released_while_socket_is_live():
     connected = asyncio.Event()
 
     async def endpoint(socket):
@@ -364,7 +364,7 @@ async def test_forward_handshake_slot_is_released_while_socket_is_live():
     async with serve(endpoint, '127.0.0.1', 0) as server:
         adapter = make_adapter()
         _, ap = bind(adapter)
-        slots = ap.platform_mgr.onebot_connect_slots = asyncio.Semaphore(1)
+        slots = ap.platform_mgr.onebot_placement_slots = asyncio.Semaphore(1)
         adapter.config.update(
             connection_mode='forward_ws', ws_url=f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
         )
@@ -379,3 +379,50 @@ async def test_forward_handshake_slot_is_released_while_socket_is_live():
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_stalled_forward_retry_does_not_block_a_healthy_reconnect():
+    slots = asyncio.Semaphore(1)
+    stalled = asyncio.Event()
+    reconnected = asyncio.Event()
+    attempts = connections = 0
+
+    async def unreachable(reader, writer):
+        nonlocal attempts
+        attempts += 1
+        try:
+            await reader.readuntil(b'\r\n\r\n')
+            if attempts > 1:
+                stalled.set()
+                await reader.read()
+        finally:
+            writer.close()
+
+    async def healthy(socket):
+        nonlocal connections
+        connections += 1
+        if connections == 1:
+            await stalled.wait()
+            await socket.close()
+        else:
+            reconnected.set()
+            await socket.wait_closed()
+
+    async with await asyncio.start_server(unreachable, '127.0.0.1', 0) as bad, serve(healthy, '127.0.0.1', 0) as good:
+        tasks = []
+        for server in (good, bad):
+            adapter = make_adapter()
+            _, ap = bind(adapter)
+            ap.platform_mgr.onebot_placement_slots = slots
+            adapter.config.update(
+                connection_mode='forward_ws', ws_url=f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+            )
+            tasks.append(asyncio.create_task(adapter.run_async()))
+        try:
+            await asyncio.wait_for(reconnected.wait(), 5)
+            assert attempts == 2
+        finally:
+            stalled.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)

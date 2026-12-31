@@ -3463,9 +3463,10 @@ class RuntimeBot:
 
     @contextlib.asynccontextmanager
     async def _adapter_listener(self):
-        """Limit Cloud handshakes and release the slot before lifetime supervision."""
-        slots = getattr(getattr(self.ap, 'platform_mgr', None), 'connection_slots', None)
+        """Pace Cloud launches independently for handshake and lifetime listeners."""
         handshake = getattr(self.adapter, 'startup_returns_when_connected', False)
+        manager = getattr(self.ap, 'platform_mgr', None)
+        slots = getattr(manager, 'handshake_slots' if handshake else 'connection_slots', None)
         listener = None
         try:
             async with slots if slots is not None else contextlib.nullcontext():
@@ -3474,10 +3475,8 @@ class RuntimeBot:
                     await self.assert_execution_active()
                 listener = asyncio.create_task(self.adapter.run_async())
                 if slots is not None:
-                    # Slots pace the initial burst. A slow handshake, or an SDK
-                    # sleeping between its own retries, must not hold one until
-                    # it times out: an outage of one platform would then stop
-                    # every other platform's bots from starting.
+                    # Let the next handshake start even if this SDK is still
+                    # waiting for its first connection or sleeping between retries.
                     await asyncio.wait({listener}, timeout=_HANDSHAKE_SLOT_SECONDS if handshake else 0.125)
             if slots is not None and handshake:
                 done, _ = await asyncio.wait({listener}, timeout=_HANDSHAKE_TIMEOUT_SECONDS)
@@ -3605,8 +3604,9 @@ class PlatformManager:
         self.ap = ap
         cloud = getattr(getattr(ap, 'deployment', None), 'mode', None) == 'cloud'
         self.connection_slots = asyncio.Semaphore(8) if cloud else None
-        # Forward WebSocket adapters also open sockets on internal retries.
-        self.onebot_connect_slots = asyncio.Semaphore(8) if cloud else None
+        self.handshake_slots = asyncio.Semaphore(8) if cloud else None
+        # Forward retries can arrive together. Limit their database work only.
+        self.onebot_placement_slots = asyncio.Semaphore(8) if cloud else None
         # Existing long-lived sockets keep checking placement during startup.
         # Bound those background probes separately from new handshakes.
         self.placement_probe_slots = asyncio.Semaphore(3) if cloud else None
