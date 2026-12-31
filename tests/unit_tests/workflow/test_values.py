@@ -137,6 +137,27 @@ def test_conversions(config, expected):
 
 
 @pytest.mark.parametrize(
+    ('value', 'digits', 'expected'),
+    [
+        ('2.5', '0', 3),
+        ('3.5', '', 4),
+        ('-2.5', '0', -3),
+        ('0.125', '2', 0.13),
+        ('1.005', '2', 1.01),
+        ('2.675', '2', 2.68),
+        ('2.4', '0', 2),
+        ('1.004', '2', 1.0),
+        ('1,234.5', '0', 1235),
+        ('25', '-1', 30),
+        (7, '2', 7),
+        ('1e300', '2', 1e300),
+    ],
+)
+def test_a_half_rounds_away_from_zero(value, digits, expected):
+    assert transform({'mode': 'round', 'input': value, 'digits': digits}) == expected
+
+
+@pytest.mark.parametrize(
     'config',
     [
         {'mode': 'calc', 'input': 1, 'op': 'divide', 'by': 0},

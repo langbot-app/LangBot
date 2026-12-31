@@ -3,6 +3,7 @@
 import json
 import math
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 
 import regex
 
@@ -149,6 +150,14 @@ def _rounded(value):
     return int(value) if float(value).is_integer() else value
 
 
+def _round_half_up(value, digits):
+    """Round as people do, 2.5 to 3 and 1.005 to 1.01; ``round`` gives 2 and 1.0."""
+    exact = Decimal(str(value))
+    if exact.as_tuple().exponent >= -digits:
+        return value
+    return type(value)(exact.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP))
+
+
 def transform(config, now=None, words=None):
     """Turn one value into another; every mode is a single readable operation."""
     mode, value = config.get('mode'), config.get('input')
@@ -199,7 +208,7 @@ def transform(config, now=None, words=None):
         return convert('number', value)
     if mode == 'round':
         digits = number(config.get('digits') or 0)
-        return _rounded(round(convert('number', value), int(digits)))
+        return _rounded(_round_half_up(convert('number', value), int(digits)))
     if mode == 'calc':
         left, right, op = convert('number', value), convert('number', config.get('by')), config.get('op', 'add')
         if op == 'divide' and right == 0:
