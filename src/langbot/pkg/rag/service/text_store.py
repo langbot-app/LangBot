@@ -329,40 +329,42 @@ class TextStore:
         scope = sa.and_(published_scope(_chunks, workspace_uuid, knowledge_base_uuid), readable)
         async with self.db.tenant_uow(workspace_uuid) as uow:
             row_id = sa.func.min(_chunks.c.id)
+            page_offset = offset
+            anchor_columns = []
             if chunk_id is not None:
+                # Publication can retire or move the hit between statements. Resolve the hit,
+                # its ordinal and its neighbors in the same statement snapshot.
                 anchor = (
-                    await uow.execute(
-                        sa.select(_chunks.c.document_id, _chunks.c.position).where(
-                            scope, _chunks.c.chunk_id == chunk_id
-                        )
-                    )
-                ).one_or_none()
-                if anchor is None:
-                    raise WorkspaceNotFoundError('Knowledge passage not found')
-                document_id, position = anchor
+                    sa.select(_chunks.c.document_id, _chunks.c.position)
+                    .where(scope, _chunks.c.chunk_id == chunk_id)
+                    .cte()
+                )
+                scope = sa.and_(
+                    _scope(_chunks, workspace_uuid, knowledge_base_uuid),
+                    _chunks.c.document_id == sa.select(anchor.c.document_id).scalar_subquery(),
+                )
+                # QA generation can skip source positions. Count real passages, not index values.
+                preceding = (
+                    sa.select(sa.func.count(sa.distinct(_chunks.c.position)).label('before'))
+                    .where(scope, _chunks.c.position < sa.select(anchor.c.position).scalar_subquery())
+                    .cte()
+                )
+                before = preceding.c.before
+                page_offset = sa.select(sa.case((before > window, before - window), else_=0)).scalar_subquery()
+                limit = 2 * window + 1
+                anchor_columns = [_chunks.c.document_id, sa.select(before).scalar_subquery().label('before')]
                 # Keep the exact hit ID even when several children or QA pairs share its position.
                 hit_id = sa.case((_chunks.c.chunk_id == chunk_id, _chunks.c.id))
                 row_id = sa.func.coalesce(sa.func.min(hit_id), row_id)
-
-            scope = sa.and_(scope, _chunks.c.document_id == document_id)
-            if chunk_id is not None:
-                # QA generation can skip source positions. Count real passages, not index values.
-                before = (
-                    await uow.execute(
-                        sa.select(sa.func.count(sa.distinct(_chunks.c.position))).where(
-                            scope, _chunks.c.position < position
-                        )
-                    )
-                ).scalar_one()
-                offset = max(0, before - window)
-                limit = before - offset + 1 + window
+            else:
+                scope = sa.and_(scope, _chunks.c.document_id == document_id)
 
             page = (
                 sa.select(row_id.label('row_id'))
                 .where(scope)
                 .group_by(_chunks.c.position)
                 .order_by(_chunks.c.position)
-                .offset(offset)
+                .offset(page_offset)
                 .limit(limit + 1)
                 .subquery()
             )
@@ -375,7 +377,12 @@ class TextStore:
             start = min(text_offset + 1, 2**31 - 1)
             rows = (
                 await uow.execute(
-                    sa.select(_chunks.c.chunk_id, _chunks.c.position, sa.func.substr(source, start, chars + 1))
+                    sa.select(
+                        _chunks.c.chunk_id,
+                        _chunks.c.position,
+                        sa.func.substr(source, start, chars + 1),
+                        *anchor_columns,
+                    )
                     .join(page, page.c.row_id == _chunks.c.id)
                     .order_by(_chunks.c.position)
                 )
@@ -391,8 +398,15 @@ class TextStore:
                 if chunk_id is not None or (await uow.execute(document)).first() is None:
                     raise WorkspaceNotFoundError('Knowledge passage not found')
 
+        if chunk_id is not None:
+            document_id = rows[0].document_id
+            # Near the start, missing predecessors must not turn into extra successors.
+            limit = min(window, rows[0].before) + 1 + window
+            next_offset = rows[0].before + 1 + window
+        else:
+            next_offset = offset + limit
         items = []
-        for stored_id, index, text in rows[:limit]:
+        for stored_id, index, text, *_ in rows[:limit]:
             item = {'chunk_id': stored_id, 'position': index, 'text': text[:chars]}
             if len(text) > chars:
                 item['next_text_offset'] = text_offset + chars
@@ -400,7 +414,7 @@ class TextStore:
         return {
             'document_id': document_id,
             'items': items,
-            'next_offset': offset + limit if len(rows) > limit else None,
+            'next_offset': next_offset if len(rows) > limit else None,
         }
 
     async def get_by_ids(self, execution_context, knowledge_base_uuid, ids, filters=None) -> dict[str, dict]:

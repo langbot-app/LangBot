@@ -63,6 +63,8 @@ sender_id = event.sender_id
 
 每次指定 `chunk_id`（命中结果的 `id`）或 `document_id`（来自命中元数据）中的一个。按块读取时，`window=1` 表示同时读取前后各一段。按文档读取时传 `offset` 和 `limit`，用返回的 `next_offset` 继续，直到它为 null。单段过长时，用该段的 `chunk_id`、`window=0` 和 `text_offset=next_text_offset` 继续读取。读取沿用当前请求绑定的知识库权限。
 
+按块读取时，命中块及其相邻段落来自同一已发布版本。编辑后若原块移位，下一次读取会跟随它的新位置。若原块已失效，请重新检索后再读取。
+
 使用支持段落阅读的 Core、Runtime 和 SDK 时，Runner 还可调用 `await ctx.api.read_knowledge_base(kb_id, chunk_id=hit["id"], window=1)`。只读取当前运行有检索权限的 LangRAG 全文库中已完成索引的文档。每次最多读取前后各 3 段，按文档分页时每页最多 10 段。返回值包含 `document_id`、`items` 和 `next_offset`。向量库和旧库继续使用检索接口。
 
 `prevent_default()` 只对支持中止默认流程的事件生效，具体事件见[消息生命周期事件](/zh/plugin/dev/apis/pipeline-events#阻止默认行为)。

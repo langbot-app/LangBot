@@ -63,6 +63,8 @@ sender_id = event.sender_id
 
 各リクエストで `chunk_id`（検索結果の `id`）または `document_id`（検索結果のメタデータ）のどちらかを指定します。断片を指定した場合、`window=1` は前後 1 件ずつを含みます。文書を指定した場合は `offset` と `limit` を渡し、`next_offset` が null になるまで続きを取得できます。長い断片の続きは同じ `chunk_id` と `window=0` を使い、`next_text_offset` を `text_offset` に指定します。読み取りは現在のリクエストに関連付けられたナレッジベースに限られます。
 
+断片を指定すると、ヒットした断片とその前後の本文を同じ公開済みバージョンから取得します。編集で断片が移動した場合、次の読み取りでは移動先を参照します。元の断片がなくなった場合は、もう一度検索してから本文を取得してください。
+
 Core、Runtime、SDK が本文の読み取りに対応している場合、Runner は `await ctx.api.read_knowledge_base(kb_id, chunk_id=hit["id"], window=1)` を呼び出せます。現在の実行に検索が許可された LangRAG 全文検索用ナレッジベースのうち、索引作成が完了した文書だけが対象です。前後各 3 件、文書単位では 1 ページあたり 10 件まで取得できます。戻り値は `document_id`、`items`、`next_offset` を含みます。ベクトル検索と旧形式のナレッジベースでは引き続き検索を使用してください。
 
 `prevent_default()` はデフォルトフローを停止できるイベントにのみ作用します。詳細は[メッセージライフサイクルイベント](/ja/plugin/dev/apis/pipeline-events#デフォルト動作を阻止)を参照してください。
