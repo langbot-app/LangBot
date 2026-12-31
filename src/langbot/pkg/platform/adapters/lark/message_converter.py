@@ -167,6 +167,9 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     pending_paragraph.append({'tag': 'md', 'text': f'[引用消息 {msg.id}] '})
                 if msg.origin:
                     sub_elements, sub_media = await LarkMessageConverter.yiri2target(msg.origin, api_client)
+                    if sub_elements and pending_paragraph:
+                        message_elements.append(pending_paragraph)
+                        pending_paragraph = []
                     message_elements.extend(sub_elements)
                     media_items.extend(sub_media)
             elif isinstance(msg, platform_message.Forward):
@@ -174,6 +177,9 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     if node.sender_name or node.sender_id:
                         pending_paragraph.append({'tag': 'md', 'text': f'\n[{node.sender_name or node.sender_id}] '})
                     sub_elements, sub_media = await LarkMessageConverter.yiri2target(node.message_chain, api_client)
+                    if sub_elements and pending_paragraph:
+                        message_elements.append(pending_paragraph)
+                        pending_paragraph = []
                     message_elements.extend(sub_elements)
                     media_items.extend(sub_media)
 
