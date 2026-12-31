@@ -190,6 +190,8 @@ REQUIRED_CONTRACTS = {
         'semantic_model_retrieval',
         'semantic_model_usage_buckets',
         'semantic_monitoring_feedback',
+        'semantic_monitoring_session_equivalence',
+        'semantic_monitoring_session_history',
         'semantic_monitoring_session_receipts',
         'semantic_monitoring_session_retention',
         'semantic_monitoring_session_search',
