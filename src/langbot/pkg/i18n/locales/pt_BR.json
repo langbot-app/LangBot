@@ -1,4 +1,9 @@
 {
+  "Start the workflow with a named API key to dispatch an Agent.": "Inicie o fluxo com uma chave de API nomeada para enviar tarefas ao agente.",
+  "Workflow dispatch does not match the original call.": "A solicitação não corresponde à chamada original.",
+  "Unknown Agent request in this workflow execution.": "A solicitação do agente não foi encontrada nesta execução.",
+  "Live API runs require a single message start.": "A execução pela API exige um único início por mensagem.",
+  "Workflow failed.": "Falha na execução do fluxo.",
   "Re-enter the DeepSeek search API key in Workspace settings": "Insira novamente a chave de API de pesquisa da DeepSeek nas configurações do espaço de trabalho",
   "DeepSeek API key is required": "É necessária uma chave de API da DeepSeek",
   "DeepSeek rejected the search API key": "A DeepSeek rejeitou a chave de API da pesquisa",

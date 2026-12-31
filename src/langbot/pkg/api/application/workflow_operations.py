@@ -665,6 +665,38 @@ async def run_processor(ap, context, data):
     return await agents.run_processor(ap, context, data)
 
 
+@own(
+    'dispatch_agent',
+    _input(
+        'ExecutionDispatchAgentInput',
+        target_uuid=(Text, ...),
+        text=(Text, ...),
+        artifact_ids=(list[Text], ...),
+        step_id=(Text, ...),
+        seq=(Positive, ...),
+        loop_path=(list[tuple[str, Nonnegative]], ...),
+    ),
+    _output('ExecutionDispatchAgentOutput', request_id=(str, ...), run_id=(str, ...), status=(str, ...)),
+    side_effect=True,
+)
+async def dispatch_agent(ap, context, data):
+    from ...workflow import agent_dispatch
+
+    return await agent_dispatch.dispatch(ap, context.runtime, data)
+
+
+@own(
+    'agent_receipt',
+    _input('ExecutionAgentReceiptInput', request_id=(Text, ...), action=(Literal['query', 'cancel'], ...)),
+    _output('ExecutionAgentReceiptOutput', run_id=(str, ...), status=(str, ...), output_artifact_ids=(list[str], ...)),
+    side_effect=True,
+)
+async def agent_receipt(ap, context, data):
+    from ...workflow import agent_dispatch
+
+    return await agent_dispatch.receipt(ap, context.runtime, data)
+
+
 # Workspace operations
 
 

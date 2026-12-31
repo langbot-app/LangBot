@@ -126,9 +126,16 @@ STEPS: dict[str, tuple[str, str, str, dict]] = {
     ),
     'call': (
         'Run an existing Agent, Chat, workflow or plugin processor and go on.',
-        'target_type: agent | chat | workflow | event_processor, target_uuid, text?, deliver: reply | collect',
-        'text',
+        'target_type: agent | chat | workflow | event_processor, target_uuid, text?, deliver: reply | collect | dispatch. '
+        'Dispatch requires a saved Agent and workflow.run with a named API key. Optional artifact_ids list.',
+        'text for synchronous calls, or request_id, run_id and status for dispatch',
         {'target_type': 'agent', 'target_uuid': 'uuid of an existing Agent', 'deliver': 'reply'},
+    ),
+    'agent_receipt': (
+        'Check or cancel a saved Agent dispatch from this run.',
+        'request_id from a dispatch step such as {{ analyze.request_id }}, action: query | cancel',
+        'run_id, status, output_artifact_ids',
+        {'request_id': 'request ID from an upstream dispatch', 'action': 'query'},
     ),
     'knowledge': (
         'Search a knowledge base.',

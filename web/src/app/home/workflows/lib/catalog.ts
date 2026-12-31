@@ -3,6 +3,7 @@ import {
   AudioLines,
   Bot,
   BookOpen,
+  ClipboardCheck,
   Code,
   Database,
   Dices,
@@ -104,6 +105,14 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
       text: '',
       deliver: 'reply',
     }),
+  },
+  agent_receipt: {
+    type: 'agent_receipt',
+    category: 'ai',
+    icon: ClipboardCheck,
+    tone: HANDOFF,
+    outputs: ['run_id', 'status', 'output_artifact_ids'],
+    defaults: () => ({ request_id: '', action: 'query' }),
   },
   tool: {
     type: 'tool',
@@ -367,6 +376,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
 export const EDITABLE_TYPES = new Set<WorkflowStepType>([
   'agent',
   'call',
+  'agent_receipt',
   'tool',
   'operation',
   'llm',
@@ -398,6 +408,7 @@ export const EDITABLE_TYPES = new Set<WorkflowStepType>([
 export const PICKER_ORDER: WorkflowStepType[] = [
   'agent',
   'call',
+  'agent_receipt',
   'llm',
   'classify',
   'extract',
@@ -459,6 +470,9 @@ export function stepOutputs(step: WorkflowStep): string[] {
 function ownOutputs(step: WorkflowStep): string[] {
   const meta = STEP_META[step.type];
   if (!meta) return [];
+  if (step.type === 'call' && step.config.deliver === 'dispatch') {
+    return ['request_id', 'run_id', 'status'];
+  }
   if (step.type === 'agent' && rows(step.config.fields).length) {
     return [
       ...rows(step.config.fields)

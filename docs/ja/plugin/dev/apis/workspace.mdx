@@ -14,6 +14,8 @@ description: プラグインから Agent、チャット、ボット、モデル�
 
 JSON RPC の作成には `filename`、`content_base64`、任意の `mime_type`、`ttl_seconds` を指定します。デコード後の入力は 256 KiB 以下です。プラグインの生バイト読み取りも 256 KiB が上限で、`metadata` と `content_base64` を返します。有界テキスト/構造化メディアには `read_content` を優先してください。この転送上限は既存の認証付き HTTP アップロード/ダウンロード契約を変更しません。保持/解放はそのインストールの pin のみに作用し、有効な業務参照がある間は削除を拒否します。
 
+[ワークフローの本番実行と子タスクの照会](/ja/usage/workflows)に使う `workflow.run` と `workflow.dispatch.receipt` には名前付き API キーが必要です。権限のあるプラグインは `workflow.execution.get` で履歴を取得できます。非公開の Agent 実行結果は履歴に含まれません。
+
 ## 保存済みの Agent に直接依頼する
 
 インストールのプロキシを使い、`schedule.triggered` に対応した Runner を選びます。送信前に試行 ID と引数を保存します。受理されると `run_id` と `status` が返り、スケジュールは作成されません。
@@ -408,7 +410,7 @@ LangRAG では、埋め込みモデルを指定しない場合、既定で全文
 | Copy Workflow<br/>Copy a workflow without its secrets. | `workflow.copy`<br/>`workspace.workflow.copy()` | 書き込み | `resource.manage` |
 | Create Workflow<br/>Create a workflow. | `workflow.create`<br/>`workspace.workflow.create()` | 書き込み | `resource.manage` |
 | Delete Workflow<br/>Delete a workflow with its records and remembered values. | `workflow.delete`<br/>`workspace.workflow.delete()` | 高リスク | `resource.manage` |
-| Get Workflow Run<br/>Read one run with the input and output of its steps. | `workflow.execution.get`<br/>`workspace.workflow.execution.get()` | 読み取り | `resource.view` |
+| Get Workflow Run<br/>Read one run and its recorded steps. Live API runs omit step inputs and outputs. | `workflow.execution.get`<br/>`workspace.workflow.execution.get()` | 読み取り | `resource.view` |
 | List Workflow Runs<br/>List runs of a workflow. | `workflow.execution.list`<br/>`workspace.workflow.execution.list()` | 読み取り | `resource.view` |
 | Get Workflow<br/>Read a saved workflow and its validation issues. | `workflow.get`<br/>`workspace.workflow.get()` | 読み取り | `resource.view` |
 | List Workflows<br/>List workflows in this workspace. | `workflow.list`<br/>`workspace.workflow.list()` | 読み取り | `resource.view` |

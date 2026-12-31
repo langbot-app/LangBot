@@ -86,6 +86,23 @@ async def test_version_table_upgrade(workflow_engine):
 
 
 @pytest.mark.asyncio
+async def test_dispatch_checkpoint_upgrade_preserves_old_steps(workflow_engine):
+    engine = workflow_engine
+    async with engine.begin() as connection:
+        await connection.execute(sa.text('CREATE TABLE workflow_execution_steps (id INTEGER PRIMARY KEY)'))
+        await connection.execute(sa.text('INSERT INTO workflow_execution_steps (id) VALUES (1)'))
+    await run_alembic_stamp(engine, '0081_editor_revisions')
+    await run_alembic_upgrade(engine, '0082_workflow_agent_dispatch')
+    async with engine.connect() as connection:
+        assert (
+            await connection.execute(sa.text('SELECT agent_dispatch FROM workflow_execution_steps'))
+        ).scalar_one() is None
+    await run_alembic_downgrade(engine, '0081_editor_revisions')
+    async with engine.connect() as connection:
+        assert (await connection.execute(sa.text('SELECT * FROM workflow_execution_steps'))).one() == (1,)
+
+
+@pytest.mark.asyncio
 async def test_workflow_upgrade_and_downgrade(workflow_engine):
     engine = workflow_engine
     tables = {'workflows', 'workflow_memory', 'workflow_executions', 'workflow_execution_steps'}

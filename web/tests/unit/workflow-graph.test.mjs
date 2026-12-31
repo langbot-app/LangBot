@@ -19,6 +19,24 @@ const { layout, normalize, withPositions, NODE_WIDTH } = load('layout');
 const start = (id, config) => ({ id, type: 'start', name: '', config });
 const step = (id, type, config) => ({ id, type, name: id, config });
 
+test('saved Agent dispatch exposes a receipt while synchronous calls keep text', () => {
+  const call = (deliver) =>
+    step('a', 'call', { target_type: 'agent', deliver });
+  for (const mode of [undefined, 'reply', 'collect']) {
+    assert.deepEqual(ports.outputKeys(call(mode)), ['text']);
+  }
+  assert.deepEqual(ports.outputKeys(call('dispatch')), [
+    'request_id',
+    'run_id',
+    'status',
+  ]);
+  assert.deepEqual(ports.outputKeys(step('b', 'agent_receipt', {})), [
+    'run_id',
+    'status',
+    'output_artifact_ids',
+  ]);
+});
+
 function graph() {
   return {
     nodes: [

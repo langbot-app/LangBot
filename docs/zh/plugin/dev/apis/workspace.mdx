@@ -14,6 +14,8 @@ description: 在插件中读取和管理 Agent、聊天、机器人、模型、�
 
 JSON RPC 创建使用 `filename`、`content_base64`、可选的 `mime_type` 和 `ttl_seconds`。解码后的输入最多 256 KiB；插件原始读取同样限制为 256 KiB，返回 `metadata` 和 `content_base64`。有界文本/结构化媒体优先使用 `read_content`。较小的传输限制不改变原已认证 HTTP 上传/下载契约。保留/释放只操作此安装的保留引用；存在有效业务引用时拒绝删除。
 
+[正式运行工作流和查询子任务](/zh/usage/workflows)使用的 `workflow.run` 和 `workflow.dispatch.receipt` 都要求具名 API Key。获授权的插件可用 `workflow.execution.get` 查看历史，历史不包含私有 Agent 回执。
+
 ## 直接委派给已保存的 Agent
 
 使用安装实例的工作区代理，选择支持 `schedule.triggered` 的运行器。提交前保存本次尝试的 ID 和完整参数。受理后立即返回 `run_id` 和 `status`，无需创建定时任务。

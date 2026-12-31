@@ -6189,6 +6189,7 @@ const enUS = {
     issueCountHint:
       'Steps with problems are marked red on the canvas. Fix them so the workflow can run.',
     steps: {
+      agent_receipt: 'Agent receipt',
       start: 'Start',
       llm: 'Single model call',
       classify: 'Classify',
@@ -6219,6 +6220,7 @@ const enUS = {
       convert: 'Message conversion',
     },
     stepDesc: {
+      agent_receipt: 'Check a background task or request cancellation',
       start: 'When this flow runs',
       llm: 'One prompt, one answer, no tools',
       classify: 'Route by what the user wants',
@@ -6291,6 +6293,9 @@ const enUS = {
       noTarget: 'No processor selected',
     },
     outputs: {
+      request_id: 'Request ID',
+      run_id: 'Run ID',
+      output_artifact_ids: 'Published file IDs',
       text: 'Text',
       sender_name: 'Sender name',
       sender_id: 'Sender ID',
@@ -7067,10 +7072,13 @@ const enUS = {
         'It sees what was said before. Turn off for judging or sorting.',
       deliver: 'Its answer',
       deliverTo: {
+        dispatch: 'Run in background',
         collect: 'Only for later steps',
         reply: 'Send it right away',
       },
       deliverHint: {
+        dispatch:
+          'Requires a live API run with a named key. Continue immediately and use Agent receipt to check the result.',
         collect: 'Not sent by itself; change it or add to it, then reply',
         reply: 'Keeps streaming; later steps can still use it',
       },
@@ -7080,6 +7088,10 @@ const enUS = {
       more: 'More Agent settings',
     },
     call: {
+      artifacts:
+        'Input file IDs (optional, comma-separated or a list variable)',
+      query: 'Check status',
+      cancel: 'Request cancellation',
       target: 'Which one',
       targetHint: 'When it is done, the flow goes on',
       text: 'What to give it',

@@ -108,8 +108,10 @@ def expand_declaration(ap, declaration: dict | None) -> dict:
             # An existing domain wildcard must never acquire delegation authority.
             matching = [
                 name
-                for name in operations
-                if name.startswith(pattern[:-1]) and not name.startswith('agent.delegation.')
+                for name, spec in operations.items()
+                if name.startswith(pattern[:-1])
+                and not name.startswith('agent.delegation.')
+                and spec.include_in_plugin_wildcard
             ]
             if not matching:
                 fail('invalid_input', 'Unknown workspace operation domain', invalid_operations=[pattern])

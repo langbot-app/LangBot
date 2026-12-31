@@ -8,19 +8,105 @@ import time
 import typing
 import uuid
 from datetime import datetime, timezone
+
+import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 
-from ..authz import Permission, require_permission
-from ..context import ExecutionContext, RequestContext
+from ..authz import Permission, PermissionDeniedError, require_permission
+from ..context import ExecutionContext, PrincipalType, RequestContext
 from ...application.workflow_operations import depth
+from ....entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 from ....workflow.entities import MessageContext
 from ....workflow.receipts import plain_text
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.triggers import derive_triggers, parse_command_args, upgrade_graph
+from ....workspace.errors import WorkspaceNotFoundError
 from .workflow import WorkflowExecutionFailedError, keep_secrets
 
 MAX_WAITING_TESTS = 20
 """Interactive test runs one Workspace may keep waiting for an answer at once."""
+
+
+def _require_live_key(context: RequestContext) -> str:
+    """Live workflow operations require an independent, named Workspace key."""
+    actor = context.principal
+    if (
+        actor.principal_type != PrincipalType.API_KEY
+        or not actor.api_key_uuid
+        or actor.api_key_uuid in ('global-oss-api-key', 'legacy-oss-api-key')
+        or actor.run_id
+        or actor.actor_account_uuid
+        or actor.support_session_id
+        or actor.processor_uuid
+    ):
+        raise PermissionDeniedError('Named API key required')
+    for permission in (Permission.RUNTIME_OPERATE, Permission.RESOURCE_VIEW, Permission.RESOURCE_MANAGE):
+        require_permission(context, permission)
+    return actor.api_key_uuid
+
+
+async def get_dispatch_receipt(ap, context: RequestContext, workflow_uuid: str, execution_uuid: str, seq: int) -> dict:
+    """Read one owned dispatch without replaying the graph or enriching shared execution history."""
+    key_uuid = _require_live_key(context)
+    workspace = context.workspace_uuid
+    step = WorkflowExecutionStep
+    async with ap.persistence_mgr.tenant_uow(workspace) as uow:
+        checkpoint = (
+            await uow.execute(
+                sa.select(step.agent_dispatch)
+                .join(WorkflowExecution, WorkflowExecution.uuid == step.execution_uuid)
+                .where(
+                    WorkflowExecution.workspace_uuid == workspace,
+                    WorkflowExecution.workflow_uuid == workflow_uuid,
+                    step.workspace_uuid == workspace,
+                    step.execution_uuid == execution_uuid,
+                    step.seq == seq,
+                )
+            )
+        ).scalar_one_or_none()
+    if not checkpoint or checkpoint['api_key_uuid'] != key_uuid:
+        raise WorkspaceNotFoundError('Dispatch not found')
+    request_id = checkpoint['request_id']
+    try:
+        receipt = await ap.agent_run_orchestrator.handoffs.receipt(context, request_id)
+    except FileNotFoundError:
+        # The checkpoint predates submission. A missing Host record cannot justify replay.
+        return {'request_id': request_id, 'status': 'unknown'}
+    return {'request_id': request_id, **receipt}
+
+
+async def run_saved_workflow(
+    ap, context: RequestContext, workflow_uuid: str, text: str, artifact_ids: list[str]
+) -> dict:
+    key_uuid = _require_live_key(context)
+    execution = ExecutionContext.from_request(context)
+    caller = await ap.artifact_service.resolve_manager_context(execution, context)
+    require_permission(caller, Permission.RUNTIME_OPERATE)
+    session = str(uuid.uuid4())
+    runtime = WorkflowRuntime(execution, agent_caller=caller)
+    try:
+        execution_uuid, _ = await ap.workflow_service.execute_workflow(
+            execution,
+            workflow_uuid,
+            trigger_type='message',
+            runtime=runtime,
+            session_id=session,
+            message_context=MessageContext(
+                message_id=session,
+                message_content=text,
+                platform='api',
+                sender_id='api:' + key_uuid,
+                conversation_id=session,
+            ),
+            trigger_data={'payload': {'artifact_ids': artifact_ids}},
+        )
+    except WorkflowExecutionFailedError as exc:
+        return {'execution_uuid': exc.execution_id, 'status': 'failed', 'error': exc.message}
+    return {
+        'execution_uuid': execution_uuid,
+        'status': 'completed',
+        'replies': [plain_text(r) for r in runtime.replies],
+    }
 
 
 @dataclasses.dataclass

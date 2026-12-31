@@ -5818,6 +5818,7 @@ const zhHans = {
     issueCount: '{{count}} 个问题',
     issueCountHint: '有问题的步骤在画布上标红了，修复后工作流才能运行。',
     steps: {
+      agent_receipt: 'Agent 回执',
       start: '起点',
       llm: '单次模型调用',
       classify: '问题分类',
@@ -5848,6 +5849,7 @@ const zhHans = {
       convert: '消息转换',
     },
     stepDesc: {
+      agent_receipt: '查询后台任务或请求取消',
       start: '这条流程什么时候运行',
       llm: '一段提示词，一个回答，不用工具',
       classify: '按用户意图走不同分支',
@@ -5918,6 +5920,9 @@ const zhHans = {
       noTarget: '未选择处理器',
     },
     outputs: {
+      request_id: '请求 ID',
+      run_id: '运行 ID',
+      output_artifact_ids: '已发布文件 ID',
       text: '文本',
       sender_name: '发送者昵称',
       sender_id: '发送者 ID',
@@ -6679,10 +6684,13 @@ const zhHans = {
       historyHint: '能看到之前聊了什么；只做判断、整理时可以关掉',
       deliver: '它的回答',
       deliverTo: {
+        dispatch: '在后台运行',
         collect: '只给后面的步骤用',
         reply: '直接回给用户',
       },
       deliverHint: {
+        dispatch:
+          '仅限具名 API Key 发起的正式运行。流程可继续，用「Agent 回执」查询结果。',
         collect: '不会自己发出去，可以改写、拼接后再回复',
         reply: '保留流式输出，后面的步骤仍能用到',
       },
@@ -6692,6 +6700,9 @@ const zhHans = {
       more: 'Agent 的更多设置',
     },
     call: {
+      artifacts: '输入文件 ID（选填，逗号分隔或引用列表变量）',
+      query: '查询状态',
+      cancel: '请求取消',
       target: '用哪一个',
       targetHint: '它处理完，流程会继续往下走',
       text: '交给它的内容',

@@ -1297,6 +1297,7 @@ export type WorkflowStepType =
   | 'start'
   | 'agent'
   | 'call'
+  | 'agent_receipt'
   | 'tool'
   | 'operation'
   | 'ask'

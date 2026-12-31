@@ -6213,6 +6213,7 @@ const jaJP = {
     issueCountHint:
       '問題のある手順はキャンバス上で赤く表示されます。修正すると実行できます。',
     steps: {
+      agent_receipt: 'Agent の実行結果',
       start: '起点',
       llm: 'モデルを一度呼ぶ',
       classify: '分類',
@@ -6243,6 +6244,7 @@ const jaJP = {
       convert: 'メッセージ変換',
     },
     stepDesc: {
+      agent_receipt: 'バックグラウンド処理の確認またはキャンセルの要求',
       start: 'この流れが実行される条件',
       llm: 'プロンプト一つに回答一つ、ツールなし',
       classify: 'ユーザーの意図で分岐',
@@ -6315,6 +6317,9 @@ const jaJP = {
       noTarget: '処理先が未選択',
     },
     outputs: {
+      request_id: 'リクエスト ID',
+      run_id: '実行 ID',
+      output_artifact_ids: '公開済みファイル ID',
       text: 'テキスト',
       sender_name: '送信者名',
       sender_id: '送信者 ID',
@@ -7081,10 +7086,13 @@ const jaJP = {
       historyHint: '以前の会話を参照。判定や整理だけならオフに',
       deliver: '回答の扱い',
       deliverTo: {
+        dispatch: 'バックグラウンドで実行',
         collect: '後の手順だけで使う',
         reply: 'そのまま送る',
       },
       deliverHint: {
+        dispatch:
+          '名前付き API キーでの本番実行が必要です。次のステップに進み、Agent の実行結果で状態を確認できます。',
         collect: '自動では送られません。書き換えや追記してから返信できます',
         reply: 'ストリーミングのまま。後の手順でも使えます',
       },
@@ -7093,6 +7101,9 @@ const jaJP = {
       more: 'Agent のその他の設定',
     },
     call: {
+      artifacts: '入力ファイル ID（任意、カンマ区切りまたはリスト変数）',
+      query: '状態を確認',
+      cancel: 'キャンセルを要求',
       target: 'どれを使うか',
       targetHint: '終わると流れが続きます',
       text: '渡す内容',

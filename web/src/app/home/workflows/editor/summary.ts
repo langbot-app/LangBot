@@ -204,6 +204,12 @@ export function stepSummary(
         ? extractI18nObject(option.label)
         : t('workflows.agent.noRunner');
     }
+    case 'agent_receipt':
+      return t(
+        config.action === 'cancel'
+          ? 'workflows.call.cancel'
+          : 'workflows.call.query',
+      );
     case 'call': {
       const target =
         config.target_type === 'workflow'

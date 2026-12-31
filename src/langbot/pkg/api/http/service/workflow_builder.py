@@ -356,7 +356,11 @@ def _sample(samples, replies):
         given = samples.get(node['id'])
         given = given if isinstance(given, dict) else {}
         branch = None
-        if kind in ('agent', 'call', 'llm'):
+        if kind == 'call' and config.get('deliver') == 'dispatch':
+            outputs = {'request_id': 'preview-' + node['id'], 'run_id': '', 'status': 'simulated'}
+        elif kind == 'agent_receipt':
+            outputs = {'run_id': '', 'status': 'simulated', 'output_artifact_ids': []}
+        elif kind in ('agent', 'call', 'llm'):
             outputs = {'text': f'({node["name"] or kind})', **_sample_fields(config.get('fields'))}
             if config.get('fields'):
                 outputs['ok'] = True
@@ -611,6 +615,7 @@ def _detail(node) -> str:
         'platform': params,
         'send': f'{config.get("target_type")} {config.get("target_id")}: {config.get("text") or ""}',
         'call': f'{config.get("target_type")} {config.get("target_uuid")}',
+        'agent_receipt': config.get('action', 'query'),
         'code': str(config.get('code') or ''),
         'llm': str(config.get('prompt') or ''),
         'knowledge': str(config.get('query') or ''),

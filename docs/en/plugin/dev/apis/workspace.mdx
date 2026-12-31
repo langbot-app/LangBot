@@ -14,6 +14,8 @@ These Artifacts belong to the installation UUID, not the plugin's author/name, a
 
 For the JSON RPC path, create with `filename`, `content_base64`, optional `mime_type` and `ttl_seconds`. The decoded input is limited to 256 KiB; plugin raw reads use the same 256 KiB ceiling and return `metadata` plus `content_base64`. Prefer `read_content` for bounded text/structured media. This smaller transport limit does not change existing authenticated HTTP upload/download contracts. Retain/release concern this installation's pin; deletion refuses active business references.
 
+The [live workflow operations](/en/usage/workflows) `workflow.run` and `workflow.dispatch.receipt` require a named API key. Plugins can read authorized execution history with `workflow.execution.get`. History does not include private Agent receipts.
+
 ## Delegate to a saved Agent
 
 Use the installation proxy and a Runner that supports `schedule.triggered`. Save an attempt ID and the exact instruction before submitting. A successful submission returns `run_id` and `status` without creating a schedule.
@@ -408,7 +410,7 @@ Workflows, their runs, version history and the Workspace data tables used by the
 | Copy Workflow<br/>Copy a workflow without its secrets. | `workflow.copy`<br/>`workspace.workflow.copy()` | Write | `resource.manage` |
 | Create Workflow<br/>Create a workflow. | `workflow.create`<br/>`workspace.workflow.create()` | Write | `resource.manage` |
 | Delete Workflow<br/>Delete a workflow with its records and remembered values. | `workflow.delete`<br/>`workspace.workflow.delete()` | High risk | `resource.manage` |
-| Get Workflow Run<br/>Read one run with the input and output of its steps. | `workflow.execution.get`<br/>`workspace.workflow.execution.get()` | Read | `resource.view` |
+| Get Workflow Run<br/>Read one run and its recorded steps. Live API runs omit step inputs and outputs. | `workflow.execution.get`<br/>`workspace.workflow.execution.get()` | Read | `resource.view` |
 | List Workflow Runs<br/>List runs of a workflow. | `workflow.execution.list`<br/>`workspace.workflow.execution.list()` | Read | `resource.view` |
 | Get Workflow<br/>Read a saved workflow and its validation issues. | `workflow.get`<br/>`workspace.workflow.get()` | Read | `resource.view` |
 | List Workflows<br/>List workflows in this workspace. | `workflow.list`<br/>`workspace.workflow.list()` | Read | `resource.view` |

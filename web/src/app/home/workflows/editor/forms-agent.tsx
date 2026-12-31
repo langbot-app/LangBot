@@ -53,11 +53,16 @@ const RUNNER_SCOPES = [
 function Deliver({
   value,
   onChange,
+  canDispatch = false,
 }: {
   value: string;
   onChange: (value: string) => void;
+  canDispatch?: boolean;
 }) {
   const { t } = useTranslation();
+  const modes = canDispatch
+    ? ['collect', 'reply', 'dispatch']
+    : ['collect', 'reply'];
   return (
     <Field
       label={t('workflows.agent.deliver')}
@@ -67,7 +72,7 @@ function Deliver({
         value={value}
         ariaLabel={t('workflows.agent.deliver')}
         onChange={onChange}
-        options={['collect', 'reply'].map((item) => ({
+        options={modes.map((item) => ({
           value: item,
           label: t(`workflows.agent.deliverTo.${item}`),
         }))}
@@ -342,7 +347,11 @@ export function CallForm({ step, config, set }: FormProps) {
     <>
       <Field
         label={t('workflows.call.target')}
-        hint={t('workflows.call.targetHint')}
+        hint={
+          config.deliver === 'dispatch'
+            ? undefined
+            : t('workflows.call.targetHint')
+        }
         error={error('target_uuid')}
       >
         <ProcessorSelect
@@ -351,7 +360,13 @@ export function CallForm({ step, config, set }: FormProps) {
           placeholder={t('workflows.handoff.pick')}
           onChange={(next) => {
             const [type, ...rest] = next.split(':');
-            set({ target_type: type, target_uuid: rest.join(':') });
+            set({
+              target_type: type,
+              target_uuid: rest.join(':'),
+              ...(type !== 'agent' && config.deliver === 'dispatch'
+                ? { deliver: 'reply', artifact_ids: undefined }
+                : {}),
+            });
           }}
           groups={[
             {
@@ -401,10 +416,66 @@ export function CallForm({ step, config, set }: FormProps) {
           </Field>
           <Deliver
             value={str(config.deliver) || 'reply'}
-            onChange={(deliver) => set({ deliver })}
+            canDispatch={kind === 'agent'}
+            onChange={(deliver) =>
+              set({
+                deliver,
+                ...(deliver === 'dispatch' ? {} : { artifact_ids: undefined }),
+              })
+            }
           />
+          {kind === 'agent' && config.deliver === 'dispatch' && (
+            <Field
+              label={t('workflows.call.artifacts')}
+              error={error('artifact_ids')}
+            >
+              <TemplateField
+                stepId={step.id}
+                value={
+                  Array.isArray(config.artifact_ids)
+                    ? config.artifact_ids.join(', ')
+                    : str(config.artifact_ids)
+                }
+                placeholder="{{ trigger.payload.artifact_ids }}"
+                ariaLabel={t('workflows.call.artifacts')}
+                onChange={(artifact_ids) => set({ artifact_ids })}
+              />
+            </Field>
+          )}
         </>
       )}
+    </>
+  );
+}
+
+export function ReceiptForm({ step, config, set }: FormProps) {
+  const { t } = useTranslation();
+  const error = useFieldError(step.id);
+  return (
+    <>
+      <Field
+        label={t('workflows.outputs.request_id')}
+        error={error('request_id')}
+      >
+        <TemplateField
+          stepId={step.id}
+          value={str(config.request_id)}
+          placeholder="{{ analyze.request_id }}"
+          ariaLabel={t('workflows.outputs.request_id')}
+          onChange={(request_id) => set({ request_id })}
+        />
+      </Field>
+      <Field label={t('workflows.steps.agent_receipt')}>
+        <OptionSelect
+          value={str(config.action) || 'query'}
+          ariaLabel={t('workflows.steps.agent_receipt')}
+          onChange={(action) => set({ action })}
+          options={['query', 'cancel'].map((value) => ({
+            value,
+            label: t(`workflows.call.${value}`),
+          }))}
+        />
+      </Field>
     </>
   );
 }

@@ -19,6 +19,7 @@ from .values import text as as_text
 THINKING = regex.compile(r'<think>.*?</think>', regex.S)
 API_STEPS = {
     'agent',
+    'agent_receipt',
     'call',
     'tool',
     'operation',
@@ -110,7 +111,7 @@ async def model_text(ap, runtime, config, conversation, *, remove_think=False):
     return ''.join(part if isinstance(part, str) else str((part or {}).get('text') or '') for part in content or [])
 
 
-async def via_api(kind, step_id, config, message, ap, runtime):
+async def via_api(kind, step_id, config, message, ap, runtime, *, seq=0, loop_path=None):
     """Steps that are one operation of the Execution API."""
 
     async def api(action, payload):
@@ -138,6 +139,33 @@ async def via_api(kind, step_id, config, message, ap, runtime):
             return {'text': result['text']}
         answer = THINKING.sub('', result['text']).strip()
         return {'text': answer, **structured.parse(answer, fields)}
+    if kind == 'agent_receipt':
+        return await api(
+            'agent_receipt',
+            {
+                'request_id': config.get('request_id', ''),
+                'action': config.get('action', 'query'),
+            },
+        )
+    if kind == 'call' and config.get('deliver') == 'dispatch':
+        if config['target_type'] != 'agent':
+            raise ValueError('Only a saved Agent can be dispatched')
+        ids = config.get('artifact_ids', [])
+        if ids is None:
+            ids = []
+        if isinstance(ids, str):
+            ids = [item.strip() for item in ids.split(',') if item.strip()]
+        return await api(
+            'dispatch_agent',
+            {
+                'target_uuid': config['target_uuid'],
+                'text': config.get('text') or message.get('text') or '',
+                'artifact_ids': ids,
+                'step_id': step_id,
+                'seq': seq,
+                'loop_path': loop_path or [],
+            },
+        )
     if kind == 'call':
         return await api(
             'run_processor',
@@ -239,12 +267,25 @@ def loop_items(value, limit=None):
 
 
 async def run_step(
-    kind, config, message, *, ap, runtime, memory, save_memory, history, now=None, words=None, step_id=''
+    kind,
+    config,
+    message,
+    *,
+    ap,
+    runtime,
+    memory,
+    save_memory,
+    history,
+    now=None,
+    words=None,
+    step_id='',
+    seq=0,
+    loop_path=None,
 ):
     from . import operations
 
     if kind in API_STEPS:
-        return await via_api(kind, step_id, config, message, ap, runtime), None
+        return await via_api(kind, step_id, config, message, ap, runtime, seq=seq, loop_path=loop_path), None
     if kind == 'convert':
         args = {key: config[key] for key in ('mode', 'input', 'template', 'width', 'data') if key in config}
         response = await access.invoke(

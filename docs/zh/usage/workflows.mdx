@@ -115,6 +115,20 @@ description: "按固定步骤处理消息、命令、定时任务和平台事件
 
 工作流等待 Agent 返回结果时，如果 Runner 取消了本次运行，该步骤会失败且不会重试。调用已保存的 Agent 时也一样。工作流会丢弃尚未发出的回答，已发出的消息不会撤回。如果选择继续运行，后续步骤会拿到空文本和失败原因。
 
+### 在后台调用已保存的 Agent
+
+需要同时分析两份报表时，可以先提交报表 A，处理报表 B，再查询 A 的结果。原有的等待和直接回复方式保持不变。
+
+1. 保存一个包含单个「收到消息」起点的工作流。在「调用处理器」中选择已保存的 Agent，并选择「在后台运行」。如需文件，可在输入文件 ID 中引用 `{{ trigger.payload.artifact_ids }}`。
+2. 在独立步骤之后添加「Agent 回执」。将请求 ID 设为上游调用的 `{{ analyze.request_id }}`，其中 `analyze` 是调用节点 ID。查询返回 `run_id`、`status` 和当前可访问的已发布文件 `output_artifact_ids`。仍在排队或执行时，可延时后再查。请求取消后也要核对最终状态。
+3. 用同时具备 `resource.view`、`resource.manage` 和 `runtime.operate` 的具名 API Key 设置 `X-API-Key`，向 `POST /api/v1/workflows/{workflow_uuid}/run` 发送 JSON，例如 `{"text":"分析报表","artifact_ids":[]}`。手动测试和模拟不会创建真实子任务。机器人、定时任务和仅凭链接密钥触发的 Webhook 不能使用此派发方式。
+
+**查看执行历史。** 用 `GET /api/v1/workflows/{workflow_uuid}/executions/{execution_uuid}` 找到后台调用步骤的序号 `seq`。有 `resource.view` 即可查看步骤、状态和耗时。后续步骤可能引用私有文件，因此通过 `/run` 启动的工作流不在历史中保存输入文本或步骤输入输出，原调用者看到的也是这份记录。
+
+**查询子任务。** 用仍具备上述三项权限的原密钥调用 `GET /api/v1/workflows/{workflow_uuid}/executions/{execution_uuid}/steps/{seq}/receipt`。同一节点在不同循环轮次有不同序号。工作流结束时，子任务可能仍在运行。Core 重启后仍可查询已受理的任务，后续步骤不会自动续跑。中断的工作流在清理前可能仍显示 `running`。回执为 `unknown` 时，请先核实外部操作。
+
+每次 POST 都会新建执行。丢失启动响应时，请先查看执行历史。若无法唯一识别那次执行，重复 POST 可能导致重复处理。
+
 ## 数据类型
 
 每个结果旁边有一个小图标，说明它是**文本**、**数字**、**是/否**、**列表**、**一组信息**还是**语音**。调用接口、代码等步骤的部分结果要**运行后才知道**。

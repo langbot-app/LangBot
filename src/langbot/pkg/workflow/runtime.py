@@ -17,6 +17,7 @@ from ..entity.shared_sandbox import SharedSandbox
 
 if typing.TYPE_CHECKING:
     from ..api.http.context import ExecutionContext as WorkspaceExecutionContext
+    from ..api.context import RequestContext
 
 ReplySender = typing.Callable[[platform_message.MessageChain, bool], typing.Awaitable[str | None]]
 TargetSender = typing.Callable[[str, str, platform_message.MessageChain], typing.Awaitable[None]]
@@ -87,6 +88,10 @@ class WorkflowRuntime:
     """Host-frozen event context for platform and event actions, shaped like an Agent run session."""
     sandbox_scope: str | SharedSandbox | None = dataclasses.field(default=None, repr=False)
     """Trusted schedule scope or the live sandbox passed to this run by its parent."""
+    agent_caller: RequestContext | None = dataclasses.field(default=None, repr=False)
+    """Original authenticated caller, only bound by the live API. Never derived from graph data."""
+    agent_requests: dict[int, str] = dataclasses.field(default_factory=dict)
+    """Step sequence to request ID for dispatches already checkpointed in this execution."""
 
     def prepare_sandbox(self, workspace_uuid: str, run_id: str, *, share: bool) -> SharedSandbox | None:
         """Return only a sandbox this run owns and must release. Allocation stays lazy."""

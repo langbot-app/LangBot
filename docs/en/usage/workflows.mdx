@@ -115,6 +115,20 @@ Every step can go on when it fails, under "If it fails": its results are empty a
 
 If the Runner cancels an Agent run while the workflow is waiting for it, the step fails without retrying. This also applies when you call a saved Agent. The workflow discards any pending answer and leaves messages already sent in place. If you choose to continue, later steps get empty text and the error.
 
+### Run a saved Agent in the background
+
+Submit report A, work on report B, then check the result for A. Existing calls keep their usual waiting and reply behavior.
+
+1. Save a workflow with a single message start. In **Call a processor**, choose a saved Agent and **Run in background**. For file inputs, you can reference `{{ trigger.payload.artifact_ids }}`.
+2. After the independent steps, add **Agent receipt**. Set its request ID to `{{ analyze.request_id }}`, replacing `analyze` with the call step ID. A query returns `run_id`, `status` and the accessible published files in `output_artifact_ids`. For queued or running tasks, check again after a delay. Check the final status after requesting cancellation too.
+3. Set `X-API-Key` to a named key with `resource.view`, `resource.manage` and `runtime.operate`. Send JSON such as `{"text":"Analyze reports","artifact_ids":[]}` to `POST /api/v1/workflows/{workflow_uuid}/run`. Manual tests and simulations create no real dispatches. Bots, schedules and secret-only webhooks cannot authorize these calls.
+
+**Read the history.** Use `GET /api/v1/workflows/{workflow_uuid}/executions/{execution_uuid}` to find the background call's step number (`seq`). Anyone with `resource.view` can see steps, status and timing. Later steps can reference private files, so history for runs started through `/run` omits the input text and all step inputs and outputs, even for the original caller.
+
+**Check the child task.** Use the original key with all three permissions above to call `GET /api/v1/workflows/{workflow_uuid}/executions/{execution_uuid}/steps/{seq}/receipt`. Each loop iteration has its own step number. A child can still be running when the workflow finishes. After a Core restart you can look up accepted tasks. Later steps do not resume automatically. An interrupted workflow may still show `running` until cleanup. Verify external effects if the receipt says `unknown`.
+
+Each POST starts a new execution. If you lose the start response, check execution history first. When several executions match, repeating the POST can duplicate work.
+
 ## Kinds of data
 
 A small icon beside each result tells whether it is **text**, a **number**, **yes/no**, a **list**, **details** or a **voice**. Some results, such as an HTTP response, are only **known once it runs**.

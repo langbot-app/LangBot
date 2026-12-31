@@ -49,6 +49,8 @@ class Operation:
     # Host policy is internal to registration and never part of the public catalog.
     success_audit: Literal['framework', 'handler'] = field(default='framework', kw_only=True)
     authorization_order: AuthorizationOrder = field(default='principal_first', kw_only=True)
+    # New private operations must not invalidate previously accepted domain wildcards.
+    include_in_plugin_wildcard: bool = field(default=True, kw_only=True)
 
     def as_dict(self) -> dict:
         from .operation_docs import get_operation_doc
