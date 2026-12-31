@@ -290,6 +290,10 @@ async def test_memory_can_be_forgotten_and_a_test_conversation_goes_on():
         ('url', '(see https://x.y/a_(b(c)).)', 'https://x.y/a_(b(c))'),
         ('url', 'https://x.y/a(b(c)d 1', 'https://x.y/a(b(c)d'),
         ('phone', '没有', ''),
+        ('phone', 'Ann Lee\n+1 415-555-0100\n12 Main Street', '+1 415-555-0100'),
+        ('phone', 'Call +44 20 7946 0958\r\n3 guests', '+44 20 7946 0958'),
+        ('phone', '数量 86\n138 0013 8000', '138 0013 8000'),
+        ('phone', '+86\u00a0138\u00a00013\u00a08000', '+86\u00a0138\u00a00013\u00a08000'),
     ],
 )
 def test_finding_needs_no_model(kind, text, expected):
