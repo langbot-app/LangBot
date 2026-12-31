@@ -8,6 +8,7 @@ plain text, and image files.
 from __future__ import annotations
 
 from bisect import bisect_right
+import codecs
 from importlib import import_module
 import io
 import logging
@@ -45,6 +46,9 @@ PARSERS = {
     'tif': '.parsers.image:parse_image',
     'tiff': '.parsers.image:parse_image',
 }
+
+# UTF-32 LE starts with the UTF-16 LE signature.
+_UNICODE_SIGNATURES = (codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE, codecs.BOM_UTF32_BE)
 
 VISION_AWARE_EXTENSIONS = {
     'pdf',
@@ -438,9 +442,9 @@ class FileParser:
         else:
             logger.warning(f'Unsupported file format: {extension} for file {filename}, trying as text')
             text = await self._run_sync(self._decode_text, file_bytes)
-            # Decoded text never contains NUL. Indexing it would store binary data as
-            # passages, and PostgreSQL rejects the character with an unrelated error.
-            if '\x00' in text:
+            # NUL characters in an unsigned file mean binary data. Indexing it would store
+            # unreadable passages, and PostgreSQL rejects the character.
+            if '\x00' in text and not file_bytes.startswith(_UNICODE_SIGNATURES):
                 raise ValueError(
                     f'{filename} is not a text file and its format was not recognized. '
                     'Upload it with its file extension, such as .docx or .pdf.'

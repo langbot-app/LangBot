@@ -166,6 +166,9 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
         for content in ("plain 文本".encode(), "plain 文本".encode("utf-16")):
             result = await FileParser().parse_document(content, "notes.log")
             self.assertEqual(result.text, "plain 文本")
+        # A Unicode signature marks the file as text even if it contains NUL.
+        result = await FileParser().parse_document("one\x00two".encode("utf-16"), "notes.log")
+        self.assertEqual(result.text, "one\x00two")
 
     @unittest.skipUnless(DOCX_AVAILABLE, "python-docx not installed")
     async def test_docx_headings_tables_and_vision_images(self):
