@@ -1,5 +1,6 @@
 """Exercise the Daily gate with independent requests, counters and workflow fixtures."""
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -168,6 +169,87 @@ class DailyBaselineTests(unittest.TestCase):
         write(path, changed)
         (self.phase / 'resources.jsonl').unlink()
         self.assertEqual(automatic()['status'], 'INCOMPLETE')
+
+    def test_reviewed_parser_transition_is_directional_and_strict_by_default(self):
+        from tools.capabilities.analysis import workload_contract
+        from tools.runners.ci_scenarios import suite_profile
+
+        # Use the actual expanded CI resources, including the mock embedding model.
+        profile, path = suite_profile('endurance', 'nightly')
+        for resource in profile['resources']:
+            if resource.get('type') == 'embedding':
+                resource['body']['name'] = 'mock-embedding'
+        current = workload_contract(profile, path)['resources']
+        previous = copy.deepcopy(current)
+        for resource in previous:
+            if resource['kind'] == 'pipeline':
+                resource['body']['extensions_preferences']['plugins'].append(
+                    {'author': 'langbot-team', 'name': 'GeneralParsers'}
+                )
+            if resource['id'] == 'knowledge_base':
+                document = resource['documents'][0]
+                document['parser_plugin_id'] = 'langbot-team/GeneralParsers'
+                document['file']['sha256'] = 'e6b3b2917e725238befea389d6b32d9dbd69abbabef07bc882bda7256da96043'
+
+        def install(root, resources, plugins):
+            target = root / 'gate/suite/workload.json'
+            write(target, json.loads(target.read_text()) | {'resources': resources})
+            write(
+                root / 'plugins/manifest.json',
+                {'plugins': [{'id': f'langbot-team/{name}', 'version': '1.0'} for name in plugins]},
+            )
+
+        plugins = ['LocalAgent', 'LangRAG']
+        install(self.before, previous, [*plugins, 'GeneralParsers'])
+        install(self.after, current, plugins)
+
+        def scheduled(before=self.before, after=self.after):
+            return compare_endurance(before, after, backend='postgresql', profile=self.profile, allow_series_start=True)
+
+        strict = self.compare()
+        self.assertEqual(strict['status'], 'INCOMPLETE')
+        self.assertNotEqual(strict['resource_keys']['baseline'], strict['resource_keys']['candidate'])
+        result = scheduled()
+        self.assertEqual(result['status'], 'BASELINE_ONLY')
+        self.assertFalse(result['passed'])
+        self.assertEqual(result['metrics'], {})
+        self.assertEqual(result['changed_fields'], ['plugins', 'resources'])
+        self.assertIn('#3929', result['migration'])
+        self.assertEqual(scheduled(self.after, self.before)['status'], 'INCOMPLETE')
+
+        for resources, enabled in (
+            (previous, plugins),
+            (current, [*plugins, 'Unknown']),
+            (current, [*plugins, 'LangRAG']),
+            (current[:-1], plugins),
+            (list(reversed(current)), plugins),
+        ):
+            with self.subTest(enabled=enabled, count=len(resources)):
+                install(self.after, resources, enabled)
+                self.assertEqual(scheduled()['status'], 'INCOMPLETE')
+
+        install(self.after, current, plugins)
+        path = self.after / 'gate/suite/workload.json'
+        contract = json.loads(path.read_text())
+        for field in ('mock_scenarios_sha256', 'timing_contract', 'cases', 'thresholds', 'resource_limits', 'unknown'):
+            with self.subTest(field=field):
+                write(path, contract | {field: 'unexpected change'})
+                self.assertEqual(scheduled()['status'], 'INCOMPLETE')
+        write(path, contract)
+        # A matching migration cannot rescue broken evidence on either side.
+        for root in (self.before, self.after):
+            samples = root / 'gate/suite/mixed-pressure/resources.jsonl'
+            saved = samples.read_bytes()
+            samples.unlink()
+            self.assertEqual(scheduled()['status'], 'INCOMPLETE')
+            samples.write_bytes(saved)
+
+        # Once both sides have migrated, slow requests must count as regressions again.
+        install(self.before, current, plugins)
+        self.assertEqual(scheduled()['status'], 'PASS')
+        prepare(self.after, 'new', latency=14)
+        install(self.after, current, plugins)
+        self.assertEqual(scheduled()['status'], 'REGRESSION')
 
     def test_series_start_requires_sustained_dispatch_on_both_sides(self):
         for directory in (self.before, self.after):
