@@ -139,13 +139,15 @@ export type ReasoningLevel =
 
 export interface ReasoningConfig {
   level: ReasoningLevel;
+  budget_tokens?: number;
 }
 
 export interface ReasoningCapabilities {
   supported: boolean;
   levels: ReasoningLevel[];
   legacy_levels?: ReasoningLevel[];
-  source: 'litellm' | 'provider' | 'manual' | 'unknown';
+  budget_tokens?: { min: number; max: number };
+  source: 'litellm' | 'provider' | 'unknown';
 }
 
 export interface ApiRespProviderEmbeddingModels {

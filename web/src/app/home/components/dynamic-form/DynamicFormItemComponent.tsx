@@ -1,5 +1,5 @@
 import { spaceLink } from '@/lib/space-link';
-import { hasModelReasoningAbility } from '@/app/home/components/reasoning/model-reasoning';
+import { modelSupportsReasoning } from '@/app/home/components/reasoning/model-reasoning';
 import PromptLibraryToolbar from '@/app/home/components/space-share/PromptLibraryToolbar';
 import {
   DynamicFormItemType,
@@ -1483,7 +1483,7 @@ export default function DynamicFormItemComponent({
         const currentLevel =
           modelValue.reasoning[modelUuid] || 'provider_default';
         if (!model) return null;
-        if (!hasModelReasoningAbility(model)) {
+        if (!modelSupportsReasoning(model)) {
           return (
             <ResetReasoningLevel
               value={currentLevel}

@@ -1,4 +1,4 @@
-import { hasModelReasoningAbility } from '../../reasoning/model-reasoning';
+import { modelSupportsReasoning } from '../../reasoning/model-reasoning';
 import {
   ResetReasoningLevel,
   savedReasoningLevel,
@@ -160,7 +160,7 @@ export default function ModelItem({
   };
 
   const supportsReasoning =
-    modelType === 'llm' && hasModelReasoningAbility(model as LLMModel);
+    modelType === 'llm' && modelSupportsReasoning(model as LLMModel);
   const canSaveModel = !isLangBotModels;
 
   // Check if popover should be disabled (space models when not logged in)

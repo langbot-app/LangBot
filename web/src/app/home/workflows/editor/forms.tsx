@@ -14,7 +14,7 @@ import ReasoningLevelPicker, {
   savedReasoningLevel,
   REASONING_LEVELS,
 } from '@/app/home/components/reasoning/ReasoningLevelPicker';
-import { hasModelReasoningAbility } from '@/app/home/components/reasoning/model-reasoning';
+import { modelSupportsReasoning } from '@/app/home/components/reasoning/model-reasoning';
 import {
   Collapsible,
   CollapsibleContent,
@@ -281,7 +281,7 @@ function ModelWithReasoning({
   const levels = REASONING_LEVELS.filter(
     (item) => offered.includes(item) || item === level,
   );
-  const thinks = hasModelReasoningAbility(model);
+  const supportsReasoning = modelSupportsReasoning(model);
   return (
     <>
       <ModelSelect
@@ -290,13 +290,13 @@ function ModelWithReasoning({
         onChange={(value) => set({ model_uuid: value, reasoning: undefined })}
         invalid={invalid}
       />
-      {model && !thinks && (
+      {model && !supportsReasoning && (
         <ResetReasoningLevel
           value={level}
           onReset={() => set({ reasoning: 'provider_default' })}
         />
       )}
-      {thinks && levels.length > 1 && (
+      {supportsReasoning && levels.length > 1 && (
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm text-muted-foreground">
             {t('models.reasoningLevel')}
@@ -308,7 +308,7 @@ function ModelWithReasoning({
           />
         </div>
       )}
-      {thinks && levels.length <= 1 && (
+      {supportsReasoning && levels.length <= 1 && (
         <p className="text-xs text-muted-foreground">
           {t('workflows.llm.noLevels')}
         </p>

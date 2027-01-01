@@ -17,7 +17,7 @@ import type {
 } from '@/app/infra/entities/api';
 import LangBotModelMetadata from '@/app/home/components/model-availability/LangBotModelMetadata';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '@/app/home/components/models-dialog/types';
-import { hasModelReasoningAbility } from '@/app/home/components/reasoning/model-reasoning';
+import { modelSupportsReasoning } from '@/app/home/components/reasoning/model-reasoning';
 
 /** How entities look in every selector: their icon next to their name. */
 
@@ -93,7 +93,7 @@ export function ModelOption({
           </span>
         )}
         <span className="truncate">{model.name}</span>
-        {hasModelReasoningAbility(model) && (
+        {modelSupportsReasoning(model) && (
           <BrainCircuit
             className="h-3 w-3 shrink-0 text-muted-foreground"
             aria-label={t('models.reasoningAbility')}
