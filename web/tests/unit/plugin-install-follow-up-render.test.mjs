@@ -1,106 +1,82 @@
-import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-import ts from 'typescript';
+import { createElement } from 'react';
 import jsxRuntime from 'react/jsx-runtime';
+import { renderToStaticMarkup } from 'react-dom/server';
+import * as router from 'react-router-dom';
+import * as icons from 'lucide-react';
+import * as clsx from 'clsx';
+import * as tailwindMerge from 'tailwind-merge';
+import { loadTs } from './load-ts.mjs';
 
-const nodeRequire = createRequire(import.meta.url);
+const { default: FollowUp } = loadTs(
+  new URL(
+    '../../src/app/home/plugins/components/plugin-install-task/PluginInstallFollowUp.tsx',
+    import.meta.url,
+  ),
+  {
+    'react/jsx-runtime': jsxRuntime,
+    'react-router-dom': router,
+    'react-i18next': { useTranslation: () => ({ t: (key) => key }) },
+    'lucide-react': icons,
+    '@/lib/utils': loadTs(new URL('../../src/lib/utils.ts', import.meta.url), {
+      clsx,
+      'tailwind-merge': tailwindMerge,
+    }),
+  },
+);
 
-const dir = path.dirname(fileURLToPath(import.meta.url));
-
-function loadTs(relPath, deps = {}) {
-  const src = fs.readFileSync(path.resolve(dir, relPath), 'utf8');
-  const out = ts.transpileModule(src, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  }).outputText;
-  const mod = { exports: {} };
-  const req = (id) => {
-    if (id in deps) return deps[id];
-    if (id === 'react/jsx-runtime') return jsxRuntime;
-    return nodeRequire(id);
-  };
-  new Function('require', 'module', 'exports', out)(req, mod, mod.exports);
-  return mod.exports;
+function render(plugin) {
+  return renderToStaticMarkup(
+    createElement(
+      router.MemoryRouter,
+      null,
+      createElement(FollowUp, { plugin }),
+    ),
+  );
 }
 
-test('renders a link per distinct follow-up', () => {
-  const follow = loadTs(
-    '../../src/app/home/plugins/components/plugin-install-task/plugin-follow-up.ts',
+function links(...kinds) {
+  const components = kinds.map((kind) => ({
+    manifest: { manifest: { kind } },
+  }));
+  return Array.from(
+    render({ components }).matchAll(/href="([^"]+)"/g),
+    ([, href]) => href,
   );
-  const comp = loadTs(
-    '../../src/app/home/plugins/components/plugin-install-task/PluginInstallFollowUp.tsx',
-    {
-      'react-router-dom': {
-        Link: ({ to, children, ...p }) =>
-          React.createElement('a', { href: to, ...p }, children),
-      },
-      'react-i18next': {
-        useTranslation: () => ({ t: (k) => k.split('.').pop() }),
-      },
-      'lucide-react': new Proxy(
-        {},
-        { get: () => () => React.createElement('i') },
-      ),
-      './plugin-follow-up': follow,
-      '@/lib/utils': { cn: (...c) => c.filter(Boolean).join(' ') },
-    },
-  );
-  const plugin = {
-    components: [
-      { manifest: { manifest: { kind: 'Runner' } } },
-      { manifest: { manifest: { kind: 'Tool' } } },
-      { manifest: { manifest: { kind: 'Command' } } },
-      { manifest: { manifest: { kind: 'KnowledgeEngine' } } },
-    ],
-  };
-  const html = renderToStaticMarkup(
-    React.createElement(comp.default, { plugin }),
-  );
-  console.log(html);
-  assert.equal(
-    (html.match(/href="\/home\/pipelines\?id=new"/g) || []).length,
-    1,
-    'pipeline once',
-  );
-  assert.equal((html.match(/href="\/home\/agents\?id=new"/g) || []).length, 1);
-  assert.equal(
-    (html.match(/href="\/home\/knowledge\?id=new"/g) || []).length,
-    1,
-  );
+}
+
+test('the same next steps appear once in stable order for mixed manifests', () => {
+  const kinds = [
+    'KnowledgeEngine',
+    'Tool',
+    'Runner',
+    'Command',
+    'EventListener',
+  ];
+  const destinations = [
+    '/home/agents?id=new',
+    '/home/bots',
+    '/home/pipelines?id=new',
+    '/home/knowledge?id=new',
+  ];
+  assert.deepEqual(links(...kinds), destinations);
+  assert.deepEqual(links(...kinds.reverse()), destinations);
 });
 
-test('renders nothing without a follow-up component', () => {
-  const follow = loadTs(
-    '../../src/app/home/plugins/components/plugin-install-task/plugin-follow-up.ts',
-  );
-  const comp = loadTs(
-    '../../src/app/home/plugins/components/plugin-install-task/PluginInstallFollowUp.tsx',
-    {
-      'react-router-dom': {
-        Link: ({ to, children, ...p }) =>
-          React.createElement('a', { href: to, ...p }, children),
-      },
-      'react-i18next': { useTranslation: () => ({ t: (k) => k }) },
-      'lucide-react': new Proxy(
-        {},
-        { get: () => () => React.createElement('i') },
-      ),
-      './plugin-follow-up': follow,
-      '@/lib/utils': { cn: (...c) => c.filter(Boolean).join(' ') },
-    },
-  );
-  const html = renderToStaticMarkup(
-    React.createElement(comp.default, {
-      plugin: { components: [{ manifest: { manifest: { kind: 'Page' } } }] },
-    }),
-  );
-  assert.equal(html, '');
+test('each component leads to its own configuration page', () => {
+  assert.deepEqual(links('Runner'), ['/home/agents?id=new']);
+  assert.deepEqual(links('KnowledgeEngine'), ['/home/knowledge?id=new']);
+  assert.deepEqual(links('Command'), ['/home/bots']);
+  assert.deepEqual(links('EventListener'), ['/home/bots']);
+  assert.deepEqual(links('Tool', 'Page', 'KnowledgeRetriever'), [
+    '/home/pipelines?id=new',
+  ]);
+});
+
+test('page-only and incomplete installs show no follow-up', () => {
+  const page = { manifest: { manifest: { kind: 'Page' } } };
+  for (const plugin of [null, {}, { components: [page, { manifest: null }] }]) {
+    assert.equal(render(plugin), '');
+  }
 });
