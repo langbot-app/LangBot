@@ -10,6 +10,8 @@ import uuid
 import sqlalchemy as sa
 
 from ....agent.runner.runtime_access import account, can_select, runtime_node
+from ....agent.runner.runtime_catalog import harness_catalog
+from ....agent.runner.runtime_options import selection, supports_options
 from ....entity.persistence.agent import Agent
 from ....entity.persistence.apikey import ApiKey, ApiKeyStatus
 from ....entity.persistence.execution_runtime import ExecutionRuntime as Machine
@@ -230,6 +232,31 @@ class RuntimePairing:
                 .where(_slot(identity.workspace_uuid, peer.runtime_id))
                 .values(last_seen=ApiKeyService._utcnow())
             )
+
+    async def options(self, context, node, body, gateway):
+        """The caller selects a declared ID. Only Core supplies an approved launch spec."""
+        require_permission(context, Permission.RUNTIME_OPERATE)
+        if not account(context):
+            raise PermissionDeniedError(Permission.RUNTIME_OPERATE.value)
+        harness = body.get('harness')
+        if not isinstance(harness, str):
+            raise ValueError('Invalid harness ID')
+        filters = selection(harness, {k: v for k, v in body.items() if k != 'harness'}, discovering=True)
+        peer = gateway.connections(context).get(node)
+        spec = harness_catalog().get(harness)
+        if not peer or not spec or not supports_options(spec) or harness not in peer.harnesses:
+            return None
+
+        async def visible():
+            async with self.db.tenant_uow(context.workspace_uuid) as uow:
+                machine = await uow.session.scalar(sa.select(Machine).where(_slot(context.workspace_uuid, node)))
+                return machine is not None and can_select(context, machine)
+
+        if not await visible():
+            return None
+        result = await gateway.discover(peer, spec, filters)
+        # The owner may have made this device private while the CLI queried the provider.
+        return result if await visible() else None
 
     async def devices(self, context, gateway):
         workspace = context.workspace_uuid

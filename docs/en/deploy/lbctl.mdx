@@ -21,7 +21,7 @@ lbctl runtime trust opencode
 lbctl runtime trust opencode --yes
 ```
 
-The first command looks for the five built-in programs on your PATH without starting them. Check the path and arguments in the preview before approving. The instance remembers the resolved executable and the exact launch spec. The panel shows detected programs. Only approved and available programs can run. Select `runtime:local/opencode` in the Agent or Chat pipeline. Use `--name` or `--dir` to target another native instance.
+The first command looks for supported programs on your PATH without starting them. For Antigravity, install a version of `agy` that supports `agy acp` and use `antigravity` as the program ID. Check the path and arguments in the preview before approving. The instance remembers the resolved executable and the exact launch spec. The panel shows detected programs. Only approved and available programs can run. Select `runtime:local/opencode` in the Agent or Chat pipeline. Use `--name` or `--dir` to target another native instance.
 
 The supervisor connects to the instance's loopback port with its existing local API key and stops with Core. No separate daemon or key entry is needed. The Agent runs under the service account and gets a separate home at `runtime-home` in the instance directory. Configure the provider there if needed. Keep that account and directory private. The child receives only a short-lived run credential from LangBot.
 

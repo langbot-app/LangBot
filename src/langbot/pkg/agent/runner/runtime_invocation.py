@@ -9,8 +9,10 @@ import time
 from urllib.parse import urlsplit
 
 from ...pipeline.pool import get_query_execution_context
+from ...entity.runtime_harness import HarnessSpec
 from .errors import RunnerExecutionError
 from .runtime_gateway import gateway_for
+from .runtime_options import selection, supports_options
 from .session_registry import get_session_registry
 
 
@@ -94,6 +96,11 @@ def _start(descriptor, context, session):
         )
     ]
     scope.extend([runtime_id, spec['id']])
+    options = selection(spec['id'], config.get('runtime-options', {}))
+    if options:
+        if not supports_options(HarnessSpec.model_validate(spec)):
+            raise ValueError('This harness does not support runtime options')
+        scope.append(options)
     if not auth.get('conversation_id') or config.get('reuse-session', True) is not True:
         scope.append(run_id)
     identity = hashlib.sha256(json.dumps(scope, separators=(',', ':')).encode()).hexdigest()
@@ -138,6 +145,7 @@ def _start(descriptor, context, session):
     return {
         'run_id': run_id,
         'harness': spec,
+        **({'runtime_options': options} if options else {}),
         'session_id': identity,
         'workspace_id': auth['workspace_id'],
         'agent_id': auth.get('processor_id') or '',

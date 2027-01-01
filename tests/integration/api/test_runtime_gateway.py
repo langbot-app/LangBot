@@ -93,9 +93,9 @@ async def runtime(workspace_api):  # noqa: F811
 
 
 @asynccontextmanager
-async def _connect(r):
+async def _connect(r, **features):
     async with r.client.websocket(_WS, headers=r.headers) as socket:
-        await socket.send_json(_HELLO)
+        await socket.send_json(_HELLO | features)
         assert await socket.receive_json() == {'type': 'runtime.ready', 'version': 1}
         yield socket
 
@@ -414,6 +414,152 @@ async def test_runtime_http_rejects_invalid_body_before_dispatch(runtime):
 _MACHINES = '/api/v1/runtimes'
 
 
+async def _options(r, node='desk', member=None, **query):
+    return await r.client.post(
+        f'{_MACHINES}/{node}/options', headers=_auth(member or r.owner), json={'harness': 'opencode', **query}
+    )
+
+
+async def _reply_options(socket, probe, options, **extra):
+    await socket.send_json(
+        {'type': 'runtime.options.result', 'request_id': probe['request_id'], 'options': options, **extra}
+    )
+
+
+async def test_runtime_options_isolated_by_connection_and_filtered(runtime):
+    from langbot.pkg.agent.runner.runtime_catalog import connected_runners
+
+    r = runtime
+    async with _connect(r, runtime_options=True) as a, _connect(r, runtime_options=True, runtime_id='other') as b:
+        runners = await connected_runners(r.ap, r.ctx, r.ctx)
+        assert len(runners) == 2
+        for runner in runners:
+            field = next(f for f in runner.config_schema if f['name'] == 'runtime-options')
+            assert field['runtime_id'] == runner.plugin_name and field['harness_id'] == 'opencode'
+            assert field['default'] == {}
+        assert not await connected_runners(r.ap, replace(r.ctx, placement_generation=42), r.ctx)
+        assert (await _options(r, member=r.credential['key'])).status_code == 401
+        assert (await _options(r, harness='codex')).status_code == 404
+        assert (await _options(r, command='something')).status_code == 400
+        assert (await _options(r, harness=None)).status_code == 400
+        assert (await _options(r, provider='a', model='b/test')).status_code == 400
+        first = asyncio.create_task(_options(r, provider='a', model='a/test'))
+        second = asyncio.create_task(_options(r, 'other', provider='b'))
+        x, y = await asyncio.wait_for(asyncio.gather(a.receive_json(), b.receive_json()), 3)
+        assert x['type'] == y['type'] == 'runtime.options'
+        assert len(x['request_id']) == 32 and x['request_id'] != y['request_id']
+        assert x['harness'] == {'id': 'opencode', 'protocol': 'acp-v1', 'command': 'opencode', 'args': ['acp']}
+        assert x['provider'] == 'a' and x['model'] == 'a/test'
+        assert y['provider'] == 'b' and not y.get('model')
+        # A different connection cannot answer even with the exact correlation ID.
+        await _reply_options(b, x, {'providers': ['wrong']})
+        await _reply_options(
+            b,
+            y,
+            {'providers': ['backup'], 'models': None, 'current_model': 'b/old', 'current_effort': 'low'},
+            error='unavailable',
+        )
+        assert (await (await second).get_json())['data'] == {'providers': ['backup'], 'models': [], 'efforts': []}
+        await _reply_options(
+            a,
+            x,
+            {
+                'providers': ['a'],
+                'models': [{'id': 'a/test', 'provider': 'a', 'efforts': ['high'], 'url': 'private'}],
+                'efforts': None,
+                'credentials': 'private',
+                'current_model': 'a/test',
+                'current_effort': 'high',
+                'current_provider': 'private',
+            },
+        )
+        response = await first
+        assert response.headers['Cache-Control'] == 'no-store'
+        assert (await response.get_json())['data'] == {
+            'providers': ['a'],
+            'models': [{'id': 'a/test', 'provider': 'a', 'efforts': ['high']}],
+            'efforts': [],
+            'current_model': 'a/test',
+            'current_effort': 'high',
+        }
+
+
+async def test_current_runtime_values_are_scoped_to_the_exact_probe(runtime):
+    r = runtime
+    async with _connect(r, runtime_options=True) as socket:
+
+        async def query(**filters):
+            task = asyncio.create_task(_options(r, **filters))
+            probe = await asyncio.wait_for(socket.receive_json(), 3)
+            return task, probe
+
+        first, x = await query(model='work/first')
+        second, y = await query(model='work/second')
+        # A late reply cannot change the second probe, even on the same machine.
+        await _reply_options(socket, y, {'current_model': 'work/second', 'current_effort': 'medium'})
+        await _reply_options(socket, x, {'current_model': 'work/second', 'current_effort': 'low'})
+        empty = {'providers': [], 'models': [], 'efforts': []}
+        assert (await (await first).get_json())['data'] == empty
+        assert (await (await second).get_json())['data'] == {
+            **empty,
+            'current_model': 'work/second',
+            'current_effort': 'medium',
+        }
+        third, z = await query()
+        await _reply_options(socket, z, {'models': [{'id': 'work/only'}], 'efforts': ['low']})
+        assert (await (await third).get_json())['data'] == {
+            **empty,
+            'models': [{'id': 'work/only'}],
+            'efforts': ['low'],
+        }
+
+
+async def test_runtime_option_lifecycle_and_limits(runtime, monkeypatch):
+    from langbot.pkg.agent.runner import runtime_gateway
+
+    r = runtime
+    async with _connect(r, runtime_options=True) as socket:
+        pending = [asyncio.create_task(_options(r)) for _ in range(2)]
+        probes = [await asyncio.wait_for(socket.receive_json(), 3) for _ in pending]
+        assert (await _options(r)).status_code == 429
+        await _reply_options(socket, probes[0], {'models': [{'id': 'https://private-host'}]})
+        await _reply_options(socket, probes[1], {}, error='unavailable')
+        assert [response.status_code for response in await asyncio.gather(*pending)] == [503, 503]
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime_gateway, '_OPTIONS_TIMEOUT', 1)
+            assert (await _options(r)).status_code == 504
+        late = await asyncio.wait_for(socket.receive_json(), 3)
+        await _reply_options(socket, late, {'providers': ['stale']})
+        waiting = asyncio.create_task(_options(r))
+        assert (await asyncio.wait_for(socket.receive_json(), 3))['request_id'] != late['request_id']
+    assert (await asyncio.wait_for(waiting, 3)).status_code == 503
+    assert (await _options(r)).status_code == 404
+
+
+async def test_runtime_options_never_fall_back_on_old_client(runtime):
+    from langbot.pkg.agent.runner.runtime_catalog import connected_runners
+
+    r = runtime
+    await _rejected(r, r.headers, _HELLO | {'runtime_options': 'yes'})
+    async with _connect(r) as socket:
+        (runner,) = await connected_runners(r.ap, r.ctx, r.ctx)
+        assert not any(item['name'] == 'runtime-options' for item in runner.config_schema)
+        assert (await _options(r)).status_code == 503
+        selection = {'model': 'corp/reviewer', 'provider': 'corp', 'effort': 'medium'}
+        start = r.start | {'runtime_options': selection}
+        with pytest.raises(RunnerExecutionError, match='does not support'):
+            await anext(r.api.run(r.ctx, 'desk', start, timeout=2))
+        await socket.send_json({'type': 'runtime.ping'})
+        assert await socket.receive_json() == {'type': 'runtime.pong'}
+    async with _connect(r, runtime_options=True) as socket:
+        async with aclosing(r.api.run(r.ctx, 'desk', start, timeout=3)) as stream:
+            first = asyncio.create_task(anext(stream))
+            frame = await asyncio.wait_for(socket.receive_json(), 3)
+            assert frame['type'] == 'run.start' and frame['runtime_options'] == selection
+            await socket.send_json({'type': 'run.completed', 'run_id': r.run_id})
+            assert (await first)['type'] == 'run.completed'
+
+
 async def _invite(r, *, shared=False):
     res = await r.client.post(
         _MACHINES + '/pair', headers=_auth(r.owner), json={'name': 'Developer laptop', 'shared': shared}
@@ -488,6 +634,40 @@ async def test_pair_once_empty_inventory_then_reconnect_and_revoke(runtime):
     await _rejected(r, r.headers, hello | {'harnesses': ['opencode']})
     assert (await _devices(r))[node]['status'] == 'revoked'
     assert (await _invite(r))['runtime_id'] != node
+
+
+async def test_paired_antigravity_requires_approval_before_model_discovery(runtime):
+    from langbot.pkg.agent.runner.runtime_catalog import connected_runners
+
+    r = runtime
+    invite = await _invite(r)
+    node = invite['runtime_id']
+    key = (await (await _exchange(r, invite)).get_json())['data']['credential']
+    hello = _HELLO | {'runtime_id': node, 'runtime_options': True, 'detected': ['antigravity'], 'harnesses': []}
+    async with r.client.websocket(_WS, headers=_auth(key)) as socket:
+        await socket.send_json(hello)
+        assert (await socket.receive_json())['type'] == 'runtime.ready'
+        assert (await _devices(r))[node]['detected'] == ['antigravity']
+        assert not await connected_runners(r.ap, r.ctx, r.ctx, for_dispatch=True)
+        assert (await _options(r, node, harness='antigravity')).status_code == 404
+    async with r.client.websocket(_WS, headers=_auth(key)) as socket:
+        await socket.send_json(hello | {'harnesses': ['antigravity']})
+        assert (await socket.receive_json())['type'] == 'runtime.ready'
+        (runner,) = await connected_runners(r.ap, r.ctx, r.ctx, for_dispatch=True)
+        assert runner.id == f'runtime:{node}/antigravity' and runner.requires_saved_binding
+        assert 'Antigravity' in runner.label['en_US']
+        assert any(field.get('harness_id') == 'antigravity' for field in runner.config_schema)
+        assert (await _options(r, node, harness='antigravity', command='other')).status_code == 400
+        request = asyncio.create_task(_options(r, node, harness='antigravity'))
+        probe = await asyncio.wait_for(socket.receive_json(), 3)
+        assert probe['harness'] == {'id': 'antigravity', 'protocol': 'acp-v1', 'command': 'agy', 'args': ['acp']}
+        await _reply_options(socket, probe, {'models': [{'id': 'fast'}], 'current_model': 'fast'})
+        assert (await (await request).get_json())['data'] == {
+            'providers': [],
+            'models': [{'id': 'fast'}],
+            'efforts': [],
+            'current_model': 'fast',
+        }
 
 
 async def test_pair_cancel_expire_and_validate_input(runtime):
@@ -570,11 +750,18 @@ async def test_personal_selection_and_event_binding_boundaries(runtime):
     path = _MACHINES + '/' + node
     runner = f'runtime:{node}/opencode'
     key = (await (await _exchange(r, invite)).get_json())['data']['credential']
-    hello = _HELLO | {'runtime_id': node}
+    hello = _HELLO | {'runtime_id': node, 'runtime_options': True}
     async with r.client.websocket(_WS, headers=_auth(key)) as socket:
         await socket.send_json(hello)
         assert (await socket.receive_json())['type'] == 'runtime.ready'
         assert not await _devices(r, other)
+        assert (await _options(r, node, other)).status_code == 404
+        assert (await r.client.patch(path, headers=_auth(r.owner), json={'shared': True})).status_code == 200
+        request = asyncio.create_task(_options(r, node, other))
+        probe = await asyncio.wait_for(socket.receive_json(), 3)
+        assert (await r.client.patch(path, headers=_auth(r.owner), json={'shared': False})).status_code == 200
+        await _reply_options(socket, probe, {'providers': ['private']})
+        assert (await request).status_code == 404
         assert not await connected_runners(r.ap, r.ctx, developer)
         assert not await connected_runners(r.ap, replace(r.ctx, workspace_uuid='other'), owner)
         assert (await r.client.patch(path, headers=_auth(other), json={'shared': True})).status_code == 404
@@ -618,6 +805,10 @@ async def test_personal_selection_and_event_binding_boundaries(runtime):
         assert (await r.client.patch(path, headers=_auth(r.owner), json={'shared': False})).status_code == 409
         (shared,) = await connected_runners(r.ap, r.ctx, developer)
         assert shared.id == runner and not shared.requires_saved_binding
+        request = asyncio.create_task(_options(r, node, other))
+        probe = await asyncio.wait_for(socket.receive_json(), 3)
+        await _reply_options(socket, probe, {'providers': ['available']})
+        assert (await (await request).get_json())['data']['providers'] == ['available']
         assert await authorize_binding(r.ap, r.ctx, inline, runner)
         assert (await r.client.delete(path, headers=_auth(other))).status_code == 404
 

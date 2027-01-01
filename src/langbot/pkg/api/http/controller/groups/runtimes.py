@@ -86,6 +86,23 @@ class RuntimesRouterGroup(group.RouterGroup):
             except ValueError:
                 return self.http_status(400, 'invalid_runtime', 'Invalid runtime settings')
 
+        @self.route('/<runtime_id>/options', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
+        async def runtime_options(runtime_id, request_context):
+            body = await group.require_json_object()
+            try:
+                result = await pairing.options(request_context, runtime_id, body, gateway)
+            except ValueError:
+                return self.http_status(400, 'invalid_runtime', 'Invalid runtime settings')
+            except BlockingIOError:
+                return self.http_status(429, 'rate_limited', 'Runtime busy')
+            except TimeoutError:
+                return self.http_status(504, 'runner.timeout', 'Runner timed out')
+            except (PermissionError, ConnectionError):
+                return self.http_status(503, 'runtime_unavailable', 'Runtime options unavailable')
+            if result is None:
+                return self.http_status(404, 'not_found', 'Runtime not found')
+            return private(result)
+
         @self.route('/<runtime_id>', methods=['PATCH'], permission=Permission.RUNTIME_OPERATE)
         async def edit(runtime_id, request_context):
             body = await group.require_json_object()

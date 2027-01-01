@@ -531,3 +531,185 @@ async def test_suppressed_direct_reply_does_not_consume_file(live, monkeypatch):
     assert result == {'status': 'delivered', 'file_ids': ['file']}
     adapter.reply_message.assert_awaited_once()
     assert registry.submitted == {'file'}
+
+
+def test_antigravity_model_options_only_apply_to_the_reviewed_launch_template():
+    spec = harness_catalog()['antigravity']
+    descriptor = runtime_descriptor('studio', spec, runtime_options=True)
+    session = {'run_id': 'turn', 'authorization': {'workspace_id': 'w', 'resources': {}, 'available_apis': {}}}
+    config = {'command': 'other', 'args': ['override'], 'runtime-options': {'model': 'fast'}}
+    start = _start(descriptor, {'config': config}, session)
+    assert start['harness'] == {'id': 'antigravity', 'protocol': 'acp-v1', 'command': 'agy', 'args': ['acp']}
+    assert start['runtime_options'] == {'model': 'fast'}
+    custom = runtime_descriptor('studio', spec.model_copy(update={'args': ['other']}), runtime_options=True)
+    assert not any(field['name'] == 'runtime-options' for field in custom.config_schema)
+    with pytest.raises(ValueError, match='does not support'):
+        _start(custom, {'config': config}, session)
+
+
+def test_runtime_model_selection_starts_a_distinct_session_without_changing_the_default():
+    descriptor = runtime_descriptor('studio', harness_catalog()['codex'], runtime_options=True)
+    auth = {'workspace_id': 'workspace', 'conversation_id': 'one', 'resources': {}, 'available_apis': {}}
+    session = {'run_id': 'turn', 'authorization': auth}
+    default = _start(descriptor, {}, session)
+    empty = {'provider': '', 'model': '', 'effort': ''}
+    assert 'runtime_options' not in default
+
+    def start(value):
+        return _start(descriptor, {'config': {'runtime-options': value}}, session)
+
+    assert start(empty) == default
+    selected = {'model': 'review', 'effort': 'high', 'provider': 'office'}
+    first = start(selected)
+    assert first['runtime_options'] == selected
+    assert first['session_id'] != default['session_id']
+    session['run_id'] = 'later'
+    assert start(dict(reversed(selected.items())))['session_id'] == first['session_id']
+    for changed in ({'provider': 'home'}, {'model': 'fast'}, {'effort': 'low'}):
+        assert start(selected | changed)['session_id'] != first['session_id']
+    assert start({})['session_id'] == default['session_id']
+    custom = harness_catalog()['codex'].model_copy(update={'command': 'other'})
+    descriptor = runtime_descriptor('studio', custom, runtime_options=True)
+    assert not any(item['name'] == 'runtime-options' for item in descriptor.config_schema)
+    with pytest.raises(ValueError, match='does not support'):
+        start(selected)
+
+
+@pytest.mark.parametrize(
+    ('program', 'value'),
+    [
+        ('codex', {'env': {'CUSTOM': 'abc'}}),
+        ('codex', {'effort': True}),
+        ('codex', {'provider': 'local/custom'}),
+        ('codex', {'provider': 'a' * 65}),
+        ('codex', {'model': 'test\n'}),
+        ('codex', {'model': '--flag'}),
+        ('codex', {'model': 'local/../other'}),
+        ('codex', {'model': 'a' * 161}),
+        ('codex', ['x']),
+        ('opencode', {'provider': 'home', 'model': 'work/code'}),
+        ('opencode', {'provider': 'home'}),
+        ('gemini', {'provider': 'workspace'}),
+        ('antigravity', {'provider': 'workspace'}),
+    ],
+)
+def test_runtime_model_options_validate_for_agent_and_pipeline_only(program, value):
+    from langbot.pkg.agent.runner.config_resolver import RunnerConfigResolver
+
+    def config(runner):
+        return {'runner': {'id': runner}, 'runner_config': {runner: {'runtime-options': value}}}
+
+    invalid = config('runtime:station/' + program)
+    with pytest.raises(ValueError):
+        RunnerConfigResolver.validate_agent_config(invalid)
+    with pytest.raises(ValueError):
+        RunnerConfigResolver.validate_pipeline_config({'ai': invalid})
+    plugin = config('plugin:team/existing/default')
+    assert RunnerConfigResolver.validate_agent_config(plugin) == plugin
+    assert RunnerConfigResolver.validate_pipeline_config({'ai': plugin}) == {'ai': plugin}
+
+
+def test_runtime_option_catalog_has_bounded_untrusted_fields():
+    from langbot.pkg.agent.runner.runtime_options import catalog
+
+    for bad in (
+        None,
+        {'models': [{'id': 'a'}] * 513},
+        {'providers': ['a'] * 65},
+        {'efforts': ['a'] * 17},
+        {'models': [{'id': 'model', 'efforts': ['a'] * 17}]},
+        {'models': ['not a model']},
+        {'providers': 'foo'},
+    ):
+        with pytest.raises(ValueError):
+            catalog(bad)
+    assert catalog({'models': [{'id': 'work/m-2.1:[1]@a~b', 'efforts': None}], 'providers': None}) == {
+        'models': [{'id': 'work/m-2.1:[1]@a~b', 'efforts': []}],
+        'providers': [],
+        'efforts': [],
+    }
+
+
+@pytest.mark.parametrize(
+    'bad',
+    [
+        None,
+        '',
+        'AUTO',
+        'default',
+        'unknown',
+        'inherit',
+        '__kimi_env_model__',
+        'https://example.invalid',
+        'a' * 161,
+        'work model',
+        'lbp_' + 'a' * 32,
+        'sk-test-value',
+        'bEaReR-private',
+        {'id': 'private'},
+        ['not-a-string'],
+    ],
+)
+def test_unreadable_runtime_defaults_are_independent(bad):
+    from langbot.pkg.agent.runner.runtime_options import catalog
+
+    base = {'providers': [], 'models': [], 'efforts': []}
+    assert catalog({'current_model': bad, 'current_effort': 'off'}) == {**base, 'current_effort': 'off'}
+    assert catalog({'current_model': 'work/alpha', 'current_effort': bad}) == {**base, 'current_model': 'work/alpha'}
+
+
+def test_current_values_are_not_inferred_from_options_or_another_provider():
+    from langbot.pkg.agent.runner.runtime_options import catalog
+
+    raw = {'current_model': 'office/a', 'current_effort': 'none'}
+    empty = {'providers': [], 'models': [], 'efforts': []}
+    assert catalog(raw, harness='opencode', provider='office') == {**empty, **raw}
+    assert catalog(raw, harness='opencode', provider='other') == empty
+    assert catalog({'current_model': 'a' * 160, 'current_effort': 'a' * 65}) == {**empty, 'current_model': 'a' * 160}
+    assert catalog({'current_effort': 'low'}, harness='opencode', provider='work') == empty
+    for level in ('ultra', 'persistent', 'ULTRA'):
+        assert catalog({'current_effort': level}, harness='codex') == empty
+        assert catalog({'current_effort': level}, harness='gemini') == {**empty, 'current_effort': level}
+
+
+def test_kimi_environment_selector_can_resolve_to_a_concrete_model():
+    from langbot.pkg.agent.runner.runtime_options import catalog
+
+    raw = {'current_model': 'kimi-k2', 'current_effort': 'high'}
+    empty = {'providers': [], 'models': [], 'efforts': []}
+    selector = '__kimi_env_model__'
+    assert catalog(raw, harness='kimi', requested_model=selector) == {**empty, **raw}
+    assert catalog(raw, harness='opencode', requested_model=selector) == empty
+    assert catalog(raw, harness='kimi', requested_model='__other__') == empty
+
+
+@pytest.mark.parametrize('requested', ['', 'default'])
+def test_claude_default_versioned_name_is_display_only(requested):
+    from langbot.pkg.agent.runner.runtime_options import catalog, selection
+
+    raw = {'current_model': 'Opus 5.6', 'current_effort': 'medium'}
+    result = catalog(raw, harness='claude-code', requested_model=requested)
+    assert result == {'providers': [], 'models': [], 'efforts': [], **raw}
+    for harness in ('kimi', 'opencode', 'codex', 'gemini', 'antigravity'):
+        assert 'current_model' not in catalog(raw, harness=harness, requested_model=requested)
+    assert 'current_model' not in catalog(raw, harness='claude-code', requested_model='opus')
+    for discovering in (False, True):
+        with pytest.raises(ValueError):
+            selection('claude-code', {'model': 'Opus 5.6'}, discovering=discovering)
+    with pytest.raises(ValueError):
+        catalog({'models': [{'id': 'Opus 5.6'}]}, harness='claude-code')
+
+
+def test_claude_default_display_name_limits():
+    from langbot.pkg.agent.runner.runtime_options import catalog
+
+    for name in ('Ab 1', 'A' * 24 + ' 123.456.789'):
+        assert catalog({'current_model': name}, harness='claude-code')['current_model'] == name
+    for bad in ('A 1', 'A' * 25 + ' 1', 'Opus 1234', 'Opus 5.6.7.8', 'Opus 5.6\n', 'Opus  5.6', 'Bearer 123', None):
+        result = catalog({'current_model': bad, 'current_effort': 'low'}, harness='claude-code')
+        assert 'current_model' not in result
+        assert result['current_effort'] == 'low'
+    assert catalog({'current_model': 'claude-opus'}, harness='claude-code')['current_model'] == 'claude-opus'
+    assert 'current_model' not in catalog(
+        {'current_model': 'claude-opus'}, harness='claude-code', requested_model='default'
+    )

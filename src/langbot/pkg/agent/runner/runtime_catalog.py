@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from ...api.context import ExecutionContext
 from ...entity.persistence.execution_runtime import ExecutionRuntime
 from .runtime_access import can_select
+from .runtime_options import supports_options
 
 from ...entity.runtime_harness import HarnessSpec, builtin_harnesses, harness_label
 from .descriptor import RunnerDescriptor
@@ -45,11 +46,16 @@ def _field(name, kind, label, chinese, default):
 
 
 def runtime_descriptor(
-    node: str, spec: HarnessSpec, *, display_name: str | None = None, requires_saved_binding: bool = False
+    node: str,
+    spec: HarnessSpec,
+    *,
+    display_name: str | None = None,
+    requires_saved_binding: bool = False,
+    runtime_options: bool = False,
 ) -> RunnerDescriptor:
     name = harness_label(spec.id)
     label = f'{name} · {display_name or node} (lbctl)'
-    return RunnerDescriptor(
+    descriptor = RunnerDescriptor(
         id=f'runtime:{node}/{spec.id}',
         source='runtime',
         requires_saved_binding=requires_saved_binding,
@@ -79,6 +85,15 @@ def runtime_descriptor(
         ),
         raw_manifest={'harness_spec': spec.model_dump(exclude_none=True)},
     )
+    if runtime_options and supports_options(spec):
+        descriptor.config_schema.append(
+            {
+                **_field('runtime-options', 'runtime-options', 'Runtime model', '运行时模型', {}),
+                'runtime_id': node,
+                'harness_id': spec.id,
+            }
+        )
+    return descriptor
 
 
 async def connected_runners(ap, execution, context, *, for_dispatch=False):
@@ -107,7 +122,13 @@ async def connected_runners(ap, execution, context, *, for_dispatch=False):
                         personal.add(machine.runtime_id)
     catalog = harness_catalog()
     return [
-        runtime_descriptor(node, catalog[name], display_name=names[node], requires_saved_binding=node in personal)
+        runtime_descriptor(
+            node,
+            catalog[name],
+            display_name=names[node],
+            requires_saved_binding=node in personal,
+            runtime_options=peers[node].runtime_options,
+        )
         for node in sorted(names)
         for name in sorted(peers[node].harnesses)
         if name in catalog and not peers[node].closed

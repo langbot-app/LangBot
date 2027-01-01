@@ -21,12 +21,14 @@ from ...entity.runtime_harness import IDENTIFIER
 from ...pipeline.pool import get_query_execution_context
 from ...utils.execution_lease import OWNER_ID
 from .errors import RunnerExecutionError
+from .runtime_options import catalog
 from .event_log_store import EventLogStore
 from .session_registry import AgentRunSession, get_session_registry
 
 CONTROL_LIMIT = 512 * 1024
 _MAX_BUFFERED = 2 * 1024 * 1024
 _MAX_RUN_SECONDS = 3600
+_OPTIONS_TIMEOUT = 25
 _STEERING_WINDOW = 8  # lbctl bounds the pending ACP turns on the execution machine.
 _ID = re.compile(IDENTIFIER)
 _TOKEN = re.compile(r'lbr_[A-Za-z0-9_-]{43}')
@@ -52,6 +54,8 @@ class RuntimePeer:
     lbctl_version: str = ''
     paired: bool = False
     close: Callable[[int], Awaitable[None]] | None = field(default=None, repr=False)
+    runtime_options: bool = False
+    option_requests: dict[str, asyncio.Future] = field(default_factory=dict, repr=False)
 
     async def send(self, message):
         payload = json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
@@ -176,6 +180,7 @@ class RuntimeGateway:
             or len(detected) > 64
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in detected)
             or len(set(detected)) != len(detected)
+            or type(hello.get('runtime_options', False)) is not bool
             or not isinstance(version, str)
             or not re.fullmatch(r'[a-zA-Z0-9._+-]{0,96}', version)
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in harnesses)
@@ -197,6 +202,7 @@ class RuntimeGateway:
             detected=tuple(detected),
             missing_adapters=tuple(missing),
             lbctl_version=version,
+            runtime_options=hello.get('runtime_options', False),
             paired=paired is not None,
             close=close,
         )
@@ -208,6 +214,9 @@ class RuntimeGateway:
             return
         peer.closed = True
         self._peers.pop((peer.scope, peer.runtime_id), None)
+        for future in peer.option_requests.values():
+            if not future.done():
+                future.set_result(None)
         for run in self._runs.values():
             if run.peer is peer and not run.ended:
                 run.abort('Runtime disconnected')
@@ -251,6 +260,49 @@ class RuntimeGateway:
             self.detach(peer)
         raise PermissionError('Runtime authorization expired')
 
+    async def discover(self, peer, spec, options):
+        """Request a fresh catalog on this connection only, without creating an Agent run."""
+        if not peer.ready or not peer.runtime_options or spec.id not in peer.harnesses:
+            raise ConnectionError('Runtime options unavailable')
+        if len(peer.option_requests) >= 2:
+            raise BlockingIOError('Runtime busy')
+        request_id = secrets.token_hex(16)
+        future = asyncio.get_running_loop().create_future()
+        peer.option_requests[request_id] = future
+        try:
+            async with asyncio.timeout(_OPTIONS_TIMEOUT):
+                await self.revalidate(peer)
+                await peer.send(
+                    {
+                        'type': 'runtime.options',
+                        'request_id': request_id,
+                        'harness': spec.model_dump(exclude_none=True),
+                        'provider': options.get('provider', ''),
+                        'model': options.get('model', ''),
+                    }
+                )
+                frame = await future
+                if frame is None:
+                    raise ConnectionError('Runtime disconnected')
+                await self.revalidate(peer)
+        finally:
+            peer.option_requests.pop(request_id, None)
+        try:
+            result = catalog(
+                frame.get('options'),
+                harness=spec.id,
+                requested_model=options.get('model', ''),
+                provider=options.get('provider', ''),
+            )
+        except ValueError:
+            raise ConnectionError('Invalid runtime catalog') from None
+        # A failed model probe can still expose alternative local providers.
+        if frame.get('error'):
+            if frame['error'] != 'unavailable' or not result['providers']:
+                raise ConnectionError('Runtime options unavailable')
+            return {'providers': result['providers'], 'models': [], 'efforts': []}
+        return result
+
     async def receive(self, peer, payload: str):
         if not isinstance(payload, str) or len(payload.encode()) > CONTROL_LIMIT or peer.closed:
             raise ValueError('Invalid runtime control frame')
@@ -258,6 +310,12 @@ class RuntimeGateway:
         frame = json.loads(_TOKEN.sub('[redacted]', payload))
         if not isinstance(frame, dict):
             raise ValueError('Invalid runtime control frame')
+        if frame.get('type') == 'runtime.options.result':
+            request_id = frame.get('request_id')
+            future = peer.option_requests.get(request_id) if isinstance(request_id, str) else None
+            if future is not None and not future.done():
+                future.set_result(frame)
+            return
         if frame.get('type') == 'runtime.ping':
             await self.revalidate(peer)
             await peer.send({'type': 'runtime.pong'})
@@ -305,6 +363,8 @@ class RuntimeGateway:
         runner_id = f'runtime:{runtime_id}/{harness}'
         if peer is None or not peer.ready or harness not in peer.harnesses:
             raise RunnerExecutionError(runner_id, 'Runtime not connected', retryable=True)
+        if start.get('runtime_options') and not peer.runtime_options:
+            raise RunnerExecutionError(runner_id, 'The connected runtime does not support model selection')
         await self.revalidate(peer)
         session = await get_session_registry().get(run_id)
         if (

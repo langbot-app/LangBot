@@ -34,6 +34,7 @@ _BUILTINS = {
     'opencode': ('OpenCode', 'opencode', ('acp',)),
     'gemini': ('Gemini CLI', 'gemini', ('--acp',)),
     'kimi': ('Kimi CLI', 'kimi', ('acp',)),
+    'antigravity': ('Antigravity', 'agy', ('acp',)),
 }
 
 

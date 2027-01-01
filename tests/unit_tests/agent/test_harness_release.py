@@ -29,7 +29,9 @@ def test_only_reviewed_templates_are_signed(monkeypatch, tmp_path: Path):
         'opencode': ('opencode', ('acp',)),
         'gemini': ('gemini', ('--acp',)),
         'kimi': ('kimi', ('acp',)),
+        'antigravity': ('agy', ('acp',)),
     }
+    assert all(s.protocol == 'acp-v1' for s in specs.values())
     assert all(s.signature and s.signature.key_id == 'issuer' for s in specs.values())
     with pytest.raises(ValueError):
         build(folder, 'issuer', key, key.public_key())

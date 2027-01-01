@@ -26,6 +26,14 @@ Pending requests are bounded, expire in five minutes and live on the Core proces
 
 A setup profile discovers supported programs locally, including tools installed after connection. The CLI owns the built-in launch specs, adapter package versions and executable resolution. It prepares missing adapters in the user's private profile with npm lifecycle scripts disabled. Explicit local revocations take precedence over rediscovery. The existing Runtime registration supplies the inventory to Core. Manual pairing and explicit policies retain their approval rules. Use `--foreground` to skip login-service registration.
 
+### Per-Agent model choices
+
+A client advertising `runtime_options: true` in its v1 hello can answer `POST /api/v1/runtimes/{runtime_id}/options`. A signed-in operator chooses an approved built-in program and optional provider and model IDs. Core checks machine visibility, correlates requests on that exact connection and rechecks access before replying. Each machine can serve two queries concurrently. lbctl reads the ACP catalog in a separate workspace without sending a prompt or run credentials. Neither endpoints nor provider secrets are part of the catalog.
+
+The catalog may include `current_model` and `current_effort` independently. They describe the program’s current selection for a new session on that machine, after applying any requested provider and model. They do not describe a previous run. For Kimi, an explicit `__kimi_env_model__` selection can resolve to the actual model name without changing the saved selector. Missing or invalid values remain unknown, even if the adapter lists just one choice. A failed probe can still return local provider IDs without any current values. Reading a catalog never changes a saved binding.
+
+Agent and Chat settings store `provider`, `model` and `effort` under `runner_config[runner_id]["runtime-options"]`. Empty selections keep the original session identity and omit the optional field on `run.start`. Explicit choices participate in session identity, require an upgraded client and are validated on the execution machine. Codex uses a process-local provider override. OpenCode selects a fully qualified model ID. The adapter must accept an explicit model and effort before the first prompt. Unsupported choices fail without retrying a different provider.
+
 ### Asynchronous file handoff
 
 [Host event handoff](event-handoff.md) owns request IDs, input holds, claims and receipts. A saved Agent selects one execution machine. Admission and activation both check the original caller's machine access. At dispatch the gateway also requires the selected program on a live, authorized connection. Reconnecting a machine cannot replay an interrupted call.
@@ -50,7 +58,7 @@ The gateway forwards `run.cancel`. For steering, Core claims a persisted queue i
 
 ## Trust and deployment
 
-The catalog includes Codex, Claude Code, OpenCode, Gemini and Kimi launch descriptions. To supply an additional static declaration, set `LANGBOT_HARNESS_DIR` to an administrator-managed directory and install one JSON file per ID. For example, `example.json` can contain the following declaration.
+The catalog includes launch descriptions for Codex, Claude Code, OpenCode, Gemini, Kimi and Antigravity. To supply an additional static declaration, set `LANGBOT_HARNESS_DIR` to an administrator-managed directory and install one JSON file per ID. For example, `example.json` can contain the following declaration.
 
 ```json
 {"id":"example","protocol":"acp-v1","command":"example-acp","args":[]}
@@ -76,6 +84,7 @@ The public key file contains the Base64 encoding of the 32 raw public bytes. Ver
 | opencode | `opencode acp` | OpenCode |
 | gemini | `gemini --acp` | Gemini CLI |
 | kimi | `kimi acp` | Kimi CLI |
+| antigravity | `agy acp` | Antigravity |
 
 **Deprecated connection path.** CodexAgent, ClaudeCodeAgent and ACPAgentRunner remain installable. Their SDK-to-harness transports (local process, SSH and daemon) receive no new features. Preserve the original plugin IDs, configuration, session state, packaging and regression coverage. This deprecation does not apply to LocalAgent, the SDK as a whole or other plugin Runners.
 
