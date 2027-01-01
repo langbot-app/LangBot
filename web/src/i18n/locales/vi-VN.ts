@@ -6170,6 +6170,7 @@ const viVN = {
     issueCountHint:
       'Các bước có vấn đề được tô đỏ trên canvas. Sửa chúng để workflow chạy được.',
     steps: {
+      agent_receipt: 'Biên nhận Agent',
       start: 'Điểm bắt đầu',
       llm: 'Gọi mô hình một lần',
       classify: 'Phân loại',
@@ -6200,6 +6201,7 @@ const viVN = {
       convert: 'Chuyển đổi tin nhắn',
     },
     stepDesc: {
+      agent_receipt: 'Kiểm tra tác vụ nền hoặc yêu cầu hủy',
       start: 'Khi nào luồng này chạy',
       llm: 'Một prompt, một câu trả lời, không công cụ',
       classify: 'Rẽ nhánh theo ý định người dùng',
@@ -6270,6 +6272,9 @@ const viVN = {
       noTarget: 'Chưa chọn bộ xử lý',
     },
     outputs: {
+      request_id: 'ID yêu cầu',
+      run_id: 'ID lần chạy',
+      output_artifact_ids: 'ID tệp đã công bố',
       text: 'Văn bản',
       sender_name: 'Tên người gửi',
       sender_id: 'ID người gửi',
@@ -7034,10 +7039,13 @@ const viVN = {
       historyHint: 'Thấy nội dung trước đó. Tắt khi chỉ để đánh giá.',
       deliver: 'Câu trả lời của nó',
       deliverTo: {
+        dispatch: 'Chạy trong nền',
         collect: 'Chỉ cho bước sau',
         reply: 'Gửi ngay',
       },
       deliverHint: {
+        dispatch:
+          'Chỉ áp dụng khi chạy thật bằng khóa API có tên. Quy trình tiếp tục và bạn có thể xem kết quả qua biên nhận Agent.',
         collect: 'Không tự gửi; có thể sửa rồi trả lời',
         reply: 'Giữ streaming; bước sau vẫn dùng được',
       },
@@ -7046,6 +7054,10 @@ const viVN = {
       more: 'Thiết lập Agent khác',
     },
     call: {
+      artifacts:
+        'ID tệp đầu vào (tùy chọn, phân cách bằng dấu phẩy hoặc dùng biến danh sách)',
+      query: 'Kiểm tra trạng thái',
+      cancel: 'Yêu cầu hủy',
       target: 'Cái nào',
       targetHint: 'Xong thì luồng tiếp tục',
       text: 'Nội dung đưa cho nó',

@@ -59,6 +59,8 @@ class WorkflowExecutionStep(Base):
     branch = sa.Column(sa.String(255))
     inputs = sa.Column(MediaReferenceText(), nullable=False)
     outputs = sa.Column(MediaReferenceText(), nullable=False)
+    # Private reconciliation data, committed before handing a saved Agent to the Host.
+    agent_dispatch = sa.Column(sa.JSON)
     error = sa.Column(sa.Text)
     started_at = sa.Column(sa.DateTime, nullable=False)
     finished_at = sa.Column(sa.DateTime)

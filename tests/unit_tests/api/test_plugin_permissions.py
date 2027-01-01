@@ -287,6 +287,18 @@ async def test_schedule_capability_only_delegates_to_the_agent(app, monkeypatch,
         assert error.value.error.details['denied_capabilities'] == ['sandbox']
 
 
+def test_workflow_wildcard_keeps_existing_grants_without_live_run():
+    from langbot.pkg.api.application import ApplicationAPI
+
+    app = SimpleNamespace(application_api=ApplicationAPI(None))
+    grants = expand_declaration(app, {'workspace_operations': ['workflow.*']})['workspace_operations']
+    assert 'workflow.test' in grants and 'workflow.execution.get' in grants
+    for private in ('workflow.run', 'workflow.dispatch.receipt'):
+        assert private not in grants
+        with pytest.raises(ApplicationAPIException):
+            expand_declaration(app, {'workspace_operations': [private]})
+
+
 def test_missing_and_empty_declarations_are_distinct(app):
     assert read_declaration({'spec': {}}) is None
     strict = read_declaration({'spec': {'permissions': {}}})

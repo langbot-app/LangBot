@@ -1,4 +1,9 @@
 {
+  "Start the workflow with a named API key to dispatch an Agent.": "Start the workflow with a named API key to dispatch an Agent.",
+  "Workflow dispatch does not match the original call.": "Workflow dispatch does not match the original call.",
+  "Unknown Agent request in this workflow execution.": "Unknown Agent request in this workflow execution.",
+  "Live API runs require a single message start.": "Live API runs require a single message start.",
+  "Workflow failed.": "Workflow failed.",
   "Re-enter the DeepSeek search API key in Workspace settings": "Re-enter the DeepSeek search API key in Workspace settings",
   "DeepSeek API key is required": "DeepSeek API key is required",
   "DeepSeek rejected the search API key": "DeepSeek rejected the search API key",

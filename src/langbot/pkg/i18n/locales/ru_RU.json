@@ -1,4 +1,9 @@
 {
+  "Start the workflow with a named API key to dispatch an Agent.": "Чтобы передать задачу агенту, запустите процесс с именным ключом API.",
+  "Workflow dispatch does not match the original call.": "Запрос отличается от исходного вызова.",
+  "Unknown Agent request in this workflow execution.": "Запрос агента не найден в текущем запуске.",
+  "Live API runs require a single message start.": "Для запуска через API нужен ровно один начальный шаг по сообщению.",
+  "Workflow failed.": "Не удалось выполнить процесс.",
   "Re-enter the DeepSeek search API key in Workspace settings": "Повторно введите ключ API поиска DeepSeek в настройках рабочего пространства",
   "DeepSeek API key is required": "Требуется ключ API DeepSeek",
   "DeepSeek rejected the search API key": "DeepSeek отклонил ключ API поиска",

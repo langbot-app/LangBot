@@ -8,6 +8,18 @@ The catalog at `GET /api/v1/workflows/_/node-types` describes each step’s conf
 
 Message routing admits the entry query once. A handoff to Chat, Agent or another workflow reuses that admission; replacement text must pass inbound content filtering. Target replies use their normal outbound hooks and policy. Nested handoffs are bounded at eight levels. Explicit sends target the selected conversation rather than replying to the originating message.
 
+## Saved Agent dispatch
+
+`workflow.run` starts a saved message flow through the HTTP API with a named Workspace key. It has no plugin, workflow-operation, assistant or MCP exposure. The generic operations transport and the workflows route share one handler. Only the live entry binds the original caller. Nested processors, scheduled runs, secret-only webhooks and test runs do not inherit this grant.
+
+The graph walker supplies the node ID and ordered loop path for each occurrence. Before calling [Host handoff](event-handoff.md), the workflow commits a private checkpoint on its execution step. The parent row already identifies the workflow. The checkpoint holds the caller ID, occurrence, stable request ID and input digest. The Host owns the only execution ledger and Artifact grants. The final step write updates the existing row. A repeated occurrence checks the original input and consults the receipt. A missing or ambiguous receipt cannot start a replacement Run.
+
+The workflow-only Execution API exposes `dispatch_agent` and `agent_receipt`. A receipt step can query or request cancellation only for a request produced by the same execution. Tests and simulations use synthetic responses.
+
+`workflow.execution.get` reads local history with `resource.view` and never contacts the Host. For live API runs, history retains step sequence numbers, node identities, timing, statuses and error types. It omits the input text and all step payloads, including for the caller, because private file IDs can flow into any downstream value. `workflow.dispatch.receipt` reads one checkpoint by Workspace, workflow, execution and step sequence. It requires the original named key with current `resource.view`, `resource.manage` and `runtime.operate` grants. Only the Host can return the live status and authorized published files.
+
+After a Core restart, callers can still query an accepted dispatch. The workflow does not resume. Its parent row can stay `running` until `fail_stale_runs` marks it failed, independently of the child status. Every launch POST starts a new execution. Retrying a lost launch response can duplicate work.
+
 ## Triggers
 
 A start's `config` is its trigger. On save, `derive_triggers` writes `workflow.triggers` from the usable starts and adds each one's `start` id; unfinished starts (`trigger_invalid`) and starts that repeat an event or command (`duplicate_start`) are reported and do not fire. `start_for_event` picks the most specific start for an event. `triggers` in a create or update request is accepted only as shorthand for a graph whose single start has no trigger yet; `upgrade_graph` then, and for graphs stored before, makes one start per trigger (and per event) leading to the original first step, rewriting references to the shared start as `trigger`. Triggers:

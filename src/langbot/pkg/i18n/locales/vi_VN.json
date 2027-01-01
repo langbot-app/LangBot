@@ -1,4 +1,9 @@
 {
+  "Start the workflow with a named API key to dispatch an Agent.": "Khởi chạy quy trình bằng khóa API có tên để giao việc cho Agent.",
+  "Workflow dispatch does not match the original call.": "Yêu cầu không khớp với lần gọi ban đầu.",
+  "Unknown Agent request in this workflow execution.": "Không tìm thấy yêu cầu Agent trong lần chạy này.",
+  "Live API runs require a single message start.": "Lần chạy API thực cần đúng một bước bắt đầu bằng tin nhắn.",
+  "Workflow failed.": "Quy trình thất bại.",
   "Re-enter the DeepSeek search API key in Workspace settings": "Hãy nhập lại khóa API tìm kiếm DeepSeek trong phần cài đặt không gian làm việc",
   "DeepSeek API key is required": "Cần khóa API DeepSeek",
   "DeepSeek rejected the search API key": "DeepSeek đã từ chối khóa API tìm kiếm",

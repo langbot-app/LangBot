@@ -36,7 +36,8 @@ CATALOG = {
     'agent': _step('ai', 'text', 'agent input deliver use_history fields on_error retry'),
     'tool': _step('action', 'text result', 'tool source source_id params on_error retry'),
     'operation': _step('action', 'text result', 'operation params on_error'),
-    'call': _step('ai', 'text', 'target_type target_uuid text deliver on_error'),
+    'call': _step('ai', 'text request_id run_id status', 'target_type target_uuid text deliver artifact_ids on_error'),
+    'agent_receipt': _step('ai', 'run_id status output_artifact_ids', 'request_id action on_error'),
     'llm': _step(
         'ai',
         'text error',
@@ -168,6 +169,15 @@ def validate(graph, *, models=None, targets=None):
         nodes[ident] = node
         config = node['config']
         outputs[ident] = set(CATALOG[kind]['outputs'])
+        if kind == 'call':
+            if config.get('deliver') == 'dispatch':
+                if config.get('target_type') != 'agent':
+                    issue('unsupported_type', ident, 'target_type')
+                outputs[ident].discard('text')
+            else:
+                outputs[ident] = {'text'}
+        if kind == 'agent_receipt' and config.get('action', 'query') not in ('query', 'cancel'):
+            issue('unsupported_type', ident, 'action')
         if kind == 'code':
             declared = config.get('outputs', [])
             if not isinstance(declared, list) or not all(isinstance(key, str) and key for key in declared):
@@ -186,6 +196,7 @@ def validate(graph, *, models=None, targets=None):
             'tool': ('tool',),
             'operation': ('operation',),
             'call': ('target_type', 'target_uuid'),
+            'agent_receipt': ('request_id',),
             'extract': ('model_uuid', 'fields'),
             'classify': ('model_uuid',),
             'http': ('url',),

@@ -181,6 +181,38 @@ async def test_any_step_can_fail_without_ending_the_flow(monkeypatch):
     assert 'is not a number' in error and len(steps) == 2
 
 
+async def test_continue_after_lost_dispatch_preserves_request_for_later_lookup(monkeypatch):
+    from langbot.pkg.workflow import access
+
+    runtime = WorkflowRuntime(context())
+
+    async def invoke(ap, runtime, action, payload, *, message):
+        if action == 'dispatch_agent':
+            runtime.agent_requests[payload['seq']] = 'saved-request'
+            raise ConnectionError('lost response')
+        assert action == 'agent_receipt'
+        assert payload['request_id'] == 'saved-request'
+        raise TimeoutError('unavailable')
+
+    monkeypatch.setattr(access, 'invoke', invoke)
+    graph = line(
+        START,
+        node('a', 'call', target_type='agent', target_uuid='saved', deliver='dispatch', on_error='continue'),
+        node('b', 'agent_receipt', request_id='{{ a.request_id }}', on_error='continue'),
+        node('c', 'transform', mode='number', input='42'),
+    )
+    steps, error = await run(graph, runtime=runtime)
+    assert error is None
+    assert steps[1]['outputs'] == {
+        'request_id': 'saved-request',
+        'run_id': '',
+        'status': 'unknown',
+        'error': 'lost response',
+    }
+    assert steps[2]['outputs'] == {'run_id': '', 'status': 'unknown', 'output_artifact_ids': [], 'error': 'unavailable'}
+    assert steps[3]['status'] == 'completed'
+
+
 async def test_reading_steps_are_tried_again(monkeypatch):
     from langbot.pkg.workflow import flow
 

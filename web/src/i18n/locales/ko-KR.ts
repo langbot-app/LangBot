@@ -6154,6 +6154,7 @@ const koKR = {
     issueCountHint:
       '문제가 있는 단계는 캔버스에 빨간색으로 표시됩니다. 해결해야 워크플로를 실행할 수 있습니다.',
     steps: {
+      agent_receipt: 'Agent 실행 결과',
       start: '시작',
       llm: '단일 모델 호출',
       classify: '분류',
@@ -6184,6 +6185,7 @@ const koKR = {
       convert: '메시지 변환',
     },
     stepDesc: {
+      agent_receipt: '백그라운드 작업을 확인하거나 취소 요청',
       start: '이 흐름이 실행되는 시점',
       llm: '프롬프트 하나에 답변 하나, 도구 없음',
       classify: '사용자가 원하는 바에 따라 분기',
@@ -6255,6 +6257,9 @@ const koKR = {
       noTarget: '선택한 프로세서 없음',
     },
     outputs: {
+      request_id: '요청 ID',
+      run_id: '실행 ID',
+      output_artifact_ids: '게시된 파일 ID',
       text: '텍스트',
       sender_name: '보낸 사람 이름',
       sender_id: '보낸 사람 ID',
@@ -7030,10 +7035,13 @@ const koKR = {
         '이전에 나눈 대화를 볼 수 있습니다. 판단이나 분류만 할 때는 끄세요.',
       deliver: '답변',
       deliverTo: {
+        dispatch: '백그라운드에서 실행',
         collect: '이후 단계에서만 사용',
         reply: '바로 보내기',
       },
       deliverHint: {
+        dispatch:
+          '이름이 지정된 API 키로 실제 실행할 때만 지원됩니다. 다음 단계로 진행하고 Agent 실행 결과에서 확인하세요.',
         collect: '자동으로 보내지 않습니다. 수정하거나 덧붙인 뒤 답장하세요',
         reply: '스트리밍을 유지하며 이후 단계에서도 사용할 수 있습니다',
       },
@@ -7043,6 +7051,9 @@ const koKR = {
       more: 'Agent 추가 설정',
     },
     call: {
+      artifacts: '입력 파일 ID (선택 사항, 쉼표로 구분하거나 목록 변수 사용)',
+      query: '상태 확인',
+      cancel: '취소 요청',
       target: '대상 선택',
       targetHint: '처리가 끝나면 흐름이 계속됩니다',
       text: '전달할 내용',

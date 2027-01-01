@@ -44,6 +44,7 @@ from ....telemetry.execution import describe_exception, is_cancellation
 from ....telemetry.execution import ingress as execution_ingress
 from ....telemetry.execution import record as record_execution
 from ....telemetry.trace import stage_scope
+from ....i18n import t
 from ....i18n.workspace import get_workspace_language
 from ....entity.persistence.model import ASRModel, LLMModel, TTSModel
 from ....storage.media import MediaCache
@@ -820,7 +821,9 @@ class WorkflowService:
             by_api_key = getattr(principal, 'principal_type', None) == PrincipalType.API_KEY
             origin = 'api' if by_api_key else 'webui'
         else:
-            origin = 'api' if trigger == 'webhook' else 'platform'
+            origin = (
+                'api' if trigger == 'webhook' or getattr(kwargs.get('runtime'), 'agent_caller', None) else 'platform'
+            )
         execution_uuid = str(uuid.uuid4())
         failure = None
         with execution_ingress(
@@ -931,6 +934,11 @@ class WorkflowService:
         # Long enough not to blank out ordinary words.
         secrets = [value for value in secret_settings(graph).values() if len(value) >= 4]
         runtime = runtime or WorkflowRuntime(execution_context)
+        if runtime.agent_caller is not None:
+            starts = [t['start'] for t in triggers if t.get('type') == 'message']
+            if len(starts) != 1:
+                raise ValueError(t('Live API runs require a single message start.'))
+            start = starts[0]
         owned = runtime.prepare_sandbox(workspace, execution_uuid, share=graph.get('share_sandbox') is True)
         runtime.session_id = session_id
         runtime.user_id = str(user_id or '')
@@ -977,7 +985,9 @@ class WorkflowService:
             trigger='event' if event_data else trigger_type if trigger_type not in ('test', 'workflow') else 'message',
             bot_uuid=execution_context.bot_uuid or '',
             args=(trigger_data or {}).get('args', {}) if trigger_type in ('command', 'test') else {},
-            payload=(trigger_data or {}).get('payload', {}) if trigger_type in ('webhook', 'test') else {},
+            payload=(trigger_data or {}).get('payload', {})
+            if trigger_type in ('webhook', 'test') or runtime.agent_caller
+            else {},
             target=(trigger_data or {}).get('target', {}) if trigger_type in ('schedule', 'test') else {},
             event=event_data,
             event_type=event_data.get('type', ''),
@@ -993,6 +1003,7 @@ class WorkflowService:
             )
         model = persistence_workflow.WorkflowExecution
         db = self.ap.persistence_mgr.execute_async
+        private = runtime.agent_caller is not None
         await db(
             sqlalchemy.insert(model).values(
                 uuid=execution_uuid,
@@ -1001,7 +1012,7 @@ class WorkflowService:
                 trigger=trigger_type,
                 bot_uuid=execution_context.bot_uuid,
                 session_id=session_id,
-                input_text=message['text'],
+                input_text='' if private else message['text'],
                 status='running',
                 started_at=_utcnow(),
             )
@@ -1075,19 +1086,27 @@ class WorkflowService:
                     local_zone=ZoneInfo(workflow['timezone']),
                     words=YES_NO[await get_workspace_language(self.ap, workspace)],
                 )
+                step_model = persistence_workflow.WorkflowExecutionStep
                 for step in steps:
-                    await db(
-                        sqlalchemy.insert(persistence_workflow.WorkflowExecutionStep).values(
-                            **{
-                                **step,
-                                'inputs': payload(step['inputs'], secrets),
-                                'outputs': payload(step['outputs'], secrets),
-                                'error': hide(step['error'], secrets),
-                            },
+                    # Receipts may flow into any later step. Shared history must not publish private file IDs.
+                    values = {
+                        **step,
+                        'inputs': '{}' if private else payload(step['inputs'], secrets),
+                        'outputs': '{}' if private else payload(step['outputs'], secrets),
+                        'error': runtime.failures.get(step['seq']) if private else hide(step['error'], secrets),
+                    }
+                    if step['seq'] in runtime.agent_requests:
+                        statement = sqlalchemy.update(step_model).where(
+                            step_model.workspace_uuid == workspace,
+                            step_model.execution_uuid == execution_uuid,
+                            step_model.seq == step['seq'],
+                        )
+                    else:
+                        statement = sqlalchemy.insert(step_model).values(
                             execution_uuid=execution_uuid,
                             workspace_uuid=workspace,
                         )
-                    )
+                    await db(statement.values(**values))
                 if runtime.handoff and runtime.depth >= 8:
                     raise ValueError('Workflow handoff depth exceeds 8')
                 if runtime.handoff:
@@ -1145,8 +1164,8 @@ class WorkflowService:
                 sqlalchemy.update(model).where(model.uuid == execution_uuid), model, execution_context
             ).values(
                 status='failed' if error else 'completed',
-                error=hide(error, secrets),
-                handoff=runtime.handoff,
+                error=t('Workflow failed.') if private and error else hide(error, secrets),
+                handoff=None if private else runtime.handoff,
                 finished_at=_utcnow(),
             )
         )
@@ -1157,7 +1176,7 @@ class WorkflowService:
             execution_uuid,
             trigger_type,
             steps,
-            hide(error, secrets) if error else None,
+            (t('Workflow failed.') if private else hide(error, secrets)) if error else None,
             time.monotonic() - started,
             graph=graph,
             runtime=runtime,
@@ -1265,7 +1284,7 @@ class WorkflowService:
         return bool(getattr(getattr(self.ap, 'box_service', None), 'available', False))
 
     def _serialize_execution(self, row, model=persistence_workflow.WorkflowExecution):
-        data = self.ap.persistence_mgr.serialize_model(model, row, masked_columns=['workspace_uuid'])
+        data = self.ap.persistence_mgr.serialize_model(model, row, masked_columns=['workspace_uuid', 'agent_dispatch'])
         data['duration_ms'] = (
             round((row.finished_at - row.started_at).total_seconds() * 1000) if row.finished_at else None
         )

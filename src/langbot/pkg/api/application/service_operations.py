@@ -1465,6 +1465,16 @@ class WorkflowRunGetInput(WorkflowGetInput):
     execution_uuid: str = Field(min_length=1, description='UUID of the run; get it from workflow.execution.list')
 
 
+class WorkflowRunInput(WorkflowInput):
+    text: str = Field(default='', max_length=100_000)
+    artifact_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+class WorkflowDispatchReceiptInput(WorkflowInput):
+    execution_uuid: str = Field(min_length=1, description='UUID of the original workflow execution')
+    seq: int = Field(ge=1, le=1000, description='Sequence number of the call step in workflow.execution.get')
+
+
 class WorkflowTestInput(WorkflowGetInput):
     text: str = Field(default='', max_length=100_000, description='The message to test with')
     session_type: typing.Literal['person', 'group'] = 'person'
@@ -1714,6 +1724,18 @@ async def _workflow_run_get(ap, context, payload):
     if execution is None:
         raise WorkspaceNotFoundError('Execution not found')
     return _workflow_result(context, payload, {'execution': execution})
+
+
+async def _workflow_run(ap, context, payload):
+    from ..http.service.workflow_run import run_saved_workflow
+
+    return await run_saved_workflow(ap, context, payload.workflow_uuid, payload.text, payload.artifact_ids)
+
+
+async def _workflow_dispatch_receipt(ap, context, payload):
+    from ..http.service.workflow_run import get_dispatch_receipt
+
+    return await get_dispatch_receipt(ap, context, payload.workflow_uuid, payload.execution_uuid, payload.seq)
 
 
 async def _workflow_test(ap, context, payload):
@@ -2026,6 +2048,26 @@ def _special_operations():
             principals=account,
         ),
         Operation('pipeline.run', Permission.RUNTIME_OPERATE, _pipeline_run, PipelineRunInput, dict, True),
+        Operation(
+            'workflow.run',
+            Permission.RUNTIME_OPERATE,
+            _workflow_run,
+            WorkflowRunInput,
+            dict,
+            True,
+            principals=frozenset({PrincipalType.API_KEY}),
+            include_in_plugin_wildcard=False,
+        ),
+        Operation(
+            'workflow.dispatch.receipt',
+            Permission.RUNTIME_OPERATE,
+            _workflow_dispatch_receipt,
+            WorkflowDispatchReceiptInput,
+            dict,
+            False,
+            principals=frozenset({PrincipalType.API_KEY}),
+            include_in_plugin_wildcard=False,
+        ),
         Operation('workflow.test', Permission.RUNTIME_OPERATE, _workflow_test, WorkflowTestInput, dict, True),
         Operation('workflow.get', Permission.RESOURCE_VIEW, _workflow_get, WorkflowGetInput, dict),
         Operation('workflow.list', Permission.RESOURCE_VIEW, _workflow_list, WorkflowListInput, dict),

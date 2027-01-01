@@ -5817,6 +5817,7 @@ const zhHant = {
     issueCount: '{{count}} 個問題',
     issueCountHint: '有問題的步驟在畫布上標紅了，修正後工作流才能執行。',
     steps: {
+      agent_receipt: 'Agent 回執',
       start: '起點',
       llm: '單次模型呼叫',
       classify: '問題分類',
@@ -5847,6 +5848,7 @@ const zhHant = {
       convert: '訊息轉換',
     },
     stepDesc: {
+      agent_receipt: '查詢背景工作或請求取消',
       start: '這條流程什麼時候執行',
       llm: '一段提示詞，一個回答，不用工具',
       classify: '依使用者意圖走不同分支',
@@ -5917,6 +5919,9 @@ const zhHant = {
       noTarget: '未選擇處理器',
     },
     outputs: {
+      request_id: '請求 ID',
+      run_id: '執行 ID',
+      output_artifact_ids: '已發佈檔案 ID',
       text: '文字',
       sender_name: '傳送者暱稱',
       sender_id: '傳送者 ID',
@@ -6678,10 +6683,13 @@ const zhHant = {
       historyHint: '能看到之前聊了什麼；只做判斷、整理時可以關掉',
       deliver: '它的回答',
       deliverTo: {
+        dispatch: '在背景執行',
         collect: '只給後面的步驟用',
         reply: '直接回給使用者',
       },
       deliverHint: {
+        dispatch:
+          '限具名 API Key 啟動的正式執行。流程可繼續，用「Agent 回執」查詢結果。',
         collect: '不會自己發出去，可以改寫、拼接後再回覆',
         reply: '保留串流輸出，後面的步驟仍能用到',
       },
@@ -6691,6 +6699,9 @@ const zhHant = {
       more: 'Agent 的更多設定',
     },
     call: {
+      artifacts: '輸入檔案 ID（選填，以逗號分隔或引用清單變數）',
+      query: '查詢狀態',
+      cancel: '請求取消',
       target: '用哪一個',
       targetHint: '它處理完，流程會繼續往下走',
       text: '交給它的內容',

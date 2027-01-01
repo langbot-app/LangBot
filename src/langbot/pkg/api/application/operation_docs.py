@@ -1494,7 +1494,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
     'workflow.execution.get': OperationDoc(
         domain='workflow',
         label={'zh_Hans': '查看工作流运行', 'en_US': 'Get Workflow Run'},
-        summary='Read one run with the input and output of its steps.',
+        summary='Read one run and its recorded steps. Live API runs omit step inputs and outputs.',
         description='Use an ID from workflow.execution.list.',
         risk='read',
         exposure='all',
@@ -1594,6 +1594,24 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         description='Give row_id or at least one filter.',
         risk='dangerous',
         exposure='all',
+    ),
+    'workflow.run': OperationDoc(
+        domain='workflow',
+        label={'zh_Hans': '运行已保存的工作流', 'en_US': 'Run Saved Workflow'},
+        summary='Start one live execution of a saved message workflow.',
+        description='Requires a named API key with runtime.operate, resource.view and resource.manage. '
+        'Every call starts a new execution. Use workflow.dispatch.receipt to check existing dispatches.',
+        risk='write',
+        exposure='none',
+    ),
+    'workflow.dispatch.receipt': OperationDoc(
+        domain='workflow',
+        label={'zh_Hans': '查询工作流 Agent 回执', 'en_US': 'Get Workflow Agent Receipt'},
+        summary='Read the current status and published file IDs of one Agent dispatch.',
+        description='Use the original named API key with runtime.operate, resource.view and resource.manage. '
+        'Get the call step sequence number from workflow.execution.get. An unknown result never triggers a retry.',
+        risk='read',
+        exposure='none',
     ),
     'workflow.test': OperationDoc(
         domain='workflow',

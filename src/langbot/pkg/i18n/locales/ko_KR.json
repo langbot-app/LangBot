@@ -1,4 +1,9 @@
 {
+  "Start the workflow with a named API key to dispatch an Agent.": "Agent에 작업을 보내려면 이름이 지정된 API 키로 워크플로를 시작하세요.",
+  "Workflow dispatch does not match the original call.": "요청이 원래 호출과 일치하지 않습니다.",
+  "Unknown Agent request in this workflow execution.": "이번 실행에서 해당 Agent 요청을 찾을 수 없습니다.",
+  "Live API runs require a single message start.": "API 실행에는 메시지 시작 단계가 하나만 필요합니다.",
+  "Workflow failed.": "워크플로 실행에 실패했습니다.",
   "Re-enter the DeepSeek search API key in Workspace settings": "워크스페이스 설정에서 DeepSeek 검색 API 키를 다시 입력하세요",
   "DeepSeek API key is required": "DeepSeek API 키가 필요합니다",
   "DeepSeek rejected the search API key": "DeepSeek가 검색 API 키를 거부했습니다",

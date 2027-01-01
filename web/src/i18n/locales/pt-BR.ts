@@ -6312,6 +6312,7 @@ const ptBR = {
     issueCountHint:
       'Etapas com problemas ficam marcadas em vermelho no canvas. Corrija-as para que o fluxo de trabalho possa ser executado.',
     steps: {
+      agent_receipt: 'Recibo do agente',
       start: 'Início',
       llm: 'Chamada única ao modelo',
       classify: 'Classificar',
@@ -6342,6 +6343,8 @@ const ptBR = {
       convert: 'Conversão de mensagens',
     },
     stepDesc: {
+      agent_receipt:
+        'Consulte uma tarefa em segundo plano ou solicite o cancelamento',
       start: 'Quando este fluxo é executado',
       llm: 'Um prompt, uma resposta, sem ferramentas',
       classify: 'Roteia conforme o que o usuário quer',
@@ -6418,6 +6421,9 @@ const ptBR = {
       noTarget: 'Nenhum processador selecionado',
     },
     outputs: {
+      request_id: 'ID da solicitação',
+      run_id: 'ID da execução',
+      output_artifact_ids: 'IDs de arquivos publicados',
       text: 'Texto',
       sender_name: 'Nome do remetente',
       sender_id: 'ID do remetente',
@@ -7213,10 +7219,13 @@ const ptBR = {
         'Ele vê o que foi dito antes. Desative para avaliar ou classificar.',
       deliver: 'A resposta dele',
       deliverTo: {
+        dispatch: 'Executar em segundo plano',
         collect: 'Somente para as próximas etapas',
         reply: 'Enviar imediatamente',
       },
       deliverHint: {
+        dispatch:
+          'Requer execução real com chave de API nomeada. O fluxo continua e você pode consultar o recibo do agente.',
         collect:
           'Não é enviada sozinha; altere-a ou complemente-a e depois responda',
         reply: 'Mantém o streaming; as etapas seguintes ainda podem usá-la',
@@ -7227,6 +7236,10 @@ const ptBR = {
       more: 'Mais configurações do Agente',
     },
     call: {
+      artifacts:
+        'IDs dos arquivos de entrada (opcional, separados por vírgulas ou variável de lista)',
+      query: 'Consultar status',
+      cancel: 'Solicitar cancelamento',
       target: 'Qual',
       targetHint: 'Quando terminar, o fluxo continua',
       text: 'O que entregar',

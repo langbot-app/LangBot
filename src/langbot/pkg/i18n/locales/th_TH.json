@@ -1,4 +1,9 @@
 {
+  "Start the workflow with a named API key to dispatch an Agent.": "เริ่มเวิร์กโฟลว์ด้วยคีย์ API ที่มีชื่อเพื่อส่งงานให้ Agent",
+  "Workflow dispatch does not match the original call.": "คำขอไม่ตรงกับการเรียกเดิม",
+  "Unknown Agent request in this workflow execution.": "ไม่พบคำขอ Agent ในการทำงานครั้งนี้",
+  "Live API runs require a single message start.": "การเรียกใช้จริงผ่าน API ต้องมีจุดเริ่มต้นด้วยข้อความเพียงจุดเดียว",
+  "Workflow failed.": "เวิร์กโฟลว์ล้มเหลว",
   "Re-enter the DeepSeek search API key in Workspace settings": "ป้อนคีย์ API สำหรับการค้นหาของ DeepSeek อีกครั้งในการตั้งค่าพื้นที่ทำงาน",
   "DeepSeek API key is required": "ต้องใช้คีย์ API ของ DeepSeek",
   "DeepSeek rejected the search API key": "DeepSeek ปฏิเสธคีย์ API สำหรับการค้นหา",

@@ -6304,6 +6304,7 @@ const esES = {
     issueCountHint:
       'Los pasos con problemas aparecen en rojo. Corrígelos para poder ejecutar el flujo.',
     steps: {
+      agent_receipt: 'Recibo del agente',
       start: 'Inicio',
       llm: 'Llamada única al modelo',
       classify: 'Clasificar',
@@ -6334,6 +6335,8 @@ const esES = {
       convert: 'Conversión de mensajes',
     },
     stepDesc: {
+      agent_receipt:
+        'Consulta una tarea en segundo plano o solicita su cancelación',
       start: 'Cuándo se ejecuta este flujo',
       llm: 'Un prompt, una respuesta, sin herramientas',
       classify: 'Ramifica según lo que quiere el usuario',
@@ -6406,6 +6409,9 @@ const esES = {
       noTarget: 'Sin procesador',
     },
     outputs: {
+      request_id: 'ID de solicitud',
+      run_id: 'ID de ejecución',
+      output_artifact_ids: 'ID de archivos publicados',
       text: 'Texto',
       sender_name: 'Nombre del remitente',
       sender_id: 'ID del remitente',
@@ -7174,10 +7180,13 @@ const esES = {
       historyHint: 'Ve lo dicho antes. Desactívalo para clasificar.',
       deliver: 'Su respuesta',
       deliverTo: {
+        dispatch: 'Ejecutar en segundo plano',
         collect: 'Solo para pasos siguientes',
         reply: 'Enviarla enseguida',
       },
       deliverHint: {
+        dispatch:
+          'Requiere una ejecución real con una clave API con nombre. El flujo continúa y puedes consultar el recibo del agente.',
         collect: 'No se envía sola; puedes editarla y responder',
         reply: 'Mantiene el streaming; los pasos siguientes la usan',
       },
@@ -7186,6 +7195,10 @@ const esES = {
       more: 'Más ajustes del Agente',
     },
     call: {
+      artifacts:
+        'ID de archivos de entrada (opcional, separados por comas o variable de lista)',
+      query: 'Consultar estado',
+      cancel: 'Solicitar cancelación',
       target: 'Cuál',
       targetHint: 'Al terminar, el flujo sigue',
       text: 'Qué darle',

@@ -201,6 +201,31 @@ class WorkflowsRouterGroup(group.RouterGroup):
             )
 
         @self.route(
+            '/<workflow_uuid>/executions/<execution_uuid>/steps/<int:seq>/receipt',
+            methods=['GET'],
+            auth_type=group.AuthType.API_KEY,
+            permission=Permission.RUNTIME_OPERATE,
+        )
+        async def _(workflow_uuid: str, execution_uuid: str, seq: int, request_context: RequestContext) -> str:
+            return await self._execute(
+                request_context,
+                'workflow.dispatch.receipt',
+                {'workflow_uuid': workflow_uuid, 'execution_uuid': execution_uuid, 'seq': seq},
+            )
+
+        @self.route(
+            '/<workflow_uuid>/run',
+            methods=['POST'],
+            auth_type=group.AuthType.API_KEY,
+            permission=Permission.RUNTIME_OPERATE,
+        )
+        async def _(workflow_uuid: str, request_context: RequestContext) -> str:
+            payload = await quart.request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                return self.http_status(400, -1, 'The request body must be a JSON object')
+            return await self._execute(request_context, 'workflow.run', {**payload, 'workflow_uuid': workflow_uuid})
+
+        @self.route(
             '/<workflow_uuid>/test',
             methods=['POST'],
             auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,

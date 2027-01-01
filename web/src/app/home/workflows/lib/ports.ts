@@ -129,8 +129,13 @@ function primaryFields(step: WorkflowStep): string[] {
     case 'reply':
     case 'ask':
     case 'handoff':
-    case 'call':
       return ['text'];
+    case 'call':
+      return config.deliver === 'dispatch'
+        ? ['text', 'artifact_ids']
+        : ['text'];
+    case 'agent_receipt':
+      return ['request_id'];
     case 'asr':
       return ['voice'];
     case 'send':

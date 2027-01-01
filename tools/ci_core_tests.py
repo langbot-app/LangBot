@@ -524,6 +524,9 @@ def suggest(paths):
         'src/langbot/pkg/agent/runner/run_inputs.py',
         'src/langbot/pkg/storage/artifacts.py',
         'src/langbot/pkg/workflow/agents.py',
+        'src/langbot/pkg/workflow/agent_dispatch.py',
+        'src/langbot/pkg/api/application/workflow_operations.py',
+        'src/langbot/pkg/api/http/service/workflow_run.py',
         'src/langbot/pkg/api/http/service/agent.py',
         'tests/integration/storage/test_event_',
         'tests/integration/storage/test_eba_artifacts.py',
@@ -535,6 +538,7 @@ def suggest(paths):
             'tests/unit_tests/agent/test_handoff_workers.py',
             'tests/integration/storage/test_event_handoff.py',
             'tests/integration/storage/test_event_sources.py',
+            'tests/integration/storage/test_event_workflow.py',
             'tests/integration/storage/test_eba_artifacts.py',
         )
     if touches(

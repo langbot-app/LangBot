@@ -10,6 +10,7 @@ from .templates import single_reference
 
 # Config whose lone references keep their type instead of becoming text.
 NATIVE = {
+    'call': ('artifact_ids',),
     'condition': ('cases',),
     'transform': ('input', 'by', 'rows', 'fallback'),
     'set': ('items',),
@@ -30,10 +31,14 @@ MAX_STEPS = 1000
 WAITING = ('ask', 'delay')
 
 
-def failed_outputs(kind, config):
+def failed_outputs(kind, config, *, request_id=''):
     """Outputs of a step that failed but lets the flow go on."""
     if kind == 'http':
         return {'status': 0, 'body': '', 'json': None}
+    if kind == 'call' and config.get('deliver') == 'dispatch':
+        return {'request_id': request_id, 'run_id': '', 'status': 'unknown'}
+    if kind == 'agent_receipt':
+        return {'run_id': '', 'status': 'unknown', 'output_artifact_ids': []}
     if kind in ('llm', 'agent', 'call'):
         return {'text': ''}
     return {key: None for key in CATALOG[kind]['outputs'] if key != 'error'}
@@ -189,6 +194,8 @@ async def execute_flow(
                                 now=now,
                                 words=words,
                                 step_id=current,
+                                seq=step['seq'],
+                                loop_path=[(frame['id'], frame['index']) for frame in loops],
                             )
                         except Exception as exc:
                             if attempt + 1 == attempts:
@@ -211,7 +218,8 @@ async def execute_flow(
                         failures[step['seq']] = type(exc).__name__
                     if kind in NO_FALLBACK or node['config'].get('on_error') != 'continue':
                         return steps, f'{step["node_name"]}: {step["error"]}'
-                    outputs = {**failed_outputs(kind, inputs), 'error': step['error']}
+                    request_id = getattr(runtime, 'agent_requests', {}).get(step['seq'], '')
+                    outputs = {**failed_outputs(kind, inputs, request_id=request_id), 'error': step['error']}
                     branch = 'else' if CATALOG[kind]['branches'] != 'none' else None
                 finally:
                     if remaining is not None and not budget.expired():

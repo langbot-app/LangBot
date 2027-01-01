@@ -1,4 +1,9 @@
 {
+  "Start the workflow with a named API key to dispatch an Agent.": "請使用具名 API Key 啟動工作流程，才能派發 Agent 工作。",
+  "Workflow dispatch does not match the original call.": "工作流程派發的內容與原呼叫不符。",
+  "Unknown Agent request in this workflow execution.": "本次工作流程執行中找不到這個 Agent 請求。",
+  "Live API runs require a single message start.": "透過 API 正式執行的工作流程需要且只能有一個訊息起點。",
+  "Workflow failed.": "工作流程執行失敗。",
   "Re-enter the DeepSeek search API key in Workspace settings": "請在工作區設定中重新輸入 DeepSeek 搜尋 API 金鑰",
   "DeepSeek API key is required": "需要 DeepSeek API 金鑰",
   "DeepSeek rejected the search API key": "DeepSeek 拒絕了搜尋 API 金鑰",
