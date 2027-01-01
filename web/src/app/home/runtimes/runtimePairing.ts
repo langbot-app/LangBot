@@ -117,3 +117,29 @@ export function pairingCommand(endpoint: string, code: string) {
     code
   );
 }
+
+export type SetupMethod = 'unix' | 'windows' | 'installed';
+
+export function setupCommand(
+  endpoint: string,
+  method: SetupMethod,
+  headless: boolean,
+  foreground: boolean,
+) {
+  const url = pairingEndpoint(endpoint);
+  if (!url) return null;
+  const repo =
+    'https://raw.githubusercontent.com/langbot-app/langbot-cli/main/';
+  const commands = {
+    unix: 'curl -fsSL ' + repo + 'install.sh | sh -s -- --setup',
+    windows: '& ([scriptblock]::Create((irm ' + repo + 'install.ps1))) --setup',
+    installed: 'lbctl setup',
+  };
+  return (
+    commands[method] +
+    ' --endpoint ' +
+    (url.includes('[') ? '"' + url + '"' : url) +
+    (headless ? ' --no-browser' : '') +
+    (foreground ? ' --foreground' : '')
+  );
+}

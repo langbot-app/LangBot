@@ -571,11 +571,6 @@ function NavItems({
     <>
       {sectionItems.map((config) => {
         if (!isEntityCategory(config.id)) {
-          if (
-            config.id === 'runtimes' &&
-            !currentWorkspace?.permissions.includes('resource.view')
-          )
-            return null;
           if (config.id === 'add-extension' && !canManageResources) {
             return null;
           }
@@ -1905,6 +1900,7 @@ export default function HomeSidebar({
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
   const workspaces = useWorkspaceBootstrap();
+  const runtimeEntry = sidebarConfigList.find((item) => item.id === 'runtimes');
   const showWorkspaceSwitcher =
     workspaces.length > 1 ||
     currentWorkspace?.workspace.source === 'cloud_projection';
@@ -2387,8 +2383,20 @@ export default function HomeSidebar({
         {/* Footer */}
         <SidebarFooter>
           <SidebarDailyMessageQuota />
-          {/* Models entry */}
           <SidebarMenu>
+            {runtimeEntry &&
+              currentWorkspace?.permissions.includes('resource.view') && (
+                <SidebarMenuItem data-sidebar-guide="runtimes">
+                  <SidebarMenuButton
+                    isActive={selectedChild?.id === runtimeEntry.id}
+                    onClick={() => handleChildClick(runtimeEntry)}
+                    tooltip={t('runtimeMachines.tab')}
+                  >
+                    {runtimeEntry.icon}
+                    <span>{t('runtimeMachines.tab')}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
             <SidebarMenuItem data-sidebar-guide="models">
               <SidebarMenuButton
                 onClick={() => openSettings('models')}

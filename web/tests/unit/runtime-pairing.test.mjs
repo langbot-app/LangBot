@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadTs } from './load-ts.mjs';
 
-const { validName, programList, pairingEndpoint, pairingCommand } = loadTs(
+const {
+  validName,
+  programList,
+  pairingEndpoint,
+  pairingCommand,
+  setupCommand,
+} = loadTs(
   new URL('../../src/app/home/runtimes/runtimePairing.ts', import.meta.url),
 );
 
@@ -73,6 +79,8 @@ test('malformed input never becomes part of a shell command', () => {
     'https://a/quote"',
   ]) {
     assert.equal(pairingCommand(url, code), null);
+    for (const method of ['unix', 'windows', 'installed'])
+      assert.equal(setupCommand(url, method, true, false), null);
   }
   for (const invalid of [
     code.slice(1),
@@ -83,4 +91,23 @@ test('malformed input never becomes part of a shell command', () => {
   ]) {
     assert.equal(pairingCommand('https://core.example.org', invalid), null);
   }
+});
+
+test('only a browser challenge can continue activation after sign-in', () => {
+  const { runtimeActivationLink } = loadTs(
+    new URL('../../src/app/infra/pending-deep-link.ts', import.meta.url),
+  );
+  const path = '/home/runtimes/activate';
+  const hash = '#' + 'a'.repeat(32);
+  assert.equal(runtimeActivationLink(path, hash), path + hash);
+  for (const invalid of [
+    hash + 'abc',
+    hash.slice(1),
+    hash + '?next=https://bad',
+    '#' + 'a'.repeat(43),
+    '#' + 'a'.repeat(31) + '/',
+  ]) {
+    assert.equal(runtimeActivationLink(path, invalid), null);
+  }
+  assert.equal(runtimeActivationLink('//bad.example', hash), null);
 });

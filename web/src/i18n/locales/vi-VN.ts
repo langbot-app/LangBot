@@ -1435,6 +1435,35 @@ const viVN = {
     },
   },
   runtimeMachines: {
+    connect: 'Kết nối máy tính',
+    setup: 'Chạy lệnh này trên máy tính cần kết nối',
+    setupHint:
+      'LangBot CLI phát hiện chương trình cục bộ và mặc định chạy nền khi đăng nhập.',
+    installed: 'Đã cài CLI',
+    headless: 'Không có trình duyệt',
+    otherBrowser:
+      'Mở liên kết trong terminal trên thiết bị khác. Đăng nhập, đối chiếu mã và chọn chương trình.',
+    browser:
+      'Trình duyệt sẽ mở. Đăng nhập, đối chiếu mã trong terminal và chọn chương trình.',
+    foreground: 'Chỉ chạy ở nền trước',
+    manual: 'Dùng mã một lần',
+    verify:
+      'Chỉ tiếp tục nếu chính bạn đã yêu cầu kết nối và mã khớp với terminal.',
+    programs: 'Chương trình được phép',
+    prepare:
+      'Khi chọn, bộ điều hợp cần thiết sẽ được cài cho người dùng hiện tại.',
+    none: 'Không tìm thấy chương trình được hỗ trợ. Bạn có thể kết nối trước rồi thêm sau.',
+    confirm: 'Kết nối và cấp quyền',
+    only: 'Chỉ kết nối',
+    deny: 'Từ chối',
+    approvedHint:
+      'Đã duyệt. Kiểm tra tiến trình trong terminal và tạo tác nhân khi máy tính trực tuyến.',
+    denied: 'Đã từ chối kết nối. Không chương trình nào được cấp quyền.',
+    invalid:
+      'Yêu cầu không khả dụng. Kiểm tra terminal và chạy lại lbctl setup nếu cần.',
+    forbidden:
+      'Đăng nhập bằng tài khoản có quyền quản lý môi trường chạy hoặc chuyển không gian làm việc.',
+    open: 'Xem môi trường chạy',
     tab: 'Môi trường chạy',
     description:
       'Kết nối máy cá nhân hoặc máy chủ nhóm và tạo Agent từ các chương trình bạn cho phép.',

@@ -1463,6 +1463,35 @@ const esES = {
     },
   },
   runtimeMachines: {
+    connect: 'Conectar equipo',
+    setup: 'Ejecuta este comando en el equipo que quieres conectar',
+    setupHint:
+      'LangBot CLI detecta los programas locales y se inicia en segundo plano de forma predeterminada al iniciar sesión.',
+    installed: 'CLI instalada',
+    headless: 'Sin navegador',
+    otherBrowser:
+      'Abre el enlace de la terminal en otro dispositivo. Inicia sesión, comprueba el código y elige los programas.',
+    browser:
+      'Se abrirá el navegador. Inicia sesión, comprueba el código de la terminal y elige los programas.',
+    foreground: 'Solo en primer plano',
+    manual: 'Usar código de un solo uso',
+    verify:
+      'Continúa solo si iniciaste la conexión y el código coincide con el de la terminal.',
+    programs: 'Programas permitidos',
+    prepare:
+      'Al marcar esta opción se instalará el adaptador necesario para tu usuario.',
+    none: 'No se detectaron programas compatibles. Puedes conectar el equipo ahora y añadirlos después.',
+    confirm: 'Conectar y autorizar',
+    only: 'Solo conectar',
+    deny: 'Rechazar',
+    approvedHint:
+      'Aprobado. Comprueba el inicio en la terminal y crea un agente cuando el equipo esté en línea.',
+    denied: 'Conexión rechazada. No se autorizó ningún programa.',
+    invalid:
+      'Solicitud no disponible. Comprueba la terminal y vuelve a ejecutar lbctl setup si es necesario.',
+    forbidden:
+      'Inicia sesión con una cuenta que pueda gestionar los entornos de ejecución o cambia de espacio de trabajo.',
+    open: 'Ver entornos',
     tab: 'Entornos de ejecución',
     description:
       'Conecta tu equipo o un servidor del equipo y crea agentes con los programas que autorices.',

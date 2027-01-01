@@ -93,7 +93,7 @@ export const sidebarConfigList = [
       zh_Hans: 'https://langbot.app/docs/zh/deploy/lbctl',
       ja_JP: 'https://langbot.app/docs/ja/deploy/lbctl',
     },
-    section: 'home',
+    section: 'standalone',
   }),
   new SidebarChildVO({
     id: 'knowledge',

@@ -1473,6 +1473,35 @@ const ptBR = {
     },
   },
   runtimeMachines: {
+    connect: 'Conectar computador',
+    setup: 'Execute este comando no computador que deseja conectar',
+    setupHint:
+      'Por padrão, a CLI do LangBot detecta os programas locais e é executada em segundo plano ao entrar.',
+    installed: 'CLI instalada',
+    headless: 'Sem navegador',
+    otherBrowser:
+      'Abra o link do terminal em outro dispositivo. Entre, confira o código e escolha os programas.',
+    browser:
+      'O navegador será aberto. Entre, confira o código do terminal e escolha os programas.',
+    foreground: 'Apenas em primeiro plano',
+    manual: 'Usar código de uso único',
+    verify:
+      'Continue apenas se você iniciou a conexão e o código confere com o do terminal.',
+    programs: 'Programas permitidos',
+    prepare:
+      'Ao selecionar, o adaptador necessário será instalado para seu usuário.',
+    none: 'Nenhum programa compatível encontrado. Conecte o computador agora e adicione os programas depois.',
+    confirm: 'Conectar e autorizar',
+    only: 'Apenas conectar',
+    deny: 'Recusar',
+    approvedHint:
+      'Aprovado. Confira a inicialização no terminal e crie um agente quando o computador estiver online.',
+    denied: 'Conexão recusada. Nenhum programa foi autorizado.',
+    invalid:
+      'Solicitação indisponível. Confira o terminal e execute lbctl setup novamente se necessário.',
+    forbidden:
+      'Entre com uma conta que possa gerenciar os ambientes de execução ou troque de espaço de trabalho.',
+    open: 'Ver ambientes',
     tab: 'Ambientes de execução',
     description:
       'Conecte seu computador ou um servidor da equipe e crie agentes com os programas que você autorizar.',

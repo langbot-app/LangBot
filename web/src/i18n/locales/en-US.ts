@@ -1435,6 +1435,35 @@ const enUS = {
     },
   },
   runtimeMachines: {
+    connect: 'Connect computer',
+    setup: 'Run this command on the computer you want to connect',
+    setupHint:
+      'LangBot CLI detects local programs and starts in the background on sign-in by default.',
+    installed: 'CLI installed',
+    headless: 'No browser',
+    otherBrowser:
+      'Open the link printed in the terminal on another device. Sign in, check the code and choose programs.',
+    browser:
+      'Your browser will open. Sign in, check the code and choose which programs to allow.',
+    foreground: 'Run in foreground only',
+    manual: 'Use a one-time code',
+    verify:
+      'Continue only if you started setup yourself and this code matches your terminal.',
+    programs: 'Programs to allow',
+    prepare:
+      'Selecting this also installs the required adapter for your user account.',
+    none: 'No supported programs detected. You can connect this computer now and add programs later.',
+    confirm: 'Connect and authorize',
+    only: 'Connect without programs',
+    deny: 'Decline',
+    approvedHint:
+      'Approved. Check the terminal for startup status, then create an agent once the computer is online.',
+    denied: 'Connection declined. No programs were authorized.',
+    invalid:
+      'This request is unavailable. Check the terminal and run lbctl setup again if needed.',
+    forbidden:
+      'Sign in with an account that can manage runtimes in this workspace or switch workspaces.',
+    open: 'View runtimes',
     tab: 'Runtimes',
     description:
       'Connect your computer or a team server and create agents using the programs you approve there.',

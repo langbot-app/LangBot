@@ -83,7 +83,8 @@ async function openPanel(
 }
 
 async function openForm(page: Page) {
-  await page.getByRole('button', { name: 'Pair runtime' }).click();
+  await page.getByText('Advanced Settings', { exact: true }).click();
+  await page.getByRole('button', { name: 'Use a one-time code' }).click();
   const form = page.getByRole('dialog', { name: 'Pair runtime' });
   await form.getByLabel('Name', { exact: true }).fill('Office');
   return form;
@@ -423,4 +424,177 @@ test('prompts, new agents and chats use a machine only after an explicit selecti
   await page.getByRole('radio', { name: 'Chat', exact: true }).click();
   await expect(apply).toBeDisabled();
   await expect(select).toBeVisible();
+});
+
+test('the sidebar leads to one command with no credential and no pairing request', async ({
+  page,
+}) => {
+  const { operations } = await openPanel(page);
+  await expect(page.locator('[data-sidebar-guide="runtimes"]')).toHaveCount(1);
+  await expect(
+    page.locator(
+      '[data-sidebar-guide="runtimes"] + [data-sidebar-guide="models"]',
+    ),
+  ).toBeVisible();
+  const command = page.getByTestId('runtime-setup-command');
+  const endpoint = new URL(page.url()).origin;
+  await page.getByRole('button', { name: 'macOS / Linux' }).click();
+  await expect(command).toContainText(
+    'install.sh | sh -s -- --setup --endpoint ' + endpoint,
+  );
+  await page.getByTestId('runtime-headless').click();
+  await expect(command).toContainText(' --no-browser');
+  await page.getByRole('button', { name: 'PowerShell' }).click();
+  await expect(command).toContainText('install.ps1');
+  await page.getByRole('button', { name: 'CLI installed' }).click();
+  await expect(command).toHaveText(
+    'lbctl setup --endpoint ' + endpoint + ' --no-browser',
+  );
+  await page.getByText('Advanced Settings', { exact: true }).click();
+  await page.getByRole('switch', { name: 'Run in foreground only' }).click();
+  await expect(command).toHaveText(
+    'lbctl setup --endpoint ' + endpoint + ' --no-browser --foreground',
+  );
+  await page.getByLabel('Core URL').fill('https://localhost/unsafe;cmd');
+  await expect(command).toHaveCount(0);
+  expect(operations).toEqual([]);
+});
+
+const challenge = 'x'.repeat(32);
+const activation = path + '/activate#' + challenge;
+
+async function activationRoutes(page: Page, ttl = 300) {
+  const approvals: object[] = [];
+  const requests: string[] = [];
+  await page.route('**/api/v1/runtimes/device/*', (route) => {
+    const request = route.request();
+    const target = new URL(request.url()).pathname.split('/').at(-1);
+    const workspace = request.headers()['x-workspace-id'];
+    requests.push(workspace + '/' + target);
+    expect(request.method()).toBe('POST');
+    expect(request.url()).not.toContain(challenge);
+    const body = request.postDataJSON();
+    if (target === 'inspect') {
+      expect(body).toEqual({ user_code: challenge });
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            name: 'Studio PC',
+            display_code: '3ABC-42D8',
+            programs: ['opencode', 'kimi'],
+            installable: ['codex'],
+            expires_in: ttl,
+          },
+        },
+      });
+    }
+    expect(target).toBe('confirm');
+    approvals.push(body);
+    return route.fulfill({
+      json: { code: 0, data: { status: body.approve ? 'approved' : 'denied' } },
+    });
+  });
+  return { approvals, requests };
+}
+
+test('activation survives sign-in and explicit workspace choice, sends only selected programs once', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    workspaces: [
+      makeWorkspaceEntry('alpha', 'Alpha', 'local'),
+      makeWorkspaceEntry('beta', 'Beta', 'local'),
+    ],
+  });
+  await page.route('**/api/v1/workspaces/bootstrap', (route) =>
+    route.request().headers().authorization
+      ? route.fallback()
+      : route.fulfill({ status: 401, json: { code: 401, msg: 'Sign in' } }),
+  );
+  const { approvals, requests } = await activationRoutes(page);
+  await page.goto(activation);
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByPlaceholder('Enter email address').fill('admin@example.com');
+  await page.getByPlaceholder('Enter password').fill('password');
+  await page.getByRole('button', { name: 'Login with password' }).click();
+  await expect(page).toHaveURL(/\/workspaces\/select/);
+  expect(page.url()).not.toContain(challenge);
+  await page.getByRole('button', { name: /Beta/ }).click();
+  await expect(page.getByTestId('runtime-display-code')).toHaveText(
+    '3ABC-42D8',
+  );
+  expect(
+    await page.evaluate(
+      (code) =>
+        [localStorage, sessionStorage].some((s) =>
+          JSON.stringify(s).includes(code),
+        ),
+      challenge,
+    ),
+  ).toBe(false);
+  await expect(page.getByTestId('runtime-share')).not.toBeChecked();
+  await expect(page.getByTestId('runtime-program-codex')).not.toBeChecked();
+  await expect(page.getByText(/installs the required adapter/)).toBeVisible();
+  await page.getByTestId('runtime-program-codex').check();
+  await page.getByTestId('runtime-program-kimi').check();
+  await page.getByTestId('runtime-confirm').click();
+  await expect(page.getByTestId('runtime-result')).toContainText('Approved');
+  expect(page.url()).not.toContain(challenge);
+  expect(requests.every((request) => request.startsWith('beta/'))).toBeTruthy();
+  expect(approvals).toEqual([
+    {
+      user_code: challenge,
+      approve: true,
+      shared: false,
+      programs: ['codex', 'kimi'],
+    },
+  ]);
+});
+
+test('declining clears sharing and program choices, even on a phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 760 });
+  await installLangBotApiMocks(page, { authenticated: true });
+  const { approvals } = await activationRoutes(page);
+  await page.goto(activation);
+  await page.getByTestId('runtime-share').click();
+  await page.getByTestId('runtime-program-codex').check();
+  await page.getByTestId('runtime-deny').click();
+  await expect(page.getByTestId('runtime-result')).toContainText('declined');
+  expect(approvals).toEqual([
+    { user_code: challenge, approve: false, shared: false, programs: [] },
+  ]);
+});
+
+test('invalid and expired links cannot authorize any program', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const { approvals, requests } = await activationRoutes(page, 1);
+  await page.goto(path + '/activate#invalid');
+  await expect(page.getByTestId('runtime-result')).toContainText('unavailable');
+  expect(requests).toEqual([]);
+  await page.goto(activation);
+  await expect(page.getByTestId('runtime-confirm')).toBeVisible();
+  await expect(page.getByTestId('runtime-result')).toContainText('unavailable');
+  await expect(page.getByTestId('runtime-confirm')).toHaveCount(0);
+  expect(approvals).toEqual([]);
+});
+
+test('viewers cannot inspect or approve a computer', async ({ page }) => {
+  const member = makeWorkspaceEntry('read-only', 'View', 'local');
+  member.permissions = ['resource.view', 'workspace.view'];
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [member],
+  });
+  const { requests } = await activationRoutes(page);
+  await page.goto(activation);
+  await expect(
+    page.getByText(/can manage runtimes in this workspace/),
+  ).toBeVisible();
+  await expect(page.getByTestId('runtime-confirm')).toHaveCount(0);
+  expect(requests).toEqual([]);
 });

@@ -4,6 +4,7 @@ import { Laptop, Plus, RefreshCw, Loader2 } from 'lucide-react';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import { api, type RuntimeList } from './runtimePairing';
+import SetupGuide from './SetupGuide';
 import RuntimeCard from './RuntimeCard';
 import { PairDialog, ManageDialog } from './RuntimeDialogs';
 
@@ -37,6 +38,7 @@ function RuntimeListView({
   const [data, setData] = useState<RuntimeList>();
   const [failed, setFailed] = useState(false);
   const [pairing, setPairing] = useState(false);
+  const [setup, setSetup] = useState(false);
   const [action, setAction] = useState<Action>();
   const [refreshing, setRefreshing] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -109,14 +111,22 @@ function RuntimeListView({
             >
               <RefreshCw className={refreshing ? 'animate-spin' : ''} />
             </Button>
-            {data?.can_pair && (
-              <Button disabled={failed} onClick={() => setPairing(true)}>
-                <Plus />
-                {t('runtimeMachines.pair')}
+            {data?.can_pair && items.length > 0 && (
+              <Button
+                data-testid="runtime-add"
+                aria-expanded={setup}
+                disabled={failed}
+                onClick={() => setSetup(!setup)}
+              >
+                <Plus className={setup ? 'rotate-45' : ''} />
+                {t('runtimeMachines.connect')}
               </Button>
             )}
           </div>
         </header>
+        {data?.can_pair && !failed && (setup || !items.length) && (
+          <SetupGuide onManual={() => setPairing(true)} />
+        )}
         {failed ? (
           <div
             role="alert"
@@ -129,13 +139,10 @@ function RuntimeListView({
             className="mx-auto my-14 size-6 animate-spin text-muted-foreground"
             aria-label={t('common.loading')}
           />
-        ) : items.length === 0 ? (
+        ) : !items.length && !data.can_pair ? (
           <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-5 py-16 text-center text-sm text-muted-foreground">
             <Laptop className="size-9" />
             <p>{t('runtimeMachines.empty')}</p>
-            {data.can_pair && (
-              <p className="max-w-md">{t('runtimeMachines.trustHint')}</p>
-            )}
           </div>
         ) : (
           items.map((item) => (
