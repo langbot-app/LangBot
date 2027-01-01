@@ -100,36 +100,14 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
     async def get_logs(self, from_seq_id: int, max_count: int) -> typing.Tuple[list[EventLog], int]:
         """Return up to ``max_count`` historical logs ending at ``from_seq_id``."""
         logs = list(self.logs)
-        if len(logs) == 0:
-            return [], 0
-
-        if from_seq_id <= -1:
-            from_seq_id = logs[-1].seq_id
-
-        min_seq_id_in_logs = logs[0].seq_id
-        max_seq_id_in_logs = logs[-1].seq_id
-
-        if from_seq_id < min_seq_id_in_logs:  # Requested range was already evicted
+        if not logs or max_count <= 0:
             return [], len(logs)
+        if from_seq_id < 0:
+            return logs[-max_count:], len(logs)
 
-        if (
-            from_seq_id > max_seq_id_in_logs and from_seq_id - max_count > max_seq_id_in_logs
-        ):  # Requested range has not been generated yet
-            return [], len(logs)
-
-        end_index = 1
-
-        for i, log in enumerate(logs):
-            if log.seq_id >= from_seq_id:
-                end_index = i + 1
-                break
-
-        start_index = max(0, end_index - max_count)
-
-        if max_count > 0:
-            return logs[start_index:end_index], len(logs)
-        else:
-            return [], len(logs)
+        # After an adapter restart a client's cursor may be ahead of the newest entry.
+        first_seq_id = from_seq_id - max_count + 1
+        return [log for log in logs if first_seq_id <= log.seq_id <= from_seq_id], len(logs)
 
     @staticmethod
     async def _read_image_bytes(img: platform_message.Image) -> tuple[bytes, str]:
