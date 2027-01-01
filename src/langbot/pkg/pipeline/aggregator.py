@@ -75,6 +75,7 @@ class MessageAggregator:
     def __init__(self, ap: app.Application):
         self.ap = ap
         self.buffers = {}
+        self._admissions: dict[asyncio.Task[None], tuple[AggregationKey, asyncio.Future[None]]] = {}
         self._buffer_counts_by_scope: dict[
             tuple[str, str, int],
             int,
@@ -236,6 +237,52 @@ class MessageAggregator:
             route_id=route_id,
         )
 
+        # Only a committed message may join the buffer or reset its timer.
+        persistence = getattr(self.ap, 'persistence_mgr', None)
+        factory = getattr(type(persistence), 'create_after_commit_gate', None)
+        gate = factory(persistence) if callable(factory) else None
+        if gate is not None:
+            task = create_detached_task(
+                self._admit_after_commit(gate, aggregation_key, pending_msg, delay),
+                workspace_uuid=execution_context.workspace_uuid,
+            )
+            self._admissions[task] = (aggregation_key, gate)
+            task.add_done_callback(self._admissions.pop)
+            return
+
+        if self._admissions:
+            await self._wait_for_resolved(aggregation_key)
+        await self._buffer_message(aggregation_key, pending_msg, delay)
+
+    async def _wait_for_resolved(self, key: AggregationKey | None = None) -> None:
+        # Never wait on the caller's own open transaction. A commit can have
+        # resolved the gate before its detached task gets its first turn.
+        ready = [
+            task for task, (owner, gate) in self._admissions.items() if gate.done() and (key is None or key == owner)
+        ]
+        if ready:
+            await asyncio.wait(ready)
+
+    async def _admit_after_commit(
+        self, gate: asyncio.Future[None], key: AggregationKey, message: PendingMessage, delay: float
+    ) -> None:
+        from ..telemetry import execution as telemetry_execution
+
+        try:
+            await gate
+            await self._buffer_message(key, message, delay)
+        except (asyncio.CancelledError, Exception) as exc:
+            telemetry_execution.release_handoff(
+                self.ap, message.variables, error=telemetry_execution.describe_exception(exc)
+            )
+            if message.entry_query is not None:
+                await self.ap.query_pool.remove_query(message.entry_query)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            self.ap.logger.exception('Failed to admit a committed message for aggregation')
+
+    async def _buffer_message(self, aggregation_key: AggregationKey, pending_msg: PendingMessage, delay: float) -> None:
+        execution_context = pending_msg.execution_context
         force_flush = False
         bypass_aggregation = False
         async with self.lock:
@@ -274,26 +321,11 @@ class MessageAggregator:
                 else:
                     buffer.timer_task = create_detached_task(
                         self._delayed_flush(aggregation_key, delay, execution_context),
-                        after_commit_manager=getattr(self.ap, 'persistence_mgr', None),
                         workspace_uuid=execution_context.workspace_uuid,
                     )
 
         if bypass_aggregation:
-            await self._enqueue_or_release(
-                handoff,
-                bot_uuid=bot_uuid,
-                launcher_type=launcher_type,
-                launcher_id=launcher_id,
-                sender_id=sender_id,
-                message_event=message_event,
-                message_chain=message_chain,
-                adapter=adapter,
-                pipeline_uuid=pipeline_uuid,
-                routed_by_rule=routed_by_rule,
-                execution_context=execution_context,
-                variables=variables,
-                route_id=route_id,
-            )
+            await self._enqueue_pending(pending_msg)
             return
 
         if force_flush:
@@ -374,6 +406,9 @@ class MessageAggregator:
             if pending.entry_query is not None:
                 await self.ap.query_pool.remove_query(pending.entry_query)
             telemetry_execution.release_handoff(self.ap, pending.variables, merged_into=merged_into)
+        await self._enqueue_pending(message)
+
+    async def _enqueue_pending(self, message: PendingMessage) -> None:
         await self._enqueue_or_release(
             message.variables,
             bot_uuid=message.bot_uuid,
@@ -468,6 +503,7 @@ class MessageAggregator:
     async def flush_all(self) -> None:
         """Flush all pending buffers without dropping their captured scopes."""
 
+        await self._wait_for_resolved()
         async with self.lock:
             pending_buffers = list(self.buffers.values())
 
