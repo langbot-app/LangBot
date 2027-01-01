@@ -192,6 +192,29 @@ async def test_reasoning_is_validated_against_the_requester_and_returned_to_the_
     }
 
 
+@pytest.mark.parametrize('original,invalid', [(1024, 1024.0), (1, True)])
+async def test_budget_type_is_checked_even_when_the_value_compares_equal(catalog, original, invalid):
+    class BudgetRequester(LocalRequester):
+        def get_reasoning_capabilities(self, model):
+            return {'supported': True, 'budget_tokens': {'min': 1, 'max': 32768}}
+
+    catalog.model_mgr.requester_dict['local'] = BudgetRequester
+    service = LLMModelsService(catalog)
+    config = {'level': 'enabled', 'budget_tokens': original}
+    key = await create_chat(
+        catalog, {'name': 'Chat', 'provider_uuid': await provider(catalog), 'reasoning_config': config}
+    )
+    with pytest.raises(ValueError, match='budget_tokens must be a positive integer'):
+        await service.update_llm_model(CTX, key, {'reasoning_config': {**config, 'budget_tokens': invalid}})
+
+    (listed,) = await service.get_llm_models(CTX)
+    assert listed['reasoning_config'] == config
+    assert type(listed['reasoning_config']['budget_tokens']) is int
+    assert (await service.get_llm_model(CTX, key))['reasoning_config'] == config
+    await service.update_llm_model(CTX, key, {'reasoning_config': {'level': 'provider_default'}})
+    assert (await service.get_llm_model(CTX, key))['reasoning_config'] == {'level': 'provider_default'}
+
+
 async def test_manifest_restricts_new_models_to_supported_families(catalog):
     catalog.model_mgr.requester_components[0].spec['support_type'] = ['rerank']
     data = {'name': 'Ranking', 'provider_uuid': await provider(catalog)}

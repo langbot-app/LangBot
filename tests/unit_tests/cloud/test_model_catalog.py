@@ -139,7 +139,6 @@ def _snapshot(
             'uuid': 'upstream-chat',
             'model_id': model_id,
             'category': 'chat',
-            'llm_abilities': ['chat', 'vision'],
             'is_featured': True,
             'featured_order': 7,
         }
@@ -176,15 +175,9 @@ def _snapshot(
     )
 
 
-async def test_catalog_ignores_retired_fields_before_validation_and_digest() -> None:
+async def test_catalog_only_accepts_declared_fields() -> None:
     payload = _snapshot().model_dump(mode='json')
-    payload['models'][0]['llm_abilities'] = None
-
-    snapshot = CloudModelCatalogSnapshot.model_validate(payload)
-
-    assert 'llm_abilities' not in snapshot.models[0].model_dump()
-    payload['models'][0].update(abilities=['legacy'], llm_abilities=['x', 'x'])
-    assert CloudModelCatalogSnapshot.model_validate(payload) == snapshot
+    assert not {'abilities', 'llm_abilities'}.intersection(payload['models'][0])
     payload['models'][0]['unrelated_unknown_field'] = True
     with pytest.raises(ValueError, match='unrelated_unknown_field'):
         CloudModelCatalogSnapshot.model_validate(payload)
@@ -708,22 +701,14 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
         await first_boot.initialize()
         assert await chat_model_names() == ['gpt-test']
 
-        # Reopen SQLite and alternate retired metadata with a clean snapshot.
-        # Neither variant should invalidate the marker or rewrite workspace settings.
+        # Restarting with an unchanged catalog must preserve local settings.
         settings = dict(context_length=24576, extra_args={'temperature': 0.2}, reasoning_config={'level': 'high'})
         async with engine.begin() as connection:
             await connection.execute(
                 sqlalchemy.update(LLMModel).where(LLMModel.uuid == chat_model_a).values(**settings)
             )
-        # Python mode preserves the synthetic billing key used by the workspace digest.
-        clean = provider.snapshot.model_dump()
-        for legacy in (True, False):
+        for _ in range(2):
             await engine.dispose()
-            payload = provider.snapshot.model_dump()
-            if legacy:
-                payload['models'][0].update(abilities=['vision'], llm_abilities=['func_call'])
-            provider.snapshot = CloudModelCatalogSnapshot.model_validate(payload)
-            assert provider.snapshot.model_dump() == clean
             restarted = new_process()
             await restarted.initialize()
             assert restarted._applied_digests == first_boot._applied_digests

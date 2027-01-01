@@ -48,26 +48,32 @@ _CONFLICTING_EXTRA_BODY_ARGS = {
 }
 
 
+class ReasoningConfigError(ValueError):
+    """An invalid model setting that can be corrected by the caller."""
+
+
 def normalize_reasoning_config(value: typing.Any) -> dict[str, typing.Any]:
     """Return the canonical model reasoning configuration."""
     if value is None:
         return dict(DEFAULT_REASONING_CONFIG)
     if not isinstance(value, dict):
-        raise ValueError('reasoning_config must be an object')
+        raise ReasoningConfigError('reasoning_config must be an object')
 
     unknown_fields = set(value) - {'level', 'budget_tokens'}
     if unknown_fields:
-        raise ValueError(f'Unsupported reasoning_config fields: {", ".join(sorted(unknown_fields))}')
+        raise ReasoningConfigError(f'Unsupported reasoning_config fields: {", ".join(sorted(unknown_fields))}')
 
     budget = value.get('budget_tokens')
     level = value.get('level', 'enabled' if budget is not None else 'provider_default')
     if level not in REASONING_LEVELS:
-        raise ValueError(f'Unsupported reasoning level: {level}')
+        raise ReasoningConfigError(f'Unsupported reasoning level: {level}')
     if budget is not None:
         if type(budget) is not int or budget <= 0:
-            raise ValueError('budget_tokens must be a positive integer')
+            raise ReasoningConfigError('budget_tokens must be a positive integer')
         if level != 'enabled':
-            raise ValueError('budget_tokens requires level enabled; do not combine a token budget with an effort level')
+            raise ReasoningConfigError(
+                'budget_tokens requires level enabled; do not combine a token budget with an effort level'
+            )
         return {'level': level, 'budget_tokens': budget}
     return {'level': typing.cast(str, level)}
 
@@ -83,7 +89,7 @@ def validate_reasoning_config(
 
     conflicts = find_reasoning_arg_conflicts(extra_args)
     if conflicts:
-        raise ValueError('reasoning_config conflicts with advanced parameters: ' + ', '.join(conflicts))
+        raise ReasoningConfigError('reasoning_config conflicts with advanced parameters: ' + ', '.join(conflicts))
     return config
 
 
@@ -109,7 +115,9 @@ def validate_reasoning_capabilities(
     if 'budget_tokens' in config:
         limits = capabilities.get('budget_tokens')
         if not isinstance(limits, dict) or not limits['min'] <= config['budget_tokens'] <= limits['max']:
-            raise ValueError(f'Unsupported reasoning token budget for model {model_name}: {config["budget_tokens"]}')
+            raise ReasoningConfigError(
+                f'Unsupported reasoning token budget for model {model_name}: {config["budget_tokens"]}'
+            )
         return
     if level == 'provider_default':
         return
@@ -128,7 +136,7 @@ def validate_reasoning_capabilities(
                 '. Check the model name or set the reasoning level to provider_default '
                 'in the model settings and any pipeline, agent or workflow overrides.'
             )
-        raise ValueError(
+        raise ReasoningConfigError(
             f'Reasoning level "{level}" is not supported by model {model_name}. Available levels: {available_text}{hint}'
         )
 

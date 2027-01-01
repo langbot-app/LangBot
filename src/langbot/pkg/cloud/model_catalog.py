@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 
 import sqlalchemy
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from ..entity.persistence import model as persistence_model
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
@@ -44,13 +44,6 @@ class CloudModelCatalogItem(BaseModel):
     default_voice: str | None = None
     is_featured: bool = False
     featured_order: int = 0
-
-    @model_validator(mode='before')
-    @classmethod
-    def discard_legacy_fields(cls, value: Any) -> Any:
-        if isinstance(value, dict):
-            return {k: v for k, v in value.items() if k not in {'llm_abilities', 'abilities'}}
-        return value
 
 
 class CloudWorkspaceModelBilling(BaseModel):

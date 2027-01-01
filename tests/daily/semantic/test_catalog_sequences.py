@@ -267,8 +267,6 @@ async def test_import_keeps_default_and_dispatches_by_preserved_id_after_restart
                 'name': 'imported',
                 'uuid': KEYS[0],
                 'provider_uuid': 'backup',
-                'abilities': ['vision', 'reasoning'],
-                'llm_abilities': ['func_call'],
                 'context_length': 32000,
             },
             preserve_uuid=True,
@@ -296,7 +294,7 @@ async def test_space_chat_reopens_without_rewriting_local_settings(tmp_path):
     requester = 'space-chat-completions'
     key = KEYS[0]
     settings = {'context_length': 24576, 'extra_args': {'temperature': 0.2}}
-    for index, (legacy, name) in enumerate([(True, 'alias'), (False, 'alias'), (True, 'renamed'), (False, 'renamed')]):
+    for index, name in enumerate(('alias', 'alias', 'renamed', 'renamed')):
         async with _workflow(path=path) as (ap, invoke):
             ap.workspace_service.get_local_execution_binding = ap.workspace_service.get_execution_binding
             ap.embedding_models_service = EmbeddingModelsService(ap)
@@ -309,8 +307,6 @@ async def test_space_chat_reopens_without_rewriting_local_settings(tmp_path):
                 )
             await ap.model_mgr.reload_provider(CTX, 'primary')
             item = dict(uuid=key, model_id=name, category='chat', provider='custom', status='active', featured_order=7)
-            if legacy:
-                item.update(abilities=['vision'], llm_abilities=['func_call'])
             ap.space_service = SimpleNamespace(get_models=AsyncMock(return_value=[SpaceModel.model_validate(item)]))
             service = ap.llm_model_service
             with (

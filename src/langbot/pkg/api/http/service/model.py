@@ -77,11 +77,6 @@ def _redact_model_secrets(model_data: dict) -> dict:
     return redacted
 
 
-def _llm_input(data: dict) -> dict:
-    # Accept older clients without letting retired fields reach persistence or runtime.
-    return {k: v for k, v in data.items() if k not in {'abilities', 'llm_abilities'}}
-
-
 def _normalize_llm_reasoning(model_data: dict) -> None:
     model_data['reasoning_config'] = model_reasoning.validate_reasoning_config(
         model_data.get('reasoning_config'),
@@ -405,7 +400,7 @@ class LLMModelsService:
         auto_set_to_default_pipeline: bool = True,
     ) -> str:
         """Create a new LLM model"""
-        model_data = await _prepare_new_model(self.ap, context, _llm_input(model_data), preserve_uuid, 'llm')
+        model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'llm')
         _normalize_llm_reasoning(model_data)
 
         runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
@@ -524,11 +519,14 @@ class LLMModelsService:
         if existing_model is None:
             raise WorkspaceNotFoundError('Model not found')
         await _assert_cloud_managed_provider_mutable(self.ap, context, existing_model['provider_uuid'])
-        model_data = _llm_input(model_data)
+        model_data = model_data.copy()
         model_data.pop('uuid', None)
         model_data.pop('workspace_uuid', None)
         if not model_data:
             return
+        # JSON numbers and booleans may compare equal in Python despite different types.
+        if 'reasoning_config' in model_data:
+            model_data['reasoning_config'] = model_reasoning.normalize_reasoning_config(model_data['reasoning_config'])
         if 'extra_args' in model_data:
             model_data['extra_args'] = restore_secret_placeholders(
                 model_data['extra_args'],
@@ -560,15 +558,14 @@ class LLMModelsService:
             if key not in {'provider', 'created_at', 'updated_at', 'reasoning_capabilities'}
         }
         runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
-        model_entity = persistence_model.LLMModel(**_runtime_model_data(model_uuid, merged_model_data))
-        if not catalog_sync and any(
+        validate_policy = not catalog_sync and any(
             key in model_data and model_data[key] != existing_model.get(key)
             for key in ('reasoning_config', 'extra_args', 'name', 'provider_uuid')
-        ):
+        )
+        if validate_policy:
             _normalize_llm_reasoning(merged_model_data)
-            model_entity.reasoning_config = merged_model_data['reasoning_config']
-            if 'reasoning_config' in model_data:
-                model_data['reasoning_config'] = model_entity.reasoning_config
+        model_entity = persistence_model.LLMModel(**_runtime_model_data(model_uuid, merged_model_data))
+        if validate_policy:
             _validate_llm_reasoning_capability(model_entity, runtime_provider)
 
         _validate_integer_columns(persistence_model.LLMModel, model_data)
@@ -613,7 +610,6 @@ class LLMModelsService:
 
     async def test_llm_model(self, context: TenantContext, model_uuid: str, model_data: dict) -> None:
         """Test an LLM model"""
-        model_data = _llm_input(model_data)
         require_workspace_uuid(context)
         runtime_llm_model: model_requester.RuntimeLLMModel | None = None
 
@@ -622,6 +618,7 @@ class LLMModelsService:
                 raise WorkspaceNotFoundError('Model not found')
             runtime_llm_model = await self.ap.model_mgr.get_model_by_uuid(context, model_uuid)
         else:
+            model_data = model_data.copy()
             _normalize_llm_reasoning(model_data)
             runtime_llm_model = await self.ap.model_mgr.init_temporary_runtime_llm_model(context, model_data)
 

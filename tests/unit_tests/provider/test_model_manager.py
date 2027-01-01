@@ -1167,8 +1167,7 @@ def test_provider_not_found_error_str():
     assert error.provider_name == 'test-provider'
 
 
-@pytest.mark.parametrize('legacy_first', [True, False])
-async def test_space_chat_sync_ignores_legacy_metadata_across_restarts(mock_app_for_modelmgr, legacy_first):
+async def test_space_chat_sync_only_updates_changed_ranking_across_restarts(mock_app_for_modelmgr):
     from langbot.pkg.entity.dto.space_model import SpaceModel
 
     app = mock_app_for_modelmgr
@@ -1183,7 +1182,7 @@ async def test_space_chat_sync_ignores_legacy_metadata_across_restarts(mock_app_
     app.space_service.get_models = AsyncMock()
     service.get_llm_models.return_value = []
 
-    for index, legacy in enumerate((legacy_first, not legacy_first, legacy_first, not legacy_first)):
+    for index in range(4):
         entry = dict(
             uuid='model',
             model_id='alias',
@@ -1192,8 +1191,6 @@ async def test_space_chat_sync_ignores_legacy_metadata_across_restarts(mock_app_
             status='active',
             featured_order=10 if index < 2 else 20,
         )
-        if legacy:
-            entry.update(abilities=['func_call'], llm_abilities=['unknown'])
         model = SpaceModel.model_validate(entry)
         assert not {'abilities', 'llm_abilities'}.intersection(model.model_dump())
         app.space_service.get_models.return_value = [model]
