@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from ....i18n import t
 
+import asyncio
 import copy
 import re
 import uuid
+from collections.abc import Coroutine
 
 import sqlalchemy
 
@@ -12,7 +14,7 @@ from ....core import app, taskmgr
 from ....core.task_boundary import create_detached_task
 from ....entity.persistence import mcp as persistence_mcp
 from ....entity.persistence import plugin as persistence_plugin
-from ....provider.tools.loaders.mcp import MCPSessionStatus, RuntimeMCPSession
+from ....provider.tools.loaders.mcp import MCPHostUpdate, MCPLoader, MCPSessionStatus, RuntimeMCPSession
 from ....provider.tools.loaders.mcp_policy import require_stdio_mcp_enabled
 from ....workspace.errors import ExtensionLimitReachedError, WorkspaceNotFoundError
 from ..context import ExecutionContext
@@ -189,6 +191,80 @@ class MCPService:
 
     def __init__(self, ap: app.Application) -> None:
         self.ap = ap
+        self._pending_changes: dict[tuple[object, str], dict[str, bool]] = {}
+
+    def _schedule(self, context: ExecutionContext, operation: Coroutine) -> asyncio.Task:
+        loader = self.ap.tool_mgr.mcp_tool_loader
+        task = create_detached_task(
+            operation, after_commit_manager=self.ap.persistence_mgr, workspace_uuid=context.workspace_uuid
+        )
+        tracker = getattr(loader, 'track_hosted_task', None)
+        if callable(tracker):
+            tracker(task, context)
+        else:
+            loader._hosted_mcp_tasks.append(task)
+        return task
+
+    def _begin_change(self, context: ExecutionContext, server_uuid: str) -> MCPHostUpdate:
+        loader = self.ap.tool_mgr.mcp_tool_loader
+        if isinstance(loader, MCPLoader):
+            return loader.begin_server_change(context, server_uuid)
+        return MCPHostUpdate()  # Older embedders have no startup dispatcher.
+
+    def _start(self, context: ExecutionContext, config: dict, update: MCPHostUpdate) -> None:
+        if update.current:
+            update.track(self._schedule(context, self.ap.tool_mgr.mcp_tool_loader.host_mcp_server(context, config)))
+
+    async def _retire(self, context: ExecutionContext, server_uuid: str, old_name: str | None = None) -> None:
+        loader = self.ap.tool_mgr.mcp_tool_loader
+        # A concurrent rename may already have committed while its session still uses the prior name.
+        if isinstance(loader, MCPLoader) or old_name is None:
+            previous = loader.get_session_by_uuid(context, server_uuid)
+            if previous is not None:
+                await loader.remove_mcp_server(context, previous.server_name)
+        elif loader.has_session(context, old_name):
+            await loader.remove_mcp_server(context, old_name)
+
+    def _defer_change(self, context: ExecutionContext, server_uuid: str, *, created: bool = False) -> bool:
+        """Coalesce changes to a workspace until its outer transaction commits."""
+        persistence = self.ap.persistence_mgr
+        current_session = getattr(type(persistence), 'current_session', None)
+        session = current_session(persistence) if callable(current_session) else None
+        if session is None:
+            return False
+
+        key = (session, context.workspace_uuid)
+        if key in self._pending_changes:
+            self._pending_changes[key][server_uuid] = created
+            return True
+
+        changes = {server_uuid: created}
+
+        async def publish() -> None:
+            configs = []
+            updates = {sid: self._begin_change(context, sid) for sid in changes}
+            async with persistence.tenant_scope(context.workspace_uuid):
+                for server_id, is_new in changes.items():
+                    row = await self._get_mcp_server_by_uuid_raw(context, server_id)
+                    # A new disabled server may be registered but cannot start a transport.
+                    if row and (row['enable'] or is_new):
+                        configs.append((row, updates[server_id]))
+                # Retire by identity before hosting replacements. A batch may reuse or swap names.
+                for server_id, update in updates.items():
+                    if update.current:
+                        await self._retire(context, server_id)
+            for config, update in configs:
+                self._start(context, config, update)
+
+        def completed(task: asyncio.Task) -> None:
+            self._pending_changes.pop(key, None)
+            if not task.cancelled() and task.exception() is not None:
+                self.ap.logger.error('Failed to apply committed MCP changes', exc_info=task.exception())
+
+        task = self._schedule(context, publish())
+        self._pending_changes[key] = changes
+        task.add_done_callback(completed)
+        return True
 
     async def _execution_context(self, context: TenantContext) -> ExecutionContext:
         workspace_uuid = require_workspace_uuid(context)
@@ -280,22 +356,12 @@ class MCPService:
             raise ValueError(t('MCP server already exists: {name}', name=server_name))
 
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_mcp.MCPServer).values(payload))
-        created = await self._get_mcp_server_by_uuid_raw(execution_context, payload['uuid'])
-        if created and self.ap.tool_mgr.mcp_tool_loader:
-            task = create_detached_task(
-                self.ap.tool_mgr.mcp_tool_loader.host_mcp_server(execution_context, created),
-                after_commit_manager=self.ap.persistence_mgr,
-                workspace_uuid=execution_context.workspace_uuid,
-            )
-            tracker = getattr(
-                self.ap.tool_mgr.mcp_tool_loader,
-                'track_hosted_task',
-                None,
-            )
-            if callable(tracker):
-                tracker(task, execution_context)
-            else:
-                self.ap.tool_mgr.mcp_tool_loader._hosted_mcp_tasks.append(task)
+        loader = self.ap.tool_mgr.mcp_tool_loader if self.ap.tool_mgr else None
+        if loader and not self._defer_change(execution_context, payload['uuid'], created=True):
+            update = self._begin_change(execution_context, payload['uuid'])
+            created = await self._get_mcp_server_by_uuid_raw(execution_context, payload['uuid'])
+            if created:
+                self._start(execution_context, created, update)
         return payload['uuid']
 
     async def get_mcp_server_by_uuid(self, context: TenantContext, server_uuid: str) -> dict | None:
@@ -391,27 +457,17 @@ class MCPService:
             raise WorkspaceNotFoundError('MCP server not found')
 
         loader = self.ap.tool_mgr.mcp_tool_loader
-        if loader is None:
+        if loader is None or self._defer_change(execution_context, server_uuid):
             return
-        old_name = old_server['name']
-        old_enable = bool(old_server['enable'])
+        update = self._begin_change(execution_context, server_uuid)
         updated = await self._get_mcp_server_by_uuid_raw(execution_context, server_uuid)
+        if not update.current:
+            return
         if updated is None:
             raise WorkspaceNotFoundError('MCP server not found')
-        new_enable = bool(updated['enable'])
-        if old_enable and loader.has_session(execution_context, old_name):
-            await loader.remove_mcp_server(execution_context, old_name)
-        if new_enable:
-            task = create_detached_task(
-                loader.host_mcp_server(execution_context, updated),
-                after_commit_manager=self.ap.persistence_mgr,
-                workspace_uuid=execution_context.workspace_uuid,
-            )
-            tracker = getattr(loader, 'track_hosted_task', None)
-            if callable(tracker):
-                tracker(task, execution_context)
-            else:
-                loader._hosted_mcp_tasks.append(task)
+        await self._retire(execution_context, server_uuid, old_server['name'])
+        if updated['enable']:
+            self._start(execution_context, updated, update)
 
     async def delete_mcp_server(self, context: TenantContext, server_uuid: str) -> None:
         execution_context = await self._execution_context(context)
@@ -428,8 +484,10 @@ class MCPService:
         if getattr(result, 'rowcount', None) == 0:
             raise WorkspaceNotFoundError('MCP server not found')
         loader = self.ap.tool_mgr.mcp_tool_loader
-        if loader and loader.has_session(execution_context, server['name']):
-            await loader.remove_mcp_server(execution_context, server['name'])
+        if loader is None or self._defer_change(execution_context, server_uuid):
+            return
+        self._begin_change(execution_context, server_uuid)
+        await self._retire(execution_context, server_uuid, server['name'])
 
     async def _require_server(self, context: TenantContext, server_name: str) -> tuple[ExecutionContext, dict]:
         execution_context = await self._execution_context(context)
