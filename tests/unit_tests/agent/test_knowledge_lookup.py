@@ -203,6 +203,7 @@ async def test_subset_is_validated_before_any_lookup():
 
 async def test_read_figure_requires_active_lookup_grant_and_current_offer(monkeypatch):
     from langbot.pkg.agent.runner import knowledge_lookup, knowledge_tools
+    from langbot.pkg.rag.knowledge.vision import FigureOffer, _Hit
 
     config = _config('kb')
     tool = lookup_tool(config, [_base('kb', 'retrieve')], ['call'])
@@ -210,7 +211,7 @@ async def test_read_figure_requires_active_lookup_grant_and_current_offer(monkey
     session = {
         'run_id': 'run',
         'authorization': {'workspace_id': 'workspace', 'knowledge_config': config, 'resources': {'tools': [tool]}},
-        'figure_offers': {'fig-current': ('kb', 'file', 1, 'artifact')},
+        'figure_offers': {'fig-current': FigureOffer(_Hit('kb', 'file', 'chunk', 'text'), 1, 'artifact')},
     }
     registry = SimpleNamespace(get=AsyncMock(return_value=session), is_resource_allowed=lambda *args: True)
     monkeypatch.setattr(knowledge_tools, 'get_session_registry', lambda: registry)

@@ -299,6 +299,58 @@ async def test_saved_inline_images_are_deduplicated_and_invalid_images_do_not_pu
         await service.create_document(d.context, d.kb_id, 'too many', too_many)
 
 
+@pytest.mark.parametrize('with_chunk_ids', [True, False])
+async def test_figure_reference_survives_counting_but_not_loss_of_its_source(documents, monkeypatch, with_chunk_ids):
+    d = documents
+    image = base64.b64encode(_png()).decode()
+    doc = await d.ap.knowledge_service.create_document(
+        d.context, d.kb_id, 'routes.md', f'North stop\n![board](data:image/png;base64,{image})\n\nSouth stop'
+    )
+    query = SimpleNamespace()
+    registry = SimpleNamespace(is_resource_allowed=lambda *args: True)
+    session = {'run_id': 'run'}
+    messages = []
+    for text in ('North stop', 'South stop'):
+        hit = {'metadata': {'file_id': doc['file_id']}, 'content': [{'text': text}]}
+        if with_chunk_ids:
+            hit['id'] = text
+        vision.remember_hits(query, d.kb_id, [hit])
+        messages.append(Message(role='tool', content=json.dumps([hit]), tool_call_id=text))
+
+    async def resolve(*, publish=True):
+        return await vision.with_knowledge_images(
+            d.ap,
+            ExecutionContext.from_request(d.context),
+            query,
+            messages,
+            session,
+            registry,
+            can_read=True,
+            publish=publish,
+        )
+
+    counted = await resolve(publish=False)
+    assert not session.get('figure_offers')
+    assert await resolve() == counted
+    (ref,) = session['figure_offers']
+    assert session['figure_offers'][ref].source.text == 'North stop'
+    receipt = select_figure(session, registry, ref)
+    messages.append(Message(role='tool', content=json.dumps(receipt), tool_call_id='read'))
+    assert (await resolve())[-1].content[-1].image_base64
+
+    # The other passage can still offer the same artifact, but needs a new selection.
+    messages.pop(0)
+    read = AsyncMock(wraps=d.ap.artifact_service.read_business)
+    monkeypatch.setattr(d.ap.artifact_service, 'read_business', read)
+    counted = await resolve(publish=False)
+    assert await resolve() == counted
+    read.assert_not_awaited()
+    assert not session['selected_figures']
+    assert 'error' in select_figure(session, registry, ref)
+    (fresh,) = session['figure_offers']
+    assert fresh != ref and fresh in counted[-1].content[0].text
+
+
 @pytest.mark.parametrize('dropped', ['passage', 'receipt'])
 async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_back_to_history(documents, dropped):
     d = documents

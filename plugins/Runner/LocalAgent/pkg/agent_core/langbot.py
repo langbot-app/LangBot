@@ -359,7 +359,12 @@ class LangBotToolExecutor:
                 or not re.sub(r"(?m)^\[Page \d+\]$", "", data["text"]).strip()
             ):
                 return None
-            return build_tool_call_message(call_id, name, data, max_result_chars=self.max_result_chars)
+            # A truncated JSON prefix may contain only metadata. Keep the original
+            # provider error unless the text and its extraction limits fit together.
+            content = serialize_tool_result_content(data)
+            if len(content) > self.max_result_chars:
+                return None
+            return build_tool_call_message(call_id, name, content, max_result_chars=self.max_result_chars)
         except Exception as exc:
             logger.warning("PDF text recovery unavailable (%s)", type(exc).__name__)
             return None

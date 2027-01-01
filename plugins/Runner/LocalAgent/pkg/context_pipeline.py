@@ -1410,7 +1410,16 @@ def _message_from_transcript_item(item: dict[str, typing.Any], current_event_id:
     content_json = item.get("content_json")
     if isinstance(content_json, dict):
         try:
-            return Message.model_validate(content_json)
+            message = Message.model_validate(content_json)
+            # Legacy transcripts can embed images even when attachment refs were
+            # excluded. Filter only history, never media selected by this run.
+            if isinstance(message.content, list):
+                parts = [part for part in message.content if part.type not in ("image_url", "image_base64")]
+                if len(parts) != len(message.content):
+                    message = message.model_copy(
+                        update={"content": parts or "[Previous image. Ask the user to reattach it if needed.]"}
+                    )
+            return message
         except Exception:
             logger.debug("Failed to parse transcript content_json as Message", exc_info=True)
 

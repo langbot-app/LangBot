@@ -316,7 +316,7 @@ def select_figure(session, registry, ref):
     """Accept only the current run's opaque offer. Recheck the passage before fetching bytes."""
     offers = session.get('figure_offers', {})
     if isinstance(ref, str) and ref in offers:
-        kb_id = offers[ref][0]
+        kb_id = offers[ref].source.kb_id
         if registry.is_resource_allowed(session, 'knowledge_base', kb_id, 'retrieve'):
             session.setdefault('selected_figures', set()).add(ref)
             return {'selected_figure': ref}
