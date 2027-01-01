@@ -281,7 +281,6 @@ class QueryPool:
         )
 
         async with self.condition:
-            self._admit_query_locked(execution_context.workspace_uuid, allow_eviction=allow_eviction)
             query_id = self.query_id_counter
             initial_variables: dict[str, typing.Any] = {'_routed_by_rule': routed_by_rule}
             if variables:
@@ -319,6 +318,8 @@ class QueryPool:
             object.__setattr__(query, 'query_uuid', query_uuid)
             object.__setattr__(query, '_execution_context', execution_context)
 
+            # Admission may evict queued work. Validate the new Query and its event scope first.
+            self._admit_query_locked(execution_context.workspace_uuid, allow_eviction=allow_eviction)
             if enqueue:
                 if perf.enabled():
                     object.__setattr__(query, '_perf_enqueued', perf.start())

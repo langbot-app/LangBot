@@ -887,6 +887,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Document search](../../tests/daily/semantic/test_knowledge_documents.py) | Markdown edits, conflicting publications, timeouts and rollback through LangRAG and SQLite FTS5, including Agent citations after renames |
 | [Skill publications](../../tests/daily/semantic/test_skill_sequences.py) and [equivalence](../../tests/daily/semantic/test_skill_equivalence.py) | Check version pins in the Agent ledger across preview, deletion and reinstallation. Compare direct resource edits with whole-package publication after reopening. |
 | [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
+| [Chat upgrade histories](../../tests/daily/semantic/test_cutover_history.py) and [equivalence](../../tests/daily/semantic/test_cutover_equivalence.py) | Track revisions, activation retries, snapshot ownership and the resources used by real queries. Compare a batch upgrade with reversed, interrupted upgrades after resources reappear. |
 | [Pipeline upgrades](../../tests/daily/semantic/test_pipeline_cutover.py) | Query routing, plugin bindings and session invalidation after chat upgrades, activation retry after pruning missing resources and recovery of partially migrated batches |
 | [Chat routing histories](../../tests/daily/semantic/test_routing_history.py) and [equivalence](../../tests/daily/semantic/test_routing_equivalence.py) | Compare Bot bindings, the live route and the selected Chat after retirement races. Save the whole Bot or just one route and check the same messages and fallback. |
 | [Bot routing](../../tests/daily/semantic/test_bot_routing.py) | Draft and saved route precedence, matching across message parts, quota previews and policy reloads |
@@ -898,10 +899,12 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | [Session transfer histories](../../tests/daily/semantic/test_session_history.py) and [equivalence](../../tests/daily/semantic/test_session_equivalence.py) | Check group membership, topic counts and the chat picker after late links, rollback and receipt expiry. Compare immediate and delayed links in a limited Workflow history window with repeated deliveries and traffic from a different group. |
 | [Session summaries](../../tests/daily/semantic/test_session_summaries.py) | Late message links and replay deduplication, sender searches across monitoring and chat selection, history expiry and surviving summary fields |
 | [Session metamorphic checks](../../tests/daily/semantic/test_session_relations.py) | Compare a conversation with its per-member partition, the live summaries with a resumed backfill, and the history before and after redelivery. A distinct message on a reused event must still add one credit. |
+| [Feedback histories](../../tests/daily/semantic/test_feedback_history.py) and [equivalence](../../tests/daily/semantic/test_feedback_equivalence.py) | Track platform reactions through execution filters, paged lists, totals and exports. Compare direct links with delayed, reversed and replayed callbacks. |
 | [Monitoring](../../tests/daily/semantic/test_usage_reports.py) | Usage totals versus truncated model and time series, execution filters across linked records, rating changes and exports |
 | [Reporting transformations](../../tests/daily/semantic/test_reporting_relations.py) | Compare assistant exports across equivalent time zones and page boundaries, recombine usage windows and check provider totals through Chat and Workflow calls |
 | [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
+| [Interactive Workflow histories](../../tests/daily/semantic/test_resume_history.py) and [equivalence](../../tests/daily/semantic/test_resume_equivalence.py) | Reconcile answers, cancellations and late submissions with execution steps and memory. Compare direct form submission with an equivalent numeric string after retries and concurrent edits. |
 | [Interrupted workflows](../../tests/daily/semantic/test_interrupted_workflows.py) | History cleanup during waits, local and elapsed memory expiry after a delay, interleaved messages and cancellation in a shared chat |
 | [One-time schedules](../../tests/daily/semantic/test_schedule_relations.py) | Express the same instant in different time zones and compare dispatch, receipts and restart behavior |
 | [Scheduled workflows](../../tests/daily/semantic/test_scheduled_workflows.py) | Local intervals after midnight, pause and restore, delivery to edited targets, version pins and receipts matched to persisted executions |
@@ -932,12 +935,15 @@ fresh storage and checks the same business invariants at every step.
 | Delegation | 8 | 24 | Lose an acknowledgement, start a second assignment, cancel the first, reopen, redeliver and drain |
 | Skills | 8 | 24 | Activate, preview, replace with a same-name install, reject stale preview, reopen and read the pinned resource |
 | Index | 8 | 24 | Lose an indexing reply, restart, retry, delete and recreate a document |
+| Chat upgrade | 8 | 24 | Fail publication, migrate another Chat, reload, reject stale edits, retry and edit the other Chat |
 | Catalog | 10 | 32 | Roll back a model import ([#4193](https://github.com/langbot-app/LangBot/pull/4193)) |
 | Shared inputs | 8 | 24 | Queue and retain a file, point the schedule elsewhere, release, restart, deliver, collect and reject a stale edit |
+| Feedback | 8 | 24 | Expire a vote, rate, roll back, finish, reverse, replay, cancel and rate again |
 | Tasks | 8 | 24 | Publish, fail, retry, publish again, archive, restart and recover the original receipt |
 | Schedule | 8 | 24 | Pause during save, remove starts, restart, restore and resume during save |
 | Session transfers | 8 | 24 | Reply in a topic, identify a member, record a message, roll back a link, clean an old receipt, link and replay |
 | Retry | 8 | 24 | Answer, reject a retry at capacity and retry after release |
+| Interactive Workflow | 8 | 24 | Open two tests, submit twice, cancel the sibling, reject late and invalid forms and complete the first test |
 | Routing | 8 | 24 | Copy a Chat, move a Bot away and back, retire during a new binding and reload |
 
 Set `LANGBOT_GUIDANCE_DIR` to an existing directory for local reports.
@@ -950,6 +956,21 @@ completed histories close gaps. The job rejects a missing or inconsistent
 report but permits gaps when a budget is exhausted. Coverage measures
 adjacent business actions, including the first action, within the model
 and step limits. It does not measure source lines or all possible values.
+
+Daily runs two pytest processes on the same runner. Both check the entire
+required contract set before they take alternating files in sorted order.
+Each process runs the unchanged examples and replays for its files. The
+job checks both JUnit reports against the collected IDs, writes the combined
+`semantic.xml` and reports elapsed time for each batch and the whole step.
+For the same file assignment locally, use a fresh output directory:
+
+```sh
+export SEMANTIC_SEED=4096 HYPOTHESIS_PROFILE=nightly
+export LANGBOT_GUIDANCE_DIR="$(mktemp -d)" GITHUB_SHA="$(git rev-parse HEAD)"
+export GITHUB_STEP_SUMMARY="$LANGBOT_GUIDANCE_DIR/summary.md"
+uv run --no-sync python -m tools.ci_daily_semantic
+uv run --no-sync python -m tests.daily.semantic.verify_guidance
+```
 
 The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
 providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find

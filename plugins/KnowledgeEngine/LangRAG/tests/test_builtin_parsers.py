@@ -4,6 +4,7 @@ import base64
 import io
 import struct
 import unittest
+import zipfile
 import zlib
 from importlib.util import find_spec
 
@@ -136,6 +137,38 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(NotImplementedError):
             await FileParser().parse_document(b"legacy doc", "old.doc")
         self.assertIsNone(await FileParser().parse(b"legacy doc", "old.doc"))
+
+    @unittest.skipUnless(DOCX_AVAILABLE, "python-docx not installed")
+    async def test_docx_without_its_extension_is_recognized(self):
+        from docx import Document
+
+        document = Document()
+        document.add_paragraph("Release notes body")
+        buf = io.BytesIO()
+        document.save(buf)
+        # A version number in the name looks like an unknown extension.
+        for name in ("Release notes", "Product V3.0 release notes"):
+            for mime_type in ("", "application/octet-stream"):
+                with self.subTest(name=name, mime_type=mime_type):
+                    result = await FileParser().parse_document(buf.getvalue(), name, mime_type=mime_type)
+                    self.assertIn("Release notes body", result.text)
+                    self.assertEqual(result.metadata["extension"], "docx")
+                    self.assertEqual(result.metadata["extension_source"], "content")
+
+    async def test_unrecognized_binary_is_rejected_but_text_is_kept(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("xl/workbook.xml", "<workbook/>")
+        for content in (archive.getvalue(), b"PK\x03\x04\x00broken", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00\x00"):
+            with self.subTest(content=content[:8]):
+                with self.assertRaisesRegex(ValueError, "file extension"):
+                    await FileParser().parse_document(content, "Product V3.0")
+        for content in ("plain 文本".encode(), "plain 文本".encode("utf-16")):
+            result = await FileParser().parse_document(content, "notes.log")
+            self.assertEqual(result.text, "plain 文本")
+        # A Unicode signature marks the file as text even if it contains NUL.
+        result = await FileParser().parse_document("one\x00two".encode("utf-16"), "notes.log")
+        self.assertEqual(result.text, "one\x00two")
 
     @unittest.skipUnless(DOCX_AVAILABLE, "python-docx not installed")
     async def test_docx_headings_tables_and_vision_images(self):

@@ -187,6 +187,67 @@ def test_each_installation_sees_only_its_own_subscriptions_and_credentials():
     asyncio.run(scenario())
 
 
+def test_repository_case_changes_keep_one_subscription_and_cursor():
+    async def scenario():
+        host = FakeHost()
+        plugin = _plugin(host)
+        seen = []
+        _stub_get(plugin, seen)
+        binding = _binding("installation-a")
+        scope = plugin_main.installation_scope(binding)
+        with bind_invocation(host, config=CONFIG_A, binding=binding):
+            await _subscribe(plugin, "Owner/Repo", "chat")
+            await _subscribe(plugin, "owner/REPO", "other")
+            await plugin.subscribe("OWNER/repo", "chat", "bot-uuid", "group", "chat", ["push"])
+
+            subs = await plugin._load_subs(scope)
+            assert list(subs) == ["Owner/Repo"]
+            assert subs["Owner/Repo"]["subscribers"]["chat"]["events"] == ["push"]
+            assert [path for path, _ in seen if path.endswith("/events")] == ["/repos/Owner/Repo/events"]
+
+            await plugin.unsubscribe("https://github.com/owner/repo/issues", "chat")
+            assert await plugin.list_subscriptions("chat") == plugin.t("subs.none")
+            assert "Owner/Repo" in await plugin.list_subscriptions("other")
+
+        await plugin.destroy()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("resubscribe", [False, True])
+def test_repository_case_aliases_only_clean_up_the_calling_chat(resubscribe):
+    async def scenario():
+        host = FakeHost()
+        plugin = _plugin(host)
+        _stub_get(plugin, [])
+        binding = _binding("installation-a")
+        scope = plugin_main.installation_scope(binding)
+        with bind_invocation(host, config=CONFIG_A, binding=binding):
+            # Simulate duplicate keys written before lookup became case-insensitive.
+            other = {"events": ["release"]}
+            await plugin._save_subs(scope, {
+                "Owner/Repo": {"subscribers": {"chat": {}}, "last_event_id": "100"},
+                "owner/repo": {"subscribers": {"chat": {}, "other": other}, "last_event_id": "101"},
+                "OWNER/repo": {"subscribers": {"chat": {}}, "last_event_id": "102"},
+            })
+            if resubscribe:
+                await _subscribe(plugin, "OWNER/REPO", "chat")
+                subs = await plugin._load_subs(scope)
+                assert list(subs) == ["Owner/Repo", "owner/repo"]
+                assert subs["Owner/Repo"]["last_event_id"] == "100"
+                assert "chat" in subs["Owner/Repo"]["subscribers"]
+                assert "chat" not in subs["owner/repo"]["subscribers"]
+
+            await plugin.unsubscribe("owner/REPO", "chat")
+            assert await plugin._load_subs(scope) == {
+                "owner/repo": {"subscribers": {"other": other}, "last_event_id": "101"}
+            }
+
+        await plugin.destroy()
+
+    asyncio.run(scenario())
+
+
 def test_one_poll_cycle_pushes_only_to_the_owning_installation(monkeypatch):
     """The real poller loop polls and pushes for exactly one installation."""
 

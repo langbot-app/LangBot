@@ -6,6 +6,7 @@ import inspect
 import mimetypes
 import os.path
 import uuid
+import weakref
 import zipfile
 from typing import Any
 
@@ -337,6 +338,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     )
                 except (WorkspaceRequiredError, WorkspaceNotFoundError):
                     self.ap.logger.warning(f'Skipping stale RAG upload cleanup for file {file.uuid}')
+                except Exception as exc:
+                    # Retention can retry cleanup. Preserve the already committed ingestion outcome.
+                    self.ap.logger.warning('RAG upload cleanup failed for file %s (%s)', file.uuid, type(exc).__name__)
 
     async def _set_file_status(
         self,
@@ -1388,6 +1392,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             return False
 
 
+def runtime_lock(ap: app.Application, workspace_uuid: str, kb_uuid: str) -> asyncio.Lock:
+    """Serialize local runtime publication and rollback across creation and later edits."""
+    locks = ap.__dict__.setdefault('_knowledge_runtime_locks', weakref.WeakValueDictionary())
+    return locks.setdefault((workspace_uuid, kb_uuid), asyncio.Lock())
+
+
 class RAGManager:
     ap: app.Application
 
@@ -1622,6 +1632,7 @@ class RAGManager:
         mode = retrieval_mode(self.ap, knowledge_engine_plugin_id, creation_settings) if initialize else 'legacy'
         kb_data = {
             'uuid': kb_uuid,
+            'config_revision': '0',
             'retrieval_mode': mode,
             'retain_originals': retain_originals,
             'emoji': emoji,
@@ -1642,19 +1653,28 @@ class RAGManager:
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_rag.KnowledgeBase).values(kb_data))
 
         if initialize:
-            # Drafts stay out of the runtime until their engine settings are saved.
-            runtime_kb = await self.load_knowledge_base(execution_context, kb)
-
-            # Roll back the record and runtime entry if plugin initialization fails.
+            workspace_uuid = execution_context.workspace_uuid
+            lock = runtime_lock(self.ap, workspace_uuid, kb_uuid)
             try:
+                async with lock:
+                    runtime_kb = await self.load_knowledge_base(execution_context, kb)
+                # Do not block another editor while the plugin is starting.
                 await runtime_kb._on_kb_create(execution_context)
-            except Exception:
-                self._pop_runtime(execution_context, kb_uuid)
-                await self.ap.persistence_mgr.execute_async(
-                    sqlalchemy.delete(persistence_rag.KnowledgeBase)
-                    .where(persistence_rag.KnowledgeBase.workspace_uuid == execution_context.workspace_uuid)
-                    .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)
-                )
+            except (Exception, asyncio.CancelledError):
+                async with lock:
+                    self._pop_runtime(execution_context, kb_uuid)
+                    table = persistence_rag.KnowledgeBase
+                    scope = (table.workspace_uuid == workspace_uuid, table.uuid == kb_uuid)
+                    removed = await self.ap.persistence_mgr.execute_async(
+                        sqlalchemy.delete(table).where(*scope, table.config_revision == kb_data['config_revision'])
+                    )
+                    if getattr(removed, 'rowcount', None) == 0:
+                        # Another save owns the settings. Keep them as a retryable draft.
+                        await self.ap.persistence_mgr.execute_async(
+                            sqlalchemy.update(table)
+                            .where(*scope, table.initialized.is_(True))
+                            .values(initialized=False, config_revision=uuid.uuid4().hex)
+                        )
                 raise
 
         self.ap.logger.info(f'Created new Knowledge Base {name} ({kb_uuid}) using plugin {knowledge_engine_plugin_id}')

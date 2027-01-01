@@ -18,6 +18,17 @@ The pilot covers LocalAgent, LangRAG, scheduled conversations (including externa
 | SCH-03, delivery already attempted | Change target, send progress, fail the tool, reverse completions | Recipient, ordered sends, persisted run and transcript |
 | MSG-01, empty tool list | Omit the list, send a real tool turn, finish with a file only | Final payloads, edit and send counts, preview and stream cleanup |
 
+## Reviewing overlapping tests
+
+Start with the failure a caller could observe. Two tests that execute the same lines may protect different outcomes. For example, a successful command for an admin says nothing about the same sender in another workspace.
+
+1. Identify the competing checks and their distinct inputs, assertions and environments. For a duplicate assertion implied by a stronger one, point to the surviving check. Keep a fast unit test when it isolates a rule that is hard to diagnose through a longer journey.
+2. When the overlap is uncertain, run the focused suite before and after the proposed deletion. Replay the same historical defect or small, plausible fault in isolated copies of each revision. Verify the changed code was loaded, the expected behavior failed, and the restored suite passes. Keep a regression or move its assertion if only the old suite detects the fault.
+3. For suspected refactor friction, try a behavior-preserving change such as expressing the same filter with different SQL. Check that the replacement still passes. A setup error, timeout or skip is inconclusive.
+4. Check the usual selector still runs the surviving case. Record the cases compared, missed faults, false alarms and any change in runtime or required services. A small sample supports a decision about those cases only.
+
+Prefer extending an existing real service path with distinguishable data. For a command lookup, put two principals or scopes in a disposable database and check the returned privileges. For a UI change, interact with the rendered controls. Use a controlled external provider for faults, and inspect requests only where the protocol or side effect is itself the contract.
+
 ## Replaying known faults
 
 From a Linux checkout with the in-tree SDK, run `uv sync --dev --frozen`. Use a new output directory per execution. These examples use synthetic inputs without live platform accounts.

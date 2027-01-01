@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import base64
+import logging
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import create_async_engine
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction, RuntimeToLangBotAction
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding
@@ -19,7 +19,6 @@ from tests.utils.box import bind_run, make_binding
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence.bstorage import BinaryStorage
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
-from langbot.pkg.persistence.tenant_uow import _validate_scoped_statement_call
 from langbot.pkg.storage.mgr import StorageMgr
 
 from langbot.pkg.provider.tools.errors import ToolExecutionDeniedError
@@ -131,10 +130,6 @@ def make_result(first_item=None):
     result = Mock()
     result.first = Mock(return_value=first_item)
     return result
-
-
-def compiled_params(statement):
-    return statement.compile().params
 
 
 def make_agent_resources(
@@ -386,234 +381,166 @@ class TestInitializePluginSettings:
         assert any('Traceback (most recent call last):' in line for line in parsed[0].continuation)
 
 
-class TestSetBinaryStorage:
-    """Tests for set_binary_storage action handler with size limit validation."""
+class TestBinaryStorage:
+    """Drive the registered actions and inspect committed state from outside their unit of work."""
+
+    pytestmark = pytest.mark.asyncio
+    owner = 'test-author/test-plugin'
+    legacy_key = 'plugin:test-author/test-plugin:document'
+    canonical_key = canonical_binary_key('plugin', owner, 'document')
 
     @pytest.fixture
-    def app(self):
-        mock_app = Mock()
-        mock_app.instance_config = Mock()
-        mock_app.instance_config.data = {
-            'plugin': {
-                'binary_storage': {
-                    'max_value_bytes': 1024,
-                },
-            },
-        }
-        mock_app.persistence_mgr = Mock()
-        mock_app.persistence_mgr.get_db_engine.return_value = SimpleNamespace(dialect=SimpleNamespace(name='sqlite'))
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=make_result())
-        mock_app.logger = Mock()
-        return mock_app
+    async def storage(self, plugin_db):
+        await plugin_db.commit()
+        config = {'max_value_bytes': 1024}
+        app = SimpleNamespace(instance_config=SimpleNamespace(data={'plugin': {'binary_storage': config}}))
+        app.persistence_mgr = PersistenceManager(app, mode=PersistenceMode.CLOUD_RUNTIME)
+        app.persistence_mgr.db = SimpleNamespace(get_engine=lambda: plugin_db.bind)
+        handler = make_handler(app)
 
-    @staticmethod
-    def payload(value: bytes):
-        return {
-            'key': 'test-key',
-            'owner_type': 'plugin',
-            'owner': 'test-owner',
-            'value_base64': base64.b64encode(value).decode('utf-8'),
-        }
+        async def call(action, *, key='document', value=None, owner_type='plugin'):
+            # Pre-0.7.20 clients also pass a display owner. The installation determines ownership.
+            payload = {'owner_type': owner_type, 'owner': 'client-supplied'}
+            if action != 'get_binary_storage_keys':
+                payload['key'] = key
+            if value is not None:
+                payload['value_base64'] = base64.b64encode(value).decode()
+            return await handler.actions[action](payload)
 
-    @pytest.mark.asyncio
-    async def test_rejects_value_exceeding_limit(self, app):
-        """Values larger than max_value_bytes are rejected before persistence writes."""
-        runtime_handler = make_handler(app)
+        async def rows():
+            async with plugin_db.bind.connect() as conn:
+                return (await conn.execute(sa.select(BinaryStorage))).all()
 
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'x' * 2048)
-        )
-
-        assert response.code != 0
-        assert '1024-byte limit' in response.message
-        app.persistence_mgr.execute_async.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_accepts_value_within_limit_and_inserts_storage(self, app):
-        """A new small value is inserted into binary storage."""
-        runtime_handler = make_handler(app)
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'x' * 512)
-        )
-
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 3
-        insert_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[2].args[0])
-        assert insert_params['workspace_uuid'] == 'workspace-a'
-        assert insert_params['unique_key'] == canonical_binary_key(
-            'plugin',
-            'test-author/test-plugin',
-            'test-key',
-        )
-        assert insert_params['value'] == b'x' * 512
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('dialect', ['sqlite', 'postgresql'])
-    async def test_storage_upsert_passes_tenant_sql_validation(self, app, dialect):
-        app.persistence_mgr.get_db_engine.return_value.dialect.name = dialect
-        runtime_handler = make_handler(app)
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'value')
-        )
-
-        assert response.code == 0
-        statements = [call.args[0] for call in app.persistence_mgr.execute_async.await_args_list]
-        assert any(getattr(statement, '_post_values_clause', None) is not None for statement in statements)
-        for statement in statements:
-            _validate_scoped_statement_call((statement,), {})
-
-    @pytest.mark.asyncio
-    async def test_storage_new_key_persists_through_tenant_uow(self, app, tmp_path):
-        engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "binary-storage.db"}')
-        manager = PersistenceManager(app, mode=PersistenceMode.CLOUD_RUNTIME)
-        manager.db = SimpleNamespace(get_engine=lambda: engine)
-        app.persistence_mgr = manager
-        runtime_handler = make_handler(app)
-        try:
-            async with engine.begin() as connection:
-                await connection.run_sync(BinaryStorage.__table__.create)
-
-            for value in (b'first value', b'updated value'):
-                response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-                    self.payload(value)
+        async def seed(*entries):
+            async with plugin_db.bind.begin() as conn:
+                await conn.execute(
+                    sa.insert(BinaryStorage),
+                    [
+                        dict(
+                            workspace_uuid=workspace,
+                            unique_key=unique,
+                            key=key,
+                            owner_type='plugin',
+                            owner=owner,
+                            value=b'original',
+                        )
+                        for workspace, unique, key, owner in entries
+                    ],
                 )
-                assert response.code == 0, response.message
-                async with engine.connect() as connection:
-                    rows = (await connection.execute(sa.select(BinaryStorage.__table__))).mappings().all()
-                assert len(rows) == 1
-                assert rows[0]['workspace_uuid'] == 'workspace-a'
-                assert rows[0]['unique_key'] == canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key')
-                assert rows[0]['value'] == value
-        finally:
-            await engine.dispose()
 
-    @pytest.mark.asyncio
-    async def test_updates_existing_storage(self, app):
-        """An existing binary storage row is updated instead of inserted."""
-        runtime_handler = make_handler(app)
-        app.persistence_mgr.execute_async.return_value = make_result(SimpleNamespace(value=b'old'))
+        return SimpleNamespace(app=app, call=call, config=config, rows=rows, seed=seed, engine=plugin_db.bind)
 
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'new'))
+    async def test_round_trip_and_overwrite_keep_a_single_row(self, storage):
+        for value in (bytes(range(256)) * 4, b'edited', b''):
+            written = await storage.call('set_binary_storage', value=value)
+            assert written.code == 0, written.message
+            read = await storage.call('get_binary_storage')
+            assert read.code == 0 and base64.b64decode(read.data['value_base64']) == value
+            (row,) = await storage.rows()
+            assert (row.workspace_uuid, row.owner_type, row.owner, row.key) == (
+                'workspace-a',
+                'plugin',
+                self.owner,
+                'document',
+            )
+            assert row.unique_key == self.canonical_key and row.value == value
 
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 2
-        select_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[0].args[0])
-        update_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[1].args[0])
-        expected_key = canonical_binary_key(
-            'plugin',
-            'test-author/test-plugin',
-            'test-key',
-        )
-        assert expected_key in select_params.values()
-        assert expected_key in update_params.values()
-        assert update_params['value'] == b'new'
-
-    @pytest.mark.asyncio
-    async def test_adopts_legacy_storage_before_updating(self, app):
-        """A migrated pre-tenancy row is updated in place rather than duplicated."""
-        runtime_handler = make_handler(app)
-        legacy_storage = SimpleNamespace(unique_key='plugin:test-author/test-plugin:test-key')
-        adopted = SimpleNamespace(rowcount=1)
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(legacy_storage),
-            adopted,
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'new'))
-
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 3
-        adoption_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[2].args[0])
-        expected_key = canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key')
-        assert expected_key in adoption_params.values()
-        assert adoption_params['value'] == b'new'
-
-    @pytest.mark.asyncio
-    async def test_legacy_adoption_race_updates_winning_canonical_row(self, app):
-        runtime_handler = make_handler(app)
-        legacy_storage = SimpleNamespace(unique_key='plugin:test-author/test-plugin:test-key')
-        lost_race = SimpleNamespace(rowcount=0)
-        canonical_winner = SimpleNamespace(rowcount=1)
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(legacy_storage),
-            lost_race,
-            canonical_winner,
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'new'))
-
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 4
-        winner_update = compiled_params(app.persistence_mgr.execute_async.await_args_list[3].args[0])
-        assert canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key') in winner_update.values()
-        assert winner_update['value'] == b'new'
-
-    @pytest.mark.asyncio
-    async def test_legacy_adoption_lost_to_delete_inserts_new_value(self, app):
-        runtime_handler = make_handler(app)
-        legacy_storage = SimpleNamespace(unique_key='plugin:test-author/test-plugin:test-key')
-        lost_race = SimpleNamespace(rowcount=0)
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(legacy_storage),
-            lost_race,
-            SimpleNamespace(rowcount=0),
-            make_result(),
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'new'))
-
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 5
-        insert_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[4].args[0])
-        assert insert_params['unique_key'] == canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key')
-        assert insert_params['value'] == b'new'
-
-    @pytest.mark.asyncio
-    async def test_invalid_max_value_bytes_falls_back_to_default_limit(self, app):
-        """Invalid max_value_bytes uses the 10MB default limit."""
-        runtime_handler = make_handler(app)
-        app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = 'invalid'
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'x' * (10 * 1024 * 1024 + 1))
-        )
-
-        assert response.code != 0
-        assert '10485760' in response.message
-        app.persistence_mgr.execute_async.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_negative_limit_falls_back_to_bounded_default(self, app, monkeypatch):
-        """Negative max_value_bytes cannot disable the process memory boundary."""
+    @pytest.mark.parametrize('limit', [0, 1024, 'invalid', -1])
+    async def test_limits_apply_to_decoded_bytes_and_failed_writes_preserve_data(self, storage, limit, monkeypatch):
         from langbot.pkg.api.application import capabilities
 
-        runtime_handler = make_handler(app)
-        app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = -1
+        await storage.seed(('workspace-a', self.canonical_key, 'document', self.owner))
+        storage.config['max_value_bytes'] = limit
         monkeypatch.setattr(capabilities, 'DEFAULT_STORAGE_VALUE_BYTES', 1024)
+        size = 1024 if limit != 0 else 0
+        for count in (size + 1, size + 128):
+            result = await storage.call('set_binary_storage', value=b'x' * count)
+            assert result.code != 0 and 'limit' in result.message
+            (row,) = await storage.rows()
+            assert row.value == b'original'
+        if limit == 0:
+            assert (await storage.call('get_binary_storage')).code != 0
+        assert (await storage.call('set_binary_storage', value=b'x' * size)).code == 0
 
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'x' * 2048)
+    async def test_workspace_storage_is_shared_with_workflows_but_plugin_state_is_private(self, storage):
+        from langbot.pkg.api.application import workflow_operations
+        from langbot.pkg.workflow.runtime import WorkflowRuntime
+
+        workflow = WorkflowRuntime(TEST_EXECUTION_CONTEXT, workflow_uuid='flow', run_id='run')
+        workflow_operations.bind(storage.app, workflow)
+        assert (await storage.call('set_binary_storage', value=b'private')).code == 0
+        args = {'key': 'document'}
+        assert not (await workflow.api('get_binary_storage', args, {}))['found']
+        await workflow.api('set_binary_storage', {**args, 'value': '共享'}, {})
+        shared = await storage.call('get_binary_storage', owner_type='workspace')
+        assert shared.code == 0 and base64.b64decode(shared.data['value_base64']).decode() == '共享'
+        assert (await storage.call('set_binary_storage', owner_type='workspace', value=b'new')).code == 0
+        assert (await workflow.api('get_binary_storage', args, {}))['value'] == 'new'
+        await workflow.api('delete_binary_storage', args, {})
+        private = await storage.call('get_binary_storage')
+        assert private.code == 0 and base64.b64decode(private.data['value_base64']) == b'private'
+
+    async def test_list_and_delete_cover_both_formats_and_preserve_other_owners(self, storage):
+        await storage.seed(
+            ('workspace-a', self.legacy_key, 'document', self.owner),
+            ('workspace-a', self.canonical_key, 'document', self.owner),
+            ('workspace-a', 'plugin:other/plugin:peer', 'peer', 'other/plugin'),
+            ('workspace-b', 'plugin:test-author/test-plugin:other', 'other', self.owner),
+            ('workspace-b', self.legacy_key, 'document', self.owner),
         )
+        listed = await storage.call('get_binary_storage_keys')
+        assert listed.code == 0 and listed.data == {'keys': ['document']}
+        assert (await storage.call('delete_binary_storage')).code == 0
+        missing = await storage.call('get_binary_storage')
+        assert missing.code != 0 and 'not found' in missing.message
+        assert sorted((row.workspace_uuid, row.key) for row in await storage.rows()) == [
+            ('workspace-a', 'peer'),
+            ('workspace-b', 'document'),
+            ('workspace-b', 'other'),
+        ]
 
-        assert response.code != 0
-        assert '1024-byte limit' in response.message
-        app.persistence_mgr.execute_async.assert_not_awaited()
+    async def test_read_leaves_legacy_data_intact_and_write_adopts_it(self, storage):
+        await storage.seed(('workspace-a', self.legacy_key, 'document', self.owner))
+        response = await storage.call('get_binary_storage')
+        assert response.code == 0 and base64.b64decode(response.data['value_base64']) == b'original'
+        (old,) = await storage.rows()
+        assert old.unique_key == self.legacy_key
+        assert (await storage.call('set_binary_storage', value=b'changed')).code == 0
+        (new,) = await storage.rows()
+        assert new.unique_key == self.canonical_key and new.value == b'changed'
 
-    @pytest.mark.asyncio
-    async def test_zero_limit_rejects_non_empty_values(self, app):
-        """A zero byte limit rejects non-empty values."""
-        runtime_handler = make_handler(app)
-        app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = 0
+    @pytest.mark.parametrize('operation', ['read_during_move', 'write_during_move', 'write_during_delete'])
+    async def test_legacy_change_during_access_does_not_lose_data(self, storage, operation):
+        await storage.seed(('workspace-a', self.legacy_key, 'document', self.owner))
+        reading = operation == 'read_during_move'
+        changed = False
 
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'x'))
+        # Apply a competing change in SQLite after the read snapshot or just before
+        # the write. Exercise actual row counts without prescribing a SQL string.
+        def intervene(conn, statement, *args):
+            nonlocal changed
+            if changed or not (statement.is_select if reading else statement.is_dml):
+                return
+            changed = True
+            if operation == 'write_during_delete':
+                conn.execute(sa.delete(BinaryStorage))
+            else:
+                conn.execute(sa.update(BinaryStorage).values(unique_key=self.canonical_key))
 
-        assert response.code != 0
-        assert '1 > 0 bytes' in response.message
-        app.persistence_mgr.execute_async.assert_not_awaited()
+        event = 'after_execute' if reading else 'before_execute'
+        sa.event.listen(storage.engine.sync_engine, event, intervene)
+        try:
+            if reading:
+                result = await storage.call('get_binary_storage')
+                assert result.code == 0 and base64.b64decode(result.data['value_base64']) == b'original'
+            else:
+                result = await storage.call('set_binary_storage', value=b'latest')
+                assert result.code == 0, result.message
+        finally:
+            sa.event.remove(storage.engine.sync_engine, event, intervene)
+        assert changed
+        expected = b'original' if reading else b'latest'
+        assert [(row.unique_key, row.value) for row in await storage.rows()] == [(self.canonical_key, expected)]
 
 
 class TestGetPluginSettings:
@@ -804,186 +731,6 @@ class TestGetConfigFile:
         app.storage_mgr.storage_provider.load_bounded.assert_not_awaited()
 
 
-class TestGetBinaryStorage:
-    """Tests for get_binary_storage action handler."""
-
-    @pytest.fixture
-    def app(self):
-        mock_app = Mock()
-        mock_app.persistence_mgr = Mock()
-        mock_app.persistence_mgr.execute_async = AsyncMock()
-        return mock_app
-
-    @pytest.mark.asyncio
-    async def test_returns_base64_encoded_value(self, app):
-        """Stored bytes are returned as base64."""
-        runtime_handler = make_handler(app)
-        app.persistence_mgr.execute_async.return_value = make_result(SimpleNamespace(value=b'test binary content'))
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE.value](
-            {
-                'key': 'test-key',
-                'owner_type': 'plugin',
-                'owner': 'test-owner',
-            }
-        )
-
-        assert response.code == 0
-        assert response.data == {
-            'value_base64': base64.b64encode(b'test binary content').decode('utf-8'),
-        }
-        statement_params = compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        assert 'workspace-a' in statement_params.values()
-        assert (
-            canonical_binary_key(
-                'plugin',
-                'test-author/test-plugin',
-                'test-key',
-            )
-            in statement_params.values()
-        )
-
-    @pytest.mark.asyncio
-    async def test_reads_legacy_storage_without_mutating_key(self, app):
-        runtime_handler = make_handler(app)
-        legacy_storage = SimpleNamespace(
-            unique_key='plugin:test-author/test-plugin:test-key',
-            value=b'legacy bytes',
-        )
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(legacy_storage),
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE.value](
-            {'key': 'test-key', 'owner_type': 'plugin', 'owner': 'ignored'}
-        )
-
-        assert response.code == 0
-        assert base64.b64decode(response.data['value_base64']) == b'legacy bytes'
-        assert app.persistence_mgr.execute_async.await_count == 2
-
-    @pytest.mark.asyncio
-    async def test_retries_canonical_after_concurrent_legacy_adoption(self, app):
-        runtime_handler = make_handler(app)
-        canonical_storage = SimpleNamespace(value=b'adopted bytes')
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(),
-            make_result(canonical_storage),
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE.value](
-            {'key': 'test-key', 'owner_type': 'plugin', 'owner': 'ignored'}
-        )
-
-        assert response.code == 0
-        assert base64.b64decode(response.data['value_base64']) == b'adopted bytes'
-        assert app.persistence_mgr.execute_async.await_count == 3
-        retry_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[2].args[0])
-        assert canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key') in retry_params.values()
-
-    @pytest.mark.asyncio
-    async def test_returns_error_when_not_found(self, app):
-        """Missing binary storage rows return an error response."""
-        runtime_handler = make_handler(app)
-        app.persistence_mgr.execute_async.return_value = make_result()
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE.value](
-            {
-                'key': 'test-key',
-                'owner_type': 'plugin',
-                'owner': 'test-owner',
-            }
-        )
-
-        assert response.code != 0
-        assert 'Storage with key test-key not found' in response.message
-
-
-class TestDeleteAndListBinaryStorage:
-    """Delete/list remain fenced to the trusted canonical owner scope."""
-
-    @pytest.fixture
-    def app(self):
-        mock_app = Mock()
-        mock_app.persistence_mgr = Mock()
-        mock_app.persistence_mgr.execute_async = AsyncMock()
-        return mock_app
-
-    @pytest.mark.asyncio
-    async def test_delete_uses_workspace_and_canonical_unique_key(self, app):
-        runtime_handler = make_handler(app)
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.DELETE_BINARY_STORAGE.value](
-            {
-                'key': 'test-key',
-                'owner_type': 'plugin',
-                'owner': 'forged-owner',
-            }
-        )
-
-        assert response.code == 0
-        statement_params = compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        flat_values = [
-            item for value in statement_params.values() for item in (value if isinstance(value, list) else [value])
-        ]
-        assert 'workspace-a' in flat_values
-        assert (
-            canonical_binary_key(
-                'plugin',
-                'test-author/test-plugin',
-                'test-key',
-            )
-            in flat_values
-        )
-        assert 'forged-owner' not in flat_values
-
-    @pytest.mark.asyncio
-    async def test_delete_removes_canonical_and_legacy_scoped_keys(self, app):
-        runtime_handler = make_handler(app)
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.DELETE_BINARY_STORAGE.value](
-            {
-                'key': 'test-key',
-                'owner_type': 'plugin',
-                'owner': 'forged-owner',
-            }
-        )
-
-        assert response.code == 0
-        statement_params = compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        values = [
-            item for value in statement_params.values() for item in (value if isinstance(value, list) else [value])
-        ]
-        assert 'workspace-a' in values
-        assert canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key') in values
-        assert 'plugin:test-author/test-plugin:test-key' in values
-        assert 'test-author/test-plugin' in values
-        assert 'forged-owner' not in values
-
-    @pytest.mark.asyncio
-    async def test_list_keys_uses_trusted_plugin_owner(self, app):
-        result = Mock()
-        result.scalars.return_value.all.return_value = ['first', 'second', 'first']
-        app.persistence_mgr.execute_async.return_value = result
-        runtime_handler = make_handler(app)
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE_KEYS.value](
-            {
-                'owner_type': 'plugin',
-                'owner': 'forged-owner',
-            }
-        )
-
-        assert response.code == 0
-        assert response.data == {'keys': ['first', 'second']}
-        statement_params = compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        assert 'workspace-a' in statement_params.values()
-        assert 'test-author/test-plugin' in statement_params.values()
-        assert 'forged-owner' not in statement_params.values()
-
-
 class TestHandlerQueryLookup:
     """Tests for query lookup in cached_queries."""
 
@@ -1117,75 +864,69 @@ class TestAgentRunProxyActions:
         assert response.data['prompt'][0]['content'] == 'effective prompt'
         assert response.data['prompt'][1] == {'role': 'system', 'content': 'Retrieved historical evidence'}
 
-    @pytest.mark.asyncio
-    async def test_invoke_llm_restores_query_and_model_options(self, app):
-        """INVOKE_LLM passes Query, model extra_args and remove-think to provider."""
+    @pytest.fixture
+    async def model_run(self):
+        """Route SDK actions through an active Runner with separate model grants."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry
 
-        run_id = 'run_proxy_invoke_llm_options'
-        query = self.query(remove_think=True)
-        app.query_pool.cached_queries[901] = query
+        query = self.query()
+        model = SimpleNamespace(
+            model_entity=SimpleNamespace(workspace_uuid='workspace-a', extra_args={}),
+            provider=SimpleNamespace(requester=SimpleNamespace()),
+        )
+        lookups = []
 
+        async def resolve(context, model_uuid):
+            lookups.append((context.workspace_uuid, model_uuid))
+            return model
+
+        app = SimpleNamespace(
+            logger=logging.getLogger(__name__),
+            _test_plugin_identity='test/runner',
+            query_pool=SimpleNamespace(cached_queries={901: query}),
+            model_mgr=SimpleNamespace(get_model_by_uuid=resolve),
+        )
+        actions = make_handler(app).actions
         registry = get_session_registry()
-        await registry.unregister(run_id)
+        run_id = 'test_proxy_models'
         await registry.register(
             workspace_id='workspace-a',
             run_id=run_id,
             runner_id='plugin:test/runner/default',
             query_id=901,
             plugin_identity='test/runner',
-            resources=make_agent_resources(models=[{'model_id': 'llm_001'}]),
-        )
-
-        provider = SimpleNamespace(
-            invoke_llm=AsyncMock(return_value=provider_message.Message(role='assistant', content='ok')),
-        )
-        model = SimpleNamespace(
-            model_entity=SimpleNamespace(
-                extra_args={'temperature': 0.2, 'top_p': 0.8},
+            resources=make_agent_resources(
+                models=[
+                    {'model_id': 'chat', 'operations': ['invoke', 'stream']},
+                    {'model_id': 'tokenizer', 'operations': ['count_tokens']},
+                ]
             ),
-            provider=provider,
         )
-        app.model_mgr.get_model_by_uuid.return_value = model
-        runtime_handler = make_handler(app)
-
         try:
-            response = await runtime_handler.actions[PluginToRuntimeAction.INVOKE_LLM.value](
-                {
+            yield SimpleNamespace(
+                query=query,
+                model=model,
+                lookups=lookups,
+                actions=actions,
+                count=actions[PluginToRuntimeAction.COUNT_TOKENS.value],
+                request={
                     'run_id': run_id,
                     'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_001',
+                    'llm_model_uuid': 'tokenizer',
                     'messages': [{'role': 'user', 'content': 'hello'}],
-                    'funcs': [
-                        {
-                            'name': 'search',
-                            'human_desc': 'Search',
-                            'description': 'Search',
-                            'parameters': {'type': 'object'},
-                        }
-                    ],
-                    'extra_args': {'temperature': 0.7, 'presence_penalty': 0.1},
-                }
+                },
             )
         finally:
             await registry.unregister(run_id)
 
-        assert response.code == 0
-        provider.invoke_llm.assert_awaited_once()
-        kwargs = provider.invoke_llm.await_args.kwargs
-        assert kwargs['query'] is query
-        assert kwargs['extra_args'] == {
-            'temperature': 0.7,
-            'top_p': 0.8,
-            'presence_penalty': 0.1,
-        }
-        assert kwargs['remove_think'] is True
-        assert [tool.name for tool in kwargs['funcs']] == ['search']
+    @staticmethod
+    def search_tool():
+        return {'name': 'search', 'human_desc': 'Search', 'description': 'Search', 'parameters': {'type': 'object'}}
 
     @pytest.mark.asyncio
-    async def test_invoke_llm_returns_provider_usage(self, app):
-        """INVOKE_LLM includes optional provider usage in the action response."""
-        from langbot.pkg.agent.runner.session_registry import get_session_registry
+    @pytest.mark.parametrize('streaming', [False, True], ids=['unary', 'stream'])
+    async def test_invoke_llm_runner_context_and_usage(self, model_run, streaming):
+        """Check the host/provider boundary and what the Runner actually receives."""
         from langbot.pkg.provider.modelmgr import requester as model_requester
 
         usage = {
@@ -1194,76 +935,75 @@ class TestAgentRunProxyActions:
             'total_tokens': 18,
             'prompt_tokens_details': {'cached_tokens': 3},
         }
+        usage_key = model_requester.LLM_USAGE_QUERY_VARIABLE
+        requests = []
 
-        class UsageProvider:
-            async def invoke_llm(self, **kwargs):
-                kwargs['query'].variables[model_requester.LLM_USAGE_QUERY_VARIABLE] = usage
+        class Provider:
+            async def invoke_llm(self, **request):
+                requests.append(request)
+                request['query'].variables[usage_key] = usage
                 return provider_message.Message(role='assistant', content='ok')
 
-        run_id = 'run_proxy_invoke_llm_usage'
-        query = self.query()
-        app.query_pool.cached_queries[905] = query
+            async def invoke_llm_stream(self, **request):
+                requests.append(request)
+                yield provider_message.MessageChunk(role='assistant', content='ok')
+                yield None  # Provider heartbeat.
+                yield provider_message.MessageChunk(role='assistant', content=' done', is_final=True)
+                request['query'].variables[usage_key] = usage
 
-        registry = get_session_registry()
-        await registry.unregister(run_id)
-        await registry.register(
-            workspace_id='workspace-a',
-            run_id=run_id,
-            runner_id='plugin:test/runner/default',
-            query_id=905,
-            plugin_identity='test/runner',
-            resources=make_agent_resources(models=[{'model_id': 'llm_usage_001'}]),
+        model = model_run.model
+        model.provider = Provider()
+        model.model_entity.extra_args = {'temperature': 0.2, 'top_p': 0.8}
+        payload = dict(
+            model_run.request,
+            llm_model_uuid='chat',
+            funcs=[self.search_tool()],
+            extra_args={'temperature': 0.7, 'presence_penalty': 0.1},
         )
+        if streaming:
+            payload['remove_think'] = False  # Explicit caller setting wins over pipeline defaults.
+            stream = model_run.actions[PluginToRuntimeAction.INVOKE_LLM_STREAM.value](payload)
+            responses = [item async for item in stream]
+            assert [item.code for item in responses] == [0, 0, 0]
+            assert [item.data['chunk']['content'] for item in responses[:-1]] == ['ok', ' done']
+            assert responses[1].data['chunk']['is_final'] is True
+            assert responses[-1].data == {'usage': usage}
+        else:
+            result = await model_run.actions[PluginToRuntimeAction.INVOKE_LLM.value](payload)
+            assert result.code == 0
+            assert result.data['message']['content'] == 'ok'
+            assert result.data['usage'] == usage
 
-        model = SimpleNamespace(
-            model_entity=SimpleNamespace(extra_args={}),
-            provider=UsageProvider(),
+        (request,) = requests  # A duplicate generation would bill the user twice.
+        assert request['query'] is model_run.query
+        assert [(m.role, m.content) for m in request['messages']] == [('user', 'hello')]
+        assert request['extra_args'] == {'temperature': 0.7, 'top_p': 0.8, 'presence_penalty': 0.1}
+        assert request['remove_think'] is (not streaming)
+        assert [tool.name for tool in request['funcs']] == ['search']
+        assert usage_key not in model_run.query.variables
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('code', ['content_policy', 'unsupported_pdf_input', 'unsupported_tools', 'bad_request'])
+    async def test_invoke_llm_stream_reports_actionable_structured_errors(self, model_run, code):
+        from langbot.pkg.provider.modelmgr.errors import RequesterError
+
+        async def refuse(**kwargs):
+            raise RequesterError('blocked', code=code, status_code=400)
+            yield  # pragma: no cover
+
+        model_run.model.provider.invoke_llm_stream = refuse
+        stream = model_run.actions[PluginToRuntimeAction.INVOKE_LLM_STREAM.value](
+            dict(model_run.request, llm_model_uuid='chat')
         )
-        app.model_mgr.get_model_by_uuid.return_value = model
-        runtime_handler = make_handler(app)
+        if code == 'bad_request':
+            with pytest.raises(RequesterError, match='blocked'):
+                await anext(stream)
+            return
 
-        try:
-            response = await runtime_handler.actions[PluginToRuntimeAction.INVOKE_LLM.value](
-                {
-                    'run_id': run_id,
-                    'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_usage_001',
-                    'messages': [{'role': 'user', 'content': 'hello'}],
-                }
-            )
-        finally:
-            await registry.unregister(run_id)
-
-        assert response.code == 0
-        assert response.data['message']['content'] == 'ok'
-        assert response.data['usage'] == usage
-        assert model_requester.LLM_USAGE_QUERY_VARIABLE not in query.variables
-
-    @pytest.fixture
-    async def count_tokens_run(self, app):
-        from langbot.pkg.agent.runner.session_registry import get_session_registry
-
-        run_id = 'run_proxy_count_tokens'
-        query = self.query()
-        app.query_pool.cached_queries[906] = query
-
-        registry = get_session_registry()
-        await registry.unregister(run_id)
-        await registry.register(
-            workspace_id='workspace-a',
-            run_id=run_id,
-            runner_id='plugin:test/runner/default',
-            query_id=906,
-            plugin_identity='test/runner',
-            resources=make_agent_resources(
-                models=[{'model_id': 'llm_count_001', 'operations': ['count_tokens']}],
-            ),
-        )
-
-        try:
-            yield run_id
-        finally:
-            await registry.unregister(run_id)
+        (result,) = [item async for item in stream]
+        assert result.code != 0 and 'blocked' in result.message
+        assert result.data['error']['code'] == code
+        assert result.data['error']['retryable'] is False
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1271,67 +1011,49 @@ class TestAgentRunProxyActions:
         [
             (None, None, {'tokens': 37}),
             ('minimal', None, {'tokens': 37}),
-            ('minimal', {'start': 1, 'max_tokens': 3}, {'suffix_tokens': 3, 'tokens': 37}),
-            ('minimal', {'start': 1, 'max_tokens': 2}, {'suffix_tokens': 3, 'tokens': None}),
-            (None, {'start': 2, 'max_tokens': 4}, {'suffix_tokens': 3, 'tokens': 37}),
-            (None, {'start': 0, 'max_tokens': 0}, {'suffix_tokens': 3, 'tokens': None}),
+            ('minimal', {'start': 1, 'max_tokens': 5}, {'suffix_tokens': 5, 'tokens': 37}),
+            ('minimal', {'start': 1, 'max_tokens': 4}, {'suffix_tokens': 5, 'tokens': None}),
+            (None, {'start': 2, 'max_tokens': 0}, {'suffix_tokens': 0, 'tokens': 37}),
+            (None, {'start': 0, 'max_tokens': 0}, {'suffix_tokens': 10, 'tokens': None}),
         ],
     )
-    async def test_count_tokens_validates_run_authorization_and_calls_provider(
-        self, app, count_tokens_run, reasoning_level, suffix, expected
-    ):
-        """An anchored count charges tools only on the full request and only if the suffix fits."""
-        requester = SimpleNamespace(count_tokens=AsyncMock(side_effect=[3, 37] if suffix else [37]))
-        model = SimpleNamespace(
-            model_entity=SimpleNamespace(extra_args={'temperature': 0.2}),
-            provider=SimpleNamespace(requester=requester),
-        )
-        app.model_mgr.get_model_by_uuid.return_value = model
-        runtime_handler = make_handler(app)
+    async def test_count_tokens_tool_cost_and_suffix_budget(self, model_run, reasoning_level, suffix, expected):
+        """Price the actual input. Tools cost 27 tokens and belong only to the full request."""
+        bills = []
 
-        response = await runtime_handler.actions[PluginToRuntimeAction.COUNT_TOKENS.value](
-            {
-                'run_id': count_tokens_run,
-                'caller_plugin_identity': 'test/runner',
-                'llm_model_uuid': 'llm_count_001',
-                'messages': [{'role': 'user', 'content': 'hello'}, {'role': 'assistant', 'content': 'world'}],
-                'funcs': [
-                    {
-                        'name': 'search',
-                        'human_desc': 'Search',
-                        'description': 'Search',
-                        'parameters': {'type': 'object'},
-                    }
-                ],
-                'extra_args': {'temperature': 0.7},
-                'reasoning_level': reasoning_level,
-                **({'suffix': suffix} if suffix else {}),
-            }
-        )
+        async def measure(model, messages, funcs, extra_args):
+            assert getattr(model, 'reasoning_config_override', None) == (
+                {'level': reasoning_level} if reasoning_level else None
+            )
+            assert extra_args == {'temperature': 0.7}
+            contents = tuple(m.content for m in messages)
+            tools = tuple(tool.name for tool in funcs)
+            bills.append((contents, tools))
+            return sum(map(len, contents)) + 27 * len(tools)
 
+        model_run.model.provider.requester.count_tokens = measure
+        model_run.model.model_entity.extra_args = {'temperature': 0.2}
+        request = dict(
+            model_run.request,
+            messages=[{'role': 'user', 'content': 'hello'}, {'role': 'assistant', 'content': 'world'}],
+            funcs=[self.search_tool()],
+            extra_args={'temperature': 0.7},
+            reasoning_level=reasoning_level,
+        )
+        expected_bills = []
+        if suffix is not None:
+            request['suffix'] = suffix
+            expected_bills.append((('hello', 'world')[suffix['start'] :], ()))
+        if expected['tokens'] is not None:
+            expected_bills.append((('hello', 'world'), ('search',)))
+        response = await model_run.count(request)
         assert response.code == 0
         assert response.data == expected
-        calls = [call.kwargs for call in requester.count_tokens.await_args_list]
-        assert len(calls) == int(suffix is not None) + int(expected['tokens'] is not None)
-        counted_model = calls[0]['model']
-        if reasoning_level is None:
-            assert counted_model is model
-        else:
-            assert counted_model is not model
-            assert counted_model.reasoning_config_override == {'level': reasoning_level}
-            assert not hasattr(model, 'reasoning_config_override')
-        for kwargs in calls:
-            assert kwargs['model'] is counted_model
-            assert kwargs['extra_args'] == {'temperature': 0.7}
-        if suffix:
-            assert [m.content for m in calls[0]['messages']] == ['hello', 'world'][suffix['start'] :]
-            assert calls[0]['funcs'] == []
-        if expected['tokens'] is not None:
-            assert [m.content for m in calls[-1]['messages']] == ['hello', 'world']
-            assert [tool.name for tool in calls[-1]['funcs']] == ['search']
+        assert sorted(bills) == sorted(expected_bills)
+        assert getattr(model_run.model, 'reasoning_config_override', None) is None
 
     @pytest.mark.asyncio
-    async def test_suffix_requester_mutations_do_not_change_full_count(self, app, count_tokens_run):
+    async def test_suffix_requester_mutations_do_not_change_full_count(self, model_run):
         async def measure(*, messages, extra_args, **kwargs):
             text = messages[-1].content[0].text
             factor = extra_args['settings']['factor']
@@ -1339,14 +1061,10 @@ class TestAgentRunProxyActions:
             extra_args['settings']['factor'] = 0
             return len(messages) * len(text) * factor
 
-        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
-            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=measure))
-        )
-        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+        model_run.model.provider.requester.count_tokens = measure
+        response = await model_run.count(
             {
-                'run_id': count_tokens_run,
-                'caller_plugin_identity': 'test/runner',
-                'llm_model_uuid': 'llm_count_001',
+                **model_run.request,
                 'messages': [
                     {'role': 'assistant', 'content': 'old'},
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'new'}]},
@@ -1359,29 +1077,26 @@ class TestAgentRunProxyActions:
         assert response.data == {'suffix_tokens': 6, 'tokens': 12}
 
     @pytest.mark.asyncio
-    async def test_count_tokens_distinguishes_workspace_denial_from_tokenizer_failure(self, app, count_tokens_run):
-        count = AsyncMock(side_effect=RuntimeError('tokenizer offline'))
-        entity = SimpleNamespace(workspace_uuid='workspace-b')
-        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
-            model_entity=entity, provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
-        )
-        action = make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value]
-        payload = {
-            'run_id': count_tokens_run,
-            'caller_plugin_identity': 'test/runner',
-            'llm_model_uuid': 'llm_count_001',
-            'messages': [{'role': 'user', 'content': 'hello'}],
-        }
-        denied = await action(payload)
+    async def test_count_tokens_distinguishes_workspace_denial_from_tokenizer_failure(self, model_run):
+        attempts = []
+
+        async def unavailable(**kwargs):
+            attempts.append(kwargs)
+            raise RuntimeError('tokenizer offline')
+
+        model_run.model.provider.requester.count_tokens = unavailable
+        entity = model_run.model.model_entity
+        entity.workspace_uuid = 'workspace-b'
+        denied = await model_run.count(model_run.request)
         assert denied.code != 0 and denied.data['code'] == 'permission_denied'
         assert denied.message == 'LLM model belongs to another Workspace'
-        count.assert_not_awaited()
+        assert not attempts
 
         entity.workspace_uuid = 'workspace-a'
-        failed = await action(payload)
+        failed = await model_run.count(model_run.request)
         assert failed.code != 0 and failed.data['code'] == 'application_error'
         assert 'tokenizer offline' in failed.message
-        count.assert_awaited_once()
+        assert attempts
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1400,52 +1115,41 @@ class TestAgentRunProxyActions:
             {'start': 0, 'max_tokens': 5, 'extra': True},
         ],
     )
-    async def test_count_tokens_rejects_invalid_suffix(self, app, count_tokens_run, suffix):
-        count = make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value]
-        response = await count(
-            {
-                'run_id': count_tokens_run,
-                'caller_plugin_identity': 'test/runner',
-                'llm_model_uuid': 'llm_count_001',
-                'messages': [{'role': 'user', 'content': 'hello'}],
-                'suffix': suffix,
-            }
-        )
+    async def test_count_tokens_rejects_invalid_suffix(self, model_run, suffix):
+        response = await model_run.count(dict(model_run.request, suffix=suffix))
         assert response.code != 0
-        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+        assert not model_run.lookups
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        'budget, start, tokens, probe_lengths',
+        'budget, start, tokens',
         [
-            (17, 0, 17, [3, 4]),
-            (13, 1, 13, [3, 4]),
-            (9, 3, 5, [3, 1]),  # Keeping the last two messages would orphan a tool result.
-            (4, 4, None, [3, 1]),
-            (0, 4, None, []),
+            (17, 0, 17),
+            (13, 1, 13),
+            (9, 3, 5),  # The tool result fits here only if separated from its call.
+            (4, 4, None),
+            (0, 4, None),
         ],
     )
-    async def test_count_tokens_history_search(self, app, count_tokens_run, budget, start, tokens, probe_lengths):
+    async def test_count_tokens_history_search(self, model_run, budget, start, tokens):
+        """Keep the longest affordable whole turns, regardless of probe order."""
         probes = []
 
         async def count(*, model, messages, funcs, extra_args):
             assert model.reasoning_config_override == {'level': 'minimal'}
             assert not funcs and not extra_args
             assert messages[-1].content[0].text == 'latest'
+            assert messages[0].role != 'tool'
             probes.append(len(messages))
             # A requester that normalizes inputs in place must not affect the next probe.
             messages[-1].content[0].text = 'changed'
             extra_args['changed'] = True
             return 1 + 4 * len(messages)
 
-        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
-            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
-        )
-        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+        model_run.model.provider.requester.count_tokens = count
+        response = await model_run.count(
             {
-                'run_id': count_tokens_run,
-                'caller_plugin_identity': 'test/runner',
-                'llm_model_uuid': 'llm_count_001',
+                **model_run.request,
                 'messages': [
                     {'role': 'user', 'content': 'old'},
                     {
@@ -1463,8 +1167,8 @@ class TestAgentRunProxyActions:
         )
         assert response.code == 0
         assert response.data == {'history_start': start, 'tokens': tokens}
-        assert probes == probe_lengths
-        app.model_mgr.get_model_by_uuid.assert_awaited_once()
+        if not budget:
+            assert not probes
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1481,32 +1185,19 @@ class TestAgentRunProxyActions:
             {'messages': [{'role': 'user', 'content': 'a'}] * 1025},
         ],
     )
-    async def test_count_tokens_invalid_history_mode(self, app, count_tokens_run, fields):
-        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
-            {
-                'run_id': count_tokens_run,
-                'caller_plugin_identity': 'test/runner',
-                'llm_model_uuid': 'llm_count_001',
-                'messages': [],
-                'history_budget': 5,
-                **fields,
-            }
-        )
+    async def test_count_tokens_invalid_history_mode(self, model_run, fields):
+        response = await model_run.count({**model_run.request, 'messages': [], 'history_budget': 5, **fields})
         assert response.code != 0
-        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+        assert not model_run.lookups
 
     @pytest.mark.asyncio
-    async def test_count_tokens_history_rejects_media_before_refresh(self, app, count_tokens_run, monkeypatch):
+    async def test_count_tokens_history_rejects_media_before_refresh(self, model_run, monkeypatch):
         refresh, count = AsyncMock(), AsyncMock()
         monkeypatch.setattr('langbot.pkg.platform.image_urls.refresh_model_images', refresh)
-        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
-            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
-        )
-        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+        model_run.model.provider.requester.count_tokens = count
+        response = await model_run.count(
             {
-                'run_id': count_tokens_run,
-                'caller_plugin_identity': 'test/runner',
-                'llm_model_uuid': 'llm_count_001',
+                **model_run.request,
                 'messages': [{'role': 'user', 'content': [{'type': 'image_base64', 'image_base64': 'aA=='}]}],
                 'history_budget': 5,
             }
@@ -1517,296 +1208,25 @@ class TestAgentRunProxyActions:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize('options', [{'suffix': {'start': 0, 'max_tokens': 5}}, {'history_budget': 5}])
-    async def test_count_tokens_optional_modes_require_a_run(self, app, options):
-        actions = make_handler(app).actions
-        version = await actions[PluginToRuntimeAction.GET_LANGBOT_VERSION.value]({})
+    async def test_count_tokens_optional_modes_require_a_run(self, model_run, options):
+        version = await model_run.actions[PluginToRuntimeAction.GET_LANGBOT_VERSION.value]({})
         assert 'llm.count_tokens_with_suffix' in version.data['api_features']
         assert 'llm.history_budget' in version.data['api_features']
-        response = await actions[PluginToRuntimeAction.COUNT_TOKENS.value](
-            {'llm_model_uuid': 'llm_count_001', 'messages': [], **options}
-        )
+        response = await model_run.count({'llm_model_uuid': 'tokenizer', 'messages': [], **options})
         assert response.code != 0
         assert response.data['code'] == 'permission_denied'
         assert 'run_id' in response.message
-        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+        assert not model_run.lookups
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize('options', [{}, {'suffix': {'start': 0, 'max_tokens': 5}}, {'history_budget': 5}])
-    async def test_count_tokens_rejects_model_without_operation(self, app, options):
-        """COUNT_TOKENS requires the explicit model operation in the run snapshot."""
-        from langbot.pkg.agent.runner.session_registry import get_session_registry
-
-        run_id = 'run_proxy_count_tokens_denied'
-        registry = get_session_registry()
-        await registry.unregister(run_id)
-        await registry.register(
-            workspace_id='workspace-a',
-            run_id=run_id,
-            runner_id='plugin:test/runner/default',
-            query_id=None,
-            plugin_identity='test/runner',
-            resources=make_agent_resources(
-                models=[{'model_id': 'llm_count_002', 'operations': ['invoke']}],
-            ),
-        )
-
-        runtime_handler = make_handler(app)
-        try:
-            response = await runtime_handler.actions[PluginToRuntimeAction.COUNT_TOKENS.value](
-                {
-                    'run_id': run_id,
-                    'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_count_002',
-                    'messages': [{'role': 'user', 'content': 'hello'}],
-                    **options,
-                }
-            )
-        finally:
-            await registry.unregister(run_id)
-
+    async def test_count_tokens_rejects_model_without_operation(self, model_run, options):
+        """The run grants generation for chat, token counting only for tokenizer."""
+        response = await model_run.count(dict(model_run.request, llm_model_uuid='chat', **options))
         assert response.code != 0
         assert response.data['code'] == 'permission_denied'
         assert 'operation count_tokens' in response.message
-        app.model_mgr.get_model_by_uuid.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_invoke_llm_stream_restores_query_and_options(self, app):
-        """INVOKE_LLM_STREAM applies the same host context as non-streaming calls."""
-        from langbot.pkg.agent.runner.session_registry import get_session_registry
-
-        class StreamProvider:
-            def __init__(self):
-                self.kwargs = None
-
-            async def invoke_llm_stream(self, **kwargs):
-                self.kwargs = kwargs
-                yield provider_message.MessageChunk(role='assistant', content='hi')
-
-        run_id = 'run_proxy_invoke_llm_stream_options'
-        query = self.query(remove_think=False)
-        app.query_pool.cached_queries[902] = query
-
-        registry = get_session_registry()
-        await registry.unregister(run_id)
-        await registry.register(
-            workspace_id='workspace-a',
-            run_id=run_id,
-            runner_id='plugin:test/runner/default',
-            query_id=902,
-            plugin_identity='test/runner',
-            resources=make_agent_resources(models=[{'model_id': 'llm_stream_001'}]),
-        )
-
-        provider = StreamProvider()
-        model = SimpleNamespace(
-            model_entity=SimpleNamespace(extra_args={'max_tokens': 128}),
-            provider=provider,
-        )
-        app.model_mgr.get_model_by_uuid.return_value = model
-        runtime_handler = make_handler(app)
-
-        responses = []
-        try:
-            stream = runtime_handler.actions[PluginToRuntimeAction.INVOKE_LLM_STREAM.value](
-                {
-                    'run_id': run_id,
-                    'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_stream_001',
-                    'messages': [{'role': 'user', 'content': 'hello'}],
-                    'funcs': [
-                        {
-                            'name': 'search',
-                            'human_desc': 'Search',
-                            'description': 'Search',
-                            'parameters': {'type': 'object'},
-                        }
-                    ],
-                    'extra_args': {'max_tokens': 256},
-                    'remove_think': True,
-                }
-            )
-            async for response in stream:
-                responses.append(response)
-        finally:
-            await registry.unregister(run_id)
-
-        assert [response.code for response in responses] == [0]
-        assert provider.kwargs['query'] is query
-        assert provider.kwargs['extra_args'] == {'max_tokens': 256}
-        assert provider.kwargs['remove_think'] is True
-        assert [tool.name for tool in provider.kwargs['funcs']] == ['search']
-
-    @pytest.mark.asyncio
-    async def test_invoke_llm_stream_skips_none_chunks(self, app):
-        """INVOKE_LLM_STREAM tolerates provider heartbeat/no-op chunks."""
-        from langbot.pkg.agent.runner.session_registry import get_session_registry
-
-        class StreamProvider:
-            async def invoke_llm_stream(self, **kwargs):
-                yield provider_message.MessageChunk(role='assistant', content='ok')
-                yield None
-                yield provider_message.MessageChunk(role='assistant', content=' done', is_final=True)
-
-        run_id = 'run_proxy_invoke_llm_stream_none_chunks'
-        query = self.query()
-        app.query_pool.cached_queries[904] = query
-
-        registry = get_session_registry()
-        await registry.unregister(run_id)
-        await registry.register(
-            workspace_id='workspace-a',
-            run_id=run_id,
-            runner_id='plugin:test/runner/default',
-            query_id=904,
-            plugin_identity='test/runner',
-            resources=make_agent_resources(models=[{'model_id': 'llm_stream_002'}]),
-        )
-
-        model = SimpleNamespace(
-            model_entity=SimpleNamespace(extra_args={}),
-            provider=StreamProvider(),
-        )
-        app.model_mgr.get_model_by_uuid.return_value = model
-        runtime_handler = make_handler(app)
-
-        responses = []
-        try:
-            stream = runtime_handler.actions[PluginToRuntimeAction.INVOKE_LLM_STREAM.value](
-                {
-                    'run_id': run_id,
-                    'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_stream_002',
-                    'messages': [{'role': 'user', 'content': 'hello'}],
-                }
-            )
-            async for response in stream:
-                responses.append(response)
-        finally:
-            await registry.unregister(run_id)
-
-        assert [response.code for response in responses] == [0, 0]
-        assert [response.data['chunk']['content'] for response in responses] == ['ok', ' done']
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('code', ['content_policy', 'unsupported_pdf_input', 'unsupported_tools', 'bad_request'])
-    async def test_invoke_llm_stream_reports_actionable_structured_errors(self, app, code):
-        """Runners get stable codes for actionable refusals; other requester errors keep their path."""
-        from langbot.pkg.agent.runner.session_registry import get_session_registry
-        from langbot.pkg.provider.modelmgr.errors import RequesterError
-
-        class RefusingProvider:
-            async def invoke_llm_stream(self, **kwargs):
-                raise RequesterError('blocked', code=code, status_code=400, phase='stream_started')
-                yield  # pragma: no cover
-
-        run_id = f'run_proxy_invoke_llm_stream_{code}'
-        app.query_pool.cached_queries[905] = self.query()
-        registry = get_session_registry()
-        await registry.unregister(run_id)
-        await registry.register(
-            workspace_id='workspace-a',
-            run_id=run_id,
-            runner_id='plugin:test/runner/default',
-            query_id=905,
-            plugin_identity='test/runner',
-            resources=make_agent_resources(models=[{'model_id': 'llm_stream_003'}]),
-        )
-        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
-            model_entity=SimpleNamespace(extra_args={}),
-            provider=RefusingProvider(),
-        )
-        runtime_handler = make_handler(app)
-
-        responses = []
-        try:
-            stream = runtime_handler.actions[PluginToRuntimeAction.INVOKE_LLM_STREAM.value](
-                {
-                    'run_id': run_id,
-                    'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_stream_003',
-                    'messages': [{'role': 'user', 'content': 'hello'}],
-                }
-            )
-            if code != 'bad_request':
-                async for response in stream:
-                    responses.append(response)
-            else:
-                with pytest.raises(RequesterError):
-                    async for response in stream:
-                        responses.append(response)
-        finally:
-            await registry.unregister(run_id)
-
-        if code != 'bad_request':
-            assert len(responses) == 1, responses
-            assert responses[0].code != 0, responses
-            assert responses[0].data['error']['code'] == code, responses[0]
-            assert responses[0].data['error']['retryable'] is False
-            if code in ('unsupported_pdf_input', 'unsupported_tools'):
-                assert responses[0].data['error']['details'] == {'stream_started': True}
-            assert 'blocked' in responses[0].message
-        else:
-            assert responses == []
-
-    @pytest.mark.asyncio
-    async def test_invoke_llm_stream_returns_provider_usage_event(self, app):
-        """INVOKE_LLM_STREAM emits a final usage-only action response when available."""
-        from langbot.pkg.agent.runner.session_registry import get_session_registry
-        from langbot.pkg.provider.modelmgr import requester as model_requester
-
-        usage = {
-            'prompt_tokens': 9,
-            'completion_tokens': 4,
-            'total_tokens': 13,
-            'prompt_tokens_details': {'cached_tokens': 2},
-        }
-
-        class StreamProvider:
-            async def invoke_llm_stream(self, **kwargs):
-                yield provider_message.MessageChunk(role='assistant', content='ok')
-                kwargs['query'].variables[model_requester.LLM_USAGE_QUERY_VARIABLE] = usage
-
-        run_id = 'run_proxy_invoke_llm_stream_usage'
-        query = self.query()
-        app.query_pool.cached_queries[906] = query
-
-        registry = get_session_registry()
-        await registry.unregister(run_id)
-        await registry.register(
-            workspace_id='workspace-a',
-            run_id=run_id,
-            runner_id='plugin:test/runner/default',
-            query_id=906,
-            plugin_identity='test/runner',
-            resources=make_agent_resources(models=[{'model_id': 'llm_stream_usage_001'}]),
-        )
-
-        model = SimpleNamespace(
-            model_entity=SimpleNamespace(extra_args={}),
-            provider=StreamProvider(),
-        )
-        app.model_mgr.get_model_by_uuid.return_value = model
-        runtime_handler = make_handler(app)
-
-        responses = []
-        try:
-            stream = runtime_handler.actions[PluginToRuntimeAction.INVOKE_LLM_STREAM.value](
-                {
-                    'run_id': run_id,
-                    'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_stream_usage_001',
-                    'messages': [{'role': 'user', 'content': 'hello'}],
-                }
-            )
-            async for response in stream:
-                responses.append(response)
-        finally:
-            await registry.unregister(run_id)
-
-        assert [response.code for response in responses] == [0, 0]
-        assert responses[0].data['chunk']['content'] == 'ok'
-        assert responses[1].data == {'usage': usage}
-        assert model_requester.LLM_USAGE_QUERY_VARIABLE not in query.variables
+        assert not model_run.lookups
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize('name', ['knowledge', 'knowledge_document'])

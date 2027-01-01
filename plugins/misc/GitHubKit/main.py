@@ -511,6 +511,7 @@ class GitHubKitPlugin(BasePlugin):
             return self._err_msg(status, body)
         async with poller.lock:
             subs = await self._load_subs(poller.scope)
+            repo = _resolve_subscription_key(subs, repo, session_id)
             entry = subs.setdefault(repo, {"subscribers": {}, "last_event_id": None})
             if entry.get("last_event_id") is None:
                 st, ev, _ = await self._get(
@@ -543,6 +544,7 @@ class GitHubKitPlugin(BasePlugin):
         binding = poller.binding
         async with poller.lock:
             subs = await self._load_subs(poller.scope, binding)
+            repo = _resolve_subscription_key(subs, repo, session_id)
             entry = subs.get(repo)
             if not entry or session_id not in entry.get("subscribers", {}):
                 return self.t("unsub.not_subbed", repo=repo)
@@ -685,6 +687,24 @@ _REPO_LINK_PREFIX = re.compile(
     r"|(?:[^/@]+@)?(?:www\.)?github\.com[/:]",
     re.IGNORECASE,
 )
+
+
+def _resolve_subscription_key(subs: dict[str, Any], repo: str, session_id: str) -> str:
+    """Keep the stored spelling and cursor when a chat changes repository case."""
+    folded = repo.lower()
+    matches = [key for key in subs if key.lower() == folded]
+    if not matches:
+        return repo
+
+    # Older versions could register one chat under several spellings. Only
+    # reconcile this chat. Other subscribers may have different event cursors.
+    owned = [key for key in matches if session_id in subs[key].get("subscribers", {})]
+    for key in owned[1:]:
+        subscribers = subs[key]["subscribers"]
+        del subscribers[session_id]
+        if not subscribers:
+            del subs[key]
+    return owned[0] if owned else matches[0]
 
 
 def _norm_repo(repo: str) -> str:

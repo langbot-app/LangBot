@@ -127,6 +127,19 @@ async def test_event_logger_read_image_bytes_http_and_empty_fallback(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(('cursor', 'expected'), [(5, [3, 4]), (7, [])])
+async def test_stale_bot_log_cursor_returns_only_the_overlapping_history(cursor, expected):
+    # A page can keep the previous adapter's cursor after a restart resets the log.
+    logger, _ = _make_logger()
+    for index in range(5):
+        await logger.info(f'entry-{index}', no_throw=False)
+
+    page, total = await logger.get_logs(cursor, 3)
+    assert [entry.seq_id for entry in page] == expected
+    assert total == 5
+
+
+@pytest.mark.asyncio
 async def test_event_logger_get_logs_and_explicit_truncate():
     logger, storage_mgr = _make_logger()
 

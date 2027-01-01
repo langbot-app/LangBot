@@ -147,6 +147,8 @@ test('a cancelled native handshake cannot disable the replacement debug session'
       `http://127.0.0.1:${frontendPort}/home/pipelines?id=pipeline-workbench`,
     );
     const debug = page.getByRole('region', { name: 'Debug Chat' });
+    // This test boots a separate cold Vite server. Start the handshake check once the chat has mounted.
+    await expect(debug).toBeVisible({ timeout: 20000 });
     await expect.poll(() => authenticated).toEqual(['person']);
     await debug.getByRole('button', { name: 'Group Chat' }).click();
     await expect.poll(() => authenticated).toEqual(['person', 'group']);

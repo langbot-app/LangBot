@@ -1185,7 +1185,7 @@ function DynamicFormFieldList({
                       {extractI18nObject(config.description)}
                     </p>
                   )}
-                  <FormMessage />
+                  <FormMessage role="alert" />
                 </FormItem>
               );
             }}

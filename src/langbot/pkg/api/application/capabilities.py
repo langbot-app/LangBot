@@ -295,7 +295,10 @@ async def storage_set(ap, context, owner_type: str, owner: str, key: str, value_
     limit = storage_value_limit(ap)
     if len(value_base64) > 4 * ((limit + 2) // 3) + 4:
         raise CapabilityError(f'Binary storage value exceeds the {limit}-byte limit')
-    value = await asyncio.to_thread(base64.b64decode, value_base64)
+    try:
+        value = await asyncio.to_thread(base64.b64decode, value_base64, validate=True)
+    except ValueError as exc:
+        raise CapabilityError('Invalid Base64 storage value') from exc
     if len(value) > limit:
         raise CapabilityError(f'Binary storage value exceeds limit ({len(value)} > {limit} bytes)')
     db = ap.persistence_mgr.execute_async

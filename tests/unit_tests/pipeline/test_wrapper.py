@@ -1,675 +1,179 @@
-"""
-Unit tests for ResponseWrapper (wrapper) pipeline stage.
+"""Verify SDK replies and delivery diagnostics across the pipeline response boundary."""
 
-Tests cover:
-- MessageChain wrapping
-- Command response wrapping
-- Plugin response wrapping
-- Assistant response wrapping with content/tool_calls
-- Plugin event emission and INTERRUPT handling
-"""
-
-from __future__ import annotations
+from types import SimpleNamespace
 
 import pytest
-from unittest.mock import Mock, AsyncMock
-from importlib import import_module
+from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain, Plain
+from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, Message, MessageChunk, ToolCall
+from langbot_plugin.api.entities.builtin.provider.session import Session
+from langbot_plugin.api.entities.context import EventContext
 
-from tests.factories import (
-    FakeApp,
-    text_query,
-)
+from langbot.pkg.pipeline import pipelinemgr as _pipelines  # noqa: F401
+from langbot.pkg.pipeline import plugin_diagnostics
+from langbot.pkg.pipeline.entities import ResultType
+from langbot.pkg.pipeline.wrapper.wrapper import ResponseWrapper
+from tests.factories.message import group_text_query, text_chain, text_query
 
-import langbot_plugin.api.entities.builtin.platform.message as platform_message
-import langbot_plugin.api.entities.builtin.provider.session as provider_session
-from langbot_plugin.api.entities.builtin.provider.message import Message
+pytestmark = pytest.mark.asyncio
 
-
-def get_wrapper_module():
-    """Lazy import to avoid circular import issues."""
-    # Import pipelinemgr first to trigger stage registration
-    import_module('langbot.pkg.pipeline.pipelinemgr')
-    return import_module('langbot.pkg.pipeline.wrapper.wrapper')
+AUTHOR = {'author': 'tester', 'name': 'demo'}
+OBSERVER = {'author': 'observer', 'name': 'listener'}
+SOURCE = {'kind': 'reply_message_chain', 'plugin': AUTHOR}
 
 
-def get_entities_module():
-    """Lazy import for pipeline entities."""
-    return import_module('langbot.pkg.pipeline.entities')
+async def wrap(query, edit=None):
+    events = []
+    delivered = []
 
+    async def get_session(query):
+        return Session(
+            launcher_type=query.launcher_type,
+            launcher_id=query.launcher_id,
+            sender_id=query.sender_id,
+            use_prompt_name='default',
+            using_conversation=None,
+            conversations=[],
+        )
 
-def get_plugin_diagnostics_module():
-    """Lazy import for plugin diagnostic attribution helpers."""
-    return import_module('langbot.pkg.pipeline.plugin_diagnostics')
+    async def emit_event(event, bound_plugins):
+        # A plugin can return a different event object across the SDK boundary.
+        ctx = EventContext.model_validate(EventContext.from_event(event).model_dump())
+        events.append((ctx.event, bound_plugins))
+        if edit:
+            edit(ctx)
+        return ctx
 
-
-def make_wrapper_config():
-    """Create a pipeline config for wrapper tests."""
-    return {
-        'output': {
-            'misc': {
-                'at-sender': False,
-                'quote-origin': False,
-                'track-function-calls': False,
-            }
-        }
-    }
-
-
-def make_session():
-    """Create a valid Session object for tests."""
-    return provider_session.Session(
-        launcher_type=provider_session.LauncherTypes.PERSON,
-        launcher_id=12345,
-        sender_id=12345,
-        use_prompt_name='default',
-        using_conversation=None,
-        conversations=[],
+    app = SimpleNamespace(
+        sess_mgr=SimpleNamespace(get_session=get_session), plugin_connector=SimpleNamespace(emit_event=emit_event)
     )
-
-
-class TestResponseWrapperInit:
-    """Tests for ResponseWrapper initialization."""
-
-    @pytest.mark.asyncio
-    async def test_initialize_passes(self):
-        """Initialize should complete without error."""
-        wrapper = get_wrapper_module()
-
-        app = FakeApp()
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = {}
-
-        await stage.initialize(pipeline_config)
-
-
-class TestResponseWrapperMessageChain:
-    """Tests for MessageChain wrapping."""
-
-    @pytest.mark.asyncio
-    async def test_message_chain_direct_append(self):
-        """MessageChain in resp_messages should be directly appended."""
-        wrapper = get_wrapper_module()
-        entities = get_entities_module()
-
-        app = FakeApp()
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = make_wrapper_config()
-
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_messages = [platform_message.MessageChain([platform_message.Plain(text='response')])]
-        query.resp_message_chain = []
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        assert len(results) == 1
-        assert results[0].result_type == entities.ResultType.CONTINUE
-        assert [str(chain) for chain in results[0].new_query.resp_message_chain] == ['response']
-
-    @pytest.mark.asyncio
-    async def test_message_chain_direct_append_consumes_pending_plugin_source(self):
-        """MessageChain replies from earlier plugin events keep attribution."""
-        wrapper = get_wrapper_module()
-
-        app = FakeApp()
-        stage = wrapper.ResponseWrapper(app)
-        await stage.initialize(make_wrapper_config())
-
-        reply_chain = platform_message.MessageChain([platform_message.Plain(text='response')])
-        query = text_query('hello')
-        query.pipeline_config = make_wrapper_config()
-        query.resp_messages = [reply_chain]
-        query.resp_message_chain = []
-        plugin_diagnostics = get_plugin_diagnostics_module()
-        plugin_diagnostics.record_pending_plugin_response_source(
-            query,
-            reply_chain,
-            [
-                {
-                    'kind': 'reply_message_chain',
-                    'plugin': {'author': 'tester', 'name': 'demo'},
-                }
-            ],
-            [{'manifest': {'metadata': {'author': 'observer', 'name': 'not-reply-source'}}}],
-            'PersonNormalMessageReceived',
-        )
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        sources = plugin_diagnostics._get_response_sources(results[0].new_query, 0)
-        assert sources[0].plugin == {'author': 'tester', 'name': 'demo'}
-        assert sources[0].event_name == 'PersonNormalMessageReceived'
-        assert sources[0].is_approximate is False
-        assert '_plugin_response_sources' not in query.variables
-        assert '_plugin_pending_response_sources' not in query.variables
-
-
-class TestResponseWrapperCommand:
-    """Tests for command response wrapping."""
-
-    @pytest.mark.asyncio
-    async def test_command_response_prefix(self):
-        """Command response should have [bot] prefix."""
-        wrapper = get_wrapper_module()
-        entities = get_entities_module()
-
-        app = FakeApp()
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = make_wrapper_config()
-
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-
-        command_resp = Message(role='command', content='Help info')
-        query.resp_messages = [command_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        assert len(results) == 1
-        assert results[0].result_type == entities.ResultType.CONTINUE
-        assert [str(chain) for chain in query.resp_message_chain] == ['[bot] Help info']
-
-
-class TestResponseWrapperPlugin:
-    """Tests for plugin response wrapping."""
-
-    @pytest.mark.asyncio
-    async def test_plugin_response_direct(self):
-        """Plugin response should be wrapped without prefix."""
-        wrapper = get_wrapper_module()
-        entities = get_entities_module()
-
-        app = FakeApp()
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = make_wrapper_config()
-
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-
-        # Create a plugin response message
-        plugin_resp = Mock()
-        plugin_resp.role = 'plugin'
-        plugin_resp.get_content_platform_message_chain = Mock(
-            return_value=platform_message.MessageChain([platform_message.Plain(text='Plugin response')])
-        )
-        query.resp_messages = [plugin_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        assert len(results) == 1
-        assert results[0].result_type == entities.ResultType.CONTINUE
-        assert [str(chain) for chain in query.resp_message_chain] == ['Plugin response']
-
-
-class TestResponseWrapperAssistant:
-    """Tests for assistant response wrapping."""
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('streaming', [False, True])
-    @pytest.mark.parametrize('prevent_default', [False, True])
-    async def test_returned_response_context_controls_delivery(self, streaming, prevent_default):
-        """Legacy response hooks can replace or block the actual outgoing chain."""
-        from langbot_plugin.api.entities.context import EventContext
-        from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
-
-        app = FakeApp()
-        app.sess_mgr.get_session = AsyncMock(return_value=make_session())
-        observed_hooks = []
-
-        async def edit_response(event, bound_plugins):
-            observed_hooks.append(event.event_name)
-            ctx = EventContext.model_validate(EventContext.from_event(event).model_dump())
-            ctx.event.reply_message_chain = platform_message.MessageChain(
-                [
-                    platform_message.Plain(text='plugin reply'),
-                ]
-            )
-            if prevent_default:
-                ctx.prevent_default()
-            return ctx
-
-        app.plugin_connector.emit_event = AsyncMock(side_effect=edit_response)
-        stage = get_wrapper_module().ResponseWrapper(app)
-        query = text_query('hello')
-        query.pipeline_config = make_wrapper_config()
-        message_class = MessageChunk if streaming else Message
-        query.resp_messages = [message_class(role='assistant', content='model reply')]
-        query.resp_message_chain = []
-        await stage.initialize(query.pipeline_config)
-
-        results = [result async for result in stage.process(query, 'ResponseWrapper')]
-
-        assert observed_hooks == ['NormalMessageResponded']
-        if prevent_default:
-            assert results[0].result_type == get_entities_module().ResultType.INTERRUPT
-            assert query.resp_message_chain == []
+    stage = ResponseWrapper(app)
+    await stage.initialize(query.pipeline_config)
+    async for step in stage.process(query, 'ResponseWrapper'):
+        if step.result_type == ResultType.INTERRUPT:
+            delivered.append(None)
         else:
-            assert results[0].result_type == get_entities_module().ResultType.CONTINUE
-            assert [str(chain) for chain in query.resp_message_chain] == ['plugin reply']
+            assert step.result_type == ResultType.CONTINUE
+            delivered.append(str(step.new_query.resp_message_chain[-1]))
+    return delivered, events
 
-    @pytest.mark.asyncio
-    async def test_assistant_content_response(self):
-        """Assistant with content should emit event and wrap."""
-        wrapper = get_wrapper_module()
-        entities = get_entities_module()
 
-        app = FakeApp()
+async def delivery_failure(query, index):
+    reports = []
 
-        # Mock session manager to return a valid Session
-        session = make_session()
-        app.sess_mgr.get_session = AsyncMock(return_value=session)
+    async def notify_plugin_diagnostic(payload):
+        reports.append(payload)
 
-        # Mock plugin connector - normal event (not prevented)
-        mock_event_ctx = Mock()
-        mock_event_ctx.is_prevented_default = Mock(return_value=False)
-        mock_event_ctx.event = Mock()
-        mock_event_ctx.event.reply_message_chain = None
-        app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
+    app = SimpleNamespace(plugin_connector=SimpleNamespace(notify_plugin_diagnostic=notify_plugin_diagnostic))
+    await plugin_diagnostics.notify_response_delivery_failure(
+        app, query, index, query.resp_message_chain[index], RuntimeError('delivery failed')
+    )
+    return reports
 
-        stage = wrapper.ResponseWrapper(app)
 
-        pipeline_config = make_wrapper_config()
+@pytest.mark.parametrize(('role', 'expected'), [('command', '[bot] Help'), ('plugin', 'Help')])
+async def test_only_commands_get_the_bot_prefix(role, expected):
+    query = text_query(resp_messages=[Message(role=role, content='Help')], resp_message_chain=[])
+    assert await wrap(query) == ([expected], [])
 
-        await stage.initialize(pipeline_config)
 
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
+async def test_direct_reply_preserves_components_and_attributes_only_the_new_delivery():
+    previous = text_chain('older')
+    reply = MessageChain([Plain(text='Report'), File(name='report.txt', base64='YQ==')])
+    query = text_query(resp_messages=[previous, reply], resp_message_chain=[previous])
+    plugin_diagnostics.record_pending_plugin_response_source(
+        query, reply, [SOURCE], event_name='PersonNormalMessageReceived'
+    )
+    delivered, events = await wrap(query)
+    assert not events and delivered == [str(reply)]
+    assert query.resp_message_chain == [previous, reply]
+    assert await delivery_failure(query, 0) == []
+    reports = await delivery_failure(query, 1)
+    assert len(reports) == 1
+    report = reports[0]
+    assert report['plugin'] == AUTHOR
+    assert report['query']['event_name'] == 'PersonNormalMessageReceived'
+    assert report['details']['message_component_types'] == ['Plain', 'File']
+    assert 'attribution_warning' not in report['details']
+    assert '_plugin_response_sources' not in query.variables
+    assert '_plugin_pending_response_sources' not in query.variables
 
-        # Create assistant response with content
-        assistant_resp = Mock()
-        assistant_resp.role = 'assistant'
-        assistant_resp.content = 'Hello back!'
-        assistant_resp.tool_calls = None
-        assistant_resp.get_content_platform_message_chain = Mock(
-            return_value=platform_message.MessageChain([platform_message.Plain(text='Hello back!')])
+
+@pytest.mark.parametrize('message', [Message, MessageChunk])
+@pytest.mark.parametrize('prevent', [False, True])
+async def test_returned_context_controls_group_replies(message, prevent):
+    def edit(ctx):
+        ctx.event.reply_message_chain = text_chain('revised')
+        if prevent:
+            ctx.prevent_default()
+
+    query = group_text_query(
+        sender_id=123,
+        group_id=456,
+        resp_messages=[message(role='assistant', content='original')],
+        resp_message_chain=[],
+    )
+    object.__setattr__(query, '_listener_plugins', ['tester/demo'])
+    delivered, events = await wrap(query, edit)
+    assert len(events) == 1
+    event, listeners = events[0]
+    assert listeners == ['tester/demo']
+    assert (event.event_name, event.response_text, event.funcs_called) == ('NormalMessageResponded', 'original', [])
+    assert (event.launcher_type, event.launcher_id, event.sender_id) == ('group', 456, 123)
+    assert delivered == ([None] if prevent else ['revised'])
+    assert [str(chain) for chain in query.resp_message_chain] == ([] if prevent else ['revised'])
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+async def test_diagnostics_prefer_the_reply_author_and_label_legacy_fallback(legacy):
+    def replace(ctx):
+        ctx.event.reply_message_chain = text_chain('revised')
+        object.__setattr__(
+            ctx, '_emitted_plugins', [{'manifest': {'metadata': OBSERVER}, 'plugin_config': {'token': 'private-value'}}]
         )
-        query.resp_messages = [assistant_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        assert len(results) == 1
-        assert results[0].result_type == entities.ResultType.CONTINUE
-        assert [str(chain) for chain in query.resp_message_chain] == ['Hello back!']
-        app.plugin_connector.emit_event.assert_awaited_once()
-        event = app.plugin_connector.emit_event.await_args.args[0]
-        assert event.response_text == 'Hello back!'
-        assert event.funcs_called == []
-
-    @pytest.mark.asyncio
-    async def test_assistant_empty_content(self):
-        """Assistant with empty content should not emit event."""
-        wrapper = get_wrapper_module()
-
-        app = FakeApp()
-        app.plugin_connector.emit_event = AsyncMock()
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = make_wrapper_config()
-
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-
-        # Create assistant response with empty content
-        assistant_resp = Mock()
-        assistant_resp.role = 'assistant'
-        assistant_resp.content = None
-        assistant_resp.attachments = None
-        assistant_resp.tool_calls = None
-        query.resp_messages = [assistant_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        assert results == []
-        assert query.resp_message_chain == []
-        app.plugin_connector.emit_event.assert_not_called()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('activity', [None, True, False])
-    async def test_assistant_tool_calls(self, activity):
-        """Assistant with tool_calls should show function call message."""
-        wrapper = get_wrapper_module()
-        entities = get_entities_module()
-
-        app = FakeApp()
-
-        # Mock session manager to return a valid Session
-        session = make_session()
-        app.sess_mgr.get_session = AsyncMock(return_value=session)
-
-        # Mock plugin connector
-        mock_event_ctx = Mock()
-        mock_event_ctx.is_prevented_default = Mock(return_value=False)
-        mock_event_ctx.event = Mock()
-        mock_event_ctx.event.reply_message_chain = None
-        app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
-
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = make_wrapper_config()
-        pipeline_config['output']['misc']['track-function-calls'] = True
-        if activity is not None:
-            pipeline_config['output']['misc'].pop('track-function-calls')
-            pipeline_config['output']['misc']['activity-enabled'] = activity
-
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-
-        # Create assistant response with tool_calls
-        mock_tool_call = Mock()
-        mock_tool_call.function = Mock()
-        mock_tool_call.function.name = 'test_function'
-        other_tool_call = Mock()
-        other_tool_call.function.name = 'other_function'
-
-        assistant_resp = Mock()
-        assistant_resp.role = 'assistant'
-        assistant_resp.content = 'Processing...'
-        assistant_resp.tool_calls = [mock_tool_call, other_tool_call]
-        assistant_resp.get_content_platform_message_chain = Mock(
-            return_value=platform_message.MessageChain([platform_message.Plain(text='Processing...')])
-        )
-        query.resp_messages = [assistant_resp]
-
-        results = []
-        delivered = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-            delivered.append(str(query.resp_message_chain[-1]))
-
-        count = 2 if activity is None else 1
-        assert len(results) == count
-        for result in results:
-            assert result.result_type == entities.ResultType.CONTINUE
-        assert app.plugin_connector.emit_event.await_count == count
-        expected = ['Processing...']
-        if activity is None:
-            expected.append('Calling test_function, other_function...')
-        assert delivered == expected
-        events = [sent.args[0] for sent in app.plugin_connector.emit_event.await_args_list]
-        assert [event.response_text for event in events] == expected
-        assert [event.funcs_called for event in events] == [['test_function', 'other_function']] * count
-
-
-class TestResponseWrapperInterrupt:
-    """Tests for INTERRUPT behavior when plugin prevents default."""
-
-    @pytest.mark.asyncio
-    async def test_event_prevented_interrupts(self):
-        """Plugin event prevented should return INTERRUPT."""
-        wrapper = get_wrapper_module()
-        entities = get_entities_module()
-
-        app = FakeApp()
-
-        # Mock session manager to return a valid Session
-        session = make_session()
-        app.sess_mgr.get_session = AsyncMock(return_value=session)
-
-        # Mock plugin connector - event is prevented
-        mock_event_ctx = Mock()
-        mock_event_ctx.is_prevented_default = Mock(return_value=True)
-        app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
-
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = make_wrapper_config()
-
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-
-        # Create assistant response with content
-        assistant_resp = Mock()
-        assistant_resp.role = 'assistant'
-        assistant_resp.content = 'Hello!'
-        assistant_resp.tool_calls = None
-        assistant_resp.get_content_platform_message_chain = Mock(
-            return_value=platform_message.MessageChain([platform_message.Plain(text='Hello!')])
-        )
-        query.resp_messages = [assistant_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        assert len(results) == 1
-        assert results[0].result_type == entities.ResultType.INTERRUPT
-
-
-class TestResponseWrapperCustomReply:
-    """Tests for custom reply from plugin event."""
-
-    @pytest.mark.asyncio
-    async def test_custom_reply_chain_used(self):
-        """Plugin reply_message_chain should replace default."""
-        wrapper = get_wrapper_module()
-        entities = get_entities_module()
-
-        app = FakeApp()
-
-        # Mock session manager to return a valid Session
-        session = make_session()
-        app.sess_mgr.get_session = AsyncMock(return_value=session)
-
-        # Mock plugin connector with custom reply
-        custom_chain = platform_message.MessageChain([platform_message.Plain(text='Custom reply')])
-        mock_event_ctx = Mock()
-        mock_event_ctx.is_prevented_default = Mock(return_value=False)
-        mock_event_ctx.event = Mock()
-        mock_event_ctx.event.reply_message_chain = custom_chain
-        app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
-
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = make_wrapper_config()
-
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-
-        # Create assistant response
-        assistant_resp = Mock()
-        assistant_resp.role = 'assistant'
-        assistant_resp.content = 'Default reply'
-        assistant_resp.tool_calls = None
-        assistant_resp.get_content_platform_message_chain = Mock(
-            return_value=platform_message.MessageChain([platform_message.Plain(text='Default reply')])
-        )
-        query.resp_messages = [assistant_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        assert len(results) == 1
-        assert results[0].result_type == entities.ResultType.CONTINUE
-        # Custom chain should be in resp_message_chain
-        assert len(results[0].new_query.resp_message_chain) == 1
-        # Should be the custom chain
-        chain = results[0].new_query.resp_message_chain[0]
-        assert 'Custom reply' in str(chain)
-
-    @pytest.mark.asyncio
-    async def test_custom_reply_records_plugin_source(self):
-        """Plugin reply_message_chain should keep emitted plugin attribution."""
-        wrapper = get_wrapper_module()
-
-        app = FakeApp()
-        app.sess_mgr.get_session = AsyncMock(return_value=make_session())
-
-        custom_chain = platform_message.MessageChain([platform_message.Plain(text='Custom reply')])
-        mock_event_ctx = Mock()
-        mock_event_ctx.is_prevented_default = Mock(return_value=False)
-        mock_event_ctx.event = Mock()
-        mock_event_ctx.event.reply_message_chain = custom_chain
-        mock_event_ctx._emitted_plugins = [
-            {
-                'manifest': {'metadata': {'author': 'observer', 'name': 'not-reply-source'}},
-                'plugin_config': {'token': 'secret-token'},
-            },
-        ]
-        mock_event_ctx._response_sources = [
-            {
-                'kind': 'reply_message_chain',
-                'plugin': {'author': 'tester', 'name': 'demo'},
-            }
-        ]
-        app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
-
-        stage = wrapper.ResponseWrapper(app)
-        pipeline_config = make_wrapper_config()
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-        assistant_resp = Mock()
-        assistant_resp.role = 'assistant'
-        assistant_resp.content = 'Default reply'
-        assistant_resp.tool_calls = None
-        assistant_resp.get_content_platform_message_chain = Mock(
-            return_value=platform_message.MessageChain([platform_message.Plain(text='Default reply')])
-        )
-        query.resp_messages = [assistant_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        plugin_diagnostics = get_plugin_diagnostics_module()
-        sources = plugin_diagnostics._get_response_sources(results[0].new_query, 0)
-        assert sources[0].plugin == {'author': 'tester', 'name': 'demo'}
-        assert sources[0].event_name == 'NormalMessageResponded'
-        assert sources[0].is_approximate is False
-        assert 'secret-token' not in str(sources)
-        assert '_plugin_response_sources' not in query.variables
-
-    @pytest.mark.asyncio
-    async def test_custom_reply_falls_back_to_emitted_plugins_for_old_runtime(self):
-        """Older plugin runtimes without response_sources keep approximate attribution."""
-        wrapper = get_wrapper_module()
-
-        app = FakeApp()
-        app.sess_mgr.get_session = AsyncMock(return_value=make_session())
-
-        custom_chain = platform_message.MessageChain([platform_message.Plain(text='Custom reply')])
-        mock_event_ctx = Mock()
-        mock_event_ctx.is_prevented_default = Mock(return_value=False)
-        mock_event_ctx.event = Mock()
-        mock_event_ctx.event.reply_message_chain = custom_chain
-        mock_event_ctx._emitted_plugins = [
-            {'manifest': {'metadata': {'author': 'tester', 'name': 'demo'}}},
-        ]
-        app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
-
-        stage = wrapper.ResponseWrapper(app)
-        pipeline_config = make_wrapper_config()
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-        assistant_resp = Mock()
-        assistant_resp.role = 'assistant'
-        assistant_resp.content = 'Default reply'
-        assistant_resp.tool_calls = None
-        assistant_resp.get_content_platform_message_chain = Mock(
-            return_value=platform_message.MessageChain([platform_message.Plain(text='Default reply')])
-        )
-        query.resp_messages = [assistant_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        plugin_diagnostics = get_plugin_diagnostics_module()
-        sources = plugin_diagnostics._get_response_sources(results[0].new_query, 0)
-        assert sources[0].plugin == {'author': 'tester', 'name': 'demo'}
-        assert sources[0].is_approximate is True
-
-
-class TestResponseWrapperVariables:
-    """Tests for bound plugins variable."""
-
-    @pytest.mark.asyncio
-    async def test_bound_plugins_passed_to_event(self):
-        """_pipeline_bound_plugins should be passed to emit_event."""
-        wrapper = get_wrapper_module()
-        get_entities_module()
-
-        app = FakeApp()
-
-        # Mock session manager to return a valid Session
-        session = make_session()
-        app.sess_mgr.get_session = AsyncMock(return_value=session)
-
-        # Mock plugin connector
-        mock_event_ctx = Mock()
-        mock_event_ctx.is_prevented_default = Mock(return_value=False)
-        mock_event_ctx.event = Mock()
-        mock_event_ctx.event.reply_message_chain = None
-        app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
-
-        stage = wrapper.ResponseWrapper(app)
-
-        pipeline_config = make_wrapper_config()
-
-        await stage.initialize(pipeline_config)
-
-        query = text_query('hello')
-        query.pipeline_config = pipeline_config
-        query.resp_message_chain = []
-        object.__setattr__(query, '_listener_plugins', ['plugin1', 'plugin2'])
-
-        # Create assistant response
-        assistant_resp = Mock()
-        assistant_resp.role = 'assistant'
-        assistant_resp.content = 'Hello'
-        assistant_resp.tool_calls = None
-        assistant_resp.get_content_platform_message_chain = Mock(
-            return_value=platform_message.MessageChain([platform_message.Plain(text='Hello')])
-        )
-        query.resp_messages = [assistant_resp]
-
-        results = []
-        async for result in stage.process(query, 'ResponseWrapper'):
-            results.append(result)
-
-        # Check that bound_plugins was passed
-        emit_call = app.plugin_connector.emit_event.call_args
-        assert emit_call[0][1] == ['plugin1', 'plugin2']  # Second argument is bound_plugins
+        if not legacy:
+            object.__setattr__(ctx, '_response_sources', [SOURCE])
+
+    query = text_query(resp_messages=[Message(role='assistant', content='original')], resp_message_chain=[])
+    await wrap(query, replace)
+    reports = await delivery_failure(query, 0)
+    assert len(reports) == 1
+    report = reports[0]
+    assert report['plugin'] == (OBSERVER if legacy else AUTHOR)
+    assert report['query']['event_name'] == 'NormalMessageResponded'
+    assert report['details']['message_preview'] == 'revised'
+    assert ('attribution_warning' in report['details']) == legacy
+    assert 'private-value' not in str(report)
+    assert '_plugin_response_sources' not in query.variables
+
+
+@pytest.mark.parametrize('content', [None, ''])
+async def test_no_output_or_plugin_event_for_empty_replies(content):
+    query = text_query(resp_messages=[Message(role='assistant', content=content)], resp_message_chain=[])
+    assert await wrap(query) == ([], [])
+    assert query.resp_message_chain == []
+
+
+@pytest.mark.parametrize(
+    ('content', 'options', 'expected'),
+    [
+        ('Working', {}, ['Working']),
+        ('Working', {'track-function-calls': True}, ['Working', 'Calling lookup, summarize...']),
+        ('Working', {'track-function-calls': True, 'activity-enabled': True}, ['Working']),
+        ('Working', {'track-function-calls': True, 'activity-enabled': False}, ['Working']),
+        (None, {'track-function-calls': True, 'tool-call-hint': 'Using {tools}'}, ['Using lookup, summarize']),
+    ],
+)
+async def test_tool_notices_follow_output_settings_and_keep_function_order(content, options, expected):
+    tools = [
+        ToolCall(id=name, type='function', function=FunctionCall(name=name, arguments='{}'))
+        for name in ('lookup', 'summarize')
+    ]
+    query = text_query(
+        resp_messages=[Message(role='assistant', content=content, tool_calls=tools)],
+        resp_message_chain=[],
+        pipeline_config={'output': {'misc': options}},
+    )
+    delivered, events = await wrap(query)
+    assert delivered == expected
+    assert [event.response_text for event, _ in events] == expected
+    assert all(event.funcs_called == ['lookup', 'summarize'] for event, _ in events)

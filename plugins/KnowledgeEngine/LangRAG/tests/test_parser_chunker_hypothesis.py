@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from docx import Document
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import assume, example, given, settings, strategies as st
 import pymupdf as fitz
 
 from components.knowledge_engine.chunker import changed_chunks, chunk_text
@@ -101,6 +101,8 @@ class TextRoundTripTests(unittest.TestCase):
     @settings(max_examples=30, deadline=None)
     @given(documents, st.sampled_from(['utf-8-sig', 'utf-16', 'utf-32']), st.sampled_from(['txt', 'csv', 'unknown']))
     def test_signed_unicode_documents(self, source, encoding, suffix):
+        # A UTF-16 LE signature followed by NUL has the same bytes as a UTF-32 LE signature.
+        assume(encoding != 'utf-16' or not source.startswith('\x00'))
         parsed = asyncio.run(FileParser().parse(source.encode(encoding), f'document.{suffix}'))
         self.assertEqual(parsed, source)
 
