@@ -168,8 +168,7 @@ async def test_scan_uses_opencode_metadata():
     client.get.assert_awaited_once_with(BASE_URL + '/models', headers={'Authorization': 'Bearer oc_sk_test'})
     models = {model['id']: model for model in result['models']}
     assert set(models) == {'kimi-k3', 'glm-5.3', 'qwen3-embedding-8b'}
-    assert set(models['kimi-k3']['abilities']) == {'func_call', 'vision', 'reasoning'}
+    assert 'abilities' not in models['kimi-k3']
     assert models['kimi-k3']['context_length'] == 262144
-    assert 'func_call' in models['glm-5.3']['abilities']
-    assert 'vision' not in models['glm-5.3']['abilities']
+    assert 'abilities' not in models['glm-5.3']
     assert models['qwen3-embedding-8b']['type'] == 'embedding'

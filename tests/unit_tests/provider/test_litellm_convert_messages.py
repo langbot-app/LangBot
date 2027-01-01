@@ -60,23 +60,6 @@ def test_explicit_pdf_input_fails_instead_of_being_discarded(monkeypatch, pdf_da
     assert failure.value.code == 'unsupported_pdf_input'
 
 
-def test_explicit_pdf_ability_supports_verified_gateway_alias_without_guessing_metadata(monkeypatch, pdf_data_url):
-    req = _make_requester()
-
-    def unexpected_metadata_probe(*_args):
-        raise AssertionError('An explicit PDF declaration must not depend on alias metadata')
-
-    monkeypatch.setattr(req, '_safe_litellm_bool_helper', unexpected_metadata_probe)
-    message = provider_message.Message(
-        role='user',
-        content=[
-            provider_message.ContentElement.from_file_base64(pdf_data_url, 'report.pdf'),
-        ],
-    )
-    converted = req._convert_messages([message], model_name='verified-gateway-alias', pdf_input_declared=True)
-    assert converted[0]['content'] == [{'type': 'file', 'file': {'file_data': pdf_data_url, 'filename': 'report.pdf'}}]
-
-
 @pytest.mark.parametrize(
     'legacy_file',
     [

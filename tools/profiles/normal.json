@@ -21,18 +21,15 @@
       "base_url": "${embedding_base_url}", "api_keys": ["test-only"]
     }},
     {"id": "chat_model", "kind": "model", "type": "llm", "body": {
-      "name": "mock-chat", "provider_uuid": "${mock_provider}",
-      "abilities": ["func_call"], "context_length": 8192,
+      "name": "mock-chat", "provider_uuid": "${mock_provider}", "context_length": 8192,
       "extra_args": {"request_policy": {"retries": 0}}
     }},
     {"id": "box_model", "kind": "model", "type": "llm", "body": {
-      "name": "mock-box", "provider_uuid": "${mock_provider}",
-      "abilities": ["func_call"], "context_length": 8192,
+      "name": "mock-box", "provider_uuid": "${mock_provider}", "context_length": 8192,
       "extra_args": {"request_policy": {"retries": 0}}
     }},
     {"id": "rag_model", "kind": "model", "type": "llm", "body": {
-      "name": "mock-rag", "provider_uuid": "${mock_provider}",
-      "abilities": ["func_call"], "context_length": 8192,
+      "name": "mock-rag", "provider_uuid": "${mock_provider}", "context_length": 8192,
       "extra_args": {"request_policy": {"retries": 0}}
     }},
     {"id": "embedding_model", "kind": "model", "type": "embedding", "body": {

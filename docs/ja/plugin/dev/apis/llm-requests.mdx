@@ -56,7 +56,7 @@ Runner の `ctx.api.invoke_llm*` でも同じ `extra_args` を使えますが、
 
 ## 思考予算
 
-LiteLLM を使用するモデルの `count_tokens` は、生成時の思考能力の検証とは独立して入力メッセージとツールを数えます。応答の生成時には reasoning 能力と対応するレベルが引き続き検証されます。計数の成功は生成設定の有効性を保証しません。
+LiteLLM の `count_tokens` はメッセージとツールを数えます。生成時にはプロバイダーが対応する推論レベルを別途検証します。
 
 Runner 専用の `ctx.api.count_tokens_with_suffix` で、追加したメッセージが予算内に収まるか確認できます。対象モデルの既存の `count_tokens` 権限を使います。
 

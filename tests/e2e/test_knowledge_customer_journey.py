@@ -152,9 +152,8 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
         snapshot = post(f'plugins/{engine}/page-api', page_id='observability', endpoint='/snapshot', method='GET')
         return [event['knowledge_base_id_hash'] for event in snapshot['recent']['retrieval']]
 
-    def ask(name, question, *, supports_tools=True, enable_tools=True, bases=None, agent_config=None):
-        abilities = ['func_call'] if supports_tools else []
-        model = post('provider/models/llm', name=name, provider_uuid=provider, abilities=abilities)['uuid']
+    def ask(name, question, *, enable_tools=True, bases=None, agent_config=None):
+        model = post('provider/models/llm', name=name, provider_uuid=provider)['uuid']
         config = {
             'model': {'primary': model},
             'knowledge-bases': bases or [kb],
@@ -196,12 +195,12 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
     local = next(row['request'] for row in backend.records() if row['request'].get('model') == 'local-tools')
     names = {tool['function']['name'] for tool in local['tools']}
     assert {'knowledge', 'knowledge_document'} <= names
-    assert 'NO_LOOKUP' in ask('no-lookup', question, supports_tools=False)
+    assert 'NO_LOOKUP' in ask('no-lookup', question)
     assert 'ONE_SEARCH' in ask('once', question, agent_config={})
     assert 'DISABLED' in ask('disabled', question)
-    assert current in ask('text-only-model', question, supports_tools=False)
+    assert current in ask('text-only-model', question)
     assert current in ask('tool-disabled', question, enable_tools=False)
-    assert current in ask('agent-support', question, supports_tools=False)
+    assert current in ask('agent-support', question)
     rows = backend.records(expected=15)
     assert len(rows) == 15 and all(row['path'] == '/v1/chat/completions' and row['status'] == 200 for row in rows)
     for row in rows:
@@ -292,7 +291,7 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
             {'expect_tool_output': revised, 'content': 'SCHEDULED_POLICY_OK'},
         ]
     }
-    model = post('provider/models/llm', name='scheduled-policy', provider_uuid=provider, abilities=[])['uuid']
+    model = post('provider/models/llm', name='scheduled-policy', provider_uuid=provider)['uuid']
     with vendor_server() as (url, vendor):
         bot = create_route(
             client,

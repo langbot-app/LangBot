@@ -117,33 +117,15 @@ class PreProcessor(stage.PipelineStage):
             pass
         return ToolManager.tools_from_catalog(catalog)
 
-    def _runner_accepts_multimodal_input(self, descriptor: RunnerDescriptor | None) -> bool:
-        if descriptor is None:
-            return True
-        return descriptor.capabilities.multimodal_input
-
-    def _model_supports_vision(self, llm_model: typing.Any | None) -> bool:
-        if not llm_model:
-            return False
-        abilities = getattr(getattr(llm_model, 'model_entity', None), 'abilities', [])
-        return 'vision' in (abilities or [])
-
-    def _should_keep_image_inputs(
-        self,
-        descriptor: RunnerDescriptor | None,
-        uses_host_models: bool,
-        llm_model: typing.Any | None,
-    ) -> bool:
-        if not self._runner_accepts_multimodal_input(descriptor):
-            return False
-        if uses_host_models:
-            return self._model_supports_vision(llm_model)
-        return True
-
     def _strip_images_from_history(self, query: pipeline_query.Query) -> None:
-        for msg in query.messages:
+        for index, msg in enumerate(query.messages):
             if isinstance(msg.content, list):
-                msg.content = [elem for elem in msg.content if elem.type != 'image_url']
+                content = [elem for elem in msg.content if elem.type not in ('image_url', 'image_base64')]
+                if len(content) != len(msg.content):
+                    # The conversation still owns the original message and its media.
+                    query.messages[index] = msg.model_copy(
+                        update={'content': content or '[Previous image. Ask the user to reattach it if needed.]'}
+                    )
 
     def _has_declared_db_engine(self) -> bool:
         persistence_mgr = getattr(self.ap, 'persistence_mgr', None)
@@ -334,17 +316,12 @@ class PreProcessor(stage.PipelineStage):
             workspace_id=query.workspace_uuid,
         )
 
-        primary_supports_tools = bool(
-            llm_model and uses_host_tools and 'func_call' in (llm_model.model_entity.abilities or [])
-        )
         if uses_host_models:
             query.use_funcs = []
             if llm_model:
                 query.use_llm_model_uuid = llm_model.model_entity.uuid
 
-        if uses_host_tools and (
-            not uses_host_models or primary_supports_tools or query.variables.get('_fallback_model_uuids')
-        ):
+        if uses_host_tools:
             query.use_funcs = await self._resolve_host_tools(
                 query,
                 runner_config,
@@ -380,8 +357,8 @@ class PreProcessor(stage.PipelineStage):
         }
         query.variables.update(variables)
 
-        keep_image_inputs = self._should_keep_image_inputs(descriptor, uses_host_models, llm_model)
-        if not keep_image_inputs:
+        # The Host only sends media selected in this turn. External Runners retain their protocol.
+        if uses_host_models or (descriptor is not None and not descriptor.capabilities.multimodal_input):
             self._strip_images_from_history(query)
 
         quote_msg = query.pipeline_config['trigger'].get('misc', {}).get('combine-quote-message', False)

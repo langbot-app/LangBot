@@ -94,7 +94,17 @@ The saved ID determines the transport. A `plugin:` binding continues to use the 
 
 ### Rolling back Core
 
-Record the original schema revision and back up the database and plugin packages before upgrading. Rolling back the AgenticRAG configuration restores business data only. With all writers stopped, restore the matching schema before starting an older Core that cannot read revision `0082_runtime_pairing`. The upgrade regression exercises Alembic downgrade to the recorded revision on a database without paired machines. Revoke all paired credentials before downgrade. Revoked devices disappear from inventory. Their ownership records reserve the old IDs against manual registration until downgrade. The migration still rejects active, pending or missing credentials. In that case use a coordinated pre-upgrade backup and explicitly account for subsequent writes. Do not stamp an old revision onto a newer schema.
+Record the original schema revision and back up the database and plugin packages before upgrading. Rolling back the AgenticRAG configuration restores business data only. Stop all writers and restore the matching schema before starting an older Core.
+
+Revision `0083_merge_runtime_models` joins two previously deployed branches. To roll back to exactly one parent, name the branch to remove. Targeting either parent ID directly leaves two heads that an older Core cannot read.
+
+| Required schema | Alembic downgrade target |
+| --- | --- |
+| `0082_drop_model_abilities` | `0082_runtime_pairing@0081_editor_revisions` |
+| `0082_runtime_pairing` | `0082_drop_model_abilities@0081_editor_revisions` |
+| `0081_editor_revisions` or earlier | The recorded revision |
+
+Before removing runtime pairing, revoke all paired credentials. Revoked devices disappear from inventory, and their ownership records reserve the IDs until downgrade. Active, pending and missing credentials block this downgrade. Reverting model flag removal restores the column with empty lists. To recover previous flags or an incomplete pairing, restore a coordinated backup and account for subsequent writes. Verify the single expected revision before restarting. Never stamp an older revision onto a newer schema.
 
 ## Run operations
 

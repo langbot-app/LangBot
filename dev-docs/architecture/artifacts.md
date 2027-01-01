@@ -83,7 +83,7 @@ For runs with multiple exclusively Host-bound inputs, the Host offers `input_att
 
 Before the run starts, admitted consumers share a pending snapshot keyed by the private upload object. Each event rechecks sender and Workspace access. The cache holds bytes only, with the same process budget as run reads. Owner expiry still denies a warm dispatch. Dropping the marker or reaching the 120-second memory deadline releases the pending bytes independently of persistent retention. After successful binding the Host transfers eligible bytes to the run budget and cancels pending cleanup. Reads in that run use its live binding even if a delivery callback populated the cache. An unchanged plugin round trip restores the private link by position and exact payload. An edited component follows ordinary platform rules. Raw Runner responses still use the existing Base64 protocol.
 
-Structured reads use `auto`, `text`, `native` or `pages`, zero-based text `offset`, `max_chars` (8192 default, 16384 maximum), and one-based PDF `page_start`/`page_end` (at most ten pages). Results identify truncation and continuation offsets/pages. Auto mode returns structured images and UTF-8 text, and extracts PDF text. PDF text explicitly excludes images, layout and OCR. Native mode returns structured image/PDF content for a supporting provider; unsupported models fail visibly. Pages mode currently fails explicitly rather than implying that page rendering occurred. Raw bytes and structured content are returned only after source authorization; metadata and retained history do not contain base64 payloads.
+Structured reads use `auto`, `text`, `native` or `pages`, zero-based text `offset`, `max_chars` (8192 default, 16384 maximum), and one-based PDF `page_start`/`page_end` (at most ten pages). Results identify truncation and continuation offsets/pages. Auto mode returns structured images and UTF-8 text, and extracts PDF text. PDF text explicitly excludes images, layout and OCR. Native mode returns structured image or PDF content. The requester checks native PDF support when building the model request. Pages mode currently fails explicitly rather than implying that page rendering occurred. Raw bytes and structured content are returned only after source authorization; metadata and retained history do not contain base64 payloads.
 
 ### Adding a file consumer
 
@@ -133,7 +133,11 @@ Errors: missing, deleted and unauthorized asset IDs return 404 without disclosin
 
 ## Acceptance
 
-Native PDF uses LiteLLM capability metadata or the administrator's explicit `pdf_input` model ability for a provider-confirmed alias. Unknown capability without that declaration fails explicitly. Content reads charge source materialization once per attachment, and separately cap cumulative returned content at the run read budget; the legacy raw-byte API continues to charge each full read.
+The LiteLLM requester requires positive metadata for native PDF input in both token counting and generation. A negative or unknown result raises `unsupported_pdf_input` locally. For remote refusals the requester maps HTTP 400, 415 or 422 with the explicit upstream code `unsupported_pdf_input` to the same error. A generic bad request does not trigger PDF recovery.
+
+Before any output (including reasoning), LocalAgent can retry once per run on the same model with bounded, nonempty text. The sole native PDF in the request must map to a live authorized attachment read and its tool call in that run. A restored summary alone never authorizes another read. Direct model calls from plugins and pipelines have no automatic text retry.
+
+Content reads charge source materialization once per attachment, and separately cap cumulative returned content at the run read budget; the legacy raw-byte API continues to charge each full read.
 
 Exercise authenticated HTTP and MCP against real persistence: byte-for-byte upload/download and digest, principal and Workspace isolation, limited permissions, expiry, retain/release/delete, malformed and excessive inputs, cancellation, GC concurrency and cleanup failure. PostgreSQL/MinIO acceptance includes restricted-role RLS and a second Core/restart reading persistent assets without shared cache roots. See [cross-component testing](../CROSS_COMPONENT_TESTING.md). A successful base64 transfer does not establish model understanding of an image or PDF.
 
@@ -192,7 +196,7 @@ and media payload bytes. Every continuation reauthorizes the source even when
 its materialization was previously charged. The legacy text path is unchanged.
 Structured binary results must go through the shared Artifact reader and existing
 model content adapters; a base64-bearing ordinary string is not model media input.
-Native PDF capability checks and the lack of page rendering remain unchanged.
+PDF page rendering remains unavailable.
 See the [phase-four acceptance handoff](../review/artifact-phase4/README.md) for
 verification boundaries; documented behavior alone is not acceptance evidence.
 

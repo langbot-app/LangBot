@@ -418,9 +418,6 @@ class AgentRunOrchestrator:
         if lookup_enabled:
             if binding.runner_config.get('knowledge-auto-retrieve') is False:
                 extra = [*(extra or []), {'role': 'system', 'content': GUIDANCE}]
-            for hints in context['runtime']['metadata'].get('model_contexts', {}).values():
-                if hints.get('supports_tools') is False:
-                    hints['tool_names'] = [LOOKUP]
         prompt_extensions = snapshot_turn_context(
             query_variables if binding.processor_type == 'pipeline' else {}, extra
         )

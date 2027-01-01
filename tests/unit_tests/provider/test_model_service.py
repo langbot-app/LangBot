@@ -20,7 +20,6 @@ def test_runtime_llm_model_data_preserves_uuid_after_update_payload_uuid_removed
     update_payload = {
         'name': 'Qwen3.5-27B',
         'provider_uuid': 'provider-uuid',
-        'abilities': [],
         'extra_args': {},
     }
 
@@ -165,7 +164,6 @@ async def test_updated_llm_model_immediately_refreshes_runtime_cache():
             uuid=model_uuid,
             name='old-qwen-name',
             provider_uuid=provider_uuid,
-            abilities=[],
             extra_args={},
         ),
         provider=runtime_provider,
@@ -184,7 +182,6 @@ async def test_updated_llm_model_immediately_refreshes_runtime_cache():
             'workspace_uuid': workspace_uuid,
             'name': 'old-qwen-name',
             'provider_uuid': provider_uuid,
-            'abilities': [],
             'context_length': None,
             'extra_args': {},
             'prefered_ranking': 0,
@@ -196,7 +193,6 @@ async def test_updated_llm_model_immediately_refreshes_runtime_cache():
         {
             'name': 'Qwen3.5-27B',
             'provider_uuid': provider_uuid,
-            'abilities': [],
             'extra_args': {},
         },
     )

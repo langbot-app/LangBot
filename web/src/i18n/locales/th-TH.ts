@@ -1676,7 +1676,6 @@ const thTH = {
     modelName: 'ชื่อโมเดล',
     modelProvider: 'ผู้ให้บริการโมเดล',
     modelBaseURL: 'URL พื้นฐาน',
-    modelAbilities: 'ความสามารถของโมเดล',
     saveSuccess: 'บันทึกสำเร็จ',
     saveError: 'บันทึกล้มเหลว: ',
     createSuccess: 'สร้างสำเร็จ',
@@ -1697,10 +1696,6 @@ const thTH = {
     scanURLDescription:
       'กรอกปลายทางรายการโมเดลจริงเมื่อการสแกนโมเดลไม่ได้ใช้ที่อยู่เดียวกับการเรียกใช้โมเดล',
     apiKey: 'API Key',
-    abilities: 'ความสามารถ',
-    selectModelAbilities: 'เลือกความสามารถของโมเดล',
-    visionAbility: 'ความสามารถด้านภาพ',
-    functionCallAbility: 'การเรียกฟังก์ชัน',
     reasoningAbility: 'ความสามารถในการให้เหตุผล',
     reasoningLevel: 'ระดับการให้เหตุผล',
     reasoningLevels: {

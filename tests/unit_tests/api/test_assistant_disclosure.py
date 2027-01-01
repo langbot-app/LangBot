@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from langbot.pkg.api.application.api import ApplicationAPI
-from langbot.pkg.api.http.authz import Permission
+from langbot.pkg.api.http.authz import Permission, PermissionDeniedError
 from langbot.pkg.api.http.context import (
     PrincipalContext,
     PrincipalType,
@@ -36,6 +36,7 @@ from langbot.pkg.api.http.service.assistant_tools import (
     SANDBOX_TOOLS,
     TOOLS,
     tool_definitions,
+    validate_proposal,
 )
 from langbot.pkg.operation_trace.service import WorkspaceSettingsService
 from langbot.pkg.api.http.service.pipeline import PipelineService
@@ -109,12 +110,13 @@ def mock_app():
 # 1. 工具名不重复
 def test_tool_names_not_duplicated():
     ctx = make_context(manage=True, audit=True)
-    defs = tool_definitions(ctx, sandbox=True)
+    defs = tool_definitions(ctx, sandbox=True, attachments=True)
     names = [tool.name for tool in defs]
 
     assert len(names) == len(set(names)), f'Tool names contain duplicates: {names}'
     assert set(names) == set(TOOLS)
     assert set(TOOLS) == {
+        'langbot_read_input_attachment',
         'workspace_search',
         'workspace_describe',
         'workspace_call',
@@ -134,6 +136,15 @@ def test_tool_names_not_duplicated():
         *SANDBOX_TOOLS,
     }
     assert SANDBOX_TOOLS.isdisjoint(tool.name for tool in tool_definitions(ctx))
+    assert 'langbot_read_input_attachment' not in {tool.name for tool in tool_definitions(ctx)}
+
+
+def test_attachment_read_requires_runtime_permission_even_with_a_valid_ref():
+    ctx = SimpleNamespace(workspace=SimpleNamespace(permissions={Permission.RESOURCE_VIEW}))
+    name = 'langbot_read_input_attachment'
+    assert name not in {tool.name for tool in tool_definitions(ctx, attachments=True)}
+    with pytest.raises(PermissionDeniedError):
+        validate_proposal(None, ctx, name, {'ref': 'current'}, attachments={'current': {}})
 
 
 def test_saving_a_workflow_is_always_confirmed():
@@ -459,7 +470,7 @@ async def assistant_env(tmp_path, mock_app):
     provider = SimpleNamespace(invoke_llm=AsyncMock())
     model = SimpleNamespace(
         provider=provider,
-        model_entity=SimpleNamespace(name='test-model', abilities=['func_call'], extra_args={}),
+        model_entity=SimpleNamespace(name='test-model', extra_args={}),
     )
     mock_app.space_service = SimpleNamespace(get_recommended_assistant_model=AsyncMock(return_value={'uuid': 'model'}))
     mock_app.model_mgr = SimpleNamespace(get_model_by_uuid=AsyncMock(return_value=model))

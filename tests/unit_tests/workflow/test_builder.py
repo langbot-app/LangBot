@@ -55,8 +55,8 @@ def ap():
             get_llm_models=AsyncMock(
                 return_value=[
                     # Listed, but no LangBot account is connected.
-                    {'uuid': 'space', 'abilities': ['func_call'], 'provider': {'requester': builder.LANGBOT_MODELS}},
-                    {'uuid': 'm1', 'abilities': ['func_call'], 'provider': {'requester': 'openai'}},
+                    {'uuid': 'space', 'provider': {'requester': builder.LANGBOT_MODELS}},
+                    {'uuid': 'm1', 'provider': {'requester': 'openai'}},
                 ]
             ),
         ),

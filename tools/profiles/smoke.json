@@ -55,9 +55,6 @@
       "body": {
         "name": "mock-smoke-unicode",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -73,9 +70,6 @@
       "body": {
         "name": "mock-slow-stream",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -91,9 +85,6 @@
       "body": {
         "name": "mock-401",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -109,9 +100,6 @@
       "body": {
         "name": "mock-429",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -127,9 +115,6 @@
       "body": {
         "name": "mock-503",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -145,9 +130,6 @@
       "body": {
         "name": "mock-smoke-exec-error",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -163,9 +145,6 @@
       "body": {
         "name": "mock-smoke-parallel-tools",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -181,9 +160,6 @@
       "body": {
         "name": "mock-smoke-export-unicode",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -199,9 +175,6 @@
       "body": {
         "name": "mock-smoke-rag-other",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -217,9 +190,6 @@
       "body": {
         "name": "mock-chat",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -235,9 +205,6 @@
       "body": {
         "name": "mock-smoke-box",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -253,9 +220,6 @@
       "body": {
         "name": "mock-smoke-export",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -271,9 +235,6 @@
       "body": {
         "name": "mock-rag",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {

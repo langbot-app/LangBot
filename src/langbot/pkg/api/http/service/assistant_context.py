@@ -16,10 +16,47 @@ def _size(messages):
     return sum(len(json.dumps(message, ensure_ascii=False, default=str)) for message in messages)
 
 
+def current_attachments(messages):
+    """Approvals can resume a request, but a new user message always supersedes its files."""
+    for message in reversed(messages):
+        if message['role'] == 'user':
+            return message.get('input_attachments', {})
+    return {}
+
+
+def attachment_info(ref, item):
+    return {'ref': ref, 'name': item['name'], 'mime_type': item['mime_type']}
+
+
+async def read_attachment(ap, ref, item):
+    """Only the caller's next provider request gets the payload, never the saved tool result."""
+    parts = [{'type': 'text', 'text': f'Attachment {ref}:'}]
+    if item['mime_type'].startswith('image/'):
+        image = await ap.storage_mgr.media_cache.internalize_chain_dump(item['body'])
+        url = (image.get('image_url') or {}).get('url') or ''
+        if not url.startswith(f'data:{item["mime_type"]};base64,'):
+            raise ValueError('Attachment image unavailable')
+        parts.append({'type': 'image_url', 'image_url': {'url': url}})
+    else:
+        parts.append({'type': 'text', 'text': item['body']})
+    return parts
+
+
 def _for_model(message):
     """A stored message as the model reads it: with the page it was sent from, without record marks."""
-    if 'turn' in message:
-        message = {key: value for key, value in message.items() if key != 'turn'}
+    if 'turn' in message or 'input_attachments' in message:
+        message = {key: value for key, value in message.items() if key not in ('turn', 'input_attachments')}
+    if message['role'] == 'user' and isinstance(message.get('content'), list):
+        # Older assistant history stored inline document extracts and cached images as message parts.
+        texts = []
+        for part in message['content']:
+            if part.get('type') != 'text' or not part.get('text'):
+                continue
+            text = part['text']
+            if text.startswith('\n\nExtracted text from attachment '):
+                text = text.partition(':\n')[0]
+            texts.append(text)
+        message = {**message, 'content': '\n'.join(texts)}
     if not message.get('page') or not isinstance(message.get('content'), str):
         return message
     return {**message, 'content': f'{message["page"]}\n\n{message["content"]}'}
@@ -135,4 +172,9 @@ def model_context(messages):
                 if isinstance(content, str):
                     context.append(Message(role='user', content=content[:1000]))
     context.extend(Message.model_validate(message) for group in selected for message in group)
+    if active := current_attachments(messages):
+        # The latest user message survives compaction, but its text may have been shortened.
+        latest = next(message for message in reversed(context) if message.role == 'user')
+        refs = [attachment_info(ref, item) for ref, item in active.items()]
+        latest.content = f'{latest.content}\nAttachments: {json.dumps(refs, ensure_ascii=False)}'
     return context

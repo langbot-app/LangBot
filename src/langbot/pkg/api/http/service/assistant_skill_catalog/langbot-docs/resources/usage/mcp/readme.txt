@@ -2,7 +2,7 @@
 
 > Connect MCP (Model Context Protocol) servers to LangBot to extend your AI bot with external tools and data sources.
 
-LangBot can call tools from MCP servers. Once an MCP server is added, the built-in Agent — with tool use enabled on its model — can invoke those tools during a conversation.
+LangBot can call tools from MCP servers. Once an MCP server is added, the built-in Agent — with a model that supports tool calls — can invoke those tools during a conversation.
 If a tool succeeds with an empty `content` array, LangBot passes any `structuredContent` object to the Agent as JSON text. When `content` contains blocks, LangBot uses only those blocks to avoid duplicating the result.
   Install from LangBot Space (https://space.langbot.app) for the smoothest setup — listed MCPs are pre-configured and ready to use.
   You can also fetch from ModelScope (https://modelscope.cn/mcp), mcp.so (https://mcp.so), or composio.dev (https://composio.dev/toolkits), then add them manually as shown below.
@@ -13,7 +13,7 @@ If a tool succeeds with an empty `content` array, LangBot passes any `structured
 | Remote (`mode: "remote"`) | Remote MCP service — just paste the URL | LangBot connects to the remote URL directly and auto-detects the transport (tries Streamable HTTP first, falls back to SSE) — no need to choose by hand |
 | Local / stdio (`mode: "stdio"`) | MCP server launched by a local command | Only available when Box Runtime is up |
 Earlier versions split the remote mode into separate `http` (Streamable HTTP) and `sse` options; these are now unified into a single `remote` mode, with the transport auto-detected by the backend. Existing `http` / `sse` rows in the database are normalized to `remote` on upgrade, and their connection args (URL, headers, timeout) are preserved unchanged.
-MCP tools require the Chat to use the **built-in Agent**, with a model that has **tool use enabled** — see Models. External runners (Dify, n8n, Langflow, Coze, etc.) use their own tool mechanisms.
+MCP tools require the Chat to use the **built-in Agent**, with a model that supports **tool use** — see Models. External runners (Dify, n8n, Langflow, Coze, etc.) use their own tool mechanisms.
 
 ## Installing an MCP Server
 
@@ -78,4 +78,4 @@ You can attach an icon (PNG, JPEG, WebP or GIF, up to 2 MB), which appears once 
 | stdio MCP stuck connecting | Box Runtime status; `startup_timeout_sec` may be too short |
 | Dependency install fails | Sandbox network permission; package name and arguments are correct |
 | Legacy `box.host_path` error | Remove `box.host_path` and switch to `npx` / `uvx` or a remote HTTP/SSE MCP server |
-| Agent doesn't see MCP tools | Chat uses built-in Agent; model has tool use enabled; MCP is bound on the Chat |
+| Agent doesn't see MCP tools | Chat uses built-in Agent; model supports tool calls; MCP is bound on the Chat |

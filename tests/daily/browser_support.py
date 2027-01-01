@@ -58,6 +58,6 @@ def add_chat_model(client, provider, name, *, extra_args=None):
     return api(
         client.post(
             '/api/v1/provider/models/llm',
-            json={'name': name, 'provider_uuid': provider, 'abilities': [], 'extra_args': extra_args or {}},
+            json={'name': name, 'provider_uuid': provider, 'extra_args': extra_args or {}},
         )
     )['uuid']

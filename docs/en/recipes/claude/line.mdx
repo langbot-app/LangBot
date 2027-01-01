@@ -21,7 +21,7 @@ LINE calls a webhook, so LangBot needs a public HTTPS URL. LangBot Cloud include
 
 1. Create an API key in the Anthropic console.
 2. In LangBot, open **Models**, add an LLM model with the provider set to Anthropic, then paste the API key and the model ID.
-3. Enable **Tool Use** if the model supports function calling; MCP tools, Skills and the sandbox need it.
+3. For MCP, Skills and sandbox tools, choose a model that supports tool calls and grant the Agent access.
 4. Keep the provider's default request URL unless you use a gateway. Use a current Claude model ID from Anthropic's documentation.
 
 ## 2. Create a Chat
@@ -48,7 +48,7 @@ Add the official account as a friend with its QR code and send a message.
 
 ## Troubleshooting
 
-- The agent never calls tools: enable **Tool Use** on the model.
+- If the Agent never calls tools, check its grants and provider support.
 - Webhook verification fails: check the URL and that HTTPS works from the public internet.
 - No replies: turn off LINE's auto-reply messages in the Official Account Manager so they do not answer instead of the bot.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.

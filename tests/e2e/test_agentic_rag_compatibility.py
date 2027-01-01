@@ -69,7 +69,7 @@ def test_third_party_lookup_and_native_search(runner_client, runner_e2e_tmpdir, 
         base_url=backend.base_url,
         api_keys=['fixture'],
     )['uuid']
-    model = post('provider/models/llm', name='coexist', provider_uuid=provider, abilities=['func_call'])['uuid']
+    model = post('provider/models/llm', name='coexist', provider_uuid=provider)['uuid']
     bot = create_route(
         client,
         'coexist',

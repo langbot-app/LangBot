@@ -1722,7 +1722,6 @@ const ruRU = {
     modelName: 'Название модели',
     modelProvider: 'Провайдер модели',
     modelBaseURL: 'Базовый URL',
-    modelAbilities: 'Возможности модели',
     saveSuccess: 'Успешно сохранено',
     saveError: 'Ошибка сохранения: ',
     createSuccess: 'Успешно создано',
@@ -1744,10 +1743,6 @@ const ruRU = {
     scanURLDescription:
       'Укажите фактический эндпоинт списка моделей, если сканирование моделей использует другой адрес, нежели вызов модели.',
     apiKey: 'API-ключ',
-    abilities: 'Возможности',
-    selectModelAbilities: 'Выберите возможности модели',
-    visionAbility: 'Распознавание изображений',
-    functionCallAbility: 'Вызов функций',
     reasoningAbility: 'Рассуждение',
     reasoningLevel: 'Уровень рассуждений',
     reasoningLevels: {

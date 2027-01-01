@@ -137,6 +137,8 @@ With a knowledge base selected, LocalAgent 0.2.24 defaults both **Agent knowledg
 
 Use `knowledge` with `list`, `search` or `read`. Search only selected, authorized bases. Pass one `kb_id` or a non-empty array of distinct `kb_ids`. Check `failed_kb_ids` before treating an empty result as a miss.
 
+For illustrations, the model first receives captions and temporary references. It can request a preview with `knowledge` using `action=read_figure` and the offered `figure_ref`. The reference expires when the passage leaves the context, the document changes, or the run ends.
+
 Migration turns off automatic retrieval only for Chats verified to use the official legacy tool and only when the setting is absent. Standalone Agents keep their retrieval mode. Resolve disabled replacements, conflicting routes or unverified tool sources reported in the preview before applying.
 
 For AgenticRAG 0.1.8, back up the database and plugin packages, pause new requests, drain runs and upgrade to LocalAgent 0.2.24. With services stopped, set `LANGBOT_MIGRATION_URL` to the existing database and run `python -m langbot.pkg.persistence.retire_agentic_rag WORKSPACE_UUID preview`. Resolve all reported items, replace `preview` with `apply`, then restart and verify the original conversation. Keep the old installation until verification. To revert, stop services, run `rollback` and restore the previous versions.
