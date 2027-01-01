@@ -222,36 +222,14 @@ async def test_tts_saves_audio_as_media_and_asr_reads_it_back():
         await operations.asr({'model_uuid': 'm', 'voice': 'https://example.com/a.mp3'}, ap, runtime)
 
 
-async def test_asr_transcodes_adts_aac_before_invoking_provider():
-    import io
-    import subprocess
-    import wave
-
+async def test_asr_transcodes_adts_aac_before_invoking_provider(monkeypatch):
     from langbot.pkg.utils import audio as audio_utils
 
-    if not audio_utils.is_ffmpeg_available():
-        pytest.skip('ffmpeg is not installed')
-    audio = subprocess.run(
-        [
-            audio_utils.get_ffmpeg_cmd(),
-            '-hide_banner',
-            '-loglevel',
-            'error',
-            '-f',
-            'lavfi',
-            '-i',
-            'anullsrc=r=24000:cl=mono',
-            '-t',
-            '0.2',
-            '-c:a',
-            'aac',
-            '-f',
-            'adts',
-            'pipe:1',
-        ],
-        capture_output=True,
-        check=True,
-    ).stdout
+    # One silent 24 kHz mono ADTS frame. test_audio_utils covers actual FFmpeg decoding.
+    audio = bytes.fromhex('fff15840017ffc01182007')
+    transcode = AsyncMock(return_value=b'converted wav')
+    monkeypatch.setattr(audio_utils, 'is_ffmpeg_available', lambda: True)
+    monkeypatch.setattr(audio_utils, 'transcode_audio', transcode)
     provider = SimpleNamespace(invoke_asr=AsyncMock(return_value=' ok '))
     model = SimpleNamespace(execution_context=None, provider=provider)
     ap = SimpleNamespace(
@@ -267,8 +245,8 @@ async def test_asr_transcodes_adts_aac_before_invoking_provider():
     provider.invoke_asr.assert_awaited_once()
     args = provider.invoke_asr.await_args.kwargs
     assert args['mime'] == 'audio/wav'
-    with wave.open(io.BytesIO(args['audio']), 'rb') as wav:
-        assert wav.readframes(100)
+    transcode.assert_awaited_once_with(audio, 'wav', 'aac')
+    assert args['audio'] == transcode.return_value
 
 
 async def test_platform_step_coerces_event_api_parameters():
