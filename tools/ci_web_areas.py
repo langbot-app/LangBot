@@ -193,7 +193,6 @@ WEB_AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
             'marketplace-installed-state',
             'marketplace-likes',
             'plugin-component-icons',
-            'plugin-install-follow-up',
             'plugin-install-follow-up-render',
             'plugin-permissions',
             'plugin-space-upload-locales',

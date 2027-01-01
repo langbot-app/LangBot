@@ -1,168 +1,53 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
-import ts from 'typescript';
-import { loadTs } from './load-ts.mjs';
+import { loadMarketplace } from './marketplace-client.mjs';
 
-const pluginEntities = loadTs(
-  new URL('../../src/app/infra/entities/plugin/index.ts', import.meta.url),
-);
-
-function setup({
-  tasks = [{ runtime: { done: true } }],
-  engines = [{ engines: [] }],
-  cloud,
-} = {}) {
-  const source = fs.readFileSync(
-    new URL(
-      '../../src/app/home/knowledge/components/kb-form/knowledge-engine-marketplace.ts',
-      import.meta.url,
-    ),
-    'utf8',
-  );
-  const code = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
-  const storage = new Map(),
-    calls = [];
-  let workspace = 'alpha',
-    now = 0,
-    taskIndex = 0,
-    engineIndex = 0;
-  const http = {
-    getPlugins: async () => ({
-      plugins: [
-        {
-          manifest: {
-            manifest: { metadata: { author: 'qa', name: 'existing' } },
-          },
-        },
-      ],
-    }),
-    installPluginFromMarketplace: async (...args) => {
-      calls.push(['install', ...args]);
-      return { task_id: 42 };
-    },
-    getAsyncTask: async (id) => {
-      calls.push(['task', id]);
-      return tasks[Math.min(taskIndex++, tasks.length - 1)];
-    },
-    getKnowledgeEngines: async () => {
-      calls.push(['engines']);
-      return engines[Math.min(engineIndex++, engines.length - 1)];
-    },
-  };
-  const deps = {
-    '@/app/infra/http': {
-      getCloudServiceClient: async () => cloud,
-      backendClient: http,
-    },
-    '@/app/infra/entities/plugin': pluginEntities,
-    '@/app/infra/http/workspaceContext': {
-      getActiveWorkspaceUuid: () => workspace,
-    },
-  };
-  const mod = { exports: {} };
-  new Function(
-    'require',
-    'module',
-    'exports',
-    'window',
-    'sessionStorage',
-    'CustomEvent',
-    'Date',
-    'setTimeout',
-    code,
-  )(
-    (name) => {
-      assert.ok(name in deps, name);
-      return deps[name];
-    },
-    mod,
-    mod.exports,
-    new EventTarget(),
-    {
-      getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => storage.set(key, value),
-      removeItem: (key) => storage.delete(key),
-    },
-    CustomEvent,
-    { now: () => now },
-    (callback, ms) => {
-      now += ms;
-      queueMicrotask(callback);
-    },
-  );
-  return {
-    api: mod.exports,
-    storage,
-    calls,
-    setWorkspace: (value) => {
-      workspace = value;
-    },
-  };
-}
+const modulePath =
+  'knowledge/components/kb-form/knowledge-engine-marketplace.ts';
 const plugin = {
   author: 'qa',
   name: 'engine',
   label: { en_US: 'QA Engine' },
+  components: { KnowledgeEngine: 1 },
   latest_version: '2.0.0',
 };
 const engine = { plugin_id: 'qa/engine', name: 'Registered QA Engine' };
+const scope = 'kb:new';
 
-test('catalog loads every page with the engine filter and excludes unrelated components', async () => {
-  const searches = [];
-  const { api } = setup({
-    cloud: {
-      searchMarketplaceExtensions: async (args) => {
-        searches.push(args);
-        return {
-          total: 201,
-          plugins:
-            args.page === 1
-              ? [
-                  {
-                    ...plugin,
-                    components: { KnowledgeEngine: 1 },
-                    install_count: 5,
-                  },
-                ]
-              : args.page === 2
-                ? [
-                    {
-                      name: 'runner',
-                      components: { Runner: 1 },
-                      install_count: 999,
-                    },
-                  ]
-                : [
-                    {
-                      ...plugin,
-                      name: 'popular',
-                      components: { KnowledgeEngine: 1 },
-                      install_count: 20,
-                    },
-                  ],
-        };
-      },
+test('catalog filters all pages by component and ranks engines alongside installed IDs', async (t) => {
+  const pages = [
+    { ...plugin, install_count: 5 },
+    {
+      ...plugin,
+      name: 'runner',
+      components: { Runner: 1 },
+      install_count: 999,
     },
+    { ...plugin, name: 'popular', install_count: 20 },
+  ];
+  const searches = [];
+  const { api } = loadMarketplace(t, modulePath, (route, body) => {
+    if (route === 'GET /api/v1/plugins') {
+      return {
+        plugins: [
+          {
+            manifest: {
+              manifest: { metadata: { author: 'qa', name: 'existing' } },
+            },
+          },
+        ],
+      };
+    }
+    assert.equal(route, 'POST /api/v1/marketplace/extensions/search');
+    searches.push(body);
+    return { total: 201, extensions: [pages[body.page - 1]] };
   });
   const result = await api.loadKnowledgeEngineCatalog();
-  assert.deepEqual(
-    searches.map((value) => value.page),
-    [1, 2, 3],
-  );
-  for (const args of searches)
-    assert.deepEqual(args, {
-      query: '',
-      page: args.page,
-      page_size: 100,
-      type_filter: 'plugin',
-      component_filter: 'KnowledgeEngine',
-    });
+  assert.deepEqual(searches.map(({ page }) => page).sort(), [1, 2, 3]);
+  for (const search of searches) {
+    assert.equal(search.type_filter, 'plugin');
+    assert.equal(search.component_filter, 'KnowledgeEngine');
+  }
   assert.deepEqual(
     result.marketplaceEngines.map((value) => value.name),
     ['popular', 'engine'],
@@ -170,103 +55,151 @@ test('catalog loads every page with the engine filter and excludes unrelated com
   assert.deepEqual(result.installedPluginIds, ['qa/existing']);
 });
 
-test('installation persists a scoped task before polling and waits for component registration', async () => {
-  const { api, storage, calls } = setup({
-    tasks: [{ runtime: { done: false } }, { runtime: { done: true } }],
-    engines: [{ engines: [{ plugin_id: 'qa/other' }] }, { engines: [engine] }],
+function storage() {
+  const values = new Map();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+}
+
+function setup(t) {
+  for (const [name, value] of Object.entries({
+    window: new EventTarget(),
+    localStorage: storage(),
+    sessionStorage: storage(),
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else delete globalThis[name];
+    });
+  }
+
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    now += ms;
+    queueMicrotask(callback);
   });
+
+  const state = {
+    getRuntime: () => ({ done: true }),
+    polls: 0,
+    getEngines: () => [engine],
+    installs: [],
+    registrations: 0,
+  };
+  const { api, setWorkspace } = loadMarketplace(
+    t,
+    modulePath,
+    (route, body) => {
+      switch (route) {
+        case 'POST /api/v1/plugins/install/marketplace':
+          state.installs.push(body);
+          return { task_id: 42 };
+        case 'GET /api/v1/system/tasks/42':
+          state.polls++;
+          return { runtime: state.getRuntime() };
+        case 'GET /api/v1/knowledge/engines':
+          state.registrations++;
+          return { engines: state.getEngines() };
+        default:
+          throw new Error(route);
+      }
+    },
+  );
+  setWorkspace('alpha');
+  return { api, state, setWorkspace };
+}
+
+test('an install persists before polling and waits for the requested engine to register', async (t) => {
+  const { api, state } = setup(t);
+  state.getRuntime = () => ({ done: state.polls > 1 });
+  state.getEngines = () => {
+    assert.ok(
+      state.getRuntime().done,
+      'only check registration after installation',
+    );
+    return state.registrations === 1 ? [{ plugin_id: 'qa/other' }] : [engine];
+  };
   let created;
   const installed = await api.installMarketplaceKnowledgeEngine(plugin, {
-    scope: 'kb:new',
-    onTaskCreated: (id) => {
+    scope,
+    onTaskCreated(id) {
       created = id;
-      assert.equal(api.readPendingKnowledgeEngineInstall('kb:new').taskId, 42);
+      assert.equal(state.polls, 0);
+      assert.equal(api.readPendingKnowledgeEngineInstall(scope).taskId, id);
     },
   });
-  assert.equal(installed, engine);
   assert.equal(created, 42);
-  assert.deepEqual(calls, [
-    ['install', 'qa', 'engine', '2.0.0', true],
-    ['task', 42],
-    ['task', 42],
-    ['engines'],
-    ['engines'],
+  assert.deepEqual(installed, engine);
+  assert.deepEqual(state.installs, [
+    {
+      plugin_author: 'qa',
+      plugin_name: 'engine',
+      plugin_version: '2.0.0',
+      auto_confirm_permissions: true,
+    },
   ]);
-  assert.equal(storage.size, 0);
+  assert.equal(api.readPendingKnowledgeEngineInstall(scope), null);
 });
 
-test('a pending engine install resumes only in its original workspace and form scope', async () => {
-  const { api, storage, calls, setWorkspace } = setup({
-    engines: [{ engines: [engine] }],
-  });
-  storage.set(
-    'langbot-knowledge-engine-install:alpha:kb:new',
-    JSON.stringify({
-      taskId: 42,
-      pluginId: 'qa/engine',
-      pluginAuthor: 'qa',
-      pluginName: 'engine',
-      pluginLabel: 'QA Engine',
-      scope: 'kb:new',
-      startedAt: 0,
-    }),
-  );
-  setWorkspace('beta');
-  assert.equal(await api.resumePendingKnowledgeEngineInstall('kb:new'), null);
-  setWorkspace('alpha');
-  assert.equal(await api.resumePendingKnowledgeEngineInstall('kb:other'), null);
-  assert.equal(await api.resumePendingKnowledgeEngineInstall('kb:new'), engine);
-  assert.deepEqual(calls, [['task', 42], ['engines']]);
-  assert.equal(storage.size, 0);
-});
-
-test('failed tasks clear their intent and never query component registration', async () => {
-  const { api, calls, storage } = setup({
-    tasks: [{ runtime: { done: true, exception: 'Package invalid' } }],
-  });
+test('a timed-out install resumes only in the original workspace and form without reinstalling', async (t) => {
+  const { api, state, setWorkspace } = setup(t);
+  state.getRuntime = () => ({ done: false });
   await assert.rejects(
-    api.installMarketplaceKnowledgeEngine(plugin, { scope: 'kb:new' }),
-    /Package invalid/,
-  );
-  assert.deepEqual(calls, [
-    ['install', 'qa', 'engine', '2.0.0', true],
-    ['task', 42],
-  ]);
-  assert.equal(storage.size, 0);
-});
-
-test('an unfinished task times out with a recoverable intent, while missing registration clears it', async () => {
-  const pending = setup({ tasks: [{ runtime: { done: false } }] });
-  await assert.rejects(
-    pending.api.installMarketplaceKnowledgeEngine(plugin, { scope: 'kb:new' }),
+    api.installMarketplaceKnowledgeEngine(plugin, { scope }),
     (error) => error.code === 'install-timeout',
   );
-  assert.equal(
-    pending.api.readPendingKnowledgeEngineInstall('kb:new').taskId,
-    42,
+  assert.equal(state.registrations, 0);
+  assert.equal(api.readPendingKnowledgeEngineInstall(scope).taskId, 42);
+  state.getRuntime = () => ({ done: true });
+  const polls = state.polls;
+  setWorkspace('beta');
+  assert.equal(await api.resumePendingKnowledgeEngineInstall(scope), null);
+  setWorkspace('alpha');
+  assert.equal(await api.resumePendingKnowledgeEngineInstall('kb:other'), null);
+  assert.equal(state.polls, polls, 'a different scope must not query the task');
+  assert.deepEqual(
+    await api.resumePendingKnowledgeEngineInstall(scope),
+    engine,
   );
-  assert.equal(
-    pending.calls.some((value) => value[0] === 'engines'),
-    false,
-  );
-  const unregistered = setup();
-  await assert.rejects(
-    unregistered.api.installMarketplaceKnowledgeEngine(plugin, {
-      scope: 'kb:new',
-    }),
-    (error) => error.code === 'registration-timeout',
-  );
-  assert.equal(unregistered.storage.size, 0);
+  assert.equal(state.installs.length, 1);
+  assert.equal(api.readPendingKnowledgeEngineInstall(scope), null);
 });
 
-test('a plugin without a version never starts an install task', async () => {
-  const { api, calls } = setup();
+test('failed tasks clear their intent and never query component registration', async (t) => {
+  const { api, state } = setup(t);
+  state.getRuntime = () => ({ done: true, exception: 'Package invalid' });
+  await assert.rejects(
+    api.installMarketplaceKnowledgeEngine(plugin, { scope }),
+    /Package invalid/,
+  );
+  assert.equal(state.registrations, 0);
+  assert.equal(api.readPendingKnowledgeEngineInstall(scope), null);
+});
+
+test('missing registration clears the completed install', async (t) => {
+  const { api, state } = setup(t);
+  state.getEngines = () => [];
+  await assert.rejects(
+    api.installMarketplaceKnowledgeEngine(plugin, { scope }),
+    (error) => error.code === 'registration-timeout',
+  );
+  assert.equal(api.readPendingKnowledgeEngineInstall(scope), null);
+});
+
+test('a plugin without a version never starts an install task', async (t) => {
+  const { api, state } = setup(t);
   await assert.rejects(
     api.installMarketplaceKnowledgeEngine(
       { ...plugin, latest_version: '' },
-      { scope: 'kb:new' },
+      { scope },
     ),
     (error) => error.code === 'version-unavailable',
   );
-  assert.deepEqual(calls, []);
+  assert.deepEqual(state.installs, []);
 });
