@@ -2035,6 +2035,14 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                         state.mark('first_reasoning_ms')
                     delta_content = delta.get('content') or ''
                     reasoning_content = delta.get('reasoning_content') or ''
+                    # Filtering can hide reasoning and buffer incomplete tool calls.
+                    if state and (
+                        reasoning_content
+                        or delta.get('thinking_blocks')
+                        or delta.get('tool_calls')
+                        or (delta_content.strip() if isinstance(delta_content, str) else delta_content)
+                    ):
+                        state.output_started = True
                     provider_fields = dict(delta.get('provider_specific_fields') or {})
                     if keep_minimax_content:
                         if isinstance(delta.get('content'), str):

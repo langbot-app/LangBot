@@ -267,7 +267,7 @@ class RuntimeProvider:
             raise
         except Exception as exc:
             # Some requesters (e.g. Codex) consume a stream even for a unary call.
-            if state.raw_started:
+            if state.output_started:
                 _mark_stream_started(exc)
             status = 'error'
             error = exc.as_dict() if isinstance(exc, request_policy.STRUCTURED_ERRORS) else {'code': 'provider_error'}
@@ -337,6 +337,9 @@ class RuntimeProvider:
                             if chunk.content:
                                 state.mark('first_visible_chunk_ms')
                             produced_output = produced_output or _message_has_output(chunk)
+                            fields = getattr(chunk, 'provider_specific_fields', None) or {}
+                            if produced_output or fields.get('reasoning_content') or fields.get('thinking_blocks'):
+                                state.output_started = True
                             yield chunk
                     state.mark('response_completed_ms')
                     return
@@ -347,7 +350,7 @@ class RuntimeProvider:
             status, error = 'error', {'code': 'cancelled', 'message': 'LLM stream cancelled'}
             raise
         except Exception as exc:
-            if state.raw_started:
+            if state.output_started:
                 _mark_stream_started(exc)
             status = 'error'
             error = exc.as_dict() if isinstance(exc, request_policy.STRUCTURED_ERRORS) else {'code': 'provider_error'}

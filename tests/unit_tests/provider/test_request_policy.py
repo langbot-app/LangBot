@@ -732,9 +732,79 @@ async def test_empty_stream_is_flagged_but_tool_call_stream_is_not(runtime_provi
 
 @pytest.mark.parametrize('streaming', [True, False])
 @pytest.mark.parametrize(
+    'prefix,committed',
+    [
+        ([], False),
+        ([{'type': 'response.created'}, {'type': 'response.in_progress'}], False),
+        ([{'type': 'response.output_text.delta', 'delta': '  '}], False),
+        ([{'type': 'response.output_text.delta', 'delta': 'hello'}], True),
+        ([{'type': 'response.reasoning_summary_text.delta', 'delta': 'hidden'}], True),
+        ([{'type': 'response.function_call_arguments.delta', 'delta': '{'}], True),
+        ([{'type': 'response.output_item.added', 'item': {'type': 'function_call'}}], True),
+    ],
+)
+async def test_codex_failure_only_blocks_fallback_after_output(
+    runtime_provider, runtime_llm_model, monkeypatch, streaming, prefix, committed
+):
+    from langbot.pkg.plugin.handler import _model_error_response
+    from langbot.pkg.provider.modelmgr.codex_errors import CodexProviderError
+    from tests.unit_tests.provider.test_codex import requester, stream
+
+    upstream = Mock(side_effect=lambda _: stream([*prefix, {'type': 'response.failed'}]))
+    runtime_provider.requester = requester(monkeypatch, upstream)
+    runtime_llm_model.model_entity.extra_args = {}
+    options = dict(
+        execution_context=TEST_EXECUTION_CONTEXT, remove_think=True, extra_args={'request_policy': {'retries': 1}}
+    )
+    with pytest.raises(CodexProviderError) as caught:
+        if streaming:
+            async for _ in runtime_provider.invoke_llm_stream(None, runtime_llm_model, [], **options):
+                pass
+        else:
+            await runtime_provider.invoke_llm(None, runtime_llm_model, [], **options)
+    # A received frame still ends transport retries on the same provider.
+    upstream.assert_called_once()
+    response = _model_error_response(caught.value)
+    if committed:
+        assert response.data['error']['details']['stream_started'] is True
+    else:
+        assert response is None
+
+
+@pytest.mark.parametrize(
+    'delta,committed',
+    [
+        ({'role': 'assistant'}, False),
+        ({'content': '  '}, False),
+        ({'content': '<think>hidden'}, True),
+        ({'reasoning_content': 'hidden'}, True),
+        ({'thinking_blocks': [{'type': 'thinking', 'thinking': 'hidden'}]}, True),
+        ({'tool_calls': [{'index': 0, 'function': {'arguments': '{'}}]}, True),
+    ],
+)
+async def test_litellm_failure_after_usage_and_partial_delta(runtime_provider, runtime_llm_model, delta, committed):
+    async def raw():
+        yield SimpleNamespace(choices=[], usage={'total_tokens': 1})
+        yield SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(model_dump=lambda: delta), finish_reason=None)]
+        )
+        raise RequesterError('interrupted', code='timeout', retryable=True)
+
+    runtime_provider.requester = LiteLLMRequester(Mock(), {})
+    with patch('langbot.pkg.provider.modelmgr.requesters.litellmchat.acompletion', new=AsyncMock(return_value=raw())):
+        with pytest.raises(RequesterError, match='interrupted') as caught:
+            async for _ in runtime_provider.invoke_llm_stream(
+                None, runtime_llm_model, [], remove_think=True, execution_context=TEST_EXECUTION_CONTEXT
+            ):
+                pass
+    assert getattr(caught.value, 'stream_started', False) is committed
+
+
+@pytest.mark.parametrize('streaming', [True, False])
+@pytest.mark.parametrize(
     'code', ['unsupported_pdf_input', 'unsupported_tools', 'content_policy', 'timeout', 'codex_upstream_failure', 'raw']
 )
-async def test_raw_provider_event_prevents_replay(runtime_provider, runtime_llm_model, code, streaming):
+async def test_hidden_output_prevents_replay(runtime_provider, runtime_llm_model, code, streaming):
     from langbot.pkg.plugin.handler import _model_error_response
     from langbot.pkg.provider.modelmgr.codex_errors import CodexProviderError
 
@@ -743,6 +813,7 @@ async def test_raw_provider_event_prevents_replay(runtime_provider, runtime_llm_
     async def fail(**kwargs):
         attempts.append(1)
         current_call.get().raw_started = True
+        current_call.get().output_started = True
         if code == 'codex_upstream_failure':
             raise CodexProviderError('Incomplete Codex stream')
         if code == 'raw':

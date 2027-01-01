@@ -38,6 +38,24 @@ def _catalog_levels(entries: list) -> tuple[str, ...]:
     return tuple(level for level in reasoning.REASONING_LEVELS if level in levels)
 
 
+def _has_output(event: dict) -> bool:
+    """Ignore lifecycle frames, but count model output even before an SDK chunk is yielded."""
+    kind = event.get('type', '')
+    if kind.startswith(('response.output_text.', 'response.refusal.')):
+        return bool((event.get('delta') or event.get('text') or event.get('refusal') or '').strip())
+    if kind.startswith(('response.reasoning', 'response.function_call_arguments.')):
+        return bool(event.get('delta') or event.get('text') or event.get('arguments'))
+    items = (event.get('response') or {}).get('output') or []
+    if kind in ('response.output_item.added', 'response.output_item.done'):
+        items = [event.get('item') or {}]
+    for item in items:
+        if item.get('type') in ('reasoning', 'function_call'):
+            return True
+        if any((part.get('text') or part.get('refusal') or '').strip() for part in item.get('content') or []):
+            return True
+    return False
+
+
 async def sse_events(response):
     """Decode SSE records, including CRLF, comments, and multiline data."""
     data = []
@@ -372,6 +390,7 @@ class CodexRequester(requester.ProviderAPIRequester):
                             if state:
                                 state.raw_started = True
                                 state.mark('first_event_ms')
+                                state.output_started = state.output_started or _has_output(event)
                                 kind = event.get('type', '')
                                 if kind == 'response.output_text.delta' and event.get('delta'):
                                     state.mark('first_content_ms')
