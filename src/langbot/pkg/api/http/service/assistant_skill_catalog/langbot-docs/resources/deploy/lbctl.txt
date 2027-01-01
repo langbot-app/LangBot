@@ -20,7 +20,7 @@ Use `lbctl runtime revoke opencode --yes` to remove access. Changing the approve
 Route device authorization, the control connection (`/api/v1/runtimes/ws`), run callbacks (`/api/v1/runtimes/runs/`) and the events that start or control these runs to the same Core process. Workers do not share live connections or pending approvals.
 
 ### Connect a computer
-Open **Runtimes** at the bottom left and run the copied command on the target computer. It installs the CLI and opens your browser. If the CLI is already installed, run `lbctl setup --endpoint https://core.example.com`. Over SSH, add `--no-browser` and open the terminal link on another device.
+Open **Runtimes** at the bottom left and select **Add runtime** at the top right. Copy the command to the target computer. The installer reuses a matching CLI and opens your browser. Over SSH, expand **No browser**, run the command shown there and open the sign-in link on another device you control.
 Sign in to LangBot, check the code and connect. The computer is personal by default. The CLI discovers supported programs, including later installations. Select a program to create an Agent. On Linux and macOS with Node.js 22+ and npm, the CLI prepares missing adapters for installed Codex and Claude Code clients.
 The runtime starts at user login. Use `--foreground` to run it in the terminal. Use `lbctl runtime revoke codex --profile default --yes` to disable Codex. To disconnect permanently, revoke access in the panel and run `lbctl runtime unpair --yes` to remove the connection and its login service. Existing plugins and manual pairings keep their own settings.
 
