@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 import uuid
 
 import sqlalchemy
+from langbot_plugin.box.async_utils import await_shielded_deferred_cancel
 
 from ..api.http.authz import WorkspaceRequiredError
 from ..api.http.context import ExecutionContext
 from ..core import app
 from ..entity.persistence import rag as persistence_rag
 from ..entity.persistence import workspace as persistence_workspace
+from ..utils import bounded_executor
 from ..workspace.errors import WorkspaceNotFoundError
 from .vdb import VectorDatabase
 
@@ -24,6 +27,9 @@ class VectorDBManager:
         self.vector_db = None
         self._closed = False
         self._init_lock = asyncio.Lock()
+        # Cancelling an asyncio waiter does not stop its constructor thread.
+        # Serialize the constructor itself with synchronous discovery and shutdown.
+        self._backend_lock = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -42,26 +48,24 @@ class VectorDBManager:
         every connection Core owns, and the plugin Runtime WebSocket drops in
         the middle of the first knowledge-base ingestion.
         """
-        if self.vector_db is not None:
-            return self.vector_db
-        async with self._init_lock:
-            if self._closed:
-                raise RuntimeError('Vector database manager is closed')
-            if self.vector_db is None:
-                await asyncio.to_thread(self._initialize_backend)
-            if self._closed and self.vector_db is not None:
-                vector_db, self.vector_db = self.vector_db, None
-                await vector_db.close()
-                raise RuntimeError('Vector database manager is closed')
-        return self.vector_db
-
-    def _get_backend(self) -> VectorDatabase:
         if self._closed:
             raise RuntimeError('Vector database manager is closed')
         if self.vector_db is None:
-            # Constructors do not await, so concurrent requests on this loop share one backend.
-            self._initialize_backend()
+            # Waiting callers should not occupy executor threads.
+            async with self._init_lock:
+                if self.vector_db is None:
+                    await asyncio.to_thread(self._get_backend)
+                if self._closed:
+                    raise RuntimeError('Vector database manager is closed')
         return self.vector_db
+
+    def _get_backend(self) -> VectorDatabase:
+        with self._backend_lock:
+            if self._closed:
+                raise RuntimeError('Vector database manager is closed')
+            if self.vector_db is None:
+                self._initialize_backend()
+            return self.vector_db
 
     def _initialize_backend(self):
         if not self.enabled:
@@ -158,12 +162,20 @@ class VectorDBManager:
             self.vector_db = ChromaVectorDatabase(self.ap)
             self.ap.logger.warning('No vector database backend configured, defaulting to Chroma.')
 
+    def _detach_backend(self) -> VectorDatabase | None:
+        with self._backend_lock:
+            backend, self.vector_db = self.vector_db, None
+            return backend
+
     async def shutdown(self) -> None:
         """Release the active vector backend deterministically."""
 
         self._closed = True
-        vector_db = self.vector_db
-        self.vector_db = None
+        if self._backend_lock.locked() or self.vector_db is not None:
+            await await_shielded_deferred_cancel(self._close_backend())
+
+    async def _close_backend(self) -> None:
+        vector_db = await bounded_executor.run_blocking_cleanup(self._detach_backend)
         if vector_db is not None:
             await vector_db.close()
 
