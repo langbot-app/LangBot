@@ -12,7 +12,10 @@ import yaml
 from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from langbot.pkg.discover.engine import Component
+from langbot.pkg.entity.persistence import model as persistence_model
+from langbot.pkg.provider.modelmgr.errors import RequesterError
 from langbot.pkg.provider.modelmgr.modelmgr import ModelManager
+from langbot.pkg.provider.modelmgr.request_budget import MARKER
 from langbot.pkg.provider.modelmgr.requesters import litellmchat
 from tests.unit_tests.provider.conftest import TEST_EXECUTION_CONTEXT, TEST_WORKSPACE_UUID
 
@@ -34,11 +37,19 @@ async def preset(app, file, name, *, base_url=None, level='provider_default'):
             api_keys=['test'],
         ),
     )
-    model = SimpleNamespace(
-        provider=provider,
-        model_entity=SimpleNamespace(
-            name=name, abilities=['reasoning'], reasoning_config={'level': level}, extra_args={}
+    model = manager._build_llm_model(
+        TEST_EXECUTION_CONTEXT,
+        persistence_model.LLMModel(
+            uuid='route-model',
+            workspace_uuid=TEST_WORKSPACE_UUID,
+            provider_uuid=provider.provider_entity.uuid,
+            name=name,
+            abilities=['reasoning'],
+            reasoning_config={'level': level},
+            extra_args={},
+            context_length=8192,
         ),
+        provider,
     )
     try:
         yield provider.requester, model
@@ -46,24 +57,7 @@ async def preset(app, file, name, *, base_url=None, level='provider_default'):
         await provider.requester.aclose()
 
 
-@pytest.mark.parametrize('stream', [False, True])
-@pytest.mark.parametrize(
-    'file,name,provider,level,expected',
-    [
-        ('moonshot', 'kimi-k3', 'moonshot', 'high', {'reasoning_effort': 'high'}),
-        ('moonshotcn', 'kimi-k2.5', 'moonshot', 'disabled', {'thinking': {'type': 'disabled'}}),
-        ('bailian', 'qwen3-32b', 'dashscope', 'low', {'enable_thinking': True, 'thinking_budget': 1024}),
-        ('bailian', 'kimi-k2.6', 'dashscope', 'disabled', {'thinking': {'type': 'disabled'}}),
-        ('minimax', 'MiniMax-M3.1-Flash', 'minimax', 'high', {'reasoning_effort': 'high'}),
-        ('xai', 'grok-4', 'xai', 'provider_default', {}),
-        ('doubao', 'doubao-seed-1-6', 'openai', 'high', {'reasoning_effort': 'high'}),
-        ('volcark', 'doubao-seed-1-6', 'openai', 'high', {'reasoning_effort': 'high'}),
-        ('openrouter', 'openai/gpt-4o', 'openrouter', 'provider_default', {}),
-    ],
-)
-async def test_chat_and_token_count_share_route(
-    mock_app_for_modelmgr, monkeypatch, stream, file, name, provider, level, expected
-):
+def capture_chat(monkeypatch, name, stream):
     requests = []
 
     async def send(client, request, **kwargs):
@@ -90,6 +84,37 @@ async def test_chat_and_token_count_share_route(
         return httpx.Response(200, request=request, json=response)
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', send)
+    return requests
+
+
+async def invoke_chat(model, messages, extra, stream):
+    kwargs = dict(
+        query=None, model=model, messages=messages, extra_args=extra, execution_context=TEST_EXECUTION_CONTEXT
+    )
+    if stream:
+        return ''.join([c.content or '' async for c in model.provider.invoke_llm_stream(**kwargs)])
+    return (await model.provider.invoke_llm(**kwargs)).content
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize(
+    'file,name,provider,level,expected',
+    [
+        ('moonshot', 'kimi-k3', 'moonshot', 'high', {'reasoning_effort': 'high'}),
+        ('moonshotcn', 'kimi-k2.5', 'moonshot', 'disabled', {'thinking': {'type': 'disabled'}}),
+        ('bailian', 'qwen3-32b', 'dashscope', 'low', {'enable_thinking': True, 'thinking_budget': 1024}),
+        ('bailian', 'kimi-k2.6', 'dashscope', 'disabled', {'thinking': {'type': 'disabled'}}),
+        ('minimax', 'MiniMax-M3.1-Flash', 'minimax', 'high', {'reasoning_effort': 'high'}),
+        ('xai', 'grok-4', 'xai', 'provider_default', {}),
+        ('doubao', 'doubao-seed-1-6', 'openai', 'high', {'reasoning_effort': 'high'}),
+        ('volcark', 'doubao-seed-1-6', 'openai', 'high', {'reasoning_effort': 'high'}),
+        ('openrouter', 'openai/gpt-4o', 'openrouter', 'provider_default', {}),
+    ],
+)
+async def test_chat_and_token_count_share_route(
+    mock_app_for_modelmgr, monkeypatch, stream, file, name, provider, level, expected
+):
+    requests = capture_chat(monkeypatch, name, stream)
     tool = {'type': 'function', 'function': {'name': 'lookup', 'parameters': {'type': 'object'}}}
     mock_app_for_modelmgr.tool_mgr = SimpleNamespace(generate_tools_for_openai=AsyncMock(return_value=[tool]))
     counter = Mock(return_value=42)
@@ -148,3 +173,100 @@ async def test_custom_routes_keep_their_openai_contract(mock_app_for_modelmgr, f
         model.model_entity.extra_args = {}
         model.model_entity.name = 'tenant/custom'
         assert (await adapter._build_completion_args(model, []))['model'] == 'openai/tenant/custom'
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('negotiate', [False, True])
+@pytest.mark.parametrize(
+    'file,name,provider',
+    [
+        ('bailian', 'qwen3-32b', 'dashscope'),
+        ('moonshot', 'kimi-k3', 'moonshot'),
+        ('moonshotcn', 'kimi-k2.5', 'moonshot'),
+        ('minimax', 'MiniMax-M3.1-Flash', 'minimax'),
+        ('xai', 'grok-4', 'xai'),
+        ('doubao', 'doubao-seed-1-6', 'openai'),
+    ],
+)
+async def test_manifest_budget_negotiation_dispatches_once(
+    mock_app_for_modelmgr, monkeypatch, file, name, provider, negotiate, stream
+):
+    requests = capture_chat(monkeypatch, name, stream)
+    counter = Mock(return_value=42)
+    monkeypatch.setattr(litellmchat.litellm, 'token_counter', counter)
+    async with preset(mock_app_for_modelmgr, file, name) as (adapter, model):
+        model.provider._record_call = AsyncMock()
+        hints = adapter.request_budget_hints(model)
+        messages = [Message(role='user', content='hello')]
+        assert await adapter.count_tokens(model, messages) == 42
+        assert counter.call_args.kwargs['model'] == f'{provider}/{name}'
+        supported = hints.get('request_budget_supported') is True
+        extra = (
+            {MARKER: {'window_tokens': 8192, 'max_output_tokens': 1024, 'max_injection_tokens': 0}}
+            if supported and negotiate
+            else {}
+        )
+        assert await invoke_chat(model, messages, extra, stream) == 'ok'
+        assert len(requests) == 1
+        request = requests[0][1]
+        body = json.loads(request.content)
+        assert str(request.url) == model.provider.provider_entity.base_url + '/chat/completions'
+        assert body['model'] == name and MARKER not in body
+        if negotiate:
+            assert supported == (provider == 'openai')  # Only a proven output contract negotiates.
+        if negotiate and supported:
+            assert body['max_tokens'] == 1024
+            assert all(c.kwargs['model'] == f'{provider}/{name}' for c in counter.call_args_list)
+
+
+@pytest.mark.parametrize('stream', [False, True])
+async def test_budget_on_redirected_preset_keeps_openai_contract_and_rejects_substitution(
+    mock_app_for_modelmgr, monkeypatch, stream
+):
+    name = 'qwen3-32b'
+    requests = capture_chat(monkeypatch, name, stream)
+    monkeypatch.setattr(litellmchat.litellm, 'token_counter', Mock(return_value=42))
+    async with preset(mock_app_for_modelmgr, 'bailian', name, base_url='https://gateway.test/v1') as (adapter, model):
+        model.provider._record_call = AsyncMock()
+        assert adapter.request_budget_hints(model)['request_budget_supported'] is True
+        extra = {MARKER: {'window_tokens': 8192, 'max_output_tokens': 1024, 'max_injection_tokens': 0}}
+
+        messages = [Message(role='user', content='hello')]
+        for override in (
+            {'model': 'openai/other'},
+            {'custom_llm_provider': 'moonshot'},
+            {'extra_body': {'messages': []}},
+        ):
+            with pytest.raises(RequesterError, match='overridden request shape'):
+                await invoke_chat(model, messages, {**extra, **override}, stream)
+        assert not requests
+        assert await invoke_chat(model, messages, extra, stream) == 'ok'
+        assert len(requests) == 1
+        request = requests[0][1]
+        assert str(request.url) == 'https://gateway.test/v1/chat/completions'
+        assert json.loads(request.content)['max_tokens'] == 1024
+
+
+@pytest.mark.parametrize('stream', [False, True])
+async def test_per_call_redirect_cannot_promote_input_only_manifest(mock_app_for_modelmgr, monkeypatch, stream):
+    name = 'qwen3-32b'
+    requests = capture_chat(monkeypatch, name, stream)
+    counter = Mock(return_value=42)
+    monkeypatch.setattr(litellmchat.litellm, 'token_counter', counter)
+    async with preset(mock_app_for_modelmgr, 'bailian', name) as (adapter, model):
+        model.provider._record_call = AsyncMock()
+        assert not adapter.request_budget_hints(model)
+        messages = [Message(role='user', content='hello')]
+        redirect = {'api_base': 'https://gateway.test/v1'}
+        assert await adapter.count_tokens(model, messages, extra_args=redirect) == 42
+        assert counter.call_args.kwargs['model'] == f'openai/{name}'
+        budget = {MARKER: {'window_tokens': 8192, 'max_output_tokens': 1024}}
+        with pytest.raises(RequesterError, match='does not support request budgets'):
+            await invoke_chat(model, messages, {**redirect, **budget}, stream)
+        assert not requests
+        assert await invoke_chat(model, messages, redirect, stream) == 'ok'
+        assert len(requests) == 1
+        request = requests[0][1]
+        assert str(request.url) == redirect['api_base'] + '/chat/completions'
+        body = json.loads(request.content)
+        assert body['model'] == name and MARKER not in body

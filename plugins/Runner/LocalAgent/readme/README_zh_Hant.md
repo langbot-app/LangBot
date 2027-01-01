@@ -35,7 +35,7 @@
 | `tool-execution-mode` | `select` | 否 | `parallel` |
 | `max-tool-result-chars` | `integer` | 否 | `20000` |
 | `context-history-fetch-limit` | `integer` | 否 | `50` |
-| `context-window-tokens` | `integer` | 否 | `200000` |
+| `context-window-tokens` | `integer` | 否 | `-1` |
 | `context-reserve-tokens` | `integer` | 否 | `16384` |
 | `context-keep-recent-tokens` | `integer` | 否 | `20000` |
 | `context-summary-tokens` | `integer` | 否 | `8000` |

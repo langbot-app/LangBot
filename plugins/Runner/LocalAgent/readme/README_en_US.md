@@ -72,10 +72,15 @@ The SDK proxy import path is
 | tool-execution-mode | select | no | parallel | Same-batch tool execution: `parallel` or `serial` |
 | max-tool-result-chars | integer | no | 20000 | Maximum serialized tool result characters injected into the next model request |
 | context-history-fetch-limit | integer | no | 50 | Transcript messages pulled from the Host history API |
-| context-window-tokens | integer | no | 200000 | Fallback context window, and an upper cap when Host model metadata is available |
-| context-reserve-tokens | integer | no | 16384 | Tokens reserved for the model response and provider overhead, clamped to at most 25% of the effective window |
+| context-window-tokens | integer | no | -1 | Use the attempted model’s window; budget 8192 if unknown. A positive value caps it; zero disables protection. |
+| workspace-direct-threshold | integer | no | -1 | Compare the full costs of direct workspace schemas and discovery. Nonnegative values keep the previous operation-count threshold. |
+| context-reserve-tokens | integer | no | 16384 | Positive values reserve output space (subject to window, model cap and reasoning floor). Zero lets output share the remaining window with optional media; it does not force a one-token response. |
 | context-keep-recent-tokens | integer | no | 20000 | Recent history tokens to retain when compaction triggers |
 | context-summary-tokens | integer | no | 8000 | Maximum deterministic summary tokens inserted for compacted older history |
+
+Each model candidate gets its own input and output budget. Automatic workspace presentation compares the full request with either set of schemas (including required discovery guidance): for multiple operations, it prefers direct access when its additional cost uses at most one eighth of the discovery request’s remaining headroom; for a single operation, the threshold widens to 40% to avoid paying extra discovery rounds only to reload the same schema into history. The choice stays fixed after the first successful turn. Before each send, retrieved chunks, skill entries and domain descriptions are admitted as complete ranked units; optional additions do not become conversation history, and system-level skill/domain sections stay pinned across tool turns while headroom remains ample to preserve prefix cache stability. Current input and required instructions are not shortened to make them fit.
+
+Only a Host/provider that advertises output-budget support gets a native output limit and the unused allowance for late knowledge-image previews. Older hosts and unsupported endpoints (including Codex subscription) retain local input budgeting only. On a negotiated route, the final dispatch fails closed if its Host count is unavailable; a local text estimate is not a replacement for that check. Host counts depend on the requester's tokenizer. For custom compatibility endpoints this can differ from the remote model's actual tokenization; it does not guarantee exact remote token limits, billing or latency. Existing positive window limits and saved workspace thresholds are kept; choose `-1` to opt into automatic selection. History pagination, tool authorization and large-result storage are unchanged.
 
 `prompt` is the static binding default. When LangBot exposes
 `ctx.context.available_apis.prompt_get`, Local Agent pulls the
@@ -154,8 +159,8 @@ Local Agent currently uses a runner-owned context pipeline:
    structured input.
 2. Use the Host-provided model context window from `ctx.runtime.metadata` when
    available, capped by the runner binding's `context-window-tokens`. If Host
-   metadata is unavailable, `context-window-tokens` is the fallback window and
-   defaults to 200k tokens.
+   metadata is unavailable, the automatic window uses an 8192-token fallback.
+   A positive configured value caps the window; zero disables budgeting.
 3. Count the final provider-shaped messages through the Host `count_tokens`
    API. LangBot implements this with the active model requester; the LiteLLM
    requester uses `litellm.token_counter` with the same messages and tool
@@ -176,9 +181,9 @@ Local Agent currently uses a runner-owned context pipeline:
    follow-up turns, so tool results and assistant tool calls are budgeted before
    the next provider request.
 6. If a provider fails before producing any streamed content with a
-   context-overflow style error, compact the current loop context with a more
-   aggressive retry budget and retry the model turn once before surfacing
-   `run.failed`.
+   context-overflow style error, suppress optional injections, compact the
+   current loop context with a more aggressive retry budget, and retry the
+   model turn once before surfacing `run.failed`.
 7. If the first answer of a run has neither text nor tool calls, treat it as an
    empty response: move on to the next configured fallback model, or, when none
    is left, fail the run with `runner.empty_response` so the pipeline's error

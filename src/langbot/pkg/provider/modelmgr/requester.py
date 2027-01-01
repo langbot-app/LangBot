@@ -17,7 +17,7 @@ from ...telemetry import features as telemetry_features
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 from . import token
 from . import reasoning
-from . import request_policy
+from . import request_policy, request_budget
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
 
@@ -144,7 +144,14 @@ class RuntimeProvider:
                 query.variables = {}
             query.variables.pop(LLM_USAGE_QUERY_VARIABLE, None)
             query.variables.pop(STREAM_USAGE_QUERY_VARIABLE, None)
-        return request_policy.CallState(policy, request_policy.opaque_conversation_id(query, context))
+        state = request_policy.CallState(policy, request_policy.opaque_conversation_id(query, context))
+        budget = request_budget.RequestBudget.from_call(model, extra_args)
+        if budget is not None:
+            hints = self.requester.request_budget_hints(model)
+            if hints.get('request_budget_supported') is not True:
+                raise request_policy.RequesterError('Requester does not support request budgets', code='invalid_policy')
+            state.request_budget = budget
+        return state
 
     async def _record_call(self, query, model, state, status, error, produced_output: bool | None = None):
         state.mark('total_ms')
@@ -216,6 +223,8 @@ class RuntimeProvider:
         context = self._resolve_llm_execution_context(query, execution_context)
         self._validate_invocation(model, context)
         state = self._call_state(query, model, extra_args, context)
+        if state.request_budget is not None:
+            extra_args = {k: v for k, v in extra_args.items() if k != request_budget.MARKER}
         status, error = 'success', None
         produced_output: bool | None = None
         try:
@@ -276,6 +285,8 @@ class RuntimeProvider:
         context = self._resolve_llm_execution_context(query, execution_context)
         self._validate_invocation(model, context)
         state = self._call_state(query, model, extra_args, context)
+        if state.request_budget is not None:
+            extra_args = {k: v for k, v in extra_args.items() if k != request_budget.MARKER}
         status, error = 'success', None
         produced_output = False
         try:
@@ -717,6 +728,10 @@ class ProviderAPIRequester(metaclass=abc.ABCMeta):
         can enumerate remote models should override this method.
         """
         raise NotImplementedError('This provider does not support model scanning')
+
+    def request_budget_hints(self, model: RuntimeLLMModel) -> dict:
+        """Only opt in if the requester can count its final input and send an output limit."""
+        return {}
 
     def get_reasoning_capabilities(self, model: RuntimeLLMModel) -> dict[str, typing.Any]:
         """Return normalized reasoning controls supported by a model."""

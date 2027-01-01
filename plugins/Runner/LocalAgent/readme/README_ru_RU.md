@@ -35,7 +35,7 @@
 | `tool-execution-mode` | `select` | Нет | `parallel` |
 | `max-tool-result-chars` | `integer` | Нет | `20000` |
 | `context-history-fetch-limit` | `integer` | Нет | `50` |
-| `context-window-tokens` | `integer` | Нет | `200000` |
+| `context-window-tokens` | `integer` | Нет | `-1` |
 | `context-reserve-tokens` | `integer` | Нет | `16384` |
 | `context-keep-recent-tokens` | `integer` | Нет | `20000` |
 | `context-summary-tokens` | `integer` | Нет | `8000` |

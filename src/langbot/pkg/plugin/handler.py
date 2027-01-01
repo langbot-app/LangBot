@@ -54,6 +54,8 @@ from ..entity.persistence import plugin as persistence_plugin
 from ..entity.persistence import bstorage as persistence_bstorage
 from ..provider.modelmgr import errors as model_errors
 from ..provider.modelmgr import requester as model_requester
+from ..provider.modelmgr import request_budget as model_request_budget
+from ..provider.modelmgr.request_budget import RequestBudget
 from ..entity.persistence import bot as persistence_bot
 
 from ..workspace.errors import WorkspaceNotFoundError
@@ -133,6 +135,20 @@ async def _count_history_suffix(
         else:
             lo = mid + 1
     return {'history_start': selected, 'tokens': tokens}
+
+
+def _knowledge_input_budget(model, funcs, extra):
+    budget = RequestBudget.from_call(model, extra)
+    if budget is None:
+        return None
+    clean_extra = {k: v for k, v in (extra or {}).items() if k != model_request_budget.MARKER}
+
+    async def count(messages):
+        return await model.provider.requester.count_tokens(
+            model=model, messages=messages, funcs=funcs, extra_args=clean_extra
+        )
+
+    return budget, count
 
 
 def _tool_call_timeout_seconds(ap: Any) -> float:
@@ -1845,18 +1861,20 @@ class RuntimeConnectionHandler(handler.Handler):
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             remove_think = _resolve_remove_think(data, query)
             effective_funcs = _model_tools(llm_model, funcs_obj, session)
+            effective_extra_args = _merge_model_extra_args(llm_model, extra_args, llm_policy=True)
 
-            if session and getattr(query, '_kb_hits', None):
-                messages = await knowledge_vision.with_knowledge_images(
-                    self.ap,
-                    execution_context,
-                    query,
-                    llm_model,
-                    [provider_message.Message.model_validate(message) for message in messages],
-                    session,
-                    get_session_registry(),
-                )
             try:
+                if session and getattr(query, '_kb_hits', None):
+                    messages = await knowledge_vision.with_knowledge_images(
+                        self.ap,
+                        execution_context,
+                        query,
+                        llm_model,
+                        [provider_message.Message.model_validate(message) for message in messages],
+                        session,
+                        get_session_registry(),
+                        input_budget=_knowledge_input_budget(llm_model, effective_funcs, effective_extra_args),
+                    )
                 result = await capabilities.invoke_llm(
                     self.ap,
                     execution_context,
@@ -1952,16 +1970,17 @@ class RuntimeConnectionHandler(handler.Handler):
             remove_think = _resolve_remove_think(data, query)
             effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
-            messages_obj = await knowledge_vision.with_knowledge_images(
-                self.ap,
-                execution_context,
-                query,
-                llm_model,
-                messages_obj,
-                session,
-                get_session_registry(),
-            )
             try:
+                messages_obj = await knowledge_vision.with_knowledge_images(
+                    self.ap,
+                    execution_context,
+                    query,
+                    llm_model,
+                    messages_obj,
+                    session,
+                    get_session_registry(),
+                    input_budget=_knowledge_input_budget(llm_model, effective_funcs, effective_extra_args),
+                )
                 async with aclosing(
                     llm_model.provider.invoke_llm_stream(
                         query=query,

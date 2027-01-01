@@ -1304,3 +1304,65 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                 assert cleanup.exit_code == 0, cleanup
 
     local_agent.run(probe)
+
+
+@pytest.mark.contract('agent_rag')
+def test_budgeted_retrieval_and_late_images_share_one_allowance(local_agent, mock_llm, monkeypatch):
+    """Installed Runner -> SDK WebSocket -> Core -> LiteLLM -> loopback HTTP, including the private budget handoff."""
+    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+    from langbot.pkg.rag.knowledge import vision
+
+    backend = mock_llm({'gpt-4o': {'steps': [{'content': 'BUDGET_OK'}]}})
+    residuals = []
+
+    def cost(messages, **_):
+        content = json.dumps(messages)
+        return 100 + 135 * ('RETRIEVED_EVIDENCE' in content) + 40 * content.count('"type": "image_url"')
+
+    monkeypatch.setattr('litellm.token_counter', cost)
+
+    async def figures(_ap, _execution, _query, _model, messages, _session, _registry, *, input_budget):
+        # Stub just the document lookup/decoding. The real final fitter, token
+        # counter, plugin transport and requester still decide what gets sent.
+        residuals.append(input_budget[0].max_injection_tokens)
+        units = [
+            [ContentElement.from_text(label), ContentElement.from_image_base64('data:image/png;base64,AAAA')]
+            for label in ('first figure', 'second figure')
+        ]
+        return await vision._fit_parts(messages, units, input_budget)
+
+    monkeypatch.setattr(vision, 'with_knowledge_images', figures)
+
+    async def probe(ap):
+        await inject_mock_llm(ap, backend)
+        for idx, text in enumerate(('', 'RETRIEVED_EVIDENCE')):
+            inject_knowledge_base(ap, *([text] if text else []))
+            event = make_event(
+                event_id=f'budget-event-{idx}', conversation_id=f'budget-{idx}', text='Keep this question verbatim.'
+            )
+            event.delivery.supports_streaming = True
+            binding = make_binding(
+                allowed_tool_names=[],
+                allowed_kb_uuids=[E2E_KB_UUID],
+                runner_config={
+                    'knowledge-bases': [E2E_KB_UUID],
+                    'context-window-tokens': 1000,
+                    'context-reserve-tokens': 100,
+                },
+            )
+            binding.delivery_policy.enable_streaming = True
+            messages = await run_turn(ap, event, binding)
+            assert content_text(messages[-1].content) == 'BUDGET_OK'
+
+    local_agent.run(probe)
+    assert residuals == [200, 65]
+    bodies = [r['request'] for r in backend.records(expected=2)]
+    assert len(bodies) == 2
+    for body, nl, expected_cost in zip(bodies, (2, 1), (180, 275), strict=True):
+        content = json.dumps(body['messages'])
+        assert 'Keep this question verbatim.' in content and 'first figure' in content
+        assert content.count('"type": "image_url"') == nl and ('second figure' in content) == (nl == 2)
+        assert ('RETRIEVED_EVIDENCE' in content) == (nl == 1)
+        assert cost(body['messages']) == expected_cost <= 100 + 200
+        assert body.get('max_completion_tokens', body.get('max_tokens')) == 100
+        assert cost(body['messages']) + 100 <= 1000 and '_langbot_request_budget' not in json.dumps(body)

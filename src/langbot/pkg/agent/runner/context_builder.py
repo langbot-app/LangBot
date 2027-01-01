@@ -65,6 +65,10 @@ class ModelContext(typing.TypedDict, total=False):
     context_window_tokens: int
     supports_tools: bool
     tool_names: list[str]
+    request_budget_supported: bool
+    max_output_tokens: int
+    min_output_tokens: int
+    min_output_tokens_by_reasoning_level: dict[str, int]
 
 
 def model_context(entity: typing.Any) -> ModelContext:

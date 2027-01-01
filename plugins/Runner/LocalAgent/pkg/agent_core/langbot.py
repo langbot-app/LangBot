@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -97,11 +98,17 @@ class LangBotModelAdapter:
     """Model invocation adapter that keeps all model access behind Host APIs."""
 
     def __init__(
-        self, api: RunnerAPIProxy, *, remove_think: bool = False, reasoning_levels: dict[str, str] | None = None
+        self,
+        api: RunnerAPIProxy,
+        *,
+        remove_think: bool = False,
+        reasoning_levels: dict[str, str] | None = None,
+        request_options: dict[str, dict] | None = None,
     ):
         self.api = api
         self.remove_think = remove_think
         self.reasoning_levels = dict(reasoning_levels or {})
+        self.request_options = request_options or {}
 
     async def stream_turn(
         self,
@@ -118,6 +125,7 @@ class LangBotModelAdapter:
             tools=tools,
             remove_think=self.remove_think,
             reasoning_levels=self.reasoning_levels,
+            request_options=self.request_options,
         )
 
         from contextlib import aclosing
@@ -167,6 +175,7 @@ class LangBotModelAdapter:
             tools=tools,
             remove_think=self.remove_think,
             reasoning_levels=self.reasoning_levels,
+            request_options=self.request_options,
         )
         response = call_result.message
         tool_calls = ToolCallRequest.from_batch(response.tool_calls or [])
@@ -467,22 +476,62 @@ class LangBotContextHooks(AgentLoopHooks):
         steering_puller: "LangBotSteeringPuller | None" = None,
         fallback_context: typing.Callable[[str], ContextCompactor] | None = None,
         initial_frame: ContextFrame | None = None,
+        present_tools: typing.Callable[[ContextCompactor, ContextFrame], typing.Awaitable[ContextFrame]] | None = None,
+        request_view: typing.Callable[..., typing.Awaitable[list[Message]]] | None = None,
         store_checkpoint: typing.Callable[[ContextAssembly], typing.Awaitable[None]] | None = None,
     ):
         self.compactor = compactor
         self.initial_frame = initial_frame
+        self.present_tools = present_tools
+        self.request_view = request_view
+        self._usage_matches_transcript = True
+        self._host_injection_offered = False
+        self._suppress_optional_injections = False
         self.store_checkpoint = store_checkpoint
         self._initial: ContextAssembly | None = None
         self.steering_puller = steering_puller
         self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
         self._has_tool_media = False
-        self._tool_chain_batches = 0
+        self._tool_chain_ids: list[tuple[str, ...]] = []
         self._protected_tool_batches = 0
         self._content_policy_retries = 0
 
+    async def render_request(self, messages: list[Message]) -> list[Message]:
+        if self.request_view is None:
+            return messages
+        # Rendering and compaction have different boundaries: old text receipts
+        # can expire after steering under pressure, but retrieved evidence must
+        # not start a new user turn between any surviving batches of this run.
+        retained_batches = self._retained_tool_batches(messages)
+        try:
+            if self._suppress_optional_injections:
+                if _accepts_suppress_optional(self.request_view):
+                    view = await self.request_view(self.compactor, messages, retained_batches, suppress_optional=True)
+                else:
+                    view = messages
+            else:
+                view = await self.request_view(self.compactor, messages, retained_batches)
+            self._usage_matches_transcript = view is messages or view == messages
+            owner = getattr(self.request_view, "__self__", None)
+            has_host_budget = getattr(owner, "has_host_injection_budget", None)
+            model_id = getattr(self.compactor.token_counter, "model_id", None)
+            self._host_injection_offered = bool(
+                model_id is not None and callable(has_host_budget) and has_host_budget(model_id)
+            )
+            return view
+        except ContextTokenCounterRequiredError as exc:
+            raise ModelSetupError(str(exc)) from exc
+
+    def model_tools(self, default: list[LLMTool]) -> list[LLMTool]:
+        if self.present_tools is None:
+            return default
+        return self.compactor.token_counter.tools
+
     def on_fallback(self, model_id: str) -> None:
         self._usage_anchor = None
+        self._host_injection_offered = False
+        self._suppress_optional_injections = False
         if self.fallback_context is not None:
             self.compactor = self.fallback_context(model_id)
         self._initial = None
@@ -490,7 +539,12 @@ class LangBotContextHooks(AgentLoopHooks):
     async def prepare_model_turn(self, messages: list[Message]) -> list[Message]:
         if self.initial_frame is not None and self._initial is None:
             try:
-                self._initial = await self.compactor.compact_frame_async(self.initial_frame, retain_frame=False)
+                frame = (
+                    await self.present_tools(self.compactor, self.initial_frame)
+                    if self.present_tools
+                    else self.initial_frame
+                )
+                self._initial = await self.compactor.compact_frame_async(frame, retain_frame=False)
             except ContextTokenCounterRequiredError as exc:
                 raise ModelSetupError(str(exc)) from exc
             return self._initial.messages
@@ -505,7 +559,10 @@ class LangBotContextHooks(AgentLoopHooks):
             usage_anchor = None
         self.compactor.usage_anchor = usage_anchor
         assembly = await self.compactor.compact_messages_async(
-            messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
+            messages,
+            retain_frame=False,
+            protected_tool_batches=self._protected_tool_batches,
+            task_tool_batches=self._retained_tool_batches(messages) if self.compactor.protect_fixed else 0,
         )
         return assembly.messages
 
@@ -541,39 +598,67 @@ class LangBotContextHooks(AgentLoopHooks):
         # A text-only batch can separate steering from the first media result.
         # Keep counting the chain even while its earlier text may be compacted.
         if tool_count:
-            self._tool_chain_batches += 1
+            self._tool_chain_ids.append(tuple(call.id for call in result.tool_calls))
         elif not self._has_tool_media:
-            self._tool_chain_batches = 0
+            self._tool_chain_ids.clear()
         if self._has_tool_media:
             # History compaction keeps a suffix. Protect the surviving batches
             # of this chain, never tools from an earlier request.
-            retained = sum(1 for message in messages if message.role == "assistant" and message.tool_calls)
-            self._protected_tool_batches = min(self._tool_chain_batches, retained)
+            self._protected_tool_batches = self._retained_tool_batches(messages)
         else:
             # Steering alone expires once consumed.
             self._protected_tool_batches = 1 if tool_count and follow_up else 0
-        self._usage_anchor = self._usage_anchor_from_result(result, len(messages) - tool_count)
+        self._usage_anchor = (
+            self._usage_anchor_from_result(result, len(messages) - tool_count)
+            if self._usage_matches_transcript
+            else None
+        )
         return messages + follow_up if follow_up else messages
+
+    def _retained_tool_batches(self, messages: list[Message]) -> int:
+        retained = 0
+        for message in reversed(messages):
+            if retained == len(self._tool_chain_ids):
+                break
+            if message.role != "assistant":
+                continue
+            ids = tuple(call.id for call in (message.tool_calls or []))
+            if not ids or ids != self._tool_chain_ids[-retained - 1]:
+                break
+            retained += 1
+        return retained
 
     async def recover_context_overflow(self, messages: list[Message], error: Exception) -> list[Message] | None:
         is_overflow = error.is_context_overflow if isinstance(error, ModelCallError) else False
         if not is_overflow or not self.compactor.budget.enabled:
             return None
 
+        can_drop_optional = not self._suppress_optional_injections and (
+            not self._usage_matches_transcript or self._host_injection_offered
+        )
+        if can_drop_optional:
+            self._suppress_optional_injections = True
+
         compactor = ContextCompactor(
             self._overflow_retry_budget(),
             summarizer=self.compactor.summarizer,
             token_counter=self.compactor.token_counter,
+            protect_fixed=self.compactor.protect_fixed,
         )
         try:
             assembly = await compactor.compact_messages_async(
-                messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
+                messages,
+                retain_frame=False,
+                protected_tool_batches=self._protected_tool_batches,
+                task_tool_batches=self._retained_tool_batches(messages) if self.compactor.protect_fixed else 0,
             )
         except ContextTokenCounterRequiredError:
-            # No safe retry request could be assembled. Report the original overflow.
-            return None
-        if not assembly.compacted or assembly.tokens_after >= assembly.tokens_before:
-            return None
+            # If history could not be compacted further, dropping optional injections alone can still recover.
+            return messages if can_drop_optional else None
+        # History is not the only reclaimable section. Consumed receipt text
+        # can shrink a real retry without producing a persistent checkpoint.
+        if assembly.messages == messages or assembly.tokens_after >= assembly.tokens_before:
+            return messages if can_drop_optional else None
         return assembly.messages
 
     async def recover_content_policy(self, error: Exception) -> bool:
@@ -704,6 +789,20 @@ class LangBotSteeringPuller:
             except Exception:
                 logger.debug("Ignoring invalid steering content element", exc_info=True)
         return contents
+
+
+def _accepts_suppress_optional(request_view: typing.Callable | None) -> bool:
+    if request_view is None:
+        return False
+    try:
+        params = inspect.signature(request_view).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.kind == inspect.Parameter.VAR_KEYWORD
+        or (param.name == "suppress_optional" and param.kind != inspect.Parameter.POSITIONAL_ONLY)
+        for param in params
+    )
 
 
 def _model_or_mapping_get(value: typing.Any, key: str, default: typing.Any = None) -> typing.Any:

@@ -36,7 +36,7 @@
 | `tool-execution-mode` | `select` | いいえ | `parallel` |
 | `max-tool-result-chars` | `integer` | いいえ | `20000` |
 | `context-history-fetch-limit` | `integer` | いいえ | `50` |
-| `context-window-tokens` | `integer` | いいえ | `200000` |
+| `context-window-tokens` | `integer` | いいえ | `-1` |
 | `context-reserve-tokens` | `integer` | いいえ | `16384` |
 | `context-keep-recent-tokens` | `integer` | いいえ | `20000` |
 | `context-summary-tokens` | `integer` | いいえ | `8000` |

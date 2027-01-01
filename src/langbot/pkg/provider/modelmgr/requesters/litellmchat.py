@@ -30,7 +30,7 @@ from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.llms.openai.openai import OpenAIChatCompletion
 from litellm.secret_managers.main import get_secret, get_secret_bool
 
-from .. import errors, reasoning, requester
+from .. import errors, reasoning, requester, request_budget
 from . import minimax
 from ....utils import httpclient, image
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
@@ -478,6 +478,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 return default
         return chat['provider']
 
+    def _chat_route(self, model: requester.RuntimeLLMModel, extra_args: dict) -> tuple[str | None, str]:
+        """Resolve the same protocol and qualified model for counting, budgeting and dispatch."""
+        provider = self._chat_provider(model, extra_args)
+        return provider, self._build_litellm_model_name(model.model_entity.name, provider)
+
     def _uses_openrouter_protocol(self) -> bool:
         return (
             self._get_custom_llm_provider() == 'openrouter'
@@ -804,6 +809,195 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 except Exception:
                     continue
         return {}
+
+    @staticmethod
+    def _unmeasured_budget_shape(args):
+        # These can append or replace input after the Chat Completions count.
+        unmeasured = {
+            'response_format',
+            'functions',
+            'function_call',
+            'system',
+            'instructions',
+            'input',
+            'previous_response_id',
+            'additional_drop_params',
+            'fallbacks',
+            'mock_response',
+        }
+        body = args.get('extra_body', {})
+        return (
+            not isinstance(body, dict)
+            or bool(set(args) & unmeasured)
+            or bool(set(body) & (unmeasured | {'model', 'messages', 'tools', 'tool_choice'}))
+        )
+
+    def _request_budget_cap_hints(self, model, provider):
+        # Only advertise tested Chat Completions/Messages contracts. Responses/Codex,
+        # opaque routers and adapters allowed to silently drop parameters remain input-only.
+        config = model.model_entity.extra_args or {}
+        if (
+            provider not in ('openai', 'anthropic')
+            or self._uses_openrouter_protocol()
+            or self.requester_cfg.get('drop_params')
+            or config.get('drop_params')
+            or litellm.drop_params is True
+            or litellm.disable_token_counter is True
+            or self._unmeasured_budget_shape(config)
+            or any(k in config for k in ('model', 'messages', 'custom_llm_provider', 'fallbacks'))
+        ):
+            return {}
+        hints = {'request_budget_supported': True}
+        try:
+            caps = list(request_budget.output_limits(config))
+        except errors.RequesterError:
+            return {}
+        model_name = model.model_entity.name
+        model_max = self._cached_metadata(
+            ('max-output', model_name), lambda: self._safe_model_info(model_name).get('max_output_tokens')
+        )
+        if request_budget.positive(model_max):
+            caps.append(model_max)
+        if caps:
+            hints['max_output_tokens'] = min(caps)
+        return hints
+
+    @staticmethod
+    def _normalize_anthropic_budget_args(args):
+        # Native Messages translates thinking at top level. Unlike the OpenAI
+        # client, this adapter may discard extra_body; move known native controls
+        # into their actual SDK slots for negotiated requests only.
+        body = args.get('extra_body') or {}
+        controls = ('reasoning_effort', 'thinking')
+        for key in controls:
+            if key not in body:
+                continue
+            if key in args and args[key] != body[key]:
+                raise errors.RequesterError(
+                    'Conflicting Anthropic thinking controls for request budget', code='invalid_policy'
+                )
+            args[key] = body[key]
+        if any(key in body for key in controls):
+            args['extra_body'] = {k: v for k, v in body.items() if k not in controls}
+
+    @staticmethod
+    def _anthropic_output_floor(model, args):
+        # The native adapter must never reduce the configured thinking budget to
+        # squeeze it into a new max_tokens. Use the same effort-to-thinking map
+        # as LiteLLM's actual request translation (legacy/adaptive).
+        from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+
+        body = args.get('extra_body') or {}
+        name = model.model_entity.name.removeprefix('anthropic/')
+        floor, reason = 1, 'thinking budget'
+        effort = body.get('reasoning_effort', args.get('reasoning_effort'))
+        if effort is not None:
+            if not isinstance(effort, str):
+                raise errors.RequesterError('Unsupported reasoning effort for request budget', code='invalid_policy')
+            mapped = AnthropicConfig.map_reasoning_effort(effort, name, 'anthropic') or {}
+            floor, reason = mapped.get('budget_tokens', 0) + 1, 'reasoning effort'
+        native = body.get('thinking', args.get('thinking'))
+        if native is not None:
+            if not isinstance(native, dict):
+                raise errors.RequesterError(
+                    'Unsupported thinking configuration for request budget', code='invalid_policy'
+                )
+            value = native.get('budget_tokens')
+            if native.get('type') == 'adaptive':
+                # LiteLLM maps adaptive to medium on a legacy model.
+                value = (AnthropicConfig.map_reasoning_effort('medium', name, 'anthropic') or {}).get('budget_tokens')
+            elif (native.get('type') != 'disabled' or 'budget_tokens' in native) and not request_budget.positive(value):
+                raise errors.RequesterError('Unsupported thinking budget', code='invalid_policy')
+            if request_budget.positive(value) and value + 1 > floor:
+                floor, reason = value + 1, 'thinking budget'
+        return floor, reason
+
+    def _model_reasoning_floor(self, model):
+        """Read policy using the exact same reasoning resolver used by dispatch."""
+        scoped = copy.copy(model)
+        scoped.reasoning_config_override = reasoning.resolve_reasoning_config(model)
+        args = dict(model.model_entity.extra_args or {})
+        generated = self._build_reasoning_args(scoped)
+        if generated and reasoning.find_reasoning_arg_conflicts(args):
+            return None
+        body = {**(args.get('extra_body') or {}), **generated.get('extra_body', {})}
+        args.update({k: v for k, v in generated.items() if k != 'extra_body'})
+        if body:
+            args['extra_body'] = body
+        self._normalize_anthropic_budget_args(args)
+        floor, _ = self._anthropic_output_floor(scoped, args)
+        return floor
+
+    def request_budget_hints(self, model):
+        provider, _ = self._chat_route(model, {})
+        hints = self._request_budget_cap_hints(model, provider)
+        if not hints or provider != 'anthropic':
+            return hints
+
+        def floor_for(scoped):
+            try:
+                floor = self._model_reasoning_floor(scoped)
+                if request_budget.positive(floor) and floor <= hints.get('max_output_tokens', floor):
+                    return floor
+            except Exception:
+                # Existing but uncommon/unknown reasoning shapes keep their
+                # original request semantics instead of guessing a safe reserve.
+                return None
+
+        floor = floor_for(model)
+        if floor is not None:
+            hints['min_output_tokens'] = floor
+        # For request-local scoped models just check the active policy. A run's
+        # resource snapshot additionally lists representable per-model overrides.
+        if model.reasoning_config_override is not None:
+            return hints
+        floors = {}
+        for level in reasoning.REASONING_LEVELS:
+            try:
+                scoped = reasoning.model_with_reasoning_level(model, level)
+                floor = floor_for(scoped)
+                if floor is not None:
+                    floors[level] = floor
+            except (ValueError, errors.RequesterError):
+                continue
+        hints['min_output_tokens_by_reasoning_level'] = floors
+        return hints
+
+    def _bound_completion_output(self, model, args, budget):
+        # Compare the final call (including overrides) to the route negotiated
+        # for this model, not to the preset's fallback provider.
+        provider, model_name = self._chat_route(model, {})
+        hints = self._request_budget_cap_hints(model, provider)
+        body = args.get('extra_body') or {}
+        if (
+            not hints
+            or self._unmeasured_budget_shape(args)
+            or args.get('drop_params')
+            or args['model'] != model_name
+            or args.get('custom_llm_provider') not in (None, provider)
+        ):
+            raise errors.RequesterError('Cannot enforce budget with overridden request shape', code='invalid_policy')
+        limit = min(
+            budget.max_output_tokens,
+            hints.get('max_output_tokens', budget.max_output_tokens),
+            *request_budget.output_limits(model.model_entity.extra_args, args),
+        )
+        canonical = (
+            'max_completion_tokens'
+            if provider == 'openai' and ('max_completion_tokens' in args or 'max_completion_tokens' in body)
+            else 'max_tokens'
+        )
+        for key in request_budget.OUTPUT_KEYS:
+            args.pop(key, None)
+        if any(key in body for key in request_budget.OUTPUT_KEYS):
+            args['extra_body'] = {k: v for k, v in body.items() if k not in request_budget.OUTPUT_KEYS}
+        args[canonical] = limit
+        if provider == 'anthropic':
+            self._normalize_anthropic_budget_args(args)
+            floor, reason = self._anthropic_output_floor(model, args)
+            if limit < floor:
+                raise errors.RequesterError(f'Output limit cannot fit the {reason}', code='invalid_policy')
+        return limit
 
     def get_reasoning_capabilities(self, model: requester.RuntimeLLMModel) -> dict[str, typing.Any]:
         model_name = model.model_entity.name
@@ -1730,9 +1924,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             )
             if cache_preparation:
                 state.prepared[message_key] = copy.deepcopy(req_messages)
-        chat_provider = self._chat_provider(model, extra_args)
+        chat_provider, model_name = self._chat_route(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
-        model_name = self._build_litellm_model_name(model.model_entity.name, chat_provider)
         api_key = model.provider.token_mgr.get_token()
 
         args = {
@@ -1777,6 +1970,12 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     raise errors.RequesterError('allowed_openai_params must be an array')
                 args['allowed_openai_params'] = list(dict.fromkeys([*allowed_openai_params, 'reasoning_effort']))
 
+        bounded = state.request_budget if state else None
+        if bounded is not None:
+            if args['messages'] is not req_messages:
+                raise errors.RequesterError('Cannot enforce budget with substituted messages', code='invalid_policy')
+            output_cap = self._bound_completion_output(model, args, bounded)
+        args.pop(request_budget.MARKER, None)
         budget = model.reasoning_config_override.get('budget_tokens')
         if budget is not None and reasoning_family == 'anthropic' and not self._uses_openrouter_protocol():
             output_limit = args.get('max_completion_tokens', args.get('max_tokens'))
@@ -1807,6 +2006,17 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             cache_family = self._infer_reasoning_family_from_model_name(model.model_entity.name) or cache_family
         apply_prompt_caching(args, state, provider=self._get_custom_llm_provider(), family=cache_family)
         self._apply_transport(args, model, extra_args)
+        if bounded is not None:
+            counted = await self._count_prepared(
+                {k: args[k] for k in ('model', 'messages', 'tools', 'tool_choice') if k in args}
+            )
+            if counted == 0 and (args.get('messages') or args.get('tools')):
+                raise errors.RequesterError('No count available for nonempty prepared input', code='invalid_policy')
+            if not bounded.fits(counted, output_cap):
+                raise errors.RequesterError(
+                    f'Prepared input ({counted}) and output limit ({output_cap}): tokens exceed the context window ({bounded.window_tokens})',
+                    code='context_length_exceeded',
+                )
         if state:
             state.metrics['preparation_ms'] = round(
                 state.metrics.get('preparation_ms', 0) + (time.perf_counter() - preparation_start) * 1000, 3
@@ -1825,7 +2035,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         # credentials, or transport parameters.
         count_started = time.perf_counter()
         conversion_started = count_started
-        logger = getattr(self.ap, 'logger', None)
         reasoning_config = reasoning.resolve_reasoning_config(model, extra_args)
         req_messages = self._convert_messages(
             messages,
@@ -1834,11 +2043,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             model_name=model.model_entity.name,
             pdf_input_declared='pdf_input' in (model.model_entity.abilities or []),
         )
-        chat_provider = self._chat_provider(model, extra_args)
+        chat_provider, model_name = self._chat_route(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
         conversion_ms = (time.perf_counter() - conversion_started) * 1000
         count_args: dict[str, typing.Any] = {
-            'model': self._build_litellm_model_name(model.model_entity.name, chat_provider),
+            'model': model_name,
             'messages': req_messages,
         }
         for args in (model.model_entity.extra_args, extra_args):
@@ -1854,6 +2063,13 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 count_args.setdefault('tool_choice', 'auto')
         tools_ms = (time.perf_counter() - tools_started) * 1000
 
+        return await self._count_prepared(count_args, count_started, conversion_ms, tools_ms)
+
+    async def _count_prepared(self, count_args, count_started=None, conversion_ms=0.0, tools_ms=0.0):
+        """Use the same bounded off-loop tokenizer for planning and final dispatch."""
+        count_started = count_started if count_started is not None else time.perf_counter()
+        logger = getattr(self.ap, 'logger', None)
+        req_messages = count_args['messages']
         # Concurrent counts are normal (one per conversation). Only a count
         # that outlived its caller blocks new ones: its thread cannot be
         # stopped, and repeated stalled downloads would fill the executor.

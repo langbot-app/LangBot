@@ -35,7 +35,7 @@ Phiên bản này yêu cầu `langbot-plugin>=0.7.38,<0.8`. Hãy dùng Core, Plu
 | `tool-execution-mode` | `select` | Không | `parallel` |
 | `max-tool-result-chars` | `integer` | Không | `20000` |
 | `context-history-fetch-limit` | `integer` | Không | `50` |
-| `context-window-tokens` | `integer` | Không | `200000` |
+| `context-window-tokens` | `integer` | Không | `-1` |
 | `context-reserve-tokens` | `integer` | Không | `16384` |
 | `context-keep-recent-tokens` | `integer` | Không | `20000` |
 | `context-summary-tokens` | `integer` | Không | `8000` |

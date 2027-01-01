@@ -35,7 +35,7 @@
 | `tool-execution-mode` | `select` | ไม่ | `parallel` |
 | `max-tool-result-chars` | `integer` | ไม่ | `20000` |
 | `context-history-fetch-limit` | `integer` | ไม่ | `50` |
-| `context-window-tokens` | `integer` | ไม่ | `200000` |
+| `context-window-tokens` | `integer` | ไม่ | `-1` |
 | `context-reserve-tokens` | `integer` | ไม่ | `16384` |
 | `context-keep-recent-tokens` | `integer` | ไม่ | `20000` |
 | `context-summary-tokens` | `integer` | ไม่ | `8000` |

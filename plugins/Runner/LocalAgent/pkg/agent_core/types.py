@@ -159,6 +159,14 @@ class ModelTurnEvent:
 class AgentLoopHooks:
     """Async extension points for Pi-style loop lifecycle customization."""
 
+    async def render_request(self, messages: list[Message]) -> list[Message]:
+        """Model-only view: optional context is not a new transcript event."""
+        return messages
+
+    def model_tools(self, default: list) -> list:
+        """The schemas prepared for this attempted model, fixed after its first turn."""
+        return default
+
     def on_fallback(self, model_id: str) -> None:
         """Switch request preparation before the first attempt on another model."""
 

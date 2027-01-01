@@ -26,8 +26,10 @@ from pkg.context_pipeline import (
     ContextCompactor,
     HostContextTokenCounter,
     LLMContextSummarizer,
+    candidate_budget_hints,
 )
 from pkg.model_calling import build_llm_tools
+from pkg.request_presentation import CandidateToolPresentation
 from pkg.workspace_tools import WorkspaceToolsManager
 
 NO_AUTHORIZED_MODEL_MESSAGE = (
@@ -73,11 +75,9 @@ class AgentRunAssembler:
         tool_execution_mode = get_tool_execution_mode(self.ctx.config)
         remove_think = get_remove_think(self.ctx.config)
         workspace_manager = await WorkspaceToolsManager.discover(self.api, self.ctx)
-        workspace_manager.resolve_conflicts(allowed_tools | box_tools)
 
         tools = await self._build_tools(allowed_tools)
-        tools.extend(workspace_manager.tools)
-        all_allowed_tools = allowed_tools | workspace_manager._tool_names
+        all_allowed_tools = allowed_tools.copy()
         local_tools = {}
 
         def reader(name):
@@ -113,22 +113,51 @@ class AgentRunAssembler:
 
         # Resolve only attempted models, after all request-level tool schemas are known.
         levels = model_reasoning_levels(self.ctx.config)
-        contexts = self.ctx.runtime.metadata.get("model_contexts") or {}
+        model_contexts = self.ctx.runtime.metadata.get("model_contexts") or {}
+        contexts = {
+            mid: candidate_budget_hints(model_contexts[mid], levels.get(mid, "provider_default"))
+            for mid in model_ids
+            if isinstance(model_contexts.get(mid), dict)
+        }
         usage = RunUsage()
 
+        # Legacy Host metadata belongs only to the primary; modern per-candidate
+        # hints always take precedence and must never leak to a fallback.
+        budgets = {
+            model_id: ContextBudget.from_context(
+                self.ctx, contexts.get(model_id) if index == 0 else contexts.get(model_id, {})
+            )
+            for index, model_id in enumerate(model_ids)
+        }
+        request_options = {mid: budget.invocation_args(contexts.get(mid, {})) for mid, budget in budgets.items()}
+        existing = {tool.name for tool in tools} | allowed_tools | box_tools
+        workspace_manager.resolve_conflicts(existing)
+        initial_tools = tools + workspace_manager.tools
+        base_grants = all_allowed_tools.copy()
+        tool_executor.allowed_tools = base_grants | workspace_manager._tool_names
+        presentations = [workspace_manager]
+        threshold = self.ctx.config.get("workspace-direct-threshold", -1)
+        if workspace_manager.mode and threshold == -1:
+            alternative = workspace_manager.alternative()
+            alternative.resolve_conflicts(existing)
+            presentations.append(alternative)
+
         def model_context(model_id: str) -> ContextCompactor:
+            budget = budgets[model_id]
             hints = contexts.get(model_id, {})
             level = levels.get(model_id, "provider_default")
-            funcs = tools
-            if hints.get("supports_tools") is False:
-                names = hints.get("tool_names", ())
-                funcs = [tool for tool in tools if tool.name in names]
             return ContextCompactor(
-                ContextBudget.from_context(self.ctx, hints),
+                budget,
                 summarizer=LLMContextSummarizer(
-                    self.api, model_id, record_usage=usage.record, remove_think=remove_think, reasoning_level=level
+                    self.api,
+                    model_id,
+                    record_usage=usage.record,
+                    remove_think=remove_think,
+                    reasoning_level=level,
+                    invocation_args=lambda limit: budget.invocation_args(hints, output_limit=limit),
                 ),
-                token_counter=HostContextTokenCounter(self.api, model_id, funcs, reasoning_level=level),
+                token_counter=HostContextTokenCounter(self.api, model_id, reasoning_level=level),
+                protect_fixed=True,
             )
 
         primary = model_context(model_ids[0])
@@ -136,24 +165,42 @@ class AgentRunAssembler:
             self.api,
             self.ctx,
             budget=primary.budget,
-            workspace_manager=workspace_manager,
             attachment_references=box.references if box else None,
+            defer_injections=True,
         )
-        initial_frame = await source.load_frame()
+        # The disabled-window path retains its original concurrent retrieval. A budgeted run
+        # waits until a candidate's required messages and tool schemas can actually be counted.
+        allow_optional = CandidateToolPresentation.injection_percent > 0 and source.auto_retrieve_enabled
+        defer_retrieval = bool(self.ctx.config.get("knowledge-bases")) and any(b.enabled for b in budgets.values())
+        present_tools = CandidateToolPresentation(
+            self.ctx,
+            tools,
+            presentations,
+            contexts,
+            base_grants,
+            tool_executor,
+            request_options,
+            load_chunks=source.load_optional_chunks if allow_optional and defer_retrieval else None,
+        )
+        initial_frame = await source.load_frame(retrieve=allow_optional and not defer_retrieval)
 
         return AgentLoop(
             usage=usage,
             model_ids=model_ids,
-            model_adapter=LangBotModelAdapter(self.api, remove_think=remove_think, reasoning_levels=levels),
+            model_adapter=LangBotModelAdapter(
+                self.api, remove_think=remove_think, reasoning_levels=levels, request_options=request_options
+            ),
             # The model hook budgets the original frame on the first attempt and on fallback.
             messages=[],
-            tools=tools,
+            tools=initial_tools,
             tool_executor=tool_executor,
             hooks=LangBotContextHooks(
                 primary,
                 steering_puller=LangBotSteeringPuller(self.api),
                 fallback_context=model_context,
                 initial_frame=initial_frame,
+                present_tools=present_tools,
+                request_view=present_tools.render_request,
                 store_checkpoint=source.store_checkpoint,
             ),
             streaming=self._streaming_supported(),

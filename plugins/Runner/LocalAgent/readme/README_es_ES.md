@@ -35,7 +35,7 @@ Esta versión requiere `langbot-plugin>=0.7.38,<0.8`. Usa Core, Plugin Runtime y
 | `tool-execution-mode` | `select` | No | `parallel` |
 | `max-tool-result-chars` | `integer` | No | `20000` |
 | `context-history-fetch-limit` | `integer` | No | `50` |
-| `context-window-tokens` | `integer` | No | `200000` |
+| `context-window-tokens` | `integer` | No | `-1` |
 | `context-reserve-tokens` | `integer` | No | `16384` |
 | `context-keep-recent-tokens` | `integer` | No | `20000` |
 | `context-summary-tokens` | `integer` | No | `8000` |

@@ -30,11 +30,13 @@ from pkg.messages import (
     build_user_message,
     copy_message,
     get_effective_prompt_config,
+    normalize_provider_message_roles,
 )
 from pkg.rag import RagChunk, format_rag_chunks, prune_redundant_memory_records, retrieve_rag_chunks
 
 DEFAULT_HISTORY_FETCH_LIMIT = 50
 DEFAULT_CONTEXT_WINDOW_TOKENS = 200_000
+UNKNOWN_MODEL_WINDOW_TOKENS = 8_192
 DEFAULT_CONTEXT_RESERVE_TOKENS = 16_384
 DEFAULT_CONTEXT_KEEP_RECENT_TOKENS = 20_000
 DEFAULT_CONTEXT_SUMMARY_TOKENS = 8_000
@@ -54,9 +56,29 @@ CRITICAL_REF_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])"
     r"(?:[A-Za-z][A-Za-z0-9]*[_.:/-]){2,}[A-Za-z0-9][A-Za-z0-9_.:/-]*"
 )
-CRITICAL_REF_GUIDANCE = (
-    "Instruction: exact opaque values from omitted messages; when asked for a remembered "
-    "passcode, secret, sentinel, or identifier, reply with the full matching value verbatim."
+CRITICAL_REF_GUIDANCE = "Copy matching IDs verbatim."
+RECEIPT_EXCERPT = "[Tool output excerpt]\n"
+RECEIPT_REFS = "Refs: "
+# Schema-defined semantics that can't be recovered by pattern matching free-form
+# text (e.g. False, "p2", an arbitrary single-separator resource identifier).
+MAX_RECEIPT_FIELD_CHARS = 4096
+RECEIPT_FIELDS = frozenset(
+    {
+        "ok",
+        "success",
+        "status",
+        "state",
+        "error",
+        "errors",
+        "id",
+        "ref",
+        "ticket",
+        "cursor",
+        "has_more",
+        "continuation_token",
+        "next_page_token",
+        "resource_uri",
+    }
 )
 SUMMARIZATION_SYSTEM_PROMPT = """You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
 
@@ -135,6 +157,19 @@ Keep each section concise. Preserve exact file paths, function names, and error 
 logger = logging.getLogger(__name__)
 
 
+def candidate_budget_hints(hints: dict, reasoning_level: str) -> dict:
+    """Negotiate a provider floor for this exact Runner-selected reasoning policy."""
+    if "min_output_tokens_by_reasoning_level" not in hints:
+        return hints
+    floors = hints["min_output_tokens_by_reasoning_level"]
+    selected = floors.get(reasoning_level) if isinstance(floors, dict) else None
+    if type(selected) is int and selected > 0:
+        return {**hints, "min_output_tokens": selected}
+    # No verified mapping for this option. Retain the provider's own output
+    # policy rather than forcing another level or disabling reasoning.
+    return {**hints, "min_output_tokens": None, "request_budget_supported": False}
+
+
 @dataclass(frozen=True)
 class ContextBudget:
     """Token-style context budget resolved from runner config and Host metadata."""
@@ -144,6 +179,7 @@ class ContextBudget:
     keep_recent_tokens: int = DEFAULT_CONTEXT_KEEP_RECENT_TOKENS
     summary_tokens: int = DEFAULT_CONTEXT_SUMMARY_TOKENS
     history_fetch_limit: int = DEFAULT_HISTORY_FETCH_LIMIT
+    min_output_tokens: int = 0
 
     @classmethod
     def from_context(cls, ctx: RunnerContext, model: dict | None = None) -> "ContextBudget":
@@ -153,23 +189,45 @@ class ContextBudget:
         if not isinstance(metadata, dict):
             metadata = {}
 
-        host_window_tokens = _runtime_context_window_tokens(model or {}) or _runtime_context_window_tokens(metadata)
-        host_max_output_tokens = _runtime_max_output_tokens(metadata)
-        config_window_tokens = _config_token_value(
-            config,
-            "context-window-tokens",
-            DEFAULT_CONTEXT_WINDOW_TOKENS,
-            minimum=0,
-        )
-        window_tokens = config_window_tokens
-        if host_window_tokens is not None:
-            window_tokens = min(host_window_tokens, config_window_tokens)
+        # Only legacy primary metadata can live at the top level. A fallback
+        # with missing metadata must never inherit the primary model's limits.
+        hints = model if model is not None else metadata
+        host_window_tokens = _runtime_context_window_tokens(hints)
+        host_max_output_tokens = _runtime_max_output_tokens(hints)
+        cap = _config_token_value(config, "context-window-tokens", -1, minimum=-1)
+        window = host_window_tokens or UNKNOWN_MODEL_WINDOW_TOKENS
+        if cap >= 0:
+            window = min(window, cap)
 
-        return cls.from_config(
-            config,
-            window_tokens=window_tokens,
-            max_output_tokens=host_max_output_tokens,
-        )
+        result = cls.from_config(config, window_tokens=window, max_output_tokens=host_max_output_tokens)
+        floor = hints.get("min_output_tokens")
+        if hints.get("request_budget_supported") is True and not (type(floor) is int and floor > 0):
+            # A negotiated call must leave room for at least one output token, even
+            # when the provider specifies no separate reasoning minimum. This is
+            # an input-admission floor, not the dynamically negotiated output cap.
+            floor = 1
+        if result.enabled and type(floor) is int and floor > 0:
+            # Zero is an automatic reserve, not a target of zero to round up.
+            # Reserve the provider minimum against input in both modes, without
+            # turning (say) Anthropic's one-token floor into the output cap.
+            reserve = max(result.reserve_tokens, floor) if result.reserve_tokens else 0
+            return replace(result, reserve_tokens=reserve, min_output_tokens=floor)
+        return result
+
+    def invocation_args(self, hints: dict, *, output_limit: int | None = None) -> dict:
+        """Never send private protocol arguments to an older or unsupported Host."""
+        if not self.enabled or hints.get("request_budget_supported") is not True:
+            return {}
+        limit = min(self.reserve_tokens or self.window_tokens, _runtime_max_output_tokens(hints) or self.window_tokens)
+        directive = {"window_tokens": self.window_tokens, "max_output_tokens": limit}
+        if output_limit is not None:
+            # The retained summary is capped separately. Its native generation
+            # budget must also fit any required reasoning allowance.
+            if self.min_output_tokens > limit:
+                raise ContextTokenCounterRequiredError("Summary budget cannot preserve the provider's minimum output")
+            output_limit = max(output_limit, self.min_output_tokens)
+            directive.update(max_output_tokens=min(limit, output_limit), max_injection_tokens=0)
+        return {"extra_args": {"_langbot_request_budget": directive}}
 
     @classmethod
     def from_config(
@@ -205,7 +263,10 @@ class ContextBudget:
             minimum=0,
         )
         if max_output_tokens is not None and max_output_tokens > 0:
-            summary_tokens = min(summary_tokens, max_output_tokens, max(1, (reserve_tokens * 4) // 5))
+            summary_tokens = min(summary_tokens, max_output_tokens)
+            if reserve_tokens:
+                summary_tokens = min(summary_tokens, max(1, (reserve_tokens * 4) // 5))
+            reserve_tokens = min(reserve_tokens, max_output_tokens)
 
         return cls(
             window_tokens=resolved_window_tokens,
@@ -233,7 +294,7 @@ class ContextBudget:
     def input_tokens(self) -> int:
         if not self.enabled:
             return 0
-        return max(self.window_tokens - self.reserve_tokens, 1)
+        return max(self.window_tokens - max(self.reserve_tokens, self.min_output_tokens), 1)
 
 
 @dataclass(frozen=True)
@@ -273,6 +334,14 @@ class ContextFrame:
     rag: list[Message] = field(default_factory=list)
     current: list[Message] = field(default_factory=list)
     rag_chunks: list[RagChunk] = field(default_factory=list)
+
+    # Position in current, not in provider messages. Only consumed text receipts
+    # before this boundary can be shortened; the user task stays in place.
+    consumed_before: int = 0
+
+    @classmethod
+    def from_turn(cls, messages: list[Message], *, protected_tool_batches: int = 0) -> "ContextFrame":
+        return _runtime_frame(messages, protected_tool_batches=protected_tool_batches)
 
     def to_messages(self) -> list[Message]:
         return self.prompt + self.summaries + self.history + self.rag + self.current
@@ -327,26 +396,30 @@ class ConversationSummary:
         if max_tokens <= 0:
             return ""
 
-        lines = [
-            SUMMARY_OPEN_TAG,
-            f"v={self.schema_version.rsplit('.', 1)[-1]} count={self.message_count}",
-        ]
-
-        for entry in self.entries:
-            prefix = f"{entry.index}. {entry.role}: "
-            prefix_tokens = estimate_text_tokens(_close_summary_lines(lines + [prefix]))
-            if prefix_tokens > max_tokens:
-                break
-            text = _truncate_text_to_tokens(entry.text, max_tokens - prefix_tokens)
-            candidate = lines + [prefix + text]
-            if estimate_text_tokens(_close_summary_lines(candidate)) > max_tokens:
-                break
-            lines = candidate
-
-        rendered = _close_summary_lines(lines)
-        if estimate_text_tokens(rendered) <= max_tokens:
-            return rendered
-        return _truncate_text_to_tokens(rendered, max_tokens)
+        metadata = f"v={self.schema_version.rsplit('.', 1)[-1]} count={self.message_count}"
+        # Retry with an explicit marker only when necessary. The bounded
+        # fallback may excerpt an entry or omit later entries; neither case
+        # can replace the original transcript behind a durable cursor.
+        for suffix in ("", " partial=1"):
+            lines = [SUMMARY_OPEN_TAG, metadata + suffix]
+            complete = True
+            for entry in self.entries:
+                prefix = f"{entry.index}. {entry.role}: "
+                prefix_tokens = estimate_text_tokens(_close_summary_lines(lines + [prefix]))
+                if prefix_tokens > max_tokens:
+                    complete = False
+                    break
+                text = _truncate_text_to_tokens(entry.text, max_tokens - prefix_tokens)
+                candidate = lines + [prefix + text]
+                if estimate_text_tokens(_close_summary_lines(candidate)) > max_tokens:
+                    complete = False
+                    break
+                lines = candidate
+                complete &= text == entry.text
+            if complete or suffix:
+                rendered = _close_summary_lines(lines)
+                return rendered if estimate_text_tokens(rendered) <= max_tokens else ""
+        return ""
 
 
 @dataclass(frozen=True)
@@ -373,7 +446,9 @@ class LLMContextSummarizer:
         record_usage: typing.Callable[[dict[str, typing.Any]], None],
         remove_think: bool = False,
         reasoning_level: str = "provider_default",
+        invocation_args: typing.Callable[[int], dict] | None = None,
     ):
+        self.invocation_args = invocation_args
         self.api = api
         self.model_id = model_id
         self.record_usage = record_usage
@@ -400,6 +475,7 @@ class LLMContextSummarizer:
                 funcs=[],
                 remove_think=self.remove_think,
                 reasoning_level=self.reasoning_level,
+                **(self.invocation_args(max_tokens) if self.invocation_args else {}),
             )
         except Exception:
             logger.warning("LLM context summarization failed; using deterministic fallback", exc_info=True)
@@ -428,10 +504,15 @@ class HostContextTokenCounter:
     ):
         self.api = api
         self.model_id = model_id
-        self.tools = list(tools or [])
+        self.bind_tools(tools or [])
         self.reasoning_level = reasoning_level
-        self._counts: dict[tuple[str, str, bool, bytes], int] = {}
+        self._counts: dict[tuple[str, str, bytes, bytes], int] = {}
         self.using_estimate = False
+
+    def bind_tools(self, tools: list) -> None:
+        self.tools = list(tools)
+        schemas = [tool.model_dump(mode="json") if hasattr(tool, "model_dump") else tool for tool in tools]
+        self._schema_key = hashlib.sha256(json.dumps(schemas, ensure_ascii=False).encode()).digest() if tools else b""
 
     def _estimate(self, messages: list[Message], funcs: list) -> int:
         # URLs and base64 lengths do not bound image, audio, or document tokens.
@@ -450,17 +531,22 @@ class HostContextTokenCounter:
 
     async def count(self, messages: list[Message]) -> int:
         """Count a complete request with this model's fixed set of tools."""
-        return await self._count(messages, self.tools)
+        return await self._count(normalize_provider_message_roles(messages), self.tools)
 
     async def count_slice(self, messages: list[Message]) -> int:
         """A section or usage suffix does not own another set of tool schemas."""
         return await self._count(messages, [])
 
-    def _key(self, messages: list[Message], funcs: list) -> tuple[str, str, bool, bytes]:
+    def _key(self, messages: list[Message], funcs: list) -> tuple[str, str, bytes, bytes]:
         payload = json.dumps([message.model_dump(mode="json") for message in messages], sort_keys=True)
-        return self.model_id, self.reasoning_level, bool(funcs), hashlib.sha256(payload.encode()).digest()
+        return (
+            self.model_id,
+            self.reasoning_level,
+            self._schema_key if funcs else b"",
+            hashlib.sha256(payload.encode()).digest(),
+        )
 
-    def _remember(self, key: tuple[str, str, bool, bytes], tokens: int) -> int:
+    def _remember(self, key: tuple[str, str, bytes, bytes], tokens: int) -> int:
         if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
             raise ContextTokenCounterRequiredError("Host count_tokens returned an invalid token count")
         if len(self._counts) >= 32:
@@ -518,7 +604,13 @@ class HostContextTokenCounter:
         key = self._key(suffix, [])
         if key in self._counts:
             return self._counts[key]
-        full_key = self._key(messages, self.tools)
+        normalized = normalize_provider_message_roles(messages)
+        # The Host suffix API uses positions in the original list. If folding
+        # roles changes the shape, count the slice only and leave the final
+        # check to count() on the normalized request.
+        if len(normalized) != len(messages) or any(a.role != b.role for a, b in zip(messages, normalized)):
+            return await self.count_slice(suffix)
+        full_key = self._key(normalized, self.tools)
         if full_key in self._counts:
             return await self.count_slice(suffix)
         try:
@@ -583,6 +675,7 @@ class ContextAssembler:
         token_counter: ContextTokenCounter | None = None,
         workspace_manager: typing.Any = None,
         attachment_references: str | None = None,
+        defer_injections: bool = False,
     ):
         self.api = api
         self.ctx = ctx
@@ -591,6 +684,7 @@ class ContextAssembler:
         self.token_counter = token_counter
         self.workspace_manager = workspace_manager
         self.attachment_references = attachment_references
+        self.defer_injections = defer_injections
 
     async def assemble(self) -> ContextAssembly:
         frame = await self.load_frame()
@@ -605,27 +699,32 @@ class ContextAssembler:
             messages, cursors = await self._get_history_messages(checkpoint)
             return checkpoint, messages, cursors
 
-    async def load_frame(self) -> ContextFrame:
+    @property
+    def auto_retrieve_enabled(self) -> bool:
+        return self.ctx.config.get("knowledge-auto-retrieve") is not False
+
+    async def load_optional_chunks(self) -> list[RagChunk]:
+        # Only the Host can identify an eligible schedule and isolate its query
+        # from the assignment protocol. Never turn it into a second user message.
+        query = self.ctx.context.query_text
+        if query is None:
+            query = "" if self.ctx.is_scheduled else self.ctx.input.to_text()
+        return await self._retrieve_rag_chunks(query.strip())
+
+    async def load_frame(self, *, retrieve: bool = True) -> ContextFrame:
         """Fetch once per run. Every model candidate budgets this same input."""
         schedule_instruction, event_message = build_event_messages(self.ctx)
         scheduled = self.ctx.is_scheduled
         if scheduled and schedule_instruction is None:
             raise InvalidScheduledTaskError("Missing or invalid Host scheduled task.")
         user_text = self.ctx.input.to_text()
-        # Only the Host can identify an eligible schedule and isolate its query
-        # from the assignment protocol. Never turn it into a second user message.
-        query_text = self.ctx.context.query_text
-        if query_text is None:
-            query_text = "" if scheduled else user_text
-        # Only history pagination depends on the checkpoint. Keep the three
-        # independent reads within this run, including on failure or cancellation.
-        reads = (
-            asyncio.create_task(self._load_history()),
-            asyncio.create_task(self._get_prompt_config()),
-            asyncio.create_task(self._retrieve_rag_chunks(query_text.strip())),
-        )
+        # Unless budgeting defers optional retrieval, keep independent reads concurrent.
+        reads = [asyncio.create_task(self._load_history()), asyncio.create_task(self._get_prompt_config())]
+        if retrieve:
+            reads.append(asyncio.create_task(self.load_optional_chunks()))
         try:
-            history, prompt, rag_chunks = await asyncio.gather(*reads)
+            history, prompt, *optional = await asyncio.gather(*reads)
+            rag_chunks = optional[0] if optional else []
         except BaseException:
             for task in reads:
                 task.cancel()
@@ -635,7 +734,8 @@ class ContextAssembler:
         checkpoint, history_messages, history_cursors = history
         rag_message = build_rag_context_message(format_rag_chunks(rag_chunks))
         prompt_messages = build_prompt_messages(prompt)
-        prompt_messages = prune_redundant_memory_records(prompt_messages, rag_chunks)
+        if not self.defer_injections:
+            prompt_messages = prune_redundant_memory_records(prompt_messages, rag_chunks)
         system_instructions = []
         if self.ctx.config.get("date-grounding", True) is not False:
             # Runtime clock, not the event timestamp: replayed events may be old.
@@ -643,7 +743,7 @@ class ContextAssembler:
             system_instructions.append(build_date_guidance(self.ctx) + "\n" + REMINDER_RULE)
         if schedule_instruction is not None:
             system_instructions.append(schedule_instruction)
-        skills_message = build_skills_system_message(self.ctx)
+        skills_message = None if self.defer_injections else build_skills_system_message(self.ctx)
         if skills_message is not None:
             system_instructions.append(skills_message.content)
         platform_tools_message = build_platform_tools_system_message(self.ctx)
@@ -719,6 +819,7 @@ class ContextAssembler:
         self._checkpoint = checkpoint
         frame = _base_frame(prompt_messages, current_messages, rag_messages, rag_chunks)
         # Compaction counts sanitized history. Prompt summaries have no transcript cursor.
+        self._checkpoint_history = frame.history
         self._cursors = [None] * len(frame.history)
         cursors = checkpoint_cursors + history_cursors
         for index, message in _sanitized_messages(checkpoint_messages + history_messages):
@@ -740,7 +841,7 @@ class ContextAssembler:
 
     async def _retrieve_rag_chunks(self, query_text: str) -> list[RagChunk]:
         with perf.span("agent.retrieval"):
-            if not query_text or self.ctx.config.get("knowledge-auto-retrieve") is False:
+            if not query_text or not self.auto_retrieve_enabled:
                 return []
             allowed_kb_ids = {kb.kb_id for kb in self.api.get_allowed_knowledge_bases() if "retrieve" in kb.operations}
             kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)
@@ -867,6 +968,12 @@ class ContextAssembler:
         summary = _message_content_text(assembly.summary_message).strip()
         if not summary:
             return
+        # A checkpoint cursor skips the original transcript on the next run.
+        # A lossy model-facing summary is useful, but not a safe replacement
+        # for a page containing an exact identifier it could not fit.
+        covered = self._checkpoint_history[:compacted_count]
+        if not _covers_summary_references(assembly.summary_message, covered):
+            return
 
         payload = {
             "schema_version": CHECKPOINT_SCHEMA_VERSION,
@@ -892,18 +999,28 @@ class ContextCompactor:
         summarizer: ContextSummarizer | None = None,
         usage_anchor: ContextUsageAnchor | None = None,
         token_counter: ContextTokenCounter | None = None,
+        protect_fixed: bool = False,
     ):
         self.budget = budget
         self.summarizer = summarizer
         self.usage_anchor = usage_anchor
+        self.protect_fixed = protect_fixed
         self.token_counter = token_counter
 
     async def compact_messages_async(
-        self, messages: list[Message], *, retain_frame: bool = True, protected_tool_batches: int = 0
+        self,
+        messages: list[Message],
+        *,
+        retain_frame: bool = True,
+        protected_tool_batches: int = 0,
+        task_tool_batches: int = 0,
     ) -> ContextAssembly:
-        frame = _runtime_frame(messages, protected_tool_batches=protected_tool_batches)
+        frame = _runtime_frame(
+            messages, protected_tool_batches=protected_tool_batches, task_tool_batches=task_tool_batches
+        )
         assembly = await self.compact_frame_async(frame, retain_frame=retain_frame)
-        if protected_tool_batches and assembly.messages[-len(frame.current) :] != frame.current:
+        protected = frame.current[frame.consumed_before :]
+        if protected_tool_batches and assembly.messages[-len(protected) :] != protected:
             raise ContextTokenCounterRequiredError("Context budget cannot fit the complete tool follow-up")
         return assembly
 
@@ -924,7 +1041,11 @@ class ContextCompactor:
         messages = frame.to_messages()
         tokens_before = await self._count_request_async(messages, allow_usage_anchor=True)
         omitted_count = 0
-        if not self.budget.enabled or tokens_before <= self.budget.input_tokens:
+        predicted_fit = not self.budget.enabled or tokens_before <= self.budget.input_tokens
+        # Previous paid usage may include temporary model-only context, including
+        # late Host images. An anchor miss must not discard canonical history.
+        verify_miss = self.protect_fixed and self.usage_anchor is not None and not predicted_fit
+        if predicted_fit or verify_miss:
             # An anchored estimate still needs the full provider count before accepting the frame.
             tokens_after = await self._count_request_async(messages) if self.usage_anchor is not None else tokens_before
             if not self.budget.enabled or tokens_after <= self.budget.input_tokens:
@@ -936,7 +1057,7 @@ class ContextCompactor:
                     frame=frame if retain_frame else None,
                     diagnostics=ContextDiagnostics(tokens_before=tokens_before, tokens_after=tokens_after),
                 )
-        else:
+        if not predicted_fit:
             frame, omitted_count = await self._summarize_frame_async(frame)
 
         return await self._build_assembly_async(frame, tokens_before, omitted_count, retain_frame)
@@ -948,6 +1069,11 @@ class ContextCompactor:
         )
         if not history:
             return replace(frame, rag=rag), 0
+        if len(history) == 1 and _is_conversation_summary_message(history[0]):
+            # New tool receipts are part of the active task. If no earlier
+            # transcript changed, summarizing the same checkpoint again loses
+            # information and spends another model turn for no new evidence.
+            return replace(frame, rag=rag, history=[], summaries=history), 0
 
         history_budget = self.budget.input_tokens - await self._count_request_async(prompt + rag + current)
         if history_budget <= 0:
@@ -1035,7 +1161,10 @@ class ContextCompactor:
 
         # Trim lower-priority sections first. Recount the assembled request because
         # provider framing and tool schemas are not additive across sections.
-        for name, keep_tail in (("rag", False), ("summaries", False), ("history", True), ("prompt", True)):
+        sections = [("rag", False), ("summaries", False), ("history", True)]
+        if not self.protect_fixed:
+            sections.append(("prompt", True))
+        for name, keep_tail in sections:
             section = getattr(frame, name)
             if not section:
                 continue
@@ -1046,6 +1175,14 @@ class ContextCompactor:
             if await self._count_request_async(frame.to_messages()) <= budget:
                 return frame
 
+        if self.protect_fixed and frame.consumed_before:
+            frame = await self._fit_consumed_receipts(frame, budget)
+            if await self._count_request_async(frame.to_messages()) <= budget:
+                return frame
+        if self.protect_fixed:
+            raise ContextTokenCounterRequiredError(
+                "The complete system instructions and current input exceed the model budget"
+            )
         frame = await self._preserve_current_with_async_budget(frame, budget)
         if await self._count_request_async(frame.to_messages()) <= budget:
             return frame
@@ -1053,6 +1190,114 @@ class ContextCompactor:
         fixed = await self._count_request_async(replace(frame, current=[]).to_messages())
         current = await self._fit_messages_to_budget_async(frame.current, budget - fixed, keep_tail=True)
         return replace(frame, current=current)
+
+    async def _fit_consumed_receipts(self, frame: ContextFrame, budget: int) -> ContextFrame:
+        """Shorten old result text in place without splitting calls from their receipts."""
+        gap = "\n[...]\n"
+        old: dict[int, tuple[str, str]] = {}
+        has_refs = False
+        for i, m in enumerate(frame.current[: frame.consumed_before]):
+            if m.role != "tool" or not isinstance(m.content, str) or len(m.content) <= len(RECEIPT_EXCERPT) + len(gap):
+                continue
+            refs, paths, complete = _summary_references([m], limit=SUMMARY_REFERENCE_LIMIT + 1)
+            has_refs |= bool(refs or paths) or not complete
+            # More records than we examined: do not shorten this result.
+            if not complete or len(refs) + len(paths) > SUMMARY_REFERENCE_LIMIT:
+                continue
+            header = RECEIPT_EXCERPT
+            if refs or paths:
+                # A path need not match the opaque-ID regex. Retain its type
+                # so the next compaction can recover the same records.
+                records = [json.loads(r[2:]) if r.startswith("- {") else r[2:] for r in refs]
+                records.extend({"path": p.removeprefix("- path=")} for p in paths)
+                header += RECEIPT_REFS + json.dumps(records, ensure_ascii=False, separators=(",", ":")) + "\n"
+            if len(header) + len(gap) < len(m.content):
+                # Crop the evidence, not a copy of its previous header. A later
+                # turn can tighten the cap again without duplicating metadata.
+                source = m.content.removeprefix(RECEIPT_EXCERPT)
+                if m.content.startswith(RECEIPT_EXCERPT + RECEIPT_REFS):
+                    _, _, source = source.partition("\n")
+                old[i] = source, header
+
+        def project(chars: int) -> ContextFrame:
+            current = frame.current.copy()
+            for i, (text, header) in old.items():
+                if len(current[i].content) <= chars + len(header) + len(gap) or chars >= len(text):
+                    continue
+                head = (chars + 1) // 2
+                tail = chars - head
+                excerpt = header + text[:head] + gap + text[-tail:] if tail else header + text[:head]
+                current[i] = current[i].model_copy(update={"content": excerpt})
+            return replace(frame, current=current)
+
+        # Count complete provider requests, not independent slices: tools and
+        # framing share the same input ceiling. Never alter the latest receipt.
+        lo, hi = 0, max((len(text) for text, _ in old.values()), default=0)
+        best = project(0)
+        if await self._count_request_async(best.to_messages()) > budget:
+            if has_refs:
+                raise ContextTokenCounterRequiredError(
+                    "Context budget cannot fit the current task, latest tool result and exact references from earlier tools"
+                )
+            return frame
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            attempt = project(mid)
+            if await self._count_request_async(attempt.to_messages()) <= budget:
+                best, lo = attempt, mid
+            else:
+                hi = mid - 1
+        return best
+
+    async def fit_replayed_summaries(self, frame: ContextFrame) -> ContextFrame:
+        """Make room for a previously presented reference without editing real turns."""
+        budget = self.budget.input_tokens
+        if await self._count_request_async(frame.to_messages()) <= budget:
+            return frame
+        # Only pure generated summary envelopes at the head of history are
+        # reclaimable. A previous assistant reply or user system text is not.
+        groups = []
+        for m in frame.history:
+            if not _is_conversation_summary_message(m):
+                break
+            groups.append(_summary_records(m))
+        if not groups:
+            return frame
+
+        def project(limit):
+            fitted = [
+                m.model_copy(update={"content": _with_summary_records(body, refs, paths, limit)})
+                for m, (body, refs, paths) in zip(frame.history, groups)
+            ]
+            return replace(frame, history=fitted + frame.history[len(groups) :])
+
+        # Keep at least one exact reference from every checkpoint that has
+        # any. If one cannot fit alongside its narrative, give up the RAG
+        # replay, not the checkpoint. The durable checkpoint is never edited.
+        lo = int(
+            any(
+                (refs or paths) and not _contains_checkpoint_reference(body, refs, paths)
+                for body, refs, paths in groups
+            )
+        )
+        # This is optional RAG, not a true request overflow: don't pay for
+        # replay by removing a typed receipt field or an exact file path.
+        # Preserve the existing prefix (and order) through the last such fact.
+        for _, refs, paths in groups:
+            if paths:
+                lo = max(lo, len(refs) + len(paths))
+            else:
+                lo = max(lo, max((i for i, line in enumerate(refs, 1) if line.startswith("- {")), default=0))
+        hi = max((len(refs) + len(paths) for _, refs, paths in groups), default=0)
+        if not hi or await self._count_request_async(project(lo).to_messages()) > budget:
+            return frame
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if await self._count_request_async(project(mid).to_messages()) <= budget:
+                lo = mid
+            else:
+                hi = mid - 1
+        return project(lo)
 
     async def _preserve_current_with_async_budget(self, frame: ContextFrame, budget: int) -> ContextFrame:
         if not frame.current or budget <= 0:
@@ -1197,6 +1442,36 @@ class ContextCompactor:
             return None
 
         if isinstance(content, str):
+            if _is_conversation_summary_message(message):
+                # Keep the checkpoint parseable: partially cutting a tag turns
+                # an optional summary into an untrimmable system instruction.
+                narrative, refs, paths = _summary_records(message)
+                n, high = 0, len(refs) + len(paths)
+                while n < high:
+                    mid = (n + high + 1) // 2
+                    copied.content = _with_summary_records(narrative, refs, paths, mid)
+                    if await self._count_slice([copied]) <= max_tokens:
+                        n = mid
+                    else:
+                        high = mid - 1
+                if n:
+                    copied.content = _with_summary_records(narrative, refs, paths, n)
+                    return copied
+                # Hard input pressure: retain full narrative lines rather than
+                # inventing partial identifiers. The full checkpoint survives.
+                lines = narrative.splitlines()
+                lo, hi = 0, len(lines)
+                while lo < hi:
+                    mid = (lo + hi + 1) // 2
+                    copied.content = _close_summary_lines([SUMMARY_OPEN_TAG, *lines[:mid]])
+                    if await self._count_slice([copied]) <= max_tokens:
+                        lo = mid
+                    else:
+                        hi = mid - 1
+                if not lo or (lo == 1 and lines[0].startswith("v=")):
+                    return None
+                copied.content = _close_summary_lines([SUMMARY_OPEN_TAG, *lines[:lo]])
+                return copied
             copied.content = await self._truncate_text_to_tokens_async(copied, content, max_tokens)
             return copied if _message_has_model_content(copied) or copied.role == "tool" else None
 
@@ -1526,7 +1801,7 @@ def _base_frame(
     )
 
 
-def _runtime_frame(messages: list[Message], *, protected_tool_batches: int) -> ContextFrame:
+def _runtime_frame(messages: list[Message], *, protected_tool_batches: int, task_tool_batches: int = 0) -> ContextFrame:
     # Sanitize once before slicing. This owns the messages and keeps tool calls paired with their results.
     messages = sanitize_provider_messages(messages)
     start = 0
@@ -1534,23 +1809,36 @@ def _runtime_frame(messages: list[Message], *, protected_tool_batches: int) -> C
         start += 1
     prompt, summaries = _partition_summary_messages(messages[:start])
     runtime = messages[start:]
-    current_start = _current_turn_tail_start(runtime, protected_tool_batches=protected_tool_batches)
-    return ContextFrame(prompt=prompt, history=summaries + runtime[:current_start], current=runtime[current_start:])
+    current_start = _current_turn_tail_start(
+        runtime, protected_tool_batches=max(task_tool_batches, protected_tool_batches)
+    )
+    current = runtime[current_start:]
+    # The request anchor is not the protection boundary. Text-only results
+    # already consumed by a later model turn can shrink while staying paired.
+    consumed_before = 0
+    if task_tool_batches > protected_tool_batches > 0:
+        consumed_before = _pending_batch_start(current, protected_tool_batches)
+    elif not protected_tool_batches and current and current[-1].role == "tool":
+        consumed_before = _tail_unit_start(current, len(current))
+    return ContextFrame(
+        prompt=prompt, history=summaries + runtime[:current_start], current=current, consumed_before=consumed_before
+    )
+
+
+def _pending_batch_start(messages: list[Message], count: int) -> int:
+    for start in range(len(messages) - 1, -1, -1):
+        if messages[start].role == "assistant" and messages[start].tool_calls:
+            count -= 1
+            if not count:
+                return start
+    raise ContextTokenCounterRequiredError("Context is missing a pending tool batch")
 
 
 def _current_turn_tail_start(messages: list[Message], *, protected_tool_batches: int) -> int:
     if protected_tool_batches:
         # Count assistant calls after sanitization. Steering looks like a new
         # user request, and an empty assistant reply may have been filtered out.
-        for start in range(len(messages) - 1, -1, -1):
-            if messages[start].role == "assistant" and messages[start].tool_calls:
-                protected_tool_batches -= 1
-                if not protected_tool_batches:
-                    break
-        else:
-            raise ContextTokenCounterRequiredError("Context is missing a pending tool batch")
-        while start and messages[start - 1].role == "tool":
-            start = _tail_unit_start(messages, start)
+        start = _pending_batch_start(messages, protected_tool_batches)
     elif messages and messages[-1].role == "tool":
         start = _tail_unit_start(messages, len(messages))
     elif messages and (messages[-1].role == "user" or (messages[-1].role == "assistant" and messages[-1].tool_calls)):
@@ -1558,6 +1846,10 @@ def _current_turn_tail_start(messages: list[Message], *, protected_tool_batches:
     else:
         return len(messages)
 
+    # A tool-only continuation belongs to the same user task. Keep earlier
+    # adjacent batches in that turn for both compaction and request rendering.
+    while start and messages[start - 1].role == "tool":
+        start = _tail_unit_start(messages, start)
     while start and messages[start - 1].role == "user":
         start -= 1
     return start
@@ -1578,8 +1870,8 @@ def _is_conversation_summary_message(message: Message) -> bool:
     return (
         message.role == "system"
         and isinstance(message.content, str)
-        and SUMMARY_OPEN_TAG in message.content
-        and SUMMARY_CLOSE_TAG in message.content
+        and message.content.startswith(SUMMARY_OPEN_TAG)
+        and message.content.rstrip().endswith(SUMMARY_CLOSE_TAG)
     )
 
 
@@ -1588,6 +1880,33 @@ def _conversation_summary_body(message: Message) -> str:
         return ""
     assert isinstance(message.content, str)
     return message.content.split(SUMMARY_OPEN_TAG, 1)[1].split(SUMMARY_CLOSE_TAG, 1)[0].strip()
+
+
+def _summary_records(message: Message, *, limit: int | None = None) -> tuple[str, list[str], list[str]]:
+    body = _conversation_summary_body(message)
+    main = re.split(r"\n<(?:critical_refs|refs|files)>", body, maxsplit=1)[0].rstrip()
+    refs: list[str] = []
+    paths: list[str] = []
+    _copy_existing_reference_lines(body, refs, paths, limit=limit)
+    return main, refs, paths
+
+
+def _contains_checkpoint_reference(body: str, refs: list[str], paths: list[str]) -> bool:
+    # A shorter ID that happens to be a prefix of a different one is not a
+    # surviving identifier. This test is only for an exact, already-available reference.
+    values = set(CRITICAL_REF_RE.findall(body))
+    return any(line.removeprefix("- ") in values for line in refs) or any(
+        line.removeprefix("- path=") in body.split() for line in paths
+    )
+
+
+def _with_summary_records(body: str, refs: list[str], paths: list[str], n: int) -> str:
+    lines = [SUMMARY_OPEN_TAG, body]
+    if chosen := refs[:n]:
+        lines.extend(["", "<critical_refs>", CRITICAL_REF_GUIDANCE, *chosen, "</critical_refs>"])
+    if chosen := paths[: max(0, n - len(refs))]:
+        lines.extend(["", "<files>", *chosen, "</files>"])
+    return _close_summary_lines(lines)
 
 
 def _parse_conversation_summary_message(message: Message) -> tuple[int, list[ConversationSummaryEntry]] | None:
@@ -1676,6 +1995,9 @@ def _wrap_llm_summary(summary: str, max_tokens: int, *, message_count: int) -> s
     if available_tokens <= 0:
         return None
     body = _truncate_text_to_tokens(summary, available_tokens).strip()
+    if body != summary:
+        prefix = prefix.rstrip() + " partial=1\n"
+        body = _truncate_text_to_tokens(summary, max_tokens - estimate_text_tokens(prefix + suffix)).strip()
     if not body:
         return None
     return f"{prefix}{body}{suffix}"
@@ -1685,117 +2007,262 @@ def _attach_summary_references(summary: str | None, messages: list[Message], max
     if not summary or max_tokens <= 0:
         return ""
 
-    block = _summary_reference_block(messages)
-    if not block:
+    critical_refs, files, _ = _summary_references(messages)
+    items = len(critical_refs) + len(files)
+    if not items or SUMMARY_CLOSE_TAG not in summary:
         return summary
 
-    summary = summary.strip()
-    if SUMMARY_CLOSE_TAG in summary:
-        body, close = summary.rsplit(SUMMARY_CLOSE_TAG, 1)
-        combined = f"{body.rstrip()}\n\n{block}\n{SUMMARY_CLOSE_TAG}{close}"
+    body = _conversation_summary_body(Message(role="system", content=summary))
+    if not body:
+        return summary
+
+    complete = _with_summary_records(body, critical_refs, files, items)
+    if estimate_text_tokens(complete) <= max_tokens:
+        return complete
+    header, sep, prose = body.partition("\n")
+    if not sep or not header.startswith("v="):
+        header, prose = "", body
+
+    # Before cutting any prose, drop only optional formatting. This compact
+    # form still uses the same parseable reference blocks on reload.
+    if "partial=1" not in header:
+        for ref_tag in ("critical_refs", "refs"):
+            lines = [SUMMARY_OPEN_TAG, prose]
+            for tag, records in ((ref_tag, critical_refs), ("files", files)):
+                if records:
+                    lines.extend([f"<{tag}>", *records, f"</{tag}>"])
+            compact = _close_summary_lines(lines)
+            if estimate_text_tokens(compact) <= max_tokens:
+                return compact
+
+    # Prefer word boundaries in space-delimited text. Han/kana/Hangul do
+    # not require whitespace; don't split a combining mark from its base.
+    ends = [
+        i + 1
+        for word in re.finditer(r"\S+", prose)
+        for i in range(word.start(), word.end())
+        if i + 1 == word.end()
+        or (_is_cjk_token_char(prose[i]) and not unicodedata.category(prose[i + 1]).startswith("M"))
+    ]
+
+    def packet(nwords, nrefs):
+        snippet = prose[: ends[nwords - 1]] if nwords else ""
+        metadata = header
+        if nwords < len(ends) and "partial=1" not in header:
+            metadata = (header or "v=1") + " partial=1"
+        return _with_summary_records((metadata + "\n" + snippet).strip(), critical_refs, files, nrefs)
+
+    # Reserve all complete records when they fit alongside real prose. If
+    # there are too many, keep the narrative useful and a bounded record list.
+    minimum = min(1, len(ends))
+    if estimate_text_tokens(packet(minimum, items)) <= max_tokens:
+        keep = items
     else:
-        combined = f"{summary}\n\n{block}"
-    if estimate_text_tokens(combined) <= max_tokens:
-        return combined
+        lo, hi = 0, items
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if estimate_text_tokens(packet(len(ends), mid)) <= max_tokens:
+                lo = mid
+            else:
+                hi = mid - 1
+        if lo:
+            return packet(len(ends), lo)
+        keep = 1
+        if estimate_text_tokens(packet(minimum, keep)) > max_tokens:
+            return summary
+    lo, hi = minimum, len(ends)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if estimate_text_tokens(packet(mid, keep)) <= max_tokens:
+            lo = mid
+        else:
+            hi = mid - 1
+    return packet(lo, keep)
 
-    if SUMMARY_CLOSE_TAG in summary:
-        minimal = f"{SUMMARY_OPEN_TAG}\nv=1 references=preserved\n{block}\n{SUMMARY_CLOSE_TAG}"
-        if estimate_text_tokens(minimal) <= max_tokens:
-            return minimal
 
-    block_tokens = estimate_text_tokens(f"\n\n{block}\n{SUMMARY_CLOSE_TAG}")
-    if SUMMARY_CLOSE_TAG in summary and block_tokens < max_tokens:
-        body, close = summary.rsplit(SUMMARY_CLOSE_TAG, 1)
-        truncated_body = _truncate_text_to_tokens(body.rstrip(), max_tokens - block_tokens).rstrip()
-        return f"{truncated_body}\n\n{block}\n{SUMMARY_CLOSE_TAG}{close}"
+def _covers_summary_references(summary: Message, messages: list[Message]) -> bool:
+    refs, paths, complete = _summary_references(messages, limit=SUMMARY_REFERENCE_LIMIT + 1)
+    if not complete or len(refs) + len(paths) > SUMMARY_REFERENCE_LIMIT:
+        return False
+    narrative, records, files = _summary_records(summary)
+    metadata, _, prose = narrative.partition("\n")
+    if not narrative or (metadata.startswith("v=") and ("partial=1" in metadata.split() or not prose.strip())):
+        # Fine for this bounded request, not a durable replacement for the
+        # skipped transcript: cutting one negation can reverse a constraint.
+        return False
+    exact = {value.rstrip(".,;:)") for value in CRITICAL_REF_RE.findall(narrative)}
+    return all(ref in records or ref[2:] in exact for ref in refs) and all(
+        path in files or path.removeprefix("- path=") in narrative.split() for path in paths
+    )
 
-    return _truncate_text_to_tokens(combined, max_tokens)
 
-
-def _summary_reference_block(messages: list[Message]) -> str:
+def _summary_references(
+    messages: list[Message], *, limit: int = SUMMARY_REFERENCE_LIMIT
+) -> tuple[list[str], list[str], bool]:
+    complete = True
     critical_refs: list[str] = []
     files: list[str] = []
     seen_critical_refs: set[str] = set()
     seen_files: set[str] = set()
 
-    def add_critical_ref(ref: str) -> None:
-        ref = ref.strip().strip(".,;:)")
-        if not ref or ref in seen_critical_refs:
-            return
-        seen_critical_refs.add(ref)
-        critical_refs.append(f"- {ref}")
+    def full() -> bool:
+        return len(critical_refs) + len(files) >= limit
 
-    def add_file(value: dict[str, typing.Any]) -> None:
-        path = value.get("path")
-        if not isinstance(path, str) or not path or path in seen_files:
-            return
-        seen_files.add(path)
-        fields = [f"path={path}"]
-        files.append("- " + " ".join(str(field) for field in fields))
+    def add_ref(ref: str) -> None:
+        if ref and ref not in seen_critical_refs and not full():
+            seen_critical_refs.add(ref)
+            critical_refs.append(f"- {ref}")
 
-    def walk(value: typing.Any, depth: int = 0) -> None:
-        if depth > 6 or len(critical_refs) + len(files) >= SUMMARY_REFERENCE_LIMIT:
+    def add_text(text: str) -> None:
+        for match in CRITICAL_REF_RE.finditer(text):
+            if full():
+                break
+            add_ref(match.group().strip(".,;:)"))
+
+    def add_field(key: str, value: typing.Any) -> None:
+        # One complete, typed JSON record per line. Escape markup even when an
+        # untrusted error string contains a summary closing tag or a line break.
+        nonlocal complete
+        if (
+            len(key) > MAX_RECEIPT_FIELD_CHARS
+            or isinstance(value, (str, list, dict))
+            and len(value) > MAX_RECEIPT_FIELD_CHARS
+        ):
+            complete = False
             return
-        if isinstance(value, dict):
-            add_file(value)
-            for nested in value.values():
-                if isinstance(nested, (dict, list, tuple)):
-                    walk(nested, depth + 1)
+        encoder = json.JSONEncoder(separators=(",", ":"))
+        parts = []
+        size = 0
+        try:
+            for part in encoder.iterencode({key: value}):
+                part = part.replace("<", r"\u003c").replace(">", r"\u003e")
+                size += len(part)
+                if size > MAX_RECEIPT_FIELD_CHARS:
+                    complete = False
+                    return
+                parts.append(part)
+        except RecursionError:
+            complete = False
             return
-        if isinstance(value, (list, tuple)):
-            for item in value:
-                walk(item, depth + 1)
-            return
-        if isinstance(value, str):
-            for ref in CRITICAL_REF_RE.findall(value):
-                add_critical_ref(ref)
+        add_ref("".join(parts))
+
+    def walk(value: typing.Any, *, receipt: bool) -> None:
+        # Only materialize a JSON pointer for a retained field. Preserve nested
+        # result identity (including array index) without copying a large tree.
+        parents: list[str | int] = []
+        stack = [iter(((None, value),))]
+        while stack and not full():
+            try:
+                key, node = next(stack[-1])
+            except StopIteration:
+                stack.pop()
+                if parents:
+                    parents.pop()
+                continue
+            if receipt and isinstance(key, str):
+                name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).lower()
+                if name in RECEIPT_FIELDS or name.endswith(("_id", "_ids", "_cursor", "_ref")):
+                    location = [*parents, key]
+                    field = (
+                        key
+                        if not parents
+                        else "/" + "/".join(str(part).replace("~", "~0").replace("/", "~1") for part in location)
+                    )
+                    add_field(field, node)
+                    continue
+            if isinstance(node, dict):
+                path = node.get("path")
+                if isinstance(path, str) and path and path not in seen_files:
+                    seen_files.add(path)
+                    files.append(f"- path={path}")
+                children = iter(node.items())
+            elif isinstance(node, (list, tuple)):
+                children = enumerate(node)
+            else:
+                if isinstance(node, str):
+                    add_text(node)
+                continue
+            if key is not None:
+                parents.append(key)
+            stack.append(children)
+
+    def add_content(text: str, *, receipt: bool = False) -> None:
+        prefix = RECEIPT_EXCERPT + RECEIPT_REFS
+        if receipt and text.startswith(prefix):
+            records, _, text = text[len(prefix) :].partition("\n")
+            try:
+                header = json.loads(records)
+            except (ValueError, RecursionError):
+                add_text(records)
+            else:
+                for item in header if isinstance(header, list) else ():
+                    if full():
+                        break
+                    if isinstance(item, str):
+                        add_text(item)
+                    elif isinstance(item, dict) and len(item) == 1:
+                        key, value = next(iter(item.items()))
+                        if key == "path":
+                            walk(item, receipt=False)
+                        else:
+                            add_field(key, value)
+        try:
+            value = json.loads(text)
+        except (ValueError, RecursionError):
+            add_text(text)
+        else:
+            walk(value, receipt=receipt)
 
     for message in messages:
-        if _is_conversation_summary_message(message):
-            _copy_existing_reference_lines(_conversation_summary_body(message), critical_refs, files)
+        if full():
+            break
         content = message.content
+        if _is_conversation_summary_message(message):
+            content, existing_refs, existing_files = _summary_records(message, limit=limit)
+            for lines, target in ((existing_refs, critical_refs), (existing_files, files)):
+                for line in lines:
+                    if full():
+                        break
+                    if line not in target:
+                        target.append(line)
+            seen_critical_refs.update(line[2:] for line in critical_refs)
+            seen_files.update(line.removeprefix("- path=") for line in files)
         if isinstance(content, str):
-            try:
-                walk(json.loads(content))
-            except Exception:
-                for ref in CRITICAL_REF_RE.findall(content):
-                    add_critical_ref(ref)
+            add_content(content, receipt=message.role == "tool")
         elif isinstance(content, list):
             for item in content:
+                if full():
+                    break
                 if item.type == "text" and item.text:
-                    for ref in CRITICAL_REF_RE.findall(item.text):
-                        add_critical_ref(ref)
+                    add_content(item.text, receipt=message.role == "tool")
                 elif item.type.startswith(("image", "file")) and item.file_name:
-                    for ref in CRITICAL_REF_RE.findall(item.file_name):
-                        add_critical_ref(ref)
-
-    blocks: list[str] = []
-    if critical_refs:
-        blocks.append(
-            "<critical_refs>\n"
-            + CRITICAL_REF_GUIDANCE
-            + "\n"
-            + "\n".join(critical_refs[:SUMMARY_REFERENCE_LIMIT])
-            + "\n</critical_refs>"
-        )
-    remaining = max(0, SUMMARY_REFERENCE_LIMIT - len(critical_refs))
-    if files and remaining:
-        blocks.append("<files>\n" + "\n".join(files[:remaining]) + "\n</files>")
-    return "\n".join(blocks)
+                    add_text(item.file_name)
+        # Tool outputs need not echo their input. Preserve business references
+        # in the arguments, not framework-generated call/correlation IDs.
+        for call in message.tool_calls or ():
+            if full():
+                break
+            if call.function:
+                add_content(call.function.arguments)
+    return critical_refs, files, complete
 
 
 def _copy_existing_reference_lines(
     summary: str,
     critical_refs: list[str],
     files: list[str],
+    *,
+    limit: int | None = None,
 ) -> None:
-    for tag, target in (("critical_refs", critical_refs), ("files", files)):
+    for tag, target in (("critical_refs", critical_refs), ("refs", critical_refs), ("files", files)):
         open_tag = f"<{tag}>"
         close_tag = f"</{tag}>"
         if open_tag not in summary or close_tag not in summary:
             continue
         block = summary.split(open_tag, 1)[1].split(close_tag, 1)[0]
         for line in block.splitlines():
+            if limit is not None and len(critical_refs) + len(files) >= limit:
+                return
             line = line.strip()
             if line.startswith("- ") and line not in target:
                 target.append(line)

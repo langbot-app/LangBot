@@ -42,4 +42,6 @@ async def test_only_host_can_offer_lookup(auto, granted):
     loop = await AgentRunAssembler(api, ctx).assemble()
     assert "knowledge" not in loop.tool_executor.local_tools
     assert [t.name for t in loop.tools].count("knowledge") == int(granted)
+    api.retrieve_knowledge.assert_not_awaited()
+    await loop.hooks.render_request(await loop.hooks.prepare_model_turn(loop.messages))
     assert [c.kwargs["kb_id"] for c in api.retrieve_knowledge.await_args_list] == ["a"] * int(auto)

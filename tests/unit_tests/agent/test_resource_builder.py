@@ -960,3 +960,43 @@ async def test_host_lookup_uses_declared_selector_and_frozen_tool_source(app, ki
     )
     builder.apply_installation_grants(resources, revoked)
     assert resources['tools'] == resources['knowledge_bases'] == []
+
+
+@pytest.mark.asyncio
+async def test_request_budget_hints_are_projected_and_optional(app):
+    descriptor = make_descriptor(config_schema=[{'name': 'model', 'type': 'model-fallback-selector'}])
+    query = make_query({'model': {'primary': 'p', 'fallbacks': ['f']}})
+    primary, fallback = make_model(), make_model()
+    primary.provider = SimpleNamespace(
+        requester=SimpleNamespace(
+            request_budget_hints=lambda _: {
+                'request_budget_supported': True,
+                'max_output_tokens': 128,
+                'min_output_tokens': 24,
+                'min_output_tokens_by_reasoning_level': {
+                    'provider_default': 1,
+                    'high': 80,
+                    'low': -1,
+                    'max': True,
+                    'secret': 42,
+                },
+                'api_key': 'private',
+            }
+        )
+    )
+    fallback.model_entity.context_length = 4096
+    fallback.provider = SimpleNamespace(requester=SimpleNamespace(request_budget_hints=Mock(side_effect=ValueError)))
+    app.model_mgr.get_model_by_uuid = AsyncMock(side_effect=lambda _, mid: {'p': primary, 'f': fallback}[mid])
+    result = await build_resources(app, query, descriptor)
+    assert [(m['model_id'], m['_context']) for m in result['models']] == [
+        (
+            'p',
+            {
+                'request_budget_supported': True,
+                'max_output_tokens': 128,
+                'min_output_tokens': 24,
+                'min_output_tokens_by_reasoning_level': {'provider_default': 1, 'high': 80},
+            },
+        ),
+        ('f', {'context_window_tokens': 4096}),
+    ]

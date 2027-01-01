@@ -88,6 +88,7 @@ class CallState:
         self.error = None
         self.usage = None
         self.prepared = {}
+        self.request_budget = None
 
     def mark(self, name):
         self.metrics.setdefault(name, round((time.perf_counter() - self.start) * 1000, 3))
