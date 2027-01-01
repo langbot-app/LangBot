@@ -3,6 +3,40 @@ import json
 from langbot.pkg.api.http.service.assistant_context import model_context
 
 
+def test_old_attachment_parts_do_not_replay_when_following_up():
+    stored = [
+        {
+            'role': 'user',
+            'content': [
+                {'type': 'text', 'text': 'Summarize these files'},
+                {'type': 'text', 'text': '\n\nExtracted text from attachment "notes.txt":\nold document'},
+                {'type': 'image_base64', 'image_url': {'url': '/api/v1/files/media/previous.png'}},
+            ],
+        },
+        {'role': 'user', 'content': 'Follow up'},
+    ]
+    previous, _ = model_context(stored)
+    assert 'Summarize these files' in previous.content
+    assert 'old document' not in previous.content
+    assert 'previous.png' not in previous.content
+    assert len(stored[0]['content']) == 3
+
+
+def test_compaction_keeps_only_the_current_file_reference():
+    item = {'name': 'current.txt', 'mime_type': 'text/plain', 'body': 'private contents'}
+    messages = [
+        {'role': 'user', 'content': 'Earlier', 'input_attachments': {'old': item}},
+        {'role': 'user', 'content': 'x' * 2000, 'input_attachments': {'new': item}},
+        {'role': 'assistant', 'content': 'y' * 64000},
+    ]
+    users = [msg.content for msg in model_context(messages) if msg.role == 'user']
+    assert users[0] == 'Earlier'
+    assert json.loads(users[-1].split('\nAttachments: ')[1]) == [
+        {'name': 'current.txt', 'mime_type': 'text/plain', 'ref': 'new'}
+    ]
+    assert messages[1]['content'] == 'x' * 2000
+
+
 def test_model_context_keeps_tool_pairs_and_original_history():
     messages = [{'role': 'user', 'content': 'Build a QQ bot with RAG'}]
     for index in range(12):
