@@ -18,7 +18,6 @@ import {
 import { runtimeActivationLink } from '@/app/infra/pending-deep-link';
 import WorkspaceSwitcher from '@/app/home/components/workspace-settings/WorkspaceSwitcher';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 import { api, validName } from './runtimePairing';
 
 type Device = {
@@ -98,7 +97,6 @@ function Confirmation({
   const { t } = useTranslation();
   const [device, setDevice] = useState<Device>();
   const [invalid, setInvalid] = useState(!code);
-  const [shared, setShared] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<Result>();
   useEffect(() => {
@@ -145,11 +143,7 @@ function Confirmation({
     try {
       const response = await backendClient.post<{ status: Result }>(
         api + '/device/confirm',
-        {
-          user_code: code,
-          approve,
-          shared: approve && shared,
-        },
+        { user_code: code, approve },
         { workspaceUuid },
       );
       if (response.status !== (approve ? 'approved' : 'denied')) {
@@ -215,18 +209,6 @@ function Confirmation({
         >
           {device.display_code}
         </code>
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <label htmlFor="runtime-share" className="text-sm">
-          {t('runtimeMachines.share')}
-        </label>
-        <Switch
-          data-testid="runtime-share"
-          id="runtime-share"
-          checked={shared}
-          disabled={saving}
-          onCheckedChange={setShared}
-        />
       </div>
       <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
         <Button

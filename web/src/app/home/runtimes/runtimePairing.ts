@@ -14,7 +14,6 @@ export interface RuntimeMachine {
   runtime_id: string;
   name: string;
   mine: boolean;
-  shared: boolean;
   manageable: boolean;
   status: 'pending' | 'online' | 'offline' | 'revoked' | 'expired';
   agents: RuntimeBinding[];
@@ -75,7 +74,12 @@ export const programs: Record<string, string> = {
   opencode: 'OpenCode',
   gemini: 'Gemini CLI',
   kimi: 'Kimi Code CLI',
+  antigravity: 'Antigravity',
 };
+
+export function programName(id: string) {
+  return Object.hasOwn(programs, id) ? programs[id] : id;
+}
 
 export function programList(item: RuntimeMachine) {
   const names = [
@@ -83,7 +87,7 @@ export function programList(item: RuntimeMachine) {
   ];
   return names.map((id) => ({
     id,
-    name: Object.hasOwn(programs, id) ? programs[id] : id,
+    name: programName(id),
     status: item.harnesses.includes(id)
       ? ('approved' as const)
       : item.missing_adapters.includes(id)

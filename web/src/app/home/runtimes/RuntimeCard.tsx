@@ -9,6 +9,8 @@ import {
   Pencil,
   Plus,
   Unplug,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -174,14 +176,24 @@ export default function RuntimeCard({
   const { t } = useTranslation();
   const native = item.runtime_id === 'local';
   const Icon = native ? Laptop : Monitor;
+  const online = item.status === 'online';
+  const Signal = online ? Wifi : item.status === 'offline' ? WifiOff : null;
   return (
     <article
       aria-label={item.name}
       className="min-w-0 rounded-xl border bg-card p-4 text-card-foreground sm:px-5"
     >
       <header className="flex items-start gap-3">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+        <span
+          aria-hidden="true"
+          className="relative grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"
+        >
           <Icon className="size-4" />
+          {Signal && (
+            <span
+              className={`absolute end-0 bottom-0 size-2.5 rounded-full ring-2 ring-card ${online ? 'bg-emerald-500' : 'bg-muted-foreground/60'}`}
+            />
+          )}
         </span>
         <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
           <h2 className="break-all font-semibold">{item.name}</h2>
@@ -190,22 +202,12 @@ export default function RuntimeCard({
               #{item.runtime_id.slice(-8)}
             </span>
           )}
-          <span className="inline-flex items-center gap-1.5 text-xs">
-            <span
-              className={
-                item.online
-                  ? 'size-2 rounded-full bg-emerald-500'
-                  : 'size-2 rounded-full bg-muted-foreground/50'
-              }
-            />
+          <span
+            role="status"
+            className={`inline-flex shrink-0 items-center gap-1 text-xs font-medium ${online ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}`}
+          >
+            {Signal && <Signal aria-hidden="true" className="size-3.5" />}
             {t(statusKey(item))}
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {t(
-              item.shared
-                ? 'runtimeMachines.shared'
-                : 'runtimeMachines.private',
-            )}
           </span>
           {native && (
             <span className="text-xs text-muted-foreground">

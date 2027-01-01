@@ -1441,6 +1441,14 @@ const jaJP = {
     },
   },
   runtimeMachines: {
+    unreadable: '取得できません',
+    modelUnreadable: 'モデルを取得できません',
+    effortUnreadable: '推論レベルを取得できません',
+    bothUnreadable: 'モデルと推論レベルを取得できません',
+    clearOverride: '指定を解除',
+    noProvider: '未指定',
+    optionsFailed: '接続とログイン状態を確認してから更新してください。',
+    selectionMissing: '保存済みの選択肢は現在利用できません。',
     connect: 'コンピューターを接続',
     platform: 'OS',
     headless: 'ブラウザーなし',
@@ -1460,7 +1468,6 @@ const jaJP = {
     details: '接続の詳細',
     id: 'ランタイム ID',
     version: 'lbctl バージョン',
-    visibility: '公開範囲',
     status: '状態',
     actions: '{{name}} の操作',
     revoke: '接続を解除',
@@ -1488,9 +1495,6 @@ const jaJP = {
       '接続を解除できませんでした。一覧を更新してもう一度お試しください。',
     nameHint: '制御文字を除く 1～64 文字で入力してください。',
     local: 'Core と同じマシン',
-    private: '個人用',
-    shared: '共有中',
-    share: 'ワークスペースで共有',
     pending: 'ペアリング待ち',
     revoked: '接続解除済み',
     expiredStatus: 'ペアリング期限切れ',
@@ -1498,10 +1502,6 @@ const jaJP = {
     impact:
       'エージェント {{agents}} · パイプライン {{pipelines}} · 実行中 {{runs}}',
     create: 'エージェントを作成',
-    location:
-      '実行先は {{target}} です。メッセージ、添付ファイル、許可したリソースがこのマシンに送られる場合があります。',
-    inUse:
-      '個人用に戻す前に関連付けを解除し、実行中の処理の終了を待ってください。',
     cancelPairHint:
       'キャンセルすると未使用のペアリングコマンドがすぐに無効になります。',
   },

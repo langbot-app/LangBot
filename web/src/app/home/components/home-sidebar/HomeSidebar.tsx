@@ -2620,7 +2620,7 @@ export default function HomeSidebar({
         releases={changelogReleases}
         fallbackRelease={latestRelease}
       />
-      <SidebarGuide />
+      {pathname !== '/home/runtimes/activate' && <SidebarGuide />}
     </>
   );
 }

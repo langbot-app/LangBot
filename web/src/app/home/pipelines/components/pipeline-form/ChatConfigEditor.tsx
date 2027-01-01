@@ -294,6 +294,7 @@ export default function ChatConfigEditor({
     <SubsetForm
       key={`${runnerId}:${items.map((item) => item.name).join(',')}`}
       items={items}
+      runnerId={runnerId}
       read={readRunnerConfig}
       write={writeRunnerConfig}
       systemContext={systemContext}
@@ -360,7 +361,7 @@ export default function ChatConfigEditor({
             {t('pipelines.extensions.runnerScopeHint')}
           </p>
         )}
-        {runnerConfigStage?.description && (
+        {!isRuntimeRunnerId(runnerId) && runnerConfigStage?.description && (
           <p className="text-xs text-muted-foreground">
             {extractI18nObject(runnerConfigStage.description)}
           </p>

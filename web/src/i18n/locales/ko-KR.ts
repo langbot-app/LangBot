@@ -1440,6 +1440,14 @@ const koKR = {
     },
   },
   runtimeMachines: {
+    unreadable: '불러올 수 없음',
+    modelUnreadable: '모델을 불러올 수 없음',
+    effortUnreadable: '추론 수준을 불러올 수 없음',
+    bothUnreadable: '모델과 추론 수준을 불러올 수 없음',
+    clearOverride: '지정 해제',
+    noProvider: '지정되지 않음',
+    optionsFailed: '연결 및 로그인 상태를 확인한 후 새로고침하세요.',
+    selectionMissing: '저장된 옵션을 현재 사용할 수 없습니다.',
     connect: '컴퓨터 연결',
     platform: '운영 체제',
     headless: '브라우저 없음',
@@ -1459,7 +1467,6 @@ const koKR = {
     details: '연결 세부 정보',
     id: '런타임 ID',
     version: 'lbctl 버전',
-    visibility: '공개 범위',
     status: '상태',
     actions: '{{name}} 작업',
     revoke: '연결 해제',
@@ -1487,9 +1494,6 @@ const koKR = {
       '연결을 해제하지 못했습니다. 목록을 새로 고친 후 다시 시도하세요.',
     nameHint: '제어 문자를 제외하고 1~64자로 입력하세요.',
     local: 'Core와 같은 기기',
-    private: '개인용',
-    shared: '공유됨',
-    share: '워크스페이스에 공유',
     pending: '페어링 대기 중',
     revoked: '연결 해제됨',
     expiredStatus: '페어링 만료됨',
@@ -1497,10 +1501,6 @@ const koKR = {
     impact:
       '에이전트 {{agents}}개 · 파이프라인 {{pipelines}}개 · 실행 중인 작업 {{runs}}개',
     create: '에이전트 만들기',
-    location:
-      '{{target}} 기기에서 실행됩니다. 메시지, 첨부 파일 및 접근 권한을 부여한 리소스가 이 기기로 전송될 수 있습니다.',
-    inUse:
-      '런타임을 개인용으로 변경하려면 먼저 연결 설정을 해제하고 실행 중인 작업이 끝날 때까지 기다리세요.',
     cancelPairHint: '취소하면 사용하지 않은 페어링 명령은 즉시 무효화됩니다.',
   },
   common: {

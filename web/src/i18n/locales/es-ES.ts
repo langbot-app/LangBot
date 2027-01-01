@@ -1463,6 +1463,16 @@ const esES = {
     },
   },
   runtimeMachines: {
+    unreadable: 'No se pudo obtener',
+    modelUnreadable: 'No se pudo obtener el modelo',
+    effortUnreadable: 'No se pudo obtener el nivel de razonamiento',
+    bothUnreadable:
+      'No se pudieron obtener el modelo ni el nivel de razonamiento',
+    clearOverride: 'Quitar selección',
+    noProvider: 'Sin especificar',
+    optionsFailed:
+      'Comprueba la conexión y el inicio de sesión y vuelve a cargar.',
+    selectionMissing: 'Una opción guardada no está disponible.',
     connect: 'Conectar equipo',
     platform: 'Sistema operativo',
     headless: 'Sin navegador',
@@ -1482,7 +1492,6 @@ const esES = {
     details: 'Detalles de conexión',
     id: 'ID del entorno',
     version: 'Versión de lbctl',
-    visibility: 'Visibilidad',
     status: 'Estado',
     actions: 'Acciones para {{name}}',
     revoke: 'Desvincular',
@@ -1512,19 +1521,12 @@ const esES = {
       'No se pudo desvincular el equipo. Actualiza la lista e inténtalo de nuevo.',
     nameHint: 'Usa entre 1 y 64 caracteres, sin caracteres de control.',
     local: 'En el equipo de Core',
-    private: 'Personal',
-    shared: 'Compartido',
-    share: 'Compartir con el espacio de trabajo',
     pending: 'Esperando vinculación',
     revoked: 'Desvinculado',
     expiredStatus: 'Vinculación caducada',
     adapter: 'Falta el adaptador',
     impact: 'Agentes {{agents}} · Flujos {{pipelines}} · En curso {{runs}}',
     create: 'Crear agente',
-    location:
-      'Se ejecuta en {{target}}. Los mensajes, adjuntos y recursos autorizados pueden enviarse a este equipo.',
-    inUse:
-      'Quita las asignaciones y espera a que terminen las tareas antes de volver al uso personal.',
     cancelPairHint:
       'Al cancelar se invalida el comando de vinculación sin usar.',
   },

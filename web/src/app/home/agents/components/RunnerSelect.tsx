@@ -723,28 +723,10 @@ export default function RunnerSelect({
         </SelectContent>
       </Select>
       {usage === 'agent' && <CodingPluginNotice id={value} />}
-      {isRuntimeRunnerId(value) && (
-        <div className="space-y-1 text-xs text-muted-foreground">
-          {selectedOption ? (
-            <p className="break-words">
-              {t('runtimeMachines.location', {
-                target: extractI18nObject(selectedOption.label),
-              })}
-            </p>
-          ) : (
-            <p role="alert" className="text-amber-700 dark:text-amber-400">
-              {t('agents.selectedRunnerUnavailable')}
-            </p>
-          )}
-          <a
-            href="/home/runtimes"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline"
-          >
-            {t('runtimeMachines.tab')} <ExternalLink className="size-3" />
-          </a>
-        </div>
+      {isRuntimeRunnerId(value) && !selectedOption && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+          {t('agents.selectedRunnerUnavailable')}
+        </p>
       )}
       {!diagnosing && runnerProblem && (
         <div

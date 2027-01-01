@@ -7,7 +7,6 @@ import { backendClient } from '@/app/infra/http';
 import { getIntegrationEndpoints } from '@/app/infra/http/backendUrl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
 import {
   Dialog,
   DialogContent,
@@ -29,53 +28,37 @@ import {
 } from './runtimePairing';
 import { uiLocale } from '@/i18n/locale';
 
-type Settings = { name: string; shared: boolean };
-
-function MachineFields({
+function RuntimeNameField({
   value,
   onChange,
   disabled,
 }: {
-  value: Settings;
-  onChange: (value: Settings) => void;
+  value: string;
+  onChange: (name: string) => void;
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  const invalid = !!value && !validName(value);
   return (
-    <>
-      <div className="space-y-1.5">
-        <label htmlFor="runtime-name" className="text-sm font-medium">
-          {t('common.name')}
-        </label>
-        <Input
-          id="runtime-name"
-          required
-          autoComplete="off"
-          value={value.name}
-          aria-invalid={!!value.name && !validName(value.name)}
-          disabled={disabled}
-          onChange={(e) => onChange({ ...value, name: e.target.value })}
-        />
-        {!!value.name && !validName(value.name) && (
-          <p role="alert" className="text-xs text-destructive">
-            {t('runtimeMachines.nameHint')}
-          </p>
-        )}
-      </div>
-      <div className="space-y-1.5 rounded-lg border p-3">
-        <div className="flex items-center justify-between gap-2">
-          <label className="text-sm font-medium" htmlFor="runtime-share">
-            {t('runtimeMachines.share')}
-          </label>
-          <Switch
-            id="runtime-share"
-            disabled={disabled}
-            checked={value.shared}
-            onCheckedChange={(shared) => onChange({ ...value, shared })}
-          />
-        </div>
-      </div>
-    </>
+    <div className="space-y-1.5">
+      <label htmlFor="runtime-name" className="text-sm font-medium">
+        {t('common.name')}
+      </label>
+      <Input
+        id="runtime-name"
+        required
+        autoComplete="off"
+        value={value}
+        aria-invalid={invalid}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {invalid && (
+        <p role="alert" className="text-xs text-destructive">
+          {t('runtimeMachines.nameHint')}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -118,10 +101,6 @@ export function ConnectionDetails({
   const last = item.last_seen ? new Date(item.last_seen) : null;
   const details = [
     [t('runtimeMachines.status'), t(statusKey(item))],
-    [
-      t('runtimeMachines.visibility'),
-      t(item.shared ? 'runtimeMachines.shared' : 'runtimeMachines.private'),
-    ],
     [t('runtimeMachines.version'), item.lbctl_version || '—'],
     [
       t('runtimeMachines.lastSeen'),
@@ -183,26 +162,22 @@ export function ManageDialog({
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
-  const [settings, setSettings] = useState<Settings>({
-    name: item.name,
-    shared: item.shared,
-  });
+  const [name, setName] = useState(item.name);
   const [saving, setSaving] = useState(false);
   const editing = kind === 'edit';
   const cancel = kind === 'cancel';
-  const blocked =
-    editing && item.shared && !settings.shared && hasBindings(item);
-  const allowed = managementActions(item)[kind];
+  const canSubmit =
+    managementActions(item)[kind] && !saving && (!editing || validName(name));
 
   async function submit() {
-    if (!allowed || saving || blocked) return;
+    if (!canSubmit) return;
     setSaving(true);
     try {
       const id = encodeURIComponent(item.runtime_id);
       if (editing) {
         await backendClient.patch(
           api + '/' + id,
-          { name: settings.name.trim(), shared: settings.shared },
+          { name: name.trim() },
           { workspaceUuid },
         );
       } else {
@@ -252,29 +227,17 @@ export function ManageDialog({
           </DialogDescription>
         </DialogHeader>
         {editing && (
-          <MachineFields
-            value={settings}
-            onChange={setSettings}
-            disabled={saving}
-          />
+          <RuntimeNameField value={name} onChange={setName} disabled={saving} />
         )}
-        {!cancel && hasBindings(item) && <RuntimeBindings item={item} />}
-        {blocked && (
-          <p role="alert" className="text-sm text-destructive">
-            {t('runtimeMachines.inUse')}
-          </p>
+        {kind === 'revoke' && hasBindings(item) && (
+          <RuntimeBindings item={item} />
         )}
         <DialogFooter>
           <Button disabled={saving} variant="outline" onClick={onClose}>
             {t('common.cancel')}
           </Button>
           <Button
-            disabled={
-              saving ||
-              !allowed ||
-              blocked ||
-              (editing && !validName(settings.name))
-            }
+            disabled={!canSubmit}
             variant={editing ? 'default' : 'destructive'}
             onClick={() => void submit()}
           >
@@ -302,10 +265,7 @@ export function PairDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [settings, setSettings] = useState<Settings>({
-    name: '',
-    shared: false,
-  });
+  const [name, setName] = useState('');
   const [url, setUrl] = useState(() => getIntegrationEndpoints().cliEndpoint);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
@@ -375,7 +335,7 @@ export function PairDialog({
   }, [ticket]);
 
   async function generate() {
-    if (!endpoint || !validName(settings.name) || submitting) return;
+    if (!endpoint || !validName(name) || submitting) return;
     setSubmitting(true);
     setError(false);
     setExpired(false);
@@ -384,7 +344,7 @@ export function PairDialog({
     try {
       const result = await backendClient.post<Pairing>(
         api + '/pair',
-        { name: settings.name.trim(), shared: settings.shared },
+        { name: name.trim() },
         { workspaceUuid },
       );
       if (
@@ -442,7 +402,7 @@ export function PairDialog({
         </DialogHeader>
         {ticket && !paired ? (
           <>
-            <bdi className="break-all text-sm">{settings.name.trim()}</bdi>
+            <bdi className="break-all text-sm">{name.trim()}</bdi>
             <code
               data-testid="runtime-command"
               dir="ltr"
@@ -479,9 +439,9 @@ export function PairDialog({
               void generate();
             }}
           >
-            <MachineFields
-              value={settings}
-              onChange={setSettings}
+            <RuntimeNameField
+              value={name}
+              onChange={setName}
               disabled={submitting}
             />
             <div className="space-y-1.5">
@@ -527,7 +487,7 @@ export function PairDialog({
               </Button>
               <Button
                 type="submit"
-                disabled={!endpoint || !validName(settings.name) || submitting}
+                disabled={!endpoint || !validName(name) || submitting}
               >
                 {t('runtimeMachines.generate')}
               </Button>

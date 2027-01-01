@@ -1435,6 +1435,14 @@ const enUS = {
     },
   },
   runtimeMachines: {
+    unreadable: 'Unable to read',
+    modelUnreadable: 'Unable to read model',
+    effortUnreadable: 'Unable to read reasoning level',
+    bothUnreadable: 'Unable to read model or reasoning level',
+    clearOverride: 'Clear override',
+    noProvider: 'Not specified',
+    optionsFailed: 'Check the runtime connection and sign-in, then refresh.',
+    selectionMissing: 'A saved choice is unavailable.',
     connect: 'Connect computer',
     platform: 'Operating system',
     headless: 'No browser',
@@ -1454,7 +1462,6 @@ const enUS = {
     details: 'Connection details',
     id: 'Runtime ID',
     version: 'lbctl version',
-    visibility: 'Visibility',
     status: 'Status',
     actions: 'Actions for {{name}}',
     revoke: 'Disconnect',
@@ -1482,9 +1489,6 @@ const enUS = {
     revokeFailed: 'Could not disconnect. Refresh the list and try again.',
     nameHint: 'Use 1–64 characters without control characters.',
     local: 'On the Core host',
-    private: 'Personal',
-    shared: 'Shared',
-    share: 'Share with workspace',
     pending: 'Awaiting pairing',
     revoked: 'Disconnected',
     expiredStatus: 'Pairing expired',
@@ -1492,10 +1496,6 @@ const enUS = {
     impact:
       'Agents {{agents}} · Pipelines {{pipelines}} · Active runs {{runs}}',
     create: 'Create agent',
-    location:
-      'Runs on {{target}}. Messages, attachments and authorized resources may reach this machine.',
-    inUse:
-      'Remove bindings and wait for active runs to finish before making this runtime personal.',
     cancelPairHint:
       'Cancelling invalidates the unused pairing command immediately.',
   },

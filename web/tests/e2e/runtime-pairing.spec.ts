@@ -9,7 +9,9 @@ import type { RuntimeMachine } from '../../src/app/home/runtimes/runtimePairing'
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
 const path = '/home/runtimes';
-const desk: RuntimeMachine = {
+// Existing API records can still be shared. Editing a name must leave that field alone.
+type MachineRecord = RuntimeMachine & { shared: boolean };
+const desk: MachineRecord = {
   runtime_id: 'rt-machine1',
   name: 'My desk',
   online: true,
@@ -30,7 +32,7 @@ const desk: RuntimeMachine = {
 
 async function openPanel(
   page: Page,
-  items: RuntimeMachine[] = [],
+  items: MachineRecord[] = [],
   ttl = 300,
   readonly = false,
 ) {
@@ -52,7 +54,7 @@ async function openPanel(
       return success({ items, can_pair: !readonly });
     operations.push(op);
     if (request.method() === 'POST') {
-      expect(request.postDataJSON()).toEqual({ name: 'Office', shared: false });
+      expect(request.postDataJSON()).toEqual({ name: 'Office' });
       items.splice(0, items.length, {
         ...desk,
         name: 'Office',
@@ -69,7 +71,7 @@ async function openPanel(
     }
     if (request.method() === 'PATCH') {
       const body = request.postDataJSON();
-      expect(body).toEqual({ name: 'Team Linux', shared: true });
+      expect(body).toEqual({ name: 'Team Linux' });
       items[0] = { ...items[0], ...body };
     }
     if (op === 'DELETE /api/v1/runtimes/rt-machine1') {
@@ -96,13 +98,13 @@ test('pairing stays private and survives a pending inventory refresh before rede
   context,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  const machines: RuntimeMachine[] = [];
+  const machines: MachineRecord[] = [];
   const { operations, headers } = await openPanel(page, machines);
   const form = await openForm(page);
   const generate = form.getByRole('button', { name: 'Generate command' });
   const endpoint = form.getByLabel('Core URL');
   await expect(endpoint).toHaveValue(new URL(page.url()).origin);
-  await expect(form.getByRole('switch')).not.toBeChecked();
+  await expect(form.getByRole('switch')).toHaveCount(0);
   await endpoint.fill('http://example.org');
   await expect(generate).toBeDisabled();
   await endpoint.fill('https://core.example.org/base/');
@@ -170,21 +172,24 @@ test('an expired code disappears and closing the new command cancels only the in
     ]);
 });
 
-test('changing name and sharing retains identity, reviews bindings before revoke and never reassigns', async ({
+test('renaming preserves an existing shared machine and disconnect still reviews its bindings', async ({
   page,
 }) => {
-  const { operations } = await openPanel(page, [
+  const machines: MachineRecord[] = [
     {
       ...desk,
+      shared: true,
       online: false,
       status: 'offline',
       agents: [{ uuid: 'assistant', name: 'Review assistant' }],
       pipelines: [{ uuid: 'chat', name: 'Team chat' }],
       active_runs: 1,
     },
-  ]);
+  ];
+  const { operations } = await openPanel(page, machines);
   const item = page.getByRole('article', { name: desk.name });
   await expect(item).toContainText('Offline');
+  await expect(item.getByText('Shared', { exact: true })).toHaveCount(0);
   await expect(item).not.toContainText('lbctl runtime connect');
   await expect(item.getByRole('link', { name: /Create agent/ })).toHaveCount(0);
   await expect(item).not.toContainText('Review assistant');
@@ -198,17 +203,14 @@ test('changing name and sharing retains identity, reviews bindings before revoke
   await page.getByRole('menuitem', { name: 'Edit' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Name', { exact: true }).fill('Team Linux');
-  await dialog.getByRole('switch').click();
+  await expect(dialog.getByRole('switch')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Save' }).click();
   const shared = page.getByRole('article', { name: 'Team Linux' });
   const actions = shared.getByRole('button', {
     name: 'Actions for Team Linux',
   });
-  await actions.click();
-  await page.getByRole('menuitem', { name: 'Edit' }).click();
-  await dialog.getByRole('switch').click();
-  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(shared).toBeVisible();
+  expect(machines[0].shared).toBe(true);
   await actions.click();
   await page.getByRole('menuitem', { name: 'Disconnect' }).click();
   await expect(dialog).toContainText('Disconnect Team Linux?');
@@ -265,6 +267,8 @@ test('the menu keeps details read-only and sends no command for an inspected or 
   await page.keyboard.press('Enter');
   const details = page.getByRole('dialog', { name: 'Connection details' });
   await expect(details).toContainText('Last connected');
+  await expect(details.getByText('Visibility', { exact: true })).toHaveCount(0);
+  await expect(details.getByText('Shared', { exact: true })).toHaveCount(0);
   await expect(details).toContainText('2026');
   await expect(details).toContainText('Offline');
   await expect(details.getByRole('link', { name: 'Writer' })).toHaveAttribute(
@@ -303,6 +307,44 @@ test('a pending connection can only be inspected or cancelled', async ({
   await dialog.getByRole('button', { name: 'Cancel pairing' }).click();
   await expect(dialog).toHaveCount(0);
   expect(operations).toEqual(['DELETE /api/v1/runtimes/pair/rt-machine1']);
+});
+
+test('Antigravity and Gemini CLI have independent grants and Agent links', async ({
+  page,
+}) => {
+  await openPanel(page, [
+    {
+      ...desk,
+      detected: ['gemini', 'antigravity'],
+      harnesses: ['gemini', 'antigravity'],
+    },
+    {
+      ...desk,
+      runtime_id: 'rt-machine2',
+      name: 'Laptop',
+      detected: ['gemini', 'antigravity'],
+      harnesses: ['gemini'],
+    },
+  ]);
+  const card = page.getByRole('article', { name: desk.name });
+  for (const [label, id] of [
+    ['Antigravity', 'antigravity'],
+    ['Gemini CLI', 'gemini'],
+  ]) {
+    await expect(
+      card.getByRole('link', { name: 'Create agent · ' + label }),
+    ).toHaveAttribute(
+      'href',
+      '/home/agents?id=new&runner=' +
+        encodeURIComponent('runtime:' + desk.runtime_id + '/' + id),
+    );
+  }
+  const laptop = page.getByRole('article', { name: 'Laptop' });
+  await expect(laptop).toContainText('Antigravity');
+  await expect(laptop.getByRole('link', { name: /Antigravity/ })).toHaveCount(
+    0,
+  );
+  await expect(laptop.getByRole('link', { name: /Gemini CLI/ })).toBeVisible();
 });
 
 test('two hosts offer OpenCode and the chosen machine initializes the existing Agent form', async ({
@@ -359,7 +401,7 @@ test('two hosts offer OpenCode and the chosen machine initializes the existing A
   await card.getByRole('link', { name: /Create agent · OpenCode/ }).click();
   const form = page.locator('#agent-create-form');
   await expect(form.getByRole('combobox')).toContainText(label.en_US);
-  await expect(form).toContainText('Messages, attachments');
+  await expect(form).not.toContainText('Messages, attachments');
   await expect(
     page.getByText('Set a name and icon', { exact: true }),
   ).toBeVisible();
@@ -534,7 +576,7 @@ test('prompts, new agents and chats use a machine only after an explicit selecti
     .getByRole('option', { name: label.en_US + ' #LocalAgent', exact: true })
     .click();
   await expect(apply).toBeEnabled();
-  await expect(page.getByText(/Messages, attachments/)).toBeVisible();
+  await expect(page.getByText(/Messages, attachments/)).toHaveCount(0);
   await page.getByRole('radio', { name: 'Chat', exact: true }).click();
   await expect(apply).toBeDisabled();
   await expect(select).toBeVisible();
@@ -695,7 +737,7 @@ test.describe('Windows setup', () => {
 test('only a newly connected personal runtime closes setup and restores the list', async ({
   page,
 }) => {
-  const items: RuntimeMachine[] = [
+  const items: MachineRecord[] = [
     { ...desk, online: false, status: 'offline' },
   ];
   const { operations } = await openPanel(page, items);
@@ -752,6 +794,34 @@ test('only a newly connected personal runtime closes setup and restores the list
   ).toContainText('Online', { timeout: 10000 });
   await expect(panel).toHaveCount(0);
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(operations).toEqual([]);
+});
+
+test('a disconnected runtime keeps its programs and offers creation again on reconnect', async ({
+  page,
+}) => {
+  const items: MachineRecord[] = [{ ...desk }];
+  const { operations } = await openPanel(page, items);
+  const card = page.getByRole('article', { name: desk.name });
+  const status = card.getByRole('status');
+  const create = card.getByRole('link', { name: /Create agent · OpenCode/ });
+  await expect(status).toHaveText('Online');
+  await expect(card.getByText('Personal', { exact: true })).toHaveCount(0);
+  await expect(create).toBeVisible();
+
+  // Returning to a visible tab refreshes the connection without reloading.
+  const check = () =>
+    page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  items[0] = { ...desk, online: false, status: 'offline' };
+  await check();
+  await expect(status).toHaveText('Offline');
+  await expect(card.getByText('OpenCode', { exact: true })).toBeVisible();
+  await expect(create).toHaveCount(0);
+
+  items[0] = { ...desk };
+  await check();
+  await expect(status).toHaveText('Online');
+  await expect(create).toBeVisible();
   expect(operations).toEqual([]);
 });
 
@@ -826,6 +896,7 @@ test('one machine approval survives sign-in and explicit workspace choice', asyn
   page,
 }) => {
   await installLangBotApiMocks(page, {
+    storage: { langbot_sidebar_guide_v1: '1' },
     workspaces: [
       makeWorkspaceEntry('alpha', 'Alpha', 'local'),
       makeWorkspaceEntry('beta', 'Beta', 'local'),
@@ -857,7 +928,8 @@ test('one machine approval survives sign-in and explicit workspace choice', asyn
       challenge,
     ),
   ).toBe(false);
-  await expect(page.getByTestId('runtime-share')).not.toBeChecked();
+  await expect(page.getByTestId('sidebar-guide')).toHaveCount(0);
+  await expect(page.getByRole('switch')).toHaveCount(0);
   await expect(page.getByRole('checkbox')).toHaveCount(0);
   await expect(page.getByTestId('runtime-confirm')).toHaveAccessibleName(
     'Connect and enable local programs',
@@ -872,22 +944,24 @@ test('one machine approval survives sign-in and explicit workspace choice', asyn
     {
       user_code: challenge,
       approve: true,
-      shared: false,
     },
   ]);
+  await page.getByTestId('runtime-open').click();
+  await expect(page.getByTestId('sidebar-guide')).toContainText('Step 2 of 8');
 });
 
-test('declining clears sharing, even on a phone', async ({ page }) => {
+test('declining on mobile sends only the challenge and decision', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 375, height: 760 });
   await installLangBotApiMocks(page, { authenticated: true });
   const { approvals } = await activationRoutes(page);
   await page.goto(activation);
-  await page.getByTestId('runtime-share').click();
+  await expect(page.getByTestId('runtime-deny')).toBeVisible();
+  await expect(page.getByRole('switch')).toHaveCount(0);
   await page.getByTestId('runtime-deny').click();
   await expect(page.getByTestId('runtime-result')).toContainText('declined');
-  expect(approvals).toEqual([
-    { user_code: challenge, approve: false, shared: false },
-  ]);
+  expect(approvals).toEqual([{ user_code: challenge, approve: false }]);
 });
 
 test('invalid and expired links cannot connect a machine', async ({ page }) => {
