@@ -6,7 +6,6 @@ import {
   writesMemory,
 } from './catalog';
 import {
-  startsOf,
   stepById,
   triggerOf,
   upstreamSteps,
@@ -392,7 +391,27 @@ export const START_COLORS = [
   '#6366f1',
 ];
 
+// A graph is replaced, not mutated, during normal editing. Cache the colour
+// assigned to each start by its position so rendering every card does not scan
+// the complete start list repeatedly. The length check also handles callers
+// that append a start to an existing node array.
+const startColorIndexes = new WeakMap<
+  WorkflowStep[],
+  { nodeCount: number; colors: Map<string, string> }
+>();
+
 export function startColor(graph: WorkflowGraph, id: string): string {
-  const index = startsOf(graph).findIndex((step) => step.id === id);
-  return START_COLORS[Math.max(index, 0) % START_COLORS.length];
+  let cached = startColorIndexes.get(graph.nodes);
+  if (!cached || cached.nodeCount !== graph.nodes.length) {
+    const colors = new Map<string, string>();
+    let index = 0;
+    for (const step of graph.nodes) {
+      if (step.type !== 'start') continue;
+      colors.set(step.id, START_COLORS[index % START_COLORS.length]);
+      index += 1;
+    }
+    cached = { nodeCount: graph.nodes.length, colors };
+    startColorIndexes.set(graph.nodes, cached);
+  }
+  return cached.colors.get(id) ?? START_COLORS[0];
 }

@@ -575,3 +575,17 @@ test('names work in every language of the interface', () => {
   assert.equal(template.cleanName('2 a-b.c'), 'abc');
   assert.equal(template.singleRef('a {{ msg.text }}'), null);
 });
+
+test('start colours preserve start order and refresh when the node list grows', () => {
+  const base = {
+    nodes: [start('first', {}), start('second', {})],
+    edges: [],
+  };
+  assert.equal(ports.startColor(base, 'first'), ports.START_COLORS[0]);
+  assert.equal(ports.startColor(base, 'second'), ports.START_COLORS[1]);
+
+  // Graph helpers also support callers that append a start to an existing
+  // node array; a cached colour index must not hide the new start.
+  base.nodes.push(start('third', {}));
+  assert.equal(ports.startColor(base, 'third'), ports.START_COLORS[2]);
+});
