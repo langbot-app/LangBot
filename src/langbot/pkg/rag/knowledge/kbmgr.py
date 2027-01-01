@@ -1642,13 +1642,11 @@ class RAGManager:
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_rag.KnowledgeBase).values(kb_data))
 
         if initialize:
-            # Drafts stay out of the runtime until their engine settings are saved.
-            runtime_kb = await self.load_knowledge_base(execution_context, kb)
-
-            # Roll back the record and runtime entry if plugin initialization fails.
+            # Runtime loading and plugin startup can both fail after the insert has committed.
             try:
+                runtime_kb = await self.load_knowledge_base(execution_context, kb)
                 await runtime_kb._on_kb_create(execution_context)
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 self._pop_runtime(execution_context, kb_uuid)
                 await self.ap.persistence_mgr.execute_async(
                     sqlalchemy.delete(persistence_rag.KnowledgeBase)
