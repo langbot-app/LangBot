@@ -730,17 +730,45 @@ async def test_empty_stream_is_flagged_but_tool_call_stream_is_not(runtime_provi
         assert (kwargs['error_message'] is not None) is (expected is not None)
 
 
-@pytest.mark.parametrize('code', ['unsupported_pdf_input', 'unsupported_tools'])
-async def test_raw_provider_event_prevents_replay(runtime_provider, runtime_llm_model, code):
-    async def stream(**kwargs):
+@pytest.mark.parametrize('streaming', [True, False])
+@pytest.mark.parametrize(
+    'code', ['unsupported_pdf_input', 'unsupported_tools', 'content_policy', 'timeout', 'codex_upstream_failure', 'raw']
+)
+async def test_raw_provider_event_prevents_replay(runtime_provider, runtime_llm_model, code, streaming):
+    from langbot.pkg.plugin.handler import _model_error_response
+    from langbot.pkg.provider.modelmgr.codex_errors import CodexProviderError
+
+    attempts = []
+
+    async def fail(**kwargs):
+        attempts.append(1)
         current_call.get().raw_started = True
+        if code == 'codex_upstream_failure':
+            raise CodexProviderError('Incomplete Codex stream')
+        if code == 'raw':
+            raise ValueError('private upstream text')
+        if code == 'timeout':
+            raise RequesterError('timed out', code=code, retryable=True, phase='stream_idle')
         raise RequesterError('rejected after hidden reasoning', code=code)
+
+    async def stream(**kwargs):
+        await fail(**kwargs)
         yield  # pragma: no cover
 
     runtime_provider.requester.invoke_llm_stream = stream
-    with pytest.raises(RequesterError) as caught:
-        async for _ in runtime_provider.invoke_llm_stream(
-            None, runtime_llm_model, [], execution_context=TEST_EXECUTION_CONTEXT
-        ):
-            pytest.fail('expected no visible chunk')
-    assert caught.value.phase == 'stream_started'
+    runtime_provider.requester.invoke_llm = fail
+    kwargs = {'execution_context': TEST_EXECUTION_CONTEXT, 'extra_args': {'request_policy': {'retries': 2}}}
+    with pytest.raises((RequesterError, ValueError)) as caught:
+        if streaming:
+            async for _ in runtime_provider.invoke_llm_stream(None, runtime_llm_model, [], **kwargs):
+                pytest.fail('expected no visible chunk')
+        else:
+            await runtime_provider.invoke_llm(None, runtime_llm_model, [], **kwargs)
+    assert len(attempts) == 1
+    if code == 'timeout':
+        assert caught.value.phase == 'stream_idle'
+    error = _model_error_response(caught.value).data['error']
+    assert error['code'] == ('provider_error' if code == 'raw' else code)
+    assert error['details'] == {'stream_started': True}
+    assert error['retryable'] is False
+    assert 'private upstream text' not in error['message']

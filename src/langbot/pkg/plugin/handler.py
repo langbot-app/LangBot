@@ -54,6 +54,8 @@ from ..entity.persistence import plugin as persistence_plugin
 from ..entity.persistence import bstorage as persistence_bstorage
 from ..provider.modelmgr import errors as model_errors
 from ..provider.modelmgr import requester as model_requester
+from ..provider.modelmgr.request_policy import STRUCTURED_ERRORS
+from ..i18n import t
 from ..entity.persistence import bot as persistence_bot
 
 from ..workspace.errors import WorkspaceNotFoundError
@@ -161,17 +163,24 @@ def _make_rag_error_response(error: Exception, error_type: str, **extra_context)
 
 
 def _model_error_response(exc: Exception) -> handler.ActionResponse | None:
-    """Expose only stable, actionable provider codes to Runner clients."""
-    if not isinstance(exc, model_errors.RequesterError) or exc.code not in (
+    """Propagate the no-replay boundary even if the provider emitted only hidden events."""
+    started = getattr(exc, 'stream_started', False) is True
+    actionable = isinstance(exc, model_errors.RequesterError) and exc.code in (
         'content_policy',
         'unsupported_pdf_input',
         'unsupported_tools',
-    ):
+    )
+    if not started and not actionable:
         return None
-    error = {'code': exc.code, 'message': str(exc), 'retryable': False}
-    if exc.code in ('unsupported_pdf_input', 'unsupported_tools') and exc.phase == 'stream_started':
+    if isinstance(exc, STRUCTURED_ERRORS):
+        code, message = exc.code, str(exc)
+    else:
+        # Never pass through raw exceptions from an upstream decoder.
+        code, message = 'provider_error', t('Internal server error')
+    error = {'code': code, 'message': message, 'retryable': False}
+    if started or (actionable and exc.phase == 'stream_started'):
         error['details'] = {'stream_started': True}
-    return handler.ActionResponse.error(message=str(exc), data={'error': error})
+    return handler.ActionResponse.error(message=message, data={'error': error})
 
 
 def _pop_query_llm_usage(query: Any) -> dict[str, Any] | None:
@@ -1875,7 +1884,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     extra_args=extra_args,
                     remove_think=remove_think,
                 )
-            except model_errors.RequesterError as exc:
+            except Exception as exc:
                 error_response = _model_error_response(exc)
                 if error_response is None:
                     raise
@@ -1988,7 +1997,7 @@ class RuntimeConnectionHandler(handler.Handler):
                                 'chunk': chunk.model_dump(),
                             },
                         )
-            except model_errors.RequesterError as exc:
+            except Exception as exc:
                 error_response = _model_error_response(exc)
                 if error_response is None:
                     raise

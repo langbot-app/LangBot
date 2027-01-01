@@ -27,6 +27,13 @@ LLM_USAGE_QUERY_VARIABLE = '_llm_usage'
 STREAM_USAGE_QUERY_VARIABLE = '_stream_usage'
 
 
+def _mark_stream_started(exc: Exception) -> None:
+    """Keep the original failure and timing phase even when the first event was hidden."""
+    exc.stream_started = True
+    if isinstance(exc, RequesterError) and exc.phase is None:
+        exc.phase = 'stream_started'
+
+
 def _ensure_same_execution_scope(
     expected: ExecutionContext,
     actual: ExecutionContext,
@@ -266,6 +273,9 @@ class RuntimeProvider:
             status, error = 'error', {'code': 'cancelled', 'message': 'LLM invocation cancelled'}
             raise
         except Exception as exc:
+            # Some requesters (e.g. Codex) consume a stream even for a unary call.
+            if state.raw_started:
+                _mark_stream_started(exc)
             status = 'error'
             error = exc.as_dict() if isinstance(exc, request_policy.STRUCTURED_ERRORS) else {'code': 'provider_error'}
             error['message'] = str(exc)
@@ -339,19 +349,14 @@ class RuntimeProvider:
                     state.mark('response_completed_ms')
                     return
                 except Exception as exc:
-                    # Some providers emit raw events (e.g. hidden reasoning) before a visible SDK chunk.
-                    if (
-                        state.raw_started
-                        and isinstance(exc, RequesterError)
-                        and exc.code in ('unsupported_pdf_input', 'unsupported_tools')
-                    ):
-                        exc.phase = 'stream_started'
                     if not await state.retry(exc):
                         raise
         except (asyncio.CancelledError, GeneratorExit):
             status, error = 'error', {'code': 'cancelled', 'message': 'LLM stream cancelled'}
             raise
         except Exception as exc:
+            if state.raw_started:
+                _mark_stream_started(exc)
             status = 'error'
             error = exc.as_dict() if isinstance(exc, request_policy.STRUCTURED_ERRORS) else {'code': 'provider_error'}
             error['message'] = str(exc)

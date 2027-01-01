@@ -11,6 +11,7 @@ import pytest
 import langbot_plugin.api.entities.builtin.provider.message as pm
 
 from langbot.pkg.provider.modelmgr.requesters.codex import CodexRequester, sse_events
+from langbot.pkg.provider.modelmgr.errors import RequesterError
 
 
 TOKENS = {'access_token': 'access-secret', 'account_id': 'account', 'connection_id': 'connection'}
@@ -72,6 +73,23 @@ def requester(monkeypatch, handler):
 
 def stream(events):
     return httpx.Response(200, content=''.join('data: ' + json.dumps(event) + '\r\n\r\n' for event in events))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('streaming', [False, True])
+@pytest.mark.parametrize('kind', ['file_base64', 'file_url'])
+async def test_native_pdf_is_rejected_before_dispatch_with_a_recoverable_code(monkeypatch, streaming, kind):
+    obj = requester(monkeypatch, lambda _: pytest.fail('Native PDF should not reach Codex'))
+    payload = 'data:application/pdf;base64,JVBERg=='
+    message = pm.Message(role='user', content=[{'type': kind, kind: payload}])
+    with pytest.raises(RequesterError) as caught:
+        if streaming:
+            async for _ in obj.invoke_llm_stream(None, MODEL, [message]):
+                pytest.fail('unexpected output')
+        else:
+            await obj.invoke_llm(None, MODEL, [message])
+    assert caught.value.code == 'unsupported_pdf_input'
+    assert not caught.value.retryable and payload not in str(caught.value)
 
 
 @pytest.mark.asyncio

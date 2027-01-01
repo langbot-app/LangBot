@@ -24,6 +24,7 @@ from ...api.http.authz import Permission, has_permission
 from ...api.http.service.tenant import require_workspace_uuid
 from ...workspace.errors import WorkspaceNotFoundError
 from ...i18n import t
+from .codex_catalog import invalidate_catalog
 
 REQUESTER = 'openai-codex'
 BASE_URL = 'https://chatgpt.com/backend-api/codex'
@@ -340,6 +341,7 @@ class CodexAuth:
                     'completed': {'authorization_id': authorization_id, 'account_uuid': context.account_uuid},
                 },
             )
+            invalidate_catalog(self.ap, workspace, provider)
             return {'status': 'connected'}
 
     async def disconnect(self, context, provider: str) -> None:
@@ -349,6 +351,7 @@ class CodexAuth:
             .where(*self._where(workspace, provider))
             .values(payload={}, lease_owner=None, lease_until=0, version=CodexCredential.version + 1)
         )
+        invalidate_catalog(self.ap, workspace, provider)
 
     async def cancel(self, context, provider: str, authorization_id: str) -> None:
         workspace = await self._provider(context, provider, user=True)

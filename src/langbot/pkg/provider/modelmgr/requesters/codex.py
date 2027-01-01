@@ -18,7 +18,24 @@ from ..request_policy import current_call
 from ..http_pool import RequesterHTTPPool, requester_http_client
 from ..errors import RequesterError
 from ..codex_auth import BASE_URL, CodexAuth, LOGIN_REQUIRED
+from ..codex_catalog import reasoning_catalog
 from ..codex_errors import CodexProviderError
+from ....i18n import t
+
+
+_DEFAULT_EFFORTS = ('low', 'medium', 'high', 'xhigh')
+
+
+def _catalog_levels(entries: list) -> tuple[str, ...]:
+    """Codex returns either effort names or objects with an effort and a description."""
+    levels = set()
+    for entry in entries:
+        effort = entry.get('effort') if isinstance(entry, dict) else entry
+        if effort == 'none':
+            levels.add('disabled')
+        elif effort in ('minimal', *_DEFAULT_EFFORTS, 'max'):
+            levels.add(effort)
+    return tuple(level for level in reasoning.REASONING_LEVELS if level in levels)
 
 
 async def sse_events(response):
@@ -83,6 +100,13 @@ def _content(message):
                     'image_url': value if value.startswith('data:') else 'data:image/png;base64,' + value,
                 }
             )
+        elif part.type in ('file_base64', 'file_url') and (getattr(part, part.type) or '').startswith(
+            'data:application/pdf;base64,'
+        ):
+            raise RequesterError(
+                t('The selected model does not support native PDF input; read the PDF as text instead.'),
+                code='unsupported_pdf_input',
+            )
         else:
             raise ValueError('Codex supports text and images only; this message contains unsupported content')
     return result
@@ -129,9 +153,11 @@ class CodexRequester(requester.ProviderAPIRequester):
             await self._http_pool.aclose()
 
     def get_reasoning_capabilities(self, model):
+        catalog = reasoning_catalog(self.ap, self.workspace, self.provider)
+        levels = catalog.get(model.model_entity.name, _DEFAULT_EFFORTS)
         return {
-            'supported': True,
-            'levels': ['provider_default', 'low', 'medium', 'high', 'xhigh'],
+            'supported': bool(levels),
+            'levels': ['provider_default', *levels],
             'source': 'provider',
         }
 
@@ -266,7 +292,15 @@ class CodexRequester(requester.ProviderAPIRequester):
             reasoning.validate_reasoning_capabilities(
                 reasoning_config, self.get_reasoning_capabilities(model), model.model_entity.name
             )
-            body['reasoning'] = {'effort': level, 'summary': 'auto'}
+            body['reasoning'] = {'effort': 'none' if level == 'disabled' else level, 'summary': 'auto'}
+        elif isinstance(args.get('reasoning'), dict) and 'effort' in args['reasoning']:
+            # Honor raw advanced options, but do not send a known-unsupported effort.
+            allowed = reasoning_catalog(self.ap, self.workspace, self.provider).get(model.model_entity.name)
+            effort = args['reasoning']['effort']
+            if allowed is not None and ('disabled' if effort == 'none' else effort) not in allowed:
+                raise reasoning.ReasoningConfigError(
+                    f'Unsupported reasoning effort for model {model.model_entity.name}'
+                )
         if funcs:
             body['tools'] = [
                 {
@@ -455,6 +489,7 @@ class CodexRequester(requester.ProviderAPIRequester):
         ), usage
 
     async def scan_models(self, api_key=None):
+        catalog = reasoning_catalog(self.ap, self.workspace, self.provider)
         tokens = await self.auth.access(self.workspace, self.provider)
         try:
             async with asyncio.timeout(90), requester_http_client(self) as client:
@@ -476,11 +511,15 @@ class CodexRequester(requester.ProviderAPIRequester):
                     if not isinstance(data, dict) or not isinstance(data.get('models'), list):
                         raise ValueError('ChatGPT returned an invalid model catalog')
                     result = {}
+                    levels = {}
                     for item in data['models']:
                         name = item.get('slug') or item.get('id')
                         if not isinstance(name, str) or not name or item.get('visibility') == 'hide':
                             continue
                         modalities = item.get('input_modalities') or ['text']
+                        entries = item.get('supported_reasoning_levels')
+                        if isinstance(entries, list):
+                            levels[name] = _catalog_levels(entries)
                         result[name] = {
                             'id': name,
                             'name': name,
@@ -492,6 +531,9 @@ class CodexRequester(requester.ProviderAPIRequester):
                             'output_modalities': ['text'],
                             'owned_by': 'openai',
                         }
+                    # Publish only a complete, successfully parsed scan.
+                    catalog.clear()
+                    catalog.update(levels)
                     return {'models': list(result.values()), 'debug': None}
         except (httpx.HTTPError, TimeoutError):
             raise ValueError('ChatGPT model discovery network error. Please retry.') from None

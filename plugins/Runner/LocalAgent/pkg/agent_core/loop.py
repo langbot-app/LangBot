@@ -12,7 +12,7 @@ from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 from langbot_plugin.utils import perf
 
 from pkg.messages import copy_message
-from pkg.model_calling import ModelCallError, ModelSetupError, is_deadline_exceeded_error
+from pkg.model_calling import ModelCallError, ModelSetupError, ModelStreamError, is_deadline_exceeded_error
 
 from .langbot import LangBotModelAdapter, LangBotToolExecutor
 from .types import (
@@ -338,6 +338,8 @@ class AgentLoop:
                         raise ModelCallError("Model output limit reached before tool calls finished")
                     break
                 except ModelCallError as e:
+                    # Hidden reasoning and tool-only chunks can commit a model without a display delta.
+                    stream_started = stream_started or isinstance(e, ModelStreamError)
                     if e.code == "unsupported_pdf_input":
                         if not stream_started and await self._recover_native_pdf():
                             continue
@@ -358,7 +360,9 @@ class AgentLoop:
                     if not stream_started and e.code == "content_policy" and await self.hooks.recover_content_policy(e):
                         continue
                     code = (
-                        f"runner.{e.code}" if e.code in ("content_policy", "unsupported_tools") else "runner.llm_error"
+                        f"runner.{e.code}"
+                        if e.code in ("content_policy", "unsupported_tools", "timeout")
+                        else "runner.llm_error"
                     )
                     yield self._failure_event(e, code, retryable=e.retryable)
                     return

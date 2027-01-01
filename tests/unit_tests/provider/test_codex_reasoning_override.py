@@ -3,12 +3,17 @@
 from copy import copy, deepcopy
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import langbot_plugin.api.entities.builtin.provider.message as pm
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence import model as persistence_model
+from langbot.pkg.api.http.service.model import _reasoning_capabilities
+from langbot.pkg.provider.modelmgr.codex_catalog import invalidate_catalog
+from langbot.pkg.provider.modelmgr.reasoning import ReasoningConfigError, model_with_reasoning_level
 from langbot.pkg.provider.modelmgr.requester import RuntimeLLMModel
+from langbot.pkg.provider.modelmgr.requesters.codex import CodexRequester
 from tests.unit_tests.provider.test_codex import TOKENS, requester, stream
 
 
@@ -49,6 +54,56 @@ def entity_values(model):
 
 def build(codex, model):
     return codex._body(None, model, [pm.Message(role='user', content='Hi')], None, None, TOKENS)
+
+
+@pytest.mark.asyncio
+async def test_codex_scan_limits_other_requesters_for_the_same_workspace_and_provider(monkeypatch):
+    models = [
+        {'slug': 'primary', 'supported_reasoning_levels': [{'effort': 'low'}, 'low', 'future']},
+        {'slug': 'plain', 'supported_reasoning_levels': []},
+        {'slug': 'optional', 'supported_reasoning_levels': ['none', 'medium']},
+    ]
+    scanner = requester(monkeypatch, lambda _: httpx.Response(200, json={'models': models}))
+    live = CodexRequester(scanner.ap, {'workspace_uuid': 'w', 'provider_uuid': 'p'})
+    await live.initialize()
+    try:
+        primary = runtime_model(live)
+        await scanner.scan_models()
+        # The model list drives both the Agent and workflow selectors.
+        assert _reasoning_capabilities(primary.model_entity, {'primary': primary})['levels'] == [
+            'provider_default',
+            'low',
+        ]
+        with pytest.raises(ValueError, match='not supported'):
+            model_with_reasoning_level(primary, 'xhigh')
+        with pytest.raises(ValueError, match='not supported'):
+            build(live, primary)
+        assert build(live, model_with_reasoning_level(primary, 'low'))['reasoning']['effort'] == 'low'
+        plain = runtime_model(live, name='plain', level='provider_default')
+        assert live.get_reasoning_capabilities(plain)['supported'] is False
+        assert 'reasoning' not in build(live, plain)
+        plain.model_entity.extra_args = {'reasoning': {'effort': 'xhigh'}}
+        with pytest.raises(ReasoningConfigError, match='Unsupported reasoning effort'):
+            build(live, plain)
+        plain.model_entity.extra_args = {}
+        with pytest.raises(ValueError, match='not supported'):
+            model_with_reasoning_level(plain, 'low')
+        optional = runtime_model(live, name='optional', level='disabled')
+        assert build(live, optional)['reasoning']['effort'] == 'none'
+
+        for workspace, provider in [('other', 'p'), ('w', 'other')]:
+            scanner.workspace, scanner.provider = workspace, provider
+            assert 'high' in scanner.get_reasoning_capabilities(primary)['levels']
+        scanner.workspace, scanner.provider = 'w', 'p'
+        models[:] = [{'slug': 'primary', 'supported_reasoning_levels': ['high']}]
+        await scanner.scan_models()
+        assert build(live, primary)['reasoning']['effort'] == 'high'
+        with pytest.raises(ValueError, match='not supported'):
+            model_with_reasoning_level(primary, 'low')
+        invalidate_catalog(scanner.ap, 'w', 'p')
+        assert 'low' in live.get_reasoning_capabilities(primary)['levels']
+    finally:
+        await live.aclose()
 
 
 @pytest.mark.parametrize('level', ['provider_default', 'low', 'medium', 'high', 'xhigh'])
