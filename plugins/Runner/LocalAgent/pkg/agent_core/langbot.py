@@ -559,7 +559,10 @@ class LangBotContextHooks(AgentLoopHooks):
             usage_anchor = None
         self.compactor.usage_anchor = usage_anchor
         assembly = await self.compactor.compact_messages_async(
-            messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
+            messages,
+            retain_frame=False,
+            protected_tool_batches=self._protected_tool_batches,
+            task_tool_batches=self._retained_tool_batches(messages) if self.compactor.protect_fixed else 0,
         )
         return assembly.messages
 
@@ -644,12 +647,17 @@ class LangBotContextHooks(AgentLoopHooks):
         )
         try:
             assembly = await compactor.compact_messages_async(
-                messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
+                messages,
+                retain_frame=False,
+                protected_tool_batches=self._protected_tool_batches,
+                task_tool_batches=self._retained_tool_batches(messages) if self.compactor.protect_fixed else 0,
             )
         except ContextTokenCounterRequiredError:
             # If history could not be compacted further, dropping optional injections alone can still recover.
             return messages if can_drop_optional else None
-        if not assembly.compacted or assembly.tokens_after >= assembly.tokens_before:
+        # History is not the only reclaimable section. Consumed receipt text
+        # can shrink a real retry without producing a persistent checkpoint.
+        if assembly.messages == messages or assembly.tokens_after >= assembly.tokens_before:
             return messages if can_drop_optional else None
         return assembly.messages
 

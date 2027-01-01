@@ -15,9 +15,9 @@ from pkg.model_calling import is_deadline_exceeded_error
 
 logger = logging.getLogger(__name__)
 
-_MEMORY_BLOCK_RE = re.compile(r"(.*?<memory-records>\n?)(.*?)(\n?</memory-records>.*)", re.DOTALL)
-_MEMORY_TEXT_RE = re.compile(r"<mem>(.*?)</mem>", re.DOTALL)
-_MEMORY_INDEX_PREFIX_RE = re.compile(r"^\[\d+\]\s*")
+_MEMORY_BLOCK_RE = re.compile(r"(<memory-records>\n?)(.*?)(\n?</memory-records>)", re.DOTALL)
+_MEMORY_RECORD_RE = re.compile(r"(?P<index>\[\d+\])(?P<header>[ \t]+[^\r\n]*?)<mem>(?P<quote>.*?)</mem>", re.DOTALL)
+_MEMORY_MARKER_RE = re.compile(r"</?(?:mem|memory-records)>")
 
 
 @dataclass(frozen=True)
@@ -158,42 +158,56 @@ def prune_redundant_memory_records(
     if not normalized_rag:
         return prompt_messages
 
+    def prune_block(match: re.Match[str]) -> str:
+        opening, body, closing = match.groups()
+        # Memory text may contain paragraph breaks and numbered lines. Parse
+        # complete records, rejecting any gap or ambiguous markup before editing.
+        contents = body.strip()
+        records = []
+        for record in _MEMORY_RECORD_RE.finditer(contents):
+            end = records[-1].end() if records else 0
+            separator = contents[end : record.start()]
+            if separator != ("\n\n" if records else "") or _MEMORY_MARKER_RE.search(
+                record.group("header") + record.group("quote")
+            ):
+                return match.group(0)
+            records.append(record)
+        if not records or records[-1].end() != len(contents):
+            return match.group(0)
+
+        kept = []
+        for record in records:
+            header = record.group("header")
+            norm_mem = _normalize_whitespace_lower(record.group("quote"))
+            has_special_hint = "date_hint:" in header or "signal:update" in header
+            if (
+                len(norm_mem) >= 24
+                and not has_special_hint
+                and any(norm_mem in rag_text for rag_text in normalized_rag)
+            ):
+                continue
+            kept.append(record)
+        if len(kept) == len(records):
+            return match.group(0)
+        if not kept:
+            return ""
+        # Only the numeric index changes within a retained record. Preserve
+        # the entire original header and quote, including their whitespace.
+        renumbered = "\n\n".join(
+            f"[{idx}]{contents[record.end('index') : record.end()]}" for idx, record in enumerate(kept, start=1)
+        )
+        return f"{opening}{renumbered}{closing}"
+
     updated_messages: list[Message] = []
     for msg in prompt_messages:
         if getattr(msg, "role", None) != "system" or not isinstance(getattr(msg, "content", None), str):
             updated_messages.append(msg)
             continue
-        match = _MEMORY_BLOCK_RE.match(msg.content)
-        if not match:
+        new_content = _MEMORY_BLOCK_RE.sub(prune_block, msg.content)
+        if new_content == msg.content:
             updated_messages.append(msg)
-            continue
-
-        prefix, body, suffix = match.groups()
-        raw_records = [entry.strip() for entry in body.strip().split("\n\n") if entry.strip()]
-        kept: list[str] = []
-        for entry in raw_records:
-            mem_match = _MEMORY_TEXT_RE.search(entry)
-            if mem_match:
-                header = entry[: mem_match.start()]
-                norm_mem = _normalize_whitespace_lower(mem_match.group(1))
-                has_special_hint = "date_hint:" in header or "signal:update" in header
-                if (
-                    len(norm_mem) >= 24
-                    and not has_special_hint
-                    and any(norm_mem in rag_text for rag_text in normalized_rag)
-                ):
-                    continue
-            kept.append(_MEMORY_INDEX_PREFIX_RE.sub("", entry, count=1))
-
-        if not kept:
-            continue
-
-        renumbered = "\n\n".join(f"[{idx}] {entry}" for idx, entry in enumerate(kept, start=1))
-        new_content = f"{prefix}{renumbered}{suffix}"
-        if hasattr(msg, "model_copy"):
+        elif new_content.strip() not in ("", "# Relevant Memories"):
             updated_messages.append(msg.model_copy(update={"content": new_content}))
-        else:
-            updated_messages.append(Message(role=msg.role, content=new_content))
 
     return updated_messages
 

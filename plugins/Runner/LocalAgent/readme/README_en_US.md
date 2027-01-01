@@ -74,8 +74,7 @@ The SDK proxy import path is
 | context-history-fetch-limit | integer | no | 50 | Transcript messages pulled from the Host history API |
 | context-window-tokens | integer | no | -1 | Use the attempted model’s window; budget 8192 if unknown. A positive value caps it; zero disables protection. |
 | workspace-direct-threshold | integer | no | -1 | Compare the full costs of direct workspace schemas and discovery. Nonnegative values keep the previous operation-count threshold. |
-| context-injection-percent | integer | no | 25 | Percentage of remaining input space shared by optional retrieval, the skill index and workspace domain descriptions. Zero leaves them out without revoking tools. |
-| context-reserve-tokens | integer | no | 16384 | Tokens reserved for the model response and provider overhead, clamped to at most 25% of the effective window |
+| context-reserve-tokens | integer | no | 16384 | Positive values reserve output space (subject to window, model cap and reasoning floor). Zero lets output share the remaining window with optional media; it does not force a one-token response. |
 | context-keep-recent-tokens | integer | no | 20000 | Recent history tokens to retain when compaction triggers |
 | context-summary-tokens | integer | no | 8000 | Maximum deterministic summary tokens inserted for compacted older history |
 

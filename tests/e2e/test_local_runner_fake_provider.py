@@ -1348,7 +1348,6 @@ def test_budgeted_retrieval_and_late_images_share_one_allowance(local_agent, moc
                     'knowledge-bases': [E2E_KB_UUID],
                     'context-window-tokens': 1000,
                     'context-reserve-tokens': 100,
-                    'context-injection-percent': 25,
                 },
             )
             binding.delivery_policy.enable_streaming = True

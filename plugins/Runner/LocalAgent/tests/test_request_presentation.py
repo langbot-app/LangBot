@@ -10,6 +10,7 @@ from langbot_plugin.api.entities.builtin.runner.resources import AgentResources,
 from components.runner.default import DefaultRunner
 from pkg.context_pipeline import ContextAssembler, ContextBudget, HostContextTokenCounter
 from pkg.rag import RagChunk
+from pkg.request_presentation import CandidateToolPresentation
 from pkg.run_assembly import AgentRunAssembler
 from tests.test_runner import FakeRunnerAPIProxy, make_context
 
@@ -145,11 +146,11 @@ async def test_rag_skills_and_host_share_optional_headroom_without_truncating_re
     h = {"primary": hints(4096, 512)}
     captured = []
     for percent in (0, 15, 50):
+        monkeypatch.setattr(CandidateToolPresentation, "injection_percent", percent)
         ctx, api, calls = make_run(
             skills=skills,
             hints=h,
             config={
-                "context-injection-percent": percent,
                 "prompt": [{"role": "system", "content": "Mandatory: do not round."}],
             },
         )
@@ -194,9 +195,10 @@ async def test_new_tool_result_shrinks_optional_view_and_retains_every_tool_rece
     from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, ToolCall
     from langbot_plugin.api.entities.builtin.runner.resources import ToolResource
 
+    monkeypatch.setattr(CandidateToolPresentation, "injection_percent", 20)
     chunks = [RagChunk("kb", "retained only when it fits: " + "evidence " * 100, 0)]
     monkeypatch.setattr(ContextAssembler, "_retrieve_rag_chunks", AsyncMock(return_value=chunks))
-    ctx, api, _ = make_run(hints={"primary": hints(1800, 256)}, config={"context-injection-percent": 20})
+    ctx, api, _ = make_run(hints={"primary": hints(1800, 256)})
     resource = ToolResource(tool_name="inspect")
     ctx.resources.tools = [resource]
     api._tools = [resource]
@@ -244,14 +246,13 @@ async def test_tool_incapable_candidate_receives_only_projected_functions():
 
 
 async def test_explicit_zero_optional_share_even_when_context_protection_is_disabled(monkeypatch):
+    monkeypatch.setattr(CandidateToolPresentation, "injection_percent", 0)
     monkeypatch.setattr(
         ContextAssembler,
         "_retrieve_rag_chunks",
         AsyncMock(return_value=[RagChunk("kb", "Secret recall test sentinel", 0)]),
     )
-    ctx, api, calls = make_run(
-        config={"context-injection-percent": 0, "context-window-tokens": 0}, hints={"primary": hints(4096, 128)}
-    )
+    ctx, api, calls = make_run(config={"context-window-tokens": 0}, hints={"primary": hints(4096, 128)})
     assert (await run(ctx, api))[-1] == "run.completed"
     assert "Secret recall test sentinel" not in str(calls[0]["messages"])
     assert "extra_args" not in calls[0]
@@ -310,9 +311,10 @@ async def test_model_level_floor_selected_without_changing_requested_reasoning(l
         assert "extra_args" not in calls[0]
 
 
-async def test_dynamic_domain_overview_does_not_admit_a_partial_record():
+async def test_dynamic_domain_overview_does_not_admit_a_partial_record(monkeypatch):
     from pkg.workspace_tools import format_domains_overview
 
+    monkeypatch.setattr(CandidateToolPresentation, "injection_percent", 5)
     domain = {"domain": "example", "label": {"en_US": "Example"}, "count": 1, "summary": "long " * 400 + "END"}
     assert "END" not in format_domains_overview([domain])  # Compatibility for fixed, unbudgeted callers.
     complete = format_domains_overview([domain], max_chars=None)
@@ -320,7 +322,7 @@ async def test_dynamic_domain_overview_does_not_admit_a_partial_record():
     ctx, api, calls = make_run(
         ops=[op("example.heavy", 2200)],
         hints={"primary": hints(1800, 256)},
-        config={"workspace-direct-threshold": 0, "context-injection-percent": 5},
+        config={"workspace-direct-threshold": 0},
     )
     ctx.resources.workspace_operations[0].domain_summary = domain["summary"]
     assert (await run(ctx, api))[-1] == "run.completed"
@@ -340,12 +342,13 @@ async def test_single_heavy_op_stays_direct_within_headroom_and_defers_when_tigh
     assert [t.name for t in calls_tight[0]["funcs"]] == ["workspace_search", "workspace_describe", "workspace_call"]
 
 
-async def test_pinned_system_optional_context_preserves_prefix_across_tool_turns():
+async def test_pinned_system_optional_context_preserves_prefix_across_tool_turns(monkeypatch):
     from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, ToolCall
     from langbot_plugin.api.entities.builtin.runner.resources import ToolResource
 
+    monkeypatch.setattr(CandidateToolPresentation, "injection_percent", 15)
     skills = [{"skill_name": f"s{i}", "description": "desc " * 25} for i in range(4)]
-    ctx, api, _ = make_run(skills=skills, hints={"primary": hints(1600, 200)}, config={"context-injection-percent": 15})
+    ctx, api, _ = make_run(skills=skills, hints={"primary": hints(1600, 200)})
     resource = ToolResource(tool_name="ping")
     ctx.resources.tools = [resource]
     api._tools = [resource]
@@ -393,7 +396,7 @@ async def test_pinned_system_optional_context_preserves_prefix_across_tool_turns
 async def test_zero_reserve_still_shares_optional_injection_headroom_with_host():
     ctx, api, calls = make_run(
         hints={"primary": hints(4096, 4096)},
-        config={"context-reserve-tokens": 0, "context-injection-percent": 25},
+        config={"context-reserve-tokens": 0},
     )
     assert (await run(ctx, api))[-1] == "run.completed"
     marker = calls[0]["extra_args"]["_langbot_request_budget"]
@@ -406,7 +409,7 @@ async def test_zero_reserve_still_shares_optional_injection_headroom_with_host()
 async def test_context_overflow_recovery_drops_optional_injections_when_no_history(monkeypatch):
     chunks = [RagChunk("kb", "optional context " * 120, 0)]
     monkeypatch.setattr(ContextAssembler, "_retrieve_rag_chunks", AsyncMock(return_value=chunks))
-    ctx, api, _ = make_run(hints={"primary": hints(4096, 256)}, config={"context-injection-percent": 25})
+    ctx, api, _ = make_run(hints={"primary": hints(4096, 256)})
     captures = []
 
     async def invoke(**kwargs):
@@ -423,15 +426,15 @@ async def test_context_overflow_recovery_drops_optional_injections_when_no_histo
     assert captures[1]["extra_args"]["_langbot_request_budget"]["max_injection_tokens"] == 0
 
 
-async def test_pinned_system_does_not_lock_empty_selection_and_finish_distinguishes_suppress_error():
+async def test_pinned_system_does_not_lock_empty_selection_and_finish_distinguishes_suppress_error(monkeypatch):
     from types import SimpleNamespace
 
     from pkg.context_pipeline import ContextTokenCounterRequiredError
-    from pkg.request_presentation import CandidateToolPresentation
 
+    monkeypatch.setattr(CandidateToolPresentation, "injection_percent", 15)
     skills = [{"skill_name": "s0", "description": "desc " * 25}]
     model_hints = {"primary": hints(1600, 200)}
-    ctx, api, _ = make_run(skills=skills, hints=model_hints, config={"context-injection-percent": 15})
+    ctx, api, _ = make_run(skills=skills, hints=model_hints)
     presentation = CandidateToolPresentation(ctx, [], [], model_hints, set(), SimpleNamespace(), {})
     presentation.inject_sources["primary"] = ([], [])
 
@@ -442,6 +445,7 @@ async def test_pinned_system_does_not_lock_empty_selection_and_finish_distinguis
         enabled=True,
         input_tokens=1400,
         reserve_tokens=200,
+        min_output_tokens=1,
         invocation_args=lambda _ctx: {
             "extra_args": {"_langbot_request_budget": {"window_tokens": 1600, "max_output_tokens": 200}}
         },
@@ -476,14 +480,13 @@ async def test_pinned_system_does_not_lock_empty_selection_and_finish_distinguis
         presentation._finish(compactor, budget.input_tokens + 10, spent=0, suppress_optional=False)
 
 
-async def test_pinned_system_honors_injection_percent_above_fifty():
+async def test_pinned_system_honors_injection_percent_above_fifty(monkeypatch):
     from types import SimpleNamespace
 
-    from pkg.request_presentation import CandidateToolPresentation
-
+    monkeypatch.setattr(CandidateToolPresentation, "injection_percent", 75)
     skills = [{"skill_name": f"s{i}", "description": "desc " * 25} for i in range(4)]
     model_hints = {"primary": hints(1000, 200)}
-    ctx, api, _ = make_run(skills=skills, hints=model_hints, config={"context-injection-percent": 75})
+    ctx, api, _ = make_run(skills=skills, hints=model_hints)
     presentation = CandidateToolPresentation(ctx, [], [], model_hints, set(), SimpleNamespace(), {})
     presentation.inject_sources["primary"] = ([], [])
 
@@ -498,6 +501,7 @@ async def test_pinned_system_honors_injection_percent_above_fifty():
         enabled=True,
         input_tokens=800,
         reserve_tokens=200,
+        min_output_tokens=1,
         invocation_args=lambda _ctx: {
             "extra_args": {"_langbot_request_budget": {"window_tokens": 1000, "max_output_tokens": 200}}
         },
@@ -526,7 +530,7 @@ async def test_pinned_system_honors_injection_percent_above_fifty():
 
 async def test_context_overflow_recovery_suppresses_host_injection_budget_without_local_injections():
     # No local RAG/skills/domains, so view == messages, but Host was still offered max_injection_tokens > 0.
-    ctx, api, _ = make_run(hints={"primary": hints(4096, 256)}, config={"context-injection-percent": 25})
+    ctx, api, _ = make_run(hints={"primary": hints(4096, 256)})
     captures = []
 
     async def invoke(**kwargs):

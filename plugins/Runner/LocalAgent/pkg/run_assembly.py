@@ -160,10 +160,6 @@ class AgentRunAssembler:
                 protect_fixed=True,
             )
 
-        present_tools = CandidateToolPresentation(
-            self.ctx, tools, presentations, contexts, base_grants, tool_executor, request_options
-        )
-
         primary = model_context(model_ids[0])
         source = ContextAssembler(
             self.api,
@@ -172,7 +168,21 @@ class AgentRunAssembler:
             attachment_references=box.references if box else None,
             defer_injections=True,
         )
-        initial_frame = await source.load_frame()
+        # The disabled-window path retains its original concurrent retrieval. A budgeted run
+        # waits until a candidate's required messages and tool schemas can actually be counted.
+        allow_optional = CandidateToolPresentation.injection_percent > 0
+        defer_retrieval = bool(self.ctx.config.get("knowledge-bases")) and any(b.enabled for b in budgets.values())
+        present_tools = CandidateToolPresentation(
+            self.ctx,
+            tools,
+            presentations,
+            contexts,
+            base_grants,
+            tool_executor,
+            request_options,
+            load_chunks=source.load_optional_chunks if allow_optional and defer_retrieval else None,
+        )
+        initial_frame = await source.load_frame(retrieve=allow_optional and not defer_retrieval)
 
         return AgentLoop(
             usage=usage,

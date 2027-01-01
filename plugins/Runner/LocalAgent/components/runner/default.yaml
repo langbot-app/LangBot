@@ -294,20 +294,6 @@ spec:
         field: advanced-settings
         operator: eq
         value: true
-    - name: context-injection-percent
-      label:
-        en_US: Optional context share (%)
-        zh_Hans: 可选注入预算（%）
-      description:
-        en_US: Share of remaining input space for retrieved chunks, the skill index and the workspace overview. Zero disables these optional additions, not tool permissions.
-        zh_Hans: 检索片段、技能目录和工作区概览共用的剩余输入空间百分比。设为 0 不注入这些可选内容，不影响工具权限。
-      type: integer
-      required: false
-      default: 25
-      show_if:
-        field: advanced-settings
-        operator: eq
-        value: true
     - name: context-history-fetch-limit
       label:
         en_US: History Fetch Limit

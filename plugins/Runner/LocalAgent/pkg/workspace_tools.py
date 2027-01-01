@@ -358,6 +358,13 @@ class WorkspaceToolsManager:
         self.tools = filtered_tools
         self._tool_names = {t.name for t in filtered_tools}
 
+    def covers_operations(self, visible: set[str]) -> bool:
+        """Check actual dispatch routes after conflicts and model capability projection."""
+        owned = self._tool_names & visible
+        if self.mode == "progressive":
+            return {"workspace_search", "workspace_describe", "workspace_call"} <= owned
+        return self.operations_by_id.keys() <= {self._tool_name_to_op_id[name] for name in owned}
+
     def build_system_message(self) -> Message | None:
         """Build system prompt message for progressive mode.
 

@@ -47,7 +47,12 @@ async def _largest_prefix(length, materialize, count, ceiling):
 class CandidateToolPresentation:
     """Bind one stable presentation per candidate, before any tool can execute."""
 
-    def __init__(self, ctx, tools, presentations, contexts, base_grants, executor, request_options):
+    # Internal policy: a share of *remaining* space, never a user-configured token quota.
+    injection_percent = 25
+
+    def __init__(
+        self, ctx, tools, presentations, contexts, base_grants, executor, request_options, *, load_chunks=None
+    ):
         self.ctx = ctx
         self.tools = tools
         self.presentations = presentations
@@ -59,8 +64,8 @@ class CandidateToolPresentation:
         self._pinned_system = {}
         self._retained_rag = {}
         self.request_options = request_options
-        share = ctx.config.get("context-injection-percent", 25)
-        self.injection_percent = max(0, min(100, share)) if type(share) is int else 25
+        self._load_chunks = load_chunks
+        self._loaded_chunks = None
 
     async def __call__(self, compactor: ContextCompactor, frame: ContextFrame) -> ContextFrame:
         counter = compactor.token_counter
@@ -72,22 +77,25 @@ class CandidateToolPresentation:
         # Budget optional retrieval separately: it should not trigger a switch away
         # from a usable direct route. Both candidates pay for actual schema + mandatory guidance.
         base = replace(frame, rag=[], rag_chunks=[])
-        candidates = []
+        projections = []
         for manager in choices:
             funcs = self.tools + manager.tools
             if hints.get("supports_tools") is False:
                 funcs = [t for t in funcs if t.name in hints.get("tool_names", ())]
             visible = {t.name for t in funcs}
-            progressive = manager.mode == "progressive" and {
-                "workspace_search",
-                "workspace_describe",
-                "workspace_call",
-            } <= (manager._tool_names & visible)
+            complete = manager.covers_operations(visible)
+            progressive = manager.mode == "progressive" and complete
             if len(choices) > 1 and manager.mode == "progressive" and not progressive:
                 continue
             shown = _guidance(base, PROGRESSIVE_GUIDANCE if progressive else None)
+            projections.append((manager, funcs, shown, progressive, complete))
+        # A cheap schema is not a saving if it loses an authorized route. If
+        # neither projection is complete, keep the existing restricted direct view.
+        eligible = [p for p in projections if p[-1]] or projections
+        candidates = []
+        for manager, funcs, shown, progressive, _ in eligible:
             counter.bind_tools(funcs)
-            cost = await counter.count(shown.to_messages()) if len(choices) > 1 else 0
+            cost = await counter.count(shown.to_messages()) if len(eligible) > 1 else 0
             candidates.append((manager, funcs, shown, progressive, cost))
         if len(candidates) == 2 and counter.using_estimate:
             for i, (manager, funcs, shown, progressive, _) in enumerate(candidates):
@@ -119,11 +127,32 @@ class CandidateToolPresentation:
         chunks, domains = self.inject_sources[mid]
         skills = getattr(self.ctx.resources, "skills", []) or []
         negotiated = self.contexts.get(mid, {}).get("request_budget_supported") is True and compactor.budget.enabled
+        frame = None
+        if not suppress_optional and self.injection_percent and self._load_chunks is not None:
+            if self._loaded_chunks is None:
+                frame = ContextFrame.from_turn(messages, protected_tool_batches=protected_batches)
+                # The prepared turn already went through compaction. A fresh
+                # retrieval may use free space, but cannot evict existing turns
+                # or summary records. Only previously admitted RAG (already
+                # cached below) can reclaim generated checkpoint headroom.
+                can_fetch = True
+                if compactor.budget.enabled:
+                    ceiling = compactor.budget.input_tokens
+                    base_cost = await counter.count(frame.to_messages())
+                    if base_cost >= ceiling:
+                        can_fetch = False
+                    else:
+                        fixed = replace(frame, summaries=[], history=[])
+                        room = ceiling - await counter.count(fixed.to_messages())
+                        can_fetch = room * self.injection_percent // 100 > 0
+                if can_fetch:
+                    self._loaded_chunks = await self._load_chunks()
+            chunks = self._loaded_chunks or []
         if suppress_optional or not (chunks or domains or skills):
             if negotiated:
                 self._finish(compactor, await counter.count(messages), 0, suppress_optional=suppress_optional)
             return messages
-        frame = ContextFrame.from_turn(messages, protected_tool_batches=protected_batches)
+        frame = frame or ContextFrame.from_turn(messages, protected_tool_batches=protected_batches)
         shown, spent = await self._inject(frame, chunks, domains, compactor)
         result = shown.to_messages()
         if negotiated:
@@ -207,7 +236,7 @@ class CandidateToolPresentation:
                 # to preserve prefix KV cache stability unless remaining headroom is genuinely tight.
                 # The 50% headroom floor below is intentional hysteresis so small tool outputs do
                 # not churn the system prompt when injection_percent is below 50%, while still
-                # honoring larger configured injection_percent values.
+                # respecting the admission ceiling if it is larger.
                 pinned = self._pinned_system.get(mid)
                 reused = False
                 if pinned is not None:
@@ -265,14 +294,19 @@ class CandidateToolPresentation:
             raise ContextTokenCounterRequiredError(msg)
         if available <= 0:
             raise ContextTokenCounterRequiredError("No output space remains after preparing the complete model input")
+        floor = max(1, compactor.budget.min_output_tokens)
+        if min(available, directive["max_output_tokens"]) < floor:
+            raise ContextTokenCounterRequiredError(
+                "Prepared input cannot preserve the provider's minimum output budget"
+            )
         if suppress_optional:
             directive["max_output_tokens"] = min(directive["max_output_tokens"], available)
             directive["max_injection_tokens"] = 0
         elif compactor.budget.reserve_tokens == 0:
             # No fixed output reserve: share remaining window with Host optional media
-            # while guaranteeing at least 1 token remains for model output.
+            # without displacing the provider's negotiated reasoning/output floor.
             remaining_injection = max(0, (available + spent) * self.injection_percent // 100 - spent)
-            remaining_injection = min(remaining_injection, max(0, available - 1))
+            remaining_injection = min(remaining_injection, available - floor)
             directive["max_output_tokens"] = min(directive["max_output_tokens"], available - remaining_injection)
             directive["max_injection_tokens"] = remaining_injection
         else:

@@ -59,8 +59,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `context-history-fetch-limit` | `integer` | 否 | `50` | 从 Host 历史 API 拉取的消息数 |
 | `context-window-tokens` | `integer` | 否 | `-1` | 使用当前候选模型窗口；未知时按 8192 保护。正数为更低的本地上限，0 关闭预算 |
 | `workspace-direct-threshold` | `integer` | 否 | `-1` | 比较工作区直接工具与渐进式披露的整次请求成本；非负数保留按操作数量选择的旧行为 |
-| `context-injection-percent` | `integer` | 否 | `25` | 检索片段、技能目录、工作区领域概览共用的剩余输入空间百分比；设为 0 不注入这些可选内容，不撤销授权 |
-| `context-reserve-tokens` | `integer` | 否 | `16384` | 为模型输出和 provider 开销预留的 token |
+| `context-reserve-tokens` | `integer` | 否 | `16384` | 正数预留输出空间，受窗口、模型上限和推理下限约束。0 表示按剩余窗口在输出和可选媒体间分配，不会把回答限制成 1 个 token。 |
 | `context-keep-recent-tokens` | `integer` | 否 | `20000` | 压缩时保留的近期历史 token |
 | `context-summary-tokens` | `integer` | 否 | `8000` | 压缩摘要的最大 token |
 
