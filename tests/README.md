@@ -79,7 +79,7 @@ LangBot uses a layered quality gate system for developers and CI:
 | **Box Integration** | `uv run --python 3.12 pytest tests/integration/box -q --tb=short` | Real Box sandbox/runtime integration | Before Box/runtime changes, CI |
 | **Frontend E2E** | `cd web && pnpm test:e2e` | Playwright smoke tests with mocked backend and Space APIs | Before web changes, CI |
 | **Installed WebUI** | `uv run --no-sync pytest tests/daily/test_browser_journeys.py --required-suite browser_pr` | Chromium, Core, SQLite, installed plugins and loopback models | PR browser worker, after building Web |
-| **Coverage Gate** | `make test-coverage` or `bash scripts/test-coverage.sh` | All tests with coverage, threshold: 18% | Before merge, CI |
+| **Local coverage** | `make test-coverage` or `bash scripts/test-coverage.sh` | Unit, smoke and fast integration with an 18% floor | Investigate a coverage change |
 | **Full Local** | `make test-all-local` | Quick + Integration + Coverage | Before major changes |
 
 **Note**: PostgreSQL migration tests and slow tests are NOT in local default
@@ -106,17 +106,10 @@ cd web && pnpm test:e2e
 
 ### Coverage Baseline
 
-Current coverage threshold: **18%**
-Actual coverage: **30%**
-
-This is a conservative baseline to prevent coverage regression. It does NOT represent the final quality target. Key modules have higher coverage:
-- `pipeline.preproc.preproc`: 53%
-- `pipeline.process.process`: 96%
-- `pipeline.respback.respback`: 88%
-- `telemetry.telemetry`: 87%
-- `provider.session.sessionmgr`: 100%
-- `provider.tools.toolmgr`: 83%
-- `storage.providers.s3storage`: 80%
+Use the report from the revision under review. The floor guards against broad
+regressions. Investigate uncovered paths where a plausible failure could change a
+result, permission, side effect or recovery action. A line hit cannot tell you
+whether an assertion would catch that failure.
 
 ### Source quality reports
 
@@ -228,21 +221,19 @@ See `tests/factories/__init__.py` for all available factories.
 
 ## Test Architecture
 
-### Fixtures (`conftest.py`)
+### Choosing the test boundary
 
-The test suite uses a centralized fixture system that provides:
-
-- **MockApplication**: Comprehensive mock of the Application object with all dependencies
-- **Mock objects**: Pre-configured mocks for Session, Conversation, Model, Adapter
-- **Sample data**: Ready-to-use Query objects, message chains, and configurations
-- **Helper functions**: Utilities for creating results and common assertions
-
-### Design Principles
-
-1. **Isolation**: Each test is independent and doesn't rely on external systems
-2. **Mocking**: All external dependencies are mocked to ensure fast, reliable tests
-3. **Coverage**: Tests cover happy paths, edge cases, and error conditions
-4. **Extensibility**: Easy to add new tests by reusing existing fixtures
+- For a pure rule, use a focused unit test with independent expected values.
+- For behavior spanning components, start at a public entry point and exercise
+  the real collaborators. Use isolated data and check the response and relevant
+  side effects. Keep the real database dialect when the behavior depends on it.
+- Use a browser for interactions such as editing, navigation or reconnecting.
+  Cover additional business combinations at the service boundary when possible.
+- Reuse [factories](factories/) for inputs and controlled providers for external
+  services. Avoid teaching a mock the answer that the test should verify.
+- Before adding another case, identify what failure it alone would catch.
+  [Compare overlapping tests](../dev-docs/TEST_EFFECTIVENESS.md#reviewing-overlapping-tests)
+  before removing a regression or moving it between suites.
 
 See [provisioned dependency contracts](../dev-docs/DEPENDENCY_CONTRACT_TESTS.md) for
 the real compiled CLI, pinned official plugin identity helpers, and embedded
@@ -271,7 +262,7 @@ This runs:
 
 Suitable for quick validation before committing.
 
-### Using the test runner script (recommended for full coverage)
+### Using the test runner script
 ```bash
 bash run_tests.sh
 ```
@@ -549,8 +540,8 @@ assert_result_continue(result)
 
 1. **Test naming**: Use descriptive names that explain what's being tested
 2. **Arrange-Act-Assert**: Structure tests clearly with setup, execution, and verification
-3. **One assertion per test**: Focus each test on a single behavior
-4. **Mock appropriately**: Mock external dependencies, not the code under test
+3. **One behavior per test**: Keep related assertions together when they explain the same outcome
+4. **Refactor tolerance**: Assert observable results, including protocol details only when callers depend on them
 5. **Use fixtures**: Reuse common test data through fixtures
 6. **Document tests**: Add docstrings explaining what each test validates
 
