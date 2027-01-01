@@ -322,30 +322,21 @@ async def test_mcp_cloud_loading_uses_each_tenant_uow_and_dispatches_bound_serve
         ),
     )
     loader = MCPLoader(ap)
-    loader._reset_runtime_state = AsyncMock()
-    loader._host_server_configs_bounded = AsyncMock()
-    tasks = []
+    configured = asyncio.Event()
+    hosted = []
 
-    def create_task(coro, **_kwargs):
-        task = asyncio.create_task(coro)
-        tasks.append(task)
-        return task
+    async def host(context, config):
+        hosted.append((context, config))
+        configured.set()
 
-    monkeypatch.setitem(loader.load_mcp_servers_from_db.__globals__, 'create_detached_task', create_task)
-    monkeypatch.setattr(loader, '_track_host_dispatch_task', Mock())
-
-    await loader.load_mcp_servers_from_db()
-    await asyncio.gather(*tasks)
-
-    assert tenant_workspaces == ['workspace-a']
-    loader._host_server_configs_bounded.assert_awaited_once_with(
-        [
-            (
-                _CONTEXT,
-                {'name': 'docs', 'uuid': 'srv-a', 'mode': 'sse', 'enable': True},
-            )
-        ]
-    )
+    monkeypatch.setattr(loader, 'host_mcp_server', host)
+    try:
+        await loader.load_mcp_servers_from_db()
+        await asyncio.wait_for(configured.wait(), 5)
+        assert tenant_workspaces == ['workspace-a']
+        assert hosted == [(_CONTEXT, {'name': 'docs', 'uuid': 'srv-a', 'mode': 'sse', 'enable': True})]
+    finally:
+        await loader.shutdown()
 
 
 @pytest.mark.asyncio

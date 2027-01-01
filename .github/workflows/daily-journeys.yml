@@ -59,14 +59,14 @@ jobs:
         env:
           HYPOTHESIS_PROFILE: nightly
           SEMANTIC_SEED: ${{ github.run_id }}
+          LANGBOT_GUIDANCE_DIR: .qa/journeys
         run: |
           set -euo pipefail
           printf '%s\n' "$SEMANTIC_SEED" > .qa/journeys/semantic-seed.txt
           printf '### Daily semantic checks\n\nReplay with `--hypothesis-seed=%s` on `%s`.\n' \
             "$SEMANTIC_SEED" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          uv run --no-sync pytest tests/daily/semantic --required-suite daily_semantic \
-            --hypothesis-seed="$SEMANTIC_SEED" --hypothesis-show-statistics -q --tb=short -rs \
-            --junitxml=.qa/journeys/semantic.xml
+          uv run --no-sync python -m tools.ci_daily_semantic
+          uv run --no-sync python -m tests.daily.semantic.verify_guidance >> "$GITHUB_STEP_SUMMARY"
       - name: Require all reports without skipped cases
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: python tools/verify_junit.py .qa/journeys/journeys.xml .qa/journeys/escapes.xml .qa/journeys/semantic.xml

@@ -93,6 +93,37 @@ async def test_traffic_counts_all_rows_not_just_latest_page(traffic_app):
     assert result['points'][0]['timestamp'] == '2026-01-01T00:00:00Z'
 
 
+@pytest.mark.parametrize('bucket,days', [('hour', 1), ('day', 8)])
+async def test_last_microsecond_stays_in_the_previous_utc_bucket(traffic_app, bucket, days):
+    from langbot.pkg.api.http.service.monitoring import MonitoringService
+    from langbot.pkg.api.http.service.monitoring_traffic import get_traffic_series
+
+    # Keep 58 rows exactly at midnight, one just before and one outside the inclusive range.
+    tick = datetime.timedelta(microseconds=1)
+    async with traffic_app.persistence_mgr.get_db_engine().begin() as connection:
+        for model in (MonitoringMessage, MonitoringLLMCall):
+            for i, stamp in enumerate((START - tick, START + tick)):
+                await connection.execute(
+                    sqlalchemy.update(model).where(model.id == f'{A}-bot-a-{i}').values(timestamp=stamp)
+                )
+
+    filters = dict(bot_ids=['bot-a'], start_time=START - datetime.timedelta(days=days), end_time=START)
+    context = ExecutionContext(instance_uuid='instance', workspace_uuid=A, placement_generation=1)
+    traffic = await get_traffic_series(traffic_app, context, **filters)
+    usage = await MonitoringService(traffic_app).get_token_statistics(context, bucket=bucket, **filters)
+    previous = START - (datetime.timedelta(hours=1) if bucket == 'hour' else datetime.timedelta(days=1))
+    assert traffic['bucket'] == bucket
+    assert [(p['timestamp'], p['messages'], p['llm_calls']) for p in traffic['points'][-2:]] == [
+        (previous.isoformat() + 'Z', 1, 1),
+        (START.isoformat() + 'Z', 58, 58),
+    ]
+    fmt = '%Y-%m-%d %H:00' if bucket == 'hour' else '%Y-%m-%d'
+    assert [(p['bucket'], p['calls'], p['total_tokens']) for p in usage['timeseries']] == [
+        (previous.strftime(fmt), 1, 2),
+        (START.strftime(fmt), 58, 116),
+    ]
+
+
 async def test_traffic_workspace_pipeline_and_empty_filters(traffic_app):
     from langbot.pkg.api.http.service.monitoring_traffic import get_traffic_series
 

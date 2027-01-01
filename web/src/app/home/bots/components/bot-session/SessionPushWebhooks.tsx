@@ -12,7 +12,7 @@ import {
   Webhook,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type { SessionPushWebhook } from '@/app/infra/entities/session';
 import { sessionTarget } from '@/app/home/schedules/helpers';
 import { copyToClipboard } from '@/app/utils/clipboard';
@@ -382,7 +382,7 @@ export default function SessionPushWebhooks({
   const load = useCallback(async () => {
     if (!target) return;
     try {
-      const { items } = await httpClient.getSessionPushWebhooks(
+      const { items } = await backendClient.getSessionPushWebhooks(
         botId,
         sessionId,
       );
@@ -425,7 +425,7 @@ export default function SessionPushWebhooks({
     const hook = await run(
       'create',
       () =>
-        httpClient.createSessionPushWebhook(botId, {
+        backendClient.createSessionPushWebhook(botId, {
           name: value.name.trim(),
           session_id: sessionId,
           target_type: target!.target_type,
@@ -445,7 +445,7 @@ export default function SessionPushWebhooks({
     const updated = await run(
       hook.uuid,
       () =>
-        httpClient.updateSessionPushWebhook(botId, hook.uuid, {
+        backendClient.updateSessionPushWebhook(botId, hook.uuid, {
           name: value.name.trim(),
           secret_enabled: value.secretEnabled,
           keywords: parseKeywords(value.keywords),
@@ -461,7 +461,8 @@ export default function SessionPushWebhooks({
   async function toggle(hook: Hook, enabled: boolean) {
     const updated = await run(
       hook.uuid,
-      () => httpClient.updateSessionPushWebhook(botId, hook.uuid, { enabled }),
+      () =>
+        backendClient.updateSessionPushWebhook(botId, hook.uuid, { enabled }),
       t('sessionPush.saveFailed'),
     );
     if (updated) replace(updated);
@@ -470,7 +471,7 @@ export default function SessionPushWebhooks({
   async function test(hook: Hook) {
     const result = await run(
       hook.uuid,
-      () => httpClient.testSessionPushWebhook(botId, hook.uuid),
+      () => backendClient.testSessionPushWebhook(botId, hook.uuid),
       t('sessionPush.testFailed'),
     );
     if (!result) return;
@@ -488,7 +489,8 @@ export default function SessionPushWebhooks({
     setRotateTarget(null);
     const updated = await run(
       hook.uuid,
-      () => httpClient.rotateSessionPushWebhook(botId, hook.uuid, resetSecret),
+      () =>
+        backendClient.rotateSessionPushWebhook(botId, hook.uuid, resetSecret),
       t('sessionPush.saveFailed'),
     );
     if (!updated) return;
@@ -503,7 +505,7 @@ export default function SessionPushWebhooks({
     const done = await run(
       hook.uuid,
       async () => {
-        await httpClient.deleteSessionPushWebhook(botId, hook.uuid);
+        await backendClient.deleteSessionPushWebhook(botId, hook.uuid);
         return true;
       },
       t('sessionPush.deleteFailed'),

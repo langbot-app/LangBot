@@ -4682,23 +4682,6 @@ const esES = {
     retrieverInstallInfo:
       'Puedes instalar plugins de recuperador de conocimiento desde',
     retrieverMarketLink: 'aquí',
-    migration: {
-      title: 'Migración de base de conocimiento',
-      description:
-        'La nueva versión ha refactorizado la base de conocimiento en una arquitectura basada en plugins, unificando las bases de conocimiento internas y externas como plugins de "Motor de conocimiento". Se requiere la migración de los datos heredados. Tus datos antiguos se han respaldado automáticamente en la base de datos.',
-      detected:
-        'Se encontraron {{total}} base(s) de conocimiento para migrar ({{internal}} internas, {{external}} externas).',
-      startWithInstall: 'Auto-instalar plugin y migrar',
-      startDataOnly: 'Migrar solo datos',
-      dataOnlyHint:
-        '"Migrar solo datos" es para entornos sin conexión/intranet. Instala el plugin correspondiente manualmente después de la migración.',
-      dismiss: 'Descartar datos originales',
-      running: 'Migrando bases de conocimiento, por favor espera...',
-      success: 'Migración de base de conocimiento completada',
-      error: 'Error en la migración de base de conocimiento: ',
-      dismissError: 'Error en la operación',
-      retry: 'Reintentar',
-    },
   },
   register: {
     title: 'Inicializar LangBot 👋',

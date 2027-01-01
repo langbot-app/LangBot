@@ -5,7 +5,7 @@ import collections
 import contextlib
 from typing import TYPE_CHECKING
 
-from langbot_plugin.box.errors import BoxValidationError
+from langbot_plugin.box.errors import BoxRuntimeUnavailableError, BoxValidationError
 
 from .config import get_box_config
 from .connector import BoxRuntimeConnector
@@ -34,12 +34,19 @@ class BoxConnectionCoordinator:
                 'stdio MCP, executable package scripts) will be unavailable.'
             )
             return
+        epoch = box._connection_epoch
         try:
             if box._runtime_connector is not None:
                 await box._runtime_connector.initialize()
             else:
                 await box.client.initialize()
             await box._verify_cloud_runtime()
+            # EOF can be handled between the handshake and this task resuming.
+            # Only a successful reconnect may restore availability after that.
+            if box._closing:
+                return
+            if epoch != box._connection_epoch and not box._available:
+                raise BoxRuntimeUnavailableError('Disconnected from Box runtime during initialization')
             box._available = True
             box._connector_error = ''
             await box._sync_runtime_max_sessions(box.workspace_limit_defaults().get('max_sessions'))

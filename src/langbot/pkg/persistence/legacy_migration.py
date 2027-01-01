@@ -57,7 +57,7 @@ class WorkspaceMigration:
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,80}', domain):
             raise ValueError('Invalid filesystem migration domain')
         self.ap, self.context = ap, context
-        self.key = f'{domain}:{hashlib.sha256(context.instance_uuid.encode()).hexdigest()}'
+        self.key = self.checkpoint_key(context.instance_uuid, domain)
         self.owner = str(uuid.uuid4())
         self.completed = False
         self.progress = {}
@@ -138,8 +138,17 @@ class WorkspaceMigration:
         if result.rowcount != 1:
             raise MigrationLeaseLostError('Filesystem migration ownership changed')
 
-    async def checkpoint(self):
+    @staticmethod
+    def checkpoint_key(instance_uuid: str, domain: str) -> str:
+        return f'{domain}:{hashlib.sha256(instance_uuid.encode()).hexdigest()}'
+
+    async def checkpoint(self, startup_metadata=None):
         """Inspect completion before deciding whether an old volume is needed."""
+        if startup_metadata is not None:
+            # Read with the validated boot binding. Acquisition still verifies
+            # current placement and locks the live checkpoint before any write.
+            metadata = startup_metadata[self.context.workspace_uuid]
+            return self._decode(metadata[self.key]) if self.key in metadata else None
         await self._validate_context()
         async with self.ap.persistence_mgr.tenant_uow(self.context.workspace_uuid) as uow:
             value = await self._read(uow)

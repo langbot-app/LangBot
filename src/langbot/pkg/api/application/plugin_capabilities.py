@@ -1,7 +1,5 @@
 """Member permission ceilings for plugin installation capabilities."""
 
-from types import SimpleNamespace
-
 from ..authz import Permission
 from langbot_plugin.entities.io.actions.enums import (
     PluginToRuntimeAction as PluginAction,
@@ -146,8 +144,7 @@ CAPABILITY_ACTIONS = {
         PluginAction.LIST_PIPELINE_KNOWLEDGE_BASES,
         PluginAction.RETRIEVE_KNOWLEDGE,
         PluginAction.RETRIEVE_KNOWLEDGE_BASE,
-        # Standalone Core installations may still use an SDK predating the read action.
-        getattr(PluginAction, 'READ_KNOWLEDGE_BASE', SimpleNamespace(value='read_knowledge_base')),
+        PluginAction.READ_KNOWLEDGE_BASE,
         PluginAction.GET_KNOWLEDEGE_FILE_STREAM,
     ),
     'knowledge.vector': (
@@ -203,6 +200,7 @@ CONTEXT_ACTIONS = frozenset(
         PluginAction.EVENT_GET,
         PluginAction.EVENT_PAGE,
         PluginAction.STEERING_PULL,
+        PluginAction.STEERING_ACK,
         PluginAction.STATE_GET,
         PluginAction.STATE_SET,
         PluginAction.STATE_DELETE,
@@ -211,6 +209,9 @@ CONTEXT_ACTIONS = frozenset(
         PluginAction.RUN_LIST,
         PluginAction.RUN_EVENTS_PAGE,
         PluginAction.RUN_CANCEL,
+        PluginAction.RUN_CANCEL_ACK,
+        PluginAction.RUN_RETRY,
+        PluginAction.RUN_RESUME,
         PluginAction.RUN_APPEND_RESULT,
         PluginAction.RUN_FINALIZE,
         PluginAction.RUN_CLAIM,
@@ -225,13 +226,7 @@ CONTEXT_ACTIONS = frozenset(
         PluginAction.RUNTIME_STATS,
         PluginAction.RUNNER_STATS,
     )
-) | {
-    # Core registers these actions before the paired SDK enums are published.
-    'steering_ack',
-    'run_retry',
-    'run_resume',
-    'run_cancel_ack',
-}
+)
 
 
 APPLICATION_ACTIONS = frozenset(

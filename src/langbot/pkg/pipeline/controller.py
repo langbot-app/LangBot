@@ -197,6 +197,52 @@ class Controller:
                 selected_session._semaphore.release()
                 self.ap.query_pool.condition.notify_all()
 
+    async def _dispatch_query(self, query, session) -> None:
+        context = get_query_execution_context(query)
+        started = False
+
+        async def run() -> None:
+            nonlocal started
+            started = True
+            await self._process_query(query, selected_session=session, global_slot_reserved=True)
+
+        def on_done(task: asyncio.Task) -> None:
+            # Cancellation before the first turn closes run() without entering
+            # _process_query's finally. Once started, only that finally owns cleanup.
+            if task.cancelled() and not started:
+                self.semaphore.release()
+                self.ap.task_mgr.create_task(
+                    self._drop_selected_query(query, session),
+                    kind='query-cleanup',
+                    name=f'query-cleanup-{query.query_id}',
+                    # Track cleanup through shutdown without cancelling it in the next scope.
+                    scopes=[],
+                    instance_uuid=context.instance_uuid,
+                    workspace_uuid=context.workspace_uuid,
+                    placement_generation=context.placement_generation,
+                )
+
+        process_coro = run()
+        try:
+            wrapper = self.ap.task_mgr.create_task(
+                process_coro,
+                kind='query',
+                name=f'query-{query.query_id}',
+                scopes=[
+                    core_entities.LifecycleControlScope.APPLICATION,
+                    core_entities.LifecycleControlScope.PLATFORM,
+                ],
+                instance_uuid=context.instance_uuid,
+                workspace_uuid=context.workspace_uuid,
+                placement_generation=context.placement_generation,
+            )
+        except Exception:
+            process_coro.close()
+            self.semaphore.release()
+            await self._drop_selected_query(query, session)
+            raise
+        wrapper.task.add_done_callback(on_done)
+
     async def consumer(self):
         """事件处理循环"""
         while True:
@@ -255,30 +301,7 @@ class Controller:
                         await self._drop_selected_query(selected_query, selected_session)
                         raise
 
-                    execution_context = get_query_execution_context(selected_query)
-                    process_coro = self._process_query(
-                        selected_query,
-                        selected_session=selected_session,
-                        global_slot_reserved=True,
-                    )
-                    try:
-                        self.ap.task_mgr.create_task(
-                            process_coro,
-                            kind='query',
-                            name=f'query-{selected_query.query_id}',
-                            scopes=[
-                                core_entities.LifecycleControlScope.APPLICATION,
-                                core_entities.LifecycleControlScope.PLATFORM,
-                            ],
-                            instance_uuid=execution_context.instance_uuid,
-                            workspace_uuid=execution_context.workspace_uuid,
-                            placement_generation=execution_context.placement_generation,
-                        )
-                    except Exception:
-                        process_coro.close()
-                        self.semaphore.release()
-                        await self._drop_selected_query(selected_query, selected_session)
-                        raise
+                    await self._dispatch_query(selected_query, selected_session)
 
             except asyncio.CancelledError:
                 raise

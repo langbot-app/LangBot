@@ -216,15 +216,6 @@
     "the twentieth reply opens one new survey which stays dismissed across restart",
     "deliver the trimmed sidebar feedback once and open an empty editor afterward"
   ],
-  "migration": [
-    "closing a pending knowledge import leaves both archives available on reload",
-    "migrate two local libraries without installing from the marketplace or replacing a current library",
-    "restart keeps imported collections and independent top-k settings without another migration prompt"
-  ],
-  "dismissal": [
-    "discarding the migration offer leaves the current library intact and creates no imported rows",
-    "a dismissed legacy migration stays closed on a bookmarked library after restart"
-  ],
   "sharing": [
     "search the prompt library across kinds without changing the open chat",
     "cancel a prompt replacement then discard the confirmed draft on reload",

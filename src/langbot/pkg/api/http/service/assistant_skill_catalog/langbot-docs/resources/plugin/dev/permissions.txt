@@ -95,7 +95,7 @@ Two notes on tools. When your plugin calls another plugin's tool, that tool runs
 Calls that act only on the event or run your plugin is currently handling need no capability. Replying to the triggering conversation, reading the current query's variables, or using the tools LangBot provides to a Runner are all authorized by that event or run, not by the installation. See Agent run API and Message lifecycle event API.
 
 ## Confirming an installation
-LangBot confirms declared permissions automatically when a member selects automatic approval in the setup wizard, installs a plugin from an Agent, Chat or knowledge base form, or migrates a Chat or knowledge base. For the `['*']` catalog, automatic confirmation keeps valid existing grants and adds none. If the member lacks a required permission, the install task reports the reason.
+LangBot confirms declared permissions automatically when a member selects automatic approval in the setup wizard, installs a plugin from an Agent, Chat or knowledge base form, or migrates a Chat. For the `['*']` catalog, automatic confirmation keeps valid existing grants and adds none. If the member lacks a required permission, the install task reports the reason.
 For manual confirmation, open **Plugin permissions** on the plugin detail page, select the permissions to grant and choose **Grant**. Permissions marked `opt_in: true` start unchecked unless already granted. The confirmation dialog highlights dangerous capabilities and the ability to send messages.
 Who may confirm:
 - Only members signed in to the WebUI (and support administrators) can add grants. API keys, `lbctl`, processors, plugins and public bots cannot. An installation made through an API key or `lbctl` waits for a member to confirm it in the WebUI.

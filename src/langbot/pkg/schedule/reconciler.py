@@ -24,6 +24,12 @@ async def _await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
 
 
+def _naive_utc(value: Any) -> Any:
+    if isinstance(value, dt.datetime) and value.tzinfo:
+        return value.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    return value
+
+
 class WorkflowScheduleReconciler:
     """Project workflow start nodes into tenant-owned scheduled tasks."""
 
@@ -76,15 +82,8 @@ class WorkflowScheduleReconciler:
         if existing is not None and _value(existing, 'status') == 'active':
             pending = _value(existing, 'next_run_at')
 
-            def naive(value):
-                return (
-                    value.astimezone(dt.timezone.utc).replace(tzinfo=None)
-                    if isinstance(value, dt.datetime) and value.tzinfo
-                    else value
-                )
-
             same = all(
-                naive(_value(existing, key)) == naive(getattr(parsed, key))
+                _naive_utc(_value(existing, key)) == _naive_utc(getattr(parsed, key))
                 for key in ('schedule_type', 'cron_expression', 'interval_seconds', 'timezone', 'run_at')
             )
             if same and isinstance(pending, dt.datetime):
@@ -111,6 +110,23 @@ class WorkflowScheduleReconciler:
         if not schedule_type:
             raise ValueError(f'workflow start node {step_id!r} requires a schedule_type')
         now = dt.datetime.now(dt.timezone.utc)
+        # An explicit resume replaces the pending instant until the start is
+        # removed or its time changes in the workflow definition.
+        if (
+            schedule_type == 'once'
+            and _value(existing, 'schedule_type') == 'once'
+            and _value(existing, 'status') != 'archived'
+            and _value(existing, 'user_overridden_schedule')
+        ):
+            data['run_at'] = _value(existing, 'run_at')
+        # An admitted occurrence may have elapsed since the last workflow save.
+        # Only a new or rescheduled occurrence must still be in the future.
+        same_once = (
+            schedule_type == 'once'
+            and _value(existing, 'schedule_type') == 'once'
+            and _value(existing, 'status') in ('active', 'paused', 'completed')
+            and _naive_utc(data.get('run_at')) == _naive_utc(_value(existing, 'run_at'))
+        )
         parsed = parse_schedule(
             {
                 key: data.get(key)
@@ -127,7 +143,7 @@ class WorkflowScheduleReconciler:
                 )
                 if data.get(key) is not None
             },
-            now=now,
+            now=None if same_once else now,
         )
         action = _value(node, 'action_spec') or {
             'type': 'workflow',
@@ -165,7 +181,11 @@ class WorkflowScheduleReconciler:
             'archive_reason': None,
             'archived_at': None,
         }
-        if existing is not None and bool(_value(existing, 'manual_paused', False)):
+        if same_once:
+            # The scheduler owns completion, manual pause and overdue misfires.
+            for key in ('status', 'enabled', 'next_run_at'):
+                values[key] = _value(existing, key)
+        elif existing is not None and bool(_value(existing, 'manual_paused', False)):
             values['manual_paused'] = True
             # Restoring a removed start makes the task visible without resuming it.
             if _value(existing, 'archive_reason') == 'workflow_start_deleted':

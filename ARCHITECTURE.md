@@ -41,6 +41,14 @@ The process entrypoint is small and layered:
 
 The central runtime object is `pkg/core/app.py::Application`. It is a service locator for long-lived managers. That is not elegant, but it is the current architectural center; most subsystems receive `ap: Application` and collaborate through it.
 
+### Cloud startup
+
+Directory refresh starts when the initial snapshot commits. The projector reads directory-owned Workspaces, execution states and memberships in chunks of 500 within the existing directory transaction. The 60-second default freshness gate remains active throughout startup.
+
+`WorkspaceService.read_active_workspaces` closes instance discovery before up to four readers open a separate tenant transaction for each Workspace. During `BuildAppStage`, each reader validates placement, then reads startup metadata, enabled Bots, pipelines, knowledge bases and MCP servers. Managers consume those rows under the corresponding tenant scope and periodically yield to the directory task. The build stage releases the snapshot before runtime tasks start. Live reloads read current tenant data. Each shared plugin runtime connection reads fresh placement and desired state together under its reconciliation lock.
+
+Cloud Bot supervisors start progressively. Lifetime listeners share eight launch slots, each held for up to 125 ms. Adapters that return on connection have eight separate launch slots. They release their slot after at most 2 seconds and have a further 30 seconds to connect before normal retry handling takes over. OneBot forward connections and retries share eight slots for pre-connect placement checks and release them before dialing. Idle placement probes share three slots, leaving database capacity for directory refresh and runtime reconciliation. Inbound events and outgoing actions still validate current placement.
+
 ## Top-Level Layout
 
 ```text
@@ -413,7 +421,7 @@ Receipts and event anchors are Workspace-scoped and expire in bounded batches un
 
 Migration `0040_session_summaries` marks historical Workspaces as pending. OSS startup automatically completes `SessionSummaryBackfill` before starting HTTP or message producers, then continues in the same process; no manual backfill or additional container restart is needed. Batches and progress commit together, so an interrupted startup resumes from its cursor. Initialization is bounded, never selects message bodies or variables, and preserves historical counts as a lower bound when source history has expired. Invalid or oversized required metadata stops startup for diagnosis. Fresh databases and completed initialization skip history scanning; pending source writes remain blocked. There is no request-time or background repair.
 
-Cloud runtimes retain the initialization gate because other instances may write concurrently. For Cloud deployment or manual maintenance, stop **all** writers, back up the database, apply the migration, and run the command below for each pending Workspace before starting services. Set the named environment variable to a `sqlite+aiosqlite` or `postgresql+asyncpg` database URL; SQLite must point to an existing file. The connection must have access to the migrated schema and Workspace.
+Cloud startup skips the per-Workspace summary scan. Each source write still requires initialized summaries in its tenant transaction and fails closed while initialization is pending. For Cloud deployment or manual maintenance, stop **all** writers, back up the database, apply the migration, and run the command below for each pending Workspace before starting services. Set the named environment variable to a `sqlite+aiosqlite` or `postgresql+asyncpg` database URL; SQLite must point to an existing file. The connection must have access to the migrated schema and Workspace.
 
 ```bash
 uv run python -m langbot.pkg.persistence.session_summary_backfill \

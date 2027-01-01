@@ -25,12 +25,11 @@ import {
 } from '@/components/ui/dialog';
 import MCPForm from '@/app/home/mcp/components/mcp-form/MCPForm';
 import type { MCPFormHandle } from '@/app/home/mcp/components/mcp-form/MCPForm';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
 import { KeyRound, Server, Share2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useCurrentWorkspace } from '@/app/infra/http';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 
 type MCPRuntimeState = 'connected' | 'connecting' | 'error';
@@ -129,10 +128,9 @@ export default function MCPDetailContent({ id }: { id: string }) {
     if (!isCreateMode) {
       setDetailRuntimeStatus(null);
       setLoadFailed(false);
-      httpClient
+      backendClient
         .getMCPServer(id)
-        .then((res) => {
-          const server = res.server ?? res;
+        .then(({ server }) => {
           setServerEnabled(server.enable ?? true);
           setDetailRuntimeStatus(server.runtime_info?.status ?? null);
           setServerMode(String(server.mode ?? ''));
@@ -148,7 +146,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
       const prev = serverEnabled;
       setServerEnabled(checked);
       try {
-        await httpClient.toggleMCPServer(id, checked);
+        await backendClient.toggleMCPServer(id, checked);
         refreshMCPServers();
       } catch {
         setServerEnabled(prev);
@@ -160,8 +158,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
 
   function handleFormSubmit() {
     // Re-sync enable state after form save
-    httpClient.getMCPServer(id).then((res) => {
-      const server = res.server ?? res;
+    backendClient.getMCPServer(id).then(({ server }) => {
       setServerEnabled(server.enable ?? true);
       setPendingInputs(server.unfilled_inputs ?? []);
     });
@@ -183,7 +180,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
   }, [refreshMCPServers]);
 
   function confirmDelete() {
-    httpClient
+    backendClient
       .deleteMCPServer(id)
       .then(() => {
         setShowDeleteConfirm(false);
@@ -202,9 +199,9 @@ export default function MCPDetailContent({ id }: { id: string }) {
     if (maxExtensions < 0) return true;
     try {
       const [pluginsResp, mcpResp, skillsResp] = await Promise.all([
-        httpClient.getPlugins(),
-        httpClient.getMCPServers(),
-        httpClient.getSkills(),
+        backendClient.getPlugins(),
+        backendClient.getMCPServers(),
+        backendClient.getSkills(),
       ]);
       // Same count as the sidebar quota (useWorkspaceQuotaStatus).
       const total =

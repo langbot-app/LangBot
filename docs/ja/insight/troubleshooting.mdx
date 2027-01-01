@@ -477,6 +477,26 @@ Claude Code と Codex の Runner は `claude` / `codex` コマンドラインを
 - プラグインを実行する環境に CLI をインストールしてログインするか、Runner の詳細設定で `command` にコマンドの絶対パスを指定します。
 - そこにインストールできない場合は、Runner の実行場所を SSH または daemon モードに変え、CLI をインストール済みのマシンに接続します。
 
+### Claude Code を root で実行できません（cannot be used with root/sudo privileges）
+
+**エラー**
+
+```text
+--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons
+```
+
+**原因**
+
+Claude Code Runner は **Skip Interactive Permissions** が既定でオンですが、Claude Code は root ユーザーがこのオプションを使うことを許可しません。Docker デプロイではプラグインがコンテナ内で root として動くため、このエラーになります。
+
+**解決方法**
+
+次のいずれかを選びます。
+
+- Runner の詳細設定で **Skip Interactive Permissions** をオフにします。オフにすると、ファイルの編集など承認が必要な操作は拒否されます。
+- Claude Code を一般ユーザーで実行します。Runner の実行場所を SSH または daemon モードに変え、一般ユーザーでログインするマシンに接続します。
+- プラグインが隔離されたコンテナで動いている場合は、**Environment JSON** を `{"IS_SANDBOX": "1"}` にすると、承認を省略したまま使えます。LangBot を root で直接実行しているホストでは設定しないでください。Claude Code が確認なしでマシン全体を変更できるようになります。
+
 ### Runner に API キーが設定されていません（api-key is required）
 
 **エラー**
@@ -564,6 +584,54 @@ WeChat 公式アカウントは API IP ホワイトリストにあるサーバ�
 **解決方法**
 
 エラーに出ている IP を公式アカウントの API IP ホワイトリストに追加し、保存してから再試行します。詳しくは [WeChat 公式アカウント](/ja/usage/platforms/wxoa)を参照してください。
+
+### Telegram のトークンが無効です（The token was rejected by the server）
+
+**エラー**
+
+```text
+InvalidToken: The token `***` was rejected by the server.
+```
+
+**原因**
+
+ボット設定のトークンが Telegram に受け付けられていません。コピーが不完全だったか、BotFather でトークンを再発行した、またはボットを削除したことが主な原因です。
+
+**解決方法**
+
+[BotFather](https://t.me/BotFather) に `/mybots` を送り、ボットを選んで **API Token** を開きます。トークン全体をコピーし、LangBot のボット設定に入力して保存します。使わなくなったボットは、LangBot で無効にするか削除してください。詳しくは [Telegram](/ja/usage/platforms/telegram) を参照してください。
+
+### Discord のトークンが無効です（Improper token has been passed）
+
+**エラー**
+
+```text
+LoginFailure: Improper token has been passed.
+```
+
+**原因**
+
+ボット設定のトークンが Discord に受け付けられていません。トークンが再発行されたか、Application ID、Public Key、Client Secret を入力したことが主な原因です。
+
+**解決方法**
+
+[Discord Developer Portal](https://discord.com/developers/applications) でアプリの **Bot** ページを開き、**Reset Token** で新しいトークンを取得します。LangBot のボット設定に入力して保存します。詳しくは [Discord](/ja/usage/platforms/discord) を参照してください。
+
+### Discord の特権インテントが有効になっていません（requesting privileged intents）
+
+**エラー**
+
+```text
+PrivilegedIntentsRequired: Shard ID None is requesting privileged intents that have not been explicitly enabled in the developer portal.
+```
+
+**原因**
+
+メンバーイベントとメッセージ本文の受信には **Server Members Intent** と **Message Content Intent** が必要ですが、アプリで有効になっていません。
+
+**解決方法**
+
+[Discord Developer Portal](https://discord.com/developers/applications) でアプリの **Bot** ページを開き、**Privileged Gateway Intents** で両方を有効にして保存します。その後、LangBot でボットを無効にしてから再度有効にします。詳しくは [Discord](/ja/usage/platforms/discord) を参照してください。
 
 ## LangBot Cloud
 

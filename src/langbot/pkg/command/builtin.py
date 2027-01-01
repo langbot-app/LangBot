@@ -1,4 +1,5 @@
 import sqlalchemy as sa
+from langbot_plugin.box.async_utils import await_shielded_deferred_cancel
 
 from ..agent.runner import config_schema, session_controls
 from ..agent.runner.config_resolver import RunnerConfigResolver
@@ -108,6 +109,19 @@ async def _remind(bot, query, text, is_admin, prefix):
     return t('Usage: {command} [list | cancel <id|all> | off | on]', command=f'{prefix}remind')
 
 
+async def _publish_retry(pool, reserved, history, scope, transcript_id):
+    published = False
+    try:
+        if await history.pop_last_turn(*scope, require_text=True, expected_user_id=transcript_id) is None:
+            return False
+        await pool.enqueue_registered(reserved)
+        published = True
+        return True
+    finally:
+        if not published:
+            await pool.remove_query(reserved)
+
+
 async def execute_builtin(bot, event, adapter, name, text, query, session, is_admin):
     settings = bot.bot_entity.command_settings or {}
     route = getattr(event, '_selected_route', None) or {}
@@ -188,32 +202,42 @@ async def execute_builtin(bot, event, adapter, name, text, query, session, is_ad
         if not is_local_agent(await ap.runner_registry.get(context, runner_id, pipeline.bound_plugins)):
             return unsupported
         conversation = QueryEntryAdapter._build_conversation_context(query)
-        previous = await TranscriptStore(ap.persistence_mgr.get_db_engine()).pop_last_turn(
+        history = TranscriptStore(ap.persistence_mgr.get_db_engine())
+        turn_scope = (
             conversation.conversation_id,
             query.bot_uuid,
             context.workspace_uuid,
             getattr(conversation, 'thread_id', None),
-            require_text=name == 'retry',
         )
-        if previous is None:
+        if name == 'undo':
+            return t('Last turn removed') if await history.pop_last_turn(*turn_scope) is not None else unsupported
+        candidate = await history.peek_retry(*turn_scope)
+        if candidate is None:
             return unsupported
-        if name == 'retry':
-            chain = previous.get_content_platform_message_chain()
-            source = query.message_event.model_copy(update={'message_chain': chain})
-            await ap.query_pool.add_query(
-                bot_uuid=query.bot_uuid,
-                launcher_type=query.launcher_type,
-                launcher_id=query.launcher_id,
-                sender_id=query.sender_id,
-                message_event=source,
-                message_chain=chain,
-                adapter=adapter,
-                pipeline_uuid=target,
-                routed_by_rule=True,
-                execution_context=context,
-                route_id=route.get('id'),
-            )
-        return t('Regenerating reply') if name == 'retry' else t('Last turn removed')
+        transcript_id, previous = candidate
+        chain = previous.get_content_platform_message_chain()
+        # Secure capacity without evicting another waiting request or making the retry runnable.
+        reserved = await ap.query_pool.add_query(
+            bot_uuid=query.bot_uuid,
+            launcher_type=query.launcher_type,
+            launcher_id=query.launcher_id,
+            sender_id=query.sender_id,
+            message_event=query.message_event.model_copy(update={'message_chain': chain}),
+            message_chain=chain,
+            adapter=adapter,
+            pipeline_uuid=target,
+            routed_by_rule=True,
+            variables={'_standalone_turn': True},
+            execution_context=context,
+            route_id=route.get('id'),
+            enqueue=False,
+            allow_eviction=False,
+        )
+        # Cancellation must not strand a reservation or interrupt publication after commit.
+        published = await await_shielded_deferred_cancel(
+            _publish_retry(ap.query_pool, reserved, history, turn_scope, transcript_id)
+        )
+        return t('Regenerating reply') if published else unsupported
     if name == 'stop' and (pipeline or binding):
         if pipeline and not runner_id:
             return t('No active reply')

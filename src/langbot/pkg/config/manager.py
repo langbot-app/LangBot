@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from . import model as file_model
-from .impls import pymodule, json as json_file, yaml as yaml_file
+from .impls import json as json_file, yaml as yaml_file
 
 
 class ConfigManager:
@@ -39,25 +39,6 @@ class ConfigManager:
 
     def dump_config_sync(self):
         self.file.save_sync(self.data)
-
-
-async def load_python_module_config(config_name: str, template_name: str, completion: bool = True) -> ConfigManager:
-    """Load Python module config file
-
-    Args:
-        config_name (str): Config file name
-        template_name (str): Template file name
-        completion (bool): Whether to automatically complete the config file in memory
-
-    Returns:
-        ConfigManager: Config file manager
-    """
-    cfg_inst = pymodule.PythonModuleConfigFile(config_name, template_name)
-
-    cfg_mgr = ConfigManager(cfg_inst)
-    await cfg_mgr.load_config(completion=completion)
-
-    return cfg_mgr
 
 
 async def load_json_config(

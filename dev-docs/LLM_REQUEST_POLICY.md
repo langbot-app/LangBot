@@ -157,13 +157,29 @@ Sources checked on 2026-10-15:
 - https://github.com/QuantumNous/new-api/blob/main/relay/channel/openai/adaptor.go
 - https://github.com/QuantumNous/new-api/blob/main/relay/channel/api_request.go
 
+## Chat routing
+
+A requester manifest can set `spec.litellm_chat` alongside its existing
+`litellm_provider`. The chat route selects a LiteLLM provider and the client
+that uses the shared pool (`openai` for an AsyncOpenAI wrapper, `httpx` for a
+LiteLLM HTTP handler). Its scope is the preset's default URL, ignoring a
+trailing slash, and unqualified model IDs. Token counting and chat use the
+same selection. Explicit client, model, endpoint, provider, or web search
+overrides keep the compatible route. This prevents losing search options
+when a native adapter discards them.
+
+Other operations keep the original provider. The existing OpenRouter chat
+route still accepts qualified names and custom endpoints. Doubao and Volcark
+stay on the compatible route because the native adapter rejects effort levels
+used by these presets.
+
 ## Connection and preparation reuse
 
 Initialized OpenAI-compatible, OpenRouter and native Codex requesters own a lazy
 HTTP pool per runtime Provider. Keys, headers and timeout budgets stay request-local.
 The pool holds at most 100 connections, with 20 idle keepalive connections and a
 30-second idle expiry. Provider retirement rejects new leases and closes its pool
-after existing streams finish or are cancelled. Native LiteLLM providers retain
+after existing streams finish or are cancelled. Other native LiteLLM providers retain
 their own transport handling; custom LiteLLM transport/TLS settings, explicit caller clients and redirected model routes
 are preserved. Bare OpenAI names on OpenRouter retain LiteLLM's alternate routing;
 use OpenRouter's fully qualified names such as `openai/gpt-4o`.
@@ -184,6 +200,18 @@ with independent copies for each attempt. No conversation content is cached acro
 invocations. Token counting runs in the application's executor instead of blocking
 the event loop. These reduce local overhead; they do not guarantee faster upstream
 inference or a cache hit.
+
+## Model capabilities
+
+For context size, a provider's scan result takes precedence over LiteLLM's
+model info. If resolution fails, Core checks exact catalog entries, including
+provider-qualified names. A private alias without metadata has no inferred
+limit just because its name starts with a familiar model family.
+
+When available, LiteLLM's explicit OpenAI effort list and Claude adaptive
+and always-on flags take precedence over local defaults. The DeepSeek chat
+adapter translates effort levels on its native route. OpenAI-compatible
+gateways keep receiving the existing thinking fields in the request body.
 
 ## Unified thinking budgets
 

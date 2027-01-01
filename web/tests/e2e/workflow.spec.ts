@@ -4,58 +4,61 @@ import {
   makeWorkspaceEntry,
 } from './fixtures/langbot-api';
 
-test('workflow quota does not consume pipeline quota or block unrelated resources', async ({
-  page,
-}) => {
-  await installLangBotApiMocks(page, { authenticated: true });
-  await page.route('**/api/v1/system/info', (route) =>
-    route.fulfill({
-      json: {
-        code: 0,
-        data: {
-          debug: false,
-          version: 'workflow-quota-test',
-          edition: 'community',
-          enable_marketplace: true,
-          limitation: {
-            max_bots: 1,
-            max_pipelines: 1,
-            max_workflows: 1,
-            max_extensions: 1,
-            max_knowledge_bases: 1,
-          },
-          wizard_status: 'completed',
-        },
-      },
-    }),
-  );
-  await page.route(
-    (url) => url.pathname === '/api/v1/workflows',
-    (route) =>
+for (const source of ['local', 'cloud_projection'] as const) {
+  test(`${source}: workflow quota shares the processor limit only on Cloud`, async ({
+    page,
+  }) => {
+    const cloud = source === 'cloud_projection';
+    const workspace = {
+      ...makeWorkspaceEntry('workspace-playwright', 'Quota workspace', source),
+      limitation: { max_pipelines: 1, max_workflows: -1 },
+    };
+    await installLangBotApiMocks(page, {
+      authenticated: true,
+      workspaces: [workspace],
+    });
+    await page.route('**/api/v1/system/info', (route) =>
       route.fulfill({
         json: {
           code: 0,
           data: {
-            workflows: [{ uuid: 'quota-workflow', name: 'Existing workflow' }],
+            debug: false,
+            version: 'workflow-quota-test',
+            edition: 'community',
+            enable_marketplace: true,
+            limitation: {
+              max_bots: 1,
+              max_pipelines: 1,
+              max_workflows: 1,
+              max_extensions: 1,
+              max_knowledge_bases: 1,
+            },
+            wizard_status: 'completed',
           },
         },
       }),
-  );
-  await page.goto('/home/agents?id=new');
-  for (const name of ['Create Bots', 'Create Processors', 'Create Knowledge']) {
-    await expect(page.getByRole('button', { name, exact: true })).toBeEnabled();
-  }
-  await page.locator('[data-processor-kind="workflow"]').click();
-  await expect(
-    page.getByRole('button', { name: 'Submit', exact: true }),
-  ).toBeDisabled();
-  await page.locator('[data-processor-kind="pipeline"]').click();
-  await page.locator('#agent-create-form').getByRole('combobox').click();
-  await page.getByRole('option', { name: /Local Agent/ }).click();
-  await expect(
-    page.getByRole('button', { name: 'Submit', exact: true }),
-  ).toBeEnabled();
-});
+    );
+    await mockWorkflow(page, twoFlows());
+    await page.goto('/home/agents?id=new');
+    for (const name of ['Create Bots', 'Create Knowledge']) {
+      await expect(
+        page.getByRole('button', { name, exact: true }),
+      ).toBeEnabled();
+    }
+    const create = page.getByRole('button', {
+      name: 'Create Processors',
+      exact: true,
+    });
+    await expect(create).toBeEnabled({ enabled: !cloud });
+    const submit = page.getByRole('button', { name: 'Submit', exact: true });
+    await page.locator('[data-processor-kind="workflow"]').click();
+    await expect(submit).toBeDisabled();
+    await page.locator('[data-processor-kind="pipeline"]').click();
+    await page.locator('#agent-create-form').getByRole('combobox').click();
+    await page.getByRole('option', { name: /Local Agent/ }).click();
+    await expect(submit).toBeEnabled({ enabled: !cloud });
+  });
+}
 
 interface Graph {
   share_sandbox?: boolean;

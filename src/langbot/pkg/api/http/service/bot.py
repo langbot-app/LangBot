@@ -21,6 +21,7 @@ from ....entity.persistence import agent as persistence_agent
 from ....entity.persistence import bot as persistence_bot
 from ....entity.persistence import pipeline as persistence_pipeline
 from ....persistence.dialect import is_unique_violation
+from ....persistence.repositories.pipeline_routes import lock_pipeline_targets
 from ....workspace.errors import WorkspaceNotFoundError
 from .bot_errors import BotApplyError, bot_error_message
 from .config_revision import ConfigConflict
@@ -1321,6 +1322,11 @@ class BotService:
 
         return persistence_bot
 
+    async def _write_bindings(self, workspace, statement, bindings):
+        targets = {item['target_uuid'] for item in bindings if item.get('target_type') == 'pipeline'}
+        async with lock_pipeline_targets(self.ap.persistence_mgr, workspace, targets):
+            return await self.ap.persistence_mgr.execute_async(statement)
+
     async def create_bot(self, context: TenantContext, bot_data: dict) -> str:
         """Create bot"""
         workspace_uuid = require_workspace_uuid(context)
@@ -1359,7 +1365,9 @@ class BotService:
         # must not get a 500 from the database constraint.
         bot_data.setdefault('description', '')
 
-        await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_bot.Bot).values(bot_data))
+        await self._write_bindings(
+            workspace_uuid, sqlalchemy.insert(persistence_bot.Bot).values(bot_data), bot_data['event_bindings']
+        )
 
         bot = await self.get_bot(context, bot_data['uuid'], include_secret=True)
         if bot is None:
@@ -1417,12 +1425,14 @@ class BotService:
         statement = sqlalchemy.update(persistence_bot.Bot).where(persistence_bot.Bot.uuid == bot_uuid)
         if expected_revision is not None:
             statement = statement.where(persistence_bot.Bot.config_revision == expected_revision)
-        result = await self.ap.persistence_mgr.execute_async(
+        result = await self._write_bindings(
+            workspace_uuid,
             scope_statement(
                 statement.values(**update_data, config_revision=revision),
                 persistence_bot.Bot,
                 workspace_uuid,
-            )
+            ),
+            update_data.get('event_bindings', []),
         )
         if getattr(result, 'rowcount', None) == 0:
             if expected_revision is not None:
@@ -1555,14 +1565,16 @@ class BotService:
         different = changed != before
         if different and not dry_run:
             routes[routes.index(before)] = changed
-            written = await self.ap.persistence_mgr.execute_async(
+            written = await self._write_bindings(
+                require_workspace_uuid(context),
                 scope_statement(
                     sqlalchemy.update(model)
                     .where(model.uuid == bot_uuid, snapshot == original)
                     .values(event_bindings=routes, config_revision=uuid.uuid4().hex),
                     model,
                     context,
-                )
+                ),
+                [changed],
             )
             if written.rowcount != 1:
                 raise ApplicationAPIException(conflict)

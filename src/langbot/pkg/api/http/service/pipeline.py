@@ -17,6 +17,7 @@ from ....pipeline.extension_preferences import (
     validate_extension_preferences,
 )
 from ....workspace.errors import WorkspaceNotFoundError
+from ....persistence.repositories.pipeline_routes import lock_pipeline_targets
 from ...application.tool_grants import get_workspace_operations_catalog, validate_operation_preferences
 from ...application.plugin_permissions import workspace_operation_grants
 from ....agent.runner.platform_tools import default_pipeline_platform_tools, platform_tool_catalog
@@ -450,18 +451,20 @@ class PipelineService:
         return revision if expected_revision is not None else None
 
     async def delete_pipeline(self, context: TenantContext, pipeline_uuid: str) -> None:
-        await self.ap.bot_service.require_processor_unbound(context, pipeline_uuid)
-        result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.delete(persistence_pipeline.LegacyPipeline).where(
-                    persistence_pipeline.LegacyPipeline.uuid == pipeline_uuid
-                ),
-                persistence_pipeline.LegacyPipeline,
-                context,
+        workspace = require_workspace_uuid(context)
+        async with lock_pipeline_targets(self.ap.persistence_mgr, workspace, {pipeline_uuid}, deleting=True):
+            await self.ap.bot_service.require_processor_unbound(context, pipeline_uuid)
+            result = await self.ap.persistence_mgr.execute_async(
+                scope_statement(
+                    sqlalchemy.delete(persistence_pipeline.LegacyPipeline).where(
+                        persistence_pipeline.LegacyPipeline.uuid == pipeline_uuid
+                    ),
+                    persistence_pipeline.LegacyPipeline,
+                    context,
+                )
             )
-        )
-        if getattr(result, 'rowcount', None) == 0:
-            raise WorkspaceNotFoundError('Pipeline not found')
+            if getattr(result, 'rowcount', None) == 0:
+                raise WorkspaceNotFoundError('Pipeline not found')
         await self.ap.pipeline_mgr.remove_pipeline(context, pipeline_uuid)
         publication = getattr(self.ap, 'artifact_publication_service', None)
         if publication is not None:

@@ -767,3 +767,84 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['reject', 'cancel'])
+@pytest.mark.parametrize('edited', [False, True])
+async def test_interrupted_creation_keeps_only_a_newer_edit_as_a_retryable_draft(resources, outcome, edited):
+    api, ap, _ = resources
+    ctx = context()
+    starting, release = asyncio.Event(), asyncio.Event()
+    attempts = []
+
+    async def initialize(plugin_id, kb_uuid, config):
+        attempts.append(kb_uuid)
+        if len(attempts) == 1:
+            starting.set()
+            await release.wait()
+            raise RuntimeError('engine unavailable')
+
+    async def bind(context):
+        return context
+
+    ap.plugin_connector.require_workspace_context = bind
+    ap.plugin_connector.rag_on_kb_create = initialize
+    data = {'kb_data': {'name': 'Library', 'knowledge_engine_plugin_id': 'test/engine'}}
+    creation = asyncio.create_task(api.execute('knowledge.base.create', ctx, data))
+    try:
+        await asyncio.wait_for(starting.wait(), 5)
+        if edited:
+            service = ap.knowledge_service
+            visible = await service.get_knowledge_base(ctx, attempts[0])
+            saved = await service.update_knowledge_base(
+                ctx, attempts[0], {'name': 'Newer'}, expected_revision=visible['config_revision']
+            )
+        if outcome == 'cancel':
+            creation.cancel()
+        else:
+            release.set()
+        with pytest.raises(asyncio.CancelledError if outcome == 'cancel' else ApplicationAPIException):
+            await creation
+    finally:
+        if not creation.done():
+            creation.cancel()
+        await asyncio.gather(creation, return_exceptions=True)
+
+    key = attempts[0]
+    if edited:
+        draft = await service.get_knowledge_base(ctx, key)
+        assert draft is not None and draft['name'] == 'Newer'
+        assert not draft['initialized'] and draft['config_revision'] != saved
+        assert await ap.rag_mgr.get_knowledge_base_by_uuid(ctx, key) is None
+        await service.update_knowledge_base(
+            ctx, key, {'initialize_engine': True}, expected_revision=draft['config_revision']
+        )
+        assert attempts == [key, key]
+        ready = await service.get_knowledge_base(ctx, key)
+        assert ready['initialized'] and ready['name'] == 'Newer'
+    else:
+        assert await ap.knowledge_service.get_knowledge_bases(ctx) == []
+        assert await ap.rag_mgr.get_knowledge_base_by_uuid(ctx, key) is None
+        retry = await api.execute('knowledge.base.create', ctx, data)
+        assert retry != key and attempts == [key, retry]
+        assert [kb['uuid'] for kb in await ap.knowledge_service.get_knowledge_bases(ctx)] == [retry]
+
+
+@pytest.mark.asyncio
+async def test_runtime_load_failure_does_not_consume_the_knowledge_quota(resources, monkeypatch):
+    _, ap, _ = resources
+    ap.instance_config.data['system'] = {'limitation': {'max_knowledge_bases': 1}}
+    context_a = context()
+    data = {'name': 'Library', 'knowledge_engine_plugin_id': 'test/engine'}
+
+    async def unavailable(self):
+        raise RuntimeError('runtime unavailable')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(RuntimeKnowledgeBase, 'initialize', unavailable)
+        with pytest.raises(RuntimeError, match='runtime unavailable'):
+            await ap.knowledge_service.create_knowledge_base(context_a, data)
+    assert await ap.knowledge_service.get_knowledge_bases(context_a) == []
+    draft = await ap.knowledge_service.create_knowledge_base(context_a, {**data, 'defer_initialization': True})
+    assert (await ap.knowledge_service.get_knowledge_base(context_a, draft))['initialized'] is False

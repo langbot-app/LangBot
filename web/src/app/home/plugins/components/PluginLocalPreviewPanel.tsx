@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Archive, CheckCircle2, Loader2, Package } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { usePluginInstallTasks } from '@/app/home/plugins/components/plugin-install-task';
 import PluginComponentList from '@/app/home/plugins/components/plugin-installed/PluginComponentList';
@@ -13,7 +13,7 @@ import { isPluginIncompatible } from '@/app/infra/entities/plugin';
 import { PluginCompatibilityWarning } from '@/app/home/plugins/components/plugin-compatibility/PluginCompatibilityNotice';
 
 type PluginLocalPreview = Awaited<
-  ReturnType<typeof httpClient.previewPluginInstallFromLocal>
+  ReturnType<typeof backendClient.previewPluginInstallFromLocal>
 >;
 
 interface PluginLocalPreviewPanelProps {
@@ -54,7 +54,7 @@ export default function PluginLocalPreviewPanel({
     setErrorMessage(null);
     setAcknowledgedIncompatible(false);
     try {
-      const result = await httpClient.previewPluginInstallFromLocal(file);
+      const result = await backendClient.previewPluginInstallFromLocal(file);
       setPreview(result);
     } catch (error: unknown) {
       const message =
@@ -87,7 +87,7 @@ export default function PluginLocalPreviewPanel({
     setErrorMessage(null);
     try {
       // Only an explicit acknowledgement may override the declared range.
-      const resp = await httpClient.installPluginFromLocal(
+      const resp = await backendClient.installPluginFromLocal(
         file,
         incompatible && acknowledgedIncompatible,
       );

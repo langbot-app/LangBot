@@ -1,5 +1,7 @@
 """Exercise physical format conversion and bounded reclamation on real files."""
 
+from types import SimpleNamespace
+
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -54,11 +56,24 @@ async def test_conversion_failure_restores_original_format_and_revision(tmp_path
         await engine.dispose()
 
 
-@pytest.mark.parametrize('slow', [False, True])
+@pytest.mark.parametrize(
+    'batch_seconds, expected',
+    [(0.005, 'grow'), (0.05, 'shrink'), (0.125, 'stop')],
+    ids=['fast', 'slow', 'over-budget'],
+)
 @pytest.mark.parametrize('journal', ['DELETE', 'WAL'])
-async def test_reclamation_shrinks_file_and_adapts_without_full_vacuum(tmp_path, monkeypatch, slow, journal):
+async def test_reclamation_shrinks_file_and_adapts_without_full_vacuum(
+    tmp_path, monkeypatch, batch_seconds, expected, journal
+):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "reclaim.db"}')
     statements = []
+    elapsed = 0.0
+
+    def trace(statement):
+        nonlocal elapsed
+        statements.append(statement)
+        if 'incremental_vacuum(' in statement:
+            elapsed += batch_seconds
 
     @sa.event.listens_for(engine.sync_engine, 'before_cursor_execute')
     def capture(connection, cursor, statement, parameters, context, executemany):
@@ -75,15 +90,19 @@ async def test_reclamation_shrinks_file_and_adapts_without_full_vacuum(tmp_path,
             before = (await connection.exec_driver_sql('PRAGMA page_count')).scalar_one()
             timeout = (await connection.exec_driver_sql('PRAGMA busy_timeout')).scalar_one()
             driver = (await connection.get_raw_connection()).driver_connection
-            await driver.set_trace_callback(statements.append)
+            await driver.set_trace_callback(trace)
+        # Charge only real vacuum batches to the round. Leave the event loop's clock untouched.
+        monkeypatch.setattr(sqlite_reclamation, 'time', SimpleNamespace(monotonic=lambda: elapsed))
         monkeypatch.setattr(sqlite_reclamation, 'ROUND_SECONDS', 0.1)
         monkeypatch.setattr(sqlite_reclamation, 'PAUSE_SECONDS', 0.001)
-        monkeypatch.setattr(sqlite_reclamation, 'TARGET_SECONDS', 0 if slow else 100)
         await sqlite_reclamation.reclaim_free_pages(engine)
         batches = [int(s.split('(')[1].split(')')[0]) for s in statements if 'incremental_vacuum(' in s]
-        assert len(batches) > 1
+        if expected == 'stop':
+            assert len(batches) == 1
+        else:
+            assert len(batches) > 1
+            assert batches[1] < batches[0] if expected == 'shrink' else batches[1] > batches[0]
         assert max(batches) <= 512 and min(batches) >= 1
-        assert batches[1] < batches[0] if slow else batches[1] > batches[0]
         assert 'VACUUM' not in statements
         async with engine.connect() as connection:
             assert (await connection.exec_driver_sql('PRAGMA page_count')).scalar_one() < before

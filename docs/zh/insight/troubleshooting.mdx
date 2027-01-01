@@ -477,6 +477,26 @@ Claude Code 和 Codex Runner 会调用本机的 `claude` / `codex` 命令行。�
 - 在运行插件的环境中安装对应命令行并完成登录，或在 Runner 配置的高级设置里把 `command` 改成命令的绝对路径。
 - 不方便在插件运行环境安装时，把 Runner 的位置改为 SSH 或 daemon 模式，连接到已经装好命令行的机器。
 
+### Claude Code 不能以 root 运行（cannot be used with root/sudo privileges）
+
+**报错信息**
+
+```text
+--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons
+```
+
+**原因**
+
+Claude Code Runner 默认开启「跳过交互式权限审批」，而 Claude Code 不允许 root 用户使用这个选项。Docker 部署时，插件在容器内以 root 运行，会遇到这个报错。
+
+**处理方式**
+
+任选一种：
+
+- 在 Runner 配置的高级设置里关闭「跳过交互式权限审批」。关闭后，Claude Code 会拒绝需要人工批准的操作，例如修改文件。
+- 用普通用户运行 Claude Code：把 Runner 的位置改为 SSH 或 daemon 模式，连接到用普通用户登录的机器。
+- 插件运行在隔离的容器里时，可以把「环境变量 JSON」设为 `{"IS_SANDBOX": "1"}`，保留跳过审批。不要在直接以 root 运行的宿主机上这样设置，Claude Code 将可以不经确认修改整台机器。
+
 ### Runner 没有填写 API 密钥（api-key is required）
 
 **报错信息**
@@ -562,6 +582,54 @@ OfficialAccount customer message rejected: errcode=40164 (this server's egress I
 **处理方式**
 
 把报错中的 IP 加入公众号的 API IP 白名单，保存后重试。详见[微信公众号](/zh/usage/platforms/wxoa)。
+
+### Telegram Token 无效（The token was rejected by the server）
+
+**报错信息**
+
+```text
+InvalidToken: The token `***` was rejected by the server.
+```
+
+**原因**
+
+Telegram 不认机器人配置里的 Token。常见原因是复制不完整，或者在 BotFather 里重置过 Token、删除了机器人。
+
+**处理方式**
+
+在 [BotFather](https://t.me/BotFather) 发送 `/mybots`，选择机器人后打开 **API Token**，复制完整的 Token，填入 LangBot 的机器人配置并保存。不再使用这个机器人时，在 LangBot 中停用或删除它。详见 [Telegram](/zh/usage/platforms/telegram)。
+
+### Discord Token 无效（Improper token has been passed）
+
+**报错信息**
+
+```text
+LoginFailure: Improper token has been passed.
+```
+
+**原因**
+
+Discord 不认机器人配置里的 Token。常见原因是 Token 已被重置，或者填成了 Application ID、Public Key 或 Client Secret。
+
+**处理方式**
+
+在 [Discord 开发者平台](https://discord.com/developers/applications)打开应用的 **Bot** 页面，点击 **Reset Token** 获取新的 Token，填入 LangBot 的机器人配置并保存。详见 [Discord](/zh/usage/platforms/discord)。
+
+### Discord 没有开启特权意图（requesting privileged intents）
+
+**报错信息**
+
+```text
+PrivilegedIntentsRequired: Shard ID None is requesting privileged intents that have not been explicitly enabled in the developer portal.
+```
+
+**原因**
+
+LangBot 需要 **Server Members Intent** 和 **Message Content Intent** 才能接收成员事件和消息内容，但应用没有开启它们。
+
+**处理方式**
+
+在 [Discord 开发者平台](https://discord.com/developers/applications)打开应用的 **Bot** 页面，在 **Privileged Gateway Intents** 中开启这两项并保存。然后在 LangBot 中停用再启用机器人。详见 [Discord](/zh/usage/platforms/discord)。
 
 ## LangBot Cloud
 

@@ -1,6 +1,6 @@
 import EntityLoadState from '@/components/EntityLoadState';
 import { useState, useEffect } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -99,7 +99,7 @@ export default function PluginReadme({
     // Fetch plugin README
     setLoadFailed(false);
     setIsLoadingReadme(true);
-    httpClient
+    backendClient
       .getPluginReadme(pluginAuthor, pluginName, language)
       .then((res) => {
         setReadme(res.readme);

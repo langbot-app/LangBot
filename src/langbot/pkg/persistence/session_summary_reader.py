@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..entity.persistence.monitoring import MonitoringSession
-from .session_summary_contract import SessionListFilter, parse_group_member_id
+from .session_summary_contract import SessionListFilter, group_member_match, parse_group_member_id
 
 
 SessionScope = Callable[[str], AbstractAsyncContextManager[AsyncSession]]
@@ -129,7 +129,7 @@ class SqlSessionSummaryReader:
                 if raw_launcher.startswith(prefix) and len(raw_launcher) > len(prefix):
                     normalized = raw_launcher[len(prefix) :]
                     break
-            escaped = normalized.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            topic = f'group_{normalized}#'
             conditions.append(
                 sa.or_(
                     model.session_id.in_(
@@ -141,9 +141,8 @@ class SqlSessionSummaryReader:
                             f'PERSON_{normalized}',
                         )
                     ),
-                    model.session_id.startswith(f'groupmember_{len(normalized)}_{normalized}_', autoescape=True),
-                    model.session_id.like(f'group_{escaped}#%', escape='\\'),
-                    model.session_id.like(f'GROUP_{escaped}#%', escape='\\'),
+                    group_member_match(model.session_id, normalized),
+                    sa.func.substr(model.session_id, 1, len(topic)).in_((topic, f'GROUP_{normalized}#')),
                 )
             )
         if filters.is_active is not None:

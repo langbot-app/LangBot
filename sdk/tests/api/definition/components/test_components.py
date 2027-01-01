@@ -17,8 +17,15 @@ from langbot_plugin.api.definition.components.page import (
     PageResponse,
 )
 from langbot_plugin.api.definition.components.tool.tool import Tool
-from langbot_plugin.api.entities.builtin.command.context import CommandReturn
+from langbot_plugin.api.entities.builtin.command.context import (
+    CommandReturn,
+    ExecuteContext,
+)
 from langbot_plugin.api.entities.builtin.command.errors import CommandNotFoundError
+from langbot_plugin.api.entities.builtin.provider.session import (
+    LauncherTypes,
+    Session,
+)
 from langbot_plugin.api.entities.events import PersonMessageReceived
 
 
@@ -77,6 +84,37 @@ def test_command_subcommand_default_aliases_should_not_be_shared():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["cat", "*"])
+async def test_command_returns_every_reply_of_a_subcommand(name):
+    command = Command()
+
+    async def handler(_self, _ctx):
+        yield CommandReturn(text="working")
+        yield CommandReturn(text="done")
+
+    command.subcommand(name)(handler)
+    ctx = SimpleNamespace(crt_params=["cat"], shift=lambda: None, crt_command="cat")
+
+    results = [result async for result in command._execute(ctx)]
+
+    assert [result.text for result in results] == ["working", "done"]
+
+
+@pytest.mark.asyncio
+async def test_command_wildcard_without_replies_is_not_an_unknown_command():
+    command = Command()
+
+    async def handler(_self, _ctx):
+        return
+        yield
+
+    command.subcommand("*")(handler)
+    ctx = SimpleNamespace(crt_params=["cat"])
+
+    assert [result async for result in command._execute(ctx)] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("params", [["missing"], []])
 async def test_command_unknown_subcommand_returns_not_found_error(params):
     command = Command()
@@ -93,6 +131,58 @@ async def test_command_unknown_subcommand_returns_not_found_error(params):
     assert isinstance(results[0].error, CommandNotFoundError)
     assert str(results[0].error) == f"未知命令: {params[0] if params else ''}"
     assert results[0].text is None
+
+
+def _command_context(*params: str) -> ExecuteContext:
+    return ExecuteContext(
+        query_id=1,
+        session=Session(
+            launcher_type=LauncherTypes.PERSON,
+            launcher_id="launcher",
+            sender_id="sender",
+        ),
+        command_text=" ".join(("demo", *params)),
+        full_command_text=" ".join(("!demo", *params)),
+        command="demo",
+        crt_command="",
+        params=list(params),
+        crt_params=list(params),
+        privilege=1,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        (["review", "cat"], "review:cat"),
+        (["next", "cat"], "review:cat"),
+        (["r", "cat"], "review:cat"),
+        (["i"], "root:"),
+        # A registered name wins over the same word used as an alias.
+        (["list"], "list:"),
+        # "*" keeps receiving every word that names no subcommand.
+        (["any", "cat"], "*:any cat"),
+        (["cat"], "*:cat"),
+    ],
+)
+async def test_command_runs_subcommands_by_name_or_alias(params, expected):
+    command = Command()
+
+    def register(name, aliases):
+        async def handler(_self, ctx):
+            yield CommandReturn(text=f"{name or 'root'}:{' '.join(ctx.crt_params)}")
+
+        command.subcommand(name, aliases=aliases)(handler)
+
+    register("", ["i"])
+    register("review", ["next", "r", "list"])
+    register("list", [])
+    register("*", ["any"])
+
+    results = [result async for result in command._execute(_command_context(*params))]
+
+    assert [result.text for result in results] == [expected]
 
 
 def test_page_request_response_helpers_and_default_handler():

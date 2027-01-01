@@ -305,7 +305,7 @@ class TranscriptStore:
                 messages.append(message)
         return messages
 
-    async def pop_last_turn(self, conversation_id, bot_id, workspace_id, thread_id, require_text=False):
+    async def _last_turn(self, session, conversation_id, bot_id, workspace_id, thread_id, require_text):
         scoped = self._apply_scope_filters(
             sqlalchemy.select(Transcript).where(Transcript.conversation_id == conversation_id),
             bot_id,
@@ -314,27 +314,46 @@ class TranscriptStore:
             True,
         )
 
+        user = (
+            await session.scalars(scoped.where(Transcript.role == 'user').order_by(Transcript.seq.desc()).limit(1))
+        ).first()
+        if user is None:
+            return None
+        rows = (await session.scalars(scoped.where(Transcript.seq >= user.seq))).all()
+        if any(row.role == 'user' and row.id != user.id for row in rows):
+            return None
+        if not any(row.role == 'assistant' and row.item_type == 'message' for row in rows):
+            return None
+        message = self._transcript_item_to_provider_message(self._row_to_dict(user))
+        if message is None:
+            return None
+        if require_text and not isinstance(message.content, str):
+            parts = message.content
+            if not parts or any(part.type != 'text' or part.text is None for part in parts):
+                return None
+            message = message.model_copy(update={'content': ''.join(part.text for part in parts)})
+        return user, rows, message
+
+    async def peek_retry(self, conversation_id, bot_id, workspace_id, thread_id):
+        """Identify a replayable turn before reserving a queue slot."""
+        async with self._session_factory() as session:
+            turn = await self._last_turn(session, conversation_id, bot_id, workspace_id, thread_id, True)
+            if turn is None:
+                return None
+            user, _, message = turn
+            return user.transcript_id, message
+
+    async def pop_last_turn(
+        self, conversation_id, bot_id, workspace_id, thread_id, require_text=False, *, expected_user_id=None
+    ):
         async def write(session):
-            # Select the turn after admission to prevent two writers consuming the same snapshot.
             await reserve_write_lock(session, self.engine, Transcript, sqlalchemy.false())
-            user = (
-                await session.scalars(scoped.where(Transcript.role == 'user').order_by(Transcript.seq.desc()).limit(1))
-            ).first()
-            if user is None:
+            turn = await self._last_turn(session, conversation_id, bot_id, workspace_id, thread_id, require_text)
+            if turn is None:
                 return None
-            rows = (await session.scalars(scoped.where(Transcript.seq >= user.seq))).all()
-            if any(row.role == 'user' and row.id != user.id for row in rows):
+            user, rows, message = turn
+            if expected_user_id is not None and user.transcript_id != expected_user_id:
                 return None
-            if not any(row.role == 'assistant' and row.item_type == 'message' for row in rows):
-                return None
-            message = self._transcript_item_to_provider_message(self._row_to_dict(user))
-            if message is None:
-                return None
-            if require_text and not isinstance(message.content, str):
-                parts = message.content
-                if not parts or any(part.type != 'text' or part.text is None for part in parts):
-                    return None
-                message = message.model_copy(update={'content': ''.join(part.text for part in parts)})
             # The user row fences the turn even if another transaction read the same messages.
             deleted = await session.execute(sqlalchemy.delete(Transcript).where(Transcript.id == user.id))
             if deleted.rowcount != 1:

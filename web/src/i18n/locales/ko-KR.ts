@@ -4569,23 +4569,6 @@ const koKR = {
     retrieverConfiguration: '검색기 구성',
     retrieverInstallInfo: 'Knowledge Retriever 플러그인 설치 위치:',
     retrieverMarketLink: '여기',
-    migration: {
-      title: '지식 베이스 마이그레이션',
-      description:
-        '새 버전에서는 지식 베이스를 플러그인 기반 구조로 개편해, 내장 및 외부 지식 베이스를 "지식 엔진" 플러그인으로 통합했습니다. 기존 지식 베이스 데이터를 마이그레이션해야 합니다. 이전 데이터는 데이터베이스에 자동으로 백업되었습니다.',
-      detected:
-        '마이그레이션할 지식 베이스 {{total}}개를 찾았습니다(내부 {{internal}}개, 외부 {{external}}개).',
-      startWithInstall: '플러그인 자동 설치 후 마이그레이션',
-      startDataOnly: '데이터만 마이그레이션',
-      dataOnlyHint:
-        '"데이터만 마이그레이션"은 오프라인/내부망 환경용입니다. 마이그레이션 후 해당 플러그인을 직접 설치하세요.',
-      dismiss: '원본 데이터 폐기',
-      running: '지식 베이스를 마이그레이션하는 중입니다. 잠시 기다려 주세요...',
-      success: '지식 베이스 마이그레이션을 완료했습니다',
-      error: '지식 베이스 마이그레이션 실패: ',
-      dismissError: '작업에 실패했습니다',
-      retry: '다시 시도',
-    },
   },
   register: {
     title: 'LangBot 초기 설정 👋',

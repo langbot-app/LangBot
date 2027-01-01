@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -50,7 +50,7 @@ export default function BotAdminsDialog({
     if (admins.some((admin) => admin.launcher_id === target.id)) return;
     setAdding(true);
     try {
-      await httpClient.addBotAdmin(botId, 'person', target.id);
+      await backendClient.addBotAdmin(botId, 'person', target.id);
       toast.success(t('bots.admins.addSuccess'));
       onAdminsChange();
     } catch (e: unknown) {
@@ -63,7 +63,7 @@ export default function BotAdminsDialog({
 
   async function handleDelete(id: number) {
     try {
-      await httpClient.deleteBotAdmin(botId, id);
+      await backendClient.deleteBotAdmin(botId, id);
       toast.success(t('bots.admins.deleteSuccess'));
       onAdminsChange();
     } catch (e: unknown) {
@@ -160,7 +160,7 @@ export function useBotAdmins(botId: string) {
 
   const reload = useCallback(async () => {
     try {
-      const res = await httpClient.getBotAdmins(botId);
+      const res = await backendClient.getBotAdmins(botId);
       setAdmins(res.admins ?? []);
     } catch (error) {
       console.error('Failed to load bot admins:', error);

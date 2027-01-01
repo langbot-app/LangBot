@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PluginV4 } from '@/app/infra/entities/plugin';
-import { getCloudServiceClientSync, httpClient } from '@/app/infra/http';
+import { getCloudServiceClientSync, backendClient } from '@/app/infra/http';
 import { isNewerVersion } from '@/app/utils/versionCompare';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import {
@@ -176,7 +176,7 @@ export default function AddBotPluginDialog({
     const id = marketplacePluginId(plugin);
     const label = extractI18nObject(plugin.label) || plugin.name;
     try {
-      const { task_id: taskId } = await httpClient.upgradePlugin(
+      const { task_id: taskId } = await backendClient.upgradePlugin(
         plugin.author,
         plugin.name,
       );

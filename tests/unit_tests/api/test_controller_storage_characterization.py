@@ -10,12 +10,10 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
-from langbot.pkg.api.http.controller.groups.knowledge.migration import KnowledgeMigrationRouterGroup
 from langbot.pkg.api.http.controller.groups.plugins import PluginsRouterGroup
 from langbot.pkg.api.http.controller.groups.system import SystemRouterGroup
 from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.persistence.mgr import PersistenceManager
-from langbot.pkg.workspace.errors import WorkspaceInvariantError
 
 
 pytestmark = pytest.mark.asyncio
@@ -161,61 +159,3 @@ async def test_system_info_reads_wizard_metadata_inside_cloud_tenant_uow():
     assert data['wizard_progress'] == {'step': 2, 'bot_saved': True}
     assert scopes == [WORKSPACE]
     persistence_mgr.execute_async.assert_awaited_once()
-
-
-async def _migration_client(*, binding, flag='false'):
-    result = Mock()
-    result.scalar_one_or_none.return_value = flag
-    account = SimpleNamespace(uuid='account-a', user='owner@example.com')
-    persistence_mgr = SimpleNamespace(execute_async=AsyncMock(return_value=result))
-    ap = SimpleNamespace(
-        persistence_mgr=persistence_mgr,
-        user_service=SimpleNamespace(get_authenticated_account=AsyncMock(return_value=account)),
-        workspace_collaboration_service=SimpleNamespace(resolve_account_workspace=AsyncMock(return_value=_access())),
-        workspace_service=SimpleNamespace(
-            get_local_execution_binding=AsyncMock(
-                side_effect=binding if isinstance(binding, BaseException) else None,
-                return_value=None if isinstance(binding, BaseException) else binding,
-            )
-        ),
-        plugin_connector=SimpleNamespace(require_workspace_context=AsyncMock()),
-        task_mgr=SimpleNamespace(create_user_task=Mock()),
-    )
-    app = quart.Quart(__name__)
-    router = KnowledgeMigrationRouterGroup(ap, app)
-    await router.initialize()
-    return app.test_client(), persistence_mgr, router
-
-
-async def test_knowledge_migration_routes_return_status_and_not_needed_boundaries():
-    binding = SimpleNamespace(instance_uuid='instance-a', workspace_uuid=WORKSPACE, placement_generation=7)
-    client, persistence_mgr, router = await _migration_client(binding=binding)
-
-    response = await client.get('/api/v1/knowledge/migration/status', headers={'Authorization': 'Bearer token'})
-    assert response.status_code == 200
-    assert (await response.get_json())['data'] == {
-        'needed': False,
-        'internal_kb_count': 0,
-        'external_kb_count': 0,
-    }
-
-    response = await client.post('/api/v1/knowledge/migration/execute', headers={'Authorization': 'Bearer token'})
-    assert response.status_code == 400
-    assert 'not needed' in (await response.get_json())['msg']
-    response = await client.post('/api/v1/knowledge/migration/dismiss', headers={'Authorization': 'Bearer token'})
-    assert response.status_code == 400
-    router.ap.task_mgr.create_user_task.assert_not_called()
-    assert persistence_mgr.execute_async.await_count == 3
-
-
-async def test_knowledge_migration_routes_reject_cloud_binding_before_flag_read():
-    client, persistence_mgr, _ = await _migration_client(
-        binding=WorkspaceInvariantError('cloud projection has no local workspace')
-    )
-    persistence_mgr.execute_async.reset_mock()
-
-    response = await client.get('/api/v1/knowledge/migration/status', headers={'Authorization': 'Bearer token'})
-
-    assert response.status_code == 404
-    assert (await response.get_json())['code'] == 'resource_not_found'
-    persistence_mgr.execute_async.assert_not_awaited()

@@ -23,6 +23,7 @@ from collections.abc import AsyncGenerator
 from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from .base import IndexStrategy
+from ..query_rewrite import distance_sort_key
 from components.offload import BoundedOffload
 from ..chunker import (
     chunk_text,
@@ -246,18 +247,7 @@ class QAStrategy(IndexStrategy):
         logger.info(f"[QA] Total: {total_qa} Q&A pairs from {len(chunk_items)} chunks")
 
     def postprocess_results(self, results: list[dict], top_k: int) -> list[dict]:
-        """Deduplicate by source chunk, keeping the highest-scoring QA per chunk."""
-
-        def _metric(res: dict) -> tuple[int, float]:
-            distance = res.get("distance")
-            if isinstance(distance, (int, float)):
-                return (0, float(distance))
-
-            score = res.get("score")
-            if isinstance(score, (int, float)):
-                return (1, float(score))
-
-            return (2, float("inf"))
+        """Deduplicate by source chunk, keeping the nearest QA per chunk."""
 
         seen: dict[str, dict] = {}
         for res in results:
@@ -266,10 +256,7 @@ class QAStrategy(IndexStrategy):
             chunk_idx = meta.get("chunk_index", "")
             key = f"{doc_id}:{chunk_idx}"
 
-            if key not in seen:
+            if key not in seen or distance_sort_key(res) < distance_sort_key(seen[key]):
                 seen[key] = res
-            else:
-                if _metric(res) < _metric(seen[key]):
-                    seen[key] = res
 
         return list(seen.values())[:top_k]

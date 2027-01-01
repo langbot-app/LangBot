@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: ClaudeCodeAgent
-  version: 0.1.18
+  version: 0.1.19
   compatibility:
     langbot:
       min: "4.12.4"

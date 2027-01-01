@@ -936,11 +936,11 @@ class PipelineMigrationService:
                 raise MigrationError('plugin_changed')
             if pending:
                 return pending['uuid'], pending['target_fingerprint']
-            target = {**row, 'config': candidate['config']}
-            values = {'config': candidate['config']}
+            values = {'config': candidate['config'], 'config_revision': candidate['config_revision']}
             if plan.get('extensions_preferences') is not None:
-                target['extensions_preferences'] = plan['extensions_preferences']
                 values['extensions_preferences'] = plan['extensions_preferences']
+                values['extensions_revision'] = candidate['extensions_revision']
+            target = {**row, **values}
             t = LegacyPipeline.__table__
             cas = [t.c.workspace_uuid == ctx.workspace_uuid, t.c.uuid == row['uuid']]
             for key in ('config', 'stages', 'extensions_preferences'):
@@ -1014,6 +1014,12 @@ class PipelineMigrationService:
                     candidate_entity['config'] = copy.deepcopy(plan['config'])
                     if plan.get('extensions_preferences') is not None:
                         candidate_entity['extensions_preferences'] = copy.deepcopy(plan['extensions_preferences'])
+                    # The prepared runtime, durable snapshot and commit reconciliation
+                    # must agree on the revisions. Activation retries reuse the saved pair.
+                    if not pending:
+                        candidate_entity['config_revision'] = uuid.uuid4().hex
+                        if plan.get('extensions_preferences') is not None:
+                            candidate_entity['extensions_revision'] = uuid.uuid4().hex
                     runtime = await self.ap.pipeline_mgr.prepare_pipeline(execution, copy.deepcopy(candidate_entity))
                     if not data_only and await self._verify_runtime(execution, plan) != runtime_schema:
                         raise MigrationError('runner_schema_changed')

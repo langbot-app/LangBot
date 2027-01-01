@@ -30,7 +30,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import {
   Agent,
   AgentPlatformTool,
@@ -383,7 +383,10 @@ function AgentFormComponent(
     let cancelled = false;
     setInitialDataLoaded(false);
     setLoadFailed(false);
-    Promise.all([httpClient.getAgentMetadata(), httpClient.getAgent(agentId)])
+    Promise.all([
+      backendClient.getAgentMetadata(),
+      backendClient.getAgent(agentId),
+    ])
       .then(([metadata, resp]) => {
         if (cancelled) return;
         setRunnerConfigSchema(metadata.runner_config ?? null);
@@ -521,7 +524,7 @@ function AgentFormComponent(
     setPluginStatusLoading(true);
     setPluginStatusError(false);
     try {
-      setPluginSystemStatus(await httpClient.getPluginSystemStatus());
+      setPluginSystemStatus(await backendClient.getPluginSystemStatus());
     } catch {
       setPluginSystemStatus(null);
       setPluginStatusError(true);
@@ -933,7 +936,7 @@ function AgentFormComponent(
       isSavingRef.current = true;
       onSavingChange?.(true);
       try {
-        await httpClient.updateAgent(agentId, agent);
+        await backendClient.updateAgent(agentId, agent);
         savedSnapshotRef.current = submittedSnapshot;
         refreshDirty();
         onFinish(agent);

@@ -68,7 +68,7 @@ _MEMBERSHIP_STATUS_MAP = {
     'removed': MembershipStatus.REMOVED.value,
 }
 _INCREMENTAL_PROJECTION_FINGERPRINT = hashlib.sha256(b'langbot-directory-incremental-v1').hexdigest()
-_ACCOUNT_QUERY_CHUNK_SIZE = 500
+_DIRECTORY_QUERY_CHUNK_SIZE = 500
 
 
 class _DirectorySnapshotSuperseded(DirectoryProjectionUnavailableError):
@@ -839,8 +839,8 @@ class DirectoryProjectionService:
         accounts_by_uuid: dict[str, User] = {}
         accounts_by_email: dict[str, User] = {}
         selected_items = list(selected.items())
-        for start in range(0, len(selected_items), _ACCOUNT_QUERY_CHUNK_SIZE):
-            chunk = selected_items[start : start + _ACCOUNT_QUERY_CHUNK_SIZE]
+        for start in range(0, len(selected_items), _DIRECTORY_QUERY_CHUNK_SIZE):
+            chunk = selected_items[start : start + _DIRECTORY_QUERY_CHUNK_SIZE]
             account_uuids = [account_uuid for account_uuid, _member in chunk]
             normalized_emails = [member.normalized_email for _account_uuid, member in chunk]
             rows = (
@@ -914,37 +914,66 @@ class DirectoryProjectionService:
         accounts_by_uuid: dict[str, User],
     ) -> list[DirectoryWorkspace]:
         activated = []
-        for candidate in snapshot.workspaces:
-            workspace = await session.get(Workspace, candidate.uuid)
-            if candidate.status == WorkspaceStatus.ACTIVE.value and (
-                workspace is None or workspace.status == WorkspaceStatus.PROVISIONING.value
-            ):
-                activated.append(candidate)
-            if workspace is None:
-                workspace = Workspace(
-                    uuid=candidate.uuid,
-                    instance_uuid=self.instance_uuid,
-                    name=candidate.name,
-                    slug=candidate.slug,
-                    type=candidate.type,
-                    status=candidate.status,
-                    created_by_account_uuid=self._projected_creator_uuid(candidate, accounts_by_uuid),
-                    source=WorkspaceSource.CLOUD_PROJECTION.value,
-                    projection_revision=candidate.projection_revision,
+        # This is the existing directory-only scope. Batch the three reads
+        # without moving tenant business tables into projection visibility.
+        for start in range(0, len(snapshot.workspaces), _DIRECTORY_QUERY_CHUNK_SIZE):
+            chunk = snapshot.workspaces[start : start + _DIRECTORY_QUERY_CHUNK_SIZE]
+            ids = [candidate.uuid for candidate in chunk]
+            workspaces = {
+                row.uuid: row
+                for row in await session.scalars(sqlalchemy.select(Workspace).where(Workspace.uuid.in_(ids)))
+            }
+            executions = {
+                row.workspace_uuid: row
+                for row in await session.scalars(
+                    sqlalchemy.select(WorkspaceExecutionState).where(WorkspaceExecutionState.workspace_uuid.in_(ids))
                 )
-                session.add(workspace)
-                await session.flush()
-            else:
-                self._validate_existing_workspace(workspace, candidate)
-                workspace.name = candidate.name
-                workspace.slug = candidate.slug
-                workspace.type = candidate.type
-                workspace.status = candidate.status
-                workspace.created_by_account_uuid = self._projected_creator_uuid(candidate, accounts_by_uuid)
-                workspace.projection_revision = candidate.projection_revision
+            }
+            memberships: dict[str, dict[str, WorkspaceMembership]] = {}
+            for row in await session.scalars(
+                sqlalchemy.select(WorkspaceMembership).where(WorkspaceMembership.workspace_uuid.in_(ids))
+            ):
+                memberships.setdefault(row.workspace_uuid, {})[row.account_uuid] = row
 
-            await self._apply_memberships(session, workspace, candidate)
-            await self._apply_execution_state(session, workspace, candidate)
+            for candidate in chunk:
+                workspace = workspaces.get(candidate.uuid)
+                if candidate.status == WorkspaceStatus.ACTIVE.value and (
+                    workspace is None or workspace.status == WorkspaceStatus.PROVISIONING.value
+                ):
+                    activated.append(candidate)
+                if workspace is None:
+                    workspace = Workspace(
+                        uuid=candidate.uuid,
+                        instance_uuid=self.instance_uuid,
+                        name=candidate.name,
+                        slug=candidate.slug,
+                        type=candidate.type,
+                        status=candidate.status,
+                        created_by_account_uuid=self._projected_creator_uuid(candidate, accounts_by_uuid),
+                        source=WorkspaceSource.CLOUD_PROJECTION.value,
+                        projection_revision=candidate.projection_revision,
+                    )
+                    session.add(workspace)
+                    workspaces[candidate.uuid] = workspace
+                else:
+                    self._validate_existing_workspace(workspace, candidate)
+                    if workspace.projection_revision == candidate.projection_revision:
+                        continue
+                    workspace.name = candidate.name
+                    workspace.slug = candidate.slug
+                    workspace.type = candidate.type
+                    workspace.status = candidate.status
+                    workspace.created_by_account_uuid = self._projected_creator_uuid(candidate, accounts_by_uuid)
+                    workspace.projection_revision = candidate.projection_revision
+
+            # Insert parents before dependent rows, preserving the atomic
+            # snapshot transaction and all per-revision checks.
+            await session.flush()
+            for candidate in chunk:
+                workspace = workspaces[candidate.uuid]
+                self._apply_memberships(session, workspace, candidate, memberships.get(candidate.uuid, {}))
+                self._apply_execution_state(session, workspace, candidate, executions.get(candidate.uuid))
+            await session.flush()
         return activated
 
     @staticmethod
@@ -971,20 +1000,13 @@ class DirectoryProjectionService:
         ) != self._candidate_workspace_projection(candidate):
             raise DirectoryProjectionUnavailableError('Directory Workspace revision has conflicting contents')
 
-    async def _apply_memberships(
+    def _apply_memberships(
         self,
         session: Any,
         workspace: Workspace,
         candidate: DirectoryWorkspace,
+        existing: dict[str, WorkspaceMembership],
     ) -> None:
-        existing = {
-            membership.account_uuid: membership
-            for membership in (
-                await session.scalars(
-                    sqlalchemy.select(WorkspaceMembership).where(WorkspaceMembership.workspace_uuid == workspace.uuid)
-                )
-            ).all()
-        }
         included_accounts: set[str] = set()
         for member in candidate.members:
             included_accounts.add(member.account_uuid)
@@ -1024,6 +1046,8 @@ class DirectoryProjectionService:
                 membership
             ) != (role, status, self._datetime_fingerprint(joined_at)):
                 raise DirectoryProjectionUnavailableError('Directory membership revision has conflicting contents')
+            if membership.projection_revision == member.projection_revision:
+                continue
             membership.role = role
             membership.status = status
             membership.source = MembershipSource.CLOUD_PROJECTION.value
@@ -1037,17 +1061,16 @@ class DirectoryProjectionService:
                     int(membership.projection_revision),
                     candidate.projection_revision,
                 )
-        await session.flush()
 
-    async def _apply_execution_state(
+    def _apply_execution_state(
         self,
         session: Any,
         workspace: Workspace,
         candidate: DirectoryWorkspace,
+        execution: WorkspaceExecutionState | None,
     ) -> None:
         active = candidate.status == WorkspaceStatus.ACTIVE.value
         desired_state = WorkspaceExecutionStatus.ACTIVE.value if active else WorkspaceExecutionStatus.INACTIVE.value
-        execution = await session.get(WorkspaceExecutionState, workspace.uuid)
         if execution is None:
             session.add(
                 WorkspaceExecutionState(
@@ -1060,7 +1083,6 @@ class DirectoryProjectionService:
                     desired_state_revision=candidate.projection_revision,
                 )
             )
-            await session.flush()
             return
         if execution.instance_uuid != self.instance_uuid or execution.source != WorkspaceExecutionSource.CLOUD.value:
             raise DirectoryProjectionUnavailableError('Directory execution state has an invalid owner')
@@ -1076,11 +1098,12 @@ class DirectoryProjectionService:
             raise DirectoryProjectionUnavailableError(
                 'Directory execution state has conflicting contents at one revision'
             )
+        if execution.desired_state_revision == candidate.projection_revision:
+            return
         execution.active_generation = candidate.execution_generation
         execution.state = desired_state
         execution.write_fenced = not active
         execution.desired_state_revision = candidate.projection_revision
-        await session.flush()
 
     async def _fence_absent_workspaces(self, session: Any, snapshot: DirectorySnapshot) -> None:
         included = {workspace.uuid for workspace in snapshot.workspaces}

@@ -5,7 +5,7 @@ import { useBlocker } from 'react-router-dom';
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import type { ReadingPosition } from './DocumentCanvas';
 import { toast } from 'sonner';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type {
   KnowledgeBaseFile,
   KnowledgeDocument,
@@ -155,10 +155,13 @@ export default function KBDoc({
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function list() {
       try {
-        const { files: rows } = await httpClient.getKnowledgeBaseFiles(kbId, {
-          workspaceUuid,
-          signal: controller.signal,
-        });
+        const { files: rows } = await backendClient.getKnowledgeBaseFiles(
+          kbId,
+          {
+            workspaceUuid,
+            signal: controller.signal,
+          },
+        );
         if (controller.signal.aborted) return;
         setFailed(false);
         openUploadedFile(rows);
@@ -187,7 +190,7 @@ export default function KBDoc({
   }, [files, onFiles]);
 
   async function rename(id: string, fileName: string) {
-    const { display_name } = await httpClient.renameKnowledgeBaseFile(
+    const { display_name } = await backendClient.renameKnowledgeBaseFile(
       kbId,
       id,
       fileName,
@@ -280,7 +283,7 @@ export default function KBDoc({
     if (!deleteTarget || !canDelete(deleteTarget) || deleting) return;
     setDeleting(true);
     try {
-      await httpClient.deleteKnowledgeBaseFile(kbId, deleteTarget.uuid, {
+      await backendClient.deleteKnowledgeBaseFile(kbId, deleteTarget.uuid, {
         workspaceUuid,
       });
       updateDraft(deleteTarget.uuid);

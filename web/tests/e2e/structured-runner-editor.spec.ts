@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 const contract = JSON.parse(
   readFileSync('tests/e2e/fixtures/runner-migration-contract.json', 'utf8'),
 );
-import { installLangBotApiMocks } from './fixtures/langbot-api';
+import {
+  installLangBotApiMocks,
+  pipelineMetadata,
+} from './fixtures/langbot-api';
 const canonical = contract.cases[0].plan.config;
 const outputSchema = contract.output_schema;
 const switchField = (page: Page, label: string) =>
@@ -216,6 +219,7 @@ for (const kind of ['json', 'prompt', 'prompt-omitted'] as const) {
     if (kind === 'json') await advancedRow.click();
     expect(JSON.parse(await editor.inputValue())).toEqual(edited);
     await editor.fill('{ invalid');
+    await expect(page.getByText(`${field} (JSON)`)).toHaveCount(1);
     await expect(
       page.getByRole('alert').filter({ hasText: `${field} (JSON)` }),
     ).toBeVisible();
@@ -239,5 +243,72 @@ for (const kind of ['json', 'prompt', 'prompt-omitted'] as const) {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(() => writes.length).toBe(2);
     expect(writes[1].config.ai.runner_config[id][field]).toEqual(edited);
+  });
+}
+
+for (const type of ['text', 'prompt-editor'] as const) {
+  test(`empty ${type} session prompt accepts plain instructions and preserves storage format`, async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { authenticated: true });
+    const id = 'plugin:langbot-team/LocalAgent/default';
+    const initial = type === 'text' ? '' : [];
+    const runner = pipelineMetadata(true).configs[0];
+    const stages = runner.stages.map((stage) =>
+      stage.name === id
+        ? {
+            ...stage,
+            config: [
+              {
+                name: 'session-prompt',
+                label: { en_US: 'Session prompt' },
+                type,
+                default: initial,
+              },
+            ],
+          }
+        : stage,
+    );
+    await page.route('**/api/v1/agents/_/metadata', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            runner_config: { ...runner, stages },
+            platform_tools: [],
+            workspace_operations: [],
+            host_tools: [],
+          },
+        },
+      }),
+    );
+    const agent = {
+      uuid: 'agent-prompt',
+      name: 'Test instructions',
+      kind: 'agent',
+      supported_event_patterns: ['*'],
+      config: {
+        runner: { id },
+        runner_config: { [id]: { 'session-prompt': initial } },
+      },
+    };
+    await page.route('**/api/v1/agents/agent-prompt', async (route) => {
+      if (route.request().method() === 'PUT')
+        Object.assign(agent, route.request().postDataJSON());
+      await route.fulfill({ json: { code: 0, data: { agent } } });
+    });
+    await page.goto('/home/agents?id=agent-prompt');
+    const editor = page.getByTestId('agent-instructions').locator('textarea');
+    await expect(editor).toHaveValue('');
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await expect(save).toBeDisabled();
+    const text = '[报告] 请用中文回答。';
+    await editor.fill(text);
+    await save.click();
+    await expect
+      .poll(() => agent.config.runner_config[id]['session-prompt'])
+      .toEqual(type === 'text' ? text : [{ role: 'system', content: text }]);
+    await page.reload();
+    await expect(editor).toHaveValue(text);
   });
 }

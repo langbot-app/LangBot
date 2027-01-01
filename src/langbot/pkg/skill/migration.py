@@ -16,7 +16,7 @@ from ..utils.bounded_executor import run_blocking_atomic
 from .database_repository import MAX_PUBLICATION_BYTES, DatabaseSkillRepository
 
 
-_DOMAIN = 'skills-filesystem-v1'
+MIGRATION_DOMAIN = 'skills-filesystem-v1'
 
 
 def _source_layout(root):
@@ -111,7 +111,7 @@ async def _migrate_store(ap, context, store, owner):
     )
 
 
-async def initialize_skill_migration(ap, *, source_required: bool = False):
+async def initialize_skill_migration(ap, *, source_required: bool = False, startup_metadata=None):
     """Discover only authenticated tenant namespaces; never infer unknown owners.
 
     A completed database checkpoint makes the old root unnecessary. An absent
@@ -135,8 +135,8 @@ async def initialize_skill_migration(ap, *, source_required: bool = False):
         )
         for binding in bindings
     ]
-    owners = [WorkspaceMigration(ap, context, _DOMAIN) for context in contexts]
-    checkpoints = [await owner.checkpoint() for owner in owners]
+    owners = [WorkspaceMigration(ap, context, MIGRATION_DOMAIN) for context in contexts]
+    checkpoints = [await owner.checkpoint(startup_metadata) for owner in owners]
     pending = [
         (context, owner, checkpoint)
         for context, owner, checkpoint in zip(contexts, owners, checkpoints, strict=True)
