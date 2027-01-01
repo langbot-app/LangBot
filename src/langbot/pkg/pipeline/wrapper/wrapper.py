@@ -58,6 +58,8 @@ class ResponseWrapper(stage.PipelineStage):
             else:
                 if query.resp_messages[-1].role == 'assistant':
                     result = query.resp_messages[-1]
+                    # An empty output after wrapping can be intentional (e.g. a plugin blocked the reply).
+                    object.__setattr__(query, '_response_wrapped', True)
                     session = await self.ap.sess_mgr.get_session(query)
 
                     reply_text = ''
@@ -124,10 +126,6 @@ class ResponseWrapper(stage.PipelineStage):
                         if 'activity-enabled' not in query.pipeline_config['output']['misc'] and query.pipeline_config[
                             'output'
                         ]['misc'].get('track-function-calls', False):
-                            query.resp_message_chain.append(
-                                platform_message.MessageChain([platform_message.Plain(text=reply_text)])
-                            )
-
                             event = events.NormalMessageResponded(
                                 launcher_type=query.launcher_type.value,
                                 launcher_id=query.launcher_id,
