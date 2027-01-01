@@ -464,8 +464,39 @@ test('the sidebar leads to one command with no credential and no pairing request
       .toBe(expected);
   }
 
+  async function checkWrap(width: number, expected: string) {
+    await page.setViewportSize({ width, height: 850 });
+    const actual = await command.evaluate((code) => {
+      const parts = [...code.querySelectorAll('span')].map((part) => {
+        const range = document.createRange();
+        range.selectNodeContents(part);
+        return {
+          word: part.textContent ?? '',
+          lines: range.getClientRects().length,
+        };
+      });
+      return {
+        command: code.textContent,
+        overflow: code.scrollWidth > code.clientWidth + 1,
+        wrapped: parts
+          .filter((part) => part.lines > 1)
+          .map((part) => part.word),
+      };
+    });
+    expect(actual.command).toBe(expected);
+    expect(actual.overflow).toBe(false);
+    if (width === 1440) expect(actual.wrapped).toEqual([]);
+    else {
+      expect(actual.wrapped.length).toBeGreaterThan(0);
+      expect(actual.wrapped.every((part) => part.startsWith('https://'))).toBe(
+        true,
+      );
+    }
+  }
+
   await page.getByRole('button', { name: 'macOS / Linux' }).click();
-  await expect(command).toHaveText(unix);
+  await checkWrap(1440, unix);
+  await checkWrap(375, unix);
   await expect(alternate).toBeHidden();
   await checkCopy('setup', unix);
   await disclosure.click();
@@ -475,7 +506,9 @@ test('the sidebar leads to one command with no credential and no pairing request
   await checkCopy('headless', unix + ' --no-browser');
   await checkCopy('setup', unix);
   await page.getByRole('button', { name: 'PowerShell' }).click();
-  await expect(command).toHaveText(windows);
+  await checkWrap(375, windows);
+  await checkWrap(1440, windows);
+  await checkCopy('setup', windows);
   await expect(alternate).toHaveText(windows + ' --no-browser');
   await page.getByRole('button', { name: 'CLI installed' }).click();
   await expect(command).toHaveText(installed);
@@ -504,10 +537,11 @@ test('the setup panel for another computer can collapse without changing connect
   await toggle.click();
   await expect(toggle).toHaveAccessibleName('Collapse');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByTestId('runtime-setup-command')).toHaveCSS(
-    'overflow-wrap',
-    'anywhere',
-  );
+  await expect(
+    page
+      .getByTestId('runtime-setup-command')
+      .getByText('--endpoint', { exact: true }),
+  ).toHaveCSS('white-space', 'nowrap');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByTestId('runtime-setup-command')).toHaveCount(0);

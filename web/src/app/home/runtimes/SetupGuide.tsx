@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronRight, Copy } from 'lucide-react';
 import { toast } from 'sonner';
@@ -40,10 +40,23 @@ export default function SetupGuide({ onManual }: { onManual: () => void }) {
       <div className="flex min-w-0 items-center gap-3 rounded-lg bg-muted/60 py-2.5 pl-4 pr-2.5">
         <code
           data-testid={'runtime-' + kind + '-command'}
-          className="min-w-0 flex-1 select-all text-sm leading-6 [overflow-wrap:anywhere]"
+          className="min-w-0 flex-1 select-all text-xs leading-6 sm:text-sm sm:leading-6"
           dir="ltr"
         >
-          {command}
+          {command.split(' ').map((argument, index) => (
+            <Fragment key={index}>
+              {index > 0 && ' '}
+              <span
+                className={
+                  /^"?https?:\/\//.test(argument)
+                    ? 'inline-block w-max max-w-full align-top [overflow-wrap:anywhere]'
+                    : 'whitespace-nowrap'
+                }
+              >
+                {argument}
+              </span>
+            </Fragment>
+          ))}
         </code>
         <Button
           size="icon"
