@@ -1434,6 +1434,11 @@ const enUS = {
       page: 'Go to',
     },
   },
+  runtimeMachines: {
+    tab: 'Runtimes',
+    location:
+      'Runs on {{target}}. Messages, attachments and authorized resources may reach this machine.',
+  },
   common: {
     settingsChanged:
       'Settings changed elsewhere. Your change was not saved. Review the latest settings before retrying.',
@@ -3268,6 +3273,8 @@ const enUS = {
     },
     installingRunner: 'Installing {{runner}}...',
     runnerInstallSuccess: '{{runner}} is installed and ready to select',
+    deprecatedCodingRunner:
+      'This coding plugin is deprecated. Your existing setup still works. Use lbctl Runtime for new connections.',
     selectedRunnerUnavailable: 'Selected runner is unavailable',
     selectedRunnerUnavailableDescription:
       '{{runner}} is not currently registered. Select another runner or restore its extension.',

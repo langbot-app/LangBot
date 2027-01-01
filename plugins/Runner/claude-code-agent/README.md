@@ -1,5 +1,7 @@
 # Claude Code Agent
 
+> **Deprecated.** Existing configurations and sessions remain available. The SDK path for launching coding tools will receive no new features. Use [lbctl Runtime](https://langbot.app/en/deploy/lbctl) for new connections.
+
 ## Overview
 
 Run Claude Code CLI as a LangBot Runner.

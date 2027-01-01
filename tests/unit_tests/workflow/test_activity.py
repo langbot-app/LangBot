@@ -10,14 +10,18 @@ from langbot.pkg.pipeline import activity
 from langbot.pkg.workflow.agents import run_agent
 from langbot.pkg.workflow.graph import validate
 from langbot.pkg.workflow.runtime import WorkflowRuntime
-from tests.unit_tests.test_pipeline_activity import setup
 from tests.unit_tests.workflow.test_flow import node, path
 
 
 @pytest.mark.parametrize('test_mode', [True, False])
 @pytest.mark.parametrize('deliver', [True, False])
 async def test_agent_ignores_legacy_activity_without_changing_answers(monkeypatch, test_mode, deliver):
-    ap, _, language = setup(monkeypatch, {'activity-enabled': True})
+    ap = SimpleNamespace()
+
+    async def unexpected_notice(*args, **kwargs):
+        pytest.fail('A workflow without Chat notices must not resolve a notice language')
+
+    monkeypatch.setattr(activity, 'get_workspace_language', unexpected_notice)
     runtime = WorkflowRuntime(
         ExecutionContext(instance_uuid='i', workspace_uuid='workspace-a', placement_generation=1), test=test_mode
     )
@@ -26,6 +30,8 @@ async def test_agent_ignores_legacy_activity_without_changing_answers(monkeypatc
         assert binding.processor_type == 'agent'
         assert not any(key.startswith('_activity_') for key in adapter_context)
         query = SimpleNamespace(**adapter_context, pipeline_config=None)
+        assert not activity.activity_enabled(query, 'tool')
+        assert not activity.activity_enabled(query, 'knowledge')
         await activity.notify_activity(ap, query, 'tool', 'search')
         await activity.notify_activity(ap, query, 'knowledge', 'Docs')
         yield SimpleNamespace(content='answer')
@@ -48,7 +54,6 @@ async def test_agent_ignores_legacy_activity_without_changing_answers(monkeypatc
     )
     assert result == 'answer'
     assert [str(chain) for chain in runtime.replies] == (['answer'] if deliver else [])
-    language.assert_not_awaited()
     assert not hasattr(runtime, 'notice_sender')
 
 

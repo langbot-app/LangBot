@@ -63,6 +63,8 @@ async def default_agent(ap, context) -> dict:
         runners = await ap.runner_registry.list_runners(context, bound_plugins=None)
     except Exception:
         runners = []
+    # A draft without an explicit target must never send work to a user's machine.
+    runners = [item for item in runners if not item.id.startswith('runtime:')]
     runner = next((item for item in runners if item.id == LOCAL_AGENT), runners[0] if runners else None)
     if runner is None:
         raise DraftError('No Agent runner is installed. Install langbot-team/LocalAgent first.')

@@ -935,6 +935,8 @@ async def execute_platform_tool(
     parameters: dict[str, typing.Any],
     message_chain: platform_message.MessageChain | None = None,
     before_delivery: typing.Callable[[], typing.Awaitable[None]] | None = None,
+    *,
+    require_delivery: bool = False,
 ) -> typing.Any:
     definition = PLATFORM_TOOLS_BY_NAME.get(tool_name)
     if definition is None:
@@ -1059,15 +1061,18 @@ async def execute_platform_tool(
 
             async def api_func(target_type, target_id, message):
                 chain = await reply_streams.prepare_reply(message)
-                if chain is None and before_delivery is not None:
-                    await before_delivery()
-                if chain is not None:
-                    return await deliver(
-                        bot.adapter.reply_message,
-                        message_source=reply_streams.source,
-                        message=chain,
-                        quote_origin=reply_streams.policy_query._message_policy.quote_origin,
-                    )
+                if chain is None:
+                    if require_delivery:
+                        raise PermissionError('Reply suppressed by message policy')
+                    if before_delivery is not None:
+                        await before_delivery()
+                    return None
+                return await deliver(
+                    bot.adapter.reply_message,
+                    message_source=reply_streams.source,
+                    message=chain,
+                    quote_origin=reply_streams.policy_query._message_policy.quote_origin,
+                )
 
         if (
             definition.name == 'event_reply'

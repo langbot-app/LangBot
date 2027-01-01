@@ -32,6 +32,8 @@ class ApiKey(Base):
         sqlalchemy.ForeignKey('users.uuid', ondelete='SET NULL'),
         nullable=True,
     )
+    # Non-null slots belong exclusively to the runtime handshake.
+    runtime_id = sqlalchemy.Column(sqlalchemy.String(63), nullable=True)
     name = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
     key_hash = sqlalchemy.Column(sqlalchemy.String(64), nullable=False)
     scopes = sqlalchemy.Column(sqlalchemy.JSON, nullable=False, default=list, server_default='[]')
@@ -52,6 +54,7 @@ class ApiKey(Base):
     )
 
     __table_args__ = (
+        sqlalchemy.Index('uq_api_keys_runtime', 'workspace_uuid', 'runtime_id', unique=True),
         sqlalchemy.Index('uq_api_keys_uuid', 'uuid', unique=True),
         # Authentication begins with the presented secret, before a Workspace
         # can be trusted, so hashes remain globally unique.

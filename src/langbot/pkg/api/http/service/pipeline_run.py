@@ -11,6 +11,8 @@ from langbot_plugin.api.entities.builtin.provider.session import LauncherTypes
 
 from ..authz import Permission, require_permission
 from ..context import ExecutionContext, RequestContext
+from ....agent.runner.config_resolver import RunnerConfigResolver
+from ....agent.runner.runtime_access import require_runtime_access
 from ....utils import constants
 from ....workspace.errors import WorkspaceNotFoundError
 
@@ -20,9 +22,11 @@ async def run_pipeline(ap, context: RequestContext, pipeline_uuid: str, text: st
     require_permission(context, Permission.RUNTIME_OPERATE)
     if not isinstance(text, str) or not text.strip() or len(text) > 100_000:
         raise ValueError('message must contain 1..100000 characters')
-    if await ap.pipeline_service.get_pipeline(context, pipeline_uuid) is None:
+    pipeline = await ap.pipeline_service.get_pipeline(context, pipeline_uuid)
+    if pipeline is None:
         raise WorkspaceNotFoundError('Pipeline not found')
 
+    await require_runtime_access(ap, context, RunnerConfigResolver.resolve_runner_id(pipeline.get('config')))
     bot = await ap.platform_mgr.get_websocket_proxy_bot(context)
     adapter = bot.adapter
     session_id = str(uuid.uuid4())

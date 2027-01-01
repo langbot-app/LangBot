@@ -350,6 +350,16 @@ async def _assert_merged_schema_and_data(engine, source):
             assert (await conn.exec_driver_sql('PRAGMA foreign_key_check')).all() == []
 
 
+async def _load_historical_schema(engine, source):
+    fixture = json.loads((FIXTURES / f'{source}_schema.json').read_text())
+    async with engine.begin() as conn:
+        for statement in fixture['dialects'][engine.dialect.name]:
+            await conn.exec_driver_sql(statement)
+    # Execute the published ancestors; never stamp an empty or current schema.
+    await run_alembic_upgrade(engine, fixture['revision'])
+    assert await get_alembic_current(engine) == fixture['revision']
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ('source', 'checkpoint'),
@@ -365,13 +375,7 @@ async def _assert_merged_schema_and_data(engine, source):
 @pytest.mark.contract('migration_history')
 async def test_historical_schema_and_populated_branch_upgrade(convergence_engine, source, checkpoint):
     engine = convergence_engine
-    fixture = json.loads((FIXTURES / f'{source}_schema.json').read_text())
-    async with engine.begin() as conn:
-        for statement in fixture['dialects'][engine.dialect.name]:
-            await conn.exec_driver_sql(statement)
-    # Execute the published ancestors; never stamp an empty or current schema.
-    await run_alembic_upgrade(engine, fixture['revision'])
-    assert await get_alembic_current(engine) == fixture['revision']
+    await _load_historical_schema(engine, source)
     async with engine.connect() as conn:
         tables = await conn.run_sync(lambda sync: set(sa.inspect(sync).get_table_names()))
         if source == 'master':
@@ -774,3 +778,54 @@ async def test_model_flags_roundtrip_preserves_workspace_settings(convergence_en
                 expected = [dict(row, abilities=[]) for row in expected]
             assert actual == expected
             assert await bindings(conn) == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.contract('migration_history')
+async def test_runtime_and_model_branches_restore_each_pre_merge_release(convergence_engine):
+    engine = convergence_engine
+    await _load_historical_schema(engine, 'master')
+    await _seed_common(engine)
+    await _seed_branch_data(engine, 'master')
+    await run_alembic_upgrade(engine, '0082_runtime_pairing')
+    keys = Base.metadata.tables['api_keys']
+    devices = Base.metadata.tables['execution_runtimes']
+    slot = dict(workspace_uuid=WORKSPACE, runtime_id='desk', name='Desk')
+    async with engine.begin() as conn:
+        await conn.execute(devices.insert().values(**slot, owner_uuid=ACCOUNT, paired=True, shared=False))
+        await conn.execute(keys.insert().values(**slot, key_hash='fixture', scopes=['runtime.operate']))
+    await run_alembic_upgrade(engine)
+    await _assert_merged_schema_and_data(engine, 'master')
+
+    # Targeting a parent directly leaves both parents as heads. Name the branch to remove.
+    remove_runtime = '0082_runtime_pairing@0081_editor_revisions'
+    for target in ('0081_editor_revisions', remove_runtime):
+        with pytest.raises(RuntimeError, match='Revoke paired runtime credentials'):
+            await run_alembic_downgrade(engine, target)
+        # Even if the model downgrade ran first, the guard must leave the single head intact.
+        await _assert_merged_schema_and_data(engine, 'master')
+        async with engine.connect() as conn:
+            assert await conn.scalar(sa.select(devices.c.owner_uuid)) == ACCOUNT
+            assert (await conn.execute(sa.select(keys.c.runtime_id, keys.c.status))).one() == ('desk', 'active')
+
+    await run_alembic_downgrade(engine, '0082_drop_model_abilities@0081_editor_revisions')
+    assert await get_alembic_current(engine) == '0082_runtime_pairing'
+    async with engine.connect() as conn:
+        assert await conn.scalar(sa.text('SELECT count(abilities) FROM llm_models')) == 1
+        assert await conn.scalar(sa.select(devices.c.owner_uuid)) == ACCOUNT
+    await run_alembic_upgrade(engine)
+    async with engine.begin() as conn:
+        await conn.execute(keys.update().where(keys.c.runtime_id == 'desk').values(status='revoked'))
+    await run_alembic_downgrade(engine, remove_runtime)
+    assert await get_alembic_current(engine) == '0082_drop_model_abilities'
+    async with engine.connect() as conn:
+        assert not await conn.run_sync(lambda sync: sa.inspect(sync).has_table('execution_runtimes'))
+        assert 'runtime_id' not in await conn.run_sync(
+            lambda sync: {c['name'] for c in sa.inspect(sync).get_columns('api_keys')}
+        )
+        assert await conn.scalar(sa.select(keys.c.status)) == 'revoked'
+    await run_alembic_upgrade(engine)
+    await _assert_merged_schema_and_data(engine, 'master')
+    async with engine.connect() as conn:
+        assert (await conn.execute(sa.select(keys.c.runtime_id, keys.c.status))).one() == (None, 'revoked')
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(devices)) == 0

@@ -1,0 +1,63 @@
+id: lbctl-runtime-skill-discovery
+title: "The lbctl Runtime lists and reads a Chat-authorized skill"
+mode: agent-browser
+area: pipeline
+type: regression
+priority: p1
+risk: medium
+ci_eligible: false
+tags:
+  - lbctl-runtime
+  - pipeline
+  - debug-chat
+  - skills
+skills:
+  - langbot-env-setup
+  - langbot-testing
+env:
+  - LANGBOT_FRONTEND_URL
+  - LANGBOT_BACKEND_URL
+  - LANGBOT_LBCTL_RUNNER_ID
+env_any:
+  - LANGBOT_LBCTL_PIPELINE_URL|LANGBOT_LBCTL_PIPELINE_NAME
+automation: scripts/e2e/pipeline-debug-chat.mjs
+automation_env:
+  - LANGBOT_BACKEND_LOG
+  - LANGBOT_FRONTEND_URL
+  - LANGBOT_BACKEND_URL
+  - LANGBOT_BROWSER_PROFILE
+  - LANGBOT_CHROMIUM_EXECUTABLE
+  - LANGBOT_LBCTL_RUNNER_ID
+automation_env_any:
+  - LANGBOT_LBCTL_PIPELINE_URL|LANGBOT_LBCTL_PIPELINE_NAME
+automation_pipeline_url_env: LANGBOT_LBCTL_PIPELINE_URL
+automation_pipeline_name_env: LANGBOT_LBCTL_PIPELINE_NAME
+automation_expected_runner_id: "$LANGBOT_LBCTL_RUNNER_ID"
+automation_response_timeout_ms: "540000"
+automation_prompt: "Use lbctl run skill list to find qa-runtime-discovery. If visible, read it with lbctl run skill read qa-runtime-discovery. Return only the verification marker found in its instructions. Never print credentials."
+automation_expected_text: "LBCTL_SKILL_VISIBLE_7301"
+preconditions:
+  - "An approved lbctl Runtime is online and the dedicated QA Chat selects the exact LANGBOT_LBCTL_RUNNER_ID."
+  - "Bind the harmless qa-runtime-discovery skill whose instructions contain LBCTL_SKILL_VISIBLE_7301. Exclude a second QA skill for the visibility check."
+  - "Start a clean conversation so the expected marker is absent from the history and prompt."
+steps:
+  - "Check the saved Chat Runner and its explicit Skill selection in the WebUI."
+  - "Use Debug Chat to ask for the verification marker from qa-runtime-discovery."
+  - "Inspect the list and read operations for the same run and compare with the authorized bindings."
+checks:
+  - "Check the reply for LBCTL_SKILL_VISIBLE_7301. Separately inspect the local CLI list receipt for the absence of the unbound skill. Core access logs carry operation names only."
+  - "The run evidence contains skill.list followed by skill.read for qa-runtime-discovery. An echoed marker or empty list alone cannot pass."
+evidence_required:
+  - ui
+  - screenshot
+  - console
+  - network
+  - backend_log
+  - api_diagnostic
+failure_patterns:
+  - "runtime.disconnected"
+  - "runtime.error"
+  - "runner.timeout"
+diagnostics:
+  - "Check the selected Workspace and its exact runtime node and harness. Treat missing registration or missing local authorization as blocked."
+  - "Redact credentials, prompts outside this QA case and private file paths before attaching evidence."

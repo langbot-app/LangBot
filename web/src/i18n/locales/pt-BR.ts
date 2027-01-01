@@ -1472,6 +1472,11 @@ const ptBR = {
       page: 'Ir para',
     },
   },
+  runtimeMachines: {
+    tab: 'Ambientes de execução',
+    location:
+      'Execução em {{target}}. Mensagens, anexos e recursos autorizados podem ser enviados para esta máquina.',
+  },
   common: {
     settingsChanged:
       'As configurações foram alteradas em outro lugar. Sua alteração não foi salva. Confira a versão atual antes de tentar novamente.',
@@ -3339,6 +3344,8 @@ const ptBR = {
     installingRunner: 'Instalando {{runner}}...',
     runnerInstallSuccess:
       '{{runner}} está instalado e pronto para ser selecionado',
+    deprecatedCodingRunner:
+      'Este plugin de programação está obsoleto. As configurações atuais continuam funcionando. Use o lbctl Runtime para novas conexões.',
     selectedRunnerUnavailable: 'O Runner selecionado está indisponível',
     selectedRunnerUnavailableDescription:
       '{{runner}} não está registrado no momento. Selecione outro Runner ou restaure a extensão dele.',
