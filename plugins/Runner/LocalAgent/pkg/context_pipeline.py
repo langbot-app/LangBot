@@ -180,6 +180,11 @@ class ContextBudget:
 
         result = cls.from_config(config, window_tokens=window, max_output_tokens=host_max_output_tokens)
         floor = hints.get("min_output_tokens")
+        if hints.get("request_budget_supported") is True and not (type(floor) is int and floor > 0):
+            # A negotiated call must leave room for at least one output token, even
+            # when the provider specifies no separate reasoning minimum. This is
+            # an input-admission floor, not the dynamically negotiated output cap.
+            floor = 1
         if result.enabled and type(floor) is int and floor > 0:
             # Zero is an automatic reserve, not a target of zero to round up.
             # Reserve the provider minimum against input in both modes, without
@@ -669,6 +674,10 @@ class ContextAssembler:
             messages, cursors = await self._get_history_messages(checkpoint)
             return checkpoint, messages, cursors
 
+    @property
+    def auto_retrieve_enabled(self) -> bool:
+        return self.ctx.config.get("knowledge-auto-retrieve") is not False
+
     async def load_optional_chunks(self) -> list[RagChunk]:
         # Only the Host can identify an eligible schedule and isolate its query
         # from the assignment protocol. Never turn it into a second user message.
@@ -807,7 +816,7 @@ class ContextAssembler:
 
     async def _retrieve_rag_chunks(self, query_text: str) -> list[RagChunk]:
         with perf.span("agent.retrieval"):
-            if not query_text or self.ctx.config.get("knowledge-auto-retrieve") is False:
+            if not query_text or not self.auto_retrieve_enabled:
                 return []
             allowed_kb_ids = {kb.kb_id for kb in self.api.get_allowed_knowledge_bases() if "retrieve" in kb.operations}
             kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)

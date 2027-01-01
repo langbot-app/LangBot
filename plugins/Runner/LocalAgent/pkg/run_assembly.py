@@ -170,7 +170,7 @@ class AgentRunAssembler:
         )
         # The disabled-window path retains its original concurrent retrieval. A budgeted run
         # waits until a candidate's required messages and tool schemas can actually be counted.
-        allow_optional = CandidateToolPresentation.injection_percent > 0
+        allow_optional = CandidateToolPresentation.injection_percent > 0 and source.auto_retrieve_enabled
         defer_retrieval = bool(self.ctx.config.get("knowledge-bases")) and any(b.enabled for b in budgets.values())
         present_tools = CandidateToolPresentation(
             self.ctx,

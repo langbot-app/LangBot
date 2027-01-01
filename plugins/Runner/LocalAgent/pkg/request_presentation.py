@@ -9,7 +9,7 @@ from langbot_plugin.api.entities.builtin.provider.message import Message
 from pkg.context_pipeline import ContextCompactor, ContextFrame, ContextTokenCounterRequiredError
 from pkg.messages import build_rag_context_message, build_skills_system_message, normalize_provider_message_roles
 from pkg.rag import format_rag_chunks, prune_redundant_memory_records
-from pkg.workspace_tools import PROGRESSIVE_GUIDANCE, format_domains_overview
+from pkg.workspace_tools import format_domains_overview
 
 _DISCOVERY_OVERHEAD_DIVISOR = 8
 # For a single operation, progressive disclosure forces search + describe + call
@@ -87,7 +87,7 @@ class CandidateToolPresentation:
             progressive = manager.mode == "progressive" and complete
             if len(choices) > 1 and manager.mode == "progressive" and not progressive:
                 continue
-            shown = _guidance(base, PROGRESSIVE_GUIDANCE if progressive else None)
+            shown = _guidance(base, manager.progressive_guidance if progressive else None)
             projections.append((manager, funcs, shown, progressive, complete))
         # A cheap schema is not a saving if it loses an authorized route. If
         # neither projection is complete, keep the existing restricted direct view.

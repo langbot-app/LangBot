@@ -185,6 +185,9 @@ class WorkspaceToolsManager:
         self.mode = mode
         self.tools = tools
         self._tool_names = {tool.name for tool in tools}
+        # Canonical discovery role -> exposed name. An ordinary tool keeps its
+        # original name; only the workspace route may acquire an alias.
+        self._discovery_names = {tool.name: tool.name for tool in tools} if mode == "progressive" else {}
         self._tool_name_to_op_id = dict(tool_name_to_op_id or {})
 
     @classmethod
@@ -347,14 +350,24 @@ class WorkspaceToolsManager:
         Rule: 工具名不能和宿主工具、平台工具、MCP 工具冲突，冲突时以原有工具为准，并记录 warning。
         """
         filtered_tools: list[LLMTool] = []
+        taken = self._tool_names | existing_tool_names
         for tool in self.tools:
             if tool.name in existing_tool_names:
                 logger.warning(
                     "Workspace tool '%s' conflicts with existing tool; keeping existing tool",
                     tool.name,
                 )
-            else:
-                filtered_tools.append(tool)
+                if self.mode != "progressive":
+                    continue
+                # Keep the entire discovery path usable even when an ordinary
+                # tool shadows a direct operation AND one of the discovery tools.
+                suffix = 2
+                while (alias := f"{tool.name}_{suffix}") in taken:
+                    suffix += 1
+                self._discovery_names[tool.name] = alias
+                taken.add(alias)
+                tool = tool.model_copy(update={"name": alias})
+            filtered_tools.append(tool)
         self.tools = filtered_tools
         self._tool_names = {t.name for t in filtered_tools}
 
@@ -362,8 +375,16 @@ class WorkspaceToolsManager:
         """Check actual dispatch routes after conflicts and model capability projection."""
         owned = self._tool_names & visible
         if self.mode == "progressive":
-            return {"workspace_search", "workspace_describe", "workspace_call"} <= owned
+            return set(self._discovery_names.values()) <= owned
         return self.operations_by_id.keys() <= {self._tool_name_to_op_id[name] for name in owned}
+
+    @property
+    def progressive_guidance(self) -> str:
+        note = PROGRESSIVE_GUIDANCE
+        for role, name in self._discovery_names.items():
+            if name != role:
+                note = note.replace(f"`{role}`", f"`{name}`")
+        return note
 
     def build_system_message(self) -> Message | None:
         """Build system prompt message for progressive mode.
@@ -376,9 +397,9 @@ class WorkspaceToolsManager:
 
         overview = format_domains_overview(self.domains, max_chars=1500)
         if overview:
-            content = f"{PROGRESSIVE_GUIDANCE}\n\n{overview}"
+            content = f"{self.progressive_guidance}\n\n{overview}"
         else:
-            content = PROGRESSIVE_GUIDANCE
+            content = self.progressive_guidance
 
         return Message(role="system", content=content)
 
@@ -451,14 +472,14 @@ class WorkspaceToolsManager:
     ) -> Any:
         """Execute a workspace tool call."""
         if self.mode == "progressive":
-            if tool_name == "workspace_search":
+            if tool_name == self._discovery_names["workspace_search"]:
                 res = self.execute_search(**parameters)
                 return self._truncate_if_needed(res, max_result_chars)
-            elif tool_name == "workspace_describe":
+            elif tool_name == self._discovery_names["workspace_describe"]:
                 op_id = parameters.get("operation_id", "")
                 res = self.execute_describe(operation_id=op_id)
                 return self._truncate_if_needed(res, max_result_chars)
-            elif tool_name == "workspace_call":
+            elif tool_name == self._discovery_names["workspace_call"]:
                 op_id = parameters.get("operation_id", "")
                 raw_args = parameters.get("arguments", {})
                 if isinstance(raw_args, str):
