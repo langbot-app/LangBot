@@ -1,8 +1,6 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  ChevronDown,
   Laptop,
   Monitor,
   Pencil,
@@ -52,81 +50,38 @@ function Programs({
 }) {
   const { t } = useTranslation();
   const programs = programList(item);
-  const [showAll, setShowAll] = useState(false);
-  const missing = programs.filter((program) => program.status === 'missing');
-  const showMissing = showAll || programs.length === missing.length;
+  if (!programs.length) return null;
   return (
-    <>
-      <ul className="divide-y">
-        {programs.map(({ id, name, status }) => {
-          if (!showMissing && status === 'missing') return null;
-          const available = status === 'approved' && item.online;
-          const command = item.paired
-            ? `lbctl runtime trust ${id} --profile default`
-            : `lbctl runtime trust ${id}`;
-          return (
-            <li
-              key={id}
-              className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5"
-            >
-              <div className="min-w-0 flex-1 basis-40">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="break-all text-sm font-medium">{name}</span>
-                  <span
-                    className={
-                      available
-                        ? 'text-xs text-emerald-700 dark:text-emerald-400'
-                        : 'text-xs text-muted-foreground'
-                    }
-                  >
-                    {t(`runtimeMachines.${status}`)}
-                  </span>
-                </div>
-                {item.online &&
-                  status === 'unapproved' &&
-                  (item.mine || item.runtime_id === 'local') && (
-                    <p className="mt-1 break-words text-xs text-muted-foreground">
-                      {t('runtimeMachines.trust', { command })}
-                    </p>
-                  )}
-              </div>
-              {available && canCreate && (
-                <Button asChild size="sm" variant="outline">
-                  <Link
-                    to={
-                      '/home/agents?id=new&runner=' +
-                      encodeURIComponent(`runtime:${item.runtime_id}/${id}`)
-                    }
-                    aria-label={t('runtimeMachines.create') + ' · ' + name}
-                  >
-                    <Plus />
-                    {t('runtimeMachines.create')}
-                  </Link>
-                </Button>
+    <ul className="flex flex-wrap gap-2 border-t p-4 sm:px-5">
+      {programs.map(({ id, name, status }) => (
+        <li key={id}>
+          {status === 'approved' && item.online && canCreate ? (
+            <Button asChild size="sm" variant="outline">
+              <Link
+                to={
+                  '/home/agents?id=new&runner=' +
+                  encodeURIComponent(`runtime:${item.runtime_id}/${id}`)
+                }
+                title={t('runtimeMachines.create')}
+                aria-label={t('runtimeMachines.create') + ' · ' + name}
+              >
+                {name}
+                <Plus className="size-3.5 text-blue-500" />
+              </Link>
+            </Button>
+          ) : (
+            <span className="inline-flex min-h-8 flex-wrap items-center gap-2 rounded-md bg-muted px-3 text-sm">
+              {name}
+              {status !== 'approved' && (
+                <span className="text-xs text-muted-foreground">
+                  {t(`runtimeMachines.${status}`)}
+                </span>
               )}
-            </li>
-          );
-        })}
-      </ul>
-      {item.mine &&
-        item.paired &&
-        item.online &&
-        programs.some((program) => program.status === 'unapproved') && (
-          <p className="px-4 pb-3 text-xs text-muted-foreground sm:px-5">
-            {t('runtimeMachines.profileHint')}
-          </p>
-        )}
-      {missing.length > 0 && missing.length !== programs.length && (
-        <button
-          className="inline-flex items-center gap-1 px-4 pb-3 text-xs text-muted-foreground hover:text-foreground sm:px-5"
-          aria-expanded={showAll}
-          onClick={() => setShowAll(!showAll)}
-        >
-          <ChevronDown className={showAll ? 'size-4 rotate-180' : 'size-4'} />
-          {t('runtimeMachines.missing')} ({missing.length})
-        </button>
-      )}
-    </>
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -152,7 +107,7 @@ export default function RuntimeCard({
       aria-label={item.name}
       className="min-w-0 overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm"
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 p-4 sm:px-5">
+      <header className="flex flex-wrap items-center justify-between gap-3 bg-muted/30 p-4 sm:px-5">
         <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
           <span className="rounded-lg border bg-background p-2">
             <Icon className="size-5" />
@@ -196,7 +151,7 @@ export default function RuntimeCard({
               {item.lbctl_version && (
                 <span className="break-all">lbctl {item.lbctl_version}</span>
               )}
-              {last && Number.isFinite(last.getTime()) && (
+              {!item.online && last && Number.isFinite(last.getTime()) && (
                 <span>
                   {t('runtimeMachines.lastSeen', {
                     time: last.toLocaleString(uiLocale()),
@@ -243,28 +198,14 @@ export default function RuntimeCard({
           </div>
         )}
       </header>
-      {active && !item.online && (
-        <p className="px-4 pt-3 text-sm text-muted-foreground sm:px-5">
-          {t('runtimeMachines.offlineHint')}{' '}
-          {item.mine && item.paired && (
-            <>
-              <code>lbctl runtime connect --profile default</code>{' '}
-              {t('runtimeMachines.profileHint')}
-            </>
-          )}
-          {native && <code>lbctl status</code>}
-        </p>
+      {active && <Programs item={item} canCreate={canCreate} />}
+      {(item.agents.length > 0 ||
+        item.pipelines.length > 0 ||
+        item.active_runs > 0) && (
+        <footer className="border-t px-4 py-3 sm:px-5">
+          <RuntimeBindings item={item} />
+        </footer>
       )}
-      {active &&
-        (item.online ||
-          item.detected.length > 0 ||
-          item.missing_adapters.length > 0 ||
-          item.harnesses.length > 0) && (
-          <Programs item={item} canCreate={canCreate} />
-        )}
-      <footer className="border-t px-4 py-3 sm:px-5">
-        <RuntimeBindings item={item} />
-      </footer>
     </article>
   );
 }

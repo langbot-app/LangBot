@@ -1464,37 +1464,18 @@ const esES = {
   },
   runtimeMachines: {
     connect: 'Conectar equipo',
-    setup: 'Ejecuta este comando en el equipo que quieres conectar',
-    setupHint:
-      'LangBot CLI detecta los programas locales y se inicia en segundo plano de forma predeterminada al iniciar sesión.',
     installed: 'CLI instalada',
     headless: 'Sin navegador',
-    otherBrowser:
-      'Abre el enlace de la terminal en otro dispositivo. Inicia sesión, comprueba el código y elige los programas.',
-    browser:
-      'Se abrirá el navegador. Inicia sesión, comprueba el código de la terminal y elige los programas.',
     foreground: 'Solo en primer plano',
     manual: 'Usar código de un solo uso',
-    verify:
-      'Continúa solo si iniciaste la conexión y el código coincide con el de la terminal.',
-    programs: 'Programas permitidos',
-    prepare:
-      'Al marcar esta opción se instalará el adaptador necesario para tu usuario.',
-    none: 'No se detectaron programas compatibles. Puedes conectar el equipo ahora y añadirlos después.',
-    confirm: 'Conectar y autorizar',
-    only: 'Solo conectar',
+    confirm: 'Conectar y activar programas locales',
     deny: 'Rechazar',
-    approvedHint:
-      'Aprobado. Comprueba el inicio en la terminal y crea un agente cuando el equipo esté en línea.',
-    denied: 'Conexión rechazada. No se autorizó ningún programa.',
-    invalid:
-      'Solicitud no disponible. Comprueba la terminal y vuelve a ejecutar lbctl setup si es necesario.',
-    forbidden:
-      'Inicia sesión con una cuenta que pueda gestionar los entornos de ejecución o cambia de espacio de trabajo.',
+    approvedHint: 'Conexión aprobada',
+    denied: 'Conexión rechazada',
+    invalid: 'Enlace no disponible',
+    forbidden: 'Sin permiso para conectar a este espacio de trabajo',
     open: 'Ver entornos',
     tab: 'Entornos de ejecución',
-    description:
-      'Conecta tu equipo o un servidor del equipo y crea agentes con los programas que autorices.',
     empty: 'Aún no hay equipos conectados o vinculados.',
     pair: 'Vincular equipo',
     revoke: 'Desvincular',
@@ -1505,13 +1486,7 @@ const esES = {
     offline: 'Sin conexión',
     paired: 'Vinculado',
     lastSeen: 'Última conexión {{time}}',
-    approved: 'Autorizado',
     unapproved: 'Instalado sin autorización',
-    missing: 'No detectado',
-    trustHint:
-      'Usa un equipo y una cuenta del sistema de confianza. Los agentes usan los permisos de esa cuenta.',
-    commandHint:
-      'Ejecuta este comando en {{id}}. No lo compartas. Al cerrar la ventana se invalida el código sin usar.',
     copy: 'Copiar comando',
     remaining: 'El comando de un solo uso caduca en {{time}}',
     cancelPair: 'Cancelar vinculación',
@@ -1533,22 +1508,10 @@ const esES = {
     private: 'Personal',
     shared: 'Compartido',
     share: 'Compartir con el espacio de trabajo',
-    privateHint:
-      'Solo tú puedes configurar agentes y flujos para usar este equipo. Los eventos del espacio pueden activarlos.',
-    sharedHint:
-      'Los miembros con permisos de edición pueden configurar agentes y flujos para ejecutarse aquí.',
     pending: 'Esperando vinculación',
     revoked: 'Revocado',
     expiredStatus: 'Vinculación caducada',
     adapter: 'Falta el adaptador',
-    profileHint:
-      'Si elegiste un nombre de perfil al vincular el equipo, sustituye default por ese nombre.',
-    offlineHint:
-      'Las asignaciones se conservan. Las tareas no cambian de equipo. Comprueba la conexión local.',
-    trust:
-      'Revisa el acceso en el equipo con {{command}} y añade --yes para autorizarlo.',
-    choose:
-      'Comprueba las rutas y los argumentos en la terminal. Introduce los ID de los programas o pulsa Intro para vincular sin autorizar.',
     impact: 'Agentes {{agents}} · Flujos {{pipelines}} · En curso {{runs}}',
     create: 'Crear agente',
     location:

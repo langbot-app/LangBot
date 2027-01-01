@@ -1436,37 +1436,18 @@ const enUS = {
   },
   runtimeMachines: {
     connect: 'Connect computer',
-    setup: 'Run this command on the computer you want to connect',
-    setupHint:
-      'LangBot CLI detects local programs and starts in the background on sign-in by default.',
     installed: 'CLI installed',
     headless: 'No browser',
-    otherBrowser:
-      'Open the link printed in the terminal on another device. Sign in, check the code and choose programs.',
-    browser:
-      'Your browser will open. Sign in, check the code and choose which programs to allow.',
     foreground: 'Run in foreground only',
     manual: 'Use a one-time code',
-    verify:
-      'Continue only if you started setup yourself and this code matches your terminal.',
-    programs: 'Programs to allow',
-    prepare:
-      'Selecting this also installs the required adapter for your user account.',
-    none: 'No supported programs detected. You can connect this computer now and add programs later.',
-    confirm: 'Connect and authorize',
-    only: 'Connect without programs',
+    confirm: 'Connect and enable local programs',
     deny: 'Decline',
-    approvedHint:
-      'Approved. Check the terminal for startup status, then create an agent once the computer is online.',
-    denied: 'Connection declined. No programs were authorized.',
-    invalid:
-      'This request is unavailable. Check the terminal and run lbctl setup again if needed.',
-    forbidden:
-      'Sign in with an account that can manage runtimes in this workspace or switch workspaces.',
+    approvedHint: 'Connection approved',
+    denied: 'Connection declined',
+    invalid: 'Link unavailable',
+    forbidden: 'No permission to connect to this workspace',
     open: 'View runtimes',
     tab: 'Runtimes',
-    description:
-      'Connect your computer or a team server and create agents using the programs you approve there.',
     empty: 'No runtimes connected or paired yet.',
     pair: 'Pair runtime',
     revoke: 'Revoke',
@@ -1477,13 +1458,7 @@ const enUS = {
     offline: 'Offline',
     paired: 'Paired',
     lastSeen: 'Last connected {{time}}',
-    approved: 'Authorized',
     unapproved: 'Installed, not authorized',
-    missing: 'Not detected',
-    trustHint:
-      'Use a trusted machine and OS account. Agents run with that account’s permissions.',
-    commandHint:
-      'Run this command on {{id}}. Keep it private. Closing this dialog invalidates the unused code.',
     copy: 'Copy command',
     remaining: 'One-time command expires in {{time}}',
     cancelPair: 'Cancel pairing',
@@ -1503,22 +1478,10 @@ const enUS = {
     private: 'Personal',
     shared: 'Shared',
     share: 'Share with workspace',
-    privateHint:
-      'Only you can configure agents and pipelines to use this machine. Workspace events can still trigger them.',
-    sharedHint:
-      'Members with editing access can configure agents and pipelines to run on this machine.',
     pending: 'Awaiting pairing',
     revoked: 'Revoked',
     expiredStatus: 'Pairing expired',
     adapter: 'Adapter missing',
-    profileHint:
-      'For a named profile, replace default with the profile you chose when pairing.',
-    offlineHint:
-      'Bindings are retained. Jobs stay on this machine. Check the connection there.',
-    trust:
-      'Preview access on the machine with {{command}}, then add --yes to approve.',
-    choose:
-      'Review the paths and arguments in the terminal. Enter program IDs to approve, or press Enter to pair only.',
     impact:
       'Agents {{agents}} · Pipelines {{pipelines}} · Active runs {{runs}}',
     create: 'Create agent',

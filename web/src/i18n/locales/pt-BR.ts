@@ -1474,37 +1474,18 @@ const ptBR = {
   },
   runtimeMachines: {
     connect: 'Conectar computador',
-    setup: 'Execute este comando no computador que deseja conectar',
-    setupHint:
-      'Por padrão, a CLI do LangBot detecta os programas locais e é executada em segundo plano ao entrar.',
     installed: 'CLI instalada',
     headless: 'Sem navegador',
-    otherBrowser:
-      'Abra o link do terminal em outro dispositivo. Entre, confira o código e escolha os programas.',
-    browser:
-      'O navegador será aberto. Entre, confira o código do terminal e escolha os programas.',
     foreground: 'Apenas em primeiro plano',
     manual: 'Usar código de uso único',
-    verify:
-      'Continue apenas se você iniciou a conexão e o código confere com o do terminal.',
-    programs: 'Programas permitidos',
-    prepare:
-      'Ao selecionar, o adaptador necessário será instalado para seu usuário.',
-    none: 'Nenhum programa compatível encontrado. Conecte o computador agora e adicione os programas depois.',
-    confirm: 'Conectar e autorizar',
-    only: 'Apenas conectar',
+    confirm: 'Conectar e ativar programas locais',
     deny: 'Recusar',
-    approvedHint:
-      'Aprovado. Confira a inicialização no terminal e crie um agente quando o computador estiver online.',
-    denied: 'Conexão recusada. Nenhum programa foi autorizado.',
-    invalid:
-      'Solicitação indisponível. Confira o terminal e execute lbctl setup novamente se necessário.',
-    forbidden:
-      'Entre com uma conta que possa gerenciar os ambientes de execução ou troque de espaço de trabalho.',
+    approvedHint: 'Conexão aprovada',
+    denied: 'Conexão recusada',
+    invalid: 'Link indisponível',
+    forbidden: 'Sem permissão para conectar a este espaço de trabalho',
     open: 'Ver ambientes',
     tab: 'Ambientes de execução',
-    description:
-      'Conecte seu computador ou um servidor da equipe e crie agentes com os programas que você autorizar.',
     empty: 'Nenhuma máquina conectada ou vinculada.',
     pair: 'Parear ambiente',
     revoke: 'Desvincular',
@@ -1515,13 +1496,7 @@ const ptBR = {
     offline: 'Offline',
     paired: 'Vinculada',
     lastSeen: 'Última conexão em {{time}}',
-    approved: 'Autorizado',
     unapproved: 'Instalado sem autorização',
-    missing: 'Não detectado',
-    trustHint:
-      'Use uma máquina e uma conta do sistema confiáveis. Os agentes usam as permissões dessa conta.',
-    commandHint:
-      'Execute este comando em {{id}}. Não o compartilhe. Fechar esta janela invalida o código não utilizado.',
     copy: 'Copiar comando',
     remaining: 'O comando de uso único expira em {{time}}',
     cancelPair: 'Cancelar vínculo',
@@ -1543,22 +1518,10 @@ const ptBR = {
     private: 'Pessoal',
     shared: 'Compartilhado',
     share: 'Compartilhar com o espaço de trabalho',
-    privateHint:
-      'Só você pode configurar agentes e fluxos para usar esta máquina. Eventos do espaço ainda podem acioná-los.',
-    sharedHint:
-      'Membros com acesso de edição podem configurar agentes e fluxos para execução nesta máquina.',
     pending: 'Aguardando pareamento',
     revoked: 'Revogado',
     expiredStatus: 'Pareamento expirado',
     adapter: 'Adaptador ausente',
-    profileHint:
-      'Se você nomeou o perfil ao parear, substitua default pelo nome escolhido.',
-    offlineHint:
-      'Os vínculos são mantidos. As tarefas não mudam de máquina. Verifique a conexão local.',
-    trust:
-      'Confira o acesso na máquina com {{command}} e adicione --yes para autorizar.',
-    choose:
-      'Confira os caminhos e argumentos no terminal. Informe os IDs dos programas ou pressione Enter para apenas parear.',
     impact: 'Agentes {{agents}} · Fluxos {{pipelines}} · Em execução {{runs}}',
     create: 'Criar agente',
     location:

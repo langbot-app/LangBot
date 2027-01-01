@@ -87,7 +87,7 @@ export const sidebarConfigList = [
     name: t('runtimeMachines.tab'),
     icon: <MonitorCog className="text-blue-500" />,
     route: '/home/runtimes',
-    description: t('runtimeMachines.description'),
+    description: t('runtimeMachines.connect'),
     helpLink: {
       en_US: 'https://langbot.app/docs/en/deploy/lbctl',
       zh_Hans: 'https://langbot.app/docs/zh/deploy/lbctl',

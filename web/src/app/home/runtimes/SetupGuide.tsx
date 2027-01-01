@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronRight, Copy, SquareTerminal } from 'lucide-react';
+import { Check, ChevronRight, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { getIntegrationEndpoints } from '@/app/infra/http/backendUrl';
 import { Button } from '@/components/ui/button';
@@ -34,19 +34,9 @@ export default function SetupGuide({ onManual }: { onManual: () => void }) {
   return (
     <section
       id="runtime-setup"
+      aria-label={t('runtimeMachines.connect')}
       className="min-w-0 rounded-xl border bg-card p-4 shadow-xs sm:p-6"
     >
-      <div className="mb-5 flex items-start gap-3">
-        <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-blue-500/10 text-blue-500">
-          <SquareTerminal className="size-5" />
-        </div>
-        <div>
-          <h2 className="font-semibold">{t('runtimeMachines.setup')}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t('runtimeMachines.setupHint')}
-          </p>
-        </div>
-      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
           {(['unix', 'windows', 'installed'] as const).map((item) => (
@@ -94,13 +84,8 @@ export default function SetupGuide({ onManual }: { onManual: () => void }) {
           </Button>
         </div>
       )}
-      <p className="my-3 text-sm text-muted-foreground" aria-live="polite">
-        {t(
-          headless ? 'runtimeMachines.otherBrowser' : 'runtimeMachines.browser',
-        )}
-      </p>
       <details
-        className="group text-sm"
+        className="group mt-3 text-sm"
         open={advanced}
         onToggle={(e) => setAdvanced(e.currentTarget.open)}
       >
@@ -121,15 +106,11 @@ export default function SetupGuide({ onManual }: { onManual: () => void }) {
               aria-invalid={!command}
             />
           </label>
-          <p
-            className={
-              command
-                ? 'text-xs text-muted-foreground'
-                : 'text-xs text-destructive'
-            }
-          >
-            {t('runtimeMachines.urlHint')}
-          </p>
+          {!command && (
+            <p role="alert" className="text-xs text-destructive">
+              {t('runtimeMachines.urlHint')}
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="inline-flex items-center gap-2">
               <Switch checked={foreground} onCheckedChange={setForeground} />

@@ -19,14 +19,12 @@ import { runtimeActivationLink } from '@/app/infra/pending-deep-link';
 import WorkspaceSwitcher from '@/app/home/components/workspace-settings/WorkspaceSwitcher';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { api, programs, validName } from './runtimePairing';
+import { api, validName } from './runtimePairing';
 
 type Device = {
   name: string;
   display_code: string;
   expires_in: number;
-  programs: string[];
-  installable: string[];
 };
 
 type Result = 'approved' | 'denied';
@@ -46,7 +44,7 @@ export default function RuntimeActivationPage() {
   );
   return (
     <div className="h-full overflow-y-auto">
-      <section className="mx-auto grid w-full max-w-xl gap-5 px-4 py-6 sm:py-10">
+      <section className="mx-auto mt-6 grid w-[calc(100%-2rem)] max-w-md gap-5 rounded-xl border bg-card p-5 shadow-xs sm:mt-[10vh] sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-xl font-semibold">
             {t('runtimeMachines.connect')}
@@ -100,7 +98,6 @@ function Confirmation({
   const { t } = useTranslation();
   const [device, setDevice] = useState<Device>();
   const [invalid, setInvalid] = useState(!code);
-  const [selected, setSelected] = useState<string[]>([]);
   const [shared, setShared] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<Result>();
@@ -122,12 +119,7 @@ function Confirmation({
           !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(info.display_code) ||
           !Number.isInteger(info.expires_in) ||
           info.expires_in <= 0 ||
-          info.expires_in > 300 ||
-          !Array.isArray(info.programs) ||
-          !Array.isArray(info.installable) ||
-          ![...info.programs, ...info.installable].every((id) =>
-            Object.hasOwn(programs, id),
-          )
+          info.expires_in > 300
         ) {
           setInvalid(true);
           return;
@@ -156,7 +148,6 @@ function Confirmation({
         {
           user_code: code,
           approve,
-          programs: approve ? selected : [],
           shared: approve && shared,
         },
         { workspaceUuid },
@@ -183,7 +174,7 @@ function Confirmation({
   if (result || invalid) {
     const Icon = result === 'approved' ? CheckCircle2 : Unplug;
     return (
-      <div className="grid justify-items-start gap-4 rounded-xl border p-5">
+      <div className="grid justify-items-center gap-4 border-t pt-5">
         <Icon className="size-7 text-blue-500" />
         <p
           data-testid="runtime-result"
@@ -212,89 +203,31 @@ function Confirmation({
         className="mx-auto size-5 animate-spin"
       />
     );
-  const choices = [...device.programs, ...device.installable];
   return (
     <>
-      <div className="grid gap-3 rounded-xl border bg-muted/30 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex min-w-0 items-center gap-2">
-            <Laptop className="size-5 shrink-0 text-blue-500" />
-            <bdi className="break-all font-medium">{device.name}</bdi>
-          </div>
-          <code
-            data-testid="runtime-display-code"
-            className="rounded-md border bg-background px-3 py-1.5 text-lg font-semibold tracking-widest"
-            dir="ltr"
-          >
-            {device.display_code}
-          </code>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          {t('runtimeMachines.verify')}
-        </p>
+      <div className="grid justify-items-center gap-3 rounded-lg bg-muted/50 px-4 py-6">
+        <Laptop className="size-7 text-blue-500" />
+        <bdi className="break-all font-medium">{device.name}</bdi>
+        <code
+          data-testid="runtime-display-code"
+          className="font-mono text-2xl font-semibold tracking-widest"
+          dir="ltr"
+        >
+          {device.display_code}
+        </code>
       </div>
-      <fieldset disabled={saving} className="grid min-w-0 gap-3">
-        <legend className="mb-1 text-sm font-medium">
-          {t('runtimeMachines.programs')}
-        </legend>
-        <p className="text-sm text-muted-foreground">
-          {t('runtimeMachines.trustHint')}
-        </p>
-        {choices.length ? (
-          <div className="divide-y rounded-xl border">
-            {choices.map((id) => (
-              <label
-                key={id}
-                className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-muted/40"
-              >
-                <input
-                  type="checkbox"
-                  data-testid={'runtime-program-' + id}
-                  className="size-4 shrink-0 accent-blue-500"
-                  checked={selected.includes(id)}
-                  onChange={(event) =>
-                    setSelected(
-                      event.target.checked
-                        ? [...selected, id]
-                        : selected.filter((key) => key !== id),
-                    )
-                  }
-                />
-                <span className="flex flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <span className="font-medium">{programs[id]}</span>
-                  {device.installable.includes(id) && (
-                    <span className="text-xs text-muted-foreground">
-                      {t('runtimeMachines.prepare')}
-                    </span>
-                  )}
-                </span>
-              </label>
-            ))}
-          </div>
-        ) : (
-          <p className="text-sm">{t('runtimeMachines.none')}</p>
-        )}
-        <div className="mt-1">
-          <div className="flex items-center justify-between gap-3">
-            <label htmlFor="runtime-share" className="text-sm font-medium">
-              {t('runtimeMachines.share')}
-            </label>
-            <Switch
-              data-testid="runtime-share"
-              id="runtime-share"
-              checked={shared}
-              onCheckedChange={setShared}
-            />
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t(
-              shared
-                ? 'runtimeMachines.sharedHint'
-                : 'runtimeMachines.privateHint',
-            )}
-          </p>
-        </div>
-      </fieldset>
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor="runtime-share" className="text-sm">
+          {t('runtimeMachines.share')}
+        </label>
+        <Switch
+          data-testid="runtime-share"
+          id="runtime-share"
+          checked={shared}
+          disabled={saving}
+          onCheckedChange={setShared}
+        />
+      </div>
       <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
         <Button
           data-testid="runtime-deny"
@@ -306,14 +239,11 @@ function Confirmation({
         </Button>
         <Button
           data-testid="runtime-confirm"
+          className="h-auto min-h-9 max-w-full whitespace-normal py-2"
           disabled={saving}
           onClick={() => void submit(true)}
         >
-          {t(
-            selected.length
-              ? 'runtimeMachines.confirm'
-              : 'runtimeMachines.only',
-          )}
+          {t('runtimeMachines.confirm')}
         </Button>
       </div>
     </>

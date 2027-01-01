@@ -1436,37 +1436,18 @@ const viVN = {
   },
   runtimeMachines: {
     connect: 'Kết nối máy tính',
-    setup: 'Chạy lệnh này trên máy tính cần kết nối',
-    setupHint:
-      'LangBot CLI phát hiện chương trình cục bộ và mặc định chạy nền khi đăng nhập.',
     installed: 'Đã cài CLI',
     headless: 'Không có trình duyệt',
-    otherBrowser:
-      'Mở liên kết trong terminal trên thiết bị khác. Đăng nhập, đối chiếu mã và chọn chương trình.',
-    browser:
-      'Trình duyệt sẽ mở. Đăng nhập, đối chiếu mã trong terminal và chọn chương trình.',
     foreground: 'Chỉ chạy ở nền trước',
     manual: 'Dùng mã một lần',
-    verify:
-      'Chỉ tiếp tục nếu chính bạn đã yêu cầu kết nối và mã khớp với terminal.',
-    programs: 'Chương trình được phép',
-    prepare:
-      'Khi chọn, bộ điều hợp cần thiết sẽ được cài cho người dùng hiện tại.',
-    none: 'Không tìm thấy chương trình được hỗ trợ. Bạn có thể kết nối trước rồi thêm sau.',
-    confirm: 'Kết nối và cấp quyền',
-    only: 'Chỉ kết nối',
+    confirm: 'Kết nối và bật chương trình cục bộ',
     deny: 'Từ chối',
-    approvedHint:
-      'Đã duyệt. Kiểm tra tiến trình trong terminal và tạo tác nhân khi máy tính trực tuyến.',
-    denied: 'Đã từ chối kết nối. Không chương trình nào được cấp quyền.',
-    invalid:
-      'Yêu cầu không khả dụng. Kiểm tra terminal và chạy lại lbctl setup nếu cần.',
-    forbidden:
-      'Đăng nhập bằng tài khoản có quyền quản lý môi trường chạy hoặc chuyển không gian làm việc.',
+    approvedHint: 'Đã duyệt kết nối',
+    denied: 'Đã từ chối kết nối',
+    invalid: 'Liên kết không khả dụng',
+    forbidden: 'Không có quyền kết nối với không gian làm việc này',
     open: 'Xem môi trường chạy',
     tab: 'Môi trường chạy',
-    description:
-      'Kết nối máy cá nhân hoặc máy chủ nhóm và tạo Agent từ các chương trình bạn cho phép.',
     empty: 'Chưa có máy nào kết nối hoặc ghép nối.',
     pair: 'Ghép nối máy',
     revoke: 'Hủy liên kết',
@@ -1477,13 +1458,7 @@ const viVN = {
     offline: 'Ngoại tuyến',
     paired: 'Đã ghép nối',
     lastSeen: 'Kết nối lần cuối {{time}}',
-    approved: 'Đã cấp quyền',
     unapproved: 'Đã cài, chưa cấp quyền',
-    missing: 'Không tìm thấy',
-    trustHint:
-      'Sử dụng máy và tài khoản hệ điều hành đáng tin cậy. Tác nhân chạy với quyền của tài khoản đó.',
-    commandHint:
-      'Chạy lệnh sau trên {{id}}. Không chia sẻ lệnh. Đóng hộp thoại sẽ vô hiệu hóa mã chưa dùng.',
     copy: 'Sao chép lệnh',
     remaining: 'Lệnh dùng một lần hết hạn sau {{time}}',
     cancelPair: 'Hủy ghép nối',
@@ -1502,22 +1477,10 @@ const viVN = {
     private: 'Cá nhân',
     shared: 'Đã chia sẻ',
     share: 'Chia sẻ với không gian làm việc',
-    privateHint:
-      'Chỉ bạn có thể cấu hình Agent và quy trình dùng máy này. Sự kiện của không gian làm việc vẫn có thể kích hoạt chúng.',
-    sharedHint:
-      'Thành viên có quyền chỉnh sửa có thể cấu hình Agent và quy trình chạy trên máy này.',
     pending: 'Đang chờ ghép nối',
     revoked: 'Đã thu hồi',
     expiredStatus: 'Hết hạn ghép nối',
     adapter: 'Thiếu bộ điều hợp',
-    profileHint:
-      'Nếu bạn đã đặt tên hồ sơ khi ghép nối, hãy thay default bằng tên đó.',
-    offlineHint:
-      'Giữ nguyên liên kết và không chuyển việc sang máy khác. Kiểm tra kết nối trên máy.',
-    trust:
-      'Xem quyền trên máy bằng {{command}}, sau đó thêm --yes để cho phép.',
-    choose:
-      'Kiểm tra đường dẫn và đối số trong terminal. Nhập ID chương trình cần cho phép hoặc nhấn Enter để chỉ ghép nối.',
     impact: 'Agent {{agents}} · Quy trình {{pipelines}} · Đang chạy {{runs}}',
     create: 'Tạo Agent',
     location:

@@ -32,8 +32,6 @@ test('missing adapters, local approvals and executable detection are distinct', 
       ['custom', 'approved'],
       ['gemini', 'unapproved'],
       ['claude-code', 'adapter'],
-      ['opencode', 'missing'],
-      ['kimi', 'missing'],
     ],
   );
 });

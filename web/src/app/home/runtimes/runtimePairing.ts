@@ -59,12 +59,7 @@ export const programs: Record<string, string> = {
 
 export function programList(item: RuntimeMachine) {
   const names = [
-    ...new Set([
-      ...item.harnesses,
-      ...item.detected,
-      ...item.missing_adapters,
-      ...Object.keys(programs),
-    ]),
+    ...new Set([...item.harnesses, ...item.detected, ...item.missing_adapters]),
   ];
   return names.map((id) => ({
     id,
@@ -73,9 +68,7 @@ export function programList(item: RuntimeMachine) {
       ? ('approved' as const)
       : item.missing_adapters.includes(id)
         ? ('adapter' as const)
-        : item.detected.includes(id)
-          ? ('unapproved' as const)
-          : ('missing' as const),
+        : ('unapproved' as const),
   }));
 }
 

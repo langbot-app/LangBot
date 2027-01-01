@@ -71,13 +71,6 @@ function MachineFields({
             onCheckedChange={(shared) => onChange({ ...value, shared })}
           />
         </div>
-        <p className="text-xs text-muted-foreground">
-          {t(
-            value.shared
-              ? 'runtimeMachines.sharedHint'
-              : 'runtimeMachines.privateHint',
-          )}
-        </p>
       </div>
     </>
   );
@@ -161,14 +154,14 @@ export function ManageDialog({
                 ? t('runtimeMachines.cancelPair')
                 : t('runtimeMachines.revokeTitle', { id: item.name })}
           </DialogTitle>
-          <DialogDescription>
-            {t(
-              editing
-                ? 'runtimeMachines.trustHint'
-                : cancel
-                  ? 'runtimeMachines.cancelPairHint'
-                  : 'runtimeMachines.revokeHint',
-            )}
+          <DialogDescription className={editing ? 'sr-only' : undefined}>
+            {editing
+              ? item.name
+              : t(
+                  cancel
+                    ? 'runtimeMachines.cancelPairHint'
+                    : 'runtimeMachines.revokeHint',
+                )}
           </DialogDescription>
         </DialogHeader>
         {editing && (
@@ -356,19 +349,17 @@ export function PairDialog({
       <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t('runtimeMachines.pair')}</DialogTitle>
-          <DialogDescription>
-            {t('runtimeMachines.trustHint')}
+          <DialogDescription className="sr-only">
+            {t('runtimeMachines.manual')}
           </DialogDescription>
         </DialogHeader>
         {ticket && !paired ? (
           <>
-            <p className="break-words text-sm">
-              {t('runtimeMachines.commandHint', { id: settings.name.trim() })}
-            </p>
+            <bdi className="break-all text-sm">{settings.name.trim()}</bdi>
             <code
               data-testid="runtime-command"
               dir="ltr"
-              className="min-w-0 select-all break-all rounded-md border bg-muted p-3 text-sm"
+              className="min-w-0 select-all [overflow-wrap:anywhere] rounded-md border bg-muted p-3 text-sm"
             >
               {ticket.command}
             </code>
@@ -382,9 +373,6 @@ export function PairDialog({
                   ':' +
                   String(remaining % 60).padStart(2, '0'),
               })}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {t('runtimeMachines.choose')}
             </p>
             <DialogFooter>
               <Button variant="outline" onClick={onClose}>
@@ -424,17 +412,17 @@ export function PairDialog({
                 disabled={submitting}
                 onChange={(e) => setUrl(e.target.value)}
                 aria-invalid={!endpoint}
-                aria-describedby="runtime-url-hint"
+                aria-describedby={!endpoint ? 'runtime-url-hint' : undefined}
               />
-              <p
-                id="runtime-url-hint"
-                className={
-                  'text-xs ' +
-                  (endpoint ? 'text-muted-foreground' : 'text-destructive')
-                }
-              >
-                {t('runtimeMachines.urlHint')}
-              </p>
+              {!endpoint && (
+                <p
+                  id="runtime-url-hint"
+                  role="alert"
+                  className="text-xs text-destructive"
+                >
+                  {t('runtimeMachines.urlHint')}
+                </p>
+              )}
             </div>
             {error && (
               <p role="alert" className="text-sm text-destructive">
