@@ -3158,7 +3158,7 @@ const enUS = {
     basicInfoDescription: 'Set the name, icon and description',
     runnerSettings: 'Runner',
     advanced: 'Advanced',
-    instructionsTitle: 'Preset instructions',
+    instructionsTitle: 'Agent prompt',
     instructionsPreview: 'Preview',
     instructionsPlaceholder:
       'Describe this Agent’s role, goals and response format. Markdown is supported.',
