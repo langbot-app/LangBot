@@ -3,6 +3,7 @@ import test from 'node:test';
 import { loadTs } from './load-ts.mjs';
 
 const {
+  managementActions,
   validName,
   programList,
   pairingEndpoint,
@@ -17,6 +18,35 @@ test('names are display text, independent of runtime identifiers', () => {
     assert.ok(validName(name));
   for (const name of ['', '   ', 'a'.repeat(65), 'one\ntwo'])
     assert.equal(validName(name), false);
+});
+
+test('management actions follow ownership, pairing and connection state', () => {
+  const host = { manageable: true, paired: true, mine: true, status: 'online' };
+  const none = { edit: false, revoke: false, cancel: false };
+  for (const status of ['online', 'offline']) {
+    assert.deepEqual(managementActions({ ...host, status }), {
+      ...none,
+      edit: true,
+      revoke: true,
+    });
+    assert.deepEqual(managementActions({ ...host, status, mine: false }), {
+      ...none,
+      revoke: true,
+    });
+  }
+  for (const status of ['pending', 'expired']) {
+    assert.deepEqual(managementActions({ ...host, status }), {
+      ...none,
+      cancel: true,
+    });
+  }
+  for (const change of [
+    { status: 'revoked' },
+    { manageable: false },
+    { paired: false },
+  ]) {
+    assert.deepEqual(managementActions({ ...host, ...change }), none);
+  }
 });
 
 test('missing adapters, local approvals and executable detection are distinct', () => {

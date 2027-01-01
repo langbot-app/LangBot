@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { api, type RuntimeList } from './runtimePairing';
 import SetupGuide from './SetupGuide';
 import RuntimeCard from './RuntimeCard';
-import { PairDialog, ManageDialog } from './RuntimeDialogs';
+import { PairDialog } from './RuntimeDialogs';
 
 export default function RuntimesPage() {
   const workspace = useCurrentWorkspace();
@@ -25,8 +25,6 @@ export default function RuntimesPage() {
   );
 }
 
-type Action = { id: string; kind: 'revoke' | 'edit' | 'cancel' };
-
 function RuntimeListView({
   workspaceUuid,
   canCreate,
@@ -42,7 +40,6 @@ function RuntimeListView({
   // must not dismiss an in-progress setup or reset its form fields.
   const [existingIds, setExistingIds] = useState<Set<string>>();
   const adding = existingIds !== undefined;
-  const [action, setAction] = useState<Action>();
   const [refreshing, setRefreshing] = useState(false);
   const request = useRef<AbortController | null>(null);
   const refresh = useCallback(
@@ -103,7 +100,6 @@ function RuntimeListView({
   }, [refresh, adding, pairing]);
 
   const items = data?.items ?? [];
-  const selected = items.find((item) => item.runtime_id === action?.id);
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-5 md:p-8">
@@ -173,7 +169,8 @@ function RuntimeListView({
               )}
               item={item}
               canCreate={canCreate}
-              onAction={(kind) => setAction({ kind, id: item.runtime_id })}
+              workspaceUuid={workspaceUuid}
+              onSaved={() => void refresh()}
             />
           ))
         )}
@@ -183,19 +180,6 @@ function RuntimeListView({
           workspaceUuid={workspaceUuid}
           items={items}
           onClose={() => setPairing(false)}
-        />
-      )}
-      {action && selected?.manageable && !failed && (
-        <ManageDialog
-          key={action.kind + action.id}
-          workspaceUuid={workspaceUuid}
-          item={selected}
-          kind={action.kind}
-          onClose={() => setAction(undefined)}
-          onSaved={() => {
-            setAction(undefined);
-            void refresh();
-          }}
         />
       )}
     </div>

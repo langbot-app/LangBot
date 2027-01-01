@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
@@ -18,13 +19,15 @@ import {
 import {
   api,
   hasBindings,
+  managementActions,
+  statusKey,
   pairingCommand,
   pairingEndpoint,
   validName,
   type Pairing,
   type RuntimeMachine,
 } from './runtimePairing';
-import { RuntimeBindings } from './RuntimeCard';
+import { uiLocale } from '@/i18n/locale';
 
 type Settings = { name: string; shared: boolean };
 
@@ -76,6 +79,96 @@ function MachineFields({
   );
 }
 
+function RuntimeBindings({ item }: { item: RuntimeMachine }) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-2 text-xs">
+      <p className="text-muted-foreground">
+        {t('runtimeMachines.impact', {
+          agents: item.agents.length,
+          pipelines: item.pipelines.length,
+          runs: item.active_runs,
+        })}
+      </p>
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {(['agents', 'pipelines'] as const).map((group) =>
+          item[group].map(({ uuid, name }) => (
+            <Link
+              key={group + uuid}
+              className="max-w-full break-all rounded-md border bg-background px-2 py-1 hover:underline"
+              to={`/home/${group}?id=${encodeURIComponent(uuid)}`}
+            >
+              {name}
+            </Link>
+          )),
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ConnectionDetails({
+  item,
+  onClose,
+}: {
+  item: RuntimeMachine;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const last = item.last_seen ? new Date(item.last_seen) : null;
+  const details = [
+    [t('runtimeMachines.status'), t(statusKey(item))],
+    [
+      t('runtimeMachines.visibility'),
+      t(item.shared ? 'runtimeMachines.shared' : 'runtimeMachines.private'),
+    ],
+    [t('runtimeMachines.version'), item.lbctl_version || '—'],
+    [
+      t('runtimeMachines.lastSeen'),
+      last && Number.isFinite(last.getTime())
+        ? last.toLocaleString(uiLocale())
+        : '—',
+    ],
+    [t('runtimeMachines.id'), item.runtime_id],
+  ];
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-auto">
+        <DialogHeader>
+          <DialogTitle>{t('runtimeMachines.details')}</DialogTitle>
+          <DialogDescription className="break-all">
+            {item.name}
+          </DialogDescription>
+        </DialogHeader>
+        <dl className="space-y-3 text-sm">
+          {details.map(([label, value]) => (
+            <div
+              key={label}
+              className="flex items-baseline justify-between gap-4"
+            >
+              <dt className="shrink-0 text-muted-foreground">{label}</dt>
+              <dd className="min-w-0 select-text break-all text-end">
+                {value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {hasBindings(item) && (
+          <div className="border-t pt-4">
+            <RuntimeBindings item={item} />
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function ManageDialog({
   workspaceUuid,
   item,
@@ -85,7 +178,7 @@ export function ManageDialog({
 }: {
   workspaceUuid: string;
   item: RuntimeMachine;
-  kind: 'edit' | 'revoke' | 'cancel';
+  kind: keyof ReturnType<typeof managementActions>;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -99,13 +192,7 @@ export function ManageDialog({
   const cancel = kind === 'cancel';
   const blocked =
     editing && item.shared && !settings.shared && hasBindings(item);
-  const allowed =
-    item.manageable &&
-    (cancel
-      ? item.status === 'pending' || item.status === 'expired'
-      : item.paired &&
-        (item.status === 'offline' || item.status === 'online') &&
-        (!editing || item.mine));
+  const allowed = managementActions(item)[kind];
 
   async function submit() {
     if (!allowed || saving || blocked) return;
@@ -171,7 +258,7 @@ export function ManageDialog({
             disabled={saving}
           />
         )}
-        {!cancel && <RuntimeBindings item={item} />}
+        {!cancel && hasBindings(item) && <RuntimeBindings item={item} />}
         {blocked && (
           <p role="alert" className="text-sm text-destructive">
             {t('runtimeMachines.inUse')}

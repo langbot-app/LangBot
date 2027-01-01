@@ -33,7 +33,9 @@ lbctl runtime trust opencode --yes
 
 LangBot にログインし、確認コードを照合して接続します。初期設定では自分だけが使えます。CLI は接続後に追加したプログラムも自動検出します。プログラムを選ぶとエージェントを作成できます。Node.js 22 以降と npm がある Linux と macOS では、インストール済みの Codex と Claude Code に必要なアダプターを自動で用意します。
 
-ランタイムは OS へのログイン時に起動します。端末で実行するには `--foreground` を使います。`lbctl runtime revoke codex --profile default --yes` で Codex を無効にできます。接続を解除するには画面でアクセスを取り消し、`lbctl runtime unpair --yes` で接続と自動起動を削除します。既存のプラグインと手動ペアリングの設定は維持されます。
+ランタイムは OS へのログイン時に起動します。端末で実行するには `--foreground` を使います。`lbctl runtime revoke codex --profile default --yes` で Codex を無効にできます。
+
+ランタイムのカード右上にある「···」から「接続の詳細」を選ぶと、CLI のバージョン、最終接続日時、関連するエージェントを確認できます。「接続を解除」を選んで確定すると、接続許可が失効し、実行中のタスクが中断されます。コンピューター上で `lbctl runtime unpair --yes` を実行すると、ローカルの接続設定と自動起動を削除できます。既存のプラグインと手動ペアリングの設定は維持されます。
 
 複数プロセスで運用する場合、デバイス認証、制御接続（`/api/v1/runtimes/ws`）、実行時のコールバック（`/api/v1/runtimes/runs/`）、実行を開始・制御するイベントは同じ Core プロセスで処理してください。接続や承認待ちの情報はプロセス間で共有されません。
 

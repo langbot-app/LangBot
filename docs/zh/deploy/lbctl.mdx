@@ -33,7 +33,9 @@ lbctl runtime trust opencode --yes
 
 登录 LangBot，核对短码并连接电脑。默认仅自己使用。CLI 自动发现本机支持的程序，后装的程序也会出现在面板。点击程序即可创建 Agent。Linux 和 macOS 上有 Node.js 22+ 和 npm 时，CLI 会为已安装的 Codex 和 Claude Code 自动准备缺少的适配器。
 
-运行时随系统用户登录启动。加上 `--foreground` 可在前台运行。用 `lbctl runtime revoke codex --profile default --yes` 可停用 Codex。移除电脑时，在面板撤销连接，再用 `lbctl runtime unpair --yes` 清除本机连接和自启动。原有插件和手动配对仍沿用各自的配置。
+运行时随系统用户登录启动。加上 `--foreground` 可在前台运行。用 `lbctl runtime revoke codex --profile default --yes` 可停用 Codex。
+
+在运行时卡片右上角打开「···」菜单，选择「连接详情」可查看版本、最近连接时间和关联的 Agent。选择「解除连接」并确认后，当前授权失效，正在运行的任务会中断。要清除本机连接和自启动，请在这台电脑上执行 `lbctl runtime unpair --yes`。原有插件和手动配对仍沿用各自的配置。
 
 使用多进程部署时，请将设备授权、控制连接（`/api/v1/runtimes/ws`）、运行回调（`/api/v1/runtimes/runs/`）以及触发和控制这些任务的事件交给同一个 Core 进程处理。不同进程不共享连接和待确认的授权。
 

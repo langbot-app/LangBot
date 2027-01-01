@@ -29,6 +29,26 @@ export interface RuntimeMachine {
   last_seen: string | null;
 }
 
+export function managementActions(item: RuntimeMachine) {
+  const active =
+    item.manageable &&
+    item.paired &&
+    (item.status === 'online' || item.status === 'offline');
+  return {
+    edit: active && item.mine,
+    revoke: active,
+    cancel:
+      item.manageable &&
+      (item.status === 'pending' || item.status === 'expired'),
+  };
+}
+
+export function statusKey(item: RuntimeMachine) {
+  return item.status === 'expired'
+    ? 'runtimeMachines.expiredStatus'
+    : (`runtimeMachines.${item.status}` as const);
+}
+
 export interface Pairing {
   runtime_id: string;
   code: string;

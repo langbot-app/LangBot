@@ -129,7 +129,15 @@ test('pairing stays private and survives a pending inventory refresh before rede
   await expect(form).not.toBeVisible({ timeout: 10000 });
   await expect(page.getByTestId('runtime-command')).toHaveCount(0);
   const row = page.getByRole('article', { name: 'Office' });
-  await expect(row).toContainText('lbctl 1.2.3');
+  await expect(row).not.toContainText('1.2.3');
+  await row.getByRole('button', { name: 'Actions for Office' }).click();
+  await page.getByRole('menuitem', { name: 'Connection details' }).click();
+  const details = page.getByRole('dialog', { name: 'Connection details' });
+  await expect(details).toContainText('1.2.3');
+  await expect(details).toContainText(desk.runtime_id);
+  await expect(details).not.toContainText('lbp_');
+  await page.keyboard.press('Escape');
+  await expect(details).toHaveCount(0);
   await expect(row).toContainText('Installed, not authorized');
   await expect(row).not.toContainText('lbctl runtime trust');
   await expect(row).toContainText('Adapter missing');
@@ -179,17 +187,31 @@ test('changing name and sharing retains identity, reviews bindings before revoke
   await expect(item).toContainText('Offline');
   await expect(item).not.toContainText('lbctl runtime connect');
   await expect(item.getByRole('link', { name: /Create agent/ })).toHaveCount(0);
-  await item.getByRole('button', { name: 'Edit' }).click();
+  await expect(item).not.toContainText('Review assistant');
+  await expect(item.getByRole('button')).toHaveCount(1);
+  await item.getByRole('button', { name: 'Actions for My desk' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Edit',
+    'Connection details',
+    'Disconnect',
+  ]);
+  await page.getByRole('menuitem', { name: 'Edit' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Name', { exact: true }).fill('Team Linux');
   await dialog.getByRole('switch').click();
   await dialog.getByRole('button', { name: 'Save' }).click();
   const shared = page.getByRole('article', { name: 'Team Linux' });
-  await shared.getByRole('button', { name: 'Edit' }).click();
+  const actions = shared.getByRole('button', {
+    name: 'Actions for Team Linux',
+  });
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Edit' }).click();
   await dialog.getByRole('switch').click();
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await shared.getByRole('button', { name: 'Revoke' }).click();
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+  await expect(dialog).toContainText('Disconnect Team Linux?');
   await expect(dialog).toContainText('Active runs 1');
   await expect(
     dialog.getByRole('link', { name: 'Review assistant' }),
@@ -198,13 +220,89 @@ test('changing name and sharing retains identity, reviews bindings before revoke
     'href',
     '/home/pipelines?id=chat',
   );
-  await dialog.getByRole('button', { name: 'Revoke' }).click();
-  await expect(shared).toContainText('Revoked');
-  await expect(shared.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(operations).toEqual(['PATCH /api/v1/runtimes/rt-machine1']);
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+  await dialog.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(shared).toContainText('Disconnected');
+  await actions.click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Connection details']);
   expect(operations).toEqual([
     'PATCH /api/v1/runtimes/rt-machine1',
     'DELETE /api/v1/runtimes/rt-machine1',
   ]);
+});
+
+test('the menu keeps details read-only and sends no command for an inspected or cancelled host', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 760 });
+  const { operations } = await openPanel(page, [
+    {
+      ...desk,
+      runtime_id: 'rt-' + 'b'.repeat(60),
+      name: 'Shared desk',
+      shared: true,
+      mine: false,
+      manageable: true,
+      online: false,
+      status: 'offline',
+      agents: [{ uuid: 'writer', name: 'Writer' }],
+      pipelines: [{ uuid: 'sales', name: 'Sales' }],
+    },
+  ]);
+  const card = page.getByRole('article', { name: 'Shared desk' });
+  await expect(card).not.toContainText('Last connected');
+  await expect(card).not.toContainText('Writer');
+  const trigger = card.getByRole('button', { name: 'Actions for Shared desk' });
+  await trigger.focus();
+  await trigger.press('ArrowDown');
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Connection details',
+    'Disconnect',
+  ]);
+  await page.keyboard.press('Enter');
+  const details = page.getByRole('dialog', { name: 'Connection details' });
+  await expect(details).toContainText('Last connected');
+  await expect(details).toContainText('2026');
+  await expect(details).toContainText('Offline');
+  await expect(details.getByRole('link', { name: 'Writer' })).toHaveAttribute(
+    'href',
+    '/home/agents?id=writer',
+  );
+  await expect(details.getByRole('link', { name: 'Sales' })).toHaveAttribute(
+    'href',
+    '/home/pipelines?id=sales',
+  );
+  expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.keyboard.press('Escape');
+  await expect(details).toHaveCount(0);
+  await trigger.click();
+  await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(operations).toEqual([]);
+});
+
+test('a pending connection can only be inspected or cancelled', async ({
+  page,
+}) => {
+  const { operations } = await openPanel(page, [
+    { ...desk, status: 'pending', online: false },
+  ]);
+  await page.getByRole('button', { name: 'Actions for My desk' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Connection details',
+    'Cancel pairing',
+  ]);
+  await page.getByRole('menuitem', { name: 'Cancel pairing' }).click();
+  const dialog = page.getByRole('dialog');
+  expect(operations).toEqual([]);
+  await dialog.getByRole('button', { name: 'Cancel pairing' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(operations).toEqual(['DELETE /api/v1/runtimes/pair/rt-machine1']);
 });
 
 test('two hosts offer OpenCode and the chosen machine initializes the existing Agent form', async ({
@@ -255,7 +353,9 @@ test('two hosts offer OpenCode and the chosen machine initializes the existing A
     });
   });
   const card = page.getByRole('article', { name: 'Team server' });
-  await expect(card.getByRole('button', { name: 'Revoke' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Actions for Team server' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Connection details']);
+  await page.keyboard.press('Escape');
   await card.getByRole('link', { name: /Create agent · OpenCode/ }).click();
   const form = page.locator('#agent-create-form');
   await expect(form.getByRole('combobox')).toContainText(label.en_US);
@@ -318,9 +418,19 @@ test('read-only members can see a shared host and an empty native runtime withou
   const local = page.getByRole('article', { name: 'Core' });
   await expect(local).toContainText('On the Core host');
   await expect(local.getByRole('listitem')).toHaveCount(0);
+  await local.getByRole('button', { name: 'Actions for Core' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Connection details']);
+  await page.getByRole('menuitem').click();
+  const details = page.getByRole('dialog', { name: 'Connection details' });
+  await expect(details).toContainText('Core');
+  await expect(details).toContainText('local');
+  await expect(
+    details.getByRole('button', { name: /Edit|Disconnect/ }),
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(
     page.getByRole('button', {
-      name: /Add runtime|Connect computer|Pair runtime|Revoke/,
+      name: /Add runtime|Connect computer|Pair runtime|Disconnect/,
     }),
   ).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Create agent/ })).toHaveCount(0);

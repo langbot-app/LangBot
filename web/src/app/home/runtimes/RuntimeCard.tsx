@@ -1,45 +1,31 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
+  Ellipsis,
+  Info,
   Laptop,
   Monitor,
   Pencil,
   Plus,
   Unplug,
-  UserRound,
-  Users,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { uiLocale } from '@/i18n/locale';
-import { programList, type RuntimeMachine } from './runtimePairing';
-
-export function RuntimeBindings({ item }: { item: RuntimeMachine }) {
-  const { t } = useTranslation();
-  return (
-    <div className="space-y-2 text-xs">
-      <p className="text-muted-foreground">
-        {t('runtimeMachines.impact', {
-          agents: item.agents.length,
-          pipelines: item.pipelines.length,
-          runs: item.active_runs,
-        })}
-      </p>
-      <div className="flex flex-wrap gap-2 empty:hidden">
-        {(['agents', 'pipelines'] as const).map((group) =>
-          item[group].map(({ uuid, name }) => (
-            <Link
-              key={group + uuid}
-              className="max-w-full break-all rounded-md border bg-background px-2 py-1 hover:underline"
-              to={`/home/${group}?id=${encodeURIComponent(uuid)}`}
-            >
-              {name}
-            </Link>
-          )),
-        )}
-      </div>
-    </div>
-  );
-}
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { ConnectionDetails, ManageDialog } from './RuntimeDialogs';
+import {
+  managementActions,
+  programList,
+  statusKey,
+  type RuntimeMachine,
+} from './runtimePairing';
 
 function Programs({
   item,
@@ -52,11 +38,11 @@ function Programs({
   const programs = programList(item);
   if (!programs.length) return null;
   return (
-    <ul className="flex flex-wrap gap-2 border-t p-4 sm:px-5">
+    <ul className="mt-3 flex flex-wrap gap-2 sm:ms-11">
       {programs.map(({ id, name, status }) => (
         <li key={id}>
           {status === 'approved' && item.online && canCreate ? (
-            <Button asChild size="sm" variant="outline">
+            <Button asChild size="sm" variant="outline" className="shadow-none">
               <Link
                 to={
                   '/home/agents?id=new&runner=' +
@@ -85,126 +71,156 @@ function Programs({
   );
 }
 
-export default function RuntimeCard({
+function RuntimeActions({
   item,
-  canCreate,
-  onAction,
-  sameName,
+  workspaceUuid,
+  onSaved,
 }: {
   item: RuntimeMachine;
+  workspaceUuid: string;
+  onSaved: () => void;
+}) {
+  const { t } = useTranslation();
+  const allowed = managementActions(item);
+  const [action, setAction] = useState<keyof typeof allowed | 'details'>();
+  const close = () => setAction(undefined);
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            data-testid="runtime-actions"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0 text-muted-foreground"
+            aria-label={t('runtimeMachines.actions', { name: item.name })}
+          >
+            <Ellipsis className="size-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-40">
+          {allowed.edit && (
+            <DropdownMenuItem
+              data-testid="runtime-edit"
+              onSelect={() => setAction('edit')}
+            >
+              <Pencil />
+              {t('common.edit')}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            data-testid="runtime-details"
+            onSelect={() => setAction('details')}
+          >
+            <Info />
+            {t('runtimeMachines.details')}
+          </DropdownMenuItem>
+          {(allowed.revoke || allowed.cancel) && <DropdownMenuSeparator />}
+          {allowed.revoke && (
+            <DropdownMenuItem
+              data-testid="runtime-disconnect"
+              variant="destructive"
+              onSelect={() => setAction('revoke')}
+            >
+              <Unplug />
+              {t('runtimeMachines.revoke')}
+            </DropdownMenuItem>
+          )}
+          {allowed.cancel && (
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() => setAction('cancel')}
+            >
+              <X />
+              {t('runtimeMachines.cancelPair')}
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {action === 'details' ? (
+        <ConnectionDetails item={item} onClose={close} />
+      ) : action && allowed[action] ? (
+        <ManageDialog
+          key={action}
+          workspaceUuid={workspaceUuid}
+          item={item}
+          kind={action}
+          onClose={close}
+          onSaved={() => {
+            close();
+            onSaved();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export default function RuntimeCard({
+  item,
+  workspaceUuid,
+  canCreate,
+  sameName,
+  onSaved,
+}: {
+  item: RuntimeMachine;
+  workspaceUuid: string;
   sameName: boolean;
   canCreate: boolean;
-  onAction: (kind: 'edit' | 'revoke' | 'cancel') => void;
+  onSaved: () => void;
 }) {
   const { t } = useTranslation();
   const native = item.runtime_id === 'local';
-  const active = item.status === 'online' || item.status === 'offline';
-  const last = item.last_seen ? new Date(item.last_seen) : null;
   const Icon = native ? Laptop : Monitor;
-  const Scope = item.shared ? Users : UserRound;
   return (
     <article
       aria-label={item.name}
-      className="min-w-0 overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm"
+      className="min-w-0 rounded-xl border bg-card p-4 text-card-foreground sm:px-5"
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 bg-muted/30 p-4 sm:px-5">
-        <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
-          <span className="rounded-lg border bg-background p-2">
-            <Icon className="size-5" />
+      <header className="flex items-start gap-3">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+          <Icon className="size-4" />
+        </span>
+        <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="break-all font-semibold">{item.name}</h2>
+          {sameName && (
+            <span dir="ltr" className="font-mono text-xs text-muted-foreground">
+              #{item.runtime_id.slice(-8)}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1.5 text-xs">
+            <span
+              className={
+                item.online
+                  ? 'size-2 rounded-full bg-emerald-500'
+                  : 'size-2 rounded-full bg-muted-foreground/50'
+              }
+            />
+            {t(statusKey(item))}
           </span>
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h2 className="break-all font-semibold">{item.name}</h2>
-              {sameName && (
-                <span
-                  dir="ltr"
-                  className="font-mono text-xs text-muted-foreground"
-                >
-                  #{item.runtime_id.slice(-8)}
-                </span>
-              )}
-              <span className="inline-flex items-center gap-1.5 text-xs">
-                <span
-                  className={
-                    item.online
-                      ? 'size-2 rounded-full bg-emerald-500'
-                      : 'size-2 rounded-full bg-muted-foreground/50'
-                  }
-                />
-                {t(
-                  item.status === 'expired'
-                    ? 'runtimeMachines.expiredStatus'
-                    : `runtimeMachines.${item.status}`,
-                )}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1">
-                <Scope className="size-3.5" />
-                {t(
-                  item.shared
-                    ? 'runtimeMachines.shared'
-                    : 'runtimeMachines.private',
-                )}
-              </span>
-              {native && <span>{t('runtimeMachines.local')}</span>}
-              {item.lbctl_version && (
-                <span className="break-all">lbctl {item.lbctl_version}</span>
-              )}
-              {!item.online && last && Number.isFinite(last.getTime()) && (
-                <span>
-                  {t('runtimeMachines.lastSeen', {
-                    time: last.toLocaleString(uiLocale()),
-                  })}
-                </span>
-              )}
-            </div>
-          </div>
+          <span className="text-xs text-muted-foreground">
+            {t(
+              item.shared
+                ? 'runtimeMachines.shared'
+                : 'runtimeMachines.private',
+            )}
+          </span>
+          {native && (
+            <span className="text-xs text-muted-foreground">
+              {t('runtimeMachines.local')}
+            </span>
+          )}
         </div>
-        {item.manageable && (
-          <div className="flex flex-wrap gap-1">
-            {(item.status === 'pending' || item.status === 'expired') && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onAction('cancel')}
-              >
-                {t('runtimeMachines.cancelPair')}
-              </Button>
-            )}
-            {item.paired && active && (
-              <>
-                {item.mine && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onAction('edit')}
-                  >
-                    <Pencil />
-                    {t('common.edit')}
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  onClick={() => onAction('revoke')}
-                >
-                  <Unplug />
-                  {t('runtimeMachines.revoke')}
-                </Button>
-              </>
-            )}
-          </div>
-        )}
+        <RuntimeActions
+          item={item}
+          workspaceUuid={workspaceUuid}
+          onSaved={onSaved}
+        />
       </header>
-      {active && <Programs item={item} canCreate={canCreate} />}
-      {(item.agents.length > 0 ||
-        item.pipelines.length > 0 ||
-        item.active_runs > 0) && (
-        <footer className="border-t px-4 py-3 sm:px-5">
-          <RuntimeBindings item={item} />
-        </footer>
+      {(item.status === 'online' || item.status === 'offline') && (
+        <Programs item={item} canCreate={canCreate} />
       )}
     </article>
   );
