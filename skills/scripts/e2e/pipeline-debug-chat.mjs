@@ -4,7 +4,9 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { env } from "node:process";
+import { lbctlTarget, checkRuntimeCallbacks } from "./lib/lbctl-target.mjs";
 import {
+  debugChatSessionQuery,
   openPipelineDebugChat,
   runDebugChatPrompt,
   setDebugChatStreamOutput,
@@ -46,13 +48,14 @@ const imageBase64Path = env.LANGBOT_E2E_IMAGE_BASE64_PATH || "";
 const imagePathEnv = env.LANGBOT_E2E_IMAGE_PATH || "";
 const backendUrl = env.LANGBOT_BACKEND_URL || "";
 const pipelineRequired = env.LANGBOT_E2E_PIPELINE_REQUIRED === "1";
-const pipelineUrl = pipelineRequired
+const runtime = caseId.startsWith("lbctl-runtime-") ? lbctlTarget(env) : null;
+const pipelineUrl = runtime ? runtime.pipeline_url : pipelineRequired
   ? env.LANGBOT_E2E_PIPELINE_URL
   : (env.LANGBOT_E2E_PIPELINE_URL || env.LANGBOT_PIPELINE_URL);
-const pipelineName = pipelineRequired
+const pipelineName = runtime ? runtime.pipeline_name : pipelineRequired
   ? env.LANGBOT_E2E_PIPELINE_NAME
   : (env.LANGBOT_E2E_PIPELINE_NAME || env.LANGBOT_PIPELINE_NAME);
-const expectedRunnerId = env.LANGBOT_E2E_EXPECTED_RUNNER_ID || "";
+const expectedRunnerId = runtime ? runtime.expected_runner_id : env.LANGBOT_E2E_EXPECTED_RUNNER_ID || "";
 const resetDebugChat = boolFromEnv(env.LANGBOT_E2E_RESET_DEBUG_CHAT, false);
 const restoreRunnerConfig = boolFromEnv(env.LANGBOT_E2E_RESTORE_RUNNER_CONFIG, true);
 const restoreExtensions = boolFromEnv(env.LANGBOT_E2E_RESTORE_EXTENSIONS, true);
@@ -822,7 +825,8 @@ async function restorePipelineExtensions(page, { backendUrl, pipelineId, extensi
 }
 
 async function resetPipelineDebugChat(page, { backendUrl, pipelineId, sessionType }) {
-  return await page.evaluate(async ({ backendUrl, pipelineId, sessionType }) => {
+  const sessionQuery = await debugChatSessionQuery(page);
+  return await page.evaluate(async ({ backendUrl, pipelineId, sessionType, sessionQuery }) => {
     const token = localStorage.getItem("token");
     if (!token) {
       return {
@@ -834,7 +838,7 @@ async function resetPipelineDebugChat(page, { backendUrl, pipelineId, sessionTyp
       };
     }
     const response = await fetch(
-      `${backendUrl}/api/v1/pipelines/${encodeURIComponent(pipelineId)}/ws/reset/${encodeURIComponent(sessionType)}`,
+      `${backendUrl}/api/v1/pipelines/${encodeURIComponent(pipelineId)}/ws/reset/${encodeURIComponent(sessionType)}${sessionQuery}`,
       {
         method: "POST",
         headers: {
@@ -854,10 +858,15 @@ async function resetPipelineDebugChat(page, { backendUrl, pipelineId, sessionTyp
       reset_code: json.code ?? null,
       reason: response.status >= 400 ? json.msg || "Debug Chat reset failed." : "Debug Chat session reset.",
     };
-  }, { backendUrl, pipelineId, sessionType });
+  }, { backendUrl, pipelineId, sessionType, sessionQuery });
 }
 
 try {
+  if (runtime && (runtime.reason || !backendLogCapture)) {
+    result.status = "blocked";
+    result.reason = runtime.reason || "Set LANGBOT_BACKEND_LOG to this QA Core's readable log.";
+    throw new Error(result.reason);
+  }
   browser = await createBrowser(paths);
   const { page } = browser;
   const imagePath = await prepareImageFixture(paths);
@@ -1094,6 +1103,15 @@ try {
     result.evidence.backend_log = backendLog.path;
     result.backend_log = backendLog;
     if (!result.evidence_collected.includes("backend_log")) result.evidence_collected.push("backend_log");
+  }
+  if (runtime && result.status === "pass") {
+    const log = backendLog ? await readFile(backendLog.path, "utf8").catch(() => "") : "";
+    const checks = checkRuntimeCallbacks(caseId, expectedRunnerId, log);
+    result.runtime_callbacks = checks;
+    if (checks.status !== "pass") {
+      result.status = checks.status;
+      result.reason = checks.reason;
+    }
   }
   const finishedAt = new Date();
   result.finished_at = finishedAt.toISOString();

@@ -2003,6 +2003,8 @@ class TestPostgreSQLTenantRuntime:
                             workspace_uuid=workspace_a,
                             name='active-key',
                             key_hash=hashlib.sha256(active_secret.encode()).hexdigest(),
+                            expires_at=datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+                            + datetime.timedelta(minutes=5),
                             scopes=[Permission.WORKSPACE_VIEW.value],
                             status='active',
                         ),
@@ -2112,6 +2114,19 @@ class TestPostgreSQLTenantRuntime:
                                 projection_revision=1,
                             )
                         )
+
+            # Test the database policy independently using the restricted runtime role.
+            # Short-lived device invitations have a UTC deadline without a time zone.
+            for zone in ('Asia/Shanghai', 'America/Los_Angeles'):
+                for secret, expected in ((active_secret, workspace_a), (expired_secret, None)):
+                    async with cloud_manager.get_db_engine().begin() as conn:
+                        await conn.execute(
+                            text(
+                                "SELECT set_config('TimeZone', :zone, true), set_config('langbot.api_key_hash', :digest, true)"
+                            ),
+                            {'zone': zone, 'digest': hashlib.sha256(secret.encode()).hexdigest()},
+                        )
+                        assert (await conn.execute(sa.select(ApiKey.workspace_uuid))).scalar_one_or_none() == expected
 
             async with cloud_manager.api_key_discovery_uow(
                 hashlib.sha256(active_secret.encode()).hexdigest()

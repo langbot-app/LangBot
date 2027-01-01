@@ -165,6 +165,25 @@ def test_current_id_wins_even_when_a_legacy_section_remains():
     assert result['changed_paths'] == []
 
 
+@pytest.mark.parametrize(
+    'current',
+    [
+        'plugin:langbot-team/CodexAgent/default',
+        'plugin:langbot-team/ClaudeCodeAgent/default',
+        'plugin:langbot-team/ACPAgentRunner/default',
+        'runtime:desk.1/codex',
+        'runtime:local/claude-code',
+    ],
+)
+def test_coding_bindings_never_request_legacy_migration(current):
+    source = {'ai': {'runner': {'id': current}, 'runner_config': {current: {'session-prompt': 'Keep me'}}}}
+    before = copy.deepcopy(source)
+    result = plan(source)
+    assert result['state'] == 'already_current'
+    assert not result['blockers'] and not result['warnings'] and not result['changed_paths']
+    assert result['config'] is None and source == before
+
+
 @pytest.mark.parametrize('value', [None, [], False, 0, 'secret'])
 def test_malformed_roots_are_safe_blockers(value):
     assert_block(plan(value), 'invalid_type', 'config')
@@ -191,9 +210,10 @@ def test_mixed_selection_with_unusable_current_id_migrates_legacy(current):
     assert 'runner' not in result['config']['ai']['runner']
 
 
-def test_mixed_selection_prefers_valid_current_id():
+@pytest.mark.parametrize('current', ['plugin:langbot-team/DeerFlowAgent/default', 'runtime:desk.1/codex'])
+def test_mixed_selection_prefers_valid_current_id(current):
     source = source_for()
-    source['ai']['runner']['id'] = 'plugin:langbot-team/DeerFlowAgent/default'
+    source['ai']['runner']['id'] = current
     result = plan(source)
     assert result['state'] == 'already_current'
     assert {'code': 'migration.mixed_runner_selection', 'field': 'ai.runner'} in result['warnings']
@@ -843,7 +863,21 @@ def test_dify_saved_timeout_is_not_blindly_activated(timeout):
     assert {'code': 'dify.timeout_default', 'field': 'ai.dify-service-api.timeout'} in result['warnings']
 
 
-@pytest.mark.parametrize('current', [None, False, [], 'plugin:bad', ' plugin:a/b/c', 'plugin:a/b/c/extra'])
+@pytest.mark.parametrize(
+    'current',
+    [
+        None,
+        False,
+        [],
+        'plugin:bad',
+        ' plugin:a/b/c',
+        'plugin:a/b/c/extra',
+        'runtime:/codex',
+        'runtime:desk/a/b',
+        'runtime:../codex',
+        'runtime:desk/-invalid',
+    ],
+)
 def test_malformed_current_id_is_not_already_current(current):
     source = {'ai': {'runner': {'id': current}}}
     assert_block(plan(source), 'invalid_runner_id', 'ai.runner.id')

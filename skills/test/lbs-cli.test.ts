@@ -1,3 +1,4 @@
+import { checkRuntimeCallbacks } from "../scripts/e2e/lib/lbctl-target.mjs";
 import { toolsPython } from "../src/python-tools.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -73,6 +74,7 @@ test("frontmatter preserves metadata and body with LF and CRLF checkouts", () =>
 import { repoRoot } from "../src/cli.ts";
 import {
   classifyDebugChatResult,
+  debugChatSessionQuery,
   findNewFailureSignal,
   hasDebugChatOutcome,
   minExpectedOccurrences,
@@ -4302,6 +4304,104 @@ test("ACP Runner Debug Chat case setups the ACP pipeline env", () => {
       item.includes("pipeline AI runner"),
     ),
   );
+});
+
+test("Debug Chat history follows the active browser tab", async () => {
+  assert.equal(await debugChatSessionQuery({ evaluate: async () => "tab-A" }), "?session_id=tab-A");
+  assert.equal(await debugChatSessionQuery({ evaluate: async () => null }), "");
+});
+
+test("lbctl UI replies need successful ordered callbacks for the selected turns", () => {
+  const runner = "runtime:qa/opencode";
+  const history = "lbctl-runtime-debug-chat";
+  const skill = "lbctl-runtime-skill-discovery";
+  const call = (id: string, op: string, status = 200) =>
+    `[CORE.HTTP] access (logging.py:89) POST /api/v1/runtimes/runs/${id}/${op} 1.1 ${status} 123`;
+  const done = (id: string) =>
+    `[CORE.AGENT] timed_runner_results (orchestrator.py:675) agent_runner_timing run_id=${id} runner=${runner} duration_ms=42`;
+  const check = (id: string, ...lines: string[]) => checkRuntimeCallbacks(id, runner, lines.join("\n")).status;
+  const first = [call("a", "resources.list"), done("a")];
+  assert.equal(check(history, ...first, call("b", "history.list"), done("b")), "pass");
+  assert.equal(check(history, ...first, call("a", "history.list"), done("b")), "fail");
+  assert.equal(check(history, ...first, done("b"), done("c")), "blocked");
+  assert.equal(check(skill, call("a", "skill.list"), call("a", "skill.read"), done("a")), "pass");
+  assert.equal(check(skill, call("a", "skill.read"), call("a", "skill.list"), done("a")), "fail");
+  assert.equal(check(skill, call("a", "skill.list"), call("a", "skill.read", 403), done("a")), "fail");
+  assert.equal(check(skill, done("a").replace(runner, "runtime:other/codex")), "blocked");
+});
+
+test("lbctl Runtime cases require a dedicated Chat and exact Runner ID", () => {
+  const runtime = "runtime:qa.laptop/opencode";
+  for (const id of ["lbctl-runtime-debug-chat", "lbctl-runtime-skill-discovery"]) {
+    withEnv({
+      LANGBOT_LBCTL_RUNNER_ID: runtime,
+      LANGBOT_BACKEND_LOG: "/tmp/qa-core.log",
+      LANGBOT_LBCTL_PIPELINE_URL: "",
+      LANGBOT_LBCTL_PIPELINE_NAME: "QA",
+      LANGBOT_BROWSER_PROFILE: "/tmp/qa-profile",
+      LANGBOT_CHROMIUM_EXECUTABLE: "/tmp/qa-browser",
+    }, () => {
+      const result = capture(() =>
+        commandTestRun(ctx(["test", "run", id, "--dry-run", "--json"])),
+      );
+      assert.equal(result.code, 0);
+      const run = JSON.parse(result.output);
+      assert.deepEqual(run.setup_automation, []);
+      assert.equal(run.automation.env_defaults.LANGBOT_E2E_EXPECTED_RUNNER_ID, runtime);
+      assert.equal(run.automation.pipeline_env_required, true);
+      assert.deepEqual(run.automation.env_aliases.map((item: {source: string}) => item.source),
+        ["LANGBOT_LBCTL_PIPELINE_URL", "LANGBOT_LBCTL_PIPELINE_NAME"]);
+      const plan = JSON.parse(capture(() =>
+        commandTestPlan(ctx(["test", "plan", id, "--json"])),
+      ).output);
+      assert.equal(plan.automation_readiness.status, "ready");
+      assert.equal(plan.manual_readiness.status, "manual_check");
+      if (id === "lbctl-runtime-skill-discovery") {
+        const defaults = run.automation.env_defaults;
+        assert.match(defaults.LANGBOT_E2E_PROMPT, /lbctl run skill read/);
+        assert.ok(!defaults.LANGBOT_E2E_PROMPT.includes(defaults.LANGBOT_E2E_EXPECTED_TEXT));
+      } else {
+        const steps = JSON.parse(run.automation.env_defaults.LANGBOT_E2E_PROMPTS_JSON);
+        assert.equal(steps.length, 2);
+        assert.match(steps[1].prompt, /lbctl run history list/);
+        assert.ok(!steps[1].prompt.includes(steps[1].expected_text));
+      }
+    });
+    withEnv({
+      LANGBOT_LBCTL_RUNNER_ID: "",
+      LANGBOT_LBCTL_PIPELINE_URL: "",
+      LANGBOT_LBCTL_PIPELINE_NAME: "",
+      LANGBOT_PIPELINE_NAME: "other",
+    }, () => {
+      const plan = JSON.parse(capture(() =>
+        commandTestPlan(ctx(["test", "plan", id, "--json"])),
+      ).output);
+      assert.equal(plan.automation_readiness.status, "missing");
+      assert.ok(plan.automation_readiness.missing.includes("LANGBOT_LBCTL_RUNNER_ID"));
+      const target = "LANGBOT_LBCTL_PIPELINE_URL|LANGBOT_LBCTL_PIPELINE_NAME";
+      assert.equal(plan.automation_readiness.missing.filter((key: string) => key === target).length, 1);
+    });
+  }
+});
+
+test("runtime gateway and CLI changes recommend both lbctl browser cases", () => {
+  for (const path of [
+    "src/langbot/pkg/agent/runner/runtime_gateway.py",
+    "src/langbot/pkg/agent/runner/runtime_files.py",
+    "src/langbot/pkg/api/application/runtime_operations.py",
+    "src/langbot/pkg/api/http/controller/groups/runtimes.py",
+    "langbot-cli/internal/harness/acp.go",
+    "langbot-cli/internal/command/runtime.go",
+  ]) {
+    const result = capture(() => commandTestRecommend(ctx(["test", "recommend", "--file", path, "--json"])));
+    const ids = JSON.parse(result.output).recommendations.map((item:{id:string}) => item.id);
+    assert.ok(ids.includes("lbctl-runtime-debug-chat"));
+    assert.ok(ids.includes("lbctl-runtime-skill-discovery"));
+  }
+  const box = capture(() =>
+    commandTestRecommend(ctx(["test", "recommend", "--file", "sdk/src/langbot_plugin/box/runtime_files.py", "--json"])),
+  );
+  assert.ok(!box.output.includes("lbctl-runtime-debug-chat"));
 });
 
 test("local-agent plugin cases setup the QA plugin smoke fixture", () => {

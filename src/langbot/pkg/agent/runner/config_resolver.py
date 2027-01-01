@@ -6,6 +6,7 @@ import typing
 
 from ...i18n import t
 from .id import parse_runner_id
+from .runtime_options import selection
 from .concurrency import MAX_CONCURRENT_RUNS
 
 
@@ -69,6 +70,8 @@ class RunnerConfigResolver:
                 raise ValueError("Agent config field 'runner_config' must use non-empty string runner IDs")
             if not isinstance(runner_config, dict):
                 raise ValueError(f'Agent runner_config[{configured_runner_id!r}] must be an object')
+            if configured_runner_id.startswith('runtime:') and 'runtime-options' in runner_config:
+                selection(configured_runner_id.partition('/')[2], runner_config['runtime-options'])
 
         if runner_id and runner_id not in runner_configs:
             raise ValueError(f'Agent runner_config is missing selected runner {runner_id!r}')
@@ -150,6 +153,8 @@ class RunnerConfigResolver:
         selected_config = runner_configs[runner_id]
         if not isinstance(selected_config, dict):
             raise ValueError(f'Pipeline runner_config[{runner_id!r}] must be an object')
+        if runner_id.startswith('runtime:') and 'runtime-options' in selected_config:
+            selection(runner_id.partition('/')[2], selected_config['runtime-options'])
         cls.validate_runner_security_fields(
             selected_config,
             context=f'Pipeline runner_config[{runner_id!r}]',
@@ -197,7 +202,7 @@ class RunnerConfigResolver:
                 ) from exc
             raise ValueError(
                 f"Pipeline config field 'ai.runner.id' must be a plugin Runner ID "
-                f"('plugin:<author>/<plugin>/<runner>'), got {runner_id!r}"
+                f"('plugin:<author>/<plugin>/<runner>') or a runtime ID ('runtime:<node>/<harness>'), got {runner_id!r}"
             ) from exc
 
     @staticmethod

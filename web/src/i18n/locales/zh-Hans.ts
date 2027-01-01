@@ -1349,6 +1349,11 @@ const zhHans = {
       page: '跳转',
     },
   },
+  runtimeMachines: {
+    tab: '运行时',
+    location:
+      '执行位置为 {{target}}。消息、附件和获准访问的资源可能会传到这台机器。',
+  },
   common: {
     settingsChanged: '其他人已更新配置，本次修改未保存。请核对最新配置后重试。',
     advancedSettings: '高级设置',
@@ -3070,6 +3075,8 @@ const zhHans = {
     },
     installingRunner: '正在安装 {{runner}}...',
     runnerInstallSuccess: '{{runner}} 已安装，可从已安装列表中选择',
+    deprecatedCodingRunner:
+      '此编程插件已弃用，现有配置仍可使用。新接入请使用 lbctl 运行时。',
     selectedRunnerUnavailable: '所选运行器不可用',
     selectedRunnerUnavailableDescription:
       '{{runner}} 当前未注册。请选择其他运行器，或恢复对应扩展。',

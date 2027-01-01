@@ -21,6 +21,7 @@ from langbot.pkg.entity.persistence import (
     agent_run,  # noqa: F401
     runner_state,  # noqa: F401
     apikey,  # noqa: F401
+    execution_runtime,  # noqa: F401
     bot,  # noqa: F401
     bstorage,  # noqa: F401
     event_log,  # noqa: F401

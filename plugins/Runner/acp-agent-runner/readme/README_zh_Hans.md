@@ -1,5 +1,7 @@
 # ACP Runner
 
+> **已弃用。** 现有配置和会话仍可使用。通过 SDK 启动本地编程工具的路径不再新增功能。新接入请使用 [lbctl 运行时](https://langbot.app/zh/deploy/lbctl)。
+
 ACP Runner 用于把兼容 Agent Client Protocol（ACP）的编码 Agent 接入 LangBot。它支持在 LangBot 服务器本机、SSH 远端机器或用户侧 daemon 上启动 ACP 进程，并把 LangBot 本次运行授权的工具、知识库和历史能力通过 SDK MCP bridge 暴露给编码 Agent。
 
 ## 定时任务

@@ -333,17 +333,37 @@ class RunInputs:
             entry.materialized = entry.asset or metadata['id']
         return payload, metadata
 
-    async def read(self, ap, query, run_id, context, ref, *, offset=None, length=MAX_CHUNK_BYTES):
+    async def read(self, ap, query, run_id, context, ref, *, offset=None, length=MAX_CHUNK_BYTES, exact=False):
+        """SDK single-message inputs stay whole. Binary transfers request exact byte ranges."""
+        if exact:
+            # _access may start a platform transfer before it takes the cursor lock.
+            self.check(query, run_id)
+            source = self._sources(query).get(ref)
+            limit = input_media.MAX_ATTACHMENT_BYTES if source and source.whole_only else MAX_CHUNK_BYTES
+            if length is ...:
+                length = limit
+            if type(offset) is not int or offset < 0 or type(length) is not int or not 1 <= length <= limit:
+                raise ValueError('Invalid chunk range')
         async with self._access(query, run_id, ref, chunked=offset is not None) as entry:
-            if offset is None or entry.whole_only:
+            if offset is None or (entry.whole_only and not exact):
                 result = await self._runner_file(ap, query, run_id, context, entry, render=False)
                 if offset:
                     raise InputReadError('Attachment offset is past the end of the file')
                 return result
             if entry.asset:
+                remaining = self._remaining(input_media.MAX_ATTACHMENT_BYTES) if entry.whole_only else None
                 data, metadata = await self._read_whole(
                     ap, query, run_id, context, entry, input_media.MAX_ATTACHMENT_BYTES
                 )
+                if remaining is not None:
+                    # Bound files retain the whole-read budget, charged only for bytes returned.
+                    if offset > len(data):
+                        raise ValueError('Offset beyond attachment')
+                    payload = data[offset : offset + length]
+                    if len(payload) > remaining:
+                        raise InputReadError('Input attachment read budget for this run is exhausted')
+                    self.read_bytes += len(payload)
+                    return payload, {**metadata, 'size': len(data)}
                 item = Snapshot(len(data), metadata['mime_type'], data=data)
             else:
                 item = entry.snapshot

@@ -1406,6 +1406,11 @@ const thTH = {
       page: 'ไปที่',
     },
   },
+  runtimeMachines: {
+    tab: 'รันไทม์',
+    location:
+      'ทำงานที่ {{target}} เครื่องนี้อาจได้รับข้อความ ไฟล์แนบ และทรัพยากรที่อนุญาต',
+  },
   common: {
     settingsChanged:
       'มีการเปลี่ยนการตั้งค่าจากที่อื่น ระบบยังไม่ได้บันทึกการเปลี่ยนแปลงของคุณ โปรดตรวจสอบการตั้งค่าล่าสุดก่อนลองอีกครั้ง',
@@ -3201,6 +3206,8 @@ const thTH = {
     },
     installingRunner: 'กำลังติดตั้ง {{runner}}...',
     runnerInstallSuccess: 'ติดตั้ง {{runner}} แล้ว พร้อมให้เลือก',
+    deprecatedCodingRunner:
+      'เลิกแนะนำปลั๊กอินเขียนโค้ดนี้แล้ว การตั้งค่าเดิมยังใช้ได้ สำหรับการเชื่อมต่อใหม่ให้ใช้ lbctl Runtime',
     selectedRunnerUnavailable: 'รันเนอร์ที่เลือกไม่พร้อมใช้งาน',
     selectedRunnerUnavailableDescription:
       '{{runner}} ยังไม่ได้ลงทะเบียน เลือกรันเนอร์อื่นหรือคืนค่าส่วนขยาย',
