@@ -59,6 +59,27 @@ CRITICAL_REF_RE = re.compile(
 CRITICAL_REF_GUIDANCE = "Copy matching IDs verbatim."
 RECEIPT_EXCERPT = "[Tool output excerpt]\n"
 RECEIPT_REFS = "Refs: "
+# Schema-defined semantics that can't be recovered by pattern matching free-form
+# text (e.g. False, "p2", an arbitrary single-separator resource identifier).
+MAX_RECEIPT_FIELD_CHARS = 4096
+RECEIPT_FIELDS = frozenset(
+    {
+        "ok",
+        "success",
+        "status",
+        "state",
+        "error",
+        "errors",
+        "id",
+        "ref",
+        "ticket",
+        "cursor",
+        "has_more",
+        "continuation_token",
+        "next_page_token",
+        "resource_uri",
+    }
+)
 SUMMARIZATION_SYSTEM_PROMPT = """You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
 
 Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary."""
@@ -375,25 +396,29 @@ class ConversationSummary:
         if max_tokens <= 0:
             return ""
 
-        lines = [
-            SUMMARY_OPEN_TAG,
-            f"v={self.schema_version.rsplit('.', 1)[-1]} count={self.message_count}",
-        ]
-
-        for entry in self.entries:
-            prefix = f"{entry.index}. {entry.role}: "
-            prefix_tokens = estimate_text_tokens(_close_summary_lines(lines + [prefix]))
-            if prefix_tokens > max_tokens:
-                break
-            text = _truncate_text_to_tokens(entry.text, max_tokens - prefix_tokens)
-            candidate = lines + [prefix + text]
-            if estimate_text_tokens(_close_summary_lines(candidate)) > max_tokens:
-                break
-            lines = candidate
-
-        rendered = _close_summary_lines(lines)
-        if estimate_text_tokens(rendered) <= max_tokens:
-            return rendered
+        metadata = f"v={self.schema_version.rsplit('.', 1)[-1]} count={self.message_count}"
+        # Retry with an explicit marker only when necessary. The bounded
+        # fallback may excerpt an entry or omit later entries; neither case
+        # can replace the original transcript behind a durable cursor.
+        for suffix in ("", " partial=1"):
+            lines = [SUMMARY_OPEN_TAG, metadata + suffix]
+            complete = True
+            for entry in self.entries:
+                prefix = f"{entry.index}. {entry.role}: "
+                prefix_tokens = estimate_text_tokens(_close_summary_lines(lines + [prefix]))
+                if prefix_tokens > max_tokens:
+                    complete = False
+                    break
+                text = _truncate_text_to_tokens(entry.text, max_tokens - prefix_tokens)
+                candidate = lines + [prefix + text]
+                if estimate_text_tokens(_close_summary_lines(candidate)) > max_tokens:
+                    complete = False
+                    break
+                lines = candidate
+                complete &= text == entry.text
+            if complete or suffix:
+                rendered = _close_summary_lines(lines)
+                return rendered if estimate_text_tokens(rendered) <= max_tokens else ""
         return ""
 
 
@@ -1174,24 +1199,30 @@ class ContextCompactor:
         for i, m in enumerate(frame.current[: frame.consumed_before]):
             if m.role != "tool" or not isinstance(m.content, str) or len(m.content) <= len(RECEIPT_EXCERPT) + len(gap):
                 continue
-            refs, paths = _summary_references([m], limit=SUMMARY_REFERENCE_LIMIT + 1)
-            has_refs |= bool(refs or paths)
+            refs, paths, complete = _summary_references([m], limit=SUMMARY_REFERENCE_LIMIT + 1)
+            has_refs |= bool(refs or paths) or not complete
             # More records than we examined: do not shorten this result.
-            if len(refs) + len(paths) > SUMMARY_REFERENCE_LIMIT:
+            if not complete or len(refs) + len(paths) > SUMMARY_REFERENCE_LIMIT:
                 continue
             header = RECEIPT_EXCERPT
             if refs or paths:
                 # A path need not match the opaque-ID regex. Retain its type
                 # so the next compaction can recover the same records.
-                records = [r[2:] for r in refs] + [{"path": p.removeprefix("- path=")} for p in paths]
+                records = [json.loads(r[2:]) if r.startswith("- {") else r[2:] for r in refs]
+                records.extend({"path": p.removeprefix("- path=")} for p in paths)
                 header += RECEIPT_REFS + json.dumps(records, ensure_ascii=False, separators=(",", ":")) + "\n"
             if len(header) + len(gap) < len(m.content):
-                old[i] = m.content, header
+                # Crop the evidence, not a copy of its previous header. A later
+                # turn can tighten the cap again without duplicating metadata.
+                source = m.content.removeprefix(RECEIPT_EXCERPT)
+                if m.content.startswith(RECEIPT_EXCERPT + RECEIPT_REFS):
+                    _, _, source = source.partition("\n")
+                old[i] = source, header
 
         def project(chars: int) -> ContextFrame:
             current = frame.current.copy()
             for i, (text, header) in old.items():
-                if len(text) <= chars + len(header) + len(gap):
+                if len(current[i].content) <= chars + len(header) + len(gap) or chars >= len(text):
                     continue
                 head = (chars + 1) // 2
                 tail = chars - head
@@ -1843,12 +1874,12 @@ def _conversation_summary_body(message: Message) -> str:
     return message.content.split(SUMMARY_OPEN_TAG, 1)[1].split(SUMMARY_CLOSE_TAG, 1)[0].strip()
 
 
-def _summary_records(message: Message) -> tuple[str, list[str], list[str]]:
+def _summary_records(message: Message, *, limit: int | None = None) -> tuple[str, list[str], list[str]]:
     body = _conversation_summary_body(message)
-    main = re.split(r"\n<(?:critical_refs|files)>", body, maxsplit=1)[0].rstrip()
+    main = re.split(r"\n<(?:critical_refs|refs|files)>", body, maxsplit=1)[0].rstrip()
     refs: list[str] = []
     paths: list[str] = []
-    _copy_existing_reference_lines(body, refs, paths)
+    _copy_existing_reference_lines(body, refs, paths, limit=limit)
     return main, refs, paths
 
 
@@ -1956,6 +1987,9 @@ def _wrap_llm_summary(summary: str, max_tokens: int, *, message_count: int) -> s
     if available_tokens <= 0:
         return None
     body = _truncate_text_to_tokens(summary, available_tokens).strip()
+    if body != summary:
+        prefix = prefix.rstrip() + " partial=1\n"
+        body = _truncate_text_to_tokens(summary, max_tokens - estimate_text_tokens(prefix + suffix)).strip()
     if not body:
         return None
     return f"{prefix}{body}{suffix}"
@@ -1965,7 +1999,7 @@ def _attach_summary_references(summary: str | None, messages: list[Message], max
     if not summary or max_tokens <= 0:
         return ""
 
-    critical_refs, files = _summary_references(messages)
+    critical_refs, files, _ = _summary_references(messages)
     items = len(critical_refs) + len(files)
     if not items or SUMMARY_CLOSE_TAG not in summary:
         return summary
@@ -1981,6 +2015,18 @@ def _attach_summary_references(summary: str | None, messages: list[Message], max
     if not sep or not header.startswith("v="):
         header, prose = "", body
 
+    # Before cutting any prose, drop only optional formatting. This compact
+    # form still uses the same parseable reference blocks on reload.
+    if "partial=1" not in header:
+        for ref_tag in ("critical_refs", "refs"):
+            lines = [SUMMARY_OPEN_TAG, prose]
+            for tag, records in ((ref_tag, critical_refs), ("files", files)):
+                if records:
+                    lines.extend([f"<{tag}>", *records, f"</{tag}>"])
+            compact = _close_summary_lines(lines)
+            if estimate_text_tokens(compact) <= max_tokens:
+                return compact
+
     # Prefer word boundaries in space-delimited text. Han/kana/Hangul do
     # not require whitespace; don't split a combining mark from its base.
     ends = [
@@ -1993,7 +2039,10 @@ def _attach_summary_references(summary: str | None, messages: list[Message], max
 
     def packet(nwords, nrefs):
         snippet = prose[: ends[nwords - 1]] if nwords else ""
-        return _with_summary_records((header + "\n" + snippet).strip(), critical_refs, files, nrefs)
+        metadata = header
+        if nwords < len(ends) and "partial=1" not in header:
+            metadata = (header or "v=1") + " partial=1"
+        return _with_summary_records((metadata + "\n" + snippet).strip(), critical_refs, files, nrefs)
 
     # Reserve all complete records when they fit alongside real prose. If
     # there are too many, keep the narrative useful and a bounded record list.
@@ -2024,10 +2073,15 @@ def _attach_summary_references(summary: str | None, messages: list[Message], max
 
 
 def _covers_summary_references(summary: Message, messages: list[Message]) -> bool:
-    refs, paths = _summary_references(messages, limit=SUMMARY_REFERENCE_LIMIT + 1)
-    if len(refs) + len(paths) > SUMMARY_REFERENCE_LIMIT:
+    refs, paths, complete = _summary_references(messages, limit=SUMMARY_REFERENCE_LIMIT + 1)
+    if not complete or len(refs) + len(paths) > SUMMARY_REFERENCE_LIMIT:
         return False
     narrative, records, files = _summary_records(summary)
+    metadata, _, prose = narrative.partition("\n")
+    if not narrative or (metadata.startswith("v=") and ("partial=1" in metadata.split() or not prose.strip())):
+        # Fine for this bounded request, not a durable replacement for the
+        # skipped transcript: cutting one negation can reverse a constraint.
+        return False
     exact = {value.rstrip(".,;:)") for value in CRITICAL_REF_RE.findall(narrative)}
     return all(ref in records or ref[2:] in exact for ref in refs) and all(
         path in files or path.removeprefix("- path=") in narrative.split() for path in paths
@@ -2036,7 +2090,8 @@ def _covers_summary_references(summary: Message, messages: list[Message]) -> boo
 
 def _summary_references(
     messages: list[Message], *, limit: int = SUMMARY_REFERENCE_LIMIT
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], bool]:
+    complete = True
     critical_refs: list[str] = []
     files: list[str] = []
     seen_critical_refs: set[str] = set()
@@ -2045,67 +2100,133 @@ def _summary_references(
     def full() -> bool:
         return len(critical_refs) + len(files) >= limit
 
+    def add_ref(ref: str) -> None:
+        if ref and ref not in seen_critical_refs and not full():
+            seen_critical_refs.add(ref)
+            critical_refs.append(f"- {ref}")
+
     def add_text(text: str) -> None:
         for match in CRITICAL_REF_RE.finditer(text):
             if full():
                 break
-            ref = match.group().strip(".,;:)")
-            if ref and ref not in seen_critical_refs:
-                seen_critical_refs.add(ref)
-                critical_refs.append(f"- {ref}")
+            add_ref(match.group().strip(".,;:)"))
 
-    def walk(value: typing.Any) -> None:
-        # Walk values, not schema keys. Keep only the current iterator stack
-        # and the bounded record set, even for long or nested tool results.
-        stack = [iter((value,))]
+    def add_field(key: str, value: typing.Any) -> None:
+        # One complete, typed JSON record per line. Escape markup even when an
+        # untrusted error string contains a summary closing tag or a line break.
+        nonlocal complete
+        if (
+            len(key) > MAX_RECEIPT_FIELD_CHARS
+            or isinstance(value, (str, list, dict))
+            and len(value) > MAX_RECEIPT_FIELD_CHARS
+        ):
+            complete = False
+            return
+        encoder = json.JSONEncoder(separators=(",", ":"))
+        parts = []
+        size = 0
+        try:
+            for part in encoder.iterencode({key: value}):
+                part = part.replace("<", r"\u003c").replace(">", r"\u003e")
+                size += len(part)
+                if size > MAX_RECEIPT_FIELD_CHARS:
+                    complete = False
+                    return
+                parts.append(part)
+        except RecursionError:
+            complete = False
+            return
+        add_ref("".join(parts))
+
+    def walk(value: typing.Any, *, receipt: bool) -> None:
+        # Only materialize a JSON pointer for a retained field. Preserve nested
+        # result identity (including array index) without copying a large tree.
+        parents: list[str | int] = []
+        stack = [iter(((None, value),))]
         while stack and not full():
             try:
-                node = next(stack[-1])
+                key, node = next(stack[-1])
             except StopIteration:
                 stack.pop()
+                if parents:
+                    parents.pop()
                 continue
+            if receipt and isinstance(key, str):
+                name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).lower()
+                if name in RECEIPT_FIELDS or name.endswith(("_id", "_ids", "_cursor", "_ref")):
+                    location = [*parents, key]
+                    field = (
+                        key
+                        if not parents
+                        else "/" + "/".join(str(part).replace("~", "~0").replace("/", "~1") for part in location)
+                    )
+                    add_field(field, node)
+                    continue
             if isinstance(node, dict):
                 path = node.get("path")
                 if isinstance(path, str) and path and path not in seen_files:
                     seen_files.add(path)
                     files.append(f"- path={path}")
-                stack.append(iter(node.values()))
+                children = iter(node.items())
             elif isinstance(node, (list, tuple)):
-                stack.append(iter(node))
-            elif isinstance(node, str):
-                add_text(node)
+                children = enumerate(node)
+            else:
+                if isinstance(node, str):
+                    add_text(node)
+                continue
+            if key is not None:
+                parents.append(key)
+            stack.append(children)
 
-    def add_content(text: str) -> None:
+    def add_content(text: str, *, receipt: bool = False) -> None:
         prefix = RECEIPT_EXCERPT + RECEIPT_REFS
-        if text.startswith(prefix):
+        if receipt and text.startswith(prefix):
             records, _, text = text[len(prefix) :].partition("\n")
             try:
-                walk(json.loads(records))
+                header = json.loads(records)
             except (ValueError, RecursionError):
                 add_text(records)
+            else:
+                for item in header if isinstance(header, list) else ():
+                    if full():
+                        break
+                    if isinstance(item, str):
+                        add_text(item)
+                    elif isinstance(item, dict) and len(item) == 1:
+                        key, value = next(iter(item.items()))
+                        if key == "path":
+                            walk(item, receipt=False)
+                        else:
+                            add_field(key, value)
         try:
             value = json.loads(text)
         except (ValueError, RecursionError):
             add_text(text)
         else:
-            walk(value)
+            walk(value, receipt=receipt)
 
     for message in messages:
         if full():
             break
+        content = message.content
         if _is_conversation_summary_message(message):
-            _copy_existing_reference_lines(_conversation_summary_body(message), critical_refs, files, limit=limit)
+            content, existing_refs, existing_files = _summary_records(message, limit=limit)
+            for lines, target in ((existing_refs, critical_refs), (existing_files, files)):
+                for line in lines:
+                    if full():
+                        break
+                    if line not in target:
+                        target.append(line)
             seen_critical_refs.update(line[2:] for line in critical_refs)
             seen_files.update(line.removeprefix("- path=") for line in files)
-        content = message.content
         if isinstance(content, str):
-            add_content(content)
+            add_content(content, receipt=message.role == "tool")
         elif isinstance(content, list):
             for item in content:
                 if full():
                     break
                 if item.type == "text" and item.text:
-                    add_content(item.text)
+                    add_content(item.text, receipt=message.role == "tool")
                 elif item.type.startswith(("image", "file")) and item.file_name:
                     add_text(item.file_name)
         # Tool outputs need not echo their input. Preserve business references
@@ -2115,7 +2236,7 @@ def _summary_references(
                 break
             if call.function:
                 add_content(call.function.arguments)
-    return critical_refs, files
+    return critical_refs, files, complete
 
 
 def _copy_existing_reference_lines(
@@ -2125,7 +2246,7 @@ def _copy_existing_reference_lines(
     *,
     limit: int | None = None,
 ) -> None:
-    for tag, target in (("critical_refs", critical_refs), ("files", files)):
+    for tag, target in (("critical_refs", critical_refs), ("refs", critical_refs), ("files", files)):
         open_tag = f"<{tag}>"
         close_tag = f"</{tag}>"
         if open_tag not in summary or close_tag not in summary:
