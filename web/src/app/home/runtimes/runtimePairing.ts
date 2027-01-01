@@ -111,7 +111,7 @@ export function pairingCommand(endpoint: string, code: string) {
   );
 }
 
-export type SetupMethod = 'unix' | 'windows' | 'installed';
+export type SetupMethod = 'unix' | 'windows';
 
 export function setupCommand(
   endpoint: string,
@@ -126,7 +126,6 @@ export function setupCommand(
   const commands = {
     unix: 'curl -fsSL ' + repo + 'install.sh | sh -s -- --setup',
     windows: '& ([scriptblock]::Create((irm ' + repo + 'install.ps1))) --setup',
-    installed: 'lbctl setup',
   };
   return (
     commands[method] +

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronUp, Laptop, Plus, RefreshCw, Loader2 } from 'lucide-react';
+import { Laptop, RefreshCw, Loader2 } from 'lucide-react';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import { api, type RuntimeList } from './runtimePairing';
@@ -38,7 +38,6 @@ function RuntimeListView({
   const [data, setData] = useState<RuntimeList>();
   const [failed, setFailed] = useState(false);
   const [pairing, setPairing] = useState(false);
-  const [setup, setSetup] = useState(false);
   const [action, setAction] = useState<Action>();
   const [refreshing, setRefreshing] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -94,32 +93,17 @@ function RuntimeListView({
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-5 md:p-8">
         <header className="flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-xl font-semibold">{t('runtimeMachines.tab')}</h1>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label={t('common.refresh')}
-              disabled={refreshing}
-              onClick={() => void refresh()}
-            >
-              <RefreshCw className={refreshing ? 'animate-spin' : ''} />
-            </Button>
-            {data?.can_pair && items.length > 0 && (
-              <Button
-                data-testid="runtime-add"
-                aria-expanded={setup}
-                aria-controls={setup ? 'runtime-setup' : undefined}
-                variant={setup ? 'outline' : 'default'}
-                disabled={failed}
-                onClick={() => setSetup(!setup)}
-              >
-                {setup ? <ChevronUp /> : <Plus />}
-                {t(setup ? 'bots.collapse' : 'runtimeMachines.connect')}
-              </Button>
-            )}
-          </div>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={t('common.refresh')}
+            disabled={refreshing}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw className={refreshing ? 'animate-spin' : ''} />
+          </Button>
         </header>
-        {data?.can_pair && !failed && (setup || !items.length) && (
+        {data?.can_pair && !failed && (
           <SetupGuide onManual={() => setPairing(true)} />
         )}
         {failed ? (

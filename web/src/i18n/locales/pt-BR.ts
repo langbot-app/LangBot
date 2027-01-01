@@ -1474,7 +1474,7 @@ const ptBR = {
   },
   runtimeMachines: {
     connect: 'Conectar computador',
-    installed: 'CLI instalada',
+    platform: 'Sistema operacional',
     headless: 'Sem navegador',
     foreground: 'Apenas em primeiro plano',
     manual: 'Usar código de uso único',

@@ -427,125 +427,141 @@ test('prompts, new agents and chats use a machine only after an explicit selecti
   await expect(select).toBeVisible();
 });
 
-test('the sidebar leads to one command with no credential and no pairing request', async ({
-  page,
-  context,
-}) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  const { operations } = await openPanel(page);
-  await expect(page.locator('[data-sidebar-guide="runtimes"]')).toHaveCount(1);
-  await expect(
-    page.locator(
-      '[data-sidebar-guide="runtimes"] + [data-sidebar-guide="models"]',
-    ),
-  ).toBeVisible();
-  const command = page.getByTestId('runtime-setup-command');
-  const alternate = page.getByTestId('runtime-headless-command');
-  const disclosure = page.getByTestId('runtime-headless');
-  const endpoint = new URL(page.url()).origin;
-  const repo =
-    'https://raw.githubusercontent.com/langbot-app/langbot-cli/main/';
-  const unix =
-    'curl -fsSL ' +
-    repo +
-    'install.sh | sh -s -- --setup --endpoint ' +
-    endpoint;
-  const windows =
-    '& ([scriptblock]::Create((irm ' +
-    repo +
-    'install.ps1))) --setup --endpoint ' +
-    endpoint;
-  const installed = 'lbctl setup --endpoint ' + endpoint;
+test.describe('macOS setup', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' });
+  test('the sidebar leads to one command with no credential and no pairing request', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const { operations } = await openPanel(page);
+    await expect(page.locator('[data-sidebar-guide="runtimes"]')).toHaveCount(
+      1,
+    );
+    await expect(
+      page.locator(
+        '[data-sidebar-guide="runtimes"] + [data-sidebar-guide="models"]',
+      ),
+    ).toBeVisible();
+    const command = page.getByTestId('runtime-setup-command');
+    const alternate = page.getByTestId('runtime-headless-command');
+    const disclosure = page.getByTestId('runtime-headless');
+    const endpoint = new URL(page.url()).origin;
+    const repo =
+      'https://raw.githubusercontent.com/langbot-app/langbot-cli/main/';
+    const unix =
+      'curl -fsSL ' +
+      repo +
+      'install.sh | sh -s -- --setup --endpoint ' +
+      endpoint;
+    const windows =
+      '& ([scriptblock]::Create((irm ' +
+      repo +
+      'install.ps1))) --setup --endpoint ' +
+      endpoint;
+    const platform = page.getByRole('combobox', { name: 'Operating system' });
 
-  async function checkCopy(kind: 'setup' | 'headless', expected: string) {
-    await page.getByTestId('runtime-copy-' + kind).click();
-    await expect
-      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toBe(expected);
-  }
+    async function checkCopy(kind: 'setup' | 'headless', expected: string) {
+      await page.getByTestId('runtime-copy-' + kind).click();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(expected);
+    }
 
-  async function checkWrap(width: number, expected: string) {
-    await page.setViewportSize({ width, height: 850 });
-    const actual = await command.evaluate((code) => {
-      const parts = [...code.querySelectorAll('span')].map((part) => {
-        const range = document.createRange();
-        range.selectNodeContents(part);
+    async function checkWrap(width: number, expected: string) {
+      await page.setViewportSize({ width, height: 850 });
+      const actual = await command.evaluate((code) => {
+        const parts = [...code.querySelectorAll('span')].map((part) => {
+          const range = document.createRange();
+          range.selectNodeContents(part);
+          return {
+            word: part.textContent ?? '',
+            lines: range.getClientRects().length,
+          };
+        });
         return {
-          word: part.textContent ?? '',
-          lines: range.getClientRects().length,
+          command: code.textContent,
+          overflow: code.scrollWidth > code.clientWidth + 1,
+          wrapped: parts
+            .filter((part) => part.lines > 1)
+            .map((part) => part.word),
         };
       });
-      return {
-        command: code.textContent,
-        overflow: code.scrollWidth > code.clientWidth + 1,
-        wrapped: parts
-          .filter((part) => part.lines > 1)
-          .map((part) => part.word),
-      };
-    });
-    expect(actual.command).toBe(expected);
-    expect(actual.overflow).toBe(false);
-    if (width === 1440) expect(actual.wrapped).toEqual([]);
-    else {
-      expect(actual.wrapped.length).toBeGreaterThan(0);
-      expect(actual.wrapped.every((part) => part.startsWith('https://'))).toBe(
-        true,
-      );
+      expect(actual.command).toBe(expected);
+      expect(actual.overflow).toBe(false);
+      if (width === 1440) expect(actual.wrapped).toEqual([]);
+      else {
+        expect(actual.wrapped.length).toBeGreaterThan(0);
+        expect(
+          actual.wrapped.every((part) => part.startsWith('https://')),
+        ).toBe(true);
+      }
     }
-  }
 
-  await page.getByRole('button', { name: 'macOS / Linux' }).click();
-  await checkWrap(1440, unix);
-  await checkWrap(375, unix);
-  await expect(alternate).toBeHidden();
-  await checkCopy('setup', unix);
-  await disclosure.click();
-  await expect(alternate).toBeVisible();
-  await expect(alternate).toHaveText(unix + ' --no-browser');
-  await expect(command).toHaveText(unix);
-  await checkCopy('headless', unix + ' --no-browser');
-  await checkCopy('setup', unix);
-  await page.getByRole('button', { name: 'PowerShell' }).click();
-  await checkWrap(375, windows);
-  await checkWrap(1440, windows);
-  await checkCopy('setup', windows);
-  await expect(alternate).toHaveText(windows + ' --no-browser');
-  await page.getByRole('button', { name: 'CLI installed' }).click();
-  await expect(command).toHaveText(installed);
-  await expect(alternate).toHaveText(installed + ' --no-browser');
-  await checkCopy('headless', installed + ' --no-browser');
-  await disclosure.click();
-  await expect(alternate).toBeHidden();
-  await expect(command).toHaveText(installed);
-  await page.getByText('Advanced Settings', { exact: true }).click();
-  await page.getByRole('switch', { name: 'Run in foreground only' }).click();
-  await expect(command).toHaveText(installed + ' --foreground');
-  await disclosure.click();
-  await expect(alternate).toHaveText(installed + ' --no-browser --foreground');
-  await page.getByLabel('Core URL').fill('https://localhost/unsafe;cmd');
-  await expect(command).toHaveCount(0);
-  await expect(alternate).toHaveCount(0);
-  expect(operations).toEqual([]);
+    await expect(platform).toHaveValue('unix');
+    await expect(platform.locator('option')).toHaveText([
+      'macOS / Linux',
+      'Windows · PowerShell',
+    ]);
+    await expect(page.locator('#runtime-setup').getByRole('tab')).toHaveCount(
+      0,
+    );
+    await checkWrap(1440, unix);
+    await checkWrap(375, unix);
+    await expect(alternate).toBeHidden();
+    await checkCopy('setup', unix);
+    await disclosure.click();
+    await expect(alternate).toBeVisible();
+    await expect(alternate).toHaveText(unix + ' --no-browser');
+    await expect(command).toHaveText(unix);
+    await checkCopy('headless', unix + ' --no-browser');
+    await checkCopy('setup', unix);
+    await platform.selectOption('windows');
+    await checkWrap(375, windows);
+    await checkWrap(1440, windows);
+    await checkCopy('setup', windows);
+    await expect(alternate).toHaveText(windows + ' --no-browser');
+    await checkCopy('headless', windows + ' --no-browser');
+    await disclosure.click();
+    await expect(alternate).toBeHidden();
+    await expect(command).toHaveText(windows);
+    await platform.selectOption('unix');
+    await expect(command).toHaveText(unix);
+    await page.getByText('Advanced Settings', { exact: true }).click();
+    await page.getByRole('switch', { name: 'Run in foreground only' }).click();
+    await expect(command).toHaveText(unix + ' --foreground');
+    await disclosure.click();
+    await expect(alternate).toHaveText(unix + ' --no-browser --foreground');
+    await page.getByLabel('Core URL').fill('https://localhost/unsafe;cmd');
+    await expect(command).toHaveCount(0);
+    await expect(alternate).toHaveCount(0);
+    expect(operations).toEqual([]);
+  });
 });
 
-test('the setup panel for another computer can collapse without changing connections', async ({
-  page,
-}) => {
-  const { operations } = await openPanel(page, [desk]);
-  const toggle = page.getByTestId('runtime-add');
-  await expect(toggle).toHaveAccessibleName('Connect computer');
-  await toggle.click();
-  await expect(toggle).toHaveAccessibleName('Collapse');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(
-    page
-      .getByTestId('runtime-setup-command')
-      .getByText('--endpoint', { exact: true }),
-  ).toHaveCSS('white-space', 'nowrap');
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId('runtime-setup-command')).toHaveCount(0);
-  expect(operations).toEqual([]);
+test.describe('Windows setup', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
+  test('the install command shares a page with existing computers', async ({
+    page,
+  }) => {
+    const { operations } = await openPanel(page, [desk]);
+    const platform = page.getByTestId('runtime-platform');
+    const command = page.getByTestId('runtime-setup-command');
+    const computer = page.getByRole('article', { name: desk.name });
+    await expect(computer).toBeVisible();
+    await expect(platform).toHaveValue('windows');
+    await expect(command).toContainText('install.ps1');
+    await expect(command.getByText('--endpoint', { exact: true })).toHaveCSS(
+      'white-space',
+      'nowrap',
+    );
+    await expect(page.getByTestId('runtime-headless-command')).toBeHidden();
+    await platform.selectOption('unix');
+    await expect(command).toContainText('install.sh');
+    await expect(computer).toBeVisible();
+    await expect(page).toHaveURL(/\/home\/runtimes$/);
+    expect(operations).toEqual([]);
+  });
 });
 
 test('newly available programs appear on refresh without reconnecting the machine', async ({

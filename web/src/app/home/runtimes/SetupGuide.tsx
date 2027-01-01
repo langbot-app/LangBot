@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronRight, Copy } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { getIntegrationEndpoints } from '@/app/infra/http/backendUrl';
 import { Button } from '@/components/ui/button';
@@ -82,23 +82,23 @@ export default function SetupGuide({ onManual }: { onManual: () => void }) {
       aria-label={t('runtimeMachines.connect')}
       className="min-w-0 space-y-3"
     >
-      <div className="flex flex-wrap gap-1">
-        {(['unix', 'windows', 'installed'] as const).map((item) => (
-          <Button
-            key={item}
-            size="sm"
-            variant="ghost"
-            aria-pressed={method === item}
-            className="text-muted-foreground aria-pressed:bg-blue-500/10 aria-pressed:text-blue-600 dark:aria-pressed:text-blue-400"
-            onClick={() => setMethod(item)}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-medium">{t('runtimeMachines.connect')}</h2>
+        <label className="relative inline-flex items-center text-sm text-muted-foreground hover:text-foreground">
+          <select
+            data-testid="runtime-platform"
+            aria-label={t('runtimeMachines.platform')}
+            value={method}
+            onChange={(e) =>
+              setMethod(e.target.value === 'windows' ? 'windows' : 'unix')
+            }
+            className="cursor-pointer appearance-none rounded-sm bg-transparent py-1 pr-5 text-right [field-sizing:content] focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {item === 'unix'
-              ? 'macOS / Linux'
-              : item === 'windows'
-                ? 'PowerShell'
-                : t('runtimeMachines.installed')}
-          </Button>
-        ))}
+            <option value="unix">macOS / Linux</option>
+            <option value="windows">Windows · PowerShell</option>
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-0 size-4" />
+        </label>
       </div>
       {primary && commandLine('setup', primary)}
       {headless && (

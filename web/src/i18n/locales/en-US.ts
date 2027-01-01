@@ -1436,7 +1436,7 @@ const enUS = {
   },
   runtimeMachines: {
     connect: 'Connect computer',
-    installed: 'CLI installed',
+    platform: 'Operating system',
     headless: 'No browser',
     foreground: 'Run in foreground only',
     manual: 'Use a one-time code',

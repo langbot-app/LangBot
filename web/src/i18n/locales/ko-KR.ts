@@ -1441,7 +1441,7 @@ const koKR = {
   },
   runtimeMachines: {
     connect: '컴퓨터 연결',
-    installed: 'CLI 설치됨',
+    platform: '운영 체제',
     headless: '브라우저 없음',
     foreground: '포그라운드에서만 실행',
     manual: '일회용 코드 사용',

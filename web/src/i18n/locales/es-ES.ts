@@ -1464,7 +1464,7 @@ const esES = {
   },
   runtimeMachines: {
     connect: 'Conectar equipo',
-    installed: 'CLI instalada',
+    platform: 'Sistema operativo',
     headless: 'Sin navegador',
     foreground: 'Solo en primer plano',
     manual: 'Usar código de un solo uso',

@@ -1351,7 +1351,7 @@ const zhHans = {
   },
   runtimeMachines: {
     connect: '连接电脑',
-    installed: '已装 CLI',
+    platform: '操作系统',
     headless: '无浏览器',
     foreground: '仅在前台运行',
     manual: '使用一次性配对码',

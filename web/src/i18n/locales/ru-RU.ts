@@ -1448,7 +1448,7 @@ const ruRU = {
   },
   runtimeMachines: {
     connect: 'Подключить компьютер',
-    installed: 'CLI установлен',
+    platform: 'Операционная система',
     headless: 'Без браузера',
     foreground: 'Только на переднем плане',
     manual: 'Одноразовый код',

@@ -1436,7 +1436,7 @@ const viVN = {
   },
   runtimeMachines: {
     connect: 'Kết nối máy tính',
-    installed: 'Đã cài CLI',
+    platform: 'Hệ điều hành',
     headless: 'Không có trình duyệt',
     foreground: 'Chỉ chạy ở nền trước',
     manual: 'Dùng mã một lần',

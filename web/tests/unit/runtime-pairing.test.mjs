@@ -77,7 +77,7 @@ test('malformed input never becomes part of a shell command', () => {
     'https://a/quote"',
   ]) {
     assert.equal(pairingCommand(url, code), null);
-    for (const method of ['unix', 'windows', 'installed'])
+    for (const method of ['unix', 'windows'])
       assert.equal(setupCommand(url, method, true, false), null);
   }
   for (const invalid of [

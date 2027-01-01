@@ -1349,7 +1349,7 @@ const zhHant = {
   },
   runtimeMachines: {
     connect: '連接電腦',
-    installed: '已安裝 CLI',
+    platform: '作業系統',
     headless: '沒有瀏覽器',
     foreground: '僅在前景執行',
     manual: '使用一次性配對碼',

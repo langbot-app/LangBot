@@ -1442,7 +1442,7 @@ const jaJP = {
   },
   runtimeMachines: {
     connect: 'コンピューターを接続',
-    installed: 'CLI 導入済み',
+    platform: 'OS',
     headless: 'ブラウザーなし',
     foreground: 'フォアグラウンドでのみ実行',
     manual: 'ワンタイムコードを使用',

@@ -1408,7 +1408,7 @@ const thTH = {
   },
   runtimeMachines: {
     connect: 'เชื่อมต่อคอมพิวเตอร์',
-    installed: 'ติดตั้ง CLI แล้ว',
+    platform: 'ระบบปฏิบัติการ',
     headless: 'ไม่มีเบราว์เซอร์',
     foreground: 'ทำงานเบื้องหน้าเท่านั้น',
     manual: 'ใช้รหัสแบบใช้ครั้งเดียว',
