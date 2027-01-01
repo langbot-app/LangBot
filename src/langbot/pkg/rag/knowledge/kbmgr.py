@@ -338,6 +338,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     )
                 except (WorkspaceRequiredError, WorkspaceNotFoundError):
                     self.ap.logger.warning(f'Skipping stale RAG upload cleanup for file {file.uuid}')
+                except Exception as exc:
+                    # Retention can retry cleanup. Preserve the already committed ingestion outcome.
+                    self.ap.logger.warning('RAG upload cleanup failed for file %s (%s)', file.uuid, type(exc).__name__)
 
     async def _set_file_status(
         self,

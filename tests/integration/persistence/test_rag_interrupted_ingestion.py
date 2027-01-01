@@ -408,3 +408,38 @@ async def test_retention_cleanup_preserves_ingestion_recovery_upload(runtime, tm
         assert not expired.exists()
     else:
         provider.delete.assert_awaited_once_with('unreferenced.txt')
+
+
+@pytest.mark.asyncio
+@pytest.mark.contract('rag_recovery')
+@pytest.mark.parametrize('outcome', ['completed', 'failed'])
+async def test_cleanup_failure_preserves_the_committed_engine_outcome(runtime, outcome, caplog):
+    import logging
+
+    tasks = attach_task_manager(runtime)
+    runtime.ap.logger = logging.getLogger(__name__)
+
+    async def exists(*args, **kwargs):
+        return True
+
+    async def cleanup(*args, **kwargs):
+        raise OSError('private storage detail')
+
+    runtime.ap.storage_mgr.exists_scoped_object_key = exists
+    runtime.ap.storage_mgr.delete_scoped_object_key = cleanup
+    runtime.ap.plugin_connector.call_rag_ingest.return_value = {
+        'status': outcome,
+        'document_id': 'engine-doc',
+        'error_message': 'parser rejected',
+    }
+    task_id = await runtime.store_file(CONTEXT, 'upload.txt')
+    await tasks.wait_all()
+    task = tasks.get_task_by_id(task_id)
+    (row,) = await make_service(runtime).get_files_by_knowledge_base(CONTEXT, 'kb-a')
+    assert row['status'] == outcome and row['engine_document_id'] == 'engine-doc'
+    if outcome == 'failed':
+        assert task.to_public_dict()['status'] == 'failed'
+        assert str(task.assume_exception()) == 'parser rejected'
+    else:
+        assert task.to_public_dict()['status'] == 'succeeded'
+    assert 'OSError' in caplog.text and 'private storage detail' not in caplog.text
