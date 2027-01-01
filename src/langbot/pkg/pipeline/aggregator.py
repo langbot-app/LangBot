@@ -75,6 +75,7 @@ class MessageAggregator:
     def __init__(self, ap: app.Application):
         self.ap = ap
         self.buffers = {}
+        self._delivering_timers: set[asyncio.Task[None]] = set()
         self._admissions: dict[asyncio.Task[None], tuple[AggregationKey, asyncio.Future[None]]] = {}
         self._buffer_counts_by_scope: dict[
             tuple[str, str, int],
@@ -369,8 +370,14 @@ class MessageAggregator:
             if buffer.execution_context != execution_context:
                 raise ExecutionContextMismatchError('Timer ExecutionContext does not match the aggregation buffer')
             # A drain owns this timer only once it has claimed the buffer.
-            if buffer.timer_task is not None and buffer.timer_task is not asyncio.current_task():
-                buffer.timer_task.cancel()
+            if buffer.timer_task is not None:
+                if buffer.timer_task is asyncio.current_task():
+                    # The buffer leaves the map before placement and queue I/O.
+                    # Keep this timer visible until its transaction finishes.
+                    self._delivering_timers.add(buffer.timer_task)
+                    buffer.timer_task.add_done_callback(self._delivering_timers.discard)
+                else:
+                    buffer.timer_task.cancel()
             self.buffers.pop(aggregation_key)
             scope_key = aggregation_key[:3]
             scope_count = self._buffer_counts_by_scope.get(scope_key, 0)
@@ -506,6 +513,7 @@ class MessageAggregator:
         await self._wait_for_resolved()
         async with self.lock:
             pending_buffers = list(self.buffers.values())
+            delivering = self._delivering_timers.difference((asyncio.current_task(),))
 
         for buffer in pending_buffers:
             try:
@@ -520,3 +528,10 @@ class MessageAggregator:
                     'Dropped an aggregated message during shutdown because its '
                     f'Workspace execution binding is stale: {exc}'
                 )
+
+        if delivering:
+            # Cancelling a drain must not cancel a timer that owns its batch.
+            await asyncio.wait(delivering)
+            for task in delivering:
+                if not task.cancelled():
+                    task.result()

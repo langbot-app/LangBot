@@ -94,3 +94,34 @@ async def test_drain_cannot_publish_an_open_transaction(inbox):
     await send('tail')
     await aggregator.flush_all()
     assert [str(q.message_chain) for q in pool.queries] == ['first\nlast\ntail']
+
+
+async def test_drain_waits_for_a_timer_that_already_claimed_its_message(inbox):
+    _, pool, aggregator, send = inbox
+    claimed, resume = asyncio.Event(), asyncio.Event()
+    service = aggregator.ap.workspace_service
+    delivery = None
+    active = service.get_execution_binding
+
+    async def delayed_binding(*args, **kwargs):
+        nonlocal delivery
+        delivery = asyncio.current_task()
+        claimed.set()
+        await resume.wait()
+        return await active(*args, **kwargs)
+
+    service.get_execution_binding = delayed_binding
+    aggregator.ap.message_policy_mgr.effective_policy()['trigger']['message-aggregation']['delay'] = 1
+    try:
+        async with asyncio.timeout(6):
+            entry = await send('pending')
+            await claimed.wait()
+            assert not pool.queries
+            # The timer can only continue once the drain gives up the event loop.
+            asyncio.get_running_loop().call_soon(resume.set)
+            await aggregator.flush_all()
+            assert [q.query_uuid for q in pool.queries] == [entry.query_uuid]
+    finally:
+        resume.set()
+        if delivery is not None:
+            await delivery
