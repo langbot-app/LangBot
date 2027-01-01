@@ -18,13 +18,13 @@ The EBA event binding still resolves an existing Agent or Chat pipeline. Persona
 
 ### Browser setup
 
-The WebUI generates an installation command containing only the instance address and local options. `lbctl setup` sends a machine label and two sets of built-in program IDs to `POST /api/v1/runtimes/device/start`. One set is ready for approval. The other needs an adapter the CLI knows how to prepare. Local paths, credentials and custom commands stay on the execution machine.
+The WebUI generates an installation command containing only the instance address and local options. `lbctl setup` sends a machine label to `POST /api/v1/runtimes/device/start`. The operator connects a machine once. The browser cannot supply program IDs, executable paths or install instructions.
 
 The browser receives a one-time link in a URL fragment. The CLI retains a separate polling secret. The visible code lets the operator compare both screens and grants no access by itself. A signed-in Workspace account with `runtime.operate` inspects and confirms the request through `device/inspect` and `device/confirm`. The machine is personal unless the operator chooses to share it. Confirmation claims the link before allocating an invitation. Only `device/poll` can redeem that invitation, once, through the same membership and revocation checks as manual pairing. The browser never sees the runtime credential.
 
 Pending requests are bounded, expire in five minutes and live on the Core process that owns the gateway. Route the setup endpoints to that process. A restart during approval requires a new setup attempt. Once paired, the existing durable machine identity and ordinary outbound Runtime connection take over. No inbound callback port is required on the execution machine.
 
-The machine owner should only connect to a trusted Core. The CLI limits approval to the locally advertised IDs and pins the detected executable and launch spec. For a selected missing adapter, the CLI installs a version it specifies in the user's private profile, with npm lifecycle scripts disabled. An interrupted install can resume on the same profile. A user login service reconnects that profile without granting new programs. Use `--foreground` to skip service registration.
+A setup profile discovers supported programs locally, including tools installed after connection. The CLI owns the built-in launch specs, adapter package versions and executable resolution. It prepares missing adapters in the user's private profile with npm lifecycle scripts disabled. Explicit local revocations take precedence over rediscovery. The existing Runtime registration supplies the inventory to Core. Manual pairing and explicit policies retain their approval rules. Use `--foreground` to skip login-service registration.
 
 ### Asynchronous file handoff
 

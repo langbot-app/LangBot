@@ -627,7 +627,7 @@ async def _device(r, action, body, headers=None):
 
 
 async def _start_device(r):
-    response = await _device(r, 'start', {'name': 'Studio', 'programs': ['kimi'], 'installable': ['codex']})
+    response = await _device(r, 'start', {'name': 'Studio'})
     assert response.status_code == 200
     assert response.headers['Cache-Control'] == 'no-store'
     data = (await response.get_json())['data']
@@ -648,17 +648,11 @@ async def test_browser_setup_requires_a_person_and_exchanges_once(runtime):
     assert (await (await _device(r, 'poll', cli)).get_json())['data'] == {'status': 'pending'}
     preview = (await (await _device(r, 'inspect', browser, owner)).get_json())['data']
     assert 0 < preview.pop('expires_in') <= 300
-    assert preview == {
-        'display_code': data['display_code'],
-        'name': 'Studio',
-        'programs': ['kimi'],
-        'installable': ['codex'],
-    }
-    decision = {**browser, 'approve': True, 'programs': ['codex']}
+    assert preview == {'display_code': data['display_code'], 'name': 'Studio'}
+    decision = {**browser, 'approve': True}
     assert (await _device(r, 'confirm', decision, r.headers)).status_code == 401
     for change in (
         {'programs': ['gemini']},
-        {'programs': ['kimi', 'kimi']},
         {'shared': 1},
         {'approve': 'true'},
         {'endpoint': 'new'},
@@ -676,7 +670,8 @@ async def test_browser_setup_requires_a_person_and_exchanges_once(runtime):
     assert sorted(item['status'] for item in outcomes) == ['approved', 'expired']
     grant = next(item for item in outcomes if item['status'] == 'approved')
     node = grant['runtime_id']
-    assert node == result['runtime_id'] and grant['programs'] == ['codex']
+    assert node == result['runtime_id']
+    assert set(grant) == {'runtime_id', 'credential', 'workspace_id', 'status'}
     assert grant['workspace_id'] == r.ctx.workspace_uuid
     assert await r.ap.apikey_service.authenticate_api_key(grant['credential']) is None
     assert not (await _devices(r))[node]['shared']
@@ -693,9 +688,8 @@ async def test_browser_setup_denial_revocation_expiry_and_bounds(runtime, monkey
     for fields in (
         {'name': ''},
         {'programs': ['custom']},
-        {'programs': ['codex'], 'installable': ['codex']},
-        {'programs': [], 'installable': ['kimi']},
-        {'programs': [], 'path': 'hidden'},
+        {'installable': ['kimi']},
+        {'path': 'hidden'},
     ):
         assert (await _device(r, 'start', {'name': 'Test', **fields})).status_code == 400
     data = await _start_device(r)
@@ -713,7 +707,7 @@ async def test_browser_setup_denial_revocation_expiry_and_bounds(runtime, monkey
     assert (await response.get_json())['data'] == {'status': 'expired'}
     monkeypatch.setattr(runtime_device, '_MAX_PER_ADDRESS', 1)
     data = await _start_device(r)
-    assert (await _device(r, 'start', {'name': 'Test', 'programs': []})).status_code == 429
+    assert (await _device(r, 'start', {'name': 'Test'})).status_code == 429
     monkeypatch.setattr(runtime_device, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + 301))
     assert (await _device(r, 'inspect', {'user_code': data['user_code']}, owner)).status_code == 400
     response = await _device(r, 'poll', {'device_code': data['device_code']})

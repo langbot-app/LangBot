@@ -237,6 +237,7 @@ def test_runtime_without_plugins(tmp_path, mode):
                 env.update(LANGBOT_HOME=str(home), PATH=str(tmp_path) + os.pathsep + os.environ['PATH'])
                 root = home / 'paired' / 'default' / 'runtime-work'
             if mode == 'setup':
+                env['PATH'] = str(tmp_path)
                 args = ['setup', '--endpoint', url, '--no-browser', '--foreground']
             elif mode == 'paired':
                 invite = _data(client.post('/api/v1/runtimes/pair', headers=headers, json={'name': 'My machine'}))
@@ -267,8 +268,9 @@ def test_runtime_without_plugins(tmp_path, mode):
                 verification = {'user_code': credential}
                 api = '/api/v1/runtimes/device/'
                 preview = _data(client.post(api + 'inspect', headers=headers, json=verification))
-                assert preview['display_code'] in terminal.read_text() and 'opencode' in preview['programs']
-                decision = {**verification, 'approve': True, 'programs': ['opencode']}
+                assert preview['display_code'] in terminal.read_text()
+                assert 'programs' not in preview
+                decision = {**verification, 'approve': True}
                 node = _data(client.post(api + 'confirm', headers=headers, json=decision))['runtime_id']
                 runner = f'runtime:{node}/opencode'
             else:
