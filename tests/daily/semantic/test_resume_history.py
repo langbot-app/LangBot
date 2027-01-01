@@ -43,31 +43,36 @@ async def panel():
     graph['edges'][2]['branch'] = 'save'
     async with _services() as (service, _):
         key = await service.create_workflow(WORKSPACE, {'graph': graph})
+        client = PanelClient(service, key)
         try:
-            yield service, key
+            yield client
         finally:
-            pending = [run.task for run in workflow_run._waiting.values() if run.workflow_uuid == key]
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
+            for interaction in list(client.pending):
+                await client.answer(interaction, cancel=True)
 
 
-async def start(service, key, slot, total):
-    return await workflow_run.run_workflow(
-        service.ap,
-        OPERATOR,
-        key,
-        f'input-{slot}',
-        interactive=True,
-        session_id=f'room-{slot}',
-        memory={'session': {'total': total}},
-    )
+class PanelClient:
+    """Close only questions returned to this panel, including unfinished histories."""
 
+    def __init__(self, service, key):
+        self.service, self.key = service, key
+        self.pending = set()
 
-async def answer(service, key, interaction, **values):
-    return await workflow_run.run_workflow(
-        service.ap, OPERATOR, key, '', answer={'interaction_id': interaction, **values}
-    )
+    async def start(self, slot, total):
+        return await self._send(
+            f'input-{slot}', interactive=True, session_id=f'room-{slot}', memory={'session': {'total': total}}
+        )
+
+    async def answer(self, interaction, **values):
+        result = await self._send('', answer={'interaction_id': interaction, **values})
+        self.pending.discard(interaction)
+        return result
+
+    async def _send(self, message, **kwargs):
+        result = await workflow_run.run_workflow(self.service.ap, OPERATOR, self.key, message, **kwargs)
+        if result['status'] == 'waiting':
+            self.pending.add(result['question']['interaction_id'])
+        return result
 
 
 @dataclass(frozen=True)
@@ -105,11 +110,11 @@ class ResumeHistory(RuleBasedStateMachine):
         super().__init__()
         self.record = record
         self.state = Panel()
-        self.runs, self.first, self.amounts = {}, {}, {}
+        self.runs, self.consumed, self.amounts = {}, {}, {}
         self.loop = asyncio.Runner()
         self.scope = panel()
         try:
-            self.service, self.key = self.loop.run(self.scope.__aenter__())
+            self.client = self.loop.run(self.scope.__aenter__())
         except BaseException:
             self.loop.close()
             raise
@@ -136,36 +141,38 @@ class ResumeHistory(RuleBasedStateMachine):
     async def _apply(self, step, amount):
         action, slot = step
         if action == 'open':
-            result = await start(self.service, self.key, slot, slot)
+            result = await self.client.start(slot, slot)
             assert result['status'] == 'waiting'
             self.runs[slot] = result
-            self.first[slot] = result['question']['interaction_id']
+            self.consumed[slot] = []
             return
         if action == 'late':
-            with pytest.raises(ValueError, match='no longer waiting'):
-                await answer(self.service, self.key, self.first[slot], cancel=True)
+            for expired in self.consumed[slot]:
+                with pytest.raises(ValueError, match='no longer waiting'):
+                    await self.client.answer(expired, cancel=True)
             return
         run = self.runs[slot]
         question = run['question']['interaction_id']
         choice = self.state.stages[slot] == 'choice'
-        args = self.service, self.key, question
+        answer = self.client.answer
         if action == 'reject':
             with pytest.raises(ValueError, match='buttons' if choice else 'required'):
-                await answer(*args, action_id='absent', values={})
+                await answer(question, action_id='absent', values={})
             return
         if action == 'cancel':
-            result = await answer(*args, cancel=True)
+            result = await answer(question, cancel=True)
         else:
             payload = {'action_id': 'go'} if choice else {'values': {'amount': amount}}
             if not choice:
                 self.amounts[slot] = amount
             if action == 'double submit':
                 result, retry = await asyncio.gather(
-                    answer(*args, **payload), answer(*args, **payload), return_exceptions=True
+                    answer(question, **payload), answer(question, **payload), return_exceptions=True
                 )
                 assert isinstance(retry, ValueError) and 'no longer waiting' in str(retry)
             else:
-                result = await answer(*args, **payload)
+                result = await answer(question, **payload)
+        self.consumed[slot].append(question)
         assert result['execution_uuid'] == run['execution_uuid']
         self.runs[slot] = result
 
@@ -174,10 +181,10 @@ class ResumeHistory(RuleBasedStateMachine):
         self.loop.run(self._check())
 
     async def _check(self):
-        page = await self.service.get_executions(OPERATOR, self.key)
+        page = await self.client.service.get_executions(OPERATOR, self.client.key)
         rows = {row['uuid']: row for row in page['executions']}
         assert len(rows) == page['total'] == len(self.runs)
-        waiting = set()
+        issued = {question for history in self.consumed.values() for question in history}
         for slot, run in self.runs.items():
             stage = self.state.stages[slot]
             row = rows[run['execution_uuid']]
@@ -197,12 +204,13 @@ class ResumeHistory(RuleBasedStateMachine):
             else:
                 assert run['status'] == 'waiting' and row['status'] == 'running'
                 assert run['question']['kind'] == stage
-                waiting.add(run['question']['interaction_id'])
+                question = run['question']['interaction_id']
+                assert question and question not in issued
+                issued.add(question)
             assert [entry['text'] for entry in run['history']] == texts
             assert run['memory'] == {'session': {'total': slot + self.amounts.get(slot, 0)}}
-        assert waiting == {k for k, run in workflow_run._waiting.items() if run.workflow_uuid == self.key}
         # Test-panel memory must not create persistent entries for live conversations.
-        db = self.service.ap.persistence_mgr
+        db = self.client.service.ap.persistence_mgr
         assert not (await db.execute_async(sa.select(WorkflowMemory.id))).first()
 
 

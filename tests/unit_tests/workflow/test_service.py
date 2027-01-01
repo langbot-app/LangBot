@@ -195,7 +195,7 @@ async def test_recent_history_excludes_other_sessions_and_returns_ten_turns():
 
 
 @pytest.mark.asyncio
-async def test_interactive_test_run_waits_for_the_tester():
+async def test_interactive_test_run_waits_for_the_tester(monkeypatch):
     from langbot.pkg.api.http.service import workflow_run
     from langbot.pkg.api.http.service.workflow import initial_graph
 
@@ -301,7 +301,12 @@ async def test_interactive_test_run_waits_for_the_tester():
             ('bot', '2 days: trip'),
         ]
 
+        # A single slot must be available after completion, occupied while waiting and reusable after cancellation.
+        monkeypatch.setattr(workflow_run, 'MAX_WAITING_TESTS', 1)
         stopped = await run_workflow(application, manager, 'wf', 'hi', graph=graph, interactive=True)
+        assert stopped['status'] == 'waiting'
+        blocked = await run_workflow(application, manager, 'wf', 'hi', graph=graph, interactive=True)
+        assert blocked['status'] == 'failed' and 'Too many test runs' in blocked['error']
         cancelled = await run_workflow(
             application,
             manager,
@@ -309,7 +314,16 @@ async def test_interactive_test_run_waits_for_the_tester():
             '',
             answer={'interaction_id': stopped['question']['interaction_id'], 'cancel': True},
         )
-        assert cancelled['status'] == 'cancelled' and not workflow_run._waiting
+        assert cancelled['status'] == 'cancelled'
+        reopened = await run_workflow(application, manager, 'wf', 'hi', graph=graph, interactive=True)
+        assert reopened['status'] == 'waiting'
+        await run_workflow(
+            application,
+            manager,
+            'wf',
+            '',
+            answer={'interaction_id': reopened['question']['interaction_id'], 'cancel': True},
+        )
     finally:
         await engine.dispose()
 
