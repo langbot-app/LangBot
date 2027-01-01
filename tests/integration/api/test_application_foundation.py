@@ -240,3 +240,22 @@ async def test_invalid_output_fails_and_cancellation_propagates(foundation):
     handler.side_effect = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await api.execute('example', context(), {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'fields', [{'name': 'Edited'}, {'name': 'Edited', 'config': {}, 'supported_event_patterns': ['*']}]
+)
+async def test_unconfigured_event_processor_can_be_edited_without_subscribing(foundation, fields):
+    from langbot.pkg.api.http.service.agent import AgentService
+
+    api, ap, _ = foundation
+    ap.agent_service = AgentService(ap)
+    created = await api.execute('agent.create', context(), {'agent_data': {'name': 'Draft', 'kind': 'event_processor'}})
+    identity = {'agent_uuid': created['uuid']}
+    await api.execute('agent.update', context(), {**identity, 'agent_data': fields})
+    saved = await api.execute('agent.get', context(), identity)
+    assert saved['name'] == 'Edited'
+    assert saved['config'] == {}
+    assert saved['component_ref'] is None
+    assert saved['supported_event_patterns'] == []

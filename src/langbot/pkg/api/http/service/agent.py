@@ -587,11 +587,19 @@ class AgentService:
                 update_data.pop('supported_event_patterns', None)
             await self._write_agent_update(context, agent_uuid, update_data)
             return
-        if existing_agent.kind == AGENT_KIND_EVENT_PROCESSOR and any(
-            field in agent_data for field in ('config', 'component_ref', 'parameters', 'supported_event_patterns')
-        ):
+        if existing_agent.kind == AGENT_KIND_EVENT_PROCESSOR:
+            if not any(
+                field in agent_data for field in ('config', 'component_ref', 'parameters', 'supported_event_patterns')
+            ):
+                # A metadata edit must also work before a component is selected.
+                if update_data:
+                    await self._write_agent_update(context, agent_uuid, update_data)
+                return
             config, runner_id, patterns = await self._prepare_event_processor(context, agent_data, existing_agent)
             update_data.update(config=config, component_ref=runner_id, supported_event_patterns=patterns)
+            if runner_id is None:
+                await self._write_agent_update(context, agent_uuid, update_data)
+                return
         if 'config' in update_data:
             config, runner_id, _ = RunnerConfigResolver.resolve_agent_config(update_data['config'])
             update_data['config'] = config
