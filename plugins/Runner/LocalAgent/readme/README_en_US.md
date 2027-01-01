@@ -80,7 +80,7 @@ The SDK proxy import path is
 
 Each model candidate gets its own input and output budget. Automatic workspace presentation compares the full request with either set of schemas (including required discovery guidance): for multiple operations, it prefers direct access when its additional cost uses at most one eighth of the discovery request’s remaining headroom; for a single operation, the threshold widens to 40% to avoid paying extra discovery rounds only to reload the same schema into history. The choice stays fixed after the first successful turn. Before each send, retrieved chunks, skill entries and domain descriptions are admitted as complete ranked units; optional additions do not become conversation history, and system-level skill/domain sections stay pinned across tool turns while headroom remains ample to preserve prefix cache stability. Current input and required instructions are not shortened to make them fit.
 
-Only a Host/provider that advertises output-budget support gets a native output limit and the unused allowance for late knowledge-image previews. Older hosts and unsupported endpoints (including Codex subscription) retain local input budgeting only. On a negotiated route, the final dispatch fails closed if its Host count is unavailable; a local text estimate is not a replacement for that check. Token counts are not a guarantee of remote billing or latency. Existing positive window limits and saved workspace thresholds are kept; choose `-1` to opt into automatic selection. History pagination, tool authorization and large-result storage are unchanged.
+Only a Host/provider that advertises output-budget support gets a native output limit and the unused allowance for late knowledge-image previews. Older hosts and unsupported endpoints (including Codex subscription) retain local input budgeting only. On a negotiated route, the final dispatch fails closed if its Host count is unavailable; a local text estimate is not a replacement for that check. Host counts depend on the requester's tokenizer. For custom compatibility endpoints this can differ from the remote model's actual tokenization; it does not guarantee exact remote token limits, billing or latency. Existing positive window limits and saved workspace thresholds are kept; choose `-1` to opt into automatic selection. History pagination, tool authorization and large-result storage are unchanged.
 
 `prompt` is the static binding default. When LangBot exposes
 `ctx.context.available_apis.prompt_get`, Local Agent pulls the
@@ -159,8 +159,8 @@ Local Agent currently uses a runner-owned context pipeline:
    structured input.
 2. Use the Host-provided model context window from `ctx.runtime.metadata` when
    available, capped by the runner binding's `context-window-tokens`. If Host
-   metadata is unavailable, `context-window-tokens` is the fallback window and
-   defaults to 200k tokens.
+   metadata is unavailable, the automatic window uses an 8192-token fallback.
+   A positive configured value caps the window; zero disables budgeting.
 3. Count the final provider-shaped messages through the Host `count_tokens`
    API. LangBot implements this with the active model requester; the LiteLLM
    requester uses `litellm.token_counter` with the same messages and tool
