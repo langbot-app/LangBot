@@ -1733,7 +1733,9 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         manager = getattr(self.ap, 'platform_mgr', None)
         sync = getattr(manager, 'sync_workspace_commands', None)
         if callable(sync):
-            await sync(context)
+            # Runtime reconnects and plugin tasks reach this without a request scope.
+            async with self._public_tenant_scope(context.workspace_uuid):
+                await sync(context)
 
     async def ping_plugin_runtime(self):
         return await self._runtime_handler().ping()
