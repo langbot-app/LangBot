@@ -11,6 +11,17 @@ description: "可以。工作区设置支持配置 Space 或 DeepSeek 联网搜�
 - **插件市场搜索插件**：在「插件管理 → 插件市场」安装如 **Tavily Search**、**Google Search** 等工具插件，并在聊天/Agent 中授权该工具（需确保所用大模型开启了工具使用能力）。
 - **MCP 搜索服务**：在「MCP 管理」接入支持联网检索的 MCP 服务器。
 
+## 搜索后阅读网页原文
+
+如果搜索摘要不足以核实细节，可以让内置 Agent 阅读指定网页。安装社区插件 [Context.dev 网页搜索](https://space.langbot.app/market/jerrymengue/ContextDevSearch)，在插件设置中填写自己的 Context.dev API 密钥，然后为 Agent 启用 `contextdev_search` 和 `contextdev_fetch`。
+
+在调试对话中依次发送以下两条消息：
+
+1. 用 `contextdev_search` 搜索「Python asyncio」，返回两个来源网址。
+2. 用 `contextdev_fetch` 阅读 https://docs.python.org/3/library/asyncio.html 并解释事件循环的作用。请注明出处。
+
+查看工具调用记录。搜索只返回链接和摘要，第二次调用才会读取指定网页并返回 Markdown。搜索词和网址会发送给 Context.dev，请仅使用公开信息。读取网页需要密钥，使用密钥的请求可能会消耗额度。
+
 ## 相关文档
 
 - [模型与工具使用能力](/zh/usage/models/readme)

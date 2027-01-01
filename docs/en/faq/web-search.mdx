@@ -11,6 +11,17 @@ Yes. LangBot supports live web search through built-in workspace search provider
 - **Marketplace Search Plugins**: Install search tool plugins such as **Tavily Search** or **Google Search** from the Plugin Marketplace and enable tool calling on your LLM.
 - **Search MCP Servers**: Add any web-search MCP server under **Plugins → MCP Management** for your built-in Agent to call.
 
+## Read a page after searching
+
+A search excerpt may leave out details you need to verify. To try this with the built-in Agent, install the community plugin [Context.dev web search](https://space.langbot.app/market/jerrymengue/ContextDevSearch). Enter your Context.dev API key in the plugin settings, then enable `contextdev_search` and `contextdev_fetch` for the Agent.
+
+Try these prompts one at a time in Debug Chat:
+
+1. Use `contextdev_search` to search for “Python asyncio” and return two source URLs.
+2. Use `contextdev_fetch` to read https://docs.python.org/3/library/asyncio.html and explain what the event loop does. Cite the page.
+
+Check the tool calls. Search returns links and excerpts. Only the second call reads the selected page as Markdown. Context.dev receives the query and URL, so use public information only. Reading a page requires a key, and authenticated calls may consume credits.
+
 ## Related Docs
 
 - [Model Configuration & Tool Calling](/en/usage/models/readme)
