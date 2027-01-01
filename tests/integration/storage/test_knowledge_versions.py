@@ -240,9 +240,9 @@ async def test_legacy_history_pruned_only_on_successful_publication(documents, r
     await check_history([6, 5, 4])
 
 
-def _png():
+def _png(color='blue'):
     data = io.BytesIO()
-    Image.new('RGB', (2000, 250), 'blue').save(data, 'PNG')
+    Image.new('RGB', (2000, 250), color).save(data, 'PNG')
     return data.getvalue()
 
 
@@ -349,6 +349,68 @@ async def test_figure_reference_survives_counting_but_not_loss_of_its_source(doc
     assert 'error' in select_figure(session, registry, ref)
     (fresh,) = session['figure_offers']
     assert fresh != ref and fresh in counted[-1].content[0].text
+
+
+async def test_figure_reads_survive_competing_search_results_and_reranking(documents):
+    d = documents
+    service = d.ap.knowledge_service
+    board = '![board](data:image/png;base64,' + base64.b64encode(_png()).decode() + ')'
+    south = '![South](data:image/png;base64,' + base64.b64encode(_png('red')).decode() + ')'
+    routes = await service.create_document(d.context, d.kb_id, 'routes', f'North stop\n{board}\nSouth stop\n{south}')
+    query = SimpleNamespace()
+    registry = SimpleNamespace(is_resource_allowed=lambda *args: True)
+    session = {'run_id': 'run'}
+    messages = []
+
+    def hit(doc, text):
+        return {'metadata': {'file_id': doc['file_id']}, 'content': [{'text': text}]}
+
+    def search(results):
+        vision.remember_hits(query, d.kb_id, results)
+        messages.append(Message(role='tool', content=json.dumps(results), tool_call_id=f'search-{len(messages)}'))
+
+    async def resolve(*, publish=True):
+        return await vision.with_knowledge_images(
+            d.ap,
+            ExecutionContext.from_request(d.context),
+            query,
+            messages,
+            session,
+            registry,
+            can_read=True,
+            publish=publish,
+        )
+
+    stops = []
+    for i in range(9):
+        name = f'Station {i}'
+        doc = await service.create_document(d.context, d.kb_id, name, f'{name}\n{board if i == 0 else south}')
+        stops.append(hit(doc, name))
+    search([hit(routes, 'North stop'), stops[0]])
+    await resolve()
+    north, station, _ = session['figure_offers']
+    for ref in (north, station):
+        receipt = select_figure(session, registry, ref)
+        messages.append(Message(role='tool', content=json.dumps(receipt), tool_call_id=ref))
+
+    # The same tool batch fills the prompt and document budgets. The new matching
+    # caption also ranks the red image above the already selected north board.
+    for count in (3, 8):
+        search([*stops[1 : count + 1], hit(routes, 'South stop')])
+        counted = await resolve(publish=False)
+        assert await resolve() == counted
+        assert session['selected_figures'] == {north, station}
+        assert len(session['figure_offers']) == vision.MAX_FIGURES
+        images = [part.image_base64 for part in counted[-1].content if part.image_base64]
+        assert len(images) == 2
+        for data in images:
+            with Image.open(io.BytesIO(base64.b64decode(data.split(',', 1)[1]))) as image:
+                assert image.getpixel((0, 0))[2] > 200
+
+    # A new version must invalidate the old selection even if it reuses the same artifact.
+    await service.save_document(d.context, d.kb_id, routes['file_id'], 1, routes['markdown'] + '\nUpdated')
+    assert sum(bool(part.image_base64) for part in (await resolve())[-1].content) == 1
+    assert session['selected_figures'] == {station}
 
 
 @pytest.mark.parametrize('dropped', ['passage', 'receipt'])

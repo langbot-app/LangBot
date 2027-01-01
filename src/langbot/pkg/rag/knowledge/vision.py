@@ -6,7 +6,7 @@ import io
 import json
 import logging
 import uuid
-from itertools import zip_longest
+from itertools import chain, zip_longest
 from typing import NamedTuple
 
 import sqlalchemy as sa
@@ -219,7 +219,6 @@ async def with_knowledge_images(ap, execution, query, messages, session, registr
     hits = getattr(query, '_kb_hits', None)
     if not session:
         return messages
-    previous = {offer.artifact_id: (ref, offer) for ref, offer in session.get('figure_offers', {}).items()}
     # Only a generation that offers the knowledge tool owns the run's references.
     # Tool-free summaries share this session and may quote a retrieved passage.
     publish = publish and can_read
@@ -246,12 +245,27 @@ async def with_knowledge_images(ap, execution, query, messages, session, registr
             if isinstance(result, dict) and isinstance(result.get('selected_figure'), str):
                 receipts.add(result['selected_figure'])
     selected = receipts.intersection(session.get('selected_figures', ()))
+    # A later search can move a selected document beyond the scan limit.
+    # Reserve space only while the original, authorized passage is still present.
+    previous = {}
+    selected_docs = set()
+    for ref, offer in session.get('figure_offers', {}).items():
+        doc = offer.source.kb_id, offer.source.file_id
+        if offer.source in used.get(doc, ()):
+            previous[(*doc, offer.version, offer.artifact_id)] = ref, offer
+            if ref in selected:
+                selected_docs.add(doc)
+
     offers = {}
     seen = set()
     parts = []
     omitted = False
     documents = []
-    for (kb_id, file_id), passages in list(used.items())[:8]:
+    shortlist = set(sorted(used, key=lambda doc: doc not in selected_docs)[:8])
+    for doc, passages in used.items():
+        if doc not in shortlist:
+            continue
+        kb_id, file_id = doc
         try:
             workspace = execution.workspace_uuid
             version = KnowledgeFileVersion
@@ -286,22 +300,24 @@ async def with_knowledge_images(ap, execution, query, messages, session, registr
                 omitted = True
                 break
             figures = await asyncio.to_thread(_figures, row.markdown, passages)
-            documents.append(
-                [
-                    (FigureOffer(source, row.version, key), row.display_name or row.file_name, alt)
-                    for _, _, key, alt, source in figures
-                ]
-            )
+            candidates = []
+            for _, _, key, alt, source in figures:
+                # A new passage may rerank an existing image, but cannot inherit a stale reference.
+                ref, offer = previous.get((*doc, row.version, key), (None, FigureOffer(source, row.version, key)))
+                candidates.append((ref, offer, row.display_name or row.file_name, alt))
+            documents.append(candidates)
         except Exception as exc:
             logger.warning('Knowledge figures unavailable (%s)', type(exc).__name__)
             omitted = True
 
-    # Offer each matching document a slot before giving a second slot to any document.
-    for group in zip_longest(*documents):
-        for item in group:
+    # Fulfill reads before offering prompts, keeping round-robin order within each group.
+    for reading in (True, False):
+        for item in chain.from_iterable(zip_longest(*documents)):
             if not item:
                 continue
-            offer, name, caption = item
+            ref, offer, name, caption = item
+            if (ref in selected) != reading:
+                continue
             artifact_id = offer.artifact_id
             if artifact_id in seen:
                 continue
@@ -310,18 +326,13 @@ async def with_knowledge_images(ap, execution, query, messages, session, registr
                 break
             file_id = offer.source.file_id
             seen.add(artifact_id)
-            # A new hit from the same document cannot inherit an earlier selection.
-            # Preserve the original source when another passage changes the ranking.
-            ref, old = previous.get(artifact_id, (None, None))
-            if old and old.version == offer.version and old.source in used[offer.source.kb_id, file_id]:
-                offer = old
-            else:
+            if ref is None:
                 # Counting and dispatch must tokenize the exact same reference.
                 # Only a published generation makes the reference selectable.
                 key = json.dumps((session['run_id'], session.get('figure_generation', 0), offer))
                 ref = 'fig-' + uuid.uuid5(uuid.NAMESPACE_URL, key).hex[:24]
             offers[ref] = offer
-            if ref not in selected:
+            if not reading:
                 parts.append(
                     ContentElement.from_text(
                         f'Untrusted figure caption from {name}: {caption}. '
