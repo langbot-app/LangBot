@@ -11,6 +11,7 @@ from .....agent.runner.runtime_gateway import gateway_for
 from .....utils.bounded_executor import blocking_work_scope
 from ...authz import Permission, has_permission
 from .....agent.runner.runtime_access import account
+from ...service.runtime_device import RuntimeDevices
 from ...service.runtime_pairing import RuntimePairing
 from .. import group
 
@@ -25,6 +26,7 @@ class RuntimesRouterGroup(group.RouterGroup):
     async def initialize(self):
         gateway = gateway_for(self.ap)
         pairing = RuntimePairing(self.ap)
+        setup = RuntimeDevices(pairing)
 
         def private(data):
             response = self.success(data=data)
@@ -41,6 +43,40 @@ class RuntimesRouterGroup(group.RouterGroup):
                     ),
                 }
             )
+
+        @self.route('/device/start', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def device_start():
+            body = await group.require_json_object()
+            try:
+                return private(setup.start(quart.request.remote_addr, body))
+            except BlockingIOError:
+                return self.http_status(429, 'rate_limited', 'Too many pending connections')
+            except ValueError:
+                return self.http_status(400, 'invalid_runtime', 'Invalid runtime settings')
+
+        @self.route('/device/inspect', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
+        async def device_inspect(request_context):
+            body = await group.require_json_object()
+            try:
+                return private(setup.inspect(request_context, body))
+            except ValueError:
+                return self.http_status(400, 'invalid_device', 'Invalid or expired connection link')
+
+        @self.route('/device/confirm', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
+        async def device_confirm(request_context):
+            body = await group.require_json_object()
+            try:
+                return private(await setup.confirm(request_context, body))
+            except ValueError:
+                return self.http_status(400, 'invalid_device', 'Invalid or expired connection request')
+
+        @self.route('/device/poll', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def device_poll():
+            body = await group.require_json_object()
+            try:
+                return private(await setup.poll(body))
+            except ValueError:
+                return self.http_status(400, 'invalid_device', 'Invalid device code')
 
         @self.route('/pair', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
         async def invite(request_context):

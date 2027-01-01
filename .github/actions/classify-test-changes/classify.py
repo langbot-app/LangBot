@@ -261,6 +261,7 @@ def classify(paths):
                 'src/langbot/pkg/api/application/runtime_operations.py',
                 'src/langbot/pkg/api/http/controller/runtime_assets.py',
                 'src/langbot/pkg/api/http/controller/groups/runtimes.py',
+                'src/langbot/pkg/api/http/service/runtime_device.py',
                 'src/langbot/pkg/api/http/service/runtime_pairing.py',
                 'src/langbot/pkg/agent/runner/runtime_access.py',
                 'src/langbot/pkg/entity/persistence/execution_runtime.py',

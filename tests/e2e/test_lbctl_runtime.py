@@ -173,7 +173,7 @@ def _verify_two_turns(client, headers, runner, credential, root):
     assert next(root.rglob('report.bin')).read_bytes() == (bytes(range(256)) * 5000)[::-1]
 
 
-@pytest.mark.parametrize('mode', ['local-trust', 'signed-catalog', 'paired'])
+@pytest.mark.parametrize('mode', ['local-trust', 'signed-catalog', 'paired', 'setup'])
 def test_runtime_without_plugins(tmp_path, mode):
     signed = mode == 'signed-catalog'
     binary = Path(os.environ['LANGBOT_TEST_LBCTL']).resolve(strict=True)
@@ -206,7 +206,7 @@ def test_runtime_without_plugins(tmp_path, mode):
 
         catalog = tmp_path / 'release'
         build(catalog, 'integration', signer, signer.public_key())
-    if mode != 'paired':
+    if mode not in ('paired', 'setup'):
         policy.write_text(json.dumps(local))
     if mode == 'local-trust':
         subprocess.run(
@@ -232,14 +232,17 @@ def test_runtime_without_plugins(tmp_path, mode):
             token = init_and_auth(client)
             headers = {'Authorization': 'Bearer ' + token}
             env = {**os.environ, 'LEAK_SENTINEL': 'must-not-reach-child'}
-            if mode == 'paired':
-                invite = _data(client.post('/api/v1/runtimes/pair', headers=headers, json={'name': 'My machine'}))
-                credential = invite['code']
-                runner = f'runtime:{invite["runtime_id"]}/opencode'
+            if mode in ('paired', 'setup'):
                 home = tmp_path / 'client'
                 env.update(LANGBOT_HOME=str(home), PATH=str(tmp_path) + os.pathsep + os.environ['PATH'])
                 root = home / 'paired' / 'default' / 'runtime-work'
-                args = ['pair', '--endpoint', url, '--code-stdin', '--approve', 'opencode']
+            if mode == 'setup':
+                args = ['setup', '--endpoint', url, '--no-browser', '--foreground']
+            elif mode == 'paired':
+                invite = _data(client.post('/api/v1/runtimes/pair', headers=headers, json={'name': 'My machine'}))
+                credential = invite['code']
+                runner = f'runtime:{invite["runtime_id"]}/opencode'
+                args = ['runtime', 'pair', '--endpoint', url, '--code-stdin', '--approve', 'opencode']
             else:
                 runner = RUNNER
                 credential = _data(
@@ -247,19 +250,34 @@ def test_runtime_without_plugins(tmp_path, mode):
                         '/api/v1/apikeys', headers=headers, json={'name': 'fixture', 'scopes': ['runtime.operate']}
                     )
                 )['key']['key']
-                args = ['--endpoint', url, '--runtime-id', 'desk', '--policy', policy, '--api-key-stdin']
-            proc = subprocess.Popen(
-                [binary, 'runtime', *args],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=env,
-            )
-            proc.stdin.write((credential + '\n').encode())
+                args = ['runtime', '--endpoint', url, '--runtime-id', 'desk', '--policy', policy, '--api-key-stdin']
+            terminal = tmp_path / 'terminal'
+            with terminal.open('wb') as output:
+                proc = subprocess.Popen(
+                    [binary, *args], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=output, env=env
+                )
+            if mode == 'setup':
+                # The browser only gets the fragment, never the polling secret.
+                prefix = url + '/home/runtimes/activate#'
+                deadline = time.monotonic() + 15
+                while prefix not in terminal.read_text():
+                    assert proc.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.1)
+                credential = terminal.read_text().split(prefix)[1].split()[0]
+                verification = {'user_code': credential}
+                api = '/api/v1/runtimes/device/'
+                preview = _data(client.post(api + 'inspect', headers=headers, json=verification))
+                assert preview['display_code'] in terminal.read_text() and 'opencode' in preview['programs']
+                decision = {**verification, 'approve': True, 'programs': ['opencode']}
+                node = _data(client.post(api + 'confirm', headers=headers, json=decision))['runtime_id']
+                runner = f'runtime:{node}/opencode'
+            else:
+                proc.stdin.write((credential + '\n').encode())
             proc.stdin.close()
             assert runner in wait_for_runner(client, token, timeout=20, runner_id=runner)
             _verify_two_turns(client, headers, runner, credential, root)
-            if mode == 'paired':
+            if mode in ('paired', 'setup'):
+                assert 'lbd_' not in terminal.read_text()
                 assert not policy.exists()
                 (device,) = _data(client.get('/api/v1/runtimes', headers=headers))['items']
                 assert device['mine'] and not device['shared'] and device['online']

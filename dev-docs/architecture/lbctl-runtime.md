@@ -16,6 +16,16 @@ The workspace-scoped `execution_runtimes` record stores the routing identity, di
 
 The EBA event binding still resolves an existing Agent or Chat pipeline. Personal selection is restricted to the owner, and an event may execute only the saved binding. A selection always names one runtime and one program. Disconnecting terminates outstanding grants. Reconnect restores availability for future work. A socket acknowledgement never promises durable dispatch, cross-run file retention, automatic retries or recovery of a previous run's output. Those guarantees belong to Core's asynchronous dispatch and Artifact lifecycle.
 
+### Browser setup
+
+The WebUI generates an installation command containing only the instance address and local options. `lbctl setup` sends a machine label and two sets of built-in program IDs to `POST /api/v1/runtimes/device/start`. One set is ready for approval. The other needs an adapter the CLI knows how to prepare. Local paths, credentials and custom commands stay on the execution machine.
+
+The browser receives a one-time link in a URL fragment. The CLI retains a separate polling secret. The visible code lets the operator compare both screens and grants no access by itself. A signed-in Workspace account with `runtime.operate` inspects and confirms the request through `device/inspect` and `device/confirm`. The machine is personal unless the operator chooses to share it. Confirmation claims the link before allocating an invitation. Only `device/poll` can redeem that invitation, once, through the same membership and revocation checks as manual pairing. The browser never sees the runtime credential.
+
+Pending requests are bounded, expire in five minutes and live on the Core process that owns the gateway. Route the setup endpoints to that process. A restart during approval requires a new setup attempt. Once paired, the existing durable machine identity and ordinary outbound Runtime connection take over. No inbound callback port is required on the execution machine.
+
+The machine owner should only connect to a trusted Core. The CLI limits approval to the locally advertised IDs and pins the detected executable and launch spec. For a selected missing adapter, the CLI installs a version it specifies in the user's private profile, with npm lifecycle scripts disabled. An interrupted install can resume on the same profile. A user login service reconnects that profile without granting new programs. Use `--foreground` to skip service registration.
+
 ### Asynchronous file handoff
 
 [Host event handoff](event-handoff.md) owns request IDs, input holds, claims and receipts. A saved Agent selects one execution machine. Admission and activation both check the original caller's machine access. At dispatch the gateway also requires the selected program on a live, authorized connection. Reconnecting a machine cannot replay an interrupted call.

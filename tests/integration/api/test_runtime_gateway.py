@@ -620,3 +620,101 @@ async def test_personal_selection_and_event_binding_boundaries(runtime):
         assert shared.id == runner and not shared.requires_saved_binding
         assert await authorize_binding(r.ap, r.ctx, inline, runner)
         assert (await r.client.delete(path, headers=_auth(other))).status_code == 404
+
+
+async def _device(r, action, body, headers=None):
+    return await r.client.post(_MACHINES + '/device/' + action, headers=headers or {}, json=body)
+
+
+async def _start_device(r):
+    response = await _device(r, 'start', {'name': 'Studio', 'programs': ['kimi'], 'installable': ['codex']})
+    assert response.status_code == 200
+    assert response.headers['Cache-Control'] == 'no-store'
+    data = (await response.get_json())['data']
+    assert data['verification_uri'] == '/home/runtimes/activate'
+    assert data['expires_in'] == 300 and data['interval'] == 2
+    return data
+
+
+async def test_browser_setup_requires_a_person_and_exchanges_once(runtime):
+    r = runtime
+    data = await _start_device(r)
+    browser, cli = {'user_code': data['user_code']}, {'device_code': data['device_code']}
+    owner = _auth(r.owner)
+    assert not await _devices(r)
+    assert (await _device(r, 'inspect', browser)).status_code in (401, 403)
+    assert (await _device(r, 'inspect', browser, r.headers)).status_code == 401
+    assert (await _device(r, 'poll', {'device_code': data['user_code']})).status_code == 400
+    assert (await (await _device(r, 'poll', cli)).get_json())['data'] == {'status': 'pending'}
+    preview = (await (await _device(r, 'inspect', browser, owner)).get_json())['data']
+    assert 0 < preview.pop('expires_in') <= 300
+    assert preview == {
+        'display_code': data['display_code'],
+        'name': 'Studio',
+        'programs': ['kimi'],
+        'installable': ['codex'],
+    }
+    decision = {**browser, 'approve': True, 'programs': ['codex']}
+    assert (await _device(r, 'confirm', decision, r.headers)).status_code == 401
+    for change in (
+        {'programs': ['gemini']},
+        {'programs': ['kimi', 'kimi']},
+        {'shared': 1},
+        {'approve': 'true'},
+        {'endpoint': 'new'},
+        {'workspace_uuid': 'another'},
+        {'programs': [{'command': 'bash'}]},
+    ):
+        assert (await _device(r, 'confirm', {**decision, **change}, owner)).status_code == 400
+    confirms = await asyncio.gather(*(_device(r, 'confirm', decision, owner) for _ in range(2)))
+    assert sorted(res.status_code for res in confirms) == [200, 400]
+    result = (await next(res for res in confirms if res.status_code == 200).get_json())['data']
+    assert set(result) == {'status', 'runtime_id'} and result['status'] == 'approved'
+    assert (await _device(r, 'inspect', browser, owner)).status_code == 400
+    polls = await asyncio.gather(*(_device(r, 'poll', cli) for _ in range(2)))
+    outcomes = [(await res.get_json())['data'] for res in polls]
+    assert sorted(item['status'] for item in outcomes) == ['approved', 'expired']
+    grant = next(item for item in outcomes if item['status'] == 'approved')
+    node = grant['runtime_id']
+    assert node == result['runtime_id'] and grant['programs'] == ['codex']
+    assert grant['workspace_id'] == r.ctx.workspace_uuid
+    assert await r.ap.apikey_service.authenticate_api_key(grant['credential']) is None
+    assert not (await _devices(r))[node]['shared']
+    async with r.client.websocket(_WS, headers=_auth(grant['credential'])) as socket:
+        await socket.send_json({**_HELLO, 'runtime_id': node, 'harnesses': ['codex']})
+        assert await socket.receive_json() == {'type': 'runtime.ready', 'version': 1}
+
+
+async def test_browser_setup_denial_revocation_expiry_and_bounds(runtime, monkeypatch):
+    from langbot.pkg.api.http.service import runtime_device
+
+    r = runtime
+    owner = _auth(r.owner)
+    for fields in (
+        {'name': ''},
+        {'programs': ['custom']},
+        {'programs': ['codex'], 'installable': ['codex']},
+        {'programs': [], 'installable': ['kimi']},
+        {'programs': [], 'path': 'hidden'},
+    ):
+        assert (await _device(r, 'start', {'name': 'Test', **fields})).status_code == 400
+    data = await _start_device(r)
+    decision = {'user_code': data['user_code'], 'approve': False}
+    assert (await _device(r, 'confirm', decision, owner)).status_code == 200
+    assert not await _devices(r)
+    assert (await _device(r, 'confirm', {**decision, 'approve': True}, owner)).status_code == 400
+    response = await _device(r, 'poll', {'device_code': data['device_code']})
+    assert (await response.get_json())['data'] == {'status': 'denied'}
+    data = await _start_device(r)
+    decision = {'user_code': data['user_code'], 'approve': True, 'shared': True}
+    approved = (await (await _device(r, 'confirm', decision, owner)).get_json())['data']
+    assert (await r.client.delete(_MACHINES + '/pair/' + approved['runtime_id'], headers=owner)).status_code == 200
+    response = await _device(r, 'poll', {'device_code': data['device_code']})
+    assert (await response.get_json())['data'] == {'status': 'expired'}
+    monkeypatch.setattr(runtime_device, '_MAX_PER_ADDRESS', 1)
+    data = await _start_device(r)
+    assert (await _device(r, 'start', {'name': 'Test', 'programs': []})).status_code == 429
+    monkeypatch.setattr(runtime_device, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + 301))
+    assert (await _device(r, 'inspect', {'user_code': data['user_code']}, owner)).status_code == 400
+    response = await _device(r, 'poll', {'device_code': data['device_code']})
+    assert (await response.get_json())['data'] == {'status': 'expired'}
