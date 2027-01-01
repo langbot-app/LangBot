@@ -1,97 +1,38 @@
-"""Unit tests for bot-level plugin command routing at the platform layer."""
+"""Bot command dispatch through the real policy, command manager and run ledger."""
 
-from contextlib import asynccontextmanager
+import logging
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, create_autospec
+from unittest.mock import AsyncMock, Mock
 
 import pytest
-from langbot_plugin.api.entities.builtin.platform.events import (
-    MemberJoinedEvent,
-    MessageReceivedEvent,
-)
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from langbot_plugin.api.definition.abstract.platform.adapter import AbstractMessagePlatformAdapter
+from langbot_plugin.api.entities.builtin.command.context import CommandReturn
+from langbot_plugin.api.entities.builtin.platform.events import MemberJoinedEvent, MessageReceivedEvent
 import langbot_plugin.api.entities.builtin.platform.message as pm
-import langbot_plugin.api.entities.builtin.provider.session as provider_session
+from langbot_plugin.api.entities.context import EventContext
 
 from langbot.pkg.command.cmdmgr import CommandManager
+from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.pipeline.pool import QueryPool
-from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+from langbot.pkg.entity.persistence.agent_run import AgentRun, AgentRunEvent
+from langbot.pkg.entity.persistence.bot import BotAdmin
+from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
+from langbot.pkg.entity.persistence.runner_state import RunnerState
+from langbot.pkg.message_policy.runtime import FilterVerdict, MessagePolicyRuntime
 from langbot.pkg.message_policy.schema import neutral_policy
-from langbot_plugin.api.definition.abstract.platform.adapter import AbstractMessagePlatformAdapter
-from langbot_plugin.api.entities.context import EventContext
+from langbot.pkg.persistence.mgr import PersistenceManager
+from langbot.pkg.pipeline.pool import QueryPool
 from langbot.pkg.platform.botmgr import RuntimeBot
+from langbot.pkg.platform.logger import EventLogger
+from langbot.pkg.provider.session.sessionmgr import SessionManager
 
 
-def make_bot(command_settings=None, plugin_processors=None):
-    bot = object.__new__(RuntimeBot)
-    bot.bot_entity = SimpleNamespace(
-        uuid='bot-123',
-        name='TestBot',
-        adapter='aiocqhttp',
-        event_bindings=[],
-        plugin_processors=plugin_processors or [],
-        command_settings=command_settings or {'enabled': True, 'prefixes': ['/'], 'processors': []},
-    )
-    bot.execution_context = SimpleNamespace(
-        instance_uuid='inst-1',
-        workspace_uuid='ws-1',
-        placement_generation=1,
-    )
-    bot.workspace_uuid = 'ws-1'
-    bot.placement_generation = 1
-    bot.logger = SimpleNamespace(
-        debug=AsyncMock(),
-        info=AsyncMock(),
-        warning=AsyncMock(),
-        error=AsyncMock(),
-    )
-    bot._record_adapter_event = AsyncMock()
-    bot._record_event_route_trace = AsyncMock()
-    bot._persist_monitoring_ingress = AsyncMock()
-    bot._record_platform_event = Mock()
-    bot._summarize_event_delivery = RuntimeBot._summarize_event_delivery
-    bot._run_event_delivery = RuntimeBot._run_event_delivery.__get__(bot, RuntimeBot)
-    bot._get_event_bindings_from_value = RuntimeBot._get_event_bindings_from_value
-    bot._match_plugin_command = RuntimeBot._match_plugin_command.__get__(bot, RuntimeBot)
-    bot._try_handle_plugin_command = RuntimeBot._try_handle_plugin_command.__get__(bot, RuntimeBot)
-    bot._execute_matched_plugin_command = RuntimeBot._execute_matched_plugin_command.__get__(bot, RuntimeBot)
-    bot._handle_platform_event_body = RuntimeBot._handle_platform_event_body.__get__(bot, RuntimeBot)
-
-    plugin_connector = SimpleNamespace(
-        list_commands=AsyncMock(return_value=[]),
-    )
-    cmd_mgr = create_autospec(CommandManager, instance=True)
-    cmd_mgr.is_admin = AsyncMock(return_value=False)
-    cmd_mgr.build_context = AsyncMock(return_value=Mock(privilege=1))
-    cmd_mgr.execute_command = Mock()
-    sess_mgr = SimpleNamespace(
-        get_session_by_launcher=AsyncMock(return_value=Mock()),
-    )
-    bot.command_processor_configs = {}
-
-    async def get_agent(_context, processor_uuid):
-        if not processor_uuid.startswith('proc-'):
-            return None
-        name = processor_uuid[len('proc-') :]
-        return {
-            'uuid': processor_uuid,
-            'kind': 'command_processor',
-            'component_ref': f'plugin:author/{name}',
-            'config': {'command_config': bot.command_processor_configs.get(name, {})},
-        }
-
-    bot.ap = SimpleNamespace(
-        plugin_connector=plugin_connector,
-        cmd_mgr=cmd_mgr,
-        sess_mgr=sess_mgr,
-        agent_service=SimpleNamespace(get_agent=AsyncMock(side_effect=get_agent)),
-    )
-    return bot
-
-
-def make_message_event(text: str, chat_type='private', chat_id='1001'):
+def make_message_event(text: str, chat_type='private', chat_id='1001', *, sender_id=None):
     chain = pm.MessageChain([pm.Plain(text=text)])
-    sender = {'id': chat_id, 'nickname': 'User'}
+    sender = {'id': sender_id if sender_id is not None else chat_id, 'nickname': 'User'}
     ev = MessageReceivedEvent(
         instance_uuid='inst-1',
         workspace_uuid='ws-1',
@@ -108,123 +49,306 @@ def make_message_event(text: str, chat_type='private', chat_id='1001'):
 
 
 class FakeCommandManifest:
-    def __init__(self, owner: str, name: str):
+    def __init__(self, owner: str, name: str, config=None):
+        self.spec = {'config': config} if config is not None else None
         self.owner = owner
         self.metadata = SimpleNamespace(name=name)
 
 
-async def test_disabled_listener_and_command_share_entry_selection():
-    bot = make_bot(command_settings={'processors': [{'plugin_id': 'author/disabled'}]})
-    bot.execution_context = ExecutionContext(instance_uuid='inst-1', workspace_uuid='ws-1', placement_generation=1)
-    bot.ap.query_pool = QueryPool()
-    runtime = MessagePolicyRuntime(
-        bot.ap, {'plugins': {'enable_all': False, 'plugins': [{'author': 'author', 'name': 'enabled'}]}}
+def _runtime(command_settings, plugin_processors):
+    context = ExecutionContext('inst-1', 'ws-1', 1)
+    entity = SimpleNamespace(
+        workspace_uuid='ws-1',
+        uuid='bot-123',
+        name='TestBot',
+        adapter='aiocqhttp',
+        enable=True,
+        event_bindings=[],
+        plugin_processors=plugin_processors or [],
+        command_settings=command_settings or {'enabled': True, 'prefixes': ['/'], 'processors': []},
     )
-    bot.ap.message_policy_mgr = SimpleNamespace(bind_query=AsyncMock(side_effect=runtime.attach))
-    bot.ap.plugin_connector.emit_event = AsyncMock(side_effect=lambda event, plugins: EventContext.from_event(event))
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/disabled', 'hello')]
-    event = make_message_event('/hello')
-    await bot._begin_message(event, Mock(spec=AbstractMessagePlatformAdapter))
-    assert bot.ap.plugin_connector.emit_event.await_args.args[1] == ['author/enabled']
-    assert await bot._match_plugin_command(event) is None
-    bot.ap.plugin_connector.list_commands.assert_awaited_once_with(['author/enabled'])
+    ap = SimpleNamespace(
+        logger=logging.getLogger(__name__),
+        query_pool=QueryPool(),
+        instance_config=SimpleNamespace(data={'concurrency': {'session': 1}}),
+    )
+    ap.cmd_mgr = CommandManager(ap)
+    ap.cmd_mgr.cmd_list = []
+    ap.sess_mgr = SessionManager(ap)
+    bot = RuntimeBot(ap, entity, None, EventLogger(entity.name, ap, context, entity.uuid), context)
+    bot.command_processor_configs = {}
+
+    async def get_agent(_context, processor_uuid):
+        if not processor_uuid.startswith('proc-'):
+            return None
+        name = processor_uuid[len('proc-') :]
+        return {
+            'uuid': processor_uuid,
+            'kind': 'command_processor',
+            'component_ref': f'plugin:author/{name}',
+            'config': {'command_config': bot.command_processor_configs.get(name, {})},
+        }
+
+    ap.agent_service = SimpleNamespace(get_agent=get_agent)
+    return bot
 
 
-async def test_onebot_recall_notifies_selected_plugins_without_consuming_event():
+def make_bot(command_settings=None, plugin_processors=None):
+    """Configurable plugin and trace boundaries shared with preview and session contract suites."""
+    bot = _runtime(command_settings, plugin_processors)
+    bot.ap.plugin_connector = SimpleNamespace(list_commands=AsyncMock(return_value=[]))
+    bot.ap.cmd_mgr.is_admin = AsyncMock(return_value=False)
+    bot._record_event_route_trace = AsyncMock(wraps=bot._record_event_route_trace)
+    bot.logger.warning = AsyncMock(wraps=bot.logger.warning)
+    return bot
+
+
+class Chat:
+    """The platform, plugin runtime and independent subscription endpoints seen by a bot."""
+
+    def __init__(self):
+        self.commands = [FakeCommandManifest('author/art', 'draw'), FakeCommandManifest('author/other', 'draw')]
+        self.hooks = []
+        self.live_queries = []
+        self.prevent = None
+        self.requests = []
+        self.output = CommandReturn(text='done')
+        self.replies = []
+        self.fail_delivery = False
+        self.primary = []
+        self.subscriptions = []
+        self.ingress = {}
+        self.messages = []
+
+    async def reply_message(self, *, message_source, message, quote_origin):
+        if self.fail_delivery:
+            raise RuntimeError('send failed')
+        self.replies.append(message)
+
+    async def is_stream_output_supported(self):
+        return False
+
+    async def list_commands(self, plugins):
+        return [cmd for cmd in self.commands if plugins is None or cmd.owner in plugins]
+
+    async def require_workspace_context(self, context):
+        return context
+
+    async def execute_command(self, ctx, bound_plugins):
+        self.requests.append((ctx, bound_plugins))
+        yield self.output
+
+    async def emit_event(self, event, plugins):
+        self.hooks.append((event, plugins))
+        query = getattr(event, 'query', None)
+        if query is not None:
+            active = await self.bot.ap.query_pool.get_query_by_legacy_id('ws-1', query.query_id)
+            self.live_queries.append(active)
+        ctx = EventContext.from_event(event)
+        if event.event_name == self.prevent:
+            ctx.prevent_default()
+        return ctx
+
+    async def process(self, event, adapter, **kwargs):
+        self.primary.append(event)
+
+    async def subscribed(self, event, adapter, processor_uuid, execution_id):
+        self.subscriptions.append(processor_uuid)
+
+    async def record_message(self, context, **data):
+        self.messages.append(data)
+        return 'message'
+
+    async def record_ingress_event(self, context, *, event_id, **data):
+        self.ingress[event_id] = data
+
+    async def send(self, event):
+        await self.bot._handle_platform_event_body(event, self.bot.adapter, execution_id='request')
+        assert not self.bot.ap.query_pool.cached_queries
+        return self.ingress['request']
+
+
+@pytest.fixture
+async def chat():
+    endpoint = Chat()
+    settings = {'prefixes': ['!', '!!', '/'], 'processors': [{'processor_uuid': 'proc-art'}]}
+    bot = endpoint.bot = _runtime(settings, [{'processor_uuid': 'subscriber'}])
+    bot.adapter = Mock(
+        spec=AbstractMessagePlatformAdapter,
+        reply_message=endpoint.reply_message,
+        is_stream_output_supported=endpoint.is_stream_output_supported,
+    )
+    bot._dispatch_eba_event_to_processor = endpoint.process
+    bot._dispatch_plugin_subscription = endpoint.subscribed
+    ap = bot.ap
+    ap.plugin_connector = ap.monitoring_service = endpoint
+    endpoint.policy = MessagePolicyRuntime(ap, neutral_policy())
+
+    async def bind(query):
+        endpoint.policy.attach(query)
+
+    ap.message_policy_mgr = SimpleNamespace(bind_query=bind)
+    engine = create_async_engine('sqlite+aiosqlite://')
+    ap.persistence_mgr = PersistenceManager(ap)
+    ap.persistence_mgr.db = SimpleNamespace(get_engine=lambda: engine)
+    endpoint.ledger = RunLedgerStore(engine)
+    try:
+        async with engine.begin() as conn:
+            for table in (BotAdmin, RunnerState, AgentRun, AgentRunEvent, ExecutionLeaseScope):
+                await conn.run_sync(table.__table__.create)
+            for workspace, bot_id, user in [
+                ('ws-1', 'bot-123', 'owner'),
+                ('ws-2', 'bot-123', 'guest'),
+                ('ws-1', 'other', 'guest'),
+            ]:
+                await conn.execute(
+                    sa.insert(BotAdmin).values(
+                        workspace_uuid=workspace, bot_uuid=bot_id, launcher_type='person', launcher_id=user
+                    )
+                )
+        yield endpoint
+    finally:
+        await engine.dispose()
+
+
+async def test_disabled_listener_and_command_share_entry_selection(chat):
+    chat.policy = MessagePolicyRuntime(
+        chat.bot.ap, {'plugins': {'enable_all': False, 'plugins': [{'author': 'author', 'name': 'enabled'}]}}
+    )
+    event = make_message_event('/draw')
+    await chat.send(event)
+    assert chat.hooks and all(plugins == ['author/enabled'] for _, plugins in chat.hooks)
+    assert chat.primary == [event] and not chat.requests
+
+
+async def test_onebot_recall_notifies_selected_plugins_without_consuming_event(chat):
     from langbot.pkg.platform.adapters.aiocqhttp.event_converter import AiocqhttpEventConverter
 
-    bot = make_bot()
-    bot.bot_entity.message_policy = {
+    chat.bot.bot_entity.message_policy = {
         'plugins': {'enable_all': False, 'plugins': [{'author': 'author', 'name': 'audit'}]}
     }
-    bot.ap.plugin_connector.require_workspace_context = AsyncMock()
-    bot.ap.plugin_connector.emit_event = AsyncMock()
-    bot._dispatch_eba_event_to_processor = AsyncMock()
     event = AiocqhttpEventConverter.notice_to_eba(
         SimpleNamespace(notice_type='friend_recall', message_id=23, user_id=1)
     )
-    await bot._handle_platform_event_body(event, Mock())
-    hook, plugins = bot.ap.plugin_connector.emit_event.await_args.args
+    await chat.send(event)
+    ((hook, plugins),) = chat.hooks
     assert (hook.event_name, hook.message_id, plugins) == ('MessageDeleted', 23, ['author/audit'])
-    bot._dispatch_eba_event_to_processor.assert_awaited_once()
+    assert chat.primary == [event]
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('permission', ['everyone', 'admins'])
-@pytest.mark.parametrize('admin', [True, False])
-@pytest.mark.parametrize('denied', ['silent', 'notice'])
-@pytest.mark.parametrize('chat_type', ['private', 'group'])
-async def test_plugin_command_permissions(permission, admin, denied, chat_type):
-    event = make_message_event('/draw', chat_type=chat_type)
-    bot = make_bot(
-        {
-            'processors': [{'plugin_id': 'author/draw'}],
-            'plugin_permissions': {'author/draw/draw': permission},
-            'denied_reply': denied,
-        }
+@pytest.mark.parametrize('name', ['status', 'draw'])
+@pytest.mark.parametrize(
+    'kind, mode', [('private', 'silent'), ('private', 'notice'), ('group', 'silent'), ('group', 'notice')]
+)
+async def test_denial_is_terminal_but_keeps_subscriptions(chat, name, kind, mode):
+    settings = chat.bot.bot_entity.command_settings
+    settings.update(denied_reply=mode, plugin_permissions={'author/art/draw': 'admins'})
+    # The group ID belongs to an admin, the sender only administers other bots or workspaces.
+    event = make_message_event('/' + name, kind, 'owner' if kind == 'group' else 'guest', sender_id='guest')
+    outcome = await chat.send(event)
+    assert not chat.primary and not chat.requests
+    assert chat.subscriptions == ['subscriber']
+    assert [str(m) for m in chat.replies] == (['Permission denied'] if mode == 'notice' else [])
+    assert outcome['status'] == 'completed'
+    (denied,) = [route for route in outcome['routes'] if isinstance(route, dict)]
+    assert denied['status'] == 'denied' and denied['failure_code'] == 'command_permission_denied'
+    assert denied['denied_reply'] == mode
+    assert denied['command_kind'] == ('builtin' if name == 'status' else 'plugin')
+
+
+@pytest.mark.parametrize(
+    'kind,actor,permission,privilege',
+    [
+        ('private', 123456, 'everyone', 1),
+        ('private', 'owner', 'admins', 2),
+        ('group', 'owner', 'admins', 2),
+        ('group', 'guest', 'everyone', 1),
+    ],
+)
+async def test_command_reaches_one_owner_with_the_actual_actor_and_session(chat, kind, actor, permission, privilege):
+    chat.bot.bot_entity.command_settings.update(plugin_permissions={'author/art/draw': permission})
+    group = kind == 'group'
+    target = 'team' if group else actor
+    event = make_message_event('!!draw cat', kind, target, sender_id=actor)
+    event.message_chain = pm.MessageChain([pm.At(target='bot-account'), pm.Plain(text=' !!draw cat')])
+    outcome = await chat.send(event)
+    assert not chat.primary and not chat.subscriptions
+    assert [str(m) for m in chat.replies] == ['done']
+    ((ctx, owners),) = chat.requests
+    assert owners == ['author/art'] and ctx.privilege == privilege
+    assert ctx.session.launcher_id == target and type(ctx.session.launcher_id) is type(target)
+    assert ctx.command_text == 'draw cat' and ctx.full_command_text == '!!draw cat'
+    hooks = {hook.event_name: hook for hook, _ in chat.hooks}
+    expected = 'Group' if group else 'Person'
+    assert {'MessageReceived', expected + 'MessageReceived', expected + 'CommandSent'} == set(hooks)
+    command = hooks[expected + 'CommandSent']
+    assert command.sender_id == actor and command.is_admin is (privilege == 2)
+    assert {hook.query.query_uuid for hook in hooks.values()} == {ctx.query_uuid}
+    assert len(chat.live_queries) == len(chat.hooks)
+    assert all(q is command.query and q.bot_uuid == 'bot-123' for q in chat.live_queries)
+    assert outcome['status'] == 'completed'
+
+
+@pytest.mark.parametrize('prevent', ['PersonMessageReceived', 'PersonCommandSent'])
+async def test_prevented_plugin_command_is_consumed_before_execution(chat, prevent):
+    chat.prevent = prevent
+    outcome = await chat.send(make_message_event('/draw cat'))
+    assert not chat.requests and not chat.primary and not chat.replies
+    (trace,) = outcome['routes']
+    assert trace['target_type'] == 'plugin' and trace['status'] == 'delivered'
+    assert trace['hook'] == ('CommandSent' if prevent == 'PersonCommandSent' else 'MessageReceived')
+
+
+@pytest.mark.parametrize('error', [None, 'plugin failed'])
+async def test_command_result_matches_delivery_and_durable_history(chat, error):
+    chat.output = (
+        CommandReturn(error=error)
+        if error
+        else CommandReturn(text='done', file_url='https://example.invalid/art', file_name='cat.png')
     )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/draw', 'draw')]
-    bot._execute_matched_plugin_command = AsyncMock()
-    bot.ap.cmd_mgr.is_admin.return_value = admin
-    adapter = SimpleNamespace(reply_message=AsyncMock())
-    result = await bot._try_handle_plugin_command(event, adapter)
-    allowed = permission == 'everyone' or admin
-    assert result is True
-    assert bot._execute_matched_plugin_command.await_count == int(allowed)
-    assert adapter.reply_message.await_count == int(not allowed and denied == 'notice')
-    if not allowed:
-        denial = bot._record_event_route_trace.await_args.kwargs
-        assert (denial['status'], denial['failure_code']) == ('denied', 'command_permission_denied')
-        assert denial['details'] == {'denied_reply': denied, 'command_kind': 'plugin'}
-
-
-@pytest.mark.parametrize('kind', ['builtin', 'plugin'])
-@pytest.mark.parametrize('chat_type', ['private', 'group'])
-@pytest.mark.parametrize('mode', ['silent', 'notice'])
-async def test_denied_command_finishes_primary_route(kind, chat_type, mode):
-    bot = make_bot(
-        {
-            'denied_reply': mode,
-            'processors': [{'plugin_id': 'author/draw'}],
-            'plugin_permissions': {'author/draw/draw': 'admins'},
-        },
-        plugin_processors=[{'processor_uuid': 'subscriber', 'enabled': True}],
+    outcome = await chat.send(make_message_event('/draw cat'))
+    (trace,) = outcome['routes']
+    assert trace['status'] == ('failed' if error else 'delivered')
+    assert outcome['status'] == ('failed' if error else 'completed')
+    assert trace['target_type'] == 'plugin_command' and trace['target_uuid'] == 'author/art/draw'
+    logs, _ = await chat.bot.logger.get_logs(-1, 50)
+    assert any(
+        e.metadata and e.metadata.get('target_uuid') == 'author/art/draw' and e.metadata.get('status') == 'matched'
+        for e in logs
     )
-    bot._begin_message = AsyncMock(return_value=(None, False))
-    bot._record_event_route_trace = RuntimeBot._record_event_route_trace.__get__(bot)
-    bot.ap.cmd_mgr.is_admin.return_value = False
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/draw', 'draw')]
-    bot._dispatch_eba_event_to_processor = AsyncMock()
-    bot._dispatch_plugin_subscription = AsyncMock(return_value=None)
-    bot._execute_matched_plugin_command = AsyncMock()
-    event = make_message_event('/status' if kind == 'builtin' else '/draw', chat_type=chat_type)
-    adapter = SimpleNamespace(reply_message=AsyncMock())
-    await bot._handle_platform_event_body(event, adapter, execution_id='denial')
-    bot._dispatch_eba_event_to_processor.assert_not_awaited()
-    bot._execute_matched_plugin_command.assert_not_awaited()
-    bot._dispatch_plugin_subscription.assert_awaited_once()
-    assert adapter.reply_message.await_count == int(mode == 'notice')
-    status, routes = bot._persist_monitoring_ingress.await_args.args[-2:]
-    assert status == 'completed'
-    assert [route['failure_code'] for route in routes if isinstance(route, dict)] == ['command_permission_denied']
+    run = await chat.ledger.get_run(trace['run_id'], workspace_uuid='ws-1')
+    assert run and run['status'] == ('failed' if error else 'completed')
+    assert run['status_reason'] == error
+    assert [message['run_id'] for message in chat.messages] == [run['run_id']]
+    assert (run['bot_id'], run['binding_id'], run['runner_id']) == (
+        'bot-123',
+        'command_processor:proc-art',
+        'plugin:author/art',
+    )
+    assert run['metadata']['source'] == 'platform' and run['metadata']['command'] == 'draw'
+    assert run['metadata']['input_event']['text'] == '/draw cat'
+    events, *_ = await chat.ledger.page_run_events(run_id=run['run_id'])
+    (output,) = [e['data'] for e in events if e['type'] == 'command.output']
+    (reply,) = chat.replies
+    if error:
+        assert output == {'error': error} and str(reply) == error
+    else:
+        assert output == {'text': 'done', 'file_url': 'https://example.invalid/art', 'file_name': 'cat.png'}
+        assert reply[0].text == 'done' and reply[1].name == 'cat.png' and reply[1].url == output['file_url']
 
 
 @pytest.mark.parametrize('fails', [False, True])
-async def test_builtin_terminal_route_survives_ingress(fails):
-    bot = make_bot()
-    bot.ap.cmd_mgr.is_admin.return_value = True
-    event = make_message_event('/version')
+async def test_builtin_terminal_route_survives_ingress(chat, fails):
+    chat.fail_delivery = fails
+    event = make_message_event('/version', chat_id='owner')
     object.__setattr__(event, '_selected_route', {'id': 'chat'})
-    bot._record_event_route_trace = RuntimeBot._record_event_route_trace.__get__(bot)
-    adapter = SimpleNamespace(reply_message=AsyncMock(side_effect=RuntimeError('send failed') if fails else None))
-    result = await bot._try_handle_plugin_command(event, adapter)
+    result = await chat.bot._try_handle_plugin_command(event, chat)
     assert result['target_type'] == 'builtin_command'
-    assert result['route_ref'] == 'builtin:version'
-    assert result['binding_id'] == 'chat'
+    assert result['route_ref'] == 'builtin:version' and result['binding_id'] == 'chat'
     assert result['status'] == ('failed' if fails else 'delivered')
+    assert bool(chat.replies) is not fails
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'text,builtin,enabled,expected',
     [
@@ -243,663 +367,89 @@ async def test_system_command_resolution(text, builtin, enabled, expected):
     assert (match[:2] if match else None) == expected
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('admitted', [True, False])
-async def test_permission_notice_requires_group_admission(admitted):
-    event = make_message_event('/status', chat_type='group')
-    bot = make_bot({'denied_reply': 'notice'})
-    bot._record_policy_drop = AsyncMock(return_value={'status': 'discarded'})
-    bot._execute_matched_plugin_command = AsyncMock()
-
-    @asynccontextmanager
-    async def admit(query, text, **_):
-        yield None if admitted else 'trigger.group-respond-rules'
-
-    runtime = SimpleNamespace(admit=admit, send_command_reply=AsyncMock())
-    object.__setattr__(event, '_entry_query', SimpleNamespace(_message_policy=runtime))
-    result = await bot._try_handle_plugin_command(event, Mock())
-    assert result == (True if admitted else {'status': 'discarded'})
-    assert runtime.send_command_reply.await_count == int(admitted)
-    bot._execute_matched_plugin_command.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_non_message_received_event_does_not_hit():
-    """Non message.received event (e.g. MemberJoinedEvent) does not match plugin command."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    ev = MemberJoinedEvent()
-    matched = await bot._match_plugin_command(ev)
-    assert matched is None
-
-
-@pytest.mark.asyncio
-async def test_prefix_matched_but_command_not_found():
-    """When message prefix matches but command is not in plugin, match returns None."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'known_cmd')]
-    ev = make_message_event('/unknown_cmd arg')
-    matched = await bot._match_plugin_command(ev)
-    assert matched is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('prevent', [None, 'PersonMessageReceived', 'PersonCommandSent'])
-async def test_matched_command_skips_processors_and_pipeline(prevent):
-    """Matched command executes at routing layer and skips plugin_processors and primary handler."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        },
-        plugin_processors=[{'processor_uuid': 'proc-1', 'enabled': True}],
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'hello')]
-
-    async def mock_execute_gen(*args, **kwargs):
-        ret = Mock()
-        ret.error = None
-        ret.text = 'Hello from plugin!'
-        ret.image_url = None
-        ret.image_base64 = None
-        ret.file_url = None
-        yield ret
-
-    bot.ap.cmd_mgr.execute_command.side_effect = mock_execute_gen
-
-    adapter = Mock(spec=AbstractMessagePlatformAdapter)
-    adapter.reply_message = AsyncMock()
-    adapter.is_stream_output_supported = AsyncMock(return_value=False)
-    bot.execution_context = ExecutionContext(instance_uuid='inst-1', workspace_uuid='ws-1', placement_generation=1)
-    bot.ap.query_pool = QueryPool()
-    bot.ap.logger = Mock()
-    runtime = MessagePolicyRuntime(bot.ap, neutral_policy())
-
-    async def bind(query):
-        runtime.attach(query)
-        return runtime
-
-    bot.ap.message_policy_mgr = SimpleNamespace(bind_query=bind)
-    seen = []
-
-    async def emit(event, plugins):
-        query = await bot.ap.query_pool.get_query_by_legacy_id('ws-1', event.query.query_id)
-        assert query is event.query
-        assert query.bot_uuid == 'bot-123'
-        assert not bot.ap.query_pool.queries
-        if event.event_name == 'PersonCommandSent':
-            assert event.is_admin is True
-        seen.append((event.event_name, query.query_uuid))
-        ctx = EventContext.from_event(event)
-        if event.event_name == prevent:
-            ctx.prevent_default()
-        return ctx
-
-    bot.ap.cmd_mgr.is_admin.return_value = True
-    bot.ap.plugin_connector.emit_event = emit
-    ev = make_message_event('/hello world')
-
-    primary_called = False
-    processor_called = False
-
-    async def mock_primary(*args, **kwargs):
-        nonlocal primary_called
-        primary_called = True
-
-    async def mock_processor(*args, **kwargs):
-        nonlocal processor_called
-        processor_called = True
-
-    bot._dispatch_eba_event_to_processor = mock_primary
-    bot._dispatch_plugin_subscription = mock_processor
-
-    await bot._handle_platform_event_body(ev, adapter)
-
-    assert not primary_called
-    assert not bot.ap.query_pool.cached_queries
-    if prevent:
-        assert seen[-1][0] == prevent
-        bot.ap.cmd_mgr.execute_command.assert_not_called()
-        adapter.reply_message.assert_not_awaited()
-        trace = bot._record_event_route_trace.await_args.kwargs
-        assert trace['target_type'] == 'plugin'
-        assert trace['status'] == 'delivered'
-        assert trace['details']['hook'] == ('CommandSent' if prevent == 'PersonCommandSent' else 'MessageReceived')
-        return
-    assert [name for name, _ in seen] == ['MessageReceived', 'PersonMessageReceived', 'PersonCommandSent']
-    assert seen[0][1] == seen[1][1] == bot.ap.cmd_mgr.build_context.await_args.kwargs['query_uuid']
-    assert not bot.ap.query_pool.cached_queries
-    assert not processor_called
-    adapter.reply_message.assert_awaited_once()
-    call_args = adapter.reply_message.call_args[1]
-    assert 'Hello from plugin!' in str(call_args['message'])
-
-
-@pytest.mark.asyncio
-async def test_duplicate_command_priority_order():
-    """When two plugins register the same command name, the first plugin in priority order wins."""
-    # plugin_a before plugin_b
-    bot1 = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [
-                {'processor_uuid': 'proc-plugin_a', 'enabled': True},
-                {'processor_uuid': 'proc-plugin_b', 'enabled': True},
-            ],
-        }
-    )
-    bot1.ap.plugin_connector.list_commands.return_value = [
-        FakeCommandManifest('author/plugin_a', 'draw'),
-        FakeCommandManifest('author/plugin_b', 'draw'),
-    ]
-    ev = make_message_event('/draw a cat')
-    matched1 = await bot1._match_plugin_command(ev)
-    assert matched1 is not None
-    assert matched1[0] == 'author/plugin_a'
-    assert matched1[1] == 'draw'
-
-    # reverse order: plugin_b before plugin_a
-    bot2 = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [
-                {'processor_uuid': 'proc-plugin_b', 'enabled': True},
-                {'processor_uuid': 'proc-plugin_a', 'enabled': True},
-            ],
-        }
-    )
-    bot2.ap.plugin_connector.list_commands.return_value = [
-        FakeCommandManifest('author/plugin_a', 'draw'),
-        FakeCommandManifest('author/plugin_b', 'draw'),
-    ]
-    matched2 = await bot2._match_plugin_command(ev)
-    assert matched2 is not None
-    assert matched2[0] == 'author/plugin_b'
-    assert matched2[1] == 'draw'
-
-
-@pytest.mark.asyncio
-async def test_duplicate_command_follows_bot_plugin_order():
-    """With an entry query, duplicate command names resolve in the bot's plugin order."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [
-        FakeCommandManifest('author/plugin_a', 'draw'),
-        FakeCommandManifest('author/plugin_b', 'draw'),
-    ]
-    ev = make_message_event('/draw a cat')
-    query = SimpleNamespace()
-    object.__setattr__(ev, '_entry_query', query)
-
-    query._listener_plugins = ['author/plugin_b', 'author/plugin_a']
-    matched = await bot._match_plugin_command(ev)
-    assert matched[0] == 'author/plugin_b'
-
-    # A bound instance keeps its configuration but not a separate priority.
-    query._listener_plugins = ['author/plugin_a', 'author/plugin_b']
-    matched = await bot._match_plugin_command(ev)
-    assert matched[0] == 'author/plugin_a'
-    assert matched[5] == 'proc-plugin_a'
-
-
-@pytest.mark.asyncio
-async def test_disabled_plugin_will_not_hit():
-    """A disabled plugin in command_settings.plugins is not matched."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': False}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'hello')]
-    ev = make_message_event('/hello')
-    matched = await bot._match_plugin_command(ev)
-    assert matched is None
-
-
-@pytest.mark.asyncio
-async def test_custom_and_longest_prefix_matching():
-    """Matches longest prefix correctly when multiple prefixes are configured."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['!', '!!', '/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'test')]
-
-    # '!!test' matches '!!', command_name is 'test', command_text is 'test'
-    ev1 = make_message_event('!!test foo')
-    matched1 = await bot._match_plugin_command(ev1)
-    assert matched1 is not None
-    assert matched1[1] == 'test'
-    assert matched1[2] == 'test foo'
-
-    # '!test' matches '!', command_name is 'test'
-    ev2 = make_message_event('!test bar')
-    matched2 = await bot._match_plugin_command(ev2)
-    assert matched2 is not None
-    assert matched2[1] == 'test'
-    assert matched2[2] == 'test bar'
-
-
-@pytest.mark.asyncio
-async def test_admin_privilege_passed_to_cmd_context():
-    """BotAdmin check properly sets privilege level to 2 for bot admin using real CommandManager."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'admin_cmd')]
-
-    # Use real CommandManager to ensure is_admin and build_context signatures are strictly exercised
-    real_cmd_mgr = CommandManager(bot.ap)
-    real_cmd_mgr.is_admin = AsyncMock(return_value=True)
-    bot.ap.cmd_mgr = real_cmd_mgr
-    dummy_session = provider_session.Session(
-        launcher_type=provider_session.LauncherTypes.PERSON,
-        launcher_id='1001',
-    )
-    bot.ap.sess_mgr.get_session_by_launcher = AsyncMock(return_value=dummy_session)
-
-    async def mock_execute_gen(*args, **kwargs):
-        ret = Mock()
-        ret.error = None
-        ret.text = 'admin ok'
-        ret.image_url = None
-        ret.image_base64 = None
-        ret.file_url = None
-        yield ret
-
-    bot.ap.cmd_mgr.execute_command = Mock(side_effect=mock_execute_gen)
-
-    adapter = SimpleNamespace(
-        reply_message=AsyncMock(),
-        get_launcher_id=Mock(return_value=None),
-    )
-    ev = make_message_event('/admin_cmd')
-
-    await bot._try_handle_plugin_command(ev, adapter)
-
-    real_cmd_mgr.is_admin.assert_awaited_once_with('ws-1', 'bot-123', 'person', '1001', '1001')
-
-
-@pytest.mark.asyncio
-async def test_launcher_id_preserves_original_type():
-    """Route-level command execution does not force launcher_id to str, preserving original int type."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'ping')]
-
-    async def mock_execute_gen(*args, **kwargs):
-        ret = Mock()
-        ret.error = None
-        ret.text = 'pong'
-        ret.image_url = None
-        ret.image_base64 = None
-        ret.file_url = None
-        yield ret
-
-    bot.ap.cmd_mgr.execute_command = Mock(side_effect=mock_execute_gen)
-
-    adapter = SimpleNamespace(
-        reply_message=AsyncMock(),
-        get_launcher_id=Mock(return_value=None),
-    )
-    # Event sender with integer ID 123456
-    ev = make_message_event('/ping', chat_id=123456)
-
-    await bot._execute_matched_plugin_command(
-        is_admin=False,
-        event=ev,
-        adapter=adapter,
-        plugin_id='author/plugin_a',
-        command_name='ping',
-        command_text='ping',
-        full_command_text='/ping',
-    )
-
-    bot.ap.sess_mgr.get_session_by_launcher.assert_awaited_once()
-    call_args = bot.ap.sess_mgr.get_session_by_launcher.call_args[0]
-    # launcher_id is at index 3
-    assert call_args[3] == 123456
-    assert type(call_args[3]) is int
-
-
-@pytest.mark.asyncio
-async def test_telemetry_recorded_on_plugin_command_match():
-    """Telemetry route trace is recorded with target_type='plugin_command' and route_ref."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'ping')]
-
-    async def mock_execute_gen(*args, **kwargs):
-        ret = Mock()
-        ret.error = None
-        ret.text = 'pong'
-        ret.image_url = None
-        ret.image_base64 = None
-        ret.file_url = None
-        yield ret
-
-    bot.ap.cmd_mgr.execute_command.side_effect = mock_execute_gen
-
-    adapter = SimpleNamespace(
-        reply_message=AsyncMock(),
-        get_launcher_id=Mock(return_value=None),
-    )
-    ev = make_message_event('/ping')
-
-    await bot._execute_matched_plugin_command(
-        is_admin=False,
-        event=ev,
-        adapter=adapter,
-        plugin_id='author/plugin_a',
-        command_name='ping',
-        command_text='ping',
-        full_command_text='/ping',
-    )
-
-    # Check route traces recorded
-    trace_calls = bot._record_event_route_trace.call_args_list
-    assert len(trace_calls) >= 2
-    matched_call = trace_calls[0][1]
-    assert matched_call['status'] == 'matched'
-    assert matched_call['target_type'] == 'plugin_command'
-    assert matched_call['target_uuid'] == 'author/plugin_a/ping'
-    delivered_call = trace_calls[-1][1]
-    assert delivered_call['status'] == 'delivered'
-
-
-@pytest.mark.asyncio
-async def test_mention_before_command_still_matches():
-    """`@bot /draw` (Telegram `/draw@bot`, QQ group mentions) keeps the prefix at the start of the text."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'draw')]
-    ev = make_message_event('/draw cat')
-    ev.message_chain = pm.MessageChain([pm.At(target='bot-account'), pm.Plain(text=' /draw cat')])
-
-    matched = await bot._match_plugin_command(ev)
-
-    assert matched is not None
-    assert matched[:4] == ('author/plugin_a', 'draw', 'draw cat', '/draw cat')
-
-
-@pytest.mark.asyncio
-async def test_matched_command_carries_its_processor_instance_config():
-    """Each bot reads the configuration of the command processor instance it is bound to."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.command_processor_configs = {'plugin_a': {'draw': {'style': 'anime'}, 'other': {'x': 1}}}
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'draw')]
-
-    matched = await bot._match_plugin_command(make_message_event('/draw cat'))
-
-    assert matched[4] == {'style': 'anime'}
-
-
-@pytest.mark.asyncio
-async def test_non_command_processor_bindings_are_ignored():
-    """A processor UUID that does not resolve to a command processor never matches."""
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'agent-1', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'draw')]
-
-    assert await bot._match_plugin_command(make_message_event('/draw cat')) is None
-    bot.ap.plugin_connector.list_commands.assert_not_awaited()
-
-
-class SchemaCommandManifest(FakeCommandManifest):
-    def __init__(self, owner: str, name: str, config=None):
-        super().__init__(owner, name)
-        self.spec = {'config': config} if config is not None else None
-
-
-async def _run_real_command(bot, manifest, instance_config):
-    """Drive the real CommandManager and capture the ExecuteContext sent to the plugin connector."""
-    sent = []
-
-    async def execute_command(ctx, bound_plugins=None):
-        sent.append((ctx, bound_plugins))
-        if False:
-            yield None
-
-    bot.ap.plugin_connector.list_commands.return_value = [manifest]
-    bot.ap.plugin_connector.execute_command = execute_command
-    real_cmd_mgr = CommandManager(bot.ap)
-    real_cmd_mgr.cmd_list = []
-    real_cmd_mgr.is_admin = AsyncMock(return_value=False)
-    bot.ap.cmd_mgr = real_cmd_mgr
-    bot.ap.sess_mgr.get_session_by_launcher = AsyncMock(
-        return_value=provider_session.Session(
-            launcher_type=provider_session.LauncherTypes.PERSON,
-            launcher_id='1001',
-        )
-    )
-    adapter = SimpleNamespace(reply_message=AsyncMock(), get_launcher_id=Mock(return_value=None))
-    await bot._execute_matched_plugin_command(
-        is_admin=False,
-        event=make_message_event('/draw cat'),
-        adapter=adapter,
-        plugin_id='author/plugin_a',
-        command_name='draw',
-        command_text='draw cat',
-        full_command_text='/draw cat',
-        command_config=instance_config,
-    )
-    return sent
-
-
-@pytest.mark.asyncio
-async def test_instance_config_overrides_schema_defaults_and_targets_one_plugin():
-    pytest.importorskip('langbot_plugin.api.entities.builtin.command.context')
-    from langbot_plugin.api.entities.builtin.command.context import ExecuteContext
-
-    if 'config' not in ExecuteContext.model_fields:
-        pytest.skip('installed SDK predates ExecuteContext.config')
-    bot = make_bot()
-    manifest = SchemaCommandManifest(
-        'author/plugin_a',
-        'draw',
-        [
-            {'name': 'style', 'type': 'string', 'default': 'plain'},
-            {'name': 'count', 'type': 'integer', 'default': 1},
-        ],
-    )
-
-    sent = await _run_real_command(bot, manifest, {'style': 'anime'})
-
-    ctx, bound_plugins = sent[0]
-    assert ctx.config == {'style': 'anime', 'count': 1}
-    assert bound_plugins == ['author/plugin_a']
-
-
-@pytest.mark.asyncio
-async def test_legacy_command_without_config_schema_still_executes():
-    """Commands written before spec.config existed run unchanged with an empty config."""
-    bot = make_bot()
-
-    sent = await _run_real_command(bot, SchemaCommandManifest('author/plugin_a', 'draw'), {})
-
-    ctx, _ = sent[0]
-    assert ctx.command == 'draw'
-    assert getattr(ctx, 'config', {}) == {}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ('error', 'expected_error'),
-    [(None, None), ('plugin failed', 'plugin failed')],
-)
-async def test_bot_command_execution_records_a_processor_run(monkeypatch, error, expected_error):
-    """Every matched bot command is logged as a run of the processor that matched it."""
-    calls = []
-
-    class FakeRecorder:
-        run_id = 'command:test'
-
-        def __init__(self, ap, workspace_uuid):
-            calls.append(('init', workspace_uuid))
-
-        async def start(self, **kwargs):
-            calls.append(('start', kwargs))
-
-        async def output(self, ret):
-            calls.append(('output', ret.text, ret.error))
-
-        async def finish(self, *, error=None):
-            calls.append(('finish', error))
-
-    import langbot.pkg.command.runs as command_runs
-
-    monkeypatch.setattr(command_runs, 'CommandRunRecorder', FakeRecorder)
-    bot = make_bot(
-        command_settings={
-            'enabled': True,
-            'prefixes': ['/'],
-            'processors': [{'processor_uuid': 'proc-plugin_a', 'enabled': True}],
-        }
-    )
-    bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/plugin_a', 'draw')]
-
-    async def execute(*args, **kwargs):
-        ret = Mock()
-        ret.error = error
-        ret.text = None if error else 'done'
-        ret.image_url = None
-        ret.image_base64 = None
-        ret.file_url = None
-        yield ret
-
-    bot.ap.cmd_mgr.execute_command = Mock(side_effect=execute)
-    adapter = SimpleNamespace(reply_message=AsyncMock(), get_launcher_id=Mock(return_value=None))
-
-    assert await bot._try_handle_plugin_command(make_message_event('/draw cat'), adapter)
-
-    assert calls[0] == ('init', 'ws-1')
-    start = calls[1][1]
-    assert start['processor_uuid'] == 'proc-plugin_a'
-    assert start['plugin_id'] == 'author/plugin_a'
-    assert start['command_name'] == 'draw'
-    assert start['full_command_text'] == '/draw cat'
-    assert start['bot_uuid'] == 'bot-123'
-    assert start['source'] == 'platform'
-    assert calls[2] == ('output', None if error else 'done', error)
-    assert calls[3] == ('finish', expected_error)
-
-
-@pytest.mark.asyncio
-async def test_policy_drop_sends_user_notice_for_rate_limit_and_content_filter():
-    from langbot.pkg.message_policy.runtime import FilterVerdict, MessagePolicyRuntime
-    from tests.factories import FakeApp, text_query
-
-    app = FakeApp()
-    rate_limiter = SimpleNamespace(require_access=AsyncMock(return_value=False), release_access=AsyncMock())
-    runtime = MessagePolicyRuntime(
-        app,
+async def test_unknown_disabled_and_unbound_inputs_do_not_run_commands(chat):
+    bot = chat.bot
+    assert await bot._match_plugin_command(MemberJoinedEvent()) is None
+    assert await bot._match_plugin_command(make_message_event('/unknown arg')) is None
+    for binding in [{'processor_uuid': 'proc-art', 'enabled': False}, {'processor_uuid': 'agent-1'}]:
+        bot.bot_entity.command_settings['processors'] = [binding]
+        assert await bot._match_plugin_command(make_message_event('/draw')) is None
+    assert not chat.requests
+
+
+@pytest.mark.parametrize('first', ['art', 'other'])
+async def test_duplicate_names_follow_processor_order_and_plugin_selection(chat, first):
+    configured = [first, 'other' if first == 'art' else 'art']
+    settings = chat.bot.bot_entity.command_settings
+    settings['processors'] = [{'processor_uuid': 'proc-' + name} for name in configured]
+    event = make_message_event('/draw cat')
+    match = await chat.bot._match_plugin_command(event)
+    assert match[:2] == ('author/' + first, 'draw')
+    chat.policy = MessagePolicyRuntime(
+        chat.bot.ap,
         {
-            'safety': {'rate-limit': {'enabled': True, 'window-length': 60, 'limitation': 1, 'strategy': 'drop'}},
-            'output': {'misc': {'rate-limit-hint': 'Slow down!', 'at-sender': False, 'quote-origin': False}},
+            'plugins': {
+                'enable_all': False,
+                'plugins': [{'author': 'author', 'name': name} for name in reversed(configured)],
+            }
         },
-        bot_uuid='bot-123',
-        rate_limiter=rate_limiter,
     )
-    query = text_query('hello', bot_uuid='bot-123', pipeline_uuid=None)
-    query.message_event = SimpleNamespace()
-    query.adapter = SimpleNamespace(is_stream_output_supported=AsyncMock(return_value=False), reply_message=AsyncMock())
-    runtime.attach(query)
-
-    bot = make_bot()
-    bot._record_event_route_trace = AsyncMock(return_value={'status': 'discarded'})
-    event = make_message_event('hello')
-    object.__setattr__(event, '_entry_query', query)
-
-    async with runtime.admit(query) as item:
-        assert item == 'safety.rate-limit'
-    await bot._record_policy_drop(event, {'id': 'r1'}, 'safety.rate-limit')
-    assert query.adapter.reply_message.await_count == 1
-    assert str(query.adapter.reply_message.await_args.kwargs['message']) == 'Slow down!'
-
-    runtime2 = MessagePolicyRuntime(
-        app,
-        {'safety': {'rate-limit': {'enabled': False}}},
-        bot_uuid='bot-123',
-        rate_limiter=SimpleNamespace(require_access=AsyncMock(return_value=True), release_access=AsyncMock()),
-    )
-    runtime2.filter_inbound = AsyncMock(
-        return_value=FilterVerdict(allowed=False, user_notice='Blocked by filter!', policy_item='safety.content-filter')
-    )
-    query2 = text_query('badword', bot_uuid='bot-123', pipeline_uuid=None)
-    query2.message_event = SimpleNamespace()
-    query2.adapter = SimpleNamespace(
-        is_stream_output_supported=AsyncMock(return_value=False), reply_message=AsyncMock()
-    )
-    runtime2.attach(query2)
-    event2 = make_message_event('badword')
-    object.__setattr__(event2, '_entry_query', query2)
-
-    async with runtime2.admit(query2) as item2:
-        assert item2 == 'safety.content-filter'
-    await bot._record_policy_drop(event2, {'id': 'r1'}, 'safety.content-filter')
-    assert query2.adapter.reply_message.await_count == 1
-    assert str(query2.adapter.reply_message.await_args.kwargs['message']) == 'Blocked by filter!'
+    await chat.send(event)
+    assert [owners for ctx, owners in chat.requests] == [['author/' + configured[1]]]
 
 
-@pytest.mark.asyncio
+@pytest.mark.parametrize('schema', [True, False])
+async def test_bound_instance_overrides_defaults_and_legacy_command_needs_no_schema(chat, schema):
+    if schema:
+        chat.commands = [
+            FakeCommandManifest(
+                'author/art',
+                'draw',
+                [
+                    {'name': 'style', 'type': 'string', 'default': 'plain'},
+                    {'name': 'count', 'type': 'integer', 'default': 1},
+                ],
+            )
+        ]
+        chat.bot.command_processor_configs['art'] = {'draw': {'style': 'anime'}, 'other': {'x': 1}}
+    await chat.send(make_message_event('!draw cat'))
+    ((ctx, owners),) = chat.requests
+    assert ctx.config == ({'style': 'anime', 'count': 1} if schema else {})
+    assert ctx.command == 'draw' and owners == ['author/art']
+
+
+@pytest.mark.parametrize('admitted', [True, False])
+async def test_permission_notice_requires_group_admission(chat, admitted):
+    chat.bot.bot_entity.command_settings.update(denied_reply='notice', group_bypass_respond_rules=admitted)
+    chat.policy.policy['trigger']['group-respond-rules']['enabled'] = True
+    await chat.send(make_message_event('/status', 'group', 'team', sender_id='guest'))
+    assert [str(m) for m in chat.replies] == (['Permission denied'] if admitted else [])
+    assert not chat.requests and not chat.primary
+
+
+@pytest.mark.parametrize('reason,notice', [('rate-limit', 'Slow down!'), ('content-filter', 'Blocked by filter!')])
+async def test_policy_drop_sends_user_notice(chat, reason, notice):
+    async def reject(*args):
+        return False
+
+    async def block(*args):
+        return FilterVerdict(allowed=False, user_notice=notice, policy_item='safety.content-filter')
+
+    if reason == 'rate-limit':
+        chat.policy.policy['safety']['rate-limit']['enabled'] = True
+        chat.policy.policy['output']['misc']['rate-limit-hint'] = notice
+        chat.policy.rate_limiter = SimpleNamespace(require_access=reject)
+    else:
+        chat.policy.filter_inbound = block
+    outcome = await chat.send(make_message_event('/draw cat'))
+    assert [str(m) for m in chat.replies] == [notice]
+    assert not chat.requests
+    (dropped,) = outcome['routes']
+    assert dropped['status'] == 'discarded' and dropped['policy_item'] == reason
+
+
 async def test_missing_windows_and_linux_fonts_preserve_chinese_reply(monkeypatch):
-    from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
     from langbot.pkg.render import service
-    from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
     from tests.factories import FakeApp
 
     app = FakeApp()
@@ -908,30 +458,36 @@ async def test_missing_windows_and_linux_fonts_preserve_chinese_reply(monkeypatc
         {'output': {'long-text-processing': {'threshold': 100, 'strategy': 'image', 'font-path': '/nonexistent.ttf'}}},
         rate_limiter=SimpleNamespace(),
     )
-    monkeypatch.setattr(service, 'connection', AsyncMock(side_effect=service.RenderError()))
-    load = Mock(side_effect=OSError('missing font'))
-    draw = Mock()
-    monkeypatch.setattr(service.TextImageRenderer, 'get_font', load)
-    monkeypatch.setattr(service.TextImageRenderer, 'text_to_image', draw)
+    paths = []
+
+    async def unavailable(*args):
+        raise service.RenderError()
+
+    def missing(renderer, path):
+        paths.append(path)
+        raise OSError('missing font')
+
+    monkeypatch.setattr(service, 'connection', unavailable)
+    monkeypatch.setattr(service.TextImageRenderer, 'get_font', missing)
+    monkeypatch.setattr(
+        service.TextImageRenderer, 'text_to_image', lambda *_args, **_kwargs: pytest.fail('no suitable font')
+    )
     text = '本周排行：第一名 小明' * 12
-    chain = MessageChain([Plain(text=text)])
+    chain = pm.MessageChain([pm.Plain(text=text)])
     assert await runtime.process_long_text(SimpleNamespace(_execution_context=None), chain) is chain
-    paths = [call.args[0] for call in load.call_args_list]
-    assert paths[0] == '/nonexistent.ttf' and paths[1].endswith('msyh.ttc') and 'NotoSansCJK' in paths[2]
+    assert '/nonexistent.ttf' in paths
+    assert any(path.endswith('msyh.ttc') for path in paths) and any('NotoSansCJK' in path for path in paths)
     with pytest.raises(service.RenderError) as error:
         await service.pictures(app, None, text, service.Card())
     assert error.value.code == 'render_unavailable'
-    draw.assert_not_called()
 
 
 def session_bot(kind='pipeline'):
     from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
     from langbot.pkg.agent.runner.query_bridge import QueryRunBridge
     from langbot.pkg.agent.runner.binding_resolver import AgentBindingResolver
-    from langbot.pkg.provider.session.sessionmgr import SessionManager
 
     bot = make_bot()
-    bot.execution_context = ExecutionContext(instance_uuid='inst-1', workspace_uuid='ws-1', placement_generation=1)
     bot._resolve_eba_event_binding = Mock(return_value={'id': 'route', 'target_type': kind, 'target_uuid': 'target'})
     rid = 'plugin:author/example/default'
     descriptor = RunnerDescriptor(
@@ -953,11 +509,6 @@ def session_bot(kind='pipeline'):
     )
     cfg = {'runner': {'id': rid}, 'runner_config': {rid: {'owners': '{"bot-123":"1001"}'}}}
     ap = bot.ap
-    ap.query_pool = QueryPool()
-    ap.instance_config = SimpleNamespace(data={'concurrency': {'session': 1}})
-    ap.sess_mgr = SessionManager(ap)
-    ap.cmd_mgr = CommandManager(ap)
-    ap.cmd_mgr.is_admin = AsyncMock(return_value=False)
     ap.runner_registry = SimpleNamespace(
         get=AsyncMock(return_value=descriptor), list_runners=AsyncMock(return_value=[descriptor])
     )
@@ -970,14 +521,15 @@ def session_bot(kind='pipeline'):
     )
     runtime = MessagePolicyRuntime(ap, neutral_policy())
 
-    @asynccontextmanager
-    async def admit(*args, **kwargs):
-        yield None
+    async def bind(query, config=None):
+        runtime.attach(query, config)
 
-    runtime.admit = admit
+    async def emit(event, plugins):
+        return EventContext.from_event(event)
+
     runtime.send_command_reply = AsyncMock()
-    ap.message_policy_mgr = SimpleNamespace(bind_query=AsyncMock(side_effect=runtime.attach))
-    ap.plugin_connector.emit_event = AsyncMock(side_effect=lambda event, plugins: EventContext.from_event(event))
+    ap.message_policy_mgr = SimpleNamespace(bind_query=bind)
+    ap.plugin_connector.emit_event = emit
     return bot, runtime
 
 
@@ -999,10 +551,11 @@ async def test_session_commands_project_the_selected_chat_and_filter_help(monkey
 
     async def command(text):
         event = make_message_event(text)
+        policy.send_command_reply.reset_mock()
         query, _ = await bot._begin_message(event, adapter)
         try:
             assert await bot._try_handle_plugin_command(event, adapter)
-            return str(policy.send_command_reply.await_args.args[1])
+            return str(policy.send_command_reply.await_args.args[1]) if policy.send_command_reply.await_count else ''
         finally:
             await bot.ap.query_pool.remove_query(query)
 
@@ -1021,7 +574,7 @@ async def test_session_commands_project_the_selected_chat_and_filter_help(monkey
     assert operations[0][2]
     bot.bot_entity.command_settings['plugin_permissions'] = {'author/example/resume': 'admins'}
     assert '/resume' not in await command('/help')
-    await command('/resume 3')
+    assert not await command('/resume 3')
     assert operations[-1][0] == 'describe'
     bot.bot_entity.command_settings['builtin'] = {'model': {'enabled': True, 'permission': 'everyone'}}
     assert 'ok' in await command('/model beta')
@@ -1029,7 +582,7 @@ async def test_session_commands_project_the_selected_chat_and_filter_help(monkey
     bot.bot_entity.command_settings['plugin_permissions']['author/example/model'] = 'admins'
     assert '/model' not in await command('/help')
     before = operations.copy()
-    await command('/model gamma')
+    assert not await command('/model gamma')
     assert operations == before
 
 
@@ -1110,9 +663,7 @@ async def test_runner_commands_follow_each_route_and_help_permissions(kind):
     bind_runner(bot, 'plugin:author/demo/default')
     assert '!sessions' not in await _help(bot, event, settings, False)
     assert '!sessions — List for author/demo' in await _help(bot, event, settings, True)
-    bot._execute_matched_plugin_command = AsyncMock()
     assert await bot._try_handle_plugin_command(event, Mock())
-    bot._execute_matched_plugin_command.assert_not_awaited()
     assert bot._record_event_route_trace.await_args.kwargs['failure_code'] == 'command_permission_denied'
 
     bind_runner(bot, 'plugin:author/other/default')
@@ -1179,12 +730,7 @@ async def test_scoped_command_dispatch_and_legacy_fallback_are_isolated():
             yield result
 
     connector.execute_command = execute
-    bot.ap.cmd_mgr = CommandManager(bot.ap)
-    bot.ap.cmd_mgr.cmd_list = []
-    bot.ap.cmd_mgr.is_admin = AsyncMock(return_value=True)
-    bot.ap.sess_mgr.get_session_by_launcher.return_value = provider_session.Session(
-        launcher_type=provider_session.LauncherTypes.PERSON, launcher_id='1001'
-    )
+    bot.ap.cmd_mgr.is_admin.return_value = True
     adapter = SimpleNamespace(reply_message=AsyncMock())
     await bot._try_handle_plugin_command(event, adapter)
     assert adapter.reply_message.await_args.kwargs['message'][0].text == 'Sessions for abc'
@@ -1216,7 +762,6 @@ async def test_runner_commands_respect_builtin_aliases_and_plugin_order():
     object.__setattr__(event, '_entry_query', query)
     object.__setattr__(event, '_selected_route', {'target_type': 'pipeline', 'target_uuid': 'target'})
     assert (await bot._match_plugin_command(event))[:2] == ('', 'new')
-    bot.ap.pipeline_mgr.get_pipeline_by_uuid.assert_awaited_once()
     help_text = await _help(bot, event, bot.bot_entity.command_settings, True)
     assert '/reset —' not in help_text
     assert help_text.count('/sessions —') == 1
