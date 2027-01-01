@@ -429,7 +429,9 @@ test('prompts, new agents and chats use a machine only after an explicit selecti
 
 test('the sidebar leads to one command with no credential and no pairing request', async ({
   page,
+  context,
 }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const { operations } = await openPanel(page);
   await expect(page.locator('[data-sidebar-guide="runtimes"]')).toHaveCount(1);
   await expect(
@@ -438,26 +440,58 @@ test('the sidebar leads to one command with no credential and no pairing request
     ),
   ).toBeVisible();
   const command = page.getByTestId('runtime-setup-command');
+  const alternate = page.getByTestId('runtime-headless-command');
+  const disclosure = page.getByTestId('runtime-headless');
   const endpoint = new URL(page.url()).origin;
+  const repo =
+    'https://raw.githubusercontent.com/langbot-app/langbot-cli/main/';
+  const unix =
+    'curl -fsSL ' +
+    repo +
+    'install.sh | sh -s -- --setup --endpoint ' +
+    endpoint;
+  const windows =
+    '& ([scriptblock]::Create((irm ' +
+    repo +
+    'install.ps1))) --setup --endpoint ' +
+    endpoint;
+  const installed = 'lbctl setup --endpoint ' + endpoint;
+
+  async function checkCopy(kind: 'setup' | 'headless', expected: string) {
+    await page.getByTestId('runtime-copy-' + kind).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(expected);
+  }
+
   await page.getByRole('button', { name: 'macOS / Linux' }).click();
-  await expect(command).toContainText(
-    'install.sh | sh -s -- --setup --endpoint ' + endpoint,
-  );
-  await page.getByTestId('runtime-headless').click();
-  await expect(command).toContainText(' --no-browser');
+  await expect(command).toHaveText(unix);
+  await expect(alternate).toBeHidden();
+  await checkCopy('setup', unix);
+  await disclosure.click();
+  await expect(alternate).toBeVisible();
+  await expect(alternate).toHaveText(unix + ' --no-browser');
+  await expect(command).toHaveText(unix);
+  await checkCopy('headless', unix + ' --no-browser');
+  await checkCopy('setup', unix);
   await page.getByRole('button', { name: 'PowerShell' }).click();
-  await expect(command).toContainText('install.ps1');
+  await expect(command).toHaveText(windows);
+  await expect(alternate).toHaveText(windows + ' --no-browser');
   await page.getByRole('button', { name: 'CLI installed' }).click();
-  await expect(command).toHaveText(
-    'lbctl setup --endpoint ' + endpoint + ' --no-browser',
-  );
+  await expect(command).toHaveText(installed);
+  await expect(alternate).toHaveText(installed + ' --no-browser');
+  await checkCopy('headless', installed + ' --no-browser');
+  await disclosure.click();
+  await expect(alternate).toBeHidden();
+  await expect(command).toHaveText(installed);
   await page.getByText('Advanced Settings', { exact: true }).click();
   await page.getByRole('switch', { name: 'Run in foreground only' }).click();
-  await expect(command).toHaveText(
-    'lbctl setup --endpoint ' + endpoint + ' --no-browser --foreground',
-  );
+  await expect(command).toHaveText(installed + ' --foreground');
+  await disclosure.click();
+  await expect(alternate).toHaveText(installed + ' --no-browser --foreground');
   await page.getByLabel('Core URL').fill('https://localhost/unsafe;cmd');
   await expect(command).toHaveCount(0);
+  await expect(alternate).toHaveCount(0);
   expect(operations).toEqual([]);
 });
 
