@@ -83,6 +83,7 @@ async function openPanel(
 }
 
 async function openForm(page: Page) {
+  await page.getByTestId('runtime-add').click();
   await page.getByText('Advanced Settings', { exact: true }).click();
   await page.getByRole('button', { name: 'Use a one-time code' }).click();
   const form = page.getByRole('dialog', { name: 'Pair runtime' });
@@ -318,7 +319,9 @@ test('read-only members can see a shared host and an empty native runtime withou
   await expect(local).toContainText('On the Core host');
   await expect(local.getByRole('listitem')).toHaveCount(0);
   await expect(
-    page.getByRole('button', { name: /Connect computer|Pair runtime|Revoke/ }),
+    page.getByRole('button', {
+      name: /Add runtime|Connect computer|Pair runtime|Revoke/,
+    }),
   ).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Create agent/ })).toHaveCount(0);
   expect(
@@ -435,6 +438,13 @@ test.describe('macOS setup', () => {
   }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const { operations } = await openPanel(page);
+    const add = page.getByRole('button', { name: 'Add runtime' });
+    await expect(page.getByTestId('runtime-empty')).toHaveText(
+      'No runtimes yet',
+    );
+    await expect(page.getByTestId('runtime-setup-command')).toHaveCount(0);
+    await add.click();
+    await expect(page.getByTestId('runtime-empty')).toHaveCount(0);
     await expect(page.locator('[data-sidebar-guide="runtimes"]')).toHaveCount(
       1,
     );
@@ -549,6 +559,11 @@ test.describe('Windows setup', () => {
     const command = page.getByTestId('runtime-setup-command');
     const computer = page.getByRole('article', { name: desk.name });
     await expect(computer).toBeVisible();
+    await expect(command).toHaveCount(0);
+    const toggle = page.getByTestId('runtime-add');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(platform).toHaveValue('windows');
     await expect(command).toContainText('install.ps1');
     await expect(command.getByText('--endpoint', { exact: true })).toHaveCSS(
@@ -559,9 +574,75 @@ test.describe('Windows setup', () => {
     await platform.selectOption('unix');
     await expect(command).toContainText('install.sh');
     await expect(computer).toBeVisible();
+    await toggle.click();
+    await expect(command).toHaveCount(0);
+    await expect(computer).toBeVisible();
     await expect(page).toHaveURL(/\/home\/runtimes$/);
     expect(operations).toEqual([]);
   });
+});
+
+test('only a newly connected personal runtime closes setup and restores the list', async ({
+  page,
+}) => {
+  const items: RuntimeMachine[] = [
+    { ...desk, online: false, status: 'offline' },
+  ];
+  const { operations } = await openPanel(page, items);
+  const toggle = page.getByTestId('runtime-add');
+  const panel = page.locator('#runtime-setup');
+  const refresh = page
+    .locator('header')
+    .filter({ has: page.getByRole('heading', { name: 'Runtimes' }) })
+    .getByRole('button', { name: 'Refresh', exact: true });
+  await expect(page.getByRole('article', { name: desk.name })).toContainText(
+    'Offline',
+  );
+  await toggle.click();
+  await page.getByTestId('runtime-platform').selectOption('unix');
+  await page.getByTestId('runtime-headless').click();
+  await page.getByText('Advanced Settings', { exact: true }).click();
+  await page.getByLabel('Core URL').fill('https://work.example');
+  items[0] = { ...desk };
+  items.push({
+    ...desk,
+    runtime_id: 'rt-shared',
+    name: 'Team',
+    mine: false,
+    shared: true,
+    manageable: false,
+  });
+  items.push({
+    ...desk,
+    runtime_id: 'rt-pending',
+    name: 'Pending',
+    status: 'pending',
+    online: false,
+  });
+  await refresh.click();
+  await expect(page.getByRole('article', { name: 'Pending' })).toContainText(
+    'Awaiting pairing',
+  );
+  await expect(page.getByRole('article', { name: desk.name })).toContainText(
+    'Online',
+  );
+  await expect(page.getByRole('article', { name: 'Team' })).toContainText(
+    'Online',
+  );
+  await expect(panel).toBeVisible();
+  await expect(page.getByTestId('runtime-headless-command')).toBeVisible();
+  await expect(page.getByTestId('runtime-headless-command')).toContainText(
+    'install.sh | sh -s -- --setup --endpoint https://work.example --no-browser',
+  );
+  await expect(page.getByLabel('Core URL')).toHaveValue('https://work.example');
+  items[2] = { ...desk, runtime_id: 'rt-pending', name: 'New desktop' };
+  // Wait for the same automatic refresh used after approving in another tab.
+  await expect(
+    page.getByRole('article', { name: 'New desktop' }),
+  ).toContainText('Online', { timeout: 10000 });
+  await expect(panel).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(operations).toEqual([]);
 });
 
 test('newly available programs appear on refresh without reconnecting the machine', async ({
