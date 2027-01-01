@@ -478,6 +478,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 return default
         return chat['provider']
 
+    def _chat_route(self, model: requester.RuntimeLLMModel, extra_args: dict) -> tuple[str | None, str]:
+        """Resolve the same protocol and qualified model for counting, budgeting and dispatch."""
+        provider = self._chat_provider(model, extra_args)
+        return provider, self._build_litellm_model_name(model.model_entity.name, provider)
+
     def _uses_openrouter_protocol(self) -> bool:
         return (
             self._get_custom_llm_provider() == 'openrouter'
@@ -827,10 +832,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             or bool(set(body) & (unmeasured | {'model', 'messages', 'tools', 'tool_choice'}))
         )
 
-    def _request_budget_cap_hints(self, model):
+    def _request_budget_cap_hints(self, model, provider):
         # Only advertise tested Chat Completions/Messages contracts. Responses/Codex,
         # opaque routers and adapters allowed to silently drop parameters remain input-only.
-        provider = self._get_custom_llm_provider()
         config = model.model_entity.extra_args or {}
         if (
             provider not in ('openai', 'anthropic')
@@ -925,8 +929,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         return floor
 
     def request_budget_hints(self, model):
-        hints = self._request_budget_cap_hints(model)
-        if not hints or self._get_custom_llm_provider() != 'anthropic':
+        provider, _ = self._chat_route(model, {})
+        hints = self._request_budget_cap_hints(model, provider)
+        if not hints or provider != 'anthropic':
             return hints
 
         def floor_for(scoped):
@@ -959,14 +964,17 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         return hints
 
     def _bound_completion_output(self, model, args, budget):
-        hints = self._request_budget_cap_hints(model)
+        # Compare the final call (including overrides) to the route negotiated
+        # for this model, not to the preset's fallback provider.
+        provider, model_name = self._chat_route(model, {})
+        hints = self._request_budget_cap_hints(model, provider)
         body = args.get('extra_body') or {}
         if (
             not hints
             or self._unmeasured_budget_shape(args)
             or args.get('drop_params')
-            or args['model'] != self._build_litellm_model_name(model.model_entity.name)
-            or args.get('custom_llm_provider') not in (None, self._get_custom_llm_provider())
+            or args['model'] != model_name
+            or args.get('custom_llm_provider') not in (None, provider)
         ):
             raise errors.RequesterError('Cannot enforce budget with overridden request shape', code='invalid_policy')
         limit = min(
@@ -976,8 +984,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         )
         canonical = (
             'max_completion_tokens'
-            if self._get_custom_llm_provider() == 'openai'
-            and ('max_completion_tokens' in args or 'max_completion_tokens' in body)
+            if provider == 'openai' and ('max_completion_tokens' in args or 'max_completion_tokens' in body)
             else 'max_tokens'
         )
         for key in request_budget.OUTPUT_KEYS:
@@ -985,7 +992,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         if any(key in body for key in request_budget.OUTPUT_KEYS):
             args['extra_body'] = {k: v for k, v in body.items() if k not in request_budget.OUTPUT_KEYS}
         args[canonical] = limit
-        if self._get_custom_llm_provider() == 'anthropic':
+        if provider == 'anthropic':
             self._normalize_anthropic_budget_args(args)
             floor, reason = self._anthropic_output_floor(model, args)
             if limit < floor:
@@ -1917,9 +1924,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             )
             if cache_preparation:
                 state.prepared[message_key] = copy.deepcopy(req_messages)
-        chat_provider = self._chat_provider(model, extra_args)
+        chat_provider, model_name = self._chat_route(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
-        model_name = self._build_litellm_model_name(model.model_entity.name, chat_provider)
         api_key = model.provider.token_mgr.get_token()
 
         args = {
@@ -2037,11 +2043,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             model_name=model.model_entity.name,
             pdf_input_declared='pdf_input' in (model.model_entity.abilities or []),
         )
-        chat_provider = self._chat_provider(model, extra_args)
+        chat_provider, model_name = self._chat_route(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
         conversion_ms = (time.perf_counter() - conversion_started) * 1000
         count_args: dict[str, typing.Any] = {
-            'model': self._build_litellm_model_name(model.model_entity.name, chat_provider),
+            'model': model_name,
             'messages': req_messages,
         }
         for args in (model.model_entity.extra_args, extra_args):
