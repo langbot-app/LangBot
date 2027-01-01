@@ -2376,6 +2376,12 @@ const enUS = {
     getBotListError: 'Failed to get bot list: ',
     botName: 'Bot Name',
     botDescription: 'Bot Description',
+    discardDraft: 'Discard draft',
+    leavePage: 'Leave page',
+    leaveWhileCreating:
+      'Bot creation is in progress. The bot may still be created if you leave.',
+    leaveWarning:
+      'If you leave, you’ll lose the name and description you entered for this bot.',
     botNameRequired: 'Bot name cannot be empty',
     botTextTooLong: 'Must be at most 255 characters',
     botDescriptionRequired: 'Bot description cannot be empty',

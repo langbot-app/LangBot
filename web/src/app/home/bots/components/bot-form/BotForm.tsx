@@ -193,7 +193,10 @@ const getFormSchema = (t: (key: string) => string) =>
   z.object({
     name: z
       .string()
-      .min(1, { message: t('bots.botNameRequired') })
+      // Python str.strip() also treats the four ASCII separators as whitespace.
+      .regex(/[^\p{White_Space}\u001c-\u001f]/u, {
+        message: t('bots.botNameRequired'),
+      })
       .max(BOT_TEXT_MAX_LENGTH, { message: t('bots.botTextTooLong') }),
     description: z
       .string()
@@ -278,6 +281,7 @@ interface BotFormProps {
   onFormSubmit: (value: z.infer<ReturnType<typeof getFormSchema>>) => void;
   onNewBotCreated: (botId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
   onAdapterLabelChange?: (label: string) => void;
   guideEnabled?: boolean;
 }
@@ -288,6 +292,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     onFormSubmit,
     onNewBotCreated,
     onDirtyChange,
+    onSavingChange,
     onAdapterLabelChange,
     guideEnabled = true,
   },
@@ -463,11 +468,14 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     }
   }, [currentAdapter, legacyAdapters]);
 
-  // Notify parent when dirty state changes
-  const { isDirty } = form.formState;
+  // The creation form only collects a name and description alongside the adapter picker.
+  const { isDirty, dirtyFields } = form.formState;
+  const hasChanges = initBotId
+    ? isDirty
+    : Boolean(dirtyFields.name || dirtyFields.description);
   useEffect(() => {
-    onDirtyChange?.(isDirty);
-  }, [isDirty, onDirtyChange]);
+    onDirtyChange?.(hasChanges);
+  }, [hasChanges, onDirtyChange]);
 
   useImperativeHandle(ref, () => ({
     advanceRevision(previous, next) {
@@ -715,7 +723,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       const selectedAdapter = adapterNameList.find(
         (adapter) => adapter.value === adapterName,
       );
-      if (selectedAdapter) {
+      if (selectedAdapter && !initBotId) {
+        form.resetField('name', { defaultValue: selectedAdapter.label });
+      } else if (selectedAdapter) {
         form.setValue('name', selectedAdapter.label, {
           shouldDirty: true,
           shouldValidate: true,
@@ -813,8 +823,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   ]);
 
   async function createDraft() {
-    if (initBotId || !currentAdapter) return;
+    if (initBotId || !currentAdapter || isLoading) return;
     setIsLoading(true);
+    onSavingChange?.(true);
     const newBot: Bot = {
       name: form.getValues('name'),
       description: form.getValues('description') ?? '',
@@ -866,6 +877,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       throw error;
     } finally {
       setIsLoading(false);
+      onSavingChange?.(false);
     }
   }
 

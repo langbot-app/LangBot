@@ -2240,6 +2240,11 @@ const zhHant = {
     getBotListError: '取得機器人清單失敗：',
     botName: '機器人名稱',
     botDescription: '機器人描述',
+    discardDraft: '放棄草稿',
+    leavePage: '離開頁面',
+    leaveWhileCreating:
+      '正在建立機器人。離開頁面後，伺服器仍可能完成建立作業。',
+    leaveWarning: '離開後，你填寫的機器人名稱和描述將會遺失。',
     botNameRequired: '機器人名稱不能為空',
     botTextTooLong: '不能超過 255 個字元',
     botDescriptionRequired: '機器人描述不能為空',

@@ -2387,6 +2387,11 @@ const jaJP = {
     getBotListError: 'ボットリストの取得に失敗しました：',
     botName: 'ボット名',
     botDescription: 'ボットの説明',
+    discardDraft: '下書きを破棄',
+    leavePage: 'ページを離れる',
+    leaveWhileCreating:
+      'ボットを作成中です。ページを離れても、ボットが作成される場合があります。',
+    leaveWarning: 'このページを離れると、入力したボット名と説明が失われます。',
     botNameRequired: 'ボット名は必須です',
     botTextTooLong: '255 文字以内で入力してください',
     botDescriptionRequired: 'ボットの説明は必須です',

@@ -2427,6 +2427,12 @@ const ptBR = {
     getBotListError: 'Falha ao obter a lista de bots: ',
     botName: 'Nome do bot',
     botDescription: 'Descrição do bot',
+    discardDraft: 'Descartar rascunho',
+    leavePage: 'Sair da página',
+    leaveWhileCreating:
+      'O bot está sendo criado. A criação pode ser concluída mesmo que você saia da página.',
+    leaveWarning:
+      'Se você sair, perderá o nome e a descrição que inseriu para este bot.',
     botNameRequired: 'O nome do bot não pode ficar vazio',
     botTextTooLong: 'Use no máximo 255 caracteres',
     botDescriptionRequired: 'A descrição do bot não pode ficar vazia',

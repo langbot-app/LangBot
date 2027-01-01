@@ -2375,6 +2375,11 @@ const koKR = {
     getBotListError: '봇 목록을 가져오지 못했습니다: ',
     botName: '봇 이름',
     botDescription: '봇 설명',
+    discardDraft: '초안 삭제',
+    leavePage: '페이지 나가기',
+    leaveWhileCreating:
+      '봇을 만드는 중입니다. 페이지를 나가도 봇이 생성될 수 있습니다.',
+    leaveWarning: '페이지를 떠나면 입력한 봇 이름과 설명이 사라집니다.',
     botNameRequired: '봇 이름은 비워 둘 수 없습니다',
     botTextTooLong: '최대 255자까지 입력할 수 있습니다',
     botDescriptionRequired: '봇 설명은 비워 둘 수 없습니다',
