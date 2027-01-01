@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import logging
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock
 
@@ -2034,16 +2033,16 @@ async def test_embedding_api_rejects_model_outside_runner_grants():
 
 
 @pytest.fixture
-def knowledge_host(monkeypatch):
+async def knowledge_host(monkeypatch, projected_app, plugin_db):
     from langbot.pkg.agent.runner import session_registry
-    from langbot.pkg.entity.persistence.rag import KnowledgeBase
-    from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
+    from langbot.pkg.entity.persistence.rag import File, KnowledgeBase
+    from langbot.pkg.rag.knowledge.kbmgr import RAGManager
 
     registry = session_registry.AgentRunSessionRegistry()
     monkeypatch.setattr(session_registry, '_global_registry', registry)
     app = SimpleNamespace(
         logger=Mock(),
-        persistence_mgr=SimpleNamespace(tenant_uow=nullcontext),
+        persistence_mgr=projected_app.persistence_mgr,
         plugin_connector=SimpleNamespace(
             require_workspace_context=AsyncMock(side_effect=lambda context: context),
             call_rag_retrieve=AsyncMock(
@@ -2061,9 +2060,12 @@ def knowledge_host(monkeypatch):
         ),
     )
     runtime = make_handler(app)
+    app.workspace_service = projected_app.workspace_service
     app.rag_mgr = RAGManager(app)
+    connection = await plugin_db.connection()
+    await connection.run_sync(KnowledgeBase.__table__.create)
+    await connection.run_sync(File.__table__.create)
     for kb_id, workspace_uuid in [('kb-a', 'workspace-a'), ('kb-unselected', 'workspace-a'), ('kb-b', 'workspace-b')]:
-        context = ExecutionContext(instance_uuid='instance-a', workspace_uuid=workspace_uuid, placement_generation=1)
         entity = KnowledgeBase(
             uuid=kb_id,
             workspace_uuid=workspace_uuid,
@@ -2072,7 +2074,9 @@ def knowledge_host(monkeypatch):
             collection_id=kb_id,
             retrieval_settings={},
         )
-        app.rag_mgr._cache_runtime(RuntimeKnowledgeBase(app, entity, context))
+        plugin_db.add(entity)
+    await plugin_db.commit()
+    await app.rag_mgr.initialize()
     app.rag_mgr.get_knowledge_base_by_uuid = AsyncMock(wraps=app.rag_mgr.get_knowledge_base_by_uuid)
     return SimpleNamespace(app=app, runtime=runtime, registry=registry)
 
