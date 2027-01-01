@@ -9,7 +9,6 @@ from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import create_async_engine
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction, RuntimeToLangBotAction
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding
@@ -19,7 +18,6 @@ from tests.utils.box import bind_run, make_binding
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence.bstorage import BinaryStorage
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
-from langbot.pkg.persistence.tenant_uow import _validate_scoped_statement_call
 from langbot.pkg.storage.mgr import StorageMgr
 
 from langbot.pkg.provider.tools.errors import ToolExecutionDeniedError
@@ -131,10 +129,6 @@ def make_result(first_item=None):
     result = Mock()
     result.first = Mock(return_value=first_item)
     return result
-
-
-def compiled_params(statement):
-    return statement.compile().params
 
 
 def make_agent_resources(
@@ -386,234 +380,166 @@ class TestInitializePluginSettings:
         assert any('Traceback (most recent call last):' in line for line in parsed[0].continuation)
 
 
-class TestSetBinaryStorage:
-    """Tests for set_binary_storage action handler with size limit validation."""
+class TestBinaryStorage:
+    """Drive the registered actions and inspect committed state from outside their unit of work."""
+
+    pytestmark = pytest.mark.asyncio
+    owner = 'test-author/test-plugin'
+    legacy_key = 'plugin:test-author/test-plugin:document'
+    canonical_key = canonical_binary_key('plugin', owner, 'document')
 
     @pytest.fixture
-    def app(self):
-        mock_app = Mock()
-        mock_app.instance_config = Mock()
-        mock_app.instance_config.data = {
-            'plugin': {
-                'binary_storage': {
-                    'max_value_bytes': 1024,
-                },
-            },
-        }
-        mock_app.persistence_mgr = Mock()
-        mock_app.persistence_mgr.get_db_engine.return_value = SimpleNamespace(dialect=SimpleNamespace(name='sqlite'))
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=make_result())
-        mock_app.logger = Mock()
-        return mock_app
+    async def storage(self, plugin_db):
+        await plugin_db.commit()
+        config = {'max_value_bytes': 1024}
+        app = SimpleNamespace(instance_config=SimpleNamespace(data={'plugin': {'binary_storage': config}}))
+        app.persistence_mgr = PersistenceManager(app, mode=PersistenceMode.CLOUD_RUNTIME)
+        app.persistence_mgr.db = SimpleNamespace(get_engine=lambda: plugin_db.bind)
+        handler = make_handler(app)
 
-    @staticmethod
-    def payload(value: bytes):
-        return {
-            'key': 'test-key',
-            'owner_type': 'plugin',
-            'owner': 'test-owner',
-            'value_base64': base64.b64encode(value).decode('utf-8'),
-        }
+        async def call(action, *, key='document', value=None, owner_type='plugin'):
+            # Pre-0.7.20 clients also pass a display owner. The installation determines ownership.
+            payload = {'owner_type': owner_type, 'owner': 'client-supplied'}
+            if action != 'get_binary_storage_keys':
+                payload['key'] = key
+            if value is not None:
+                payload['value_base64'] = base64.b64encode(value).decode()
+            return await handler.actions[action](payload)
 
-    @pytest.mark.asyncio
-    async def test_rejects_value_exceeding_limit(self, app):
-        """Values larger than max_value_bytes are rejected before persistence writes."""
-        runtime_handler = make_handler(app)
+        async def rows():
+            async with plugin_db.bind.connect() as conn:
+                return (await conn.execute(sa.select(BinaryStorage))).all()
 
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'x' * 2048)
-        )
-
-        assert response.code != 0
-        assert '1024-byte limit' in response.message
-        app.persistence_mgr.execute_async.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_accepts_value_within_limit_and_inserts_storage(self, app):
-        """A new small value is inserted into binary storage."""
-        runtime_handler = make_handler(app)
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'x' * 512)
-        )
-
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 3
-        insert_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[2].args[0])
-        assert insert_params['workspace_uuid'] == 'workspace-a'
-        assert insert_params['unique_key'] == canonical_binary_key(
-            'plugin',
-            'test-author/test-plugin',
-            'test-key',
-        )
-        assert insert_params['value'] == b'x' * 512
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('dialect', ['sqlite', 'postgresql'])
-    async def test_storage_upsert_passes_tenant_sql_validation(self, app, dialect):
-        app.persistence_mgr.get_db_engine.return_value.dialect.name = dialect
-        runtime_handler = make_handler(app)
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'value')
-        )
-
-        assert response.code == 0
-        statements = [call.args[0] for call in app.persistence_mgr.execute_async.await_args_list]
-        assert any(getattr(statement, '_post_values_clause', None) is not None for statement in statements)
-        for statement in statements:
-            _validate_scoped_statement_call((statement,), {})
-
-    @pytest.mark.asyncio
-    async def test_storage_new_key_persists_through_tenant_uow(self, app, tmp_path):
-        engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "binary-storage.db"}')
-        manager = PersistenceManager(app, mode=PersistenceMode.CLOUD_RUNTIME)
-        manager.db = SimpleNamespace(get_engine=lambda: engine)
-        app.persistence_mgr = manager
-        runtime_handler = make_handler(app)
-        try:
-            async with engine.begin() as connection:
-                await connection.run_sync(BinaryStorage.__table__.create)
-
-            for value in (b'first value', b'updated value'):
-                response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-                    self.payload(value)
+        async def seed(*entries):
+            async with plugin_db.bind.begin() as conn:
+                await conn.execute(
+                    sa.insert(BinaryStorage),
+                    [
+                        dict(
+                            workspace_uuid=workspace,
+                            unique_key=unique,
+                            key=key,
+                            owner_type='plugin',
+                            owner=owner,
+                            value=b'original',
+                        )
+                        for workspace, unique, key, owner in entries
+                    ],
                 )
-                assert response.code == 0, response.message
-                async with engine.connect() as connection:
-                    rows = (await connection.execute(sa.select(BinaryStorage.__table__))).mappings().all()
-                assert len(rows) == 1
-                assert rows[0]['workspace_uuid'] == 'workspace-a'
-                assert rows[0]['unique_key'] == canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key')
-                assert rows[0]['value'] == value
-        finally:
-            await engine.dispose()
 
-    @pytest.mark.asyncio
-    async def test_updates_existing_storage(self, app):
-        """An existing binary storage row is updated instead of inserted."""
-        runtime_handler = make_handler(app)
-        app.persistence_mgr.execute_async.return_value = make_result(SimpleNamespace(value=b'old'))
+        return SimpleNamespace(app=app, call=call, config=config, rows=rows, seed=seed, engine=plugin_db.bind)
 
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'new'))
+    async def test_round_trip_and_overwrite_keep_a_single_row(self, storage):
+        for value in (bytes(range(256)) * 4, b'edited', b''):
+            written = await storage.call('set_binary_storage', value=value)
+            assert written.code == 0, written.message
+            read = await storage.call('get_binary_storage')
+            assert read.code == 0 and base64.b64decode(read.data['value_base64']) == value
+            (row,) = await storage.rows()
+            assert (row.workspace_uuid, row.owner_type, row.owner, row.key) == (
+                'workspace-a',
+                'plugin',
+                self.owner,
+                'document',
+            )
+            assert row.unique_key == self.canonical_key and row.value == value
 
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 2
-        select_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[0].args[0])
-        update_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[1].args[0])
-        expected_key = canonical_binary_key(
-            'plugin',
-            'test-author/test-plugin',
-            'test-key',
-        )
-        assert expected_key in select_params.values()
-        assert expected_key in update_params.values()
-        assert update_params['value'] == b'new'
-
-    @pytest.mark.asyncio
-    async def test_adopts_legacy_storage_before_updating(self, app):
-        """A migrated pre-tenancy row is updated in place rather than duplicated."""
-        runtime_handler = make_handler(app)
-        legacy_storage = SimpleNamespace(unique_key='plugin:test-author/test-plugin:test-key')
-        adopted = SimpleNamespace(rowcount=1)
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(legacy_storage),
-            adopted,
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'new'))
-
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 3
-        adoption_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[2].args[0])
-        expected_key = canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key')
-        assert expected_key in adoption_params.values()
-        assert adoption_params['value'] == b'new'
-
-    @pytest.mark.asyncio
-    async def test_legacy_adoption_race_updates_winning_canonical_row(self, app):
-        runtime_handler = make_handler(app)
-        legacy_storage = SimpleNamespace(unique_key='plugin:test-author/test-plugin:test-key')
-        lost_race = SimpleNamespace(rowcount=0)
-        canonical_winner = SimpleNamespace(rowcount=1)
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(legacy_storage),
-            lost_race,
-            canonical_winner,
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'new'))
-
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 4
-        winner_update = compiled_params(app.persistence_mgr.execute_async.await_args_list[3].args[0])
-        assert canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key') in winner_update.values()
-        assert winner_update['value'] == b'new'
-
-    @pytest.mark.asyncio
-    async def test_legacy_adoption_lost_to_delete_inserts_new_value(self, app):
-        runtime_handler = make_handler(app)
-        legacy_storage = SimpleNamespace(unique_key='plugin:test-author/test-plugin:test-key')
-        lost_race = SimpleNamespace(rowcount=0)
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(legacy_storage),
-            lost_race,
-            SimpleNamespace(rowcount=0),
-            make_result(),
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'new'))
-
-        assert response.code == 0
-        assert app.persistence_mgr.execute_async.await_count == 5
-        insert_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[4].args[0])
-        assert insert_params['unique_key'] == canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key')
-        assert insert_params['value'] == b'new'
-
-    @pytest.mark.asyncio
-    async def test_invalid_max_value_bytes_falls_back_to_default_limit(self, app):
-        """Invalid max_value_bytes uses the 10MB default limit."""
-        runtime_handler = make_handler(app)
-        app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = 'invalid'
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'x' * (10 * 1024 * 1024 + 1))
-        )
-
-        assert response.code != 0
-        assert '10485760' in response.message
-        app.persistence_mgr.execute_async.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_negative_limit_falls_back_to_bounded_default(self, app, monkeypatch):
-        """Negative max_value_bytes cannot disable the process memory boundary."""
+    @pytest.mark.parametrize('limit', [0, 1024, 'invalid', -1])
+    async def test_limits_apply_to_decoded_bytes_and_failed_writes_preserve_data(self, storage, limit, monkeypatch):
         from langbot.pkg.api.application import capabilities
 
-        runtime_handler = make_handler(app)
-        app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = -1
+        await storage.seed(('workspace-a', self.canonical_key, 'document', self.owner))
+        storage.config['max_value_bytes'] = limit
         monkeypatch.setattr(capabilities, 'DEFAULT_STORAGE_VALUE_BYTES', 1024)
+        size = 1024 if limit != 0 else 0
+        for count in (size + 1, size + 128):
+            result = await storage.call('set_binary_storage', value=b'x' * count)
+            assert result.code != 0 and 'limit' in result.message
+            (row,) = await storage.rows()
+            assert row.value == b'original'
+        if limit == 0:
+            assert (await storage.call('get_binary_storage')).code != 0
+        assert (await storage.call('set_binary_storage', value=b'x' * size)).code == 0
 
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
-            self.payload(b'x' * 2048)
+    async def test_workspace_storage_is_shared_with_workflows_but_plugin_state_is_private(self, storage):
+        from langbot.pkg.api.application import workflow_operations
+        from langbot.pkg.workflow.runtime import WorkflowRuntime
+
+        workflow = WorkflowRuntime(TEST_EXECUTION_CONTEXT, workflow_uuid='flow', run_id='run')
+        workflow_operations.bind(storage.app, workflow)
+        assert (await storage.call('set_binary_storage', value=b'private')).code == 0
+        args = {'key': 'document'}
+        assert not (await workflow.api('get_binary_storage', args, {}))['found']
+        await workflow.api('set_binary_storage', {**args, 'value': '共享'}, {})
+        shared = await storage.call('get_binary_storage', owner_type='workspace')
+        assert shared.code == 0 and base64.b64decode(shared.data['value_base64']).decode() == '共享'
+        assert (await storage.call('set_binary_storage', owner_type='workspace', value=b'new')).code == 0
+        assert (await workflow.api('get_binary_storage', args, {}))['value'] == 'new'
+        await workflow.api('delete_binary_storage', args, {})
+        private = await storage.call('get_binary_storage')
+        assert private.code == 0 and base64.b64decode(private.data['value_base64']) == b'private'
+
+    async def test_list_and_delete_cover_both_formats_and_preserve_other_owners(self, storage):
+        await storage.seed(
+            ('workspace-a', self.legacy_key, 'document', self.owner),
+            ('workspace-a', self.canonical_key, 'document', self.owner),
+            ('workspace-a', 'plugin:other/plugin:peer', 'peer', 'other/plugin'),
+            ('workspace-b', 'plugin:test-author/test-plugin:other', 'other', self.owner),
+            ('workspace-b', self.legacy_key, 'document', self.owner),
         )
+        listed = await storage.call('get_binary_storage_keys')
+        assert listed.code == 0 and listed.data == {'keys': ['document']}
+        assert (await storage.call('delete_binary_storage')).code == 0
+        missing = await storage.call('get_binary_storage')
+        assert missing.code != 0 and 'not found' in missing.message
+        assert sorted((row.workspace_uuid, row.key) for row in await storage.rows()) == [
+            ('workspace-a', 'peer'),
+            ('workspace-b', 'document'),
+            ('workspace-b', 'other'),
+        ]
 
-        assert response.code != 0
-        assert '1024-byte limit' in response.message
-        app.persistence_mgr.execute_async.assert_not_awaited()
+    async def test_read_leaves_legacy_data_intact_and_write_adopts_it(self, storage):
+        await storage.seed(('workspace-a', self.legacy_key, 'document', self.owner))
+        response = await storage.call('get_binary_storage')
+        assert response.code == 0 and base64.b64decode(response.data['value_base64']) == b'original'
+        (old,) = await storage.rows()
+        assert old.unique_key == self.legacy_key
+        assert (await storage.call('set_binary_storage', value=b'changed')).code == 0
+        (new,) = await storage.rows()
+        assert new.unique_key == self.canonical_key and new.value == b'changed'
 
-    @pytest.mark.asyncio
-    async def test_zero_limit_rejects_non_empty_values(self, app):
-        """A zero byte limit rejects non-empty values."""
-        runtime_handler = make_handler(app)
-        app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = 0
+    @pytest.mark.parametrize('operation', ['read_during_move', 'write_during_move', 'write_during_delete'])
+    async def test_legacy_change_during_access_does_not_lose_data(self, storage, operation):
+        await storage.seed(('workspace-a', self.legacy_key, 'document', self.owner))
+        reading = operation == 'read_during_move'
+        changed = False
 
-        response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](self.payload(b'x'))
+        # Apply a competing change in SQLite after the read snapshot or just before
+        # the write. Exercise actual row counts without prescribing a SQL string.
+        def intervene(conn, statement, *args):
+            nonlocal changed
+            if changed or not (statement.is_select if reading else statement.is_dml):
+                return
+            changed = True
+            if operation == 'write_during_delete':
+                conn.execute(sa.delete(BinaryStorage))
+            else:
+                conn.execute(sa.update(BinaryStorage).values(unique_key=self.canonical_key))
 
-        assert response.code != 0
-        assert '1 > 0 bytes' in response.message
-        app.persistence_mgr.execute_async.assert_not_awaited()
+        event = 'after_execute' if reading else 'before_execute'
+        sa.event.listen(storage.engine.sync_engine, event, intervene)
+        try:
+            if reading:
+                result = await storage.call('get_binary_storage')
+                assert result.code == 0 and base64.b64decode(result.data['value_base64']) == b'original'
+            else:
+                result = await storage.call('set_binary_storage', value=b'latest')
+                assert result.code == 0, result.message
+        finally:
+            sa.event.remove(storage.engine.sync_engine, event, intervene)
+        assert changed
+        expected = b'original' if reading else b'latest'
+        assert [(row.unique_key, row.value) for row in await storage.rows()] == [(self.canonical_key, expected)]
 
 
 class TestGetPluginSettings:
@@ -802,186 +728,6 @@ class TestGetConfigFile:
         assert response.code != 0
         assert 'Failed to load config file' in response.message
         app.storage_mgr.storage_provider.load_bounded.assert_not_awaited()
-
-
-class TestGetBinaryStorage:
-    """Tests for get_binary_storage action handler."""
-
-    @pytest.fixture
-    def app(self):
-        mock_app = Mock()
-        mock_app.persistence_mgr = Mock()
-        mock_app.persistence_mgr.execute_async = AsyncMock()
-        return mock_app
-
-    @pytest.mark.asyncio
-    async def test_returns_base64_encoded_value(self, app):
-        """Stored bytes are returned as base64."""
-        runtime_handler = make_handler(app)
-        app.persistence_mgr.execute_async.return_value = make_result(SimpleNamespace(value=b'test binary content'))
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE.value](
-            {
-                'key': 'test-key',
-                'owner_type': 'plugin',
-                'owner': 'test-owner',
-            }
-        )
-
-        assert response.code == 0
-        assert response.data == {
-            'value_base64': base64.b64encode(b'test binary content').decode('utf-8'),
-        }
-        statement_params = compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        assert 'workspace-a' in statement_params.values()
-        assert (
-            canonical_binary_key(
-                'plugin',
-                'test-author/test-plugin',
-                'test-key',
-            )
-            in statement_params.values()
-        )
-
-    @pytest.mark.asyncio
-    async def test_reads_legacy_storage_without_mutating_key(self, app):
-        runtime_handler = make_handler(app)
-        legacy_storage = SimpleNamespace(
-            unique_key='plugin:test-author/test-plugin:test-key',
-            value=b'legacy bytes',
-        )
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(legacy_storage),
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE.value](
-            {'key': 'test-key', 'owner_type': 'plugin', 'owner': 'ignored'}
-        )
-
-        assert response.code == 0
-        assert base64.b64decode(response.data['value_base64']) == b'legacy bytes'
-        assert app.persistence_mgr.execute_async.await_count == 2
-
-    @pytest.mark.asyncio
-    async def test_retries_canonical_after_concurrent_legacy_adoption(self, app):
-        runtime_handler = make_handler(app)
-        canonical_storage = SimpleNamespace(value=b'adopted bytes')
-        app.persistence_mgr.execute_async.side_effect = [
-            make_result(),
-            make_result(),
-            make_result(canonical_storage),
-        ]
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE.value](
-            {'key': 'test-key', 'owner_type': 'plugin', 'owner': 'ignored'}
-        )
-
-        assert response.code == 0
-        assert base64.b64decode(response.data['value_base64']) == b'adopted bytes'
-        assert app.persistence_mgr.execute_async.await_count == 3
-        retry_params = compiled_params(app.persistence_mgr.execute_async.await_args_list[2].args[0])
-        assert canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key') in retry_params.values()
-
-    @pytest.mark.asyncio
-    async def test_returns_error_when_not_found(self, app):
-        """Missing binary storage rows return an error response."""
-        runtime_handler = make_handler(app)
-        app.persistence_mgr.execute_async.return_value = make_result()
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE.value](
-            {
-                'key': 'test-key',
-                'owner_type': 'plugin',
-                'owner': 'test-owner',
-            }
-        )
-
-        assert response.code != 0
-        assert 'Storage with key test-key not found' in response.message
-
-
-class TestDeleteAndListBinaryStorage:
-    """Delete/list remain fenced to the trusted canonical owner scope."""
-
-    @pytest.fixture
-    def app(self):
-        mock_app = Mock()
-        mock_app.persistence_mgr = Mock()
-        mock_app.persistence_mgr.execute_async = AsyncMock()
-        return mock_app
-
-    @pytest.mark.asyncio
-    async def test_delete_uses_workspace_and_canonical_unique_key(self, app):
-        runtime_handler = make_handler(app)
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.DELETE_BINARY_STORAGE.value](
-            {
-                'key': 'test-key',
-                'owner_type': 'plugin',
-                'owner': 'forged-owner',
-            }
-        )
-
-        assert response.code == 0
-        statement_params = compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        flat_values = [
-            item for value in statement_params.values() for item in (value if isinstance(value, list) else [value])
-        ]
-        assert 'workspace-a' in flat_values
-        assert (
-            canonical_binary_key(
-                'plugin',
-                'test-author/test-plugin',
-                'test-key',
-            )
-            in flat_values
-        )
-        assert 'forged-owner' not in flat_values
-
-    @pytest.mark.asyncio
-    async def test_delete_removes_canonical_and_legacy_scoped_keys(self, app):
-        runtime_handler = make_handler(app)
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.DELETE_BINARY_STORAGE.value](
-            {
-                'key': 'test-key',
-                'owner_type': 'plugin',
-                'owner': 'forged-owner',
-            }
-        )
-
-        assert response.code == 0
-        statement_params = compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        values = [
-            item for value in statement_params.values() for item in (value if isinstance(value, list) else [value])
-        ]
-        assert 'workspace-a' in values
-        assert canonical_binary_key('plugin', 'test-author/test-plugin', 'test-key') in values
-        assert 'plugin:test-author/test-plugin:test-key' in values
-        assert 'test-author/test-plugin' in values
-        assert 'forged-owner' not in values
-
-    @pytest.mark.asyncio
-    async def test_list_keys_uses_trusted_plugin_owner(self, app):
-        result = Mock()
-        result.scalars.return_value.all.return_value = ['first', 'second', 'first']
-        app.persistence_mgr.execute_async.return_value = result
-        runtime_handler = make_handler(app)
-
-        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_BINARY_STORAGE_KEYS.value](
-            {
-                'owner_type': 'plugin',
-                'owner': 'forged-owner',
-            }
-        )
-
-        assert response.code == 0
-        assert response.data == {'keys': ['first', 'second']}
-        statement_params = compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        assert 'workspace-a' in statement_params.values()
-        assert 'test-author/test-plugin' in statement_params.values()
-        assert 'forged-owner' not in statement_params.values()
 
 
 class TestHandlerQueryLookup:
