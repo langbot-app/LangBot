@@ -424,6 +424,9 @@ class MonitoringHelper:
                     message_content = last_resp.model_dump()
                 else:
                     message_content = str(last_resp)
+            elif getattr(query, '_response_wrapped', False) is True:
+                # Never recover suppressed replies or silent tool calls from the raw model output.
+                return
             elif hasattr(query, 'resp_messages') and query.resp_messages:
                 last_resp = query.resp_messages[-1]
                 if hasattr(last_resp, 'get_content_platform_message_chain'):
