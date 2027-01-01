@@ -261,6 +261,33 @@ def _enabled(key):
     return value == 'true'
 
 
+# A unit module can also supply mandatory service-backed cases. A normal unit
+# run can skip them; only the dedicated jobs enforce completion without skips.
+SERVICE_TEST = re.compile(
+    r'\b(?:pytestmark(?!\s*=\s*pytest\.mark\.asyncio\b)|tests\.integration|TEST_POSTGRES_URL|pytest\.importorskip|pytest\.skip|'
+    r'from\s+pytest\s+import\s+mark|mark\.(?!(?:asyncio|parametrize|unit|usefixtures)\b)\w+)\b'
+)
+
+
+def removed_service_marker(paths, root):
+    # The PR checkout includes history. Inspect deleted lines too: removing the
+    # last marker must not switch off the very gate which detects its absence.
+    base = os.environ.get('UNIT_DIFF_BASE')
+    if base is None:  # Local planner without a PR event.
+        return False
+    if not re.fullmatch('[0-9a-f]{40}', base):
+        return True
+    delta = subprocess.run(
+        ['git', 'diff', '--no-renames', '--unified=0', base, 'HEAD', '--', *paths],
+        cwd=root,
+        text=True,
+        capture_output=True,
+    )
+    return delta.returncode != 0 or any(
+        line.startswith('-') and SERVICE_TEST.search(line) for line in delta.stdout.splitlines()
+    )
+
+
 def focused_unit_targets(paths, root):
     """Only ordinary, present unit modules qualify. Moves include their deleted source."""
     selected = set(paths)
@@ -277,6 +304,8 @@ def focused_unit_targets(paths, root):
         ):
             return []
 
+    if removed_service_marker(paths, root):
+        return []
     # Tests sometimes import helpers from other test modules. Follow literal
     # module references across directories (including relative imports).
     consumers = {}
@@ -287,7 +316,10 @@ def focused_unit_targets(paths, root):
             consumers.setdefault(stem, set()).add(source.relative_to(root).as_posix())
     pending = list(selected)
     while pending:
-        for name in consumers.get(PurePosixPath(pending.pop()).stem, set()) - selected:
+        module = pending.pop()
+        if SERVICE_TEST.search((root / module).read_text(encoding='utf-8')):
+            return []
+        for name in consumers.get(PurePosixPath(module).stem, set()) - selected:
             if not name.startswith('tests/unit_tests/') or not PurePosixPath(name).match('test_*.py'):
                 return []  # Shared helpers or integration consumers retain the normal plan.
             selected.add(name)

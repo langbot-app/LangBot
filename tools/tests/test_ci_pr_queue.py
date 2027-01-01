@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.ci_core_tests import build_plan, focused_unit_targets, verify_gate
+from tools.ci_core_tests import build_plan, focused_unit_targets, removed_service_marker, verify_gate
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -98,6 +98,25 @@ class PrQueueTests(unittest.TestCase):
                 self.assertTrue(result['selection']['box-integration'])
                 self.assertTrue(result['selection']['local-agent-contracts'])
 
+    def test_service_cases_cannot_be_replaced_by_collection(self):
+        for name in ('test_monitoring_sessions.py', 'test_cli_diagnostics.py'):
+            with self.subTest(name=name):
+                result = plan(['tests/unit_tests/api/service/' + name])
+                self.assertTrue(result['selection']['postgres-contracts'])
+                self.assertTrue(result['selection']['api-contracts'])
+                self.assertTrue(result['runtime_contracts'])
+
+    def test_service_marker_removed_or_unreadable_base_keeps_contracts(self):
+        with patch.dict(os.environ, UNIT_DIFF_BASE='a' * 40):
+            for rc, diff, expected in (
+                (0, '-@pytest.mark.postgres', True),
+                (0, '-pytestmark = [pytest.mark.session_summary]', True),
+                (0, '-@pytest.mark.parametrize("mode", [1])', False),
+                (128, '', True),
+            ):
+                with patch('subprocess.run', return_value=subprocess.CompletedProcess([], rc, diff)):
+                    self.assertEqual(removed_service_marker([UNIT], ROOT), expected)
+
     def test_draft_defers_matrix_and_ready_restores_it(self):
         paths = ['pyproject.toml', UNIT]
         draft = plan(paths, draft=True)
@@ -120,6 +139,7 @@ class PrQueueTests(unittest.TestCase):
         jobs = workflow['jobs']
         env = jobs['plan']['steps'][-1]['env']
         self.assertIn('github.event.pull_request.draft', env['PR_DRAFT'])
+        self.assertIn('github.event.pull_request.base.sha', env['UNIT_DIFF_BASE'])
         self.assertIn('collect_unit', jobs['plan']['outputs'])
         collect = next(s for s in jobs['test']['steps'] if '--collect-only' in s.get('run', ''))
         self.assertIn('tests/unit_tests', collect['run'])
@@ -170,12 +190,16 @@ async function cleanup(){
             + """
 }
 (async()=>{
-  await cleanup();assert.deepEqual(cancelled,[0,1]);
+  await cleanup();assert.deepEqual(cancelled,[]);
+  matching=[pr];
   current = {...pr,state:'open'};await cleanup();
   current = {...pr,closed_at:'2027-01-01T14:00:00Z'};await cleanup();
-  assert.deepEqual(cancelled,[0,1]);
-  current=pr;matching=[pr];cancelled.length=0;
+  assert.deepEqual(cancelled,[]);
+  current=pr;
   await cleanup();assert.deepEqual(cancelled,[0,1,7]);
+  cancelled.length=0;
+  actions.getWorkflowRun=async ({run_id:i})=>({data:{...runs[i],run_attempt:2}});
+  await cleanup();assert.deepEqual(cancelled,[]);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
         )

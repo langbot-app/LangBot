@@ -68,6 +68,7 @@ jobs:
         env:
           CHANGED_PATHS: ${{ steps.changes.outputs.changed_paths }}
           PR_DRAFT: ${{ github.event.pull_request.draft || false }}
+          UNIT_DIFF_BASE: ${{ github.event.pull_request.base.sha }}
           CORE: ${{ steps.changes.outputs.core }}
           CORE_FULL: ${{ steps.changes.outputs.core_full }}
           SDK: ${{ steps.changes.outputs.sdk }}
