@@ -114,7 +114,12 @@ async def files(kb):
 
 def archive(entries, compressed=False):
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED if compressed else zipfile.ZIP_STORED) as zf:
+    with zipfile.ZipFile(
+        buffer,
+        'w',
+        compression=zipfile.ZIP_DEFLATED if compressed else zipfile.ZIP_STORED,
+        compresslevel=1 if compressed else None,
+    ) as zf:
         for name, content in entries.items():
             zf.writestr(name, content)
         zf.mkdir('emptydir')
@@ -230,7 +235,18 @@ async def accepted(kb, data, expected):
             expected_owner=f'knowledge-base:{kb.get_uuid()}',
         )
     actual = [(row.extension, plugin.documents[row.file_name]) for row in rows]
-    assert sorted(actual) == sorted(expected)
+    # Compare every byte but keep multi-megabyte documents out of pytest diffs and JUnit.
+    if sorted(actual) != sorted(expected):
+
+        def describe(members):
+            import hashlib
+
+            return sorted((suffix, len(body), hashlib.sha256(body).hexdigest()[:12]) for suffix, body in members)
+
+        pytest.fail(
+            f'Ingested bytes differ (extension, size, SHA-256 prefix). '
+            f'Expected {describe(expected)}, received {describe(actual)}'
+        )
     assert not plugin.retained()
 
 
