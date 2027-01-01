@@ -21,6 +21,8 @@ THINKING = regex.compile(r'<think>.*?</think>', regex.S)
 API_STEPS = {
     'agent',
     'call',
+    'dispatch_agent',
+    'agent_receipt',
     'tool',
     'operation',
     'code',
@@ -127,6 +129,10 @@ async def via_api(kind, step_id, config, message, ap, runtime):
     async def api(action, payload):
         return await access.invoke(ap, runtime, action, payload, message=message)
 
+    if kind == 'dispatch_agent':
+        return await api(kind, {'step_id': step_id, 'text': config.get('text') or ''})
+    if kind == 'agent_receipt':
+        return await api(kind, {'step_id': step_id})
     if kind == 'agent':
         fields = [field for field in config.get('fields') or [] if isinstance(field, dict)]
         text = config.get('input') or message.get('text') or ''

@@ -204,6 +204,14 @@ export function stepSummary(
         ? extractI18nObject(option.label)
         : t('workflows.agent.noRunner');
     }
+    case 'agent_receipt':
+      return [
+        config.dispatch_id,
+        t(`workflows.delegation.${String(config.action || 'wait')}`),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    case 'dispatch_agent':
     case 'call': {
       const target =
         config.target_type === 'workflow'

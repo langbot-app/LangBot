@@ -42,17 +42,32 @@ Agent and Chat settings store `provider`, `model` and `effort` under `runner_con
 
 The same `RunInputs` instance serves the SDK and the binary runtime transport. It validates requested byte ranges before fetching media and shares the complete snapshot for a platform reference. Explicit task inputs keep their original whole-read quota. Core checks the current run's grant for each slice, including cached bytes. Only bytes returned count toward the quota.
 
+A private assignment can have a publication destination without a chat target. The child can register and explicitly commit selected files to that destination. Only the original authorized caller can recover the corresponding published IDs from the receipt. A subsequent run needs a fresh input grant. Local paths, temporary output handles and result page references do not transfer. The run commands do not grant an Agent the installation-only `agent.delegation.*` operations.
+
 ## Control channel
 
 Use a single WebSocket on the existing Core origin at `/api/v1/runtimes/ws`. The daemon authenticates with its device credential or a Workspace bearer API key that has `runtime.operate`. An optional `X-Workspace-Id` must match. Cookies do not register a machine. The first message lists the node and supported harness IDs.
 
 ```json
-{"type":"runtime.hello","version":1,"runtime_id":"desk","harnesses":["opencode"]}
+{"type":"runtime.hello","version":1,"runtime_id":"desk","harnesses":["opencode"],"capabilities":["input_on_demand"]}
 ```
 
 Core replies with `runtime.ready` and version 1. Only the intersection of the deployment catalog and the connected peer appears in the Runner selector. The lookup includes instance, Workspace and placement generation. It is independent of the installation list and retains no offline fallback. A second peer cannot replace a live registration. The daemon sends `runtime.ping` and Core responds with `runtime.pong`. Use a gateway that supports WebSocket upgrades and routes both control and run requests to the active Workspace instance.
 
 A `run.start` frame carries the ID, short-lived bearer, expiry, harness spec, authorized resource descriptions, opaque session ID, selected MCP servers, prompt and attachment descriptors. No file bytes travel in the control frames. The peer streams `run.event` messages and sends one terminal result. Core constructs assistant messages and progress from the accepted fields. Arbitrary actions, replacement execution contexts and peer-supplied file handles are excluded. The gateway bounds frames, buffered results and run lifetime. A disconnected peer loses access to all its outstanding runs. There is no transparent replay.
+
+### Turn projection
+
+`runtime_invocation._turn_text` renders the Host-validated `ContextAccess.scheduled_task` and `turn_references` through the SDK turn renderer. Normal chat supplies text or text content parts. Scheduled and isolated delegated tasks may have no user text. In those cases the verified task carries the instruction, author and timing. A missing or inconsistent scheduler projection fails before dispatch. The configured session prompt and event metadata are separate from the rendered turn. Do not append the dynamic references again or reconstruct the instruction from raw event data.
+
+### Input modes
+
+| Runner setting | Transport and local behavior |
+| --- | --- |
+| `on-demand-inputs` omitted or false | Core omits `input_mode`. The daemon preloads the granted files into a temporary inbox before launching the child. The CLI also accepts an explicit `preload`. |
+| `on-demand-inputs: true` | Core requires `input_on_demand` on the live peer and sends `input_mode: "on-demand"`. Missing support rejects dispatch. The daemon lists each reference, name, size, MIME type and generated relative destination. The child uses `lbctl run input read REF --dest DEST` only for selected attachments. |
+
+The CLI rejects unknown input modes. It creates new files exclusively under `LBCTL_RUN_DIR` and removes the run inbox on completion, failure or cancellation. An agent can retain copies elsewhere within its local OS permissions. An inbox path is never a grant to read a file in another run. The steering channel carries text and a delivery ID. Additional attachments need Host-issued input handles.
 
 The daemon accepts eight outstanding runs per connection, including waiters. Turns in the same session run in arrival order. Queueing preserves the deadline and cancellation. Different sessions can execute concurrently.
 
@@ -110,19 +125,36 @@ Before removing runtime pairing, revoke all paired credentials. Revoked devices 
 
 The daemon supplies the child with the run credential and a short usage guide. The child uses `lbctl run` and POST requests under `/api/v1/runtimes/runs/{run_id}/{operation}`. The HTTP controller verifies the live connection and token, then repeats the authorization check after reading the bounded request. ExecutionAPI uses the same live Host session for all operations.
 
+The operator can check the local command set offline using `lbctl schema --command run -o json`. Clients without `run.tool.describe`, `run.workspace.describe` or `run.result.read` need upgrading to use those operations. Old protocol v1 runtimes that omit `capabilities` still work with the default preload mode. Upgrade both sides for the extended contract and reconnect the runtime. Command availability and the peer capability handshake are independent of the current run's grants.
+
 | Operations | Authority and effect |
 | --- | --- |
-| `resources.list`, `knowledge.list`, `skill.list` | Project the frozen run resources without provider settings. |
-| `input.read` | Only the run's registered references. Read by offset and length. The HTTP binary response reports the total size in `X-File-Size`. |
-| `output.upload`, `reply.files` | Reuse the existing output registry, upload IDs, quota and explicit delivery checks. Chat queues accepted handles for the completed message. An Agent needs the event reply grant. If message policy suppresses the reply, Core returns 403 and leaves the handle unsubmitted. |
+| `resources.list`, `knowledge.list`, `skill.list` | Project the frozen run resources without provider settings. Both `run.start.resources` and `resources.list` include the boolean `output_reply` and advertise `output_commit: true` only when publication is authorized. The CLI tailors its temporary guide to these destinations. |
+| `input.read` | Only the run's registered references. Read by offset with an optional length. The client lets Core choose the default size for each source, up to 4 MiB per stream chunk or a whole bound file of up to 10 MiB. It treats references as opaque and verifies `X-File-Size` and the byte count. |
+| `output.upload` | Requires an output destination. Register a temporary file. The CLI returns its handle in `data.file.id`. Reuse an upload ID only with identical name, MIME type and bytes. |
+| `reply.files` | Requires `output_reply`. Chat queues accepted handles for the completed message. An Agent needs the event reply grant. If message policy suppresses the reply, Core returns 403 and leaves the handle unsubmitted. An unconfirmed delivery must be reconciled before retrying. |
 | `output.commit` | Only when `resources.list` advertises `output_commit`. Accepts 1–100 distinct registered file IDs. The same `commit_run_files` operation as the SDK checks the run, current lease and frozen publication policy. The sender cannot set a recipient. A receipt lists only live files published to the requesting principal. Uploads and chat replies alone are excluded. |
 | `history.list` | Read only the original Workspace, bot, conversation and thread. |
-| `knowledge.search`, `knowledge.read`, `knowledge.edit` | Require a granted knowledge base. Editing also uses the existing document tool and its live version and permission checks. |
-| `tool.call`, `workspace.call` | Resolve the original tool source or invoke the selected operation through a processor context. Platform tools retain their event targeting. |
+| `knowledge.search`, `knowledge.read`, `knowledge.edit` | Require retrieval access to the requested knowledge base. Editing additionally uses the document tool and its live version and write permission checks. |
+| `tool.describe`, `workspace.describe` | Accept only `name` or `operation_id` respectively. Tool detail requires a detail grant and a valid frozen source. Workspace detail resolves the selected operation in the current processor context. The response exposes `parameters` or `input_schema` without executing the operation. |
+| `tool.call`, `workspace.call` | Resolve the original tool source or invoke the selected operation through a processor context. Platform tools retain their event targeting. The optional `knowledge` tool is read-only. Its `knowledge-tool-enabled` setting defaults to false and cannot grant access to additional bases or document edits. |
+| `result.read` | Page the original JSON response of an oversized tool or Workspace call within the issuing live run. Requires its private `result_ref` and an active output grant. |
 | `interaction.request` | Request a decision from the triggering actor. A missing or expired response does not approve the operation. |
 | `skill.read` | Pin the revision in the run ledger and verify the immutable manifest before creating a per-run local projection. |
 
 An MCP launch command can only come from local policy. Explicit remote HTTP/SSE configuration is visible to the selected machine. Do not place management credentials in the prompt or MCP descriptors. Running a tool can still invoke a server-side plugin if the Workspace granted it.
+
+### Large operation results
+
+Core executes a tool or Workspace call once. Responses up to 16 KiB of compact UTF-8 JSON stay inline. For larger responses, `runtime_results.fit` returns a bounded preview and reason. A saved response includes `result_ref`, `offset: 0` and `read_with: "result.read"`. Private results use the run output registry and quotas, remain outside the set of deliverable files and cannot be committed. Existing Artifact reads request a smaller range instead of duplicating the file. Missing authorization, storage failure or an exhausted quota can leave a preview without a reference. Never repeat the original action just to obtain the missing bytes.
+
+Pass `result_ref` to `lbctl run result read --json '{"result_ref":"REF","offset":0,"limit":8192}'`. The offset starts at zero and the limit defaults to 8192 characters, with a permitted range of 1–16384. Concatenate `data.text` in order, advance by the supplied `data.next_offset` until null, then parse the complete JSON. Core charges the serialized page against the run's content-read budget and revalidates ownership and the lease even on cache hits.
+
+A direct file reply may fail after the platform has received the bytes. Core
+returns HTTP 502 with `file_delivery_unconfirmed` in that case. The paired CLI
+preserves it as `error.server_code` with `error.type=result_unknown` and exit 7.
+Check the original conversation before any further action. A pipeline `queued`
+receipt confirms selection only.
 
 ## Verification
 
@@ -136,3 +168,5 @@ uv run --no-sync pytest tests/e2e/test_lbctl_runtime.py
 For the HTTP Bot test, also set `LANGBOT_PLUGIN_WHEELHOUSE` to a directory of prefetched Runner dependency wheels as in the external Runner protocol workflow. Run `uv run --no-sync pytest tests/e2e/test_lbctl_knowledge.py tests/e2e/test_runtime_file_delivery.py`. This installs LangRAG as the knowledge engine and checks read-only access, stale versions, persisted edits and retrieval after reindexing.
 
 The cross-repository runtime test starts a loopback Core with the Plugin Runtime and Box disabled, a real lbctl process and a deterministic ACP peer. Test signatures come from an ephemeral key. The test covers the local transport contract. Validate each installed vendor adapter and the deployment gateway separately before migrating an existing Runner.
+
+The paired variant inspects the CLI's offline schema. A baseline client with none of the three additional commands exercises the original preload and resume checks. A partially updated command set fails the test. With all three available, the paired run also checks selective download, tool and Workspace schemas, denial of an ungranted operation, recovery of a multibyte Skill through result pages and rejection of the old reference on the next turn. Report the client revision alongside the result to distinguish these scopes.

@@ -192,3 +192,36 @@ test('importing a workflow never defaults to a connected machine, even with matc
     assert.deepEqual(agent.runner_config, {});
   }
 });
+
+test('importing a workflow never accepts delegated chat access or file delivery from a template', () => {
+  const grant = {
+    target_uuid: 'analyst',
+    bot_uuid: 'bot',
+    allowed_senders: 'alice',
+    allowed_chats: 'group:team',
+    input_files: 'orders.csv',
+  };
+  const sample = {
+    nodes: [
+      {
+        id: 'job',
+        type: 'dispatch_agent',
+        config: { ...grant, text: '{{ trigger.text }}' },
+      },
+      {
+        id: 'receipt',
+        type: 'agent_receipt',
+        config: { dispatch_id: 'job', reply_files: 'result.csv' },
+      },
+    ],
+    edges: [{ from: 'job', to: 'receipt' }],
+  };
+  const bound = market.bindTemplate(sample, {}, null);
+  assert.deepEqual(bound.unfilled, ['job', 'receipt']);
+  const [dispatch, receipt] = bound.graph.nodes;
+  for (const key of Object.keys(grant)) assert.equal(dispatch.config[key], '');
+  assert.equal(dispatch.config.text, '{{ trigger.text }}');
+  assert.equal(receipt.config.dispatch_id, 'job');
+  assert.equal(receipt.config.reply_files, '');
+  assert.equal(sample.nodes[1].config.reply_files, 'result.csv');
+});

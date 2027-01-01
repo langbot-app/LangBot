@@ -19,6 +19,27 @@ An empty turn fails with `runner.empty_input`. A missing model fails with `runne
 `message.completed` ends one message. Use `run.completed`, `run.failed`, or `run.cancelled` to end the Run explicitly, after all model, tool, and state work is finished. Once the Host has validated and processed that terminal event, it persists the terminal state before closing the result stream. Downstream message delivery can finish later. Results after a valid terminal event are not processed.
 For a scheduled conversation or isolated Agent task, both `run.cancelled` and `run.failed` with `code="cancelled"` mark the attempt as `cancelled` with reason `runner_cancelled`. The scheduler skips retries and discards any pending reply, even after `message.completed`. A successful run that chooses silence still counts as completed.
 
+## Read attachments and return a file
+For example, a user uploads two UTF-8 CSV files with an integer `amount` column. This Runner returns one total using only the standard library and the plugin SDK. It needs no Box or chat credentials.
+Use matching development builds of Core, Runtime and the SDK. In the Runner YAML, set `spec.capabilities.multimodal_input: true` and `execution.python.attr: SalesRunner`. Request only the tools you use. Direct replies require `event_reply`.
+```python
+import csv
+from io import StringIO
+from langbot_plugin.api.definition.components.runner import Runner, RunnerResult
+class SalesRunner(Runner):
+    async def run(self, ctx):
+        if not ctx.input.attachments:
+            yield RunnerResult.run_failed(ctx.run_id, error="Expected CSV input")
+            return
+        total = 0
+        async for file in ctx.files.inputs():
+            rows = csv.DictReader(StringIO(file.content.decode("utf-8")))
+            total += sum(int(row["amount"]) for row in rows)
+        await ctx.files.add("summary.csv", f"total\n{total}\n".encode(), mime_type="text/csv")
+        yield RunnerResult.run_completed(ctx.run_id)
+```
+`inputs()` reads on demand. Fail the task if a required attachment is missing. `add()` selects a result. On success, Chat attaches it to the final message, a direct Agent replies to the original conversation, and a publication-only task returns it privately to the designated recipient. Other local files stay on the execution machine. Do not call `reply_files()` again.
+
 ## Give an external agent access to run resources
 Use `ctx.api` inside `run(ctx)` to call the Host. For an external agent that supports MCP, open `AgentRunMCPAccess` for the duration of the call. Here `client.run` stands for your own client. Adapt the server configuration to its interface and finish the call inside the `with` block. Never log or reuse that configuration across runs.
 For a text-only client, process native commands and attachments first, then pass `ctx.get_turn_input()` once. If you have already prepared text, pass it to `ctx.get_turn_input(text)`. This includes task data and turn references. Structured Runners use `ctx.get_scheduled_task()` and `await ctx.get_prompt()` instead. These methods require `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the development SDK from this checkout. The Runtime checks the SDK requirement before loading the Runner. The `lbp` Runner generator adds the requirement to `requirements.txt`. Add it manually when updating an existing Runner.

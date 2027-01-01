@@ -229,6 +229,23 @@ class AgentRunProxyBase:
             raise _build_deadline_exceeded_exception()
         return max(min(float(base_timeout), remaining), 0.001)
 
+    async def _run_action(self, rpc_action: PluginToRuntimeAction, **data: Any):
+        """Keep the run identity, deadline and cancellation contract on each transfer."""
+        options = {}
+        if rpc_action in {
+            PluginToRuntimeAction.EXPORT_BOX_FILES,
+            PluginToRuntimeAction.REGISTER_RUN_OUTPUT,
+            PluginToRuntimeAction.READ_RUN_FILE,
+            PluginToRuntimeAction.COMMIT_RUN_FILES,
+        }:
+            options["cancel_peer_on_cancel"] = True
+        return await self._api.plugin_runtime_handler.call_action(
+            rpc_action,
+            {**data, "run_id": self.run_id},
+            self._bounded_timeout(default=180.0),
+            **options,
+        )
+
     def _context_api_enabled(self, name: str) -> bool:
         context = getattr(self.ctx, "context", None)
         if isinstance(context, dict):

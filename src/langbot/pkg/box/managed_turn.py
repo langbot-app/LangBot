@@ -12,7 +12,6 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
 from .backend_policy import PLATFORM_BACKENDS
-from .binding import run_context
 from .compat import negotiated
 
 logger = logging.getLogger(__name__)
@@ -94,7 +93,12 @@ class ManagedBoxTurn:
     def for_run(cls, box, query, run_id, context):
         if not getattr(box, 'managed_admission_required', False):
             return None
-        backend = run_context(query).backend
+        from ..agent.runner.run_context import run_context
+
+        workspace = run_context(query).box
+        if workspace is None:
+            return None
+        backend = workspace.backend
         if backend not in PLATFORM_BACKENDS and not (backend == 'e2b' and box.allows_workspace_e2b):
             return None
         if not all(

@@ -189,13 +189,30 @@ def render_turn_input(ctx: RunnerContext, text: str | None = None) -> str:
         return ""
     if ctx.session_control is not None:
         return raw
+    return render_projected_turn(
+        raw,
+        task=task,
+        refs=ctx.context.turn_references,
+        run_id=ctx.run_id,
+        has_attachments=bool(ctx.input.attachments),
+    )
+
+
+def render_projected_turn(
+    raw: str,
+    *,
+    task: ScheduledTurn | None,
+    refs: list[str],
+    run_id: str,
+    has_attachments: bool,
+) -> str:
+    """Render validated Host fields for either a text Runner or an ACP prompt."""
     body = task.render_text(raw) if task else raw
-    refs = ctx.context.turn_references
-    if not refs or (not body.strip() and not ctx.input.attachments):
+    if not refs or (not body.strip() and not has_attachments):
         return body
     logging.getLogger(__name__).debug(
         "Turn references rendered run=%s channel=text blocks=%d characters=%d",
-        ctx.run_id,
+        run_id,
         len(refs),
         sum(map(len, refs)),
     )

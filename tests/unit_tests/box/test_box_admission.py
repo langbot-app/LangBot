@@ -13,7 +13,7 @@ from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
 from langbot_plugin.box.models import SandboxAdmissionPolicy
 
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.box.admission import (
     SandboxAdmissionController,
 )
@@ -625,9 +625,10 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         assert (grant.max_sessions, grant.max_units, grant.custom_scope) == (16, 1, False)
 
         selection = await service.resolve_workspace_selection(_CONTEXT)
-        run_context(query).backend = selection['backend']
-        run_context(query).e2b_config = selection['e2b']
-        run_context(query).limits = selection['limits']
+        sandbox = run_context(query).ensure_box()
+        sandbox.backend = selection['backend']
+        sandbox.e2b_config = selection['e2b']
+        sandbox.limits = selection['limits']
         box = await runner.acquire(_CONTEXT, {'reuse_key': 'global'}, query)
         assert box['id'] == 'global'
         assert (await runner.bind(_CONTEXT, query, 'run-1', 'global'))['box_id'] == 'global'
@@ -650,8 +651,11 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         )
         assistant = AssistantSandbox(service)
         assistant_query = await assistant._open(request)
-        assert run_context(assistant_query).binding.session_id == 'global'
-        assert run_context(assistant_query).binding.session_generation == run_context(query).binding.session_generation
+        assert run_context(assistant_query).box.binding.session_id == 'global'
+        assert (
+            run_context(assistant_query).box.binding.session_generation
+            == run_context(query).box.binding.session_generation
+        )
         assert (await service.execute_tool({'command': 'true'}, assistant_query))['stdout'] == 'first'
         assert remote.create.await_count == 1
         remote.kill.assert_not_awaited()
@@ -669,7 +673,7 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         assert remote.create.await_count == 1
         remote.kill.side_effect = None
         second = await service.create_session(_CONTEXT, {})
-        assert second['session_generation'] != run_context(query).binding.session_generation
+        assert second['session_generation'] != run_context(query).box.binding.session_generation
         assert remote.kill.await_args.kwargs == {'sandbox_id': 'first', **draft}
         assert remote.create.await_args.kwargs['api_key'] == 'key-b'
         with pytest.raises(BoxSessionNotFoundError):

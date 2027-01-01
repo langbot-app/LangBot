@@ -19,6 +19,18 @@ spec:
       type: boolean
       required: false
       default: true
+    - name: publication-filenames
+      label: {en_US: Private output filenames, zh_Hans: 私有任务发布文件名}
+      description:
+        en_US: For authorized tasks without a chat reply, publish only these exact Dify output filenames, one per line. Leave empty to publish nothing.
+        zh_Hans: 仅在允许发布且无会话回复的任务中生效。每行填写一个 Dify 输出文件名，精确匹配，留空不发布。
+      type: text
+      required: false
+      default: ''
+      show_if:
+        field: output-files-enabled
+        operator: eq
+        value: true
     - name: response-mode
       label: {en_US: Dify response mode, zh_Hans: Dify 响应模式}
       type: select

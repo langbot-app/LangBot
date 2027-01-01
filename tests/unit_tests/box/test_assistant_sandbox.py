@@ -9,7 +9,8 @@ import pytest
 from langbot_plugin.box.errors import BoxValidationError
 
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
-from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, run_context
+from langbot.pkg.box.binding import BoxContext
 from langbot.pkg.box import assistant as module
 from langbot.pkg.box.assistant import AssistantSandbox, SandboxUnavailable, Settings
 from langbot.pkg.box.runner import RunnerBoxService
@@ -165,7 +166,7 @@ async def test_cloud_assistant_binds_workspace_byo_session_without_durable_stora
     assert box.create_session.await_args.kwargs['selected_e2b_config'] == {'revision': 'workspace'}
     assert (
         'durable_workspace'
-        not in run_context(box.ap.tool_mgr.native_tool_loader.invoke_tool.await_args.args[2]).binding.spec
+        not in run_context(box.ap.tool_mgr.native_tool_loader.invoke_tool.await_args.args[2]).box.binding.spec
     )
     with pytest.raises(BoxValidationError, match='Temporary'):
         await sandbox.reset(context())
@@ -185,10 +186,10 @@ async def test_commands_run_in_the_one_kept_sandbox_with_a_plain_environment(box
     assert 'network' not in payload
     name, parameters, query = box.ap.tool_mgr.native_tool_loader.invoke_tool.await_args.args
     assert name == 'exec' and parameters['command'].endswith('; ls') and parameters['timeout_sec'] == 120
-    assert run_context(query).binding.session_id == SESSION['session_id']
+    assert run_context(query).box.binding.session_id == SESSION['session_id']
     assert parameters['env']['HOME'] == '/workspace/.home'
-    assert 'env' not in run_context(query).binding.spec
-    assert run_context(query).binding.spec['durable_workspace'] == 'assistant'
+    assert 'env' not in run_context(query).box.binding.spec
+    assert run_context(query).box.binding.spec['durable_workspace'] == 'assistant'
     assert run_context(query).execution_context.workspace_uuid == 'workspace-a'
 
 
@@ -234,7 +235,7 @@ async def test_runners_neither_see_nor_bind_it(box):
     service = RunnerBoxService(box)
     box.client.get_sessions.return_value.append({**SESSION, 'session_id': 'runner-1', 'durable_workspace': None})
     assert [item['session_id'] for item in await service.sessions(context())] == ['runner-1']
-    query = SimpleNamespace(_box_run=BoxRunContext(backend='docker', e2b_config={}, limits={}))
+    query = SimpleNamespace(_run_context=RunContext(box=BoxContext(backend='docker', e2b_config={}, limits={})))
     with pytest.raises(BoxValidationError, match='not found'):
         await service.bind(context(), query, 'run', SESSION['session_id'])
     with pytest.raises(BoxValidationError, match='not found'):
@@ -366,7 +367,7 @@ async def test_assistant_file_binding_excludes_command_environment(box):
     from langbot_plugin.box.models import BoxSpec
 
     async def dispatch(name, parameters, query):
-        binding = run_context(query).binding
+        binding = run_context(query).box.binding
         session = BoxSpec(
             session_id=binding.session_id, expected_session_generation=binding.session_generation, **binding.spec
         )

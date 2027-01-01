@@ -61,6 +61,7 @@ const EVENT: Record<string, ValueInfo> = {
 };
 
 const OUTPUTS: Record<string, Record<string, ValueInfo>> = {
+  agent_receipt: { output_artifact_ids: { type: 'list' } },
   extract: { ok: { type: 'boolean' } },
   knowledge: { chunks: { type: 'list' } },
   history: { messages: { type: 'list' }, count: { type: 'number' } },

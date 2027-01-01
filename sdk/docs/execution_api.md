@@ -153,6 +153,27 @@ async for chunk in api.execution.stream(
 
 外部队列重新入队后，`execution.run_cancel_ack` 要求传入处理取消时保存的 `metadata.retry_count`，字段名为 `expected_retry_count`。同一确认重发时复用该值。首次执行和拥有新 ID 的运行可以省略。
 
+### 运行输出与接收方
+
+官方 Runner 通过 `langbot_plugin.api.agent_tools.run_files` 中的适配器将结果登记到 `ctx.files`。适配器只筛选文件。各 Runner 继续确认服务商是否完成任务、校验来源并关闭连接。交付统一在 `Runner.invoke` 中执行，测试也应经过这个入口。
+
+| 文件来源 | 使用方式 |
+| --- | --- |
+| 远端响应 | `remote_outputs(ctx, error_prefix="provider")` 在允许交付时返回选择器。下载前核对响应所属的本次请求，调用 `await outputs.add(name, data, mime_type=mime, source_id=provider_id)`。私有发布还要显式传入允许的 `publication_names`。 |
+| 本地编程工具 | 在 `async with local_outputs(ctx, directory, error_prefix="provider") as outputs` 中启用本轮文件工具。临时目录关闭后，SDK 根据登记回执完成交付。 |
+| 工作流回调 | 注册资产网关时传入 `workflow_outputs=True` 和 `error_prefix`。用 `registration.outputs` 获取选择器。结束前调用 `await outputs.seal()` 等待已进入的回调并检查是否收到文件。最后释放注册。 |
+
+未开启或未获授权时选择器可以为空。登记回调被取消时，即使上游任务仍返回成功，SDK 也会阻止整组文件交付。相同来源的登记拿到回执后才允许交付。不要再包装结果流或对同一份结果调用手动发送。保留旧的手动接口供自行消费事件的集成使用。
+
+第三方 Runner 可以直接使用 `async for item in ctx.files.inputs()` 按需读取附件，文件内容在 `item.content`。读取失败会抛出异常。对每份要交付的结果调用 `await ctx.files.add("result.csv", data, mime_type="text/csv")`。SDK 默认按文件名识别重复登记，同名的不同文件请分别提供稳定的 `source_id`。正常返回或发出 `run.completed` 后，SDK 使用本次运行授权的交付方式。失败、取消和异常退出不会发送这些结果。不要对同一结果重复调用手动回复或发布接口。
+
+`ctx.context.available_apis` 中的 `run_outputs` 允许登记本轮输出。读取已登记的 `RunFile` 需要 `output_read` 或 `run_outputs`，使用 `langbot_read_run_file` 无需启用 Box。Box 的申请、绑定、导入和导出仍分别受 Box 授权控制。
+
+- `run_outputs` 和 `output_reply` 允许向原会话交付文件。Chat 自动回复时在完成消息中携带文件 ID。显式回复还需 `event_reply` 平台工具的调用权限。
+- `run_outputs` 和 `output_commit` 允许通过 `langbot_commit_run_files` 发布显式选择的文件。只传本次登记的 `file_ids`，由 Host 验证接收方并返回回执。未提供该授权时不展示发布工具。发布与会话投递互相独立。
+- 无会话目标的私有任务可以在完成时发布文件。本地工具由调用者选择文件，远端连接器可给 `RemoteOutputs.for_run` 传入 `publication_names`，按明确指定的文件名筛选。默认不发布远端文件。投递或发布未确认时先核对原任务回执，避免重复发送。
+- 直接回复时，`runner.output_delivery_denied` 表示 Host 在发送前拒绝请求，`runner.output_delivery_unconfirmed` 表示未拿到可靠的投递回执。两者都不会自动重发。
+
 ---
 
 ## 内部通信/传输动作审计说明

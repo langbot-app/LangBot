@@ -17,7 +17,7 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Ac
 
 from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import input_media
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
 from langbot.pkg.api.context import PrincipalContext, PrincipalType
 from langbot.pkg.entity.persistence.artifact import Artifact

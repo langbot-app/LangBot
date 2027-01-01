@@ -10,6 +10,8 @@ Run a Dify application as a LangBot Runner.
 
 For chat or agent apps, an assistant-owned Dify file event can return a document or image to the original LangBot conversation. Workflow end outputs can also contain typed Dify file objects. The runner uses the supported Core/SDK run-output capability and registers files after the service finishes successfully. A chat link or an input file is not a request to send a file. The configured Dify endpoint must serve the signed `/files/tools/<id>.<ext>` or `/files/<id>/file-preview` / `image-preview` URL on the same origin. File downloads do not carry the Dify API key or follow redirects. Set `output-files-enabled=false` to disable file delivery. The default `response-mode=streaming` keeps the existing SSE behavior; choose `blocking` for a Dify app that returns final JSON, including its output file records. If blocking chat returns a message ID without file records, the runner checks the most recent 20 messages of the same user and conversation for that exact ID.
 
+Private runs with no chat destination may publish selected outputs when the Host grants publication. Leave `publication-filenames` empty to publish nothing. For example, enter `summary.xlsx` on its own line. Only exact filenames in structured Dify output records qualify. A successful run publishes those files to the recipient chosen by the Host. This setting does not change ordinary chat delivery. Requires a matching Core and SDK.
+
 ## Runner ID
 
 `plugin:langbot-team/DifyAgent/default`
@@ -20,6 +22,8 @@ Configuration is **static** and should not contain runtime state. Only the follo
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| output-files-enabled | boolean | no | true | Allow file outputs for this Runner |
+| publication-filenames | text | no | empty | One exact Dify filename per line for private runs |
 | base-url | string | yes | https://api.dify.ai/v1 | Dify API base URL |
 | advanced-settings | boolean | no | false | Show prompt and timeout tuning controls |
 | api-key | secret | yes | '' | Dify Service API key |

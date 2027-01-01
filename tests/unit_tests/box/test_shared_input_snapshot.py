@@ -15,7 +15,7 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import input_media
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.plugin import agent_run_support, input_attachment_actions
 from tests.unit_tests.agent.test_input_spool import _Handler
@@ -50,7 +50,7 @@ async def shared(siblings, monkeypatch, request):  # noqa: F811
     object.__setattr__(query, 'adapter', source)
     object.__setattr__(query, '_execution_context', BOX_CONTEXT)
     state = run_context(query)
-    run_id = state.binding.run_id
+    run_id = state.box.binding.run_id
     if getattr(request, 'param', None) == 'asset':
         state.inputs.grant = InputGrant(None, frozenset({'att-1'}))
     state.inputs.register(query, {'att-1': File(name='input.txt', id='platform-id')})
@@ -129,7 +129,7 @@ async def test_cancelled_first_reader_leaves_acquisition_for_waiter(shared, firs
 @pytest.mark.parametrize('close', [False, True])
 async def test_target_fence_after_waiting_for_snapshot(shared, close):
     x = shared
-    binding = x.state.binding
+    binding = x.state.box.binding
     x.source.resume.clear()
     async with asyncio.timeout(5):
         pending = asyncio.create_task(x.consume('box'))
@@ -159,7 +159,7 @@ async def test_retry_fetch_failure_but_reuse_bytes_after_upload_failure(shared):
     x.upload.side_effect = OSError('upload rejected')
     with pytest.raises(OSError, match='upload rejected'):
         await x.consume('box')
-    assert not x.state.binding.imported
+    assert not x.state.box.binding.imported
     x.source.data = None
     x.upload.side_effect = None
     assert await x.consume('box') == _BODY
@@ -169,11 +169,11 @@ async def test_retry_fetch_failure_but_reuse_bytes_after_upload_failure(shared):
 async def test_timeout_recovery_uses_original_bytes_on_confirmed_successor(shared):
     x = shared
     assert await x.consume('box') == _BODY
-    original = x.state.binding.session_generation
+    original = x.state.box.binding.session_generation
     assert (await x.service.execute_tool({'command': 'slow'}, x.query))['status'] == 'timed_out'
     x.source.data = b'other version'
     assert (await x.service.execute_tool({'command': 'next'}, x.query))['ok']
-    successor = x.state.binding.session_generation
+    successor = x.state.box.binding.session_generation
     assert successor != original
     assert x.source.attempts == 1
     assert [call.kwargs['expected_session_generation'] for call in x.upload.await_args_list] == [original, successor]
@@ -187,7 +187,7 @@ async def test_runner_snapshot_does_not_bypass_box_transfer_limit(shared, monkey
     with pytest.raises(BoxValidationError):
         await x.consume('box')
     x.upload.assert_not_awaited()
-    assert not x.state.binding.imported
+    assert not x.state.box.binding.imported
     assert x.source.attempts == 1
 
 
@@ -226,5 +226,5 @@ async def test_upload_does_not_hold_input_lock_or_publish_after_close(shared):
     with pytest.raises(BoxValidationError):
         await x.consume('box')
     x.upload.assert_awaited_once()
-    assert not x.state.binding.imported
+    assert not x.state.box.binding.imported
     assert x.source.attempts == 1

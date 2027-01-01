@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from contextlib import aclosing
-from functools import partial
 
 import asyncio
 import inspect
@@ -104,6 +103,12 @@ def _is_host_reserved_query_var(key: str) -> bool:
 
 
 _serialize_plugin_api_result = capabilities.plain
+
+
+def _file_reply_error(code: str, message: str) -> handler.ActionResponse:
+    return handler.ActionResponse.error(
+        message=message, data={'error': {'code': code, 'message': message, 'retryable': False}}
+    )
 
 
 DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 180.0
@@ -1494,62 +1499,68 @@ class RuntimeConnectionHandler(handler.Handler):
             )
 
         async def call_run_platform_api(data):
+            file_ids = data.get('file_ids')
+
+            def denied(error):
+                if file_ids is None:
+                    return error
+                return _file_reply_error('file_delivery_denied', error.message)
+
             action_context, _ = await self._require_plugin_action_context()
             session, error = await _validate_agent_run_session(
                 data['run_id'], data.get('caller_plugin_identity'), self.ap, 'call_platform_api'
             )
             if error:
-                return error
-            file_ids = data.get('file_ids')
-            if isinstance(file_ids, list):
-                file_ids = file_ids.copy()
-            before_delivery = None
-            try:
-                async with contextlib.AsyncExitStack() as stack:
-                    if file_ids is not None:
-                        from ..agent.runner.output_files import (
-                            authorize_output_delivery,
-                            exported_message,
-                            locked_outputs,
-                        )
+                return denied(error)
+            from ..agent.runner import runtime_files
 
-                        query = _resolve_action_query({}, session, self.ap, action_context)
-                        outputs = await stack.enter_async_context(locked_outputs(query, run_id=data['run_id']))
-                        files = await exported_message(self.ap, query, file_ids)
-                        before_delivery = partial(authorize_output_delivery, self.ap, query, outputs)
-                        data = {
-                            **data,
-                            'params': {**(data.get('params') or {}), 'message': files.model_dump(mode='json')},
-                        }
+            try:
+                params = data.get('params') or {}
+                if file_ids is not None:
+                    if (
+                        data['action'] != 'send_message'
+                        or data.get('context_tool') != 'event_reply'
+                        or data.get('bot_uuid') not in (None, session['authorization'].get('bot_id'))
+                        or set(params) - {'message', 'quote_origin'}
+                    ):
+                        raise PermissionError('Files can only reply to the original event')
+                    capabilities = session['authorization']['available_apis']
+                    if not capabilities.get('run_outputs') or not capabilities.get('output_reply'):
+                        raise PermissionError('No conversation reply destination')
+                    tool_name = 'event_reply'
+                else:
                     tool_name, parameters, message = resolve_platform_api_call(
-                        session,
-                        data.get('bot_uuid'),
-                        data['action'],
-                        data.get('params') or {},
-                        data.get('context_tool'),
+                        session, data.get('bot_uuid'), data['action'], params, data.get('context_tool')
                     )
-                    session, error = await _validate_run_authorization(
-                        data['run_id'], 'tool', tool_name, self.ap, data.get('caller_plugin_identity'), operation='call'
+                approved, error = await _validate_run_authorization(
+                    data['run_id'], 'tool', tool_name, self.ap, data.get('caller_plugin_identity'), operation='call'
+                )
+                if error:
+                    return denied(error)
+                if approved is not session:
+                    raise PermissionError('Run session changed during authorization')
+                _, error = _validate_frozen_tool_source_identity(session, tool_name, self.ap)
+                if error:
+                    return denied(error)
+                execution = self._execution_context(action_context)
+                if file_ids is not None:
+                    query = _resolve_action_query({}, session, self.ap, action_context)
+                    if query is None:
+                        raise PermissionError('The current execution context has expired')
+                    result = await runtime_files.reply_to_event(
+                        self.ap, execution, session, query, file_ids, quote_origin=params.get('quote_origin', False)
                     )
-                    if error:
-                        return error
-                    _, error = _validate_frozen_tool_source_identity(session, tool_name, self.ap)
-                    if error:
-                        return error
+                else:
                     result = await execute_platform_tool(
-                        self.ap,
-                        self._execution_context(action_context),
-                        session,
-                        tool_name,
-                        parameters,
-                        message_chain=message,
-                        **({'before_delivery': before_delivery} if before_delivery is not None else {}),
+                        self.ap, execution, session, tool_name, parameters, message_chain=message
                     )
-                    if file_ids is not None:
-                        # Delivery already succeeded. Record it on the registry that supplied the bytes,
-                        # even if finalization stopped waiting for this action during the send.
-                        outputs.submitted.update(file_ids)
-                    return handler.ActionResponse.success(data={'result': _serialize_plugin_api_result(result)})
+                return handler.ActionResponse.success(data={'result': _serialize_plugin_api_result(result)})
+            except runtime_files.RuntimeDeliveryError as exc:
+                return _file_reply_error('file_delivery_unconfirmed', str(exc))
+            except PermissionError as exc:
+                if file_ids is None:
+                    raise
+                return _file_reply_error('file_delivery_denied', str(exc))
             except (ValueError, KeyError, TypeError) as exc:
                 return handler.ActionResponse.error(message=str(exc))
 
@@ -2782,10 +2793,11 @@ class RuntimeConnectionHandler(handler.Handler):
 
         agent_pull_actions.register(self)
         runner_actions.register(self)
-        from . import box_actions, input_attachment_actions
+        from . import box_actions, input_attachment_actions, output_file_actions
 
-        box_actions.register(self)
         input_attachment_actions.register(self)
+        output_file_actions.register(self)
+        box_actions.register(self)
         agent_state_actions.register(self)
 
         @self.action(CommonAction.PING)

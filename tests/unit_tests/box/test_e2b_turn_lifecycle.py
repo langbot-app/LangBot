@@ -18,7 +18,8 @@ from langbot_plugin.box.models import (
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.tenancy import namespace_session_id
 
-from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, run_context
+from langbot.pkg.box.binding import BoxContext
 from langbot.pkg.box.assistant import AssistantSandbox
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.policy import WorkspaceSandboxSelection
@@ -84,7 +85,10 @@ async def test_managed_global_binding_never_claims_the_assistant_workspace(box):
     acquired = box.create_session.await_args.args[1]
     assert acquired['session_id'] == 'global'
     assert 'durable_workspace' not in acquired and 'durable_turn_id' not in acquired
-    assert run_context(query).binding.session_id == 'global' and run_context(query).binding.session_generation == 'g1'
+    assert (
+        run_context(query).box.binding.session_id == 'global'
+        and run_context(query).box.binding.session_generation == 'g1'
+    )
     box.client.finish_durable_turn.assert_not_awaited()
 
 
@@ -166,7 +170,9 @@ async def test_scheduled_script_preserves_managed_idle_pause(monkeypatch, tmp_pa
         sid = namespace_session_id(BOX_ACTION_CONTEXT, 'global')
         if with_runner:
             turn = ManagedBoxTurn('runner', BOX_ACTION_CONTEXT)
-            query = SimpleNamespace(variables={}, _box_run=BoxRunContext(managed_turn=turn, backend='e2b'))
+            query = SimpleNamespace(
+                variables={}, _run_context=RunContext(box=BoxContext(managed_turn=turn, backend='e2b'))
+            )
             await RunnerBoxService(service).acquire(BOX_CONTEXT, {'reuse_key': 'global'}, query)
             assert runtime._sessions[sid].managed_turns == {turn.id}
 

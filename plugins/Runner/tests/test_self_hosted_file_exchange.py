@@ -1,7 +1,6 @@
 """Self-hosted Runner file contracts through the real Runner and SDK with in-memory HTTP providers."""
 
 import base64
-import importlib.util
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,10 +11,6 @@ from langbot_plugin.api.entities.builtin.runner import InputAttachment
 
 from tests.test_native_parity_external import ctx, load_runner
 
-pytestmark = pytest.mark.skipif(
-    importlib.util.find_spec("langbot_plugin.api.agent_tools.remote_outputs") is None,
-    reason="Run-scoped transfer requires the in-tree SDK",
-)
 BASE = "https://vendor.example"
 SESSION = "session-1"
 FLOW = "flow-1"
@@ -238,6 +233,7 @@ async def test_file_exchange_from_run(monkeypatch, provider, mode):
     context.input.attachments = [InputAttachment(ref="att-1", name="in.csv", type="file", mime_type="text/csv")]
     context.context.available_apis.input_attachments = vendor.read_inputs
     context.context.available_apis.run_outputs = mode != "no_output"
+    context.context.available_apis.output_reply = mode != "no_output"
     context.delivery.automatic_reply = True
     api = SimpleNamespace(
         read_input_attachment=AsyncMock(
@@ -245,10 +241,10 @@ async def test_file_exchange_from_run(monkeypatch, provider, mode):
         ),
         register_run_output=AsyncMock(return_value=SimpleNamespace(id="output-1")),
     )
-    context._api = api
     with load_runner(provider + "-agent") as (_, runner):
         runner.bind_runtime(plugin_runtime_handler=None)
-        events = [event async for event in runner.run(context)]
+        runner.get_run_api = lambda _: api
+        events = [event async for event in runner.invoke(context)]
     assert api.read_input_attachment.await_count == int(vendor.read_inputs)
     assert vendor.uploads == int(vendor.read_inputs)
     assert vendor.downloads == ([EXPECTED_DOWNLOAD[provider]] if vendor.outputs else [])
@@ -335,14 +331,15 @@ async def test_weknora_image_attaches_to_current_request_with_no_output_grant(mo
     context = ctx({**CONFIG["weknora"], "app-type": app_type}, state={"external.session_id": SESSION})
     context.input.attachments = [InputAttachment(ref="att-1", type="image", name="image.png")]
     context.context.available_apis.input_attachments = True
-    context._api = SimpleNamespace(
+    api = SimpleNamespace(
         read_input_attachment=AsyncMock(
             return_value=SimpleNamespace(ref="att-1", name="image.png", mime_type="image/png", data=b"image")
         )
     )
     with load_runner("weknora-agent") as (_, runner):
         runner.bind_runtime(plugin_runtime_handler=None)
-        results = [ev async for ev in runner.run(context)]
+        runner.get_run_api = lambda _: api
+        results = [ev async for ev in runner.invoke(context)]
     assert received == [f"/api/v1/{'agent-chat' if app_type == 'agent' else 'knowledge-chat'}/{SESSION}"]
     assert results[-1].type == "run.completed"
 

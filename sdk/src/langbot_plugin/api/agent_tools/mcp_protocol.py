@@ -40,7 +40,10 @@ DEFAULT_LANGBOT_MCP_INSTRUCTIONS = (
     "langbot_import_box_attachments when needed. Place deliverable files in the "
     "run outbox returned by binding, creating it if needed. Export selected files "
     "with langbot_export_box_files and send the resulting file IDs with "
-    "langbot_reply_files when reply permission is available."
+    "langbot_reply_files when reply permission is available. For any registered "
+    "run output, use langbot_commit_run_files only if listed and explicitly "
+    "asked to publish selected file IDs to the authorized caller. Publishing "
+    "is separate from replying to a conversation."
 )
 
 

@@ -58,6 +58,10 @@ class HandoffConflict(ValueError):
 
 def _handoff_identity(payload):
     identity = {key: payload[key] for key in ('owner', 'fingerprint')}
+    if payload.get('parent_run_id'):
+        # Keep the link for collection after activation drops the instruction and file list.
+        identity['parent_run_id'] = payload['parent_run_id']
+        identity['selection'] = payload['selection']
     if payload.get('with_files'):
         identity['with_files'] = True
     return identity

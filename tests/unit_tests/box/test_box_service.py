@@ -44,7 +44,8 @@ from langbot_plugin.box.security import (
     BOX_WORKSPACE_HEADER,
 )
 from langbot_plugin.box.tenancy import namespace_session_id
-from langbot.pkg.box.binding import BoxRunContext, BoxRunPhase, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, RunPhase, run_context
+from langbot.pkg.box.binding import BoxContext
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.box.transfers import BoxTransferCoordinator
 from langbot.pkg.box.runner import RunnerBoxService
@@ -964,7 +965,7 @@ class TestAttachmentHelpers:
         box._execute_spec_payload_result.assert_awaited_once()
         request = box._execute_spec_payload_result.await_args.kwargs['file_request']
         assert request.digests == {'/workspace/inbox/query-42/a': hashlib.sha256(b'a').hexdigest()}
-        assert request.io_scope == run_context(query).binding.io_scope
+        assert request.io_scope == run_context(query).box.binding.io_scope
         logger.warning.assert_called_with('Failed to clean network incomplete attachment')
 
     @pytest.mark.asyncio
@@ -1032,7 +1033,7 @@ class TestInboundAttachmentNetworkTransfer:
         assert len(descriptors) == 1
         d = descriptors[0]
         assert d['type'] == 'Image'
-        scope = run_context(query).binding.input_scope('att-1')
+        scope = run_context(query).box.binding.input_scope('att-1')
         assert d['path'] == f'/workspace/inbox/{scope}/image_1.png'
         assert d['size'] == len(img_bytes)
         assert len(uploaded) == 1
@@ -1204,20 +1205,20 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
         box_info = await runner.acquire(_CONTEXT, {'reuse_key': 'timeout-recovery'})
         query = make_query(1, bound=False)
         await runner.bind(_CONTEXT, query, 'run-timeout', box_info['id'])
-        first_gen = run_context(query).binding.session_generation
+        first_gen = run_context(query).box.binding.session_generation
         assert first_gen
 
         timed_out = await service.execute_tool({'command': 'sleep 3', 'timeout_sec': 1}, query)
         assert timed_out['status'] == 'timed_out'
-        assert run_context(query).binding.timed_out_reset is True
-        assert run_context(query).binding.session_generation == first_gen
+        assert run_context(query).box.binding.timed_out_reset is True
+        assert run_context(query).box.binding.session_generation == first_gen
         # Runtime dropped the timed-out session; cleanup on the retired generation stays a safe no-op.
         assert runtime.get_sessions() == []
 
         recovered = await service.execute_tool({'command': 'echo RECOVERED'}, query)
         assert recovered['ok'] is True
-        assert run_context(query).binding.timed_out_reset is False
-        second_gen = run_context(query).binding.session_generation
+        assert run_context(query).box.binding.timed_out_reset is False
+        second_gen = run_context(query).box.binding.session_generation
         assert second_gen and second_gen != first_gen
 
         # External deletion without timeout must still be fenced by generation.
@@ -1286,7 +1287,7 @@ async def test_delayed_retirement_on_same_binding(tmp_path, after_recovery):
         for current in (sibling, query):
             box = await runner.acquire(_CONTEXT, {'reuse_key': 'shared'})
             await runner.bind(_CONTEXT, current, str(current.query_id), box['id'])
-        binding = run_context(query).binding
+        binding = run_context(query).box.binding
         first = binding.session_generation
         assert (await service.execute_tool({'command': 'slow'}, sibling))['status'] == 'timed_out'
         starts = len(backend.start_calls)
@@ -1397,27 +1398,29 @@ async def test_workflow_cleanup_finishes_before_propagating_cancellation():
 async def test_private_workspace_is_per_run_and_never_adopts_a_shared_workflow():
     query = SimpleNamespace()
     service = AsyncMock()
-    first = BoxRunContext.start(query, None, _CONTEXT, {})
+    first = RunContext.start(query, None, _CONTEXT)
     first.activate('eba_one', private_workspace=True)
-    owned = first.shared
+    assert first.box is None
+    owned = first.ensure_box().shared
     assert owned.owner == 'run'
     owned.pin({'session_id': owned.scope, 'session_generation': 'first'})
     await first.finish(service)
     service.release_ephemeral_sandbox.assert_awaited_once_with(_CONTEXT, owned)
-    second = BoxRunContext.start(query, None, _CONTEXT, {})
+    second = RunContext.start(query, None, _CONTEXT)
     second.activate('eba_two', private_workspace=True)
-    assert second.shared.scope != owned.scope
+    assert first.box is None and second.box is None
+    assert second.ensure_box().shared.scope != owned.scope
     await second.finish(service)
 
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'workflow')
     shared.pin({'session_id': shared.scope, 'session_generation': 'group'})
-    third = BoxRunContext.start(query, None, _CONTEXT, {'_sandbox_scope': shared})
+    third = RunContext.start(query, None, _CONTEXT, box=BoxContext(shared=shared))
     with pytest.raises(BoxValidationError, match='cannot share'):
         third.activate('eba_three', private_workspace=True)
     await third.finish(service)
-    normal = BoxRunContext.start(query, None, _CONTEXT, {})
+    normal = RunContext.start(query, None, _CONTEXT)
     normal.activate('eba_external_event')
-    assert normal.shared is None
+    assert normal.box is None
     await normal.finish(service)
     service.release_ephemeral_sandbox.assert_awaited_once()
 
@@ -1430,7 +1433,7 @@ async def test_run_cleanup_defers_second_cancel_during_placement_check(stale):
     service = BoxService(make_app(Mock()), client=client)
     shared = SharedSandbox.for_run(_CONTEXT.workspace_uuid, 'run')
     shared.pin({'session_id': shared.scope, 'session_generation': 'original'})
-    run = BoxRunContext(run_id='run', execution_context=_CONTEXT, shared=shared)
+    run = RunContext(run_id='run', execution_context=_CONTEXT, box=BoxContext(shared=shared))
     started, checking, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def lookup(workspace, *, expected_generation):
@@ -1455,7 +1458,7 @@ async def test_run_cleanup_defers_second_cancel_during_placement_check(stale):
     resume.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert run.phase is BoxRunPhase.CLOSED
+    assert run.phase is RunPhase.CLOSED
     client.delete_session.assert_not_awaited()
     if stale:
         client.delete_session_generation.assert_not_awaited()
@@ -1492,9 +1495,9 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
     service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
-    run_context(query).shared = shared
-    run_context(query).binding.timed_out_reset = True
-    run_context(query).binding.handle = replace(run_context(query).binding.handle, generation='expired')
+    run_context(query).box.shared = shared
+    run_context(query).box.binding.timed_out_reset = True
+    run_context(query).box.binding.handle = replace(run_context(query).box.binding.handle, generation='expired')
     with pytest.raises(BoxSessionNotFoundError, match='expired'):
         await service.execute_tool({'command': 'true'}, query)
     service.client.create_session.assert_not_called()
@@ -1505,7 +1508,7 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
 async def test_timeout_recovery_rejects_unrelated_generation():
     service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     binding.handle = replace(binding.handle, generation='unrelated')
     binding.recovered_generations.update({'g1': 'g2', 'g2': 'g1'})
     with pytest.raises(BoxValidationError, match='does not match'):
@@ -1517,17 +1520,17 @@ async def test_timeout_recovery_rejects_unrelated_generation():
 async def test_timeout_recovery_rechecks_waiting_caller(change):
     service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     binding.handle = replace(binding.handle, generation='g2')
     binding.recovered_generations['g1'] = 'g2'
     turn = SimpleNamespace(run_id=binding.run_id, closed=False)
-    run_context(query).agent_turn = turn
+    run_context(query).box.agent_turn = turn
     async with binding.recovery_lock:
         pending = asyncio.create_task(service._recover_timed_out_binding(query, binding, retired_generation='g1'))
         await asyncio.sleep(0)
         assert not pending.done()
         if change == 'binding':
-            run_context(query).binding = None
+            run_context(query).box.binding = None
         elif change == 'outputs':
             run_context(query).outputs.closed = True
         elif change == 'turn':

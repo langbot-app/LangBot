@@ -215,7 +215,9 @@ async def test_platform_followups_survive_shutdown_in_order_without_overwriting_
     other = source.model_copy(deep=True)
     other.actor.actor_id = 'other-member'
     assert not await host.try_claim_steering_from_event(
-        other.model_copy(update={'input': source.input.model_copy(update={'attachments': []})}), binding, TEST_CONTEXT
+        other.model_copy(update={'input': source.input.model_copy(update={'attachments': [], 'contents': []})}),
+        binding,
+        TEST_CONTEXT,
     )
     run_id = 'pending-steering-run'
     await ingress.ledger.create_run(
@@ -378,7 +380,7 @@ async def test_active_steering_respects_platform_scope_and_attachments(ingress):
     event, binding = ingress.event, ingress.binding
     assert event.input.attachments
     assert not await claim(event, binding, TEST_CONTEXT)
-    text = event.model_copy(update={'input': event.input.model_copy(update={'attachments': []})})
+    text = event.model_copy(update={'input': event.input.model_copy(update={'attachments': [], 'contents': []})})
     with pytest.raises(ValueError, match='Workspace'):
         await claim(text.model_copy(update={'workspace_id': 'other'}), binding, TEST_CONTEXT)
     for field in ('bot_id', 'thread_id', 'conversation_id'):
@@ -400,7 +402,9 @@ async def test_recovery_winning_during_publication_suppresses_new_run_fallback(i
         return await complete(run_id, event_id, persisted=persisted)
 
     monkeypatch.setattr(ingress.registry, 'complete_steering_enqueue', replace)
-    event = ingress.event.model_copy(update={'input': ingress.event.input.model_copy(update={'attachments': []})})
+    event = ingress.event.model_copy(
+        update={'input': ingress.event.input.model_copy(update={'attachments': [], 'contents': []})}
+    )
     assert await host.try_claim_steering_from_event(event, ingress.binding, TEST_CONTEXT)
     row = await ingress.store.get_event(event.event_id)
     assert row['metadata']['steering']['status'] == 'queued'
@@ -416,3 +420,26 @@ async def test_blank_messages_are_not_absorbed_as_steering(ingress):
     assert not await ingress.orchestrator.try_claim_steering_from_event(event, ingress.binding, TEST_CONTEXT)
     assert not await ingress.pull(True)
     assert await ingress.store.get_event(event.event_id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('source', ['file_url', 'file_base64', 'image_url', 'image_base64'])
+async def test_structured_media_followup_cannot_be_injected_into_another_run(ingress, source):
+    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+
+    host = ingress.orchestrator
+    host.interaction_manager.waiting_run_ids = lambda: {'different-run'}
+    media = {
+        'file_url': ContentElement.from_file_url('https://example.invalid/new', 'new.txt'),
+        'file_base64': ContentElement.from_file_base64('bmV3', 'new.txt'),
+        'image_url': ContentElement.from_image_url('https://example.invalid/new.png'),
+        'image_base64': ContentElement.from_image_base64('cG5n'),
+    }[source]
+    event = ingress.event.model_copy(deep=True)
+    event.input.attachments = []
+    event.input.contents = [ContentElement.from_text('use this revision'), media]
+    assert not await host.try_claim_steering_from_event(event, ingress.binding, TEST_CONTEXT)
+    assert not await ingress.pull(True)
+    assert await ingress.store.get_event(event.event_id) is None
+    # Leave the original intact for admission into a fresh Run.
+    assert event.input.contents[-1] == media

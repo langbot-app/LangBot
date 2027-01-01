@@ -308,7 +308,9 @@ async def test_run_limits_refuse_one_extra_file_without_forgetting_previous_sele
 
 
 @pytest.mark.asyncio
-async def test_interrupted_message_keeps_state_without_attachments(tmp_path):
+async def test_interrupted_selection_keeps_state_and_discards_buffered_completion(
+    tmp_path,
+):
     ctx, api = context(), host()
     async with LocalOutputs.for_run(ctx, tmp_path) as output:
         (output.path / "file.txt").write_text("text")
@@ -322,11 +324,9 @@ async def test_interrupted_message_keeps_state_without_attachments(tmp_path):
         collected = [
             e async for e in output.finish(ctx, frames(message, state(ctx), failure))
         ]
-        assert [e.type for e in collected] == [
-            "message.completed",
-            "state.updated",
-            "run.failed",
-        ]
+        # A buffered completion may claim that a file was sent. Only the state survives failure.
+        assert [e.type for e in collected] == ["state.updated", "run.failed"]
+        assert collected[-1] is failure and not message.data["file_ids"]
         assert all(not e.data.get("file_ids") for e in collected)
         ctx.reply_files.assert_not_awaited()
     async with LocalOutputs.for_run(ctx, tmp_path) as empty:
@@ -335,3 +335,30 @@ async def test_interrupted_message_keeps_state_without_attachments(tmp_path):
             "message.completed",
             "run.completed",
         ] and not ordinary[0].data.get("file_ids")
+
+
+@pytest.mark.asyncio
+async def test_private_delivery_publishes_only_selected_file_without_box_or_chat(
+    tmp_path,
+):
+    ctx = context(automatic=False, grant=False)
+    ctx.delivery.reply_target = None
+    caps = ctx.context.available_apis
+    caps.output_reply = False
+    caps.output_commit = True
+    ctx.commit_run_files = AsyncMock(return_value=[SimpleNamespace(id="file-1")])
+    api = host()
+    async with LocalOutputs.for_run(ctx, tmp_path) as output:
+        assert "no chat reply" in output.instructions()
+        (output.path / "private.txt").write_bytes(b"private")
+        (output.path / "report.txt").write_bytes(b"ok")
+        tools = LocalOutputTools(api, ctx, output)
+        await tools.call_tool("deliver_output_file", {"filename": "report.txt"})
+        ctx.commit_run_files.assert_not_awaited()
+        result = [event async for event in output.finish(ctx, frames(completed(ctx)))]
+        assert [event.type for event in result] == ["run.completed"]
+    assert api.register_run_output.await_count == 1
+    assert api.register_run_output.await_args.args == ("report.txt", b"ok")
+    ctx.commit_run_files.assert_awaited_once_with(["file-1"])
+    ctx.reply_files.assert_not_awaited()
+    assert not output.path.exists()

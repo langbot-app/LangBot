@@ -10,7 +10,31 @@ on:
       - 'src/langbot/pkg/plugin/**'
       - 'src/langbot/pkg/storage/artifacts.py'
       - 'tests/e2e/test_remote_runner_file_delivery.py'
+      - 'tests/e2e/test_runner_public_files.py'
+      - 'tests/e2e/utils/public_file_runner.py'
+      - 'tests/e2e/utils/runner_runtime.py'
+      - 'tests/e2e/utils/qa_runner_plugin.py'
+      - 'tests/utils/required_suites.py'
+      - 'tests/e2e/test_scheduled_tasks_e2e.py'
+      - 'src/langbot/pkg/agent/schedule_executor.py'
+      - 'src/langbot/pkg/message_policy/**'
       - 'tests/e2e/test_runtime_file_delivery.py'
+      - 'tests/e2e/test_agent_file_journey.py'
+      - 'tests/e2e/test_workflow_agent_recovery.py'
+      - 'tests/e2e/utils/workflow_acp_peer.py'
+      - 'tests/e2e/utils/workflow_recovery_crash.py'
+      - 'src/langbot/pkg/workflow/**'
+      - 'src/langbot/pkg/platform/botmgr.py'
+      - 'src/langbot/pkg/api/application/workflow_operations.py'
+      - 'src/langbot/pkg/api/http/service/workflow.py'
+      - 'src/langbot/pkg/api/http/service/agent.py'
+      - 'src/langbot/pkg/entity/persistence/workflow.py'
+      - 'src/langbot/pkg/persistence/alembic/versions/0083_workflow_delegation.py'
+      - 'tests/e2e/test_runtime_turn_projection.py'
+      - 'tests/e2e/utils/local_agent.py'
+      - 'tests/e2e/utils/journey_storage.py'
+      - 'src/langbot/pkg/platform/adapters/lark/adapter.py'
+      - 'tests/e2e/utils/commission_acp_peer.py'
       - 'tests/e2e/test_lbctl_runtime.py'
       - 'tests/e2e/test_lbctl_knowledge.py'
       - 'src/langbot/pkg/api/http/controller/runtime_assets.py'
@@ -41,6 +65,7 @@ jobs:
     env:
       LANGBOT_PLUGIN_WHEELHOUSE: ${{ github.workspace }}/.qa/external-runner-wheels
       SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
       LITELLM_LOCAL_MODEL_COST_MAP: 'True'
     steps:
       - uses: actions/checkout@v4
@@ -58,11 +83,23 @@ jobs:
           uv pip list --format freeze | grep -E '^[A-Za-z0-9_.-]+==' > "$RUNNER_TEMP/runner-file-constraints.txt"
           uv run --no-sync python -m pip download --only-binary=:all: --constraint "$RUNNER_TEMP/runner-file-constraints.txt" --dest "$LANGBOT_PLUGIN_WHEELHOUSE" httpx pydantic PyJWT
           mkdir -p .qa/remote-files
+      - name: Verify third-party SDK file replies and private task results without Box
+        env:
+          SPACE__DISABLE_RELEASE_CHECK: 'true'
+          SPACE__DISABLE_MODELS_SERVICE: 'true'
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/runner-files.XXXXXXXX")"
+          uv run --no-sync pytest tests/e2e/test_runner_public_files.py --required-suite runner_files \
+            --basetemp="$work/pytest" -q --tb=short --junitxml=.qa/remote-files/public.xml
+          python tools/verify_junit.py .qa/remote-files/public.xml
+          uv run --no-sync python -m tools.runners.log_scan --input "$work"/pytest/public-files[0-9]*/*.log \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/remote-files/public-scan
       # Keep the paired protocol contract reproducible while the two releases roll out.
       - uses: ./.github/actions/build-lbctl
         id: lbctl
         with:
-          ref: ${{ inputs.lbctl_ref || '3965c3f3fb91ec90f13e6249c084ce0073ea210e' }}
+          ref: ${{ inputs.lbctl_ref || 'e9c3300d5e75f80823f655d606a78a7c6eed00e3' }}
       - name: Check connected runtimes, LangRAG and Feishu files
         env:
           LANGBOT_TEST_LBCTL: ${{ steps.lbctl.outputs.binary }}
@@ -78,11 +115,37 @@ jobs:
           uv run --no-sync python -m tools.runners.log_scan --input "$work"/*.log \
             --expected-anomalies "$work/expected-errors.jsonl" --allowlist tools/log_scan_allowlist.yaml \
             --output .qa/remote-files/log-scan
+      - name: Follow an IM workbook through LocalAgent, EBA, lbctl and the original chat
+        env:
+          LANGBOT_TEST_LBCTL: ${{ steps.lbctl.outputs.binary }}
+          SPACE__DISABLE_RELEASE_CHECK: 'true'
+          SPACE__DISABLE_MODELS_SERVICE: 'true'
+        run: |
+          set -euo pipefail
+          docker pull python:3.12-alpine
+          uv run --no-sync pytest tests/e2e/test_agent_file_journey.py tests/e2e/test_runtime_turn_projection.py -q -s --tb=short \
+            --junitxml=.qa/remote-files/journey.xml > "$RUNNER_TEMP/agent-journey.log" 2>&1
+          python tools/verify_junit.py .qa/remote-files/journey.xml
+          uv run --no-sync python -m tools.runners.log_scan --input "$RUNNER_TEMP/agent-journey.log" \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/remote-files/journey-scan
+      - name: Restart the workflow owner at each dispatch and delivery boundary
+        env:
+          LANGBOT_TEST_LBCTL: ${{ steps.lbctl.outputs.binary }}
+          SPACE__DISABLE_RELEASE_CHECK: 'true'
+          SPACE__DISABLE_MODELS_SERVICE: 'true'
+        run: |
+          set -euo pipefail
+          export LANGBOT_WORKFLOW_RECOVERY_LOGS="$RUNNER_TEMP/workflow-recovery"
+          uv run --no-sync pytest tests/e2e/test_workflow_agent_recovery.py -q --tb=short \
+            --junitxml=.qa/remote-files/workflow-recovery.xml
+          python tools/verify_junit.py .qa/remote-files/workflow-recovery.xml
+          uv run --no-sync python -m tools.runners.log_scan --input "$LANGBOT_WORKFLOW_RECOVERY_LOGS"/*.log \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/remote-files/workflow-scan
       - name: Test Dify and n8n workbook delivery through Core and Plugin Runtime
         run: |
           uv run --no-sync pytest tests/e2e/test_remote_runner_file_delivery.py --tb=short -q --junitxml=.qa/remote-files/e2e.xml
           python tools/verify_junit.py .qa/remote-files/e2e.xml
-      - name: Exercise remote service file contracts against the in-tree SDK
+      - name: Exercise all twelve official file producers through Runner.invoke
         working-directory: plugins/Runner
         run: |
           py="$GITHUB_WORKSPACE/.venv/bin/python"
@@ -90,7 +153,11 @@ jobs:
           "$py" -m pytest -q tests/test_dify_n8n_run_files.py tests/test_self_hosted_file_exchange.py tests/test_vendor_gateway_outputs.py --junitxml="$out/services.xml"
           "$py" -m pytest -q tbox-agent/tests/test_file_exchange.py --junitxml="$out/tbox.xml"
           "$py" -m pytest -q dashscope-agent/tests/test_shared_runtime.py::test_agent_passes_only_original_host_images_to_application --junitxml="$out/dashscope.xml"
-          "$py" "$GITHUB_WORKSPACE/tools/verify_junit.py" "$out/services.xml" "$out/tbox.xml" "$out/dashscope.xml"
+          "$py" -m pytest -q tests/test_codex_local_outputs.py tests/test_claude_local_outputs.py tests/test_acp_local_outputs.py --junitxml="$out/coding.xml"
+          "$py" -m pytest -q dify-agent/tests/test_scheduled_input.py::test_private_dify_task_can_select_named_outputs_without_chat --junitxml="$out/private.xml"
+          "$py" -m pytest -q coze-agent/tests/test_error_responses.py::test_coze_close_failure_always_revokes_gateway_without_returning_files --junitxml="$out/cleanup.xml"
+          "$py" "$GITHUB_WORKSPACE/tools/verify_junit.py" "$out/services.xml" "$out/tbox.xml" "$out/dashscope.xml" \
+            "$out/coding.xml" "$out/private.xml" "$out/cleanup.xml"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

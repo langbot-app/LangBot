@@ -55,7 +55,7 @@ from .run_ledger_store import TerminalRunTransitionError, TerminalWriteDeferred
 from ...utils.execution_lease import defer_run_outcome, terminal_run_outcome
 from .session_registry import AgentRunSessionRegistry, get_session_registry
 from .state_scope import build_state_context
-from . import session_controls
+from . import input_media, session_controls
 from ...provider.tools.loaders import skill as skill_loader
 from ...provider.tools.loaders.native import SANDBOX_TOOL_NAMES
 from ...telemetry import resources as telemetry_resources
@@ -167,15 +167,10 @@ class AgentRunOrchestrator:
             context = dataclasses.replace(context, query_uuid=getattr(query, 'query_uuid', None) or str(uuid.uuid4()))
             if query is not None:
                 object.__setattr__(query, 'query_uuid', context.query_uuid)
-        selection = await self.ap.box_service.resolve_workspace_selection(context)
-        backend = selection['backend']
-        adapter_context = {
-            **(adapter_context or {}),
-            '_execution_context': context,
-            '_sandbox_backend': backend,
-            '_sandbox_e2b_config': selection['e2b'],
-            '_sandbox_limits': selection.get('limits', {}),
-        }
+        box_service = getattr(self.ap, 'box_service', None)
+        if box_service is None and (adapter_context or {}).get('_sandbox_scope') is not None:
+            raise RuntimeError('A shared sandbox requires a Box service')
+        adapter_context = {**(adapter_context or {}), '_execution_context': context}
         mcp_loader = getattr(getattr(self.ap, 'tool_mgr', None), 'mcp_tool_loader', None)
         async with contextlib.AsyncExitStack() as stack:
             if mcp_loader is not None:
@@ -184,7 +179,12 @@ class AgentRunOrchestrator:
                     if binding.resource_policy.allow_all_tools or binding.runner_config.get('mcp-resources')
                     else (binding.resource_policy.allowed_tool_names or [])
                 )
-                adapter_context['_sandbox_mcp_sessions'] = await stack.enter_async_context(
+                selection = {}
+                if box_service is not None and mcp_loader.needs_task_sandbox(context, tool_names):
+                    selection = await box_service.resolve_workspace_selection(context)
+                    adapter_context['_box_selection'] = selection
+                backend = selection.get('backend')
+                adapter_context['_task_mcp_sessions'] = await stack.enter_async_context(
                     mcp_loader.task_sandbox_scope(
                         context,
                         backend,
@@ -261,11 +261,12 @@ class AgentRunOrchestrator:
             )
             project_mcp_resource_config(execution_query, binding.runner_config)
 
-        from ...box.binding import BoxRunContext
+        from .run_context import RunContext
 
         # Claim the Query before changing its trusted identity or awaiting
         # publication, input preparation or model resources.
-        box_run = BoxRunContext.start(execution_query, None, execution_context, adapter_context or {})
+        invocation = RunContext.start(execution_query, None, execution_context)
+        invocation.mcp_sessions = (adapter_context or {}).get('_task_mcp_sessions')
         try:
             async with contextlib.aclosing(
                 self._run_with_query(
@@ -275,7 +276,7 @@ class AgentRunOrchestrator:
                     execution_context,
                     execution_query,
                     descriptor,
-                    box_run,
+                    invocation,
                     prepared_at,
                 )
             ) as stream:
@@ -283,10 +284,10 @@ class AgentRunOrchestrator:
                     yield item
         finally:
             # Also covers failures before a run ID or journal exists.
-            await box_run.finish(getattr(self.ap, 'box_service', None))
+            await invocation.finish(getattr(self.ap, 'box_service', None))
 
     async def _run_with_query(
-        self, event, binding, adapter_context, execution_context, execution_query, descriptor, box_run, prepared_at
+        self, event, binding, adapter_context, execution_context, execution_query, descriptor, invocation, prepared_at
     ):
         object.__setattr__(execution_query, '_execution_context', execution_context)
         object.__setattr__(execution_query, '_activity_notices_allowed', binding.processor_type == 'pipeline')
@@ -300,15 +301,16 @@ class AgentRunOrchestrator:
             if publication_service is not None
             else None
         )
+        # A queued file handoff cannot follow a changed recipient or a revoked grant.
+        if '_expected_publication' in adapter_context and publication != adapter_context['_expected_publication']:
+            raise PermissionError('Assignment publication grant changed')
         # An installation-owned assignment cannot send its files to the Agent's regular manager.
         publication = adapter_context.get('_delegation_publication', publication)
         object.__setattr__(execution_query, '_output_publication', publication)
-        from ...box.agent_workspace import AgentWorkspaceTurn
-        from ...box.managed_turn import ManagedBoxTurn
 
         event = event.model_copy(deep=True)
-        box_run.inputs.grant = adapter_context.get('_input_grant')
-        box_run.inputs.prepare(execution_query, event.input)
+        invocation.inputs.grant = adapter_context.get('_input_grant')
+        invocation.inputs.prepare(execution_query, event.input)
         execution_event = event
         resource_addition = await build_mcp_resource_context_addition(self.ap, execution_query)
         if resource_addition:
@@ -325,6 +327,13 @@ class AgentRunOrchestrator:
             installation=installation,
         )
         box_allowed = installation is None or self.resource_builder.apply_installation_grants(resources, installation)
+        if getattr(self.ap, 'box_service', None) is None:
+            box_allowed = False
+            resources['tools'] = [
+                tool
+                for tool in resources['tools']
+                if not (tool.get('source') in {'builtin', 'native'} and tool['tool_name'] in SANDBOX_TOOL_NAMES)
+            ]
         # Resolve ownership once during the existing authorized KB lookup. Only
         # retrievable IDs go to their provider, never pass private tags to a Runner.
         kb_owners = {}
@@ -381,7 +390,7 @@ class AgentRunOrchestrator:
             allowed = {kb['kb_id'] for kb in resources['knowledge_bases'] if 'retrieve' in kb['operations']}
             context['context']['selected_knowledge_base_ids'] = [key for key in configured if key in allowed]
         handoff = adapter_context.get('_handoff')
-        grant = box_run.inputs.grant
+        grant = invocation.inputs.grant
         private = bool(handoff or (grant and grant.hold))
         if private:
             context['run_id'] = context['runtime']['trace_id'] = (
@@ -461,6 +470,7 @@ class AgentRunOrchestrator:
         from .output_files import can_register_outputs
 
         refs = [item.ref for item in event.input.attachments]
+        plan = None
         if box_allowed and any(
             tool.get('source') in {'builtin', 'native'} and tool['tool_name'] in SANDBOX_TOOL_NAMES
             for tool in resources.get('tools', [])
@@ -469,13 +479,19 @@ class AgentRunOrchestrator:
 
             plan = RunnerBoxService.plan_files(execution_query, run_id, refs)
             if plan is not None:
-                context['runtime']['metadata']['box_files'] = plan
-        if len(refs) > 1 and box_run.inputs.bound_assets(execution_query, refs):
+                context['runtime']['metadata']['box_files'] = plan.model_dump()
+        if len(refs) > 1 and invocation.inputs.bound_assets(execution_query, refs):
             context['context']['available_apis']['input_attachment_batches'] = True
 
-        context['context']['available_apis']['run_outputs'] = can_register_outputs(
-            context.get('delivery') or {}, resources.get('tools', []), publication
+        # Registration is shared. Publication never implies permission to reply to a conversation.
+        capabilities = context['context']['available_apis']
+        capabilities['output_reply'] = can_register_outputs(
+            context.get('delivery') or {}, resources.get('tools', []), None
         )
+        capabilities['output_commit'] = bool(publication)
+        capabilities['run_outputs'] = capabilities['output_reply'] or capabilities['output_commit']
+        # An export can be inspected without permission to upload, publish or send files.
+        capabilities['output_read'] = capabilities['run_outputs'] or box_allowed
         context['context']['available_apis']['reply_stream'] = any(
             tool.get('tool_name') == 'event_reply' and tool.get('tool_type') == 'platform'
             for tool in resources.get('tools', [])
@@ -570,7 +586,12 @@ class AgentRunOrchestrator:
         shared_assignment = handoff and reusable_delegation_scope(
             adapter_context, execution_context, run_id, event, grant
         )
-        box_run.activate(run_id, private_workspace=private and not shared_assignment)
+        shared = adapter_context.get('_sandbox_scope')
+        if private and not shared_assignment and shared is not None:
+            from langbot_plugin.box.errors import BoxValidationError
+
+            raise BoxValidationError('A private run cannot share a workspace')
+        invocation.activate(run_id, private_workspace=private and not shared_assignment)
         if handoff:
             await create_ledger()
         try:
@@ -600,23 +621,32 @@ class AgentRunOrchestrator:
                 await self.ap.monitoring_service.link_execution_message(
                     get_query_execution_context(execution_query), monitoring_id, run_id, event.event_id
                 )
-            turn = ManagedBoxTurn.for_run(
-                getattr(self.ap, 'box_service', None), execution_query, run_id, execution_context
-            )
-            box_run.managed_turn = turn
-            if box_allowed and box_run.shared is None:
-                agent_turn = AgentWorkspaceTurn.for_run(
+            if box_allowed:
+                # A plan describes paths only. Even a Runner authorized for sandbox
+                # tools may finish its entire task through ordinary attachment APIs.
+                from ...box.agent_workspace import AgentWorkspaceTurn
+                from ...box.runner import prepare_run_box
+
+                owner = None
+                if not private and shared is None:
+                    owner = AgentWorkspaceTurn.capture_owner(
+                        execution_context,
+                        event,
+                        adapter_context.get('_platform_event'),
+                        binding,
+                        installation,
+                        state_context,
+                    )
+                invocation.box_setup = prepare_run_box(
                     self.ap,
                     execution_query,
                     run_id,
                     execution_context,
-                    event,
-                    adapter_context.get('_platform_event'),
-                    binding,
-                    installation,
-                    state_context,
+                    owner=owner,
+                    selection=adapter_context.get('_box_selection'),
+                    shared=shared,
+                    plan=plan,
                 )
-                box_run.agent_turn = agent_turn
             await self._session_registry.register(
                 run_id=run_id,
                 runner_id=descriptor.id,
@@ -648,7 +678,7 @@ class AgentRunOrchestrator:
                 runtime_context=context.get('runtime'),
                 prompt_extensions=prompt_extensions,
             )
-            inputs_bound = await box_run.inputs.bind(self.ap, execution_query, artifact_run_context)
+            inputs_bound = await invocation.inputs.bind(self.ap, execution_query, artifact_run_context)
             with journal_deadline():
                 recovered_steering = await self._load_recoverable_steering(
                     event=event,
@@ -1128,9 +1158,10 @@ class AgentRunOrchestrator:
                 close_execution_trace(self.ap, trace_binding.state, 'completed')
             cleanup_original_error = sys.exception()
             cleanup_cancellation = None
-            box_run.close()
-            binding_box = box_run.binding
-            outputs = box_run.outputs
+            invocation.close()
+            box = invocation.box
+            binding_box = box.binding if box is not None else None
+            outputs = invocation.outputs
             if binding_box is not None and binding_box.run_id == run_id:
                 cleanup = getattr(getattr(self.ap, 'box_service', None), 'cleanup_run_files', None)
                 if callable(cleanup):
@@ -1144,7 +1175,7 @@ class AgentRunOrchestrator:
                         self.ap.logger,
                         f'Failed to clean transient Box files for run {run_id}',
                     )
-            for turn in (box_run.managed_turn, box_run.agent_turn):
+            for turn in (box.managed_turn, box.agent_turn) if box is not None else ():
                 if turn is not None and turn.run_id == run_id:
                     turn_cancellation = await _await_run_cleanup(
                         lambda turn=turn: turn.finish(self.ap.box_service.client),
@@ -1164,10 +1195,10 @@ class AgentRunOrchestrator:
                     f'Failed to expire transient output assets for run {run_id}',
                 )
                 cleanup_cancellation = cleanup_cancellation or expiry_cancellation
-            if not box_run.inputs.drained.is_set() or inputs_bound:
+            if not invocation.inputs.drained.is_set() or inputs_bound:
 
                 async def release_input_files():
-                    await box_run.inputs.drained.wait()
+                    await invocation.inputs.drained.wait()
                     if inputs_bound:
                         await self.ap.artifact_service.release_run_inputs(artifact_run_context)
 
@@ -1370,7 +1401,8 @@ class AgentRunOrchestrator:
             return False
         if event.workspace_id and event.workspace_id != execution_context.workspace_uuid:
             raise ValueError('Agent event Workspace does not match its trusted ExecutionContext')
-        if not event.input.attachments and not event.input.to_text().strip():
+        has_media = input_media.has_attachments(event.input)
+        if not has_media and not event.input.to_text().strip():
             return False
         descriptor = await self.registry.get(execution_context, binding.runner_id, bound_plugins)
         if session_controls.declaration(descriptor, getattr(binding, 'runner_config', {})):
@@ -1399,7 +1431,7 @@ class AgentRunOrchestrator:
         if target_run_id is None:
             # A new attachment needs its own input handles. Only the existing
             # interaction path may consume the message in the waiting run.
-            if event.input.attachments:
+            if has_media:
                 return False
             target_run_id = await self._session_registry.find_steering_target(**scope)
         if target_run_id is None:

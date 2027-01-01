@@ -6275,6 +6275,8 @@ const jaJP = {
     issueCountHint:
       '問題のある手順はキャンバス上で赤く表示されます。修正すると実行できます。',
     steps: {
+      dispatch_agent: 'Agent に依頼',
+      agent_receipt: 'Agent の実行結果',
       start: '起点',
       llm: 'モデルを一度呼ぶ',
       classify: '分類',
@@ -6305,6 +6307,8 @@ const jaJP = {
       convert: 'メッセージ変換',
     },
     stepDesc: {
+      dispatch_agent: '保存済みの Agent に依頼し、次のステップへ進む',
+      agent_receipt: '依頼したタスクを確認、待機、またはキャンセルする',
       start: 'この流れが実行される条件',
       llm: 'プロンプト一つに回答一つ、ツールなし',
       classify: 'ユーザーの意図で分岐',
@@ -6377,6 +6381,10 @@ const jaJP = {
       noTarget: '処理先が未選択',
     },
     outputs: {
+      request_id: 'リクエスト ID',
+      run_id: 'Agent 実行 ID',
+      output_artifact_ids: '公開済みファイル ID',
+      delivery: 'ファイル送信結果',
       text: 'テキスト',
       sender_name: '送信者名',
       sender_id: '送信者 ID',
@@ -6420,6 +6428,12 @@ const jaJP = {
       id: '行 ID',
     },
     issues: {
+      dispatch_message_only:
+        'このワークフローに直接送られたメッセージからのみ依頼できます。',
+      invalid_delegation:
+        '固定 ID と正確なファイル名を指定してください。テンプレート、パス、ワイルドカード、重複は使えません。',
+      invalid_dispatch_source:
+        'ここに至るすべての経路で実行される依頼ステップを選択してください。',
       start_missing: '開始の手順がありません',
       not_tree: '手順の接続がループまたは重複しています',
       branch_unknown: '存在しない分岐につながっています',
@@ -7153,6 +7167,41 @@ const jaJP = {
       fields: '項目で答える',
       fieldsHint: '任意。各項目を後の手順で使え、回答は送られません',
       more: 'Agent のその他の設定',
+    },
+    delegation: {
+      recentChats: '最近のチャットを選択',
+      choosePeople: 'ユーザーを選択',
+      manualIds: 'ID を手入力',
+      recent: '最近のチャットから選ぶ',
+      chooseBot: 'ボットを選択すると最近のチャットが表示されます。',
+      privateOnly:
+        'このユーザーのみが選択した個人チャットでタスクを開始できます。',
+      membersHint:
+        '選択したユーザーのみがこれらのチャットでタスクを開始できます。メンバーに最近の個人チャットがない場合は、プラットフォームのユーザー ID を入力してください。',
+      emptyHint:
+        '該当する項目がありません。リストを閉じて ID を手入力できます。',
+      chatHint:
+        'プラットフォームのグループ ID、または個人チャットの相手のユーザー ID を入力します。',
+      senderHint:
+        '選択したボットが受信した送信者 ID を 1 行に 1 つ入力してください。表示名は使えません。',
+      batch: '一括貼り付け',
+      rows: '行を編集',
+      publication:
+        'ファイルを返信するには、選択した Agent のファイル公開先を現在のアカウントに設定してください。',
+      approval:
+        '保存すると、指定した送信者が許可されたチャットからこのボットを通じて Agent を実行できます。テストでは依頼をシミュレートします。',
+      allowed_chats: '許可するチャット',
+      allowed_senders: '許可する送信者 ID',
+      input_files: 'Agent に渡すファイル名',
+      reply_files: '元のチャットに返信する公開済みファイル名',
+      filesHint:
+        '正確なファイル名を 1 行に 1 つ入力します。空欄ではファイルを選択しません。',
+      ttl: '制限時間（1～3600 秒）',
+      source: '前の依頼ステップを選択',
+      action: '操作',
+      wait: '完了を待つ',
+      check: '状態を確認',
+      cancel: 'キャンセルを要求',
     },
     call: {
       target: 'どれを使うか',

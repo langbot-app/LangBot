@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import uuid
+from dataclasses import dataclass
 
 from langbot_plugin.api.entities.builtin.platform.entities import ChatType
 from langbot_plugin.api.entities.builtin.platform.events import MessageReceivedEvent
@@ -13,8 +14,14 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
 from .backend_policy import AGENT_BACKENDS, agent_storage_matches
-from .binding import BoxScope, SessionHandle, run_context
+from .binding import BoxScope, SessionHandle
 from .config import get_box_config
+
+
+@dataclass(frozen=True, slots=True)
+class AgentWorkspaceOwner:
+    installation_uuid: str
+    name: str
 
 
 class AgentWorkspaceTurn:
@@ -33,16 +40,12 @@ class AgentWorkspaceTurn:
         self.receipt: SessionHandle | None = None
         self.quota_mb: int | None = None
 
-    @classmethod
-    def for_run(cls, ap, query, run_id, context, event, native, binding, installation, state_context):
-        """Only a bot-routed private message has a trusted, stable conversation owner."""
-        if not isinstance(native, MessageReceivedEvent) or run_context(query).backend not in AGENT_BACKENDS:
-            return None
-        config = get_box_config(ap)
-        if config.get('agent_workspaces', {}).get('enabled') is not True:
-            return None
+    @staticmethod
+    def capture_owner(context, event, native, binding, installation, state_context) -> AgentWorkspaceOwner | None:
+        """Take the identity from the admitted message, before any Runner operation."""
         if (
-            binding.processor_type != 'agent'
+            not isinstance(native, MessageReceivedEvent)
+            or binding.processor_type != 'agent'
             or binding.scope.scope_type != 'bot'
             or event.source != 'platform'
             or event.event_type != 'message.received'
@@ -60,7 +63,6 @@ class AgentWorkspaceTurn:
             or not binding.processor_id
             or not getattr(installation, 'installation_uuid', None)
             or not state_context['scope_keys'].get('conversation')
-            or ap.box_service.managed_admission_required
         ):
             return None
         # The Host's conversation scope includes runner, binding, bot, workspace and any envelope thread.
@@ -78,12 +80,21 @@ class AgentWorkspaceTurn:
         if thread_id and not event.thread_id:
             identity.append(thread_id)
         digest = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+        return AgentWorkspaceOwner(installation.installation_uuid, 'agent-' + digest[:26])
+
+    @classmethod
+    def for_run(cls, ap, backend, run_id, context, owner: AgentWorkspaceOwner | None):
+        if owner is None or backend not in AGENT_BACKENDS or ap.box_service.managed_admission_required:
+            return None
+        config = get_box_config(ap)
+        if config.get('agent_workspaces', {}).get('enabled') is not True:
+            return None
         return cls(
             run_id,
             ap.box_service.action_context(context),
-            installation.installation_uuid,
-            'agent-' + digest[:26],
-            run_context(query).backend,
+            owner.installation_uuid,
+            owner.name,
+            backend,
             config.get('workspace_storage', {}).get('provider', 'local'),
         )
 
@@ -113,6 +124,8 @@ class AgentWorkspaceTurn:
 
     async def acquire(self, box, context, query, spec):
         """Serialize acquire, timeout recovery and release, including late RPC replies."""
+        from ..agent.runner.run_context import run_context
+
         state = run_context(query)
         scope = BoxScope.for_run(context, query, None)
         async with self.lock:
@@ -138,8 +151,8 @@ class AgentWorkspaceTurn:
                     context,
                     spec,
                     selected_backend=self.backend,
-                    selected_e2b_config=state.e2b_config,
-                    selected_limits=state.limits,
+                    selected_e2b_config=state.box.e2b_config,
+                    selected_limits=state.box.limits,
                     query=query,
                 )
             )

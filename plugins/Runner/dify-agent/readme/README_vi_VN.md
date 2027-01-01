@@ -2,6 +2,8 @@
 
 `remove-think` (boolean, mặc định `false`) ẩn nội dung suy luận trong thẻ think, kể cả phần chưa hoàn tất. `app-type` cũng hỗ trợ `chatflow`.
 
+Với tác vụ được phép xuất bản và không có nơi nhận trong cuộc trò chuyện, nhập tên chính xác của từng tệp đầu ra Dify vào `publication-filenames`, mỗi dòng một tên. Để trống nếu không muốn xuất bản.
+
 ## Tổng quan
 
 Chạy ứng dụng Dify dưới dạng LangBot Runner.

@@ -18,7 +18,8 @@ from langbot.pkg.agent.runner.host_models import AgentBinding, AgentEventEnvelop
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.state_scope import build_state_context
 from langbot.pkg.api.context import ExecutionContext
-from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, run_context
+from langbot.pkg.box.binding import BoxContext
 from langbot.pkg.box.agent_workspace import AgentWorkspaceTurn
 from langbot.pkg.box.assistant import AssistantSandbox
 from langbot.pkg.box.runner import RunnerBoxService, acquire_run_session
@@ -72,11 +73,12 @@ def ingress(
 
 def prepare(box, run='run', context=CONTEXT, install=INSTALL, backend='docker', **changes):
     event, native, binding = ingress(context=context, **changes)
-    query = SimpleNamespace(_box_run=BoxRunContext(backend=backend, limits={}, e2b_config={}))
+    query = SimpleNamespace(_run_context=RunContext(box=BoxContext(backend=backend, limits={}, e2b_config={})))
     state = build_state_context(event, binding, SimpleNamespace(id=binding.runner_id))
-    run_context(query).agent_turn = AgentWorkspaceTurn.for_run(
-        box.ap, query, run, context, event, native, binding, SimpleNamespace(installation_uuid=install), state
+    owner = AgentWorkspaceTurn.capture_owner(
+        context, event, native, binding, SimpleNamespace(installation_uuid=install), state
     )
+    run_context(query).box.agent_turn = AgentWorkspaceTurn.for_run(box.ap, backend, run, context, owner)
     return query
 
 
@@ -116,7 +118,7 @@ def reserved(monkeypatch):
 
 def test_stable_owner_only_uses_host_identity(api):
     def owner(**kwargs):
-        return run_context(prepare(api.box, **kwargs)).agent_turn.name
+        return run_context(prepare(api.box, **kwargs)).box.agent_turn.name
 
     name = owner()
     assert len(name) == 32 and name.startswith('agent-')
@@ -139,7 +141,7 @@ def test_stable_owner_only_uses_host_identity(api):
 
 def test_private_message_threads_partition_only_unscoped_conversations(api):
     def owner(**kwargs):
-        return run_context(prepare(api.box, **kwargs)).agent_turn.name
+        return run_context(prepare(api.box, **kwargs)).box.agent_turn.name
 
     main = owner()
     first = owner(message_thread='topic-1')
@@ -152,17 +154,17 @@ def test_private_message_threads_partition_only_unscoped_conversations(api):
 def test_opt_in_and_native_private_message_required(api):
     box = api.box
     box.ap.instance_config.data['box'].clear()
-    assert run_context(prepare(box)).agent_turn is None
+    assert run_context(prepare(box)).box.agent_turn is None
     box.ap.instance_config.data['box']['agent_workspaces'] = {'enabled': True}
-    assert run_context(prepare(box, backend='e2b')).agent_turn is None
-    assert run_context(prepare(box, install=None)).agent_turn is None
+    assert run_context(prepare(box, backend='e2b')).box.agent_turn is None
+    assert run_context(prepare(box, install=None)).box.agent_turn is None
     event, native, binding = ingress()
     state = build_state_context(event, binding, make_descriptor())
-    query = SimpleNamespace(_box_run=BoxRunContext(backend='docker'))
     installation = SimpleNamespace(installation_uuid=INSTALL)
 
     def turn():
-        return AgentWorkspaceTurn.for_run(box.ap, query, 'run', CONTEXT, event, native, binding, installation, state)
+        owner = AgentWorkspaceTurn.capture_owner(CONTEXT, event, native, binding, installation, state)
+        return AgentWorkspaceTurn.for_run(box.ap, 'docker', 'run', CONTEXT, owner)
 
     assert turn() is not None
     native.chat_type = ChatType.GROUP
@@ -203,16 +205,16 @@ async def test_runner_cannot_select_or_bind_another_owner_or_generation(api, res
             dataclasses.replace(CONTEXT, placement_generation=2), {'reuse_key': 'key'}, first, installation_uuid=INSTALL
         )
     await api.bind(CONTEXT, first, 'run', a, installation_uuid=INSTALL)
-    turn = run_context(first).agent_turn
-    assert run_context(first).binding.spec['durable_workspace'] == turn.name
-    assert run_context(first).binding.spec['workspace_quota_mb'] == 2048
-    assert run_context(first).binding.spec['durable_turn_id'] == turn.id
+    turn = run_context(first).box.agent_turn
+    assert run_context(first).box.binding.spec['durable_workspace'] == turn.name
+    assert run_context(first).box.binding.spec['workspace_quota_mb'] == 2048
+    assert run_context(first).box.binding.spec['durable_turn_id'] == turn.id
     api.box.client.get_sessions.return_value[-1]['session_generation'] = 'replacement'
     with pytest.raises(BoxValidationError, match='replaced'):
         await api.bind(CONTEXT, second, 'run', b, installation_uuid=INSTALL)
     # Command timeout recovery runs through the same acquire helper as BoxService.
     result = await acquire_run_session(
-        api.box, CONTEXT, first, dict(run_context(first).binding.spec, session_id=a), 'docker'
+        api.box, CONTEXT, first, dict(run_context(first).box.binding.spec, session_id=a), 'docker'
     )
     assert result['session_id'] == a and result['session_generation'] == 'g3'
     assert reserved.await_count == 2
@@ -245,7 +247,7 @@ async def test_cancel_in_flight_acquire_releases_juicefs_claim(api, reserved):
     box.ap.instance_config.data['box']['workspace_storage'] = {'provider': 'juicefs'}
     status(box, features=[*FEATURES, 'juicefs_workspace', 'juicefs_auto_mount'])
     query = prepare(box, backend='nsjail')
-    turn = run_context(query).agent_turn
+    turn = run_context(query).box.agent_turn
     started, proceed = asyncio.Event(), asyncio.Event()
     create = box.create_session.side_effect
 
@@ -282,8 +284,12 @@ async def test_orchestrator_releases_after_transient_file_cleanup(api, reserved,
             run_id = kwargs['context']['run_id']
             stored = await get_session_registry().get(run_id)
             query = stored['execution_query']
+            assert run_context(query).box is None
+            # A late mutation of the transport event cannot retarget a private workspace.
+            native.sender.id = 'another-member'
             info = await api.acquire(CONTEXT, {'reuse_key': 'user-supplied'}, query, installation_uuid=INSTALL)
             await api.bind(CONTEXT, query, run_id, info['id'], installation_uuid=INSTALL)
+            assert run_context(query).box.agent_turn.name == expected_owner
             captured.append(query)
             started.set()
             if cancel:
@@ -303,6 +309,9 @@ async def test_orchestrator_releases_after_transient_file_cleanup(api, reserved,
     event, native, binding = ingress()
     binding.delivery_policy.enable_reply = False
     binding.runner_config = {'model': 'model-1'}
+    expected_owner = AgentWorkspaceTurn.capture_owner(
+        CONTEXT, event, native, binding, installation, build_state_context(event, binding, make_descriptor())
+    ).name
 
     async def consume():
         async for _ in runner.run(
@@ -321,7 +330,7 @@ async def test_orchestrator_releases_after_transient_file_cleanup(api, reserved,
     else:
         await task
     assert calls == ['files', 'turn']
-    assert run_context(captured[0]).agent_turn is None
+    assert run_context(captured[0]).box is None
 
 
 async def test_queued_acquire_uses_the_confirmed_durable_generation(api, reserved):
@@ -351,5 +360,5 @@ async def test_queued_acquire_uses_the_confirmed_durable_generation(api, reserve
     await asyncio.sleep(0)
     proceed.set()
     assert await first == await second
-    await run_context(query).agent_turn.finish(api.box.client)
+    await run_context(query).box.agent_turn.finish(api.box.client)
     api.box.client.finish_durable_turn.assert_awaited_once()

@@ -25,9 +25,10 @@ from langbot_plugin.api.agent_tools.coding_relay import (
 from langbot_plugin.api.agent_tools.decorators import agent_tool
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
-from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs, LocalOutputToolsMixin
+from langbot_plugin.api.agent_tools.local_outputs import LocalOutputToolsMixin
 from langbot_plugin.api.agent_tools.mcp_access import AgentRunMCPAccess
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
+from langbot_plugin.api.agent_tools.run_files import local_outputs
 from langbot_plugin.api.agent_tools.runtime_support import local_workspace, terminate_process_group
 from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
 from langbot_plugin.api.definition.components.runner.runner import Runner
@@ -564,7 +565,9 @@ class NativeClaudeCodeRunner(Runner):
                     attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
                     prompt = "\n\n".join(part for part in (prompt, attachments) if part)
                 outputs = await cleanup.enter_async_context(
-                    LocalOutputs.for_run(ctx, config["workspace"], enabled=config["local_output_files"])
+                    local_outputs(
+                        ctx, config["workspace"], enabled=config["local_output_files"], error_prefix="claude_code"
+                    )
                 )
                 if outputs is not None:
                     config["_local_outputs"] = outputs
@@ -620,9 +623,6 @@ class NativeClaudeCodeRunner(Runner):
                 session_state_key=SESSION_STATE_KEY,
             )
             await cleanup.enter_async_context(contextlib.aclosing(events))
-            if outputs is not None:
-                events = outputs.finish(ctx, events, error_prefix="claude_code")
-                await cleanup.enter_async_context(contextlib.aclosing(events))
             async for result in events:
                 yield result
         except NativeCliError as exc:

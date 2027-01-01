@@ -26,6 +26,7 @@ REQUIRED_CONTRACTS = {
         'artifact_workspace_live',
     },
     'network_plugin': {'registered_runner_file_delivery'},
+    'runner_files': {'chat_and_cancel', 'direct_and_cancel', 'private_publication', 'publication_denied'},
     'artifact_persistence': {'uploaded_artifact_postgres_minio'},
     'artifact_mixed': {'mixed_media_runner_lifecycle'},
     'skill_network': {'two_core_skill_network'},

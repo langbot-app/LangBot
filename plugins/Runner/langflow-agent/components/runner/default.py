@@ -11,6 +11,8 @@ import typing
 import uuid
 
 from langbot_plugin.api.agent_tools.async_asset_gateway import register_assets
+from langbot_plugin.api.agent_tools.remote_outputs import iter_remote_inputs
+from langbot_plugin.api.agent_tools.run_files import remote_outputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -171,24 +173,6 @@ class DefaultRunner(Runner):
         return bool(ctx.runtime.metadata.get("streaming_supported", True))
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
-        from contextlib import aclosing
-
-        try:
-            from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
-        except ModuleNotFoundError as exc:
-            if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
-                raise
-            outputs = None
-            iter_remote_inputs = None
-        else:
-            outputs = RemoteOutputs.for_run(ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True)
-        events = self._run(ctx, outputs, iter_remote_inputs)
-        outgoing = outputs.finish(ctx, events, error_prefix="langflow") if outputs is not None else events
-        async with aclosing(events), aclosing(outgoing):
-            async for result in outgoing:
-                yield result
-
-    async def _run(self, ctx: RunnerContext, outputs, iter_remote_inputs) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run the Langflow flow.
 
         Streams RunnerResult.message_delta chunks for streaming,
@@ -204,6 +188,9 @@ class DefaultRunner(Runner):
             )
             return
 
+        outputs = remote_outputs(
+            ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True, error_prefix="langflow"
+        )
         client = AsyncLangflowClient(
             api_key=config["api_key"],
             base_url=config["base_url"],
@@ -232,7 +219,7 @@ class DefaultRunner(Runner):
         try:
             paths = []
             file_component = (ctx.config or {}).get("input-file-component")
-            if file_component and iter_remote_inputs is not None and ctx.input.attachments:
+            if file_component and ctx.input.attachments:
                 if config["langbot_assets_enabled"] and file_component == config["asset_gateway_input_name"]:
                     raise LangflowAPIError("Use a separate Read File component for message attachments")
                 paths = [await client.upload_input(config["flow_id"], item) async for item in iter_remote_inputs(ctx)]

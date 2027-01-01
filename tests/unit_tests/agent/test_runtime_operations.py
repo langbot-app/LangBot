@@ -9,8 +9,9 @@ from uuid import uuid4
 import pytest
 
 from langbot.pkg.agent.runner.id import format_runner_id, parse_runner_id
+from langbot.pkg.agent.runner.knowledge_lookup import lookup_tool
 from langbot.pkg.agent.runner.run_inputs import InputGrant
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner.runtime_catalog import harness_catalog, runtime_descriptor
 from langbot.pkg.agent.runner.runtime_invocation import _start, remote_servers
 from langbot.pkg.agent.runner.session_registry import get_session_registry
@@ -98,6 +99,8 @@ async def live():
     run_id = str(uuid4())
     execution = ExecutionContext('instance', 'ws', 3)
     query = SimpleNamespace(_execution_context=execution)
+    knowledge = {'knowledge-tool-enabled': True, 'knowledge-bases': ['books', 'not-granted']}
+    bases = [{'kb_id': 'books', 'operations': ['retrieve']}]
     resources = {
         'tools': [
             {
@@ -106,11 +109,19 @@ async def live():
                 'source': 'plugin',
                 'source_id': 'org/tool',
                 'operations': ['call'],
-            }
+            },
+            {
+                'tool_name': 'describe_only',
+                'tool_type': 'plugin',
+                'source': 'plugin',
+                'source_id': 'org/schema',
+                'operations': ['detail'],
+            },
+            lookup_tool(knowledge, bases, ['detail', 'call']),
         ],
-        'knowledge_bases': [{'kb_id': 'books', 'operations': ['retrieve']}],
+        'knowledge_bases': bases,
         'skills': [],
-        'workspace_operations': [{'id': 'x.y'}],
+        'workspace_operations': [{'id': 'bot.list'}],
     }
     await registry.register(
         run_id,
@@ -119,6 +130,7 @@ async def live():
         'runtime:desk/codex',
         resources,
         workspace_id='ws',
+        knowledge_config=knowledge,
         bot_id='bot',
         execution_query=query,
         processor_type='agent',
@@ -141,7 +153,7 @@ async def live():
         yield app, session, execution
     finally:
         await registry.unregister(run_id)
-        if state := getattr(query, '_box_run', None):
+        if state := getattr(query, '_run_context', None):
             state.release()
 
 
@@ -157,7 +169,11 @@ async def live():
         ('knowledge.search', {'kb_id': 'unlisted'}),
         ('knowledge.edit', {'kb_id': 'books', 'arguments': {}}),
         ('workspace.call', {'operation_id': 'arbitrary'}),
+        ('workspace.describe', {'operation_id': 'arbitrary'}),
         ('tool.call', {'name': 'unlisted'}),
+        ('tool.call', {'name': 'describe_only'}),
+        ('tool.describe', {'name': 'unlisted'}),
+        ('tool.describe', {'name': 'lookup'}),
         ('skill.read', {'name': 'unknown'}),
         ('plugin.install', {}),
     ],
@@ -167,6 +183,7 @@ async def test_scope_precedes_side_effects(live, op, args):
     with pytest.raises(PermissionError):
         await ExecutionAPI(app).invoke_runtime(op, session, args)
     app.tool_mgr.execute_func_call.assert_not_awaited()
+    app.tool_mgr.get_tool_detail.assert_not_awaited()
     app.rag_mgr.get_knowledge_base_by_uuid.assert_not_awaited()
 
 
@@ -222,11 +239,11 @@ async def test_workspace_scope_and_replacement(live, monkeypatch):
     app.workspace_service.get_execution_binding.return_value = execution
     invoke = AsyncMock(return_value={'ok': True})
     monkeypatch.setattr(operations.granted_operations, 'call', invoke)
-    assert await api.invoke_runtime('workspace.call', session, {'operation_id': 'x.y'}) == {'ok': True}
-    assert invoke.await_args.args[1].allowed_operation_ids == frozenset({'x.y'})
+    assert await api.invoke_runtime('workspace.call', session, {'operation_id': 'bot.list'}) == {'ok': True}
+    assert invoke.await_args.args[1].allowed_operation_ids == frozenset({'bot.list'})
     app.workspace_service.get_execution_binding.return_value = replace(execution, placement_generation=4)
     with pytest.raises(PermissionError):
-        await api.invoke_runtime('workspace.call', session, {'operation_id': 'x.y'})
+        await api.invoke_runtime('workspace.call', session, {'operation_id': 'bot.list'})
     await get_session_registry().unregister(session['run_id'])
     with pytest.raises(PermissionError):
         await api.invoke_runtime('resources.list', session, {})
@@ -371,7 +388,7 @@ async def test_edit_uses_live_document_grant_and_forwards_expected_version(live)
 
 
 async def test_commit_is_explicit_scoped_and_uses_only_the_host_recipient(live):
-    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.agent.runner.errors import RunValidationError
     from langbot.pkg.agent.runner import output_files
 
     app, session, _ = live
@@ -391,12 +408,16 @@ async def test_commit_is_explicit_scoped_and_uses_only_the_host_recipient(live):
     with pytest.raises(PermissionError):
         await api.invoke_runtime('output.commit', session, selected)
     query._output_publication = {'manager_id': 'hidden', 'revision': 3}
+    # A retained policy on a Query must never grant publication by itself.
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('output.commit', session, selected)
+    auth['available_apis']['output_commit'] = True
     resources = await api.invoke_runtime('resources.list', session, {})
     assert resources['output_commit'] is True and 'hidden' not in json.dumps(resources)
     with pytest.raises(ValueError):
         await api.invoke_runtime('output.commit', session, dict(selected, manager_id='other'))
     for ids in [[], ['foreign'], ['report', 'report']]:
-        with pytest.raises(BoxValidationError):
+        with pytest.raises(RunValidationError):
             await api.invoke_runtime('output.commit', session, {'file_ids': ids})
     commit.assert_not_awaited()
     result = await api.invoke_runtime('output.commit', session, selected)
@@ -411,12 +432,12 @@ async def test_commit_is_explicit_scoped_and_uses_only_the_host_recipient(live):
 
 
 async def test_pipeline_validates_the_combined_reply_before_queuing(live, monkeypatch):
-    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.agent.runner.errors import RunValidationError
     from langbot.pkg.agent.runner import output_files
 
     app, session, _ = live
     session['authorization']['processor_type'] = 'pipeline'
-    session['authorization']['available_apis']['run_outputs'] = True
+    session['authorization']['available_apis'].update(run_outputs=True, output_reply=True)
     query = session['execution_query']
     registry = output_files.outputs_for(query, run_id=session['run_id'], create=True)
     registry.exported.update({'first': {}, 'second': {}, 'third': {}})
@@ -430,9 +451,9 @@ async def test_pipeline_validates_the_combined_reply_before_queuing(live, monkey
     with pytest.raises(ValueError):
         await queue([])
     assert await queue(['first']) == {'status': 'queued', 'file_ids': ['first']}
-    with pytest.raises(BoxValidationError):
+    with pytest.raises(RunValidationError):
         await queue(['first', 'second'])
-    with pytest.raises(BoxValidationError):
+    with pytest.raises(RunValidationError):
         await queue(['unregistered'])
     assert session['runtime_reply_files'] == ['first']
     await queue(['second'])
@@ -469,14 +490,14 @@ async def test_workspace_discovery_uses_processor_grants_without_plugin_installa
 
 @pytest.mark.asyncio
 async def test_direct_file_reply_distinguishes_authorization_and_delivery_failure(live, monkeypatch):
-    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.agent.runner.errors import RunValidationError
     from langbot.pkg.agent.runner import output_files, runtime_files
 
     app, session, execution = live
     query = session['execution_query']
     registry = output_files.outputs_for(query, run_id=session['run_id'], create=True)
     registry.exported['file'] = {}
-    authorize = AsyncMock(side_effect=BoxValidationError('run closed'))
+    authorize = AsyncMock(side_effect=RunValidationError('run closed'))
     monkeypatch.setattr(output_files, 'authorize_output_delivery', authorize)
     monkeypatch.setattr(output_files, 'exported_message', AsyncMock(return_value=Mock()))
     monkeypatch.setattr(
@@ -489,14 +510,16 @@ async def test_direct_file_reply_distinguishes_authorization_and_delivery_failur
 
     send = AsyncMock(side_effect=refuse)
     monkeypatch.setattr(runtime_files.platform_tools, 'execute_platform_tool', send)
-    with pytest.raises(BoxValidationError, match='run closed'):
+    with pytest.raises(RunValidationError, match='run closed'):
         await runtime_files.reply(app, execution, session, ['file'])
     authorize.side_effect = None
     with pytest.raises(runtime_files.RuntimeDeliveryError) as error:
         await runtime_files.reply(app, execution, session, ['file'])
     assert str(error.value.__cause__) == 'private channel error'
+    assert registry.unconfirmed == {'file'} and not registry.submitted
+    with pytest.raises(RunValidationError, match='unconfirmed'):
+        await runtime_files.reply(app, execution, session, ['file'])
     assert send.await_count == 2
-    assert not registry.submitted
 
 
 @pytest.mark.asyncio
@@ -722,8 +745,7 @@ async def test_read_only_knowledge_tool_uses_the_common_lookup(live, monkeypatch
     app, session, execution = live
     name = knowledge_tools.LOOKUP
     auth = session['authorization']
-    tool = {'tool_name': name, 'source': 'knowledge', 'source_id': name, 'operations': ['call']}
-    auth['resources']['tools'].append(tool)
+    tool = next(item for item in auth['resources']['tools'] if item['tool_name'] == name)
     auth['authorized_operations']['tool'][name] = ['call']
     lookup = AsyncMock(return_value={'text': 'result'})
     monkeypatch.setattr(knowledge_tools, 'execute_lookup', lookup)
@@ -731,3 +753,129 @@ async def test_read_only_knowledge_tool_uses_the_common_lookup(live, monkeypatch
     result = await ExecutionAPI(app).invoke_runtime('tool.call', session, {'name': name, 'arguments': params})
     assert result == {'result': {'text': 'result'}}
     lookup.assert_awaited_once_with(app, execution, session, session['execution_query'], tool, params)
+
+
+async def test_describe_only_tool_uses_pinned_implementation(live):
+    app, session, execution = live
+    api = ExecutionAPI(app)
+    name = 'describe_only'
+    expected = {'name': name, 'description': 'Read order', 'parameters': {'type': 'object'}}
+    detail = app.tool_mgr.get_tool_detail
+    detail.return_value = {**expected, 'source_id': 'host-only'}
+    with pytest.raises(ValueError):
+        await api.invoke_runtime('tool.describe', session, {'name': name, 'source_id': 'replacement'})
+    detail.assert_not_awaited()
+    assert await api.invoke_runtime('tool.describe', session, {'name': name}) == expected
+    context, selected = detail.await_args.args
+    assert selected == name and context.run_session is session and context.execution_context == execution
+    assert detail.await_args.kwargs == {'source_ref': {'source': 'plugin', 'source_id': 'org/schema'}}
+    detail.return_value = None
+    with pytest.raises(FileNotFoundError):
+        await api.invoke_runtime('tool.describe', session, {'name': name})
+    app.tool_mgr.execute_func_call.assert_not_awaited()
+
+
+async def test_workspace_describe_uses_current_processor_catalog(live):
+    from langbot.pkg.api.application.contracts import Input, Operation
+    from langbot.pkg.api.authz import Permission
+    from langbot.pkg.api.context import PrincipalType
+
+    class ListInput(Input):
+        include_secret: bool
+        sort_by: str
+
+    app, session, execution = live
+    api = ExecutionAPI(app)
+    app.workspace_service.get_execution_binding.return_value = execution
+    spec = Operation('bot.list', Permission.RESOURCE_VIEW, AsyncMock(), ListInput, dict)
+    app.application_api = SimpleNamespace(_operations={'bot.list': spec}, execute=AsyncMock())
+    data = {'operation_id': 'bot.list'}
+    detail = await api.invoke_runtime('workspace.describe', session, data)
+    assert detail['id'] == 'bot.list'
+    assert set(detail['input_schema']['properties']) == {'sort_by'}
+    assert detail['input_schema']['required'] == ['sort_by']
+    with pytest.raises(ValueError):
+        await api.invoke_runtime('workspace.describe', session, {**data, 'include_secret': True})
+    app.application_api._operations['bot.list'] = replace(spec, principals=frozenset({PrincipalType.ACCOUNT}))
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('workspace.describe', session, data)
+    app.application_api._operations['bot.list'] = spec
+    app.workspace_service.get_execution_binding.return_value = replace(execution, placement_generation=4)
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('workspace.describe', session, data)
+    app.application_api.execute.assert_not_awaited()
+    spec.handler.assert_not_awaited()
+
+
+async def test_knowledge_call_uses_read_only_host_lookup_in_its_own_run(live):
+    from langbot.pkg.provider.tools.toolmgr import ToolManager
+
+    app, session, execution = live
+    api = ExecutionAPI(app)
+    app.tool_mgr = ToolManager(app)
+    app.application_api = AsyncMock()
+    app.agent_service = AsyncMock()
+    query = session['execution_query']
+    query.session = SimpleNamespace(launcher_type=SimpleNamespace(value='group'), launcher_id='current')
+    query.bot_uuid = 'bot'
+    execution = replace(execution, bot_uuid='bot')
+    query.sender_id = 'member'
+    kb = app.rag_mgr.get_knowledge_base_by_uuid.return_value
+    kb.retrieve.return_value = [SimpleNamespace(model_dump=lambda **_: {'id': 'c1', 'content': '5% paid orders'})]
+    page = {'document_id': 'rules', 'items': [{'chunk_id': 'c1', 'text': '5% paid orders'}]}
+    kb.read_passages.return_value = page
+    detail = await api.invoke_runtime('tool.describe', session, {'name': 'knowledge'})
+    assert set(detail['parameters']['properties']['action']['enum']) == {'search', 'read', 'read_figure'}
+
+    async def call(**arguments):
+        return (await api.invoke_runtime('tool.call', session, {'name': 'knowledge', 'arguments': arguments}))['result']
+
+    assert 'error' in await call(action='read_figure', figure_ref='unknown')
+    assert 'error' in await call(action='read', kb_id='not-granted', document_id='rules')
+    assert 'error' in await call(action='edit', kb_id='books', document_id='rules')
+    app.rag_mgr.get_knowledge_base_by_uuid.assert_not_awaited()
+    search = await call(action='search', query_text='commission', top_k=2)
+    assert [r['text'] for r in search['results']] == ['5% paid orders']
+    kb.retrieve.assert_awaited_once_with(
+        execution,
+        'commission',
+        settings={'top_k': 2, 'filters': {}, 'session_name': 'group_current', 'bot_uuid': 'bot', 'sender_id': 'member'},
+    )
+    assert await call(action='read', kb_id='books', document_id='rules') == page
+    kb.read_passages.assert_awaited_once_with(execution, document_id='rules')
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('knowledge.edit', session, {'kb_id': 'books', 'arguments': {}})
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('tool.call', session, {'name': 'knowledge_document', 'arguments': {}})
+    app.agent_service.get_agent.assert_not_awaited()
+    app.application_api.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize('processor', ['agent', 'pipeline'])
+async def test_publication_cannot_authorize_file_reply(live, processor, monkeypatch):
+    app, session, _ = live
+    api = ExecutionAPI(app)
+    auth = session['authorization']
+    auth['processor_type'] = processor
+    auth['available_apis'].update(run_outputs=True, output_commit=True, output_reply=False)
+    session['execution_query']._output_publication = {'manager_id': 'private'}
+    deliver = AsyncMock(return_value={'status': 'delivered'})
+    monkeypatch.setattr(operations.runtime_files, 'reply', deliver)
+    advertised = await api.invoke_runtime('resources.list', session, {})
+    assert advertised['output_commit'] is True and advertised['output_reply'] is False
+    request = {'file_ids': ['file']}
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('reply.files', session, request)
+    auth['available_apis'].update(output_commit=False, output_reply=True)
+    session['execution_query']._output_publication = None
+    advertised = await api.invoke_runtime('resources.list', session, {})
+    assert advertised['output_reply'] is True and 'output_commit' not in advertised
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('output.commit', session, request)
+    if processor == 'agent':
+        with pytest.raises(PermissionError):
+            await api.invoke_runtime('reply.files', session, request)
+        auth['authorized_operations']['tool']['event_reply'] = {'call'}
+    deliver.assert_not_awaited()
+    await api.invoke_runtime('reply.files', session, request)
+    deliver.assert_awaited_once()

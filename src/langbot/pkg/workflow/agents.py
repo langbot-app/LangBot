@@ -85,14 +85,18 @@ def _envelope(runtime, message, text) -> AgentEventEnvelope:
     )
 
 
+def occurrence_request_id(runtime, occurrence_id):
+    identity = (runtime.workflow_uuid, runtime.run_id, occurrence_id)
+    if not all(isinstance(value, str) and value.strip() for value in identity):
+        raise ValueError('Workflow dispatch requires a stable step occurrence')
+    return 'workflow:' + uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(identity)).hex
+
+
 async def submit_agent(ap, runtime, caller, *, occurrence_id: str, processor_id: str, text: str, artifact_ids=None):
     """Host-only delegation. A retry reuses the occurrence, a loop iteration gets its own."""
     if runtime.test or runtime.simulate or runtime.execution_context is None:
         raise PermissionError('Only live, authenticated workflows can delegate')
-    identity = (runtime.workflow_uuid, runtime.run_id, occurrence_id)
-    if not all(isinstance(value, str) and value.strip() for value in identity):
-        raise ValueError('Workflow dispatch requires a stable step occurrence')
-    request_id = 'workflow:' + uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(identity)).hex
+    request_id = occurrence_request_id(runtime, occurrence_id)
     receipt = await ap.agent_run_orchestrator.handoffs.submit(
         caller,
         request_id,

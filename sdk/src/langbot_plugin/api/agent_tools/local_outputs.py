@@ -17,6 +17,7 @@ from langbot_plugin.api.agent_tools.decorators import agent_tool
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.output_delivery import (
     MAX_FILE_BYTES,
+    OutputSource,
     RunOutputDelivery,
 )
 from langbot_plugin.runtime import bounded_executor
@@ -102,7 +103,7 @@ def _discard_staging(path, identity):
         )
 
 
-class LocalOutputs(RunOutputDelivery):
+class LocalOutputs(OutputSource):
     def __init__(self, path, directory_fd):
         super().__init__()
         self.path = path
@@ -135,13 +136,14 @@ class LocalOutputs(RunOutputDelivery):
             try:
                 yield output
             finally:
-                output.closed = True
+                output._delivery.closed = True
 
     @classmethod
     @contextlib.asynccontextmanager
     async def for_run(cls, ctx, workspace, *, enabled=True):
         """Prepare local delivery for one authorized run and drain admitted reads before teardown."""
-        if not enabled or not cls.available(ctx):
+        publish = RunOutputDelivery.private_publication(ctx)
+        if not enabled or not (RunOutputDelivery.available(ctx) or publish):
             yield None
             return
         with contextlib.ExitStack() as cleanup:
@@ -153,14 +155,22 @@ class LocalOutputs(RunOutputDelivery):
                 )
                 yield None
                 return
+            outputs._delivery.publish = publish
             try:
                 yield outputs
             finally:
-                outputs.closed = True
-                async with outputs.lock:
+                outputs._delivery.closed = True
+                async with outputs._delivery.lock:
                     pass
 
     def instructions(self):
+        if self.publish:
+            return (
+                "There is no chat reply. To publish a requested file to the authorized caller, "
+                "write it directly in the output directory and select its filename with "
+                "deliver_output_file. Only selected files are published on successful completion.\n"
+                f"LangBot output directory: {json.dumps(str(self.path), ensure_ascii=False)}"
+            )
         return (
             "To send a file back to this conversation, write it directly in the output directory below "
             "and call the LangBot deliver_output_file tool with the filename. Select only requested files. "
@@ -227,11 +237,11 @@ class LocalOutputs(RunOutputDelivery):
             os.close(fd)
 
     async def register(self, api, run_id, filename):
-        async with self.lock:
-            if self.closed:
+        async with self._delivery.lock:
+            if self._delivery.closed:
                 raise ValueError("File selection has ended")
             content = await bounded_executor.run_blocking_atomic(self._read, filename)
-            if self.closed:
+            if self._delivery.closed:
                 raise ValueError("File selection has ended")
             # Python 3.12 and Windows can lack an XLSX entry or inherit a different Office association.
             mime_type = (
@@ -239,7 +249,7 @@ class LocalOutputs(RunOutputDelivery):
                 if filename.lower().endswith(".xlsx")
                 else mimetypes.guess_type(filename)[0] or "application/octet-stream"
             )
-            return await self._register_bytes(
+            return await self._delivery._register_bytes(
                 api, run_id, "local:" + filename, filename, mime_type, content
             )
 

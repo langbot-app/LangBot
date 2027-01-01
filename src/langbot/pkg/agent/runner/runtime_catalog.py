@@ -68,6 +68,8 @@ def runtime_descriptor(
         config_schema=[
             _field('session-prompt', 'prompt-editor', 'Session prompt', '会话提示词', []),
             _field('knowledge-bases', 'knowledge-base-multi-selector', 'Knowledge bases', '知识库', []),
+            _field('knowledge-tool-enabled', 'boolean', 'Expose knowledge lookup tool', '启用知识检索工具', False),
+            _field('on-demand-inputs', 'boolean', 'Download inputs on demand', '按需下载输入附件', False),
             _field('timeout', 'integer', 'Timeout in seconds', '超时秒数', 600),
             _field('reuse-session', 'boolean', 'Reuse conversation', '复用会话', True),
             _field('mcp-servers-json', 'string', 'Remote MCP servers (JSON)', '远程 MCP 服务（JSON）', '[]'),

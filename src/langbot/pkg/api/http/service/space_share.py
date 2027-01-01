@@ -520,6 +520,12 @@ def build_workflow_payload(workflow: dict, *, language: str = '') -> tuple[dict,
             if config.get('bots') and config['bots'] != 'all':
                 config['bots'] = []
                 cleared.append({'node_id': node.get('id'), 'field': 'bots'})
+        # Sharing a template must never transfer a dispatch grant or a selection of private files.
+        if node.get('type') in ('dispatch_agent', 'agent_receipt'):
+            for field in ('bot_uuid', 'target_uuid', 'allowed_senders', 'allowed_chats', 'input_files', 'reply_files'):
+                if config.get(field):
+                    config[field] = ''
+                    cleared.append({'node_id': node.get('id'), 'field': field})
         if node.get('type') == 'table' and _fixed(config.get('table')):
             config['table'] = ''
             cleared.append({'node_id': node.get('id'), 'field': 'table'})

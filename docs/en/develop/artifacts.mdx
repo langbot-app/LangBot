@@ -75,6 +75,8 @@ The built-in `/mcp` server exposes `create_artifact`, `get_artifact`, `read_arti
 
 Runner inputs initially contain attachment references, names, MIME types and sizes. Image/file bytes and source URLs stay in the Host registry; they are not inserted into the initial model message. Current-message and quoted-message attachments retain separate references. The Agent requests content only when needed, under the current run's frozen attachment grant. References from another run do not grant access.
 
+Reading attachments, registering outputs, publishing results and replying with files each use the current run’s permissions and work without Box. When the attachment list spans several pages, LocalAgent can request the next page with `list_input_attachments`. Paging reads metadata without downloading files. Import selected attachments into Box only when a sandbox tool needs them.
+
 `read_input_attachment_content` returns structured content and supports these modes:
 
 | Mode | Behavior |
@@ -111,7 +113,7 @@ Content-Type: application/json
 
 Use `pipeline` for a Chat or `event_processor` for an event processor. The server selects the authenticated principal as the recipient; request fields cannot name another recipient. This requires both `resource.view` and `resource.manage`. The policy belongs to that principal; other Workspace members cannot take it over. New and copied producers have no policy. Global and legacy compatibility API keys cannot receive published outputs; use a named Workspace API key.
 
-The Host freezes the policy when a run starts. `ctx.commit_run_files(file_ids)` rechecks the policy and the recipient's current authorization, then adds a persistent recipient pin and returns updated metadata. Missing, changed, disabled or revoked authorization rejects commit. Exporting, reading and replying do not commit files, and the model's default tools do not include commit. Repeating a successful commit does not undo a recipient's later release.
+The Host freezes the policy when a run starts. `ctx.commit_run_files(file_ids)` rechecks the policy and the recipient's current authorization, then adds a persistent recipient pin and returns updated metadata. Missing, changed, disabled or revoked authorization rejects commit. Exporting, reading and replying do not commit files. A Runner that supports publication can offer `langbot_commit_run_files` to an authorized model. Repeating a successful commit does not undo a recipient's later release.
 
 After commit, the recipient can use the existing Artifact metadata, content, retain, release and delete endpoints with `artifact_id`, including after the run or Core restarts. Other accounts, keys and runs gain no access. The original `file_id` remains local to its live run. Release restores the 24-hour grace period. Delete returns `artifact_in_use` (409) while a persistent pin or active-use lease remains; retry after it ends.
 
@@ -121,7 +123,7 @@ Read the policy with `GET` on the same URL; disable it with `DELETE`. These acti
 
 At run completion, failure or cancellation, the Host attempts bounded cleanup to expire unpublished outputs for maintenance collection. A Core crash, cleanup failure or timeout can defer expiry to their original 24-hour lifetime.
 
-`ctx.reply_files` and Chat file replies read the registered Artifact bytes through the existing platform delivery path. There is no separate run-file HTTP download endpoint. See the [Runner API](/en/plugin/dev/apis/agent-run#box-and-attachments) for the complete flow.
+Third-party Runners can read authorized attachments with `ctx.files.inputs()` and select a result with `await ctx.files.add(name, data)`. The SDK handles delivery on successful completion using the current grants. `ctx.reply_files` and Chat file replies read the registered Artifact bytes through the existing platform delivery path. There is no separate run-file HTTP download endpoint. See the [Runner API](/en/plugin/dev/apis/agent-run#files-for-this-run) for the complete flow.
 
 ## Knowledge-base Artifact imports
 

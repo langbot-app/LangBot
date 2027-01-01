@@ -5874,6 +5874,8 @@ const zhHans = {
     issueCount: '{{count}} 个问题',
     issueCountHint: '有问题的步骤在画布上标红了，修复后工作流才能运行。',
     steps: {
+      dispatch_agent: '派发 Agent 任务',
+      agent_receipt: 'Agent 任务回执',
       start: '起点',
       llm: '单次模型调用',
       classify: '问题分类',
@@ -5904,6 +5906,8 @@ const zhHans = {
       convert: '消息转换',
     },
     stepDesc: {
+      dispatch_agent: '将任务交给已保存的 Agent，继续执行后续步骤',
+      agent_receipt: '查询、等待或取消已派发的任务',
       start: '这条流程什么时候运行',
       llm: '一段提示词，一个回答，不用工具',
       classify: '按用户意图走不同分支',
@@ -5974,6 +5978,10 @@ const zhHans = {
       noTarget: '未选择处理器',
     },
     outputs: {
+      request_id: '请求 ID',
+      run_id: 'Agent 运行 ID',
+      output_artifact_ids: '已发布文件 ID',
+      delivery: '文件投递结果',
       text: '文本',
       sender_name: '发送者昵称',
       sender_id: '发送者 ID',
@@ -6017,6 +6025,11 @@ const zhHans = {
       id: '行 ID',
     },
     issues: {
+      dispatch_message_only: '仅直接路由到此工作流的消息可派发任务。',
+      invalid_delegation:
+        '请填写固定 ID 和完整文件名，不能使用模板、路径、通配符或重复项。',
+      invalid_dispatch_source:
+        '请选择在所有到达这里的路径上都会执行的派发步骤。',
       start_missing: '缺少开始步骤',
       not_tree: '步骤之间的连接有环或重复',
       branch_unknown: '连到了已不存在的分支',
@@ -6746,6 +6759,36 @@ const zhHans = {
       fieldsHint:
         '选填。填了之后，后面的步骤能分别拿到每一项，回答不会发给用户',
       more: 'Agent 的更多设置',
+    },
+    delegation: {
+      recentChats: '选择最近会话',
+      choosePeople: '选择用户',
+      manualIds: '手动填写 ID',
+      recent: '从最近会话选择',
+      chooseBot: '请先选择机器人，查看它的最近会话。',
+      privateOnly: '仅允许这位用户在所选私聊中发起任务。',
+      membersHint:
+        '只有选中的用户可在这些会话中发起任务。群成员没有近期私聊记录时，可手动填写其平台用户 ID。',
+      emptyHint: '没有可用的匹配项。关闭列表后可手动填写 ID。',
+      chatHint: '群聊填写平台群 ID，私聊填写对方的平台用户 ID。',
+      senderHint:
+        '填写所选机器人收到消息时的发送者 ID，每行一个。请勿填写昵称。',
+      batch: '批量粘贴',
+      rows: '逐条编辑',
+      publication: '如需回复文件，请将目标 Agent 的文件发布对象设为当前账号。',
+      approval:
+        '保存后，指定发送者可在允许的会话中通过该机器人调用此 Agent。测试运行仅模拟派发。',
+      allowed_chats: '允许的会话',
+      allowed_senders: '允许的发送者 ID',
+      input_files: '传给 Agent 的文件名',
+      reply_files: '回复原会话的已发布文件名',
+      filesHint: '每行填写一个完整文件名。留空则不选择文件。',
+      ttl: '时限（1–3600 秒）',
+      source: '选择上游派发步骤',
+      action: '操作',
+      wait: '等待任务完成',
+      check: '查询当前状态',
+      cancel: '请求取消任务',
     },
     call: {
       target: '用哪一个',

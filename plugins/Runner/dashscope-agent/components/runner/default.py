@@ -10,8 +10,9 @@ import logging
 import typing
 from contextlib import aclosing
 
-from langbot_plugin.api.agent_tools.async_asset_gateway import output_delivery, register_assets
+from langbot_plugin.api.agent_tools.async_asset_gateway import register_assets
 from langbot_plugin.api.agent_tools.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
+from langbot_plugin.api.agent_tools.remote_outputs import iter_remote_inputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -146,12 +147,6 @@ async def _input_images(ctx):
     ]
     if not attachments:
         return []
-    try:
-        from langbot_plugin.api.agent_tools.remote_outputs import iter_remote_inputs
-    except ModuleNotFoundError as exc:
-        if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
-            raise
-        return []
     images = []
     size = 0
     async for item in iter_remote_inputs(ctx, attachments=attachments):
@@ -238,7 +233,9 @@ class DefaultRunner(Runner):
         reference it and pass it as the ``run_token`` argument on LangBot Asset
         Gateway MCP tool calls. The registration must be stopped when the run ends.
         """
-        return await register_assets(self, self.get_run_api(ctx), ctx, config, workflow_outputs=True)
+        return await register_assets(
+            self, self.get_run_api(ctx), ctx, config, workflow_outputs=True, error_prefix="dashscope"
+        )
 
     def _get_session_id(self, ctx: RunnerContext) -> str:
         """Get session ID from state for multi-turn conversation.
@@ -292,12 +289,11 @@ class DefaultRunner(Runner):
         # and passes it as the run_token argument on LangBot Asset Gateway MCP
         # tool calls. The token is stopped in finally when the run ends.
         asset_registration = None
+        outputs = None
         asset_biz_params: dict[str, typing.Any] = {}
-        outputs = output_delivery(ctx, config)
-        if outputs is not None:
-            config["_outputs"] = outputs
         if config["langbot_assets_enabled"]:
             asset_registration = await self._create_asset_gateway_registration(ctx, config)
+            outputs = asset_registration.outputs
             asset_biz_params[config["asset_gateway_input_name"]] = asset_registration.token
 
         try:
@@ -313,10 +309,8 @@ class DefaultRunner(Runner):
                     **({"outputs": outputs} if outputs is not None else {}),
                 )
             ) as results:
-                outgoing = outputs.finish(ctx, results, error_prefix="dashscope") if outputs is not None else results
-                async with aclosing(outgoing):
-                    async for result in outgoing:
-                        yield result
+                async for result in results:
+                    yield result
         except DashScopeAPIError as e:
             yield RunnerResult.run_failed(
                 ctx.run_id,
@@ -479,9 +473,7 @@ class DefaultRunner(Runner):
                 ),
             )
 
-        if outputs is not None:
-            await outputs.seal()
-        if outputs is not None and outputs.file_ids:
+        if outputs is not None and await outputs.seal():
             if not provider_completed:
                 raise DashScopeAPIError(
                     "DashScope did not confirm completion of the file-producing run", code="dashscope.incomplete"
@@ -634,9 +626,7 @@ class DefaultRunner(Runner):
                 ),
             )
 
-        if outputs is not None:
-            await outputs.seal()
-        if outputs is not None and outputs.file_ids:
+        if outputs is not None and await outputs.seal():
             if not provider_completed:
                 raise DashScopeAPIError(
                     "DashScope did not confirm completion of the file-producing run", code="dashscope.incomplete"

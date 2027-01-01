@@ -927,6 +927,15 @@ def resolve_platform_api_call(session, bot_uuid, action, params, context_tool=No
     raise ValueError(f'Platform API {action} or its target is not authorized for this run')
 
 
+def _selected_media(chain):
+    """Snapshot immutable fields before a policy can mutate the original chain in place."""
+    return [
+        (type(part), getattr(part, 'name', None), part.base64)
+        for part in chain.root
+        if isinstance(part, (platform_message.File, platform_message.Image, platform_message.Voice))
+    ]
+
+
 async def execute_platform_tool(
     ap: typing.Any,
     execution_context: typing.Any,
@@ -1060,12 +1069,11 @@ async def execute_platform_tool(
         ):
 
             async def api_func(target_type, target_id, message):
+                selected = _selected_media(message) if require_delivery else None
                 chain = await reply_streams.prepare_reply(message)
+                if require_delivery and (chain is None or not selected or _selected_media(chain) != selected):
+                    raise PermissionError('File reply suppressed or changed by message policy')
                 if chain is None:
-                    if require_delivery:
-                        raise PermissionError('Reply suppressed by message policy')
-                    if before_delivery is not None:
-                        await before_delivery()
                     return None
                 return await deliver(
                     bot.adapter.reply_message,

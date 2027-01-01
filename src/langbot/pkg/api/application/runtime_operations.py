@@ -15,7 +15,7 @@ from typing import Any
 
 from . import granted_operations
 from .processor_context import build_processor_request_context
-from ...agent.runner import knowledge_tools, output_files, platform_tools, runtime_files
+from ...agent.runner import knowledge_tools, output_files, platform_tools, runtime_files, runtime_results
 from ...agent.runner.run_ledger_store import RunLedgerStore
 from ...agent.runner.runtime_invocation import can_commit_outputs, listed_resources
 from ...agent.runner.transcript_store import TranscriptStore
@@ -65,14 +65,25 @@ async def _knowledge(ap, execution, session, operation, data):
     return {'results': [item.model_dump(mode='json') for item in entries]}
 
 
-async def _tool(ap, execution, session, data):
+async def _tool(ap, execution, session, data, *, describe=False):
     from ...plugin.handler import _validate_frozen_tool_source_identity
 
     name = data['name']
-    _grant(session['authorization'], 'tool', name, 'call')
+    _grant(session['authorization'], 'tool', name, 'detail' if describe else 'call')
     source, error = _validate_frozen_tool_source_identity(session, name, ap)
     if error or not source:
         raise PermissionError('Tool origin no longer available')
+    if describe:
+        from ...provider.tools.loader import ToolExecutionContext
+
+        if data.keys() != {'name'}:
+            raise ValueError('Only the selected tool name may be supplied')
+        detail = await ap.tool_mgr.get_tool_detail(
+            ToolExecutionContext(execution_context=execution, run_session=session), name, source_ref=source
+        )
+        if not detail:
+            raise FileNotFoundError
+        return {key: detail[key] for key in ('name', 'description', 'parameters') if key in detail}
     params = data.get('arguments', {})
     if not isinstance(params, dict):
         raise ValueError('Expected tool arguments')
@@ -89,11 +100,11 @@ async def _tool(ap, execution, session, data):
     return {'result': TypeAdapter(Any).dump_python(result, mode='json')}
 
 
-async def _workspace(ap, execution, session, data):
+async def _workspace(ap, execution, session, data, *, describe=False):
     auth = session['authorization']
     selected = {item['id'] for item in auth['workspace_operations']}
     op = data['operation_id']
-    if op not in selected:
+    if not isinstance(op, str) or op not in selected:
         raise PermissionError('Operation not selected')
     context = await build_processor_request_context(
         ap,
@@ -109,6 +120,13 @@ async def _workspace(ap, execution, session, data):
         execution.placement_generation,
     ):
         raise PermissionError('Workspace placement changed')
+    if describe:
+        if data.keys() != {'operation_id'}:
+            raise ValueError('Only the selected operation ID may be supplied')
+        allowed = granted_operations.list_granted(ap, context, consumer='processor', granted=[op])
+        if not allowed:
+            raise PermissionError('Operation no longer available')
+        return allowed[0].as_dict()
     args = data.get('arguments', {})
     if not isinstance(args, dict):
         raise ValueError('Expected operation arguments')
@@ -198,15 +216,24 @@ async def invoke(ap, execution, session, operation, data):
                 data['mime_type'],
                 data['upload_id'],
             )
+        if not auth['available_apis'].get('output_reply'):
+            raise PermissionError('No conversation reply destination')
+        if data.keys() != {'file_ids'}:
+            raise ValueError('Only registered file IDs may be supplied')
         if auth['processor_type'] != 'pipeline':
             _grant(auth, 'tool', 'event_reply', 'call')
         return await runtime_files.reply(ap, execution, session, data['file_ids'])
     if operation in ('knowledge.search', 'knowledge.read', 'knowledge.edit'):
         return await _knowledge(ap, execution, session, operation, data)
-    if operation == 'tool.call':
-        return await _tool(ap, execution, session, data)
-    if operation == 'workspace.call':
-        return await _workspace(ap, execution, session, data)
+    if operation == 'result.read':
+        return await runtime_results.read(ap, session, data)
+    if operation in ('tool.call', 'tool.describe', 'workspace.call', 'workspace.describe'):
+        handler = _tool if operation.startswith('tool.') else _workspace
+        describe = operation.endswith('.describe')
+        result = await handler(ap, execution, session, data, describe=describe)
+        if describe:
+            return result
+        return await runtime_results.fit(ap, session, operation, data, result)
     if operation == 'interaction.request':
         return await _interaction(ap, execution, session, data)
     if operation == 'history.list':

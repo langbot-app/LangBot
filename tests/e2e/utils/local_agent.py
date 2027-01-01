@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -512,6 +512,13 @@ class LocalAgent:
 @pytest.fixture(scope='module')
 def local_agent(unused_tcp_port_factory):
     """Start one real Plugin Runtime per test module, with an isolated SQLite database."""
+    with local_agent_workspace(unused_tcp_port_factory) as workspace:
+        yield workspace
+
+
+@contextmanager
+def local_agent_workspace(unused_tcp_port_factory, *, storage=None):
+    """Provide a fresh installation for a journey that needs its own administrator and bot."""
     import yaml
 
     port, control_port, debug_port = (unused_tcp_port_factory() for _ in range(3))
@@ -525,7 +532,10 @@ def local_agent(unused_tcp_port_factory):
             enable=True, runtime_ws_url=f'ws://127.0.0.1:{control_port}/control/ws', enable_marketplace=False
         )
         config['box']['enabled'] = False
-        config['system']['jwt']['secret'] = 'e2e-local-agent-secret-key'
+        config['system']['jwt']['secret'] = 'e2e-local-agent-isolated-test-secret-key'
+        if storage is not None:
+            storage.configure(config)
+        config_path.chmod(0o600)
         config_path.write_text(yaml.safe_dump(config, default_flow_style=False), encoding='utf-8')
         package_local_agent_plugin(root)
         try:

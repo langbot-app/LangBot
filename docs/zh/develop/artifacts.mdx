@@ -75,6 +75,8 @@ PDF 结构化读取（包括原生模式）会拒绝损坏或受密码保护的�
 
 Runner 初始输入只包含附件引用、名称、MIME 和大小。图片、文件字节和来源 URL 保留在 Host 的运行内注册表中，不直接进入首轮模型消息。当前消息和引用消息中的附件各有独立引用。Agent 需要内容时才调用读取工具，Host 继续检查当前 run 的冻结附件权限；另一个 run 的引用不能授权访问。
 
+读取附件、登记输出、发布产物和回复文件都可以在不开启 Box 的情况下进行，每一步按当前任务的权限检查。LocalAgent 在附件列表不完整时可以用 `list_input_attachments` 查看下一页。翻页只读取名称等信息，不下载文件。需要在沙箱里操作文件时，才把选中的附件导入 Box。
+
 `read_input_attachment_content` 返回结构化内容，支持以下模式：
 
 | 模式 | 行为 |
@@ -111,7 +113,7 @@ Content-Type: application/json
 
 聊天使用 `pipeline`，事件处理器使用 `event_processor`。服务器将真实认证主体设为接收人，请求不能指定其他人；需要同时具有 `resource.view` 和 `resource.manage`。策略属于该主体，同工作区其他成员不能接管。新建或复制的执行器默认没有策略。全局和旧版兼容 API key 不能接收发布产物，需要使用具名工作区 API key。
 
-Host 在运行开始时冻结策略。`ctx.commit_run_files(file_ids)` 重新检查策略和接收人的当前权限，通过后添加接收人的持久保留标记，并返回更新后的元信息。策略缺失、被修改、停用或权限被撤销时会拒绝提交。导出、读取和投递都不会自动提交，默认模型工具也不提供 commit。重复提交不会撤销接收人随后执行的 release。
+Host 在运行开始时冻结策略。`ctx.commit_run_files(file_ids)` 重新检查策略和接收人的当前权限，通过后添加接收人的持久保留标记，并返回更新后的元信息。策略缺失、被修改、停用或权限被撤销时会拒绝提交。导出、读取和投递都不会自动提交。支持文件发布的 Runner 可向获授权的模型提供 `langbot_commit_run_files`。重复提交不会撤销接收人随后执行的 release。
 
 提交后，接收人可用 `artifact_id` 调用已有 Artifact 元信息、下载、retain、release 和 delete 接口，运行结束或 Core 重启后仍可管理。其他账户、密钥和 run 不因此获得权限；原 `file_id` 仍只在原 run 存活时有效。release 恢复 24 小时临时保留期。仍有持久保留标记或有效使用租约时，delete 返回 `artifact_in_use`（409），解除后重试。
 
@@ -121,7 +123,7 @@ Host 在运行开始时冻结策略。`ctx.commit_run_files(file_ids)` 重新检
 
 运行完成、失败或取消时，Host 在有时间限制的清理中尝试使未发布输出过期，再由维护任务回收。Core 崩溃、清理失败或超时时，仍以原有 24 小时期限兜底。
 
-`ctx.reply_files` 和聊天附件回复通过原有平台投递路径读取 Artifact 字节。本阶段没有新增通用 run 文件 HTTP 下载入口。完整流程见 [Runner API](/zh/plugin/dev/apis/agent-run#box-与附件)。
+第三方 Runner 可以通过 `ctx.files.inputs()` 读取授权附件，用 `await ctx.files.add(name, data)` 选定结果。任务成功结束时 SDK 根据本次授权交付。`ctx.reply_files` 和聊天附件回复通过原有平台投递路径读取 Artifact 字节。本阶段没有新增通用 run 文件 HTTP 下载入口。完整流程见 [Runner API](/zh/plugin/dev/apis/agent-run#本次运行的文件)。
 
 ## 知识库导入 Artifact
 

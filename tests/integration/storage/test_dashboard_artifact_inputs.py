@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.platform import events, message
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner import input_media, input_spool
 from langbot.pkg.agent.runner.dashboard_inputs import dashboard_upload
 from langbot.pkg.api.authz import PermissionDeniedError, WorkspaceRequiredError

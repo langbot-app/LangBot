@@ -15,7 +15,7 @@ from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxVali
 from langbot_plugin.box.models import BoxHostMountMode
 
 from ..i18n import t
-from .binding import BoxRunGuard, input_scope, run_context
+from .binding import BoxRunGuard, input_scope
 from .export_errors import export_error, script_export_error
 
 if TYPE_CHECKING:
@@ -81,7 +81,7 @@ class BoxTransferCoordinator:
             await box._validated_execution_context(context)
             run.check_target()
         except BaseException:
-            if run.can_cleanup():
+            if run.is_current():
                 await self.cleanup_file_batch(
                     run.query,
                     self._delete_request(binding.io_scope, {path: digest}),
@@ -215,7 +215,7 @@ class BoxTransferCoordinator:
                 raise BoxValidationError('Incomplete selected file export; files were retained')
             return entries
         finally:
-            if run.can_cleanup():
+            if run.is_current():
                 await self.cleanup_file_batch(
                     query,
                     DiscardSnapshot(io_scope=request.io_scope, snapshot_id=request.snapshot_id),
@@ -326,7 +326,10 @@ class BoxTransferCoordinator:
         if len(generations) != 1 or None in generations:
             return warning
         pinned = generations.pop()
-        binding = run_context(query).binding
+        from ..agent.runner.run_context import run_context
+
+        box = run_context(query).box
+        binding = box.binding if box is not None else None
         if (
             binding is None
             or binding.session_generation != pinned

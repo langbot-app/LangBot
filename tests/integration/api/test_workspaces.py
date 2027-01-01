@@ -13,7 +13,8 @@ from quart import Quart
 from langbot_plugin.box.models import BoxSpec
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.agent.runner.run_context import RunContext
+from langbot.pkg.box.binding import BoxContext, binding_for
 from langbot.pkg.api.http.controller.groups.workspaces import (
     InvitationsRouterGroup,
     WorkspacesRouterGroup,
@@ -1443,7 +1444,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         assert initial.status_code == 200
         assert (await initial.get_json())['data']['effective_backend'] == 'docker'
         old_query = SimpleNamespace(
-            variables={}, _box_run=BoxRunContext(backend=await box.resolve_workspace_backend(context))
+            variables={}, _run_context=RunContext(box=BoxContext(backend=await box.resolve_workspace_backend(context)))
         )
         old = await runner.acquire(context, {'reuse_key': 'shared'}, old_query)
         await runner.bind(context, old_query, 'old-run', old['id'])
@@ -1452,7 +1453,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         assert saved.status_code == 200
         assert await get_backend(SimpleNamespace(persistence_mgr=application.persistence_mgr), workspace_uuid) == 'e2b'
         new_query = SimpleNamespace(
-            variables={}, _box_run=BoxRunContext(backend=await box.resolve_workspace_backend(context))
+            variables={}, _run_context=RunContext(box=BoxContext(backend=await box.resolve_workspace_backend(context)))
         )
         new = await runner.acquire(context, {'reuse_key': 'shared'}, new_query)
         await runner.bind(context, new_query, 'new-run', new['id'])
@@ -1460,10 +1461,10 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         assert docker.start_specs[0].host_path is not None
         assert e2b.start_specs[0].host_path is None
         assert e2b.start_specs[0].host_path_mode == BoxHostMountMode.NONE
-        assert run_context(old_query).binding.spec['backend'] == 'docker'
-        assert run_context(new_query).binding.spec['backend'] == 'e2b'
+        assert binding_for(old_query).spec['backend'] == 'docker'
+        assert binding_for(new_query).spec['backend'] == 'e2b'
         for query, expected in [(old_query, 'docker'), (new_query, 'e2b')]:
-            info = runtime.get_session(run_context(query).binding.session_id)
+            info = runtime.get_session(binding_for(query).session_id)
             spec = BoxSpec.model_validate(
                 {
                     **{key: value for key, value in info.items() if key in BoxSpec.model_fields},
@@ -1486,8 +1487,8 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         visible = await client.get('/api/v1/workspaces/current/sandbox', headers=headers)
         assert (await visible.get_json())['data']['effective_backend'] == 'docker'
         assert await get_backend(application, workspace_uuid) is None
-        assert run_context(new_query).binding.spec['backend'] == 'e2b'
-        assert runtime.get_session(run_context(new_query).binding.session_id) is not None
+        assert binding_for(new_query).spec['backend'] == 'e2b'
+        assert runtime.get_session(binding_for(new_query).session_id) is not None
         async with engine.begin() as connection:
             await connection.execute(
                 sqlalchemy.update(WorkspaceMembership)
@@ -1696,8 +1697,10 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     assert after['timeout_sec'] == 1 and after['workspace_max_sessions'] == 1
     rpc.get_session = AsyncMock(return_value={'session_id': before['session_id'], 'backend_name': 'docker'})
     query = SimpleNamespace(
-        _box_run=BoxRunContext(
-            backend='docker', e2b_config={}, limits=(await box.resolve_workspace_selection(context))['limits']
+        _run_context=RunContext(
+            box=BoxContext(
+                backend='docker', e2b_config={}, limits=(await box.resolve_workspace_selection(context))['limits']
+            )
         )
     )
     with pytest.raises(Exception, match='workspace limits'):

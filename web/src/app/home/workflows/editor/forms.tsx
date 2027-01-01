@@ -227,7 +227,16 @@ const RETRYABLE = new Set([
 /** What happens when this step does not work out. */
 export function FailureOptions({ step, config, set }: FormProps) {
   const { t } = useTranslation();
-  if (['start', 'condition', 'handoff'].includes(step.type)) return null;
+  if (
+    [
+      'start',
+      'condition',
+      'handoff',
+      'dispatch_agent',
+      'agent_receipt',
+    ].includes(step.type)
+  )
+    return null;
   const onError = str(config.on_error) || 'stop';
   return (
     <Advanced label={t('workflows.form.failure')}>

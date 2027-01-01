@@ -170,6 +170,12 @@ class DifyOutputs:
             httpx.AsyncClient(trust_env=False, timeout=self.timeout, follow_redirects=False) as client,
         ):
             for path, file in self.pending.items():
+                # Private publication requires an exact structured output name.
+                # Never infer a selected name from a URL or a response header.
+                if getattr(self.outputs, "publish", False) is True and (
+                    not isinstance(file["filename"], str) or file["filename"] not in self.outputs.publication_names
+                ):
+                    continue
                 try:
                     async with client.stream("GET", file["url"], headers={"Accept-Encoding": "identity"}) as response:
                         if response.status_code != 200:

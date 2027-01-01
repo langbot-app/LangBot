@@ -67,7 +67,34 @@ lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.exa
 
 子进程通过 `lbctl run --help` 查看本次任务可用的命令。系统只传递短期运行凭证。选择可信设备，使用专用系统账户，注意本地程序仍拥有该账户的文件权限。配置的远程 MCP 信息会传给这台设备。断连后原任务凭证失效。已有 Python Runner 可继续使用。
 
-需要让调用方在任务结束后取回结果时，先用 `lbctl run resources list -o json` 查看授权。仅当 `output_commit` 为真且任务明确要求发布时，才用 `lbctl run output upload report.pdf --upload-id report -o json` 上传文件，再用返回的文件 ID 执行 `lbctl run output commit FILE_ID`。Core 会重新核对发布策略指定的接收人和当前权限。上传只产生临时文件，`lbctl run reply files FILE_ID` 只负责回复原会话。
+### 在本轮任务中使用资源
+
+在执行机上用 `lbctl schema --command run -o json` 查看本机支持的命令。旧版 lbctl 可继续使用默认的附件预下载。若命令列表缺少 `run.tool.describe`、`run.workspace.describe` 或 `run.result.read`，请配套升级 Core 和 lbctl，再重新连接运行时。Core 会将已核验的定时任务或委派指令和本轮参考信息传给程序，无需仿造用户消息。
+
+以下命令由 Agent 在运行中执行。先用 `lbctl run resources list -o json` 查看实际授权。下方示例中的名称和引用需要换成本轮返回的值。
+
+```sh
+lbctl run tool describe --json '{"name":"TOOL"}'
+lbctl run workspace describe --json '{"operation_id":"OPERATION"}'
+lbctl run knowledge search --json '{"kb_id":"KB","query":"佣金规则","top_k":5}'
+```
+
+前两条命令只查询参数定义，分别返回 `data.parameters` 和 `data.input_schema`。直接检索时使用 `knowledge search`，读取段落用 `knowledge read`。如需让程序通过通用工具调用只读的 `knowledge`，请在运行器中选择知识库并开启 `knowledge-tool-enabled`（默认关闭）。确认工具已列出后，可执行 `lbctl run tool call --json '{"name":"knowledge","arguments":{"action":"search","query_text":"佣金规则"}}'`。同一次检索选一条路径即可。编辑文档还需要独立授权和匹配的文档版本。
+
+**按需下载附件**。Agent 或聊天流水线的 `on-demand-inputs` 默认关闭。开启后，程序只收到附件引用、元信息和本轮临时目录中的建议目标路径。需要读取时，把 `ref` 和 `dest` 作为独立参数传给 `lbctl run input read REF --dest DEST`。若执行机未声明 `input_on_demand` 能力，Core 会拒绝该任务，不会改成自动下载。运行结束时会清理临时目录。另存到项目中的副本由执行机管理。
+
+**续读大结果**。当 `tool call` 或 `workspace call` 返回 `data.truncated` 且包含 `data.result_ref` 时，在同一轮执行 `lbctl run result read --json '{"result_ref":"REF","offset":0,"limit":8192}'`。拼接每页 `data.text`，用 `data.next_offset` 继续，直到它为 `null`，再解析完整 JSON。偏移和长度按字符计算，每页默认 8192，最多 16384。若没有引用，请查看 `data.reason` 和可用的预览。不要为获取剩余内容重复调用原操作。
+
+### 回复会话或交付给调用方
+
+先检查本轮授权。若任务需要交付文件且具备相应权限，可用 `lbctl run output upload report.pdf --upload-id report -o json` 登记临时文件。下面的 `FILE_ID` 使用上传回执中的 `data.file.id`。续读用的 `result_ref` 不能用于文件交付。
+
+| 授权 | 操作与回执 |
+| --- | --- |
+| `output_reply` 为真 | `lbctl run reply files FILE_ID` 回复原会话。聊天流水线的 `queued` 表示等待加入最终消息。 |
+| `output_commit` 为真 | 仅在任务明确要求发布时，用 `lbctl run output commit FILE_ID` 交给 Core 指定的接收人。无会话目标的私有委派也可单独获得此授权，发布不会向群聊发消息。 |
+
+回复和发布相互独立，Core 会再次检查权限。两项都未授权时只返回文本。上传重试需保持同一 ID、文件名、类型和字节内容。投递结果不明时先核对原会话，避免重复发送。
 
 ### 已有插件连接
 

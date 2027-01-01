@@ -493,7 +493,36 @@ an owned inode to an unknowable name, which cannot be recovered safely. The SDK
 reports that condition as local filesystem corruption, retains owner authority, and
 never treats it as successful cleanup or as cross-tenant access.
 
-A run binds one Box before native sandbox tools or file transfer. The Host does not
+A Runner can read granted inputs, register output bytes, inspect registered files
+and request publication or a reply without opening a Box. The public proxy
+exposes these actions on one invocation. Each operation has its own Host checks.
+
+For simple file exchange, iterate `ctx.files.inputs()` and call
+`await ctx.files.add(name, content, mime_type=...)` for each final result.
+`Runner.invoke` owns this selection and closes the producer before delivery.
+Only successful completion can attach results to the Pipeline message, reply
+to an authorized event, or publish to a private caller. Each selection follows
+one route. The SDK binds producer adapters to the same `RunOutputDelivery`
+as `ctx.files.add`. These adapters identify the files to register.
+
+- `agent_tools.run_files.remote_outputs` accepts provider-authenticated bytes and
+  stable upstream IDs. Publication-only tasks require an explicit filename list.
+- `agent_tools.run_files.local_outputs` pins the run directory, drains accepted
+  reads and closes the directory before delivery. A file must be explicitly selected.
+- `async_asset_gateway.register_assets` binds a workflow output source when supplied
+  with `workflow_outputs=True` and the provider error prefix. Close the selection
+  before checking the provider's completion signal, then revoke the registration.
+
+`Runner.invoke` owns terminal handling even when a source binds after a text delta.
+A retained source is closed on error or cancellation. Independent integrations
+that manage their own event stream can still use the low-level `for_run` and
+`finish` pair. Calling `finish` on an automatically bound source is rejected.
+The SDK exposes `RunFile` metadata, with `BoxFile` retained as an import alias.
+`output_read` or `run_outputs` permits reading a registered handle.
+Reply and publication require `run_outputs` and their respective destination
+grant. A sandbox grant alone cannot enable any of them.
+
+A run binds one Box before native sandbox tools or transfers to and from its filesystem. The Host does not
 choose a conversation scope or stage attachments before starting the Runner. Input
 references retain the original attachment metadata; import yields paths specific to
 the run. Output export requires an explicit list of normalized absolute sandbox file paths

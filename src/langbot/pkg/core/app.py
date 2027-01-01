@@ -427,7 +427,14 @@ class Application:
 
     async def _serve_agent_events(self):
         await asyncio.shield(self._plugin_runtime_initialization_task)
-        await self.agent_run_orchestrator.handoffs.serve()
+        from ..workflow.checkpoint import recover
+
+        async with asyncio.TaskGroup() as workers:
+            worker = workers.create_task(recover(self), name='workflow-handoff-recovery')
+            try:
+                await self.agent_run_orchestrator.handoffs.serve()
+            finally:
+                worker.cancel()
 
     async def _project_workflow_schedules(self, workflow_service) -> None:
         try:
