@@ -1,212 +1,122 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
+import { resolveObjectURL } from 'node:buffer';
 import test from 'node:test';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import { setImmediate } from 'node:timers/promises';
+import { loadTs } from './load-ts.mjs';
 
-const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
-const sourcePath = path.resolve(
-  currentDirectory,
-  '../../src/app/infra/hooks/useInstalledPluginIcon.ts',
-);
-const source = fs.readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS },
-}).outputText;
-
-// --- minimal React + backend mocks so the hook can run under node:test ---
-let stateSlots = [];
-let lastCleanup;
-
-const reactMock = {
-  useState(initial) {
-    const value = typeof initial === 'function' ? initial() : initial;
-    const index = stateSlots.length;
-    stateSlots.push(value);
-    return [
-      value,
-      (next) => {
-        stateSlots[index] =
-          typeof next === 'function' ? next(stateSlots[index]) : next;
+function setup(t) {
+  const requests = [];
+  let cleanup, workspace;
+  const { useInstalledPluginIcon } = loadTs(
+    new URL(
+      '../../src/app/infra/hooks/useInstalledPluginIcon.ts',
+      import.meta.url,
+    ),
+    {
+      react: {
+        useState: (value) => [value, () => {}],
+        useEffect: (effect) => {
+          cleanup = effect();
+        },
       },
-    ];
-  },
-  useEffect(effect) {
-    const cleanup = effect();
-    if (typeof cleanup === 'function') lastCleanup = cleanup;
-  },
-};
-
-const httpMock = {
-  useCurrentWorkspace: () => ({ workspace: { uuid: 'test' } }),
-  httpClient: {
-    getAuthenticatedPluginIconURL: () => {
-      throw new Error('fetch not configured for this test');
+      '@/app/infra/http': {
+        useCurrentWorkspace: () => ({ workspace: { uuid: workspace } }),
+        backendClient: {
+          getAuthenticatedPluginIconURL(author, name, uuid) {
+            const request = Promise.withResolvers();
+            requests.push({ ...request, author, name, uuid });
+            return request.promise;
+          },
+        },
+      },
     },
-  },
-};
-
-const sourceRequire = createRequire(sourcePath);
-
-function loadHook() {
-  const loadedModule = { exports: {} };
-  const requireShim = (id) => {
-    if (id === 'react') return reactMock;
-    if (id === '@/app/infra/http') return httpMock;
-    return sourceRequire(id);
-  };
-  new Function('require', 'module', 'exports', compiled)(
-    requireShim,
-    loadedModule,
-    loadedModule.exports,
   );
-  return loadedModule.exports.useInstalledPluginIcon;
-}
-
-const revoked = [];
-globalThis.URL.revokeObjectURL = (url) => revoked.push(url);
-
-function reset() {
-  stateSlots = [];
-  lastCleanup = undefined;
-  revoked.length = 0;
-}
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-test('caches per author/name and revokes once the last subscriber leaves', async () => {
-  let fetches = 0;
-  let resolveFetch;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = () => {
-    fetches += 1;
-    return new Promise((resolve) => {
-      resolveFetch = resolve;
-    });
-  };
-  reset();
-  const useInstalledPluginIcon = loadHook();
-
-  const first = useInstalledPluginIcon('acme', 'demo');
-  const firstCleanup = lastCleanup;
-  assert.equal(first, null);
-  assert.equal(fetches, 1);
-
-  resolveFetch('blob:acme/demo');
-  await flush();
-
-  // Second subscriber reuses the cached object URL synchronously.
-  const second = useInstalledPluginIcon('acme', 'demo');
-  const secondCleanup = lastCleanup;
-  assert.equal(second, 'blob:acme/demo');
-  assert.equal(fetches, 1);
-
-  firstCleanup();
-  assert.deepEqual(revoked, []);
-  secondCleanup();
-  assert.deepEqual(revoked, ['blob:acme/demo']);
-
-  // Cache was dropped with the last subscriber, so a new mount refetches.
-  useInstalledPluginIcon('acme', 'demo');
-  assert.equal(fetches, 2);
-});
-
-test('de-duplicates concurrent subscribers and revokes a shared icon once', async () => {
-  let fetches = 0;
-  let resolveFetch;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = () => {
-    fetches += 1;
-    return new Promise((resolve) => {
-      resolveFetch = resolve;
-    });
-  };
-  reset();
-  const useInstalledPluginIcon = loadHook();
-
-  useInstalledPluginIcon('acme', 'demo');
-  const firstCleanup = lastCleanup;
-  useInstalledPluginIcon('acme', 'demo');
-  const secondCleanup = lastCleanup;
-  assert.equal(fetches, 1);
-
-  resolveFetch('blob:shared');
-  await flush();
-
-  firstCleanup();
-  assert.deepEqual(revoked, []);
-  secondCleanup();
-  assert.deepEqual(revoked, ['blob:shared']);
-});
-
-test('caches nothing and revokes nothing when the authenticated fetch fails', async () => {
-  let fetches = 0;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = () => {
-    fetches += 1;
-    return Promise.reject(new Error('not found'));
-  };
-  reset();
-  const useInstalledPluginIcon = loadHook();
-
-  const value = useInstalledPluginIcon('acme', 'missing');
-  const cleanup = lastCleanup;
-  assert.equal(value, null);
-
-  await flush();
-  assert.equal(useInstalledPluginIcon('acme', 'missing'), null);
-  assert.equal(fetches, 2); // failures are not negatively cached
-
-  cleanup();
-  assert.deepEqual(revoked, []);
-});
-
-test('returns a marketplace URL verbatim without fetching', () => {
-  let fetches = 0;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = () => {
-    fetches += 1;
-    return Promise.resolve('blob:unused');
-  };
-  reset();
-  const useInstalledPluginIcon = loadHook();
-
-  const value = useInstalledPluginIcon(
-    'acme',
-    'demo',
-    'https://space.langbot.app/icon',
-  );
-  assert.equal(value, 'https://space.langbot.app/icon');
-  assert.equal(fetches, 0);
-  assert.equal(lastCleanup, undefined);
-});
-
-test('workspace and version changes isolate icons and release abandoned requests', async () => {
-  reset();
-  const hook = loadHook();
-  let fetches = 0;
-  httpMock.httpClient.getAuthenticatedPluginIconURL = async (
-    _,
-    name,
-    workspace,
-  ) => 'blob:' + workspace + '/' + name + ++fetches;
-  const original = httpMock.useCurrentWorkspace;
-  try {
-    hook('acme', 'demo', null, '1');
-    lastCleanup();
-    hook('acme', 'demo', null, '2');
-    const release = lastCleanup;
-    httpMock.useCurrentWorkspace = () => ({ workspace: { uuid: 'other' } });
-    hook('acme', 'demo', null, '2');
-    await flush();
-    assert.equal(fetches, 3);
-    assert.deepEqual(revoked, ['blob:test/demo1']);
-    release();
-    lastCleanup();
-    assert.deepEqual(revoked, [
-      'blob:test/demo1',
-      'blob:test/demo2',
-      'blob:other/demo3',
-    ]);
-  } finally {
-    httpMock.useCurrentWorkspace = original;
+  const revoke = t.mock.method(URL, 'revokeObjectURL');
+  function mount({ uuid = 'alpha', version = '1', marketplaceURL } = {}) {
+    workspace = uuid;
+    const url = useInstalledPluginIcon('acme', 'demo', marketplaceURL, version);
+    return { url, unmount: cleanup };
   }
+  async function complete(index) {
+    const url = URL.createObjectURL(new Blob(['icon']));
+    requests[index].resolve(url);
+    await setImmediate();
+    return url;
+  }
+  return { mount, requests, complete, revoke };
+}
+
+for (const pending of [true, false]) {
+  test(`subscribers share a ${pending ? 'pending' : 'loaded'} icon until the last unmount`, async (t) => {
+    const { mount, requests, complete, revoke } = setup(t);
+    const first = mount();
+    assert.equal(first.url, null);
+    const url = pending ? null : await complete(0);
+    const second = mount();
+    assert.equal(second.url, url);
+    assert.equal(requests.length, 1);
+    const shared = url ?? (await complete(0));
+    first.unmount();
+    assert.ok(resolveObjectURL(shared));
+    second.unmount();
+    assert.ok(
+      !resolveObjectURL(shared),
+      'the last unmount should release the icon',
+    );
+    assert.equal(revoke.mock.callCount(), 1);
+
+    const next = mount();
+    assert.equal(next.url, null);
+    assert.equal(requests.length, 2);
+    await complete(1);
+    next.unmount();
+  });
+}
+
+test('a failed fetch does not prevent retry or revoke unrelated URLs', async (t) => {
+  const { mount, requests, complete, revoke } = setup(t);
+  const first = mount();
+  requests[0].reject(new Error('not found'));
+  await setImmediate();
+  const retry = mount();
+  assert.equal(retry.url, null);
+  assert.equal(requests.length, 2);
+  first.unmount();
+  assert.equal(revoke.mock.callCount(), 0);
+  const url = await complete(1);
+  assert.ok(resolveObjectURL(url));
+  retry.unmount();
+  assert.ok(!resolveObjectURL(url), 'the retry should release its icon');
+});
+
+test('a marketplace URL needs no authenticated request', (t) => {
+  const { mount, requests } = setup(t);
+  const marketplaceURL = 'https://space.langbot.app/icon';
+  assert.equal(mount({ marketplaceURL }).url, marketplaceURL);
+  assert.equal(requests.length, 0);
+});
+
+test('workspace and version changes isolate icons and release abandoned requests', async (t) => {
+  const { mount, requests, complete } = setup(t);
+  mount().unmount();
+  const current = mount({ version: '2' });
+  const other = mount({ uuid: 'beta', version: '2' });
+  assert.deepEqual(
+    requests.map(({ author, name, uuid }) => [author, name, uuid]),
+    [
+      ['acme', 'demo', 'alpha'],
+      ['acme', 'demo', 'alpha'],
+      ['acme', 'demo', 'beta'],
+    ],
+  );
+  const alpha = await complete(1);
+  const beta = await complete(2);
+  const abandoned = await complete(0);
+  assert.ok(!resolveObjectURL(abandoned), 'a late response should be released');
+  assert.ok(resolveObjectURL(alpha));
+  current.unmount();
+  assert.ok(!resolveObjectURL(alpha), 'alpha should release its icon');
+  assert.ok(resolveObjectURL(beta));
+  other.unmount();
+  assert.ok(!resolveObjectURL(beta), 'beta should release its icon');
 });

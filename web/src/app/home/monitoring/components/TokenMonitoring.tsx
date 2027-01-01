@@ -32,7 +32,7 @@ import { Card } from '@/components/ui/card';
 import { MetricCard } from './overview-cards/MetricCard';
 import LoadErrorState from '@/components/LoadErrorState';
 import { TabState } from './TabState';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { getErrorMessage } from '../utils';
 
 import { uiLocale } from '@/i18n/locale';
@@ -127,7 +127,7 @@ export default function TokenMonitoring({
     setLoading(true);
     setError(null);
     try {
-      const result = await httpClient.getTokenStatistics({
+      const result = await backendClient.getTokenStatistics({
         mode,
         status:
           statusGroup && statusGroup !== 'all' ? [statusGroup] : undefined,

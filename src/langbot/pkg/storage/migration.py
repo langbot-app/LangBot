@@ -22,13 +22,20 @@ from .provider import HARD_MAX_STORAGE_OBJECT_BYTES
 from .providers import localstorage
 
 
-_DOMAIN = 'storage-filesystem-v1'
+MIGRATION_DOMAIN = 'storage-filesystem-v1'
 # shortcut: inventory is capped at 100000 entries; stream it before supporting larger legacy stores.
 _MAX_SOURCE_ENTRIES = 100000
 
 
 def _identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _empty_root(root):
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError('Legacy storage root must be a link-free directory')
+    with os.scandir(root) as entries:
+        return next(entries, None) is None
 
 
 def _inventory(root, contexts, public_workspace):
@@ -197,7 +204,7 @@ async def _import_asset(ap, context, uow, key, value, *, verify_only=False):
     await _verify_existing(store, uow, context, current, key, value, match['owner_type'], public=False)
 
 
-async def initialize_storage_migration(ap, *, source_required=False):
+async def initialize_storage_migration(ap, *, source_required=False, startup_metadata=None):
     """Import before producers/maintenance start, retaining every source file.
 
     All old writers must be stopped. Explicit local/S3 configurations are left
@@ -215,8 +222,8 @@ async def initialize_storage_migration(ap, *, source_required=False):
     ]
     migrations = []
     for context in contexts:
-        migration = WorkspaceMigration(ap, context, _DOMAIN)
-        checkpoint = await migration.checkpoint()
+        migration = WorkspaceMigration(ap, context, MIGRATION_DOMAIN)
+        checkpoint = await migration.checkpoint(startup_metadata)
         if checkpoint is None or checkpoint['status'] != 'completed':
             migrations.append((context, migration, checkpoint))
     if contexts and not migrations:
@@ -235,6 +242,15 @@ async def initialize_storage_migration(ap, *, source_required=False):
         if not source_required and not inventory:
             return {'files': 0, 'bytes': 0}
         raise ValueError('Legacy storage requires an active Workspace before it can be imported')
+    # Local provider initialization creates an empty directory on a new
+    # replica. Its next boot must not acquire a lease for every Workspace.
+    if (
+        ap.workspace_service.policy.multi_workspace_enabled
+        and not source_required
+        and all(checkpoint is None for _, _, checkpoint in migrations)
+        and await run_blocking_atomic(_empty_root, root)
+    ):
+        return {'files': 0, 'bytes': 0}
     public_workspace = None
     if not ap.workspace_service.policy.multi_workspace_enabled:
         local = await ap.workspace_service.get_local_execution_binding()

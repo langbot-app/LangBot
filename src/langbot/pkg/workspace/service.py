@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime
 import uuid
 import typing
@@ -35,6 +36,7 @@ from .entities import WorkspaceExecutionBinding
 from .identity import workspace_uuid_from_instance_id
 from .policy import CloudWorkspacePolicy, SingleWorkspacePolicy
 from .repository import WorkspaceRepository
+from .startup import StartupData
 
 
 T = TypeVar('T')
@@ -57,13 +59,7 @@ class WorkspaceService:
         self.policy = policy or SingleWorkspacePolicy()
         self._instance_uuid = instance_uuid
         self._inbound_recorded: dict[str, datetime.datetime] = {}
-        self._startup_execution_bindings: (
-            tuple[
-                WorkspaceExecutionBinding,
-                ...,
-            ]
-            | None
-        ) = None
+        self.startup_data: StartupData | None = None
 
     @property
     def instance_uuid(self) -> str:
@@ -185,34 +181,51 @@ class WorkspaceService:
         of work.
         """
 
-        self._require_deployment_admission()
-        self._require_directory_projection()
-        if self._startup_execution_bindings is not None:
-            return list(self._startup_execution_bindings)
+        self.require_active_projection()
+        if self.startup_data is not None:
+            return list(self.startup_data.bindings)
         return await self._discover_active_execution_bindings()
 
-    async def prime_startup_execution_bindings(
-        self,
-    ) -> list[WorkspaceExecutionBinding]:
-        """Freeze one validated binding snapshot during the serial boot graph.
+    async def read_active_workspaces(self, read: Callable[[WorkspaceExecutionBinding], Awaitable[T]]) -> list[T]:
+        """Validate placement and read tenant data in one transaction per Workspace.
 
-        Directory synchronization starts only after ``BuildAppStage`` has
-        finished, so all runtime managers would otherwise rediscover and
-        revalidate the same active Workspace set independently. A boot-scoped
-        immutable snapshot removes those repeated tenant transactions without
-        weakening request-time generation checks.
+        Discovery is closed before workers start. Four readers leave room for
+        directory refresh and request traffic in the Cloud connection pool.
         """
+        workspaces = await self.list_active_execution_workspace_uuids()
+        pending = iter(workspaces)
+        results: dict[str, T] = {}
 
-        self._require_deployment_admission()
-        self._require_directory_projection()
-        if self._startup_execution_bindings is None:
-            self._startup_execution_bindings = tuple(await self._discover_active_execution_bindings())
-        return list(self._startup_execution_bindings)
+        async def worker() -> None:
+            for workspace in pending:
+                async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+                    try:
+                        binding = await self.get_execution_binding(workspace, session=uow.session)
+                    except (WorkspaceExecutionUnavailableError, WorkspaceInvariantError, WorkspaceNotFoundError) as exc:
+                        # A stale directory is a global failure, never an empty
+                        # desired-state replay that could remove installations.
+                        self.require_active_projection()
+                        self.ap.logger.warning(f'Skipping invalid Workspace execution projection {workspace!r}: {exc}')
+                        continue
+                    results[workspace] = await read(binding)
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                for _ in range(min(4, len(workspaces))):
+                    group.create_task(worker())
+        except ExceptionGroup as exc:
+            raise exc.exceptions[0] from exc
+        self.require_active_projection()
+        return [results[workspace] for workspace in workspaces if workspace in results]
+
+    async def prime_startup_execution_bindings(self, *, metadata_keys: tuple[str, ...]) -> StartupData:
+        """Publish the boot snapshot only after every tenant transaction completes."""
+        if self.startup_data is None:
+            self.startup_data = await StartupData.load(self.ap, metadata_keys)
+        return self.startup_data
 
     def release_startup_execution_bindings(self) -> None:
-        """Release the boot-only projection snapshot before background sync."""
-
-        self._startup_execution_bindings = None
+        self.startup_data = None
 
     async def list_active_execution_workspace_uuids(self) -> list[str]:
         """Return active Workspace identifiers without validating each tenant.
@@ -222,8 +235,7 @@ class WorkspaceService:
         exactly those.
         """
 
-        self._require_deployment_admission()
-        self._require_directory_projection()
+        self.require_active_projection()
         return await self._discover_active_workspace_uuids()
 
     async def _discover_active_workspace_uuids(self) -> list[str]:
@@ -298,8 +310,7 @@ class WorkspaceService:
         a Workspace from source or recency.
         """
 
-        self._require_deployment_admission()
-        self._require_directory_projection()
+        self.require_active_projection()
 
         tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
         if session is None and workspace_uuid is not None and callable(tenant_uow):
@@ -327,8 +338,7 @@ class WorkspaceService:
         """Check placement and bounded metadata in the same fresh snapshot."""
         from ..persistence.repositories.workspace_execution import read_execution_metadata
 
-        self._require_deployment_admission()
-        self._require_directory_projection()
+        self.require_active_projection()
         async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
             projection, rows = await read_execution_metadata(uow.session, workspace_uuid, statement)
         binding = self._checked_binding(projection, workspace_uuid, expected_generation, False)
@@ -640,6 +650,11 @@ class WorkspaceService:
         async with session_factory() as owned_session:
             async with owned_session.begin():
                 return await operation(WorkspaceRepository(owned_session))
+
+    def require_active_projection(self) -> None:
+        """Check the instance-wide gates even when consuming startup rows."""
+        self._require_deployment_admission()
+        self._require_directory_projection()
 
     def _require_deployment_admission(self) -> None:
         guard = getattr(self.ap, 'deployment_admission', None)

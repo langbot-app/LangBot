@@ -8,10 +8,13 @@ import pytest
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.agent.runner.errors import RunnerNotFoundError
+from langbot.pkg.core.entities import LifecycleControlScope
+from langbot.pkg.core.taskmgr import AsyncTaskManager
 from langbot.pkg.message_policy.manager import MessagePolicyManager
 from langbot.pkg.pipeline.controller import Controller
 from langbot.pkg.pipeline.pool import QueryPool
 from langbot.pkg.provider.session.sessionmgr import SessionManager
+from unit_tests.pipeline.test_aggregator import execution_context, scoped_message_kwargs
 
 
 def make_app():
@@ -304,7 +307,7 @@ async def test_unhandled_stop_uses_an_available_second_session_slot():
         task = asyncio.create_task(coro)
         worker_tasks.append(task)
         task_created.set()
-        return task
+        return SimpleNamespace(task=task)
 
     app.task_mgr = SimpleNamespace(create_task=create_task)
     query = Mock()
@@ -374,6 +377,7 @@ async def test_full_cache_schedules_cached_query_then_retries_head(limit):
         events.append(name)
         if name == 'query-1':
             raise asyncio.CancelledError
+        return SimpleNamespace(task=Mock())
 
     async def release_on_wait():
         if 'wait' in events:
@@ -394,6 +398,65 @@ async def test_full_cache_schedules_cached_query_then_retries_head(limit):
     assert pool.queries == []
     assert app.sess_mgr.session_list == [app.sess_mgr.get_scheduling_session(head)]
     app.logger.error.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('after_start', [False, True])
+async def test_cancelled_query_releases_both_slots_once(after_start):
+    app = make_app()
+    app.instance_config.data['concurrency'] = {'pipeline': 1, 'session': 1}
+    app.event_loop = asyncio.get_running_loop()
+    app.persistence_mgr = None
+    app.task_mgr = AsyncTaskManager(app)
+    app.sess_mgr = SessionManager(app)
+    pool = app.query_pool = QueryPool()
+    controller = Controller(app)
+    context = execution_context(pipeline_uuid='pipe')
+    controller._assert_query_execution_active = AsyncMock(return_value=context)
+
+    async def enqueue():
+        message = scoped_message_kwargs(context)
+        message['adapter'] = None
+        query = await pool.add_query(**message)
+        object.__setattr__(query, '_completion_event', asyncio.Event())
+        return query
+
+    first = await enqueue()
+    session = app.sess_mgr.get_scheduling_session(first)
+    started = asyncio.Event()
+    calls = []
+
+    async def run(query):
+        calls.append(query.query_id)
+        if query is first:
+            started.set()
+            await asyncio.Future()
+
+    app.pipeline_mgr.get_pipeline_by_uuid.return_value = SimpleNamespace(run=run)
+    consumer = asyncio.create_task(controller.consumer())
+    try:
+        async with asyncio.timeout(3):
+            if after_start:
+                await started.wait()
+            # Without the wait above, the consumer queues its worker behind this callback.
+            app.event_loop.call_soon(app.task_mgr.cancel_by_scope, LifecycleControlScope.PLATFORM)
+            await first._completion_event.wait()
+            await app.task_mgr.wait_all()
+            assert app.task_mgr.tasks[0].task.cancelled()
+            assert calls == ([first.query_id] if after_start else [])
+            assert not pool.cached_queries and not pool.legacy_query_index
+            assert not pool.active_query_count_by_workspace
+            assert session._semaphore._value == controller.semaphore._value == 1
+
+            followup = await enqueue()
+            await followup._completion_event.wait()
+            assert calls[-1] == followup.query_id
+            assert session._semaphore._value == controller.semaphore._value == 1
+    finally:
+        consumer.cancel()
+        app.task_mgr.cancel_by_scope(LifecycleControlScope.PLATFORM)
+        await asyncio.gather(consumer, return_exceptions=True)
+        await app.task_mgr.wait_all()
 
 
 @pytest.mark.asyncio
@@ -422,7 +485,7 @@ async def test_consumer_transfers_query_from_queue_to_running_task():
         task = asyncio.create_task(coro)
         worker_tasks.append(task)
         task_created.set()
-        return task
+        return SimpleNamespace(task=task)
 
     app.task_mgr = SimpleNamespace(create_task=create_task)
 

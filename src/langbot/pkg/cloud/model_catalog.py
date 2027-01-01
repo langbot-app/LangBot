@@ -182,11 +182,11 @@ class CloudModelCatalogSyncService:
         """Return the latest signed owner-credit projection for a Workspace."""
         return self._workspace_credits.get(str(uuid.UUID(workspace_uuid)))
 
-    async def initialize(self) -> None:
+    async def initialize(self, *, startup_metadata: dict[str, dict[str, str]] | None = None) -> None:
         # Boot trusts each Workspace's persisted applied-catalog marker, so a
         # restart only rewrites Workspaces whose catalog or billing changed.
         # The hourly full pass in ``run`` still reconciles every Workspace.
-        await self.sync_once(reload_runtime=False, trust_persisted_markers=True)
+        await self.sync_once(reload_runtime=False, trust_persisted_markers=True, startup_metadata=startup_metadata)
         # Directory refresh already runs while the application is being built,
         # before it can reach this service. Workspaces it added after the
         # startup listing are picked up by one incremental pass in ``run``.
@@ -242,6 +242,7 @@ class CloudModelCatalogSyncService:
         reload_runtime: bool = True,
         incremental: bool = False,
         trust_persisted_markers: bool = False,
+        startup_metadata: dict[str, dict[str, str]] | None = None,
     ) -> dict[str, int]:
         """Reconcile the catalog into Workspaces.
 
@@ -296,7 +297,14 @@ class CloudModelCatalogSyncService:
                     await self._provision_new_workspaces(set(workspace_uuids), reload_runtime=reload_runtime)
                 billing = billing_by_workspace[workspace_uuid]
                 desired_digest = self._workspace_digest(catalog_digest, billing)
-                if incremental and self._applied_digests.get(workspace_uuid) == desired_digest:
+                marker_matches = (
+                    trust_persisted_markers
+                    and startup_metadata is not None
+                    and startup_metadata[workspace_uuid].get(APPLIED_CATALOG_MARKER_KEY)
+                    == self._applied_marker(desired_digest)
+                )
+                if marker_matches or (incremental and self._applied_digests.get(workspace_uuid) == desired_digest):
+                    self._applied_digests[workspace_uuid] = desired_digest
                     summary['workspaces'] += 1
                     self._workspace_credits[workspace_uuid] = billing.credits
                     continue

@@ -1177,6 +1177,25 @@ class MonitoringService(ExecutionDetailsMixin):
         # Real Web Page bots have their own bot UUID, even on the same adapter.
         return sqlalchemy.func.coalesce(model.bot_id == constants.WEBSOCKET_PROXY_BOT_UUID, False)
 
+    @staticmethod
+    def _monitoring_message_id(model, workspace_uuid):
+        if model is not persistence_monitoring.MonitoringFeedback:
+            return model.message_id
+        # Embed and platform callbacks keep their native message ID and put the
+        # monitored turn in stream_id. Unmapped stream IDs can also be native.
+        message = persistence_monitoring.MonitoringMessage
+        linked = (
+            sqlalchemy.select(message.id)
+            .where(
+                message.workspace_uuid == workspace_uuid,
+                message.bot_id == model.bot_id,
+                message.id == model.stream_id,
+            )
+            .correlate(model)
+            .scalar_subquery()
+        )
+        return sqlalchemy.func.coalesce(linked, model.message_id)
+
     def _monitoring_execution_condition(self, model, workspace_uuid, statuses=None, mode='all'):
         """Filter telemetry by its owning execution, not by the call's outcome."""
         if not statuses and mode == 'all':
@@ -1205,7 +1224,8 @@ class MonitoringService(ExecutionDetailsMixin):
         if model is Message:
             return linked
         if hasattr(model, 'message_id'):
-            return sqlalchemy.or_(model.message_id.in_(runs), model.message_id.in_(message_ids))
+            message_id = self._monitoring_message_id(model, workspace_uuid)
+            return sqlalchemy.or_(message_id.in_(runs), message_id.in_(message_ids))
         if model is persistence_monitoring.MonitoringSession:
             session_key = sqlalchemy.tuple_(model.bot_id, model.session_id)
             return sqlalchemy.or_(
@@ -1227,10 +1247,11 @@ class MonitoringService(ExecutionDetailsMixin):
         direct = model.pipeline_id.in_(processor_ids)
         if hasattr(model, 'message_id'):
             Message = persistence_monitoring.MonitoringMessage
+            message_id = self._monitoring_message_id(model, workspace_uuid)
             return sqlalchemy.or_(
                 direct,
-                model.message_id.in_(self._processor_runs(workspace_uuid, processor_ids)),
-                model.message_id.in_(
+                message_id.in_(self._processor_runs(workspace_uuid, processor_ids)),
+                message_id.in_(
                     sqlalchemy.select(Message.id).where(
                         Message.workspace_uuid == workspace_uuid, Message.pipeline_id.in_(processor_ids)
                     )

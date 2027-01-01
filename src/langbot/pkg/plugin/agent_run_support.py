@@ -10,10 +10,6 @@ import sqlalchemy
 
 from langbot_plugin.runtime.io import handler
 from langbot_plugin.entities.io.context import ActionContext
-from langbot_plugin.entities.io.actions.enums import (
-    PluginToRuntimeAction,
-)
-
 
 from ..core import app
 from ..api.context import ExecutionContext
@@ -103,11 +99,6 @@ def _bind_action_query_context(
         object.__setattr__(query, field_name, getattr(execution_context, field_name))
 
 
-class _RuntimeActionName:
-    def __init__(self, value: str):
-        self.value = value
-
-
 AGENT_RUN_ADMIN_PERMISSION = 'agent_run:admin'
 RUNTIME_ADMIN_PERMISSION = 'runtime:admin'
 RUNNER_ADMIN_PERMISSION = 'runner:admin'
@@ -118,10 +109,6 @@ LEDGER_ONLY_SIDE_EFFECTING_RESULT_TYPES = {
     'run.completed',
     'run.failed',
 }
-
-
-def _plugin_runtime_action(name: str, value: str) -> Any:
-    return getattr(PluginToRuntimeAction, name, _RuntimeActionName(value))
 
 
 def _normalize_permission_set(value: Any) -> set[str]:

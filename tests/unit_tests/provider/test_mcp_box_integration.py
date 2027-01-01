@@ -71,10 +71,8 @@ def mcp_module():
     _save_and_stub('langbot_plugin.api.entities.builtin.provider', is_package=True)
     _save_and_stub('langbot_plugin.api.entities.builtin.provider.message', {})
     _save_and_stub('sqlalchemy', {'select': Mock()})
-    _save_and_stub('httpx', {'AsyncClient': Mock()})
-    _save_and_stub('mcp', {'ClientSession': Mock, 'StdioServerParameters': Mock}, is_package=True)
+    _save_and_stub('mcp', {'ClientSession': Mock}, is_package=True)
     _save_and_stub('mcp.client', is_package=True)
-    _save_and_stub('mcp.client.stdio', {'stdio_client': Mock()})
     _save_and_stub('mcp.client.sse', {'sse_client': Mock()})
     _save_and_stub('mcp.client.streamable_http', {'streamable_http_client': Mock()})
     _save_and_stub('mcp.client.websocket', {'websocket_client': Mock()})
@@ -604,10 +602,17 @@ class TestGetRuntimeInfoDict:
         session._sleep_with_execution_fence.assert_awaited_once_with(1)
 
     @pytest.mark.asyncio
-    async def test_disabled_box_still_stops_mcp_retry_loop(self, mcp_module):
+    @pytest.mark.parametrize(
+        ('missing', 'error_message'),
+        [(True, 'box_unavailable'), (False, 'box_disabled_in_config')],
+    )
+    async def test_stdio_requires_box_without_retrying(self, mcp_module, missing, error_message):
         ap = _make_ap()
-        ap.box_service.available = False
-        ap.box_service.enabled = False
+        if missing:
+            del ap.box_service
+        else:
+            ap.box_service.enabled = False
+            ap.box_service.available = False
         session = _make_session(
             mcp_module,
             {
@@ -619,38 +624,19 @@ class TestGetRuntimeInfoDict:
             },
             ap=ap,
         )
-        attempts = 0
-
-        async def lifecycle():
-            nonlocal attempts
-            attempts += 1
-            session.error_phase = mcp_module.MCPSessionErrorPhase.BOX_UNAVAILABLE
-            raise RuntimeError('box_disabled_in_config')
-
-        session._lifecycle_loop = lifecycle
+        session._box_stdio_runtime.initialize = AsyncMock()
+        session._sleep_with_execution_fence = AsyncMock()
 
         await session._lifecycle_loop_with_retry()
 
-        assert attempts == 1
+        session._box_stdio_runtime.initialize.assert_not_awaited()
+        session._sleep_with_execution_fence.assert_not_awaited()
+        assert session.error_phase == mcp_module.MCPSessionErrorPhase.BOX_UNAVAILABLE
+        assert session.error_message == error_message
         assert session.status == mcp_module.MCPSessionStatus.ERROR
         assert session.retry_count == 1
-
-    def test_stdio_session_without_box_service_uses_local_stdio(self, mcp_module):
-        ap = _make_ap()
-        del ap.box_service
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'test-uuid',
-                'mode': 'stdio',
-                'command': 'python',
-                'args': [],
-            },
-            ap=ap,
-        )
-        info = s.get_runtime_info_dict()
-        assert 'box_session_id' not in info
+        assert session._ready_event.is_set()
+        assert 'box_session_id' not in session.get_runtime_info_dict()
 
 
 # ── Box config parsing ──────────────────────────────────────────────

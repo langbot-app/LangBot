@@ -629,7 +629,7 @@ async def test_incremental_capacity_rolls_back_without_advancing_cursor(projecti
     assert service.resource_snapshot()['active_workspaces'] == 1
 
 
-async def test_account_projection_reads_large_directory_in_bounded_batches(projection_context):
+async def test_projection_reads_large_directory_in_bounded_batches(projection_context):
     application, session_factory = projection_context
     service = DirectoryProjectionService(
         application,
@@ -664,23 +664,25 @@ async def test_account_projection_reads_large_directory_in_bounded_batches(proje
             )
         )
     snapshot = _snapshot(1, workspaces=workspaces)
-    user_selects = 0
+    selects = dict.fromkeys(('users', 'workspaces', 'workspace_execution_states', 'workspace_memberships'), 0)
 
-    def count_user_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
-        nonlocal user_selects
-        if statement.lstrip().upper().startswith('SELECT') and 'users' in statement:
-            user_selects += 1
+    def count_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
+        if statement.lstrip().upper().startswith('SELECT'):
+            for table in selects:
+                if f'FROM {table} ' in statement:
+                    selects[table] += 1
 
     engine = application.persistence_mgr.engine
-    sqlalchemy.event.listen(engine.sync_engine, 'before_cursor_execute', count_user_selects)
+    sqlalchemy.event.listen(engine.sync_engine, 'before_cursor_execute', count_selects)
     try:
         async with application.persistence_mgr.directory_projection_uow(INSTANCE_UUID) as uow:
             projected = await service._apply_accounts(uow.session, snapshot)
+            activated = await service._apply_workspaces(uow.session, snapshot, accounts_by_uuid=projected)
     finally:
-        sqlalchemy.event.remove(engine.sync_engine, 'before_cursor_execute', count_user_selects)
+        sqlalchemy.event.remove(engine.sync_engine, 'before_cursor_execute', count_selects)
 
-    assert len(projected) == 501
-    assert user_selects == 2
+    assert len(projected) == len(activated) == 501
+    assert all(count == 2 for count in selects.values()), selects
     async with session_factory() as session:
         assert await session.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(User)) == 501
 

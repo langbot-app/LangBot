@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 import os
 import re
 import shlex
@@ -41,6 +42,10 @@ from langbot_plugin.api.entities.builtin.runner import (
 
 SESSION_STATE_KEY = "external.claude_code_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
+# One stream-json line carries a whole tool result, such as a file or an image.
+_STDOUT_LINE_LIMIT = 32 * 1024 * 1024
+
+logger = logging.getLogger(__name__)
 
 
 _AUTH_ASSIGNMENT_RE = re.compile(r"(?i)(\bAuthorization\b[\"']?\s*[:=]\s*[\"']?)(?:Bearer\s+)?[^\"'\s,}\]]+")
@@ -572,15 +577,39 @@ class NativeClaudeCodeRunner(Runner):
             # The first turn resumes only when reusing a stored session; every
             # turn after the first continues the session created/resumed above.
             resume_state = {"resume": not session_created}
+            # The ID is stored before Claude Code creates the session, so a run that
+            # failed to start leaves an ID that can never be resumed. A checkpoint
+            # continues unfinished work and must not silently start over.
+            replaceable = not session_created and resume_checkpoint(ctx, SESSION_STATE_KEY) is None
 
-            def run_turn(turn_prompt: str, resume_session_id: str) -> typing.AsyncGenerator[RunnerResult, None]:
-                resume = resume_state["resume"]
-                resume_state["resume"] = True
+            def start_turn(
+                turn_prompt: str, resume_session_id: str, resume: bool
+            ) -> typing.AsyncGenerator[RunnerResult, None]:
                 if config["location"] == "daemon":
                     return self._run_daemon(ctx, config, turn_prompt, resume_session_id, resume)
                 if outputs is not None:
                     turn_prompt += "\n\n" + outputs.instructions()
                 return self._run_local_or_ssh(ctx, config, turn_prompt, resume_session_id, resume)
+
+            async def run_turn(turn_prompt: str, resume_session_id: str) -> typing.AsyncGenerator[RunnerResult, None]:
+                nonlocal replaceable
+                can_replace, replaceable = replaceable, False
+                resume = resume_state["resume"]
+                resume_state["resume"] = True
+                async with contextlib.aclosing(start_turn(turn_prompt, resume_session_id, resume)) as results:
+                    async for result in results:
+                        if can_replace and _is_missing_session(result):
+                            break
+                        can_replace = False
+                        yield result
+                    else:
+                        return
+                new_session_id = str(uuid.uuid4())
+                logger.warning("Claude Code session no longer exists; starting a new one")
+                yield RunnerResult.state_updated(ctx.run_id, SESSION_STATE_KEY, new_session_id, scope="conversation")
+                async with contextlib.aclosing(start_turn(turn_prompt, new_session_id, False)) as results:
+                    async for result in results:
+                        yield result
 
             events = run_with_steering(
                 ctx,
@@ -783,6 +812,12 @@ class NativeClaudeCodeDaemon(AgentRuntimeDaemonClient):
                 proxy.stop()
 
 
+def _is_missing_session(result: RunnerResult) -> bool:
+    return getattr(
+        result.type, "value", result.type
+    ) == "run.failed" and "No conversation found with session ID" in str(result.data.get("error") or "")
+
+
 async def _run_cli_process(
     ctx: RunnerContext,
     command: str,
@@ -838,6 +873,7 @@ async def _run_cli_process_events(
             stdin=asyncio.subprocess.PIPE if initial_stdin else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=_STDOUT_LINE_LIMIT,
             start_new_session=os.name != "nt",
         )
     except FileNotFoundError as exc:
@@ -869,7 +905,13 @@ async def _run_cli_process_events(
             if remaining <= 0:
                 process.kill()
                 raise NativeCliError("Claude Code run timed out", code="claude_code.timeout", retryable=True)
-            line = await asyncio.wait_for(process.stdout.readline(), timeout=remaining)
+            try:
+                line = await asyncio.wait_for(process.stdout.readline(), timeout=remaining)
+            except ValueError as exc:
+                raise NativeCliError(
+                    f"Claude Code sent a single output line over {_STDOUT_LINE_LIMIT // (1024 * 1024)} MiB",
+                    code="claude_code.output_too_large",
+                ) from exc
             if not line:
                 break
             text = line.decode("utf-8", errors="replace").strip()

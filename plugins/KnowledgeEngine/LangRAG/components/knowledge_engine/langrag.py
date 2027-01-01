@@ -21,7 +21,7 @@ from langbot_plugin.api.entities.builtin.rag import (
 
 from .parser import FileParser
 from .utils import config_bool
-from .query_rewrite import expand_query_keywords, retrieve_with_rewrite, search_with_fallback
+from .query_rewrite import distance_sort_key, expand_query_keywords, retrieve_with_rewrite, search_with_fallback
 from .rerank import llm_rerank, model_rerank
 from .strategies import ChunkStrategy, get_strategy
 from components.observability.telemetry import add_stage_duration, hash_text, telemetry
@@ -947,13 +947,7 @@ class LangRAG(KnowledgeEngine):
                                     distance *= 0.9
                             res["distance"] = distance
                     # Re-sort by distance (lower is better) after weighting
-                    results.sort(
-                        key=lambda r: (
-                            r.get("distance")
-                            if isinstance(r.get("distance"), (int, float))
-                            else float("inf")
-                        )
-                    )
+                    results.sort(key=distance_sort_key)
                 add_stage_duration(
                     stage_durations,
                     "heading_weight",
@@ -999,12 +993,9 @@ class LangRAG(KnowledgeEngine):
                 if context_after:
                     text_parts.append(f"[Following Context]\n{context_after}")
                 rendered_text = "\n\n".join(text_parts)
-                raw_score = res.get("score")
                 distance = res.get("distance")
-                if distance is None and raw_score is not None:
-                    # Compatibility with older hosts that incorrectly returned
-                    # distance under the score field.
-                    distance = raw_score
+                if distance is None:
+                    raise ValueError("Search result is missing the required distance")
 
                 doc_name = meta.get("document_name", "")
                 page = meta.get("page")
@@ -1035,7 +1026,7 @@ class LangRAG(KnowledgeEngine):
                         id=res["id"],
                         content=[content_entry],
                         metadata=meta,
-                        score=raw_score,
+                        score=res.get("score"),
                         distance=distance,
                     )
                 )

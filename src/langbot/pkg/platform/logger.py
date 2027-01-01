@@ -7,7 +7,7 @@ import mimetypes
 import time
 import enum
 import pydantic
-import traceback
+import logging
 import uuid
 
 from ..api.http.context import ExecutionContext
@@ -65,6 +65,7 @@ MAX_LOG_COUNT = 200
 DELETE_COUNT_PER_TIME = 50
 MAX_PENDING_IMAGE_DELETES = 500
 MAX_LOG_TEXT_CHARS = 20000
+_next_failure_warning = 0.0
 
 
 class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
@@ -99,36 +100,14 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
     async def get_logs(self, from_seq_id: int, max_count: int) -> typing.Tuple[list[EventLog], int]:
         """Return up to ``max_count`` historical logs ending at ``from_seq_id``."""
         logs = list(self.logs)
-        if len(logs) == 0:
-            return [], 0
-
-        if from_seq_id <= -1:
-            from_seq_id = logs[-1].seq_id
-
-        min_seq_id_in_logs = logs[0].seq_id
-        max_seq_id_in_logs = logs[-1].seq_id
-
-        if from_seq_id < min_seq_id_in_logs:  # Requested range was already evicted
+        if not logs or max_count <= 0:
             return [], len(logs)
+        if from_seq_id < 0:
+            return logs[-max_count:], len(logs)
 
-        if (
-            from_seq_id > max_seq_id_in_logs and from_seq_id - max_count > max_seq_id_in_logs
-        ):  # Requested range has not been generated yet
-            return [], len(logs)
-
-        end_index = 1
-
-        for i, log in enumerate(logs):
-            if log.seq_id >= from_seq_id:
-                end_index = i + 1
-                break
-
-        start_index = max(0, end_index - max_count)
-
-        if max_count > 0:
-            return logs[start_index:end_index], len(logs)
-        else:
-            return [], len(logs)
+        # After an adapter restart a client's cursor may be ahead of the newest entry.
+        first_seq_id = from_seq_id - max_count + 1
+        return [log for log in logs if first_seq_id <= log.seq_id <= from_seq_id], len(logs)
 
     @staticmethod
     async def _read_image_bytes(img: platform_message.Image) -> tuple[bytes, str]:
@@ -240,11 +219,16 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
             if evicted_image_keys:
                 await self._delete_image_keys(evicted_image_keys)
 
-        except Exception as e:
+        except Exception as exc:
             if not no_throw:
-                raise e
-            else:
-                traceback.print_exc()
+                raise
+            # Many adapters may encounter the same storage outage at boot.
+            # Suppress repeats across bots and never log image data or URLs.
+            global _next_failure_warning
+            now = time.monotonic()
+            if now >= _next_failure_warning:
+                _next_failure_warning = now + 60
+                logging.getLogger(__name__).warning('Could not save platform event log (%s)', type(exc).__name__)
 
     async def info(
         self,

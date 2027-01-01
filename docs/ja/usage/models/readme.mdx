@@ -19,6 +19,8 @@ LangBot Modelsは、LangBotが公式に提供するモデルサービスです�
 
 ネイティブの **Anthropic** プロバイダでは、モデルのスキャンで利用可能な Claude のモデル ID を取得できます。ベース URL に `https://api.anthropic.com` を指定し、ワークスペースに紐づいた API キーを使用してください。
 
+**Moonshot**（中国版・国際版）、**Bailian**、**MiniMax**、**xAI** のデフォルト URL を使う場合は、`kimi-k2.5` のようにプロバイダが提供するモデル ID をそのまま入力してください。LangBot は各プロバイダの LiteLLM ネイティブチャットアダプターを使います。カスタムゲートウェイの URL や `/` を含むモデル ID には、引き続き OpenAI 互換 API を使います。埋め込みとリランキングの設定は変わりません。
+
 モデルはチャットによってメッセージ処理に使用されます。最初に設定したモデルがデフォルトチャットのモデルとして設定されます。
 
 ![arch](/images/zh/deploy/models/arch.png)

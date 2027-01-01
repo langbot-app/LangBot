@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { httpClient } from '@/app/infra/http';
+import { backendClient } from '@/app/infra/http';
 import { FeedbackRecord, FeedbackStats } from '../types/monitoring';
 import { parseUTCTimestamp } from '../utils/dateUtils';
 
@@ -80,7 +80,7 @@ export function useFeedbackData(params: UseFeedbackDataParams = {}) {
         queryParams.append('endTime', params.endTime);
       }
 
-      const result = await httpClient.get<RawFeedbackStats>(
+      const result = await backendClient.get<RawFeedbackStats>(
         `/api/v1/monitoring/feedback/stats?${queryParams.toString()}`,
       );
 
@@ -149,7 +149,7 @@ export function useFeedbackData(params: UseFeedbackDataParams = {}) {
         queryParams.append('offset', params.offset.toString());
       }
 
-      const result = await httpClient.get<{
+      const result = await backendClient.get<{
         feedback: RawFeedbackRecord[];
         total: number;
       }>(`/api/v1/monitoring/feedback?${queryParams.toString()}`);

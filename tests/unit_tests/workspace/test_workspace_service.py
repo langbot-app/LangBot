@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import threading
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 import sqlalchemy
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.bot import Bot
+from langbot.pkg.entity.persistence.mcp import MCPServer
+from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
+from langbot.pkg.entity.persistence.rag import KnowledgeBase
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.workspace import (
@@ -23,10 +28,9 @@ from langbot.pkg.entity.persistence.workspace import (
 )
 from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
-from langbot.pkg.persistence.tenant_uow import CrossScopeTransactionError
+from langbot.pkg.persistence.tenant_uow import CrossScopeTransactionError, PersistenceScope
 from langbot.pkg.workspace import (
     WorkspaceExecutionUnavailableError,
-    WorkspaceExecutionBinding,
     WorkspaceGenerationMismatchError,
     WorkspaceInvariantError,
     WorkspaceLimitExceededError,
@@ -36,6 +40,7 @@ from langbot.pkg.workspace import (
 )
 from langbot.pkg.workspace.identity import workspace_uuid_from_instance_id
 from langbot.pkg.workspace.policy import CloudWorkspacePolicy
+from langbot.pkg.workspace.startup import load_cloud_rows
 
 
 pytestmark = pytest.mark.asyncio
@@ -45,7 +50,8 @@ pytestmark = pytest.mark.asyncio
 async def workspace_test_context(tmp_path):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "workspace-service.db"}')
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        entities = (User, Workspace, WorkspaceMembership, WorkspaceExecutionState, WorkspaceMetadata)
+        await conn.run_sync(Base.metadata.create_all, tables=[entity.__table__ for entity in entities])
 
     persistence_mgr = SimpleNamespace(get_db_engine=lambda: engine)
     application = SimpleNamespace(persistence_mgr=persistence_mgr)
@@ -692,43 +698,155 @@ async def test_cloud_policy_never_creates_or_guesses_a_workspace(workspace_test_
     assert cloud_service.policy.multi_workspace_enabled is True
 
 
-async def test_startup_binding_snapshot_avoids_repeated_discovery():
-    service = WorkspaceService(
-        SimpleNamespace(persistence_mgr=SimpleNamespace()),
-        policy=CloudWorkspacePolicy(),
-        instance_uuid='instance-service-test',
-    )
-    binding = WorkspaceExecutionBinding(
-        instance_uuid='instance-service-test',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-        write_fenced=False,
-        state='active',
-    )
-    service._discover_active_execution_bindings = AsyncMock(return_value=[binding])
+@pytest.fixture
+async def cloud_directory(workspace_test_context):
+    original, sessions = workspace_test_context
+    engine = original.ap.persistence_mgr.get_db_engine()
+    async with engine.begin() as conn:
+        for entity in (Bot, MCPServer, LegacyPipeline, KnowledgeBase):
+            await conn.run_sync(entity.__table__.create)
 
-    assert await service.prime_startup_execution_bindings() == [binding]
-    assert await service.list_active_execution_bindings() == [binding]
-    assert await service.list_active_execution_bindings() == [binding]
-    service._discover_active_execution_bindings.assert_awaited_once()
+    async with sessions.begin() as session:
+        # Discovery should skip foreign, inactive and fenced execution states. A suspended
+        # directory entry is rejected only after a tenant reader validates its binding.
+        for index, name in enumerate(
+            ['west', 'east', 'north', 'south', 'fenced', 'inactive', 'foreign', 'suspended'], 1
+        ):
+            instance = 'peer' if name == 'foreign' else 'host'
+            session.add(
+                Workspace(
+                    uuid=name,
+                    instance_uuid=instance,
+                    name=name,
+                    slug=name,
+                    source=WorkspaceSource.CLOUD_PROJECTION.value,
+                    status='suspended' if name == 'suspended' else 'active',
+                )
+            )
+            session.add(
+                WorkspaceExecutionState(
+                    workspace_uuid=name,
+                    instance_uuid=instance,
+                    active_generation=index,
+                    source=WorkspaceExecutionSource.CLOUD.value,
+                    state='inactive' if name == 'inactive' else 'active',
+                    write_fenced=name == 'fenced',
+                )
+            )
+            session.add(WorkspaceMetadata(workspace_uuid=name, key='level', value=f'level-{name}'))
+            session.add(WorkspaceMetadata(workspace_uuid=name, key='unused', value='ignored'))
+        for key, workspace, enabled in [('alpha', 'west', True), ('beta', 'east', True), ('paused', 'east', False)]:
+            session.add(
+                Bot(
+                    uuid=key,
+                    workspace_uuid=workspace,
+                    name=key,
+                    description='',
+                    adapter='local',
+                    adapter_config={},
+                    enable=enabled,
+                )
+            )
+        session.add(MCPServer(uuid='search', workspace_uuid='west', name='search', mode='remote', enable=True))
 
+    class Directory:
+        ready = True
+
+        def require_ready(self):
+            if not self.ready:
+                raise RuntimeError('Cloud directory projection is stale')
+
+    app = SimpleNamespace(
+        deployment=SimpleNamespace(multi_workspace_enabled=True),
+        directory_projection_service=Directory(),
+        logger=logging.getLogger(__name__),
+    )
+    manager = app.persistence_mgr = PersistenceManager(app)
+    manager.db = SimpleNamespace(get_engine=lambda: engine)
+    manager.mode = PersistenceMode.CLOUD_RUNTIME
+    service = app.workspace_service = WorkspaceService(app, policy=CloudWorkspacePolicy(), instance_uuid='host')
+    return service, sessions
+
+
+async def test_startup_reads_each_eligible_workspace_once_with_bounded_concurrency(cloud_directory, monkeypatch):
+    service, _ = cloud_directory
+    manager = service.ap.persistence_mgr
+    tenant = manager.tenant_uow
+    opened = []
+    active = set()
+    peak = 0
+
+    @contextlib.asynccontextmanager
+    async def observe(workspace):
+        nonlocal peak
+        assert manager.current_scope() is None
+        async with tenant(workspace) as uow:
+            opened.append(workspace)
+            active.add(workspace)
+            peak = max(peak, len(active))
+            try:
+                await asyncio.sleep(0)
+                yield uow
+            finally:
+                active.remove(workspace)
+
+    monkeypatch.setattr(manager, 'tenant_uow', observe)
+    expected = ['east', 'north', 'south', 'suspended', 'west']
+    assert await service.list_active_execution_workspace_uuids() == expected
+    assert not opened
+    data = await service.prime_startup_execution_bindings(metadata_keys=('level',))
+    assert [(b.workspace_uuid, b.placement_generation) for b in data.bindings] == [
+        ('east', 2),
+        ('north', 3),
+        ('south', 4),
+        ('west', 1),
+    ]
+    assert data.metadata == {name: {'level': f'level-{name}'} for name in ('west', 'east', 'north', 'south')}
+    assert await service.list_active_execution_bindings() == data.bindings
+    assert sorted(opened) == expected
+    assert not active and 1 < peak <= 4
+
+
+async def test_startup_consumers_switch_to_fresh_rows_after_release(cloud_directory):
+    service, sessions = cloud_directory
+    await service.prime_startup_execution_bindings(metadata_keys=())
+    seen = []
+
+    async def consume(binding, rows):
+        assert service.ap.persistence_mgr.current_scope() == PersistenceScope.workspace(binding.workspace_uuid)
+        seen.extend((binding.workspace_uuid, row.uuid) for row in rows)
+
+    async with sessions.begin() as session:
+        (await session.get(WorkspaceExecutionState, 'west')).write_fenced = True
+        (await session.get(Bot, 'paused')).enable = True
+    await load_cloud_rows(service.ap, Bot, consume)
+    assert sorted(seen) == [('east', 'beta'), ('west', 'alpha')]
+    seen.clear()
+    await load_cloud_rows(service.ap, MCPServer, consume)
+    assert seen == [('west', 'search')]
     service.release_startup_execution_bindings()
-    assert await service.list_active_execution_bindings() == [binding]
-    assert service._discover_active_execution_bindings.await_count == 2
+    seen.clear()
+    await load_cloud_rows(service.ap, Bot, consume)
+    assert sorted(seen) == [('east', 'beta'), ('east', 'paused')]
+    assert [b.workspace_uuid for b in await service.list_active_execution_bindings()] == ['east', 'north', 'south']
 
 
-async def test_active_workspace_uuids_are_listed_without_validating_each_tenant():
-    result = Mock()
-    result.scalars.return_value.all.return_value = ['ws-a', 'ws-b']
-    service = WorkspaceService(
-        SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=AsyncMock(return_value=result))),
-        policy=CloudWorkspacePolicy(),
-        instance_uuid='instance-service-test',
-    )
-    service._require_directory_projection = Mock()
-    service.get_execution_binding = AsyncMock()
+async def test_startup_snapshot_is_not_published_when_directory_goes_stale(cloud_directory, monkeypatch):
+    service, sessions = cloud_directory
+    # With no remaining reader, only the final readiness check can reject an expired snapshot.
+    async with sessions.begin() as session:
+        await session.execute(sqlalchemy.update(WorkspaceExecutionState).values(state='inactive'))
+    manager = service.ap.persistence_mgr
+    directory = service.ap.directory_projection_service
+    discover = manager.instance_discovery_uow
 
-    assert await service.list_active_execution_workspace_uuids() == ['ws-a', 'ws-b']
+    @contextlib.asynccontextmanager
+    async def expire(instance):
+        async with discover(instance) as uow:
+            yield uow
+        directory.ready = False
 
-    service._require_directory_projection.assert_called_once()
-    service.get_execution_binding.assert_not_awaited()
+    monkeypatch.setattr(manager, 'instance_discovery_uow', expire)
+    with pytest.raises(WorkspaceExecutionUnavailableError, match='projection is stale'):
+        await service.prime_startup_execution_bindings(metadata_keys=())
+    assert service.startup_data is None

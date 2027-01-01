@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { useCurrentWorkspace } from '@/app/infra/http';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 
 type AuthenticatedResourceState = {
@@ -47,7 +46,7 @@ export function useAuthenticatedPluginAsset(
     let active = true;
     let objectURL = '';
     setResource({ key: resourceKey, url: '', error: false });
-    httpClient
+    backendClient
       // Pin the Workspace this render resolved. The interceptor would otherwise
       // read the global uuid at send time, which can already be the next
       // Workspace while this effect still belongs to the previous one.

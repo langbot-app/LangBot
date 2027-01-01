@@ -36,6 +36,8 @@ LangBot Models 是 LangBot 官方提供的模型服务。当您使用 LangBot Sp
 
 使用原生 **Anthropic** 供应商时，可以通过**扫描模型**查找可用的 Claude 模型 ID。基础 URL 填写 `https://api.anthropic.com`，并使用绑定到工作区的 API 密钥。
 
+使用 **Moonshot**（国内站或国际站）、**阿里云百炼**、**MiniMax** 或 **xAI** 的默认地址时，请直接填写供应商提供的模型 ID，例如 `kimi-k2.5`。LangBot 会使用对应的 LiteLLM 原生对话适配器。自定义网关地址或包含 `/` 的模型 ID 仍走 OpenAI 兼容接口。嵌入和重排序配置不变。
+
 对话模型将被聊天用于处理消息，您配置的第一个模型将被设置为默认聊天的模型。
 
 ![arch](/images/zh/deploy/models/arch.png)

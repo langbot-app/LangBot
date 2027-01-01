@@ -1,7 +1,11 @@
 import { spaceLink } from '@/lib/space-link';
 import { useState, useEffect } from 'react';
 import { Plus, Boxes } from 'lucide-react';
-import { httpClient, systemInfo } from '@/app/infra/http/HttpClient';
+import {
+  backendClient,
+  systemInfo,
+  useCurrentWorkspace,
+} from '@/app/infra/http';
 import { ModelProvider, ReasoningConfig } from '@/app/infra/entities/api';
 import {
   Dialog,
@@ -27,7 +31,6 @@ import {
 } from './types';
 import { CustomApiError } from '@/app/infra/entities/common';
 import { PanelBody, SettingsEmpty } from '../settings-dialog/panel-layout';
-import { useCurrentWorkspace } from '@/app/infra/http';
 import type { WorkspaceSpaceBilling } from '@/app/infra/entities/workspace';
 import { useLangBotModelAvailability } from '../model-availability/useLangBotModelAvailability';
 
@@ -143,7 +146,7 @@ export default function ModelsPanel({
 
   async function loadWorkspaceBilling() {
     try {
-      setSpaceBilling(await httpClient.getWorkspaceSpaceBilling());
+      setSpaceBilling(await backendClient.getWorkspaceSpaceBilling());
     } catch {
       setSpaceBilling(null);
     }
@@ -151,7 +154,7 @@ export default function ModelsPanel({
 
   async function loadProviders() {
     try {
-      const resp = await httpClient.getModelProviders();
+      const resp = await backendClient.getModelProviders();
       setProviders(resp.providers);
       setProvidersLoaded(true);
     } catch (err) {
@@ -162,7 +165,7 @@ export default function ModelsPanel({
 
   async function loadRequesterSupportTypes() {
     try {
-      const resp = await httpClient.getProviderRequesters();
+      const resp = await backendClient.getProviderRequesters();
       const map: Record<string, string[]> = {};
       for (const r of resp.requesters) {
         map[r.name] = r.spec?.support_type ?? [];
@@ -182,11 +185,11 @@ export default function ModelsPanel({
     try {
       const [llmResp, embeddingResp, rerankResp, asrResp, ttsResp] =
         await Promise.all([
-          httpClient.getProviderLLMModels(providerUuid),
-          httpClient.getProviderEmbeddingModels(providerUuid),
-          httpClient.getProviderRerankModels(providerUuid),
-          httpClient.getProviderASRModels(providerUuid),
-          httpClient.getProviderTTSModels(providerUuid),
+          backendClient.getProviderLLMModels(providerUuid),
+          backendClient.getProviderEmbeddingModels(providerUuid),
+          backendClient.getProviderRerankModels(providerUuid),
+          backendClient.getProviderASRModels(providerUuid),
+          backendClient.getProviderTTSModels(providerUuid),
         ]);
       setProviderModels((prev) => ({
         ...prev,
@@ -238,7 +241,7 @@ export default function ModelsPanel({
 
   async function handleDeleteProvider(providerId: string) {
     try {
-      await httpClient.deleteModelProvider(providerId);
+      await backendClient.deleteModelProvider(providerId);
       toast.success(t('models.providerDeleted'));
       loadProviders();
     } catch (err) {
@@ -250,7 +253,8 @@ export default function ModelsPanel({
     try {
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
-      const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
+      const response =
+        await backendClient.getSpaceBindAuthorizeUrl(redirectUri);
       window.location.href = spaceLink(response.authorize_url, 'models');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
@@ -275,7 +279,7 @@ export default function ModelsPanel({
       const extraArgsObj = convertExtraArgsToObject(extraArgs);
 
       if (modelType === 'llm') {
-        await httpClient.createProviderLLMModel({
+        await backendClient.createProviderLLMModel({
           name,
           provider_uuid: providerUuid,
           abilities,
@@ -287,25 +291,25 @@ export default function ModelsPanel({
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'embedding') {
-        await httpClient.createProviderEmbeddingModel({
+        await backendClient.createProviderEmbeddingModel({
           name,
           provider_uuid: providerUuid,
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'rerank') {
-        await httpClient.createProviderRerankModel({
+        await backendClient.createProviderRerankModel({
           name,
           provider_uuid: providerUuid,
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'asr') {
-        await httpClient.createProviderASRModel({
+        await backendClient.createProviderASRModel({
           name,
           provider_uuid: providerUuid,
           extra_args: extraArgsObj,
         } as never);
       } else {
-        await httpClient.createProviderTTSModel({
+        await backendClient.createProviderTTSModel({
           name,
           provider_uuid: providerUuid,
           extra_args: extraArgsObj,
@@ -326,7 +330,10 @@ export default function ModelsPanel({
     modelType?: ModelType,
   ): Promise<ScanModelsResult> {
     try {
-      const resp = await httpClient.scanProviderModels(providerUuid, modelType);
+      const resp = await backendClient.scanProviderModels(
+        providerUuid,
+        modelType,
+      );
       return {
         models: resp.models,
         debug: resp.debug,
@@ -349,7 +356,7 @@ export default function ModelsPanel({
       for (const item of models) {
         const effectiveType = item.model.type || modelType;
         if (effectiveType === 'llm') {
-          await httpClient.createProviderLLMModel({
+          await backendClient.createProviderLLMModel({
             name: item.model.name,
             provider_uuid: providerUuid,
             abilities: item.abilities,
@@ -358,25 +365,25 @@ export default function ModelsPanel({
             extra_args: {},
           } as never);
         } else if (effectiveType === 'embedding') {
-          await httpClient.createProviderEmbeddingModel({
+          await backendClient.createProviderEmbeddingModel({
             name: item.model.name,
             provider_uuid: providerUuid,
             extra_args: {},
           } as never);
         } else if (effectiveType === 'rerank') {
-          await httpClient.createProviderRerankModel({
+          await backendClient.createProviderRerankModel({
             name: item.model.name,
             provider_uuid: providerUuid,
             extra_args: {},
           } as never);
         } else if (effectiveType === 'asr') {
-          await httpClient.createProviderASRModel({
+          await backendClient.createProviderASRModel({
             name: item.model.name,
             provider_uuid: providerUuid,
             extra_args: {},
           } as never);
         } else {
-          await httpClient.createProviderTTSModel({
+          await backendClient.createProviderTTSModel({
             name: item.model.name,
             provider_uuid: providerUuid,
             extra_args: {},
@@ -415,7 +422,7 @@ export default function ModelsPanel({
       const extraArgsObj = convertExtraArgsToObject(extraArgs);
 
       if (modelType === 'llm') {
-        await httpClient.updateProviderLLMModel(modelId, {
+        await backendClient.updateProviderLLMModel(modelId, {
           name,
           provider_uuid: providerUuid,
           abilities,
@@ -427,25 +434,25 @@ export default function ModelsPanel({
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'embedding') {
-        await httpClient.updateProviderEmbeddingModel(modelId, {
+        await backendClient.updateProviderEmbeddingModel(modelId, {
           name,
           provider_uuid: providerUuid,
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'rerank') {
-        await httpClient.updateProviderRerankModel(modelId, {
+        await backendClient.updateProviderRerankModel(modelId, {
           name,
           provider_uuid: providerUuid,
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'asr') {
-        await httpClient.updateProviderASRModel(modelId, {
+        await backendClient.updateProviderASRModel(modelId, {
           name,
           provider_uuid: providerUuid,
           extra_args: extraArgsObj,
         } as never);
       } else {
-        await httpClient.updateProviderTTSModel(modelId, {
+        await backendClient.updateProviderTTSModel(modelId, {
           name,
           provider_uuid: providerUuid,
           extra_args: extraArgsObj,
@@ -468,15 +475,15 @@ export default function ModelsPanel({
   ) {
     try {
       if (modelType === 'llm') {
-        await httpClient.deleteProviderLLMModel(modelId);
+        await backendClient.deleteProviderLLMModel(modelId);
       } else if (modelType === 'embedding') {
-        await httpClient.deleteProviderEmbeddingModel(modelId);
+        await backendClient.deleteProviderEmbeddingModel(modelId);
       } else if (modelType === 'rerank') {
-        await httpClient.deleteProviderRerankModel(modelId);
+        await backendClient.deleteProviderRerankModel(modelId);
       } else if (modelType === 'asr') {
-        await httpClient.deleteProviderASRModel(modelId);
+        await backendClient.deleteProviderASRModel(modelId);
       } else {
-        await httpClient.deleteProviderTTSModel(modelId);
+        await backendClient.deleteProviderTTSModel(modelId);
       }
       toast.success(t('models.deleteSuccess'));
       loadProviderModels(providerUuid, true);
@@ -510,7 +517,7 @@ export default function ModelsPanel({
       };
 
       if (modelType === 'llm') {
-        await httpClient.testLLMModel('_', {
+        await backendClient.testLLMModel('_', {
           uuid: '',
           name,
           provider_uuid: providerUuid,
@@ -520,7 +527,7 @@ export default function ModelsPanel({
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'embedding') {
-        await httpClient.testEmbeddingModel('_', {
+        await backendClient.testEmbeddingModel('_', {
           uuid: '',
           name,
           provider_uuid: providerUuid,
@@ -528,7 +535,7 @@ export default function ModelsPanel({
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'rerank') {
-        await httpClient.testRerankModel('_', {
+        await backendClient.testRerankModel('_', {
           uuid: '',
           name,
           provider_uuid: providerUuid,
@@ -536,7 +543,7 @@ export default function ModelsPanel({
           extra_args: extraArgsObj,
         } as never);
       } else if (modelType === 'asr') {
-        await httpClient.testASRModel('_', {
+        await backendClient.testASRModel('_', {
           uuid: '',
           name,
           provider_uuid: providerUuid,
@@ -544,7 +551,7 @@ export default function ModelsPanel({
           extra_args: extraArgsObj,
         } as never);
       } else {
-        await httpClient.testTTSModel('_', {
+        await backendClient.testTTSModel('_', {
           uuid: '',
           name,
           provider_uuid: providerUuid,

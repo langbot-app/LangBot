@@ -41,6 +41,8 @@ cd docs && npm ci && npm run dev
 
 For fast feedback, run `python3 tools/ci_core_tests.py suggest --base origin/master` from the repo root (use the actual PR base, or `--paths <files...>`). Choose the smallest check that exercises the requested behavior. The [focused test map](tests/README.md#find-a-focused-test-for-a-change) links runnable examples for `mock_llm`, `local_agent`, `qa_runner`, retrieval and Docker Box. Check request sequences, tool calls or persisted state alongside the reply.
 
+Choose tests by the failure a user or caller would observe. Prefer a focused integration through the real service or SDK for behavior spanning modules. Keep unit tests for independent rules and browser tests for interactions that need the UI. Control external models and platforms at their boundary. Avoid tests that pin private calls, source spelling, or an internal data structure. Use coverage to locate risks. A missing line alone does not justify a case. When replacing overlapping tests, [check their marginal value](dev-docs/TEST_EFFECTIVENESS.md#reviewing-overlapping-tests) and preserve regressions.
+
 For LocalAgent, LangRAG, scheduled conversations and message adapters, inspect the suggested `invariants`. Check one nearby case and record the observable result, the detecting test and any unverified scope. See the [test effectiveness pilot](dev-docs/TEST_EFFECTIVENESS.md) for advisory fault replays and survivor triage.
 
 For an existing full-stack behavior, [list and run one case](tools/README.md#run-one-regression-case). Read `regression_report diagnose` JSON for failures and replay commands. A single case covers only that behavior. Run the affected [acceptance paths](#before-merge-acceptance) before recommending merge.

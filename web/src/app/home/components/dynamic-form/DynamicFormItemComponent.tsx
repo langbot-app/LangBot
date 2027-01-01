@@ -25,7 +25,7 @@ import { Switch } from '@/components/ui/switch';
 import { ControllerRenderProps } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { useEffect, useState } from 'react';
-import { httpClient, systemInfo, userInfo } from '@/app/infra/http';
+import { backendClient, systemInfo, userInfo } from '@/app/infra/http';
 import { MODEL_CONFIGURATION_CHANGED } from '@/app/infra/http/modelConfigEvents';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import {
@@ -208,7 +208,7 @@ export default function DynamicFormItemComponent({
   );
 
   const fetchLlmModels = () => {
-    httpClient
+    backendClient
       .getProviderLLMModels()
       .then((resp) => {
         setLlmModels(resp.models.filter(hasUsableUuid));
@@ -219,7 +219,7 @@ export default function DynamicFormItemComponent({
   };
 
   const fetchEmbeddingModels = () => {
-    httpClient
+    backendClient
       .getProviderEmbeddingModels()
       .then((resp) => {
         setEmbeddingModels(resp.models.filter(hasUsableUuid));
@@ -230,7 +230,7 @@ export default function DynamicFormItemComponent({
   };
 
   const fetchRerankModels = () => {
-    httpClient
+    backendClient
       .getProviderRerankModels()
       .then((resp) => {
         setRerankModels(resp.models.filter(hasUsableUuid));
@@ -241,7 +241,7 @@ export default function DynamicFormItemComponent({
   };
 
   const fetchAsrModels = () => {
-    httpClient
+    backendClient
       .getProviderASRModels()
       .then((resp) => {
         setAsrModels(resp.models.filter(hasUsableUuid));
@@ -252,7 +252,7 @@ export default function DynamicFormItemComponent({
   };
 
   const fetchTtsModels = () => {
-    httpClient
+    backendClient
       .getProviderTTSModels()
       .then((resp) => {
         setTtsModels(resp.models.filter(hasUsableUuid));
@@ -283,7 +283,7 @@ export default function DynamicFormItemComponent({
 
     try {
       setUploading(true);
-      const response = await httpClient.uploadPluginConfigFile(file);
+      const response = await backendClient.uploadPluginConfigFile(file);
       toast.success(t('plugins.fileUpload.success'));
 
       // 通知父组件文件已上传
@@ -311,7 +311,7 @@ export default function DynamicFormItemComponent({
     try {
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
-      httpClient
+      backendClient
         .getSpaceBindAuthorizeUrl(redirectUri)
         .then((response) => {
           window.location.href = spaceLink(
@@ -372,7 +372,7 @@ export default function DynamicFormItemComponent({
       config.type === DynamicFormItemType.KNOWLEDGE_BASE_SELECTOR ||
       config.type === DynamicFormItemType.KNOWLEDGE_BASE_MULTI_SELECTOR
     ) {
-      httpClient
+      backendClient
         .getKnowledgeBases()
         .then((resp) => {
           setKnowledgeBases(resp.bases.filter(hasUsableUuid));
@@ -385,7 +385,7 @@ export default function DynamicFormItemComponent({
 
   useEffect(() => {
     if (config.type === DynamicFormItemType.BOT_SELECTOR) {
-      httpClient
+      backendClient
         .getBots()
         .then((resp) => {
           setBots(resp.bots.filter(hasUsableUuid));
@@ -398,7 +398,7 @@ export default function DynamicFormItemComponent({
 
   useEffect(() => {
     if (config.type === DynamicFormItemType.TOOLS_SELECTOR) {
-      httpClient
+      backendClient
         .getTools()
         .then((resp) => {
           setTools(resp.tools);

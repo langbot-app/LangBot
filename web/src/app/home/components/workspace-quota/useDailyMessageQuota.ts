@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
-import { useCurrentWorkspace } from '@/app/infra/http';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { useCurrentWorkspace, backendClient } from '@/app/infra/http';
 import type { MessageQuota } from '@/app/infra/entities/workspace';
 
 import { uiLocale } from '@/i18n/locale';
@@ -54,7 +53,7 @@ export function useDailyMessageQuota(): DailyMessageQuotaState {
 
   const refresh = useCallback(() => {
     if (!cloud) return;
-    httpClient
+    backendClient
       .getMessageQuota()
       .then((next) => {
         setQuota(next);

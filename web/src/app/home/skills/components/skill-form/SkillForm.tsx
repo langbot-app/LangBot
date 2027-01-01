@@ -25,7 +25,7 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { Skill } from '@/app/infra/entities/api';
 import { toast } from 'sonner';
 
@@ -294,7 +294,7 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
     setLoading(true);
     onLoadingChange?.(true);
     try {
-      const result = await httpClient.listSkillFiles(skillName, '.');
+      const result = await backendClient.listSkillFiles(skillName, '.');
       setRootEntries(result.entries);
     } catch (error) {
       setFilesFailed(true);
@@ -314,7 +314,7 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
         return newMap;
       });
       try {
-        const result = await httpClient.listSkillFiles(skillName, dirPath);
+        const result = await backendClient.listSkillFiles(skillName, dirPath);
         setDirContents((prev) => {
           const newMap = new Map(prev);
           newMap.set(dirPath, result.entries);
@@ -358,7 +358,7 @@ const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileTree(
   const handleFileClick = async (filePath: string) => {
     setSelectedPath(filePath);
     try {
-      const result = await httpClient.readSkillFile(skillName, filePath);
+      const result = await backendClient.readSkillFile(skillName, filePath);
       onFileSelect(filePath, result.content);
     } catch (error) {
       console.error('Failed to read file:', error);
@@ -614,7 +614,7 @@ export default function SkillForm({
       setInitialDataLoaded(false);
       setLoadFailed(false);
       try {
-        const resp = await httpClient.getSkill(skillName);
+        const resp = await backendClient.getSkill(skillName);
         setSkill(resp.skill);
         setSelectedFile('SKILL.md');
         setFileContent(resp.skill.instructions || '');
@@ -716,7 +716,7 @@ export default function SkillForm({
       const zipFile = new File([zipBlob], `${packageName}.zip`, {
         type: 'application/zip',
       });
-      const resp = await httpClient.previewSkillInstallFromUpload(zipFile);
+      const resp = await backendClient.previewSkillInstallFromUpload(zipFile);
       const preview = (resp.skills?.[0] ?? null) as PreviewSkill | null;
       if (!preview) {
         toast.error(t('skills.noSkillMdInDirectory'));
@@ -772,7 +772,7 @@ export default function SkillForm({
 
     setInstallingDirectory(true);
     try {
-      const resp = await httpClient.installSkillFromUpload(directoryZipFile);
+      const resp = await backendClient.installSkillFromUpload(directoryZipFile);
       toast.success(t('skills.installSuccess'));
       onNewSkillCreated(
         resp.skills[0]?.name || directoryPreview?.name || directorySourceName,
@@ -825,7 +825,7 @@ export default function SkillForm({
 
     try {
       if (initSkillName) {
-        const resp = await httpClient.updateSkill(initSkillName, {
+        const resp = await backendClient.updateSkill(initSkillName, {
           ...baseSkillData,
           base_revision: skill.revision || '',
         });
@@ -837,7 +837,7 @@ export default function SkillForm({
           ...baseSkillData,
           package_root: skill.package_root || '',
         };
-        const resp = await httpClient.createSkill(skillData);
+        const resp = await backendClient.createSkill(skillData);
         toast.success(t('skills.createSuccess'));
         onNewSkillCreated(resp.skill.name);
       }

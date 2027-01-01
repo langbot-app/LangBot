@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import sqlalchemy as sa
 from langbot_plugin.entities.io.context import InstallationBinding, PluginExecutionMode
 from langbot_plugin.runtime.plugin.mgr import PluginInstallSource
 
@@ -21,16 +22,18 @@ from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.application.contracts import ApplicationAPIException
 from langbot.pkg.api.application.plugin_capabilities import LEGACY_CAPABILITIES
+from langbot.pkg.entity.persistence.bstorage import BinaryStorage
+from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.plugin.connector import (
-    _PluginInstallationSnapshot,
     PluginInstallationFailedError,
     PluginInstallationDesiredState,
     PluginRuntimeConnector,
 )
+from langbot.pkg.workspace.service import WorkspaceService
 from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError, PluginTombstonedError
 
 
-def connection_result_connector(execute_async: AsyncMock) -> PluginRuntimeConnector:
+def connection_result_connector(execute_async) -> PluginRuntimeConnector:
     app = SimpleNamespace(
         instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
         deployment=SimpleNamespace(mode='cloud'),
@@ -144,11 +147,16 @@ def shared_connector(
                     return binding
         raise AssertionError(f'unexpected Workspace {workspace_uuid}')
 
+    projection = iter(projected_bindings)
+
+    async def read_active_workspaces(read):
+        return [await read(binding) for binding in next(projection)]
+
     app = SimpleNamespace(
         instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
         deployment=SimpleNamespace(mode='cloud'),
         workspace_service=SimpleNamespace(
-            list_active_execution_bindings=AsyncMock(side_effect=projected_bindings),
+            read_active_workspaces=read_active_workspaces,
             get_execution_binding=AsyncMock(side_effect=get_execution_binding),
         ),
         persistence_mgr=SimpleNamespace(tenant_uow=None),
@@ -159,57 +167,65 @@ def shared_connector(
     return connector
 
 
-def durable_upgrade_setup():
-    package = plugin_package(permissions={'workspace_operations': [], 'capabilities': ['models.invoke']})
-    old_package = b'old-plugin-package'
-    digest = hashlib.sha256(package).hexdigest()
-    old_digest = hashlib.sha256(old_package).hexdigest()
-    execution_context = ExecutionContext(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
+PERMISSIONS = {'workspace_operations': [], 'capabilities': ['models.invoke']}
+OLD_PACKAGE = b'old-plugin-package'
+OLD_DIGEST = hashlib.sha256(OLD_PACKAGE).hexdigest()
+
+
+@pytest.fixture
+async def installation(plugin_db):
+    # Use the connection API used by the tenant unit of work, including Row and scalar results.
+    db = await plugin_db.connection()
+    connector = connection_result_connector(db.execute)
+    connector.ap.application_api = ApplicationAPI(connector.ap)
+    context = ExecutionContext(
+        instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=3, query_uuid='install'
     )
-    binding = InstallationBinding(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-        installation_uuid='00000000-0000-4000-8000-000000000001',
-        runtime_revision=2,
-        artifact_digest=digest,
-    )
-    previous_snapshot = _PluginInstallationSnapshot(
-        installation_uuid=binding.installation_uuid,
-        runtime_revision=1,
-        artifact_digest=old_digest,
-        install_source='local',
-        install_info={'_artifact_storage': 'tenant_binary_storage_v1'},
-        enabled=True,
-        permission_declaration={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        permission_grants={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        permission_snapshot={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        previous_was_durable=True,
-    )
-    app = SimpleNamespace(
-        instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
-        deployment=SimpleNamespace(mode='cloud'),
-        logger=Mock(),
-    )
-    app.application_api = ApplicationAPI(app)
-    connector = PluginRuntimeConnector(app, AsyncMock())
+    connector.ap.workspace_service = SimpleNamespace(get_execution_binding=AsyncMock(return_value=context))
     connector.handler = runtime_handler()
-    connector._current_execution_context = AsyncMock(return_value=execution_context)
-    connector._inspect_plugin_package = Mock(return_value=('author', 'plugin'))
-    connector._store_artifact_package = AsyncMock()
-    connector._persist_installation_package = AsyncMock(return_value=(binding, previous_snapshot, True))
-    connector._setting_for_plugin = AsyncMock(return_value=(execution_context, SimpleNamespace(enabled=True)))
-    connector._load_artifact_package = AsyncMock(return_value=old_package)
-    connector._restore_installation_snapshot = AsyncMock()
-    connector._apply_desired_state = AsyncMock()
     connector._wait_for_installed_plugin_ready = AsyncMock()
-    connector._delete_artifact_if_unreferenced = AsyncMock()
-    connector._refresh_runner_registry = AsyncMock()
-    mock_archive_admission(connector, digest)
-    return connector, execution_context, binding, previous_snapshot, package, old_package, digest, old_digest
+    await connector.require_workspace_context(context)
+    return connector, context, db
+
+
+async def installed_setting(db):
+    return (await db.execute(sa.select(PluginSetting).where(PluginSetting.workspace_uuid == 'workspace-a'))).one()
+
+
+async def packages(db):
+    result = await db.execute(
+        sa.select(BinaryStorage.owner, BinaryStorage.value).where(BinaryStorage.workspace_uuid == 'workspace-a')
+    )
+    return {row.owner: row.value for row in result}
+
+
+async def seed_installation(installation, *, package=OLD_PACKAGE, **overrides):
+    connector, context, db = installation
+    digest = hashlib.sha256(package).hexdigest()
+    await connector._store_artifact_package(context, digest, package)
+    row = {
+        'workspace_uuid': context.workspace_uuid,
+        'plugin_author': 'author',
+        'plugin_name': 'plugin',
+        'artifact_digest': digest,
+        'runtime_revision': 1,
+        'enabled': True,
+        'priority': 7,
+        'config': {'keep': 'this'},
+        'permission_declaration': PERMISSIONS,
+        'permission_grants': PERMISSIONS,
+        'permission_snapshot': PERMISSIONS,
+        'install_source': 'local',
+        'install_info': {'_artifact_storage': 'tenant_binary_storage_v1', 'marker': 'old'},
+        **overrides,
+    }
+    await db.execute(sa.insert(PluginSetting).values(**row))
+    return await installed_setting(db)
+
+
+async def install_certified(connector, package):
+    mock_archive_admission(connector, hashlib.sha256(package).hexdigest())
+    await connector.install_plugin(PluginInstallSource.LOCAL, {'plugin_file': package})
 
 
 @pytest.mark.asyncio
@@ -391,11 +407,24 @@ async def test_shared_reconcile_reads_each_workspace_in_one_tenant_transaction_a
         max_active = max(max_active, len(active))
         try:
             await asyncio.sleep(0)
-            yield SimpleNamespace()
+            yield SimpleNamespace(session=workspace_uuid)
         finally:
             active.discard(workspace_uuid)
 
+    async def validate(workspace, *, session):
+        assert workspace == session and workspace in active
+        return execution_binding(workspace)
+
+    async def load(context):
+        assert context.workspace_uuid in active
+        return settings[context.workspace_uuid]
+
     connector.ap.persistence_mgr = SimpleNamespace(tenant_uow=tenant_uow)
+    service = WorkspaceService(connector.ap)
+    service._discover_active_workspace_uuids = AsyncMock(return_value=workspaces)
+    service.get_execution_binding = validate
+    connector.ap.workspace_service = service
+    connector._load_workspace_settings = load
     handler = runtime_handler()
     connector.handler = handler
     await connector._prepare_connected_runtime()
@@ -464,60 +493,39 @@ async def test_oss_upgrade_keeps_legacy_data_plugins_when_no_lbpkg_was_backfille
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('permissions', [None, {'workspace_operations': [], 'capabilities': []}])
-async def test_local_install_persists_verified_package_before_runtime_apply(permissions):
+@pytest.mark.parametrize('permissions', [None, {'workspace_operations': [], 'capabilities': []}, PERMISSIONS])
+async def test_local_install_persists_disabled_package_without_grants_before_apply(installation, permissions):
+    connector, context, db = installation
     package = plugin_package(permissions=permissions)
     digest = hashlib.sha256(package).hexdigest()
-    execution_context = ExecutionContext(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-    )
-    binding = InstallationBinding(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-        installation_uuid='00000000-0000-4000-8000-000000000001',
-        runtime_revision=1,
-        artifact_digest=digest,
-    )
-    app = SimpleNamespace(
-        instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
-        deployment=SimpleNamespace(mode='cloud'),
-        logger=Mock(),
-    )
-    app.application_api = ApplicationAPI(app)
-    connector = PluginRuntimeConnector(app, AsyncMock())
-    connector.handler = runtime_handler()
-    connector._current_execution_context = AsyncMock(return_value=execution_context)
-    connector._inspect_plugin_package = Mock(return_value=('author', 'plugin'))
-    connector._store_artifact_package = AsyncMock()
-    connector._persist_installation_package = AsyncMock(return_value=(binding, None, False))
-    connector._setting_for_plugin = AsyncMock(return_value=(execution_context, SimpleNamespace(enabled=False)))
     connector._admit_plugin_archive = Mock(
         return_value=(
             {'_certification': {'normalized_digest': digest}},
             SimpleNamespace(for_installation=lambda _installation_uuid: SimpleNamespace(artifact_digest=digest)),
         )
     )
-    connector._wait_for_installed_plugin_ready = AsyncMock()
 
-    await connector.install_plugin(
-        PluginInstallSource.LOCAL,
-        {'plugin_file': package},
-    )
+    async def apply(binding, *, artifact_package, enabled, execution_mode):
+        row = await installed_setting(db)
+        assert row.install_info['_manifest']['spec'] == ({} if permissions is None else {'permissions': permissions})
+        assert row.permission_declaration == permissions
+        assert row.permission_grants == {} and row.permission_snapshot is None
+        assert row.enabled is enabled is False
+        assert (row.runtime_revision, row.artifact_digest) == (1, digest)
+        assert binding.installation_uuid == row.installation_uuid
+        assert binding.instance_uuid == context.instance_uuid
+        assert binding.placement_generation == context.placement_generation
+        assert (binding.workspace_uuid, binding.runtime_revision, binding.artifact_digest) == ('workspace-a', 1, digest)
+        assert execution_mode == PluginExecutionMode.DEDICATED
+        assert artifact_package == package
+        assert await packages(db) == {digest: package}
+        return {'state': 'starting'}
 
-    connector._store_artifact_package.assert_awaited_once_with(execution_context, digest, package)
-    connector.handler.apply_plugin_installation.assert_awaited_once_with(
-        binding,
-        artifact_package=package,
-        enabled=False,
-        execution_mode=PluginExecutionMode.DEDICATED,
-    )
+    connector.handler.apply_plugin_installation.side_effect = apply
+    await connector.install_plugin(PluginInstallSource.LOCAL, {'plugin_file': package})
+    await connector.require_workspace_context(context)
+    connector.handler.apply_plugin_installation.assert_awaited_once()
     connector._wait_for_installed_plugin_ready.assert_not_awaited()
-    persisted_info = connector._persist_installation_package.await_args.kwargs['install_info']
-    assert persisted_info['_manifest']['spec'] == ({} if permissions is None else {'permissions': permissions})
-    assert connector._known_desired_states[binding.installation_uuid].enabled is False
 
 
 @pytest.mark.asyncio
@@ -760,10 +768,6 @@ async def test_artifact_cleanup_is_reference_counted_within_workspace(
     remaining_references: int,
     plugin_db,
 ):
-    import sqlalchemy
-    from langbot.pkg.entity.persistence.plugin import PluginSetting
-    from langbot.pkg.entity.persistence.bstorage import BinaryStorage
-
     app = SimpleNamespace(
         instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
         deployment=SimpleNamespace(mode='cloud'),
@@ -801,7 +805,7 @@ async def test_artifact_cleanup_is_reference_counted_within_workspace(
         execute=plugin_db.execute,
     )
 
-    remaining = (await plugin_db.execute(sqlalchemy.select(BinaryStorage.unique_key))).scalars().all()
+    remaining = (await plugin_db.execute(sa.select(BinaryStorage.unique_key))).scalars().all()
     expected = {'other-workspace', 'other-artifact', 'other-owner-type'}
     if remaining_references:
         expected.add('target')
@@ -809,514 +813,216 @@ async def test_artifact_cleanup_is_reference_counted_within_workspace(
 
 
 @pytest.mark.asyncio
-async def test_artifact_store_and_load_accept_connection_scalar_results():
-    package = b'persisted-lbpkg'
-    digest = hashlib.sha256(package).hexdigest()
-    execution_context = ExecutionContext(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-    )
-    execute_async = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: package))
-    connector = connection_result_connector(execute_async)
-
-    await connector._store_artifact_package(execution_context, digest, package)
-    loaded = await connector._load_artifact_package(execution_context, digest)
-
-    assert loaded == package
-    assert execute_async.await_count == 2
+async def test_artifact_store_is_repeatable_and_scoped_on_a_connection(installation):
+    connector, context, db = installation
+    await connector._store_artifact_package(context, OLD_DIGEST, OLD_PACKAGE)
+    await connector._store_artifact_package(context, OLD_DIGEST, OLD_PACKAGE)
+    assert await packages(db) == {OLD_DIGEST: OLD_PACKAGE}
+    assert await connector._load_artifact_package(context, OLD_DIGEST) == OLD_PACKAGE
+    other = replace(context, workspace_uuid='workspace-b')
+    assert await connector._load_artifact_package(other, OLD_DIGEST) is None
 
 
 @pytest.mark.asyncio
-async def test_workspace_settings_accept_connection_mapping_results():
+async def test_workspace_settings_accept_connection_mapping_results(installation):
+    connector, context, db = installation
     created_at = datetime.datetime(2026, 1, 1)
-    row = {
-        'workspace_uuid': 'workspace-a',
-        'plugin_author': 'author',
-        'plugin_name': 'plugin',
-        'installation_uuid': '00000000-0000-4000-8000-000000000001',
-        'artifact_digest': 'a' * 64,
-        'runtime_revision': 2,
-        'enabled': True,
-        'priority': 3,
-        'config': {'key': 'value'},
-        'install_source': 'local',
-        'install_info': {'_artifact_storage': 'tenant_binary_storage_v1'},
-        'created_at': created_at,
-        'updated_at': created_at,
-    }
-    mapped_result = SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: [row]))
-    connector = connection_result_connector(AsyncMock(return_value=mapped_result))
-
-    settings = await connector._load_workspace_settings(
-        ExecutionContext(
-            instance_uuid='instance-a',
-            workspace_uuid='workspace-a',
-            placement_generation=1,
-        )
+    row = await seed_installation(installation, runtime_revision=2, created_at=created_at)
+    await db.execute(
+        sa.insert(PluginSetting).values(workspace_uuid='workspace-b', plugin_author='author', plugin_name='plugin')
     )
-
-    assert len(settings) == 1
-    assert settings[0].installation_uuid == row['installation_uuid']
-    assert settings[0].runtime_revision == 2
-    assert settings[0].created_at == created_at
+    (setting,) = await connector._load_workspace_settings(context)
+    assert setting.installation_uuid == row.installation_uuid
+    assert setting.runtime_revision == 2
+    assert setting.created_at == created_at
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('strict', [True, False])
-async def test_installation_update_accepts_connection_row_result(strict):
-    old_digest = 'a' * 64
-    new_digest = 'b' * 64
-    existing = SimpleNamespace(
-        installation_uuid='00000000-0000-4000-8000-000000000001',
-        runtime_revision=4,
-        artifact_digest=old_digest,
-        install_info={'_artifact_storage': 'tenant_binary_storage_v1'},
-        enabled=True,
-        permission_grants={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        permission_snapshot={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        permission_declaration={'workspace_operations': [], 'capabilities': ['models.invoke']},
-    )
-    execute_async = AsyncMock(
-        side_effect=[
-            SimpleNamespace(first=lambda: existing),
-            SimpleNamespace(rowcount=1),
-        ]
-    )
-    connector = connection_result_connector(execute_async)
-    execution_context = ExecutionContext(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=7,
-    )
-
-    binding, previous_digest, previous_was_durable = await connector._persist_installation_package(
-        execution_context,
+async def test_installation_update_accepts_connection_row_result(installation, strict):
+    connector, context, db = installation
+    existing = await seed_installation(installation, runtime_revision=4)
+    binding, previous, was_durable = await connector._persist_installation_package(
+        context,
         plugin_author='author',
         plugin_name='plugin',
         install_source=PluginInstallSource.LOCAL,
-        install_info={'_manifest': {'spec': {'permissions': existing.permission_snapshot}}} if strict else {},
-        artifact_digest=new_digest,
+        install_info={'_manifest': {'spec': {'permissions': PERMISSIONS}}} if strict else {},
+        artifact_digest='b' * 64,
     )
-
     assert binding.installation_uuid == existing.installation_uuid
-    assert binding.runtime_revision == 5
-    assert binding.artifact_digest == new_digest
-    assert previous_digest == old_digest
-    assert previous_was_durable is True
-    updated = execute_async.await_args.args[0].compile().params
-    assert updated['enabled'] is strict
-    assert updated['permission_grants'] == existing.permission_grants
-    assert updated['permission_snapshot'] == (existing.permission_snapshot if strict else None)
+    assert (binding.runtime_revision, binding.artifact_digest) == (5, 'b' * 64)
+    assert was_durable and previous.artifact_digest == OLD_DIGEST
+    updated = await installed_setting(db)
+    assert updated.enabled is strict
+    assert updated.permission_grants == PERMISSIONS
+    assert updated.permission_snapshot == (PERMISSIONS if strict else None)
+    assert updated.artifact_digest == binding.artifact_digest
+    assert updated.runtime_revision == binding.runtime_revision
 
 
 @pytest.mark.asyncio
-async def test_failed_durable_upgrade_restores_setting_and_runtime_binding():
-    old_package = b'old-plugin-package'
-    old_digest = hashlib.sha256(old_package).hexdigest()
-    new_digest = 'b' * 64
-    execution_context = ExecutionContext(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=3,
-    )
-    app = SimpleNamespace(
-        instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
-        deployment=SimpleNamespace(mode='cloud'),
-        persistence_mgr=SimpleNamespace(
-            tenant_uow=None, execute_async=AsyncMock(return_value=SimpleNamespace(rowcount=1))
-        ),
-        logger=Mock(),
-    )
-    connector = PluginRuntimeConnector(app, AsyncMock())
-    connector.handler = runtime_handler()
-    new_binding = InstallationBinding(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=3,
-        installation_uuid='00000000-0000-4000-8000-000000000001',
-        runtime_revision=2,
-        artifact_digest=new_digest,
-    )
-    previous_snapshot = _PluginInstallationSnapshot(
-        installation_uuid=new_binding.installation_uuid,
-        runtime_revision=1,
-        artifact_digest=old_digest,
-        install_source='local',
-        install_info={'_artifact_storage': 'tenant_binary_storage_v1'},
-        enabled=True,
-        permission_declaration={'capabilities': ['models.invoke']},
-        permission_grants={'capabilities': ['models.invoke']},
-        permission_snapshot={'capabilities': ['models.invoke']},
-        previous_was_durable=True,
-    )
-    connector._known_desired_states[new_binding.installation_uuid] = PluginInstallationDesiredState(
-        binding=new_binding,
-        enabled=True,
-    )
-    connector._load_artifact_package = AsyncMock(return_value=old_package)
-    connector._apply_desired_state = AsyncMock()
-    connector._wait_for_installed_plugin_ready = AsyncMock()
-    connector._delete_artifact_if_unreferenced = AsyncMock()
-    connector._refresh_runner_registry = AsyncMock()
-
-    await connector._rollback_failed_plugin_upgrade(
-        execution_context,
-        'author',
-        'plugin',
-        new_binding,
-        previous_snapshot,
-        new_digest,
-        None,
-    )
-
-    connector._load_artifact_package.assert_awaited_once_with(execution_context, old_digest)
-    rollback_desired = connector._apply_desired_state.await_args.args[0]
-    assert rollback_desired.binding.artifact_digest == old_digest
-    assert rollback_desired.binding.runtime_revision == 3
-    assert connector._apply_desired_state.await_args.kwargs['artifact_package'] == old_package
-    connector._wait_for_installed_plugin_ready.assert_awaited_once()
-    connector._delete_artifact_if_unreferenced.assert_awaited_once_with(execution_context, new_digest)
-    restored = app.persistence_mgr.execute_async.await_args.args[0].compile().params
-    assert restored['artifact_digest'] == old_digest
-    assert restored['runtime_revision'] == 3
-    assert restored['install_source'] == 'local'
-    assert restored['enabled'] is True
-    assert connector._known_desired_states[new_binding.installation_uuid].binding.runtime_revision == 3
-
-
-@pytest.mark.asyncio
-async def test_install_upgrade_rolls_back_when_runtime_apply_fails():
-    package = plugin_package(permissions={'workspace_operations': [], 'capabilities': ['models.invoke']})
-    old_package = b'old-plugin-package'
+@pytest.mark.parametrize('failure', ['apply', 'ready'])
+async def test_durable_upgrade_failure_restores_setting_and_runtime_binding(installation, failure):
+    connector, context, db = installation
+    previous = await seed_installation(installation)
+    package = plugin_package(permissions=PERMISSIONS)
     digest = hashlib.sha256(package).hexdigest()
-    old_digest = hashlib.sha256(old_package).hexdigest()
-    execution_context = ExecutionContext(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-    )
-    binding = InstallationBinding(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-        installation_uuid='00000000-0000-4000-8000-000000000001',
-        runtime_revision=2,
-        artifact_digest=digest,
-    )
-    previous_snapshot = _PluginInstallationSnapshot(
-        installation_uuid=binding.installation_uuid,
-        runtime_revision=1,
-        artifact_digest=old_digest,
-        install_source='local',
-        install_info={'_artifact_storage': 'tenant_binary_storage_v1'},
-        enabled=True,
-        permission_declaration={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        permission_grants={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        permission_snapshot={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        previous_was_durable=True,
-    )
-    app = SimpleNamespace(
-        instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
-        deployment=SimpleNamespace(mode='cloud'),
-        logger=Mock(),
-    )
-    app.application_api = ApplicationAPI(app)
-    connector = PluginRuntimeConnector(app, AsyncMock())
-    connector.handler = runtime_handler()
-    connector._current_execution_context = AsyncMock(return_value=execution_context)
-    connector._inspect_plugin_package = Mock(return_value=('author', 'plugin'))
-    connector._store_artifact_package = AsyncMock()
-    connector._persist_installation_package = AsyncMock(return_value=(binding, previous_snapshot, True))
-    connector._setting_for_plugin = AsyncMock(return_value=(execution_context, SimpleNamespace(enabled=True)))
-    connector._load_artifact_package = AsyncMock(return_value=old_package)
-    connector._restore_installation_snapshot = AsyncMock()
-    connector._apply_desired_state = AsyncMock(side_effect=[RuntimeError('broken upgrade'), None])
-    connector._wait_for_installed_plugin_ready = AsyncMock()
-    connector._delete_artifact_if_unreferenced = AsyncMock()
-    connector._refresh_runner_registry = AsyncMock()
-    mock_archive_admission(connector, digest)
-
-    with pytest.raises(RuntimeError, match='broken upgrade'):
-        await connector._install_plugin(PluginInstallSource.LOCAL, {'plugin_file': package})
-
-    assert connector._apply_desired_state.await_count == 2
-    rollback_desired = connector._apply_desired_state.await_args_list[1].args[0]
-    assert rollback_desired.binding.artifact_digest == old_digest
-    assert rollback_desired.binding.runtime_revision == 3
-    assert connector._apply_desired_state.await_args_list[1].kwargs['artifact_package'] == old_package
-    connector._delete_artifact_if_unreferenced.assert_awaited_once_with(execution_context, digest)
-    assert connector._known_desired_states[binding.installation_uuid].binding == rollback_desired.binding
-
-
-@pytest.mark.asyncio
-async def test_install_upgrade_rolls_back_when_plugin_ready_wait_fails():
-    (
-        connector,
-        execution_context,
-        binding,
-        _previous_snapshot,
-        package,
-        _old_package,
-        digest,
-        old_digest,
-    ) = durable_upgrade_setup()
     connector.worker_policy = SimpleNamespace(max_workers=2, max_concurrent_restarts=1, max_installations=3)
-    connector._apply_desired_state = AsyncMock(side_effect=[None, None])
-    connector._wait_for_installed_plugin_ready = AsyncMock(side_effect=[RuntimeError('not ready'), None])
+    runtime = connector.handler
+    actions = []
 
-    with pytest.raises(RuntimeError, match='not ready'):
-        await connector._install_plugin(PluginInstallSource.LOCAL, {'plugin_file': package})
+    async def apply(binding, *, artifact_package, enabled, execution_mode):
+        row = await installed_setting(db)
+        assert (row.runtime_revision, row.artifact_digest) == (binding.runtime_revision, binding.artifact_digest)
+        assert row.installation_uuid == binding.installation_uuid == previous.installation_uuid
+        assert binding.placement_generation == context.placement_generation
+        assert binding.workspace_uuid == context.workspace_uuid
+        assert enabled
+        actions.append(('apply', binding.runtime_revision, artifact_package, execution_mode))
+        if failure == 'apply' and binding.runtime_revision == 2:
+            raise RuntimeError('upgrade failed')
+        return {'state': 'starting'}
 
-    connector._load_artifact_package.assert_awaited_once_with(execution_context, old_digest)
-    connector._restore_installation_snapshot.assert_awaited_once()
-    assert connector._wait_for_installed_plugin_ready.await_args_list[0].kwargs['timeout'] == 605.0
-    assert connector._wait_for_installed_plugin_ready.await_args_list[1].kwargs['timeout'] == 30.0
-    assert connector._apply_desired_state.await_args_list[0].args[0].binding.artifact_digest == digest
-    assert connector._apply_desired_state.await_args_list[1].args[0].binding.artifact_digest == old_digest
-    connector._delete_artifact_if_unreferenced.assert_awaited_once_with(execution_context, digest)
-    assert connector._known_desired_states[binding.installation_uuid].binding.artifact_digest == old_digest
+    async def wait(author, name, task_context, *, timeout):
+        actions.append(('ready', timeout))
+        if len(actions) == 2:
+            raise RuntimeError('not ready')
+
+    runtime.apply_plugin_installation.side_effect = apply
+    connector._wait_for_installed_plugin_ready.side_effect = wait
+    with pytest.raises(RuntimeError, match='upgrade failed' if failure == 'apply' else 'not ready'):
+        await install_certified(connector, package)
+
+    restored = await installed_setting(db)
+    assert restored.artifact_digest == OLD_DIGEST and restored.runtime_revision == 3
+    assert restored.enabled and restored.install_source == previous.install_source
+    assert restored.install_info == previous.install_info
+    assert restored.permission_declaration == restored.permission_grants == restored.permission_snapshot == PERMISSIONS
+    assert restored.priority == 7 and restored.config == {'keep': 'this'}
+    assert await packages(db) == {OLD_DIGEST: OLD_PACKAGE}
+    assert actions == [
+        ('apply', 2, package, PluginExecutionMode.SHARED_CERTIFIED),
+        *([('ready', 605.0)] if failure == 'ready' else []),
+        ('apply', 3, OLD_PACKAGE, PluginExecutionMode.DEDICATED),
+        ('ready', 30.0),
+    ]
+    failed_binding, recovered_binding = [call.args[0] for call in runtime.apply_plugin_installation.await_args_list]
+    assert (failed_binding.artifact_digest, recovered_binding.artifact_digest) == (digest, OLD_DIGEST)
+    runtime.unregister_installation_binding.assert_called_once_with(failed_binding)
+    runtime.register_installation_binding.assert_called_with(
+        recovered_binding, plugin_author='author', plugin_name='plugin'
+    )
+    # Reconciliation must recognize the restored revision and avoid restarting it.
+    await connector.require_workspace_context(context)
+    assert runtime.apply_plugin_installation.await_count == 2
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure_stage', ['missing_artifact', 'load', 'restore', 'apply'])
-async def test_failed_rollback_clears_state_and_allows_workspace_resync(failure_stage):
-    (
-        connector,
-        execution_context,
-        binding,
-        previous_snapshot,
-        _package,
-        old_package,
-        digest,
-        _old_digest,
-    ) = durable_upgrade_setup()
-    connector._known_desired_states[binding.installation_uuid] = PluginInstallationDesiredState(
-        binding=binding,
-        enabled=True,
-    )
-    connector._workspace_installations[execution_context.workspace_uuid] = {binding.installation_uuid}
-    connector._invalidate_workspace_caches = Mock()
+async def test_failed_rollback_preserves_original_error_and_replays_durable_state(installation, failure_stage):
+    connector, context, db = installation
+    previous = await seed_installation(installation)
+    package = plugin_package(permissions=PERMISSIONS)
+    digest = hashlib.sha256(package).hexdigest()
+    runtime = connector.handler
+    errors = [RuntimeError('upgrade failed')]
     if failure_stage == 'missing_artifact':
-        connector._load_artifact_package = AsyncMock(return_value=None)
+        await db.execute(sa.delete(BinaryStorage).where(BinaryStorage.owner == OLD_DIGEST))
     elif failure_stage == 'load':
         connector._load_artifact_package = AsyncMock(side_effect=OSError('artifact read failed'))
-    else:
-        connector._load_artifact_package = AsyncMock(return_value=old_package)
-    if failure_stage == 'restore':
+    elif failure_stage == 'restore':
         connector._restore_installation_snapshot = AsyncMock(side_effect=OSError('database write failed'))
-    if failure_stage == 'apply':
-        connector._apply_desired_state = AsyncMock(side_effect=OSError('runtime rollback failed'))
-
-    await connector._rollback_failed_plugin_upgrade(
-        execution_context,
-        'author',
-        'plugin',
-        binding,
-        previous_snapshot,
-        digest,
-        None,
-    )
-
-    assert binding.installation_uuid not in connector._known_desired_states
-    connector._invalidate_workspace_caches.assert_any_call(execution_context.workspace_uuid)
-
-    restored_binding = InstallationBinding(
-        instance_uuid=binding.instance_uuid,
-        workspace_uuid=binding.workspace_uuid,
-        placement_generation=binding.placement_generation,
-        installation_uuid=binding.installation_uuid,
-        runtime_revision=binding.runtime_revision + 1,
-        artifact_digest=previous_snapshot.artifact_digest,
-    )
-    desired = PluginInstallationDesiredState(
-        binding=restored_binding,
-        enabled=True,
-        execution_mode=PluginExecutionMode.DEDICATED,
-    )
-    connector._load_workspace_settings = AsyncMock(
-        return_value=[
-            SimpleNamespace(
-                installation_uuid=binding.installation_uuid,
-                plugin_author='author',
-                plugin_name='plugin',
-                permission_declaration={},
-            )
-        ]
-    )
-    connector._load_workspace_desired_states = AsyncMock(return_value=(desired,))
-    connector._apply_desired_state = AsyncMock()
-    connector._refresh_platform_commands = AsyncMock()
-    await connector._synchronize_workspace(execution_context)
-    connector._apply_desired_state.assert_awaited_once_with(desired)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('failure_stage', ['missing_artifact', 'load', 'restore', 'apply'])
-async def test_upgrade_failure_preserves_original_error_when_rollback_fails(failure_stage):
-    (
-        connector,
-        _execution_context,
-        _binding,
-        _snapshot,
-        package,
-        old_package,
-        _digest,
-        _old_digest,
-    ) = durable_upgrade_setup()
-    connector._apply_desired_state = AsyncMock(
-        side_effect=[RuntimeError('upgrade failed')]
-        if failure_stage != 'apply'
-        else [RuntimeError('upgrade failed'), RuntimeError('rollback failed')]
-    )
-    if failure_stage == 'missing_artifact':
-        connector._load_artifact_package = AsyncMock(return_value=None)
-    elif failure_stage == 'load':
-        connector._load_artifact_package = AsyncMock(side_effect=OSError('artifact read failed'))
     else:
-        connector._load_artifact_package = AsyncMock(return_value=old_package)
-    if failure_stage == 'restore':
-        connector._restore_installation_snapshot = AsyncMock(side_effect=OSError('database write failed'))
-    connector._delete_artifact_if_unreferenced = AsyncMock()
+        errors.append(RuntimeError('runtime rollback failed'))
 
+    runtime.apply_plugin_installation.side_effect = errors
     with pytest.raises(RuntimeError, match='upgrade failed'):
-        await connector._install_plugin(PluginInstallSource.LOCAL, {'plugin_file': package})
-    assert connector._known_desired_states == {}
+        await install_certified(connector, package)
+
+    # A failed Runtime rollback follows durable restoration. Earlier failures leave the upgrade on disk.
+    expected = (3, OLD_DIGEST) if failure_stage == 'apply' else (2, digest)
+    row = await installed_setting(db)
+    assert (row.runtime_revision, row.artifact_digest) == expected
+    assert runtime.apply_plugin_installation.await_count == len(errors)
+    runtime.apply_plugin_installation.reset_mock(side_effect=True)
+    await connector.require_workspace_context(context)
+    await connector.require_workspace_context(context)
+    runtime.apply_plugin_installation.assert_awaited_once()
+    replay = runtime.apply_plugin_installation.await_args.args[0]
+    assert replay.installation_uuid == previous.installation_uuid
+    assert (replay.runtime_revision, replay.artifact_digest) == expected
 
 
 @pytest.mark.asyncio
-async def test_failed_first_install_does_not_trigger_upgrade_rollback():
-    connector, _execution_context, binding, _snapshot, package, _old_package, _digest, _old_digest = (
-        durable_upgrade_setup()
-    )
-    connector._persist_installation_package = AsyncMock(return_value=(binding, None, False))
-    connector._apply_desired_state = AsyncMock(side_effect=RuntimeError('first install failed'))
-
+async def test_failed_first_install_keeps_the_only_package_for_resync(installation):
+    connector, context, db = installation
+    package = plugin_package(permissions=PERMISSIONS)
+    apply = connector.handler.apply_plugin_installation
+    apply.side_effect = [RuntimeError('first install failed'), {'state': 'starting'}]
     with pytest.raises(RuntimeError, match='first install failed'):
-        await connector._install_plugin(PluginInstallSource.LOCAL, {'plugin_file': package})
+        await install_certified(connector, package)
 
-    connector._load_artifact_package.assert_not_awaited()
-    connector._restore_installation_snapshot.assert_not_awaited()
-    connector._delete_artifact_if_unreferenced.assert_not_awaited()
+    assert await packages(db) == {hashlib.sha256(package).hexdigest(): package}
+    assert (await installed_setting(db)).runtime_revision == 1
+    assert apply.await_count == 1
+    await connector.require_workspace_context(context)
+    assert [call.args[0].runtime_revision for call in apply.await_args_list] == [1, 1]
 
 
 @pytest.mark.asyncio
-async def test_same_digest_upgrade_does_not_delete_shared_artifact():
-    connector, _execution_context, binding, previous_snapshot, package, _old_package, digest, _old_digest = (
-        durable_upgrade_setup()
-    )
-    same_digest_snapshot = replace(previous_snapshot, artifact_digest=digest)
-    connector._persist_installation_package = AsyncMock(return_value=(binding, same_digest_snapshot, True))
-
-    await connector._install_plugin(PluginInstallSource.LOCAL, {'plugin_file': package})
-
-    connector._delete_artifact_if_unreferenced.assert_not_awaited()
-    connector._apply_desired_state.assert_awaited_once()
+async def test_same_digest_upgrade_does_not_delete_shared_artifact(installation):
+    connector, context, db = installation
+    package = plugin_package(permissions=PERMISSIONS)
+    previous = await seed_installation(installation, package=package)
+    await install_certified(connector, package)
+    assert await packages(db) == {previous.artifact_digest: package}
+    assert (await installed_setting(db)).runtime_revision == 2
+    await connector.require_workspace_context(context)
+    connector.handler.apply_plugin_installation.assert_awaited_once()
     connector._wait_for_installed_plugin_ready.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_persist_restore_roundtrip_preserves_priority_and_config(plugin_db):
-    import sqlalchemy
-    from langbot.pkg.entity.persistence.plugin import PluginSetting
-
-    old_digest = 'a' * 64
-    new_digest = 'b' * 64
-    installation_uuid = '00000000-0000-4000-8000-000000000001'
-    plugin_db.add(
-        PluginSetting(
-            workspace_uuid='workspace-a',
-            plugin_author='author',
-            plugin_name='plugin',
-            installation_uuid=installation_uuid,
-            artifact_digest=old_digest,
-            runtime_revision=4,
-            enabled=True,
-            priority=7,
-            config={'keep': 'this'},
-            permission_declaration={'capabilities': ['models.invoke']},
-            permission_grants={'capabilities': ['models.invoke']},
-            permission_snapshot={'capabilities': ['models.invoke']},
-            install_source='local',
-            install_info={'_artifact_storage': 'tenant_binary_storage_v1', 'marker': 'old'},
-        )
-    )
-    await plugin_db.flush()
-    app = SimpleNamespace(
-        instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
-        deployment=SimpleNamespace(mode='cloud'),
-        persistence_mgr=SimpleNamespace(tenant_uow=None, execute_async=plugin_db.execute),
-        logger=Mock(),
-    )
-    connector = PluginRuntimeConnector(app, AsyncMock())
-    execution_context = ExecutionContext(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=1,
-    )
-
-    binding, snapshot, previous_was_durable = await connector._persist_installation_package(
-        execution_context,
+async def test_persist_restore_roundtrip_rejects_stale_restores(installation):
+    connector, context, db = installation
+    previous = await seed_installation(installation, runtime_revision=4)
+    binding, snapshot, was_durable = await connector._persist_installation_package(
+        context,
         plugin_author='author',
         plugin_name='plugin',
         install_source=PluginInstallSource.LOCAL,
-        install_info={'_manifest': {'spec': {'permissions': {'capabilities': ['models.invoke']}}}},
-        artifact_digest=new_digest,
+        install_info={'_manifest': {'spec': {'permissions': PERMISSIONS}}},
+        artifact_digest='b' * 64,
     )
-    assert previous_was_durable is True
-    await connector._restore_installation_snapshot(
-        execution_context,
-        'author',
-        'plugin',
-        snapshot,
-        binding.runtime_revision + 1,
-    )
-
-    restored = (
-        await plugin_db.execute(
-            sqlalchemy.select(PluginSetting).where(
-                PluginSetting.workspace_uuid == 'workspace-a',
-                PluginSetting.plugin_author == 'author',
-                PluginSetting.plugin_name == 'plugin',
-            )
-        )
-    ).scalar_one()
-    assert restored.artifact_digest == old_digest
-    assert restored.runtime_revision == 6
-    assert restored.install_info == {'_artifact_storage': 'tenant_binary_storage_v1', 'marker': 'old'}
-    assert restored.priority == 7
-    assert restored.config == {'keep': 'this'}
+    assert was_durable
+    revision = binding.runtime_revision + 1
+    await connector._restore_installation_snapshot(context, 'author', 'plugin', snapshot, revision)
     with pytest.raises(RuntimeError, match='changed concurrently'):
-        await connector._restore_installation_snapshot(execution_context, 'author', 'plugin', snapshot, 6)
+        await connector._restore_installation_snapshot(context, 'author', 'plugin', snapshot, revision)
+    restored = await installed_setting(db)
+    assert restored.runtime_revision == 6
+    assert restored.install_info == previous.install_info
+    assert restored.artifact_digest == previous.artifact_digest
+    assert restored.priority == 7 and restored.config == {'keep': 'this'}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ('enabled', 'snapshot', 'expected_enabled', 'expected_confirmed'),
-    [
-        (True, 'legacy', True, True),
-        (False, 'legacy', False, True),
-        (False, None, False, False),
-    ],
+    ('enabled', 'confirmed', 'expected_enabled'),
+    [(True, True, True), (False, True, False), (False, False, False)],
 )
 async def test_compatibility_upgrade_keeps_confirmed_installation_with_all_legacy_grants(
-    enabled, snapshot, expected_enabled, expected_confirmed
+    installation, enabled, confirmed, expected_enabled
 ):
+    connector, context, db = installation
     legacy = {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES)}
-    existing = SimpleNamespace(
-        installation_uuid='00000000-0000-4000-8000-000000000001',
-        runtime_revision=2,
-        artifact_digest='a' * 64,
-        install_info={'_artifact_storage': 'tenant_binary_storage_v1'},
+    await seed_installation(
+        installation,
         enabled=enabled,
-        permission_grants={'workspace_operations': [], 'capabilities': ['models.invoke']},
-        permission_snapshot=legacy if snapshot == 'legacy' else None,
+        permission_snapshot=legacy if confirmed else None,
         permission_declaration=None,
     )
-    execute_async = AsyncMock(side_effect=[SimpleNamespace(first=lambda: existing), SimpleNamespace(rowcount=1)])
-    connector = connection_result_connector(execute_async)
-    context = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
-
     await connector._persist_installation_package(
         context,
         plugin_author='author',
@@ -1325,43 +1031,11 @@ async def test_compatibility_upgrade_keeps_confirmed_installation_with_all_legac
         install_info={'_manifest': {'spec': {}}},
         artifact_digest='b' * 64,
     )
-
-    updated = execute_async.await_args.args[0].compile().params
-    assert updated['enabled'] is expected_enabled
-    assert updated['permission_declaration'] is None
-    if expected_confirmed:
-        assert updated['permission_grants'] == legacy
-        assert updated['permission_snapshot'] == legacy
-    else:
-        assert updated['permission_grants'] == existing.permission_grants
-        assert updated['permission_snapshot'] is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('permissions', [None, {'workspace_operations': [], 'capabilities': ['models.invoke']}])
-async def test_new_installation_is_persisted_disabled_without_grants(permissions):
-    execute_async = AsyncMock(side_effect=[SimpleNamespace(first=lambda: None), SimpleNamespace(rowcount=1)])
-    connector = connection_result_connector(execute_async)
-    context = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
-    manifest = {'spec': {} if permissions is None else {'permissions': permissions}}
-
-    binding, previous_digest, previous_was_durable = await connector._persist_installation_package(
-        context,
-        plugin_author='author',
-        plugin_name='plugin',
-        install_source=PluginInstallSource.LOCAL,
-        install_info={'_manifest': manifest},
-        artifact_digest='a' * 64,
-    )
-
-    inserted = execute_async.await_args.args[0].compile().params
-    assert inserted['enabled'] is False
-    assert inserted['permission_grants'] == {}
-    assert inserted['permission_snapshot'] is None
-    assert inserted['permission_declaration'] == permissions
-    assert binding.runtime_revision == 1
-    assert previous_digest is None
-    assert previous_was_durable is False
+    updated = await installed_setting(db)
+    assert updated.enabled is expected_enabled
+    assert updated.permission_declaration is None
+    assert updated.permission_grants == (legacy if confirmed else PERMISSIONS)
+    assert updated.permission_snapshot == (legacy if confirmed else None)
 
 
 @pytest.mark.asyncio
@@ -1606,7 +1280,6 @@ async def test_rag_dispatch_reads_settings_once_and_rejects_subsequent_disable(q
 @pytest.mark.asyncio
 @pytest.mark.parametrize('change', ['disable', 'reconnect', 'interrupted_apply'])
 async def test_ready_retrieval_confirms_live_state_without_publishing_stale_bindings(plugin_db, change):
-    from langbot.pkg.entity.persistence.plugin import PluginSetting
     from langbot.pkg.persistence.mgr import PersistenceManager
     from langbot.pkg.plugin.handler import RuntimeConnectionHandler
 
@@ -1696,7 +1369,6 @@ async def test_rag_dispatch_rechecks_settings_after_runtime_update():
 @pytest.mark.parametrize('outcome', ['success', 'failure', 'cancel'])
 async def test_finished_query_releases_settings_without_losing_task_history(outcome):
     from langbot.pkg.core.taskmgr import AsyncTaskManager
-    from langbot.pkg.entity.persistence.plugin import PluginSetting
 
     connector = shared_connector([], {})
     connector.ap.event_loop = asyncio.get_running_loop()
@@ -1753,8 +1425,6 @@ async def test_finished_query_releases_settings_without_losing_task_history(outc
 
 @pytest.mark.asyncio
 async def test_workspace_sync_child_query_does_not_replace_parent_cache():
-    from langbot.pkg.entity.persistence.plugin import PluginSetting
-
     connector = shared_connector([], {})
     parent = ExecutionContext(
         instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1, query_uuid='parent'

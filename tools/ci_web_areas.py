@@ -102,7 +102,6 @@ WEB_AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
             'new-chat-runner-defaults',
             'pipeline-config-safety',
             'pipeline-migration-notices',
-            'processor-detail-workbench',
             'runner-config-preservation',
             'runner-merge-contract',
             'sandbox-scope-tooltip',
@@ -132,7 +131,6 @@ WEB_AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
         (
             'schedules',
             'workflow-card-lookups',
-            'workflow-contract',
             'workflow-draft',
             'workflow-graph',
             'workflow-graph-scale',
@@ -143,7 +141,7 @@ WEB_AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
     'schedules': (
         ('src/app/home/schedules/',),
         ('schedules', 'workflow', 'bot-session-pagination-contract', 'workspace-language'),
-        ('schedules', 'workflow-contract'),
+        ('schedules',),
     ),
     'monitoring': (
         ('src/app/home/monitoring/', 'src/app/home/components/inflight/'),
@@ -155,7 +153,7 @@ WEB_AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
             'pipeline-monitoring-turns',
             'workspace-layout',
         ),
-        ('monitoring-call-links', 'processor-run-timing', 'token-monitoring-error', 'workflow-contract'),
+        ('monitoring-call-links', 'processor-run-timing', 'token-monitoring-error'),
     ),
     'models': (
         ('src/app/home/components/models-dialog/', 'src/app/home/components/model-availability/'),
@@ -193,7 +191,6 @@ WEB_AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
             'marketplace-installed-state',
             'marketplace-likes',
             'plugin-component-icons',
-            'plugin-install-follow-up',
             'plugin-install-follow-up-render',
             'plugin-permissions',
             'plugin-space-upload-locales',
@@ -259,7 +256,7 @@ WEB_AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
             'workspace-member-email',
             'workspace-quota-contract',
         ),
-        ('cloud-plans', 'oss-account-space-billing', 'plan-revisions', 'workspace-switcher-layout'),
+        ('cloud-plans', 'oss-account-space-billing', 'plan-revisions'),
     ),
     'wizard': (
         ('src/app/wizard/',),

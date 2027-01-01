@@ -1,5 +1,6 @@
 """Compare Daily Endurance phases independently of the suite's observe mode."""
 
+import hashlib
 import json
 import math
 import re
@@ -188,20 +189,31 @@ def _limit(metric):
     return 'gc' if metric.endswith('gc_ms_per_ok') else 'p95'
 
 
-def _same_components(before, after):
-    """Only existing plugin versions and existing oracle file contents may change."""
+# Direction matters. These identify the plugin IDs and expanded resources
+# on either side of the parser migration, not particular run IDs or versions.
+REVIEWED_MIGRATIONS = {
+    (
+        'f4d3036e1e4ce0d70004c6f072db7db0f2741542200804fe636bc16630bc68f5',
+        'f475625a7b2a2d853cc686bffd3a639fd2b62b27579d97c1f2d510c347759ef2',
+    ): 'GeneralParsers moved into LangRAG (#3929)',
+}
 
-    def components(contract):
-        oracles = contract['oracle_sha256']
-        plugins = contract['plugins']
-        _require(
-            isinstance(oracles, dict) and all(re.fullmatch('[0-9a-f]{64}', v) for v in oracles.values()),
-            'invalid oracle',
-        )
-        _require(all(isinstance(v, str) and v for pair in plugins for v in pair), 'invalid plugin')
-        return set(oracles), [name for name, _ in plugins]
 
-    return components(before) == components(after)
+def _resource_key(contract):
+    ids = sorted(name for name, _ in contract['plugins'])
+    data = json.dumps([ids, contract['resources']], sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _components(contract):
+    oracles = contract['oracle_sha256']
+    plugins = contract['plugins']
+    _require(
+        isinstance(oracles, dict) and all(re.fullmatch('[0-9a-f]{64}', v) for v in oracles.values()),
+        'invalid oracle',
+    )
+    _require(all(isinstance(v, str) and v for pair in plugins for v in pair), 'invalid plugin')
+    return set(oracles), [name for name, _ in plugins]
 
 
 def compare_endurance(
@@ -233,6 +245,7 @@ def compare_endurance(
         context = 'pair'
         _require(all(ids) and ids[0] != ids[1], 'missing or identical run IDs')
         series_change = []
+        migration = None
         if contracts[0] != contracts[1]:
             # Only report known field names, never values or arbitrary artifact keys.
             fields = (
@@ -255,9 +268,16 @@ def compare_endurance(
                 if k not in before_contract or k not in after_contract or before_contract[k] != after_contract[k]
             }
             changed = [key for key in fields if key in differences]
-            if not (
-                allow_series_start and differences <= {'oracle_sha256', 'plugins'} and _same_components(*contracts)
-            ):
+            compatible = False
+            if 'resources' in differences:
+                keys = tuple(_resource_key(contract) for contract in contracts)
+                result['resource_keys'] = {'baseline': keys[0], 'candidate': keys[1]}
+                migration = REVIEWED_MIGRATIONS.get(keys)
+            if allow_series_start and differences <= {'oracle_sha256', 'plugins', 'resources'}:
+                (old_oracles, old_plugins), (new_oracles, new_plugins) = map(_components, contracts)
+                versions_only = 'resources' not in differences and old_plugins == new_plugins
+                compatible = old_oracles == new_oracles and (versions_only or migration is not None)
+            if not compatible:
                 raise BaselineError('fingerprints differ: ' + (', '.join(changed) or 'other workload fields'))
             series_change = changed
         validate_new_series = (
@@ -307,6 +327,9 @@ def compare_endurance(
                     result['warnings'].append(f'{name} Core GC cost increased in a short phase.')
         if series_change:
             result.update(status='BASELINE_ONLY', passed=False, changed_fields=series_change)
+            if migration:
+                result['migration'] = migration
+                result['warnings'].append('Reviewed workload migration: ' + migration)
             result['warnings'].append(
                 'Starting a new series after changes to '
                 + ', '.join(series_change)

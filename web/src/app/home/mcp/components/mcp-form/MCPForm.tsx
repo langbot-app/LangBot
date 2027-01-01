@@ -47,7 +47,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import MCPLogs from '@/app/home/mcp/components/mcp-form/MCPLogs';
 import MCPReadme from '@/app/home/mcp/components/mcp-form/MCPReadme';
@@ -314,7 +314,7 @@ function ResourcesList({
     setLoadingContent(true);
 
     try {
-      const resp = await httpClient.readMCPServerResource(
+      const resp = await backendClient.readMCPServerResource(
         serverName,
         uri,
         65536,
@@ -729,8 +729,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
 
   async function loadServerForEdit(serverName: string) {
     try {
-      const resp = await httpClient.getMCPServer(serverName);
-      const server = resp.server ?? resp;
+      const { server } = await backendClient.getMCPServer(serverName);
 
       // Transport selection collapsed to two modes: 'stdio' (local) and
       // 'remote' (URL, auto-detected transport). Servers persisted under the
@@ -862,12 +861,12 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       }
 
       if (isEditMode && initServerName) {
-        await httpClient.updateMCPServer(initServerName, serverConfig);
+        await backendClient.updateMCPServer(initServerName, serverConfig);
         toast.success(t('mcp.updateSuccess'));
         form.reset(form.getValues());
         onFormSubmit();
       } else {
-        await httpClient.createMCPServer(serverConfig);
+        await backendClient.createMCPServer(serverConfig);
         toast.success(t('mcp.createSuccess'));
         onNewServerCreated(value.name);
       }
@@ -958,7 +957,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
             extra_args: extraArgsData,
           } as MCPServer);
 
-      const { task_id } = await httpClient.testMCPServer(
+      const { task_id } = await backendClient.testMCPServer(
         testTarget,
         testPayload,
       );
@@ -969,7 +968,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
 
       const interval = setInterval(async () => {
         try {
-          const taskResp = await httpClient.getAsyncTask(task_id);
+          const taskResp = await backendClient.getAsyncTask(task_id);
 
           if (taskResp.runtime?.done) {
             clearInterval(interval);

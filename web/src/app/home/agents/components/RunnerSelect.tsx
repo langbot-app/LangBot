@@ -11,7 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import { getCloudServiceClientSync, httpClient } from '@/app/infra/http';
+import { getCloudServiceClientSync, backendClient } from '@/app/infra/http';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import type { I18nObject } from '@/app/infra/entities/common';
 import type { IDynamicFormItemOption } from '@/app/infra/entities/form/dynamic';
@@ -287,9 +287,9 @@ export default function RunnerSelect({
   const diagnoseRunner = useCallback(async () => {
     const pluginId = runnerPluginId(value);
     if (!pluginId) return null;
-    const status = await httpClient.getPluginSystemStatus();
+    const status = await backendClient.getPluginSystemStatus();
     if (!status.is_enable || !status.is_connected) return 'runtime' as const;
-    const { plugins } = await httpClient.getPlugins();
+    const { plugins } = await backendClient.getPlugins();
     const plugin = plugins.find((item) => {
       const metadata = item.manifest.manifest.metadata;
       return `${metadata.author}/${metadata.name}` === pluginId;

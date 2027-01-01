@@ -1301,7 +1301,7 @@ class WorkspaceSettingsService:
             return contextlib.nullcontext()
         return tenant_scope(workspace_uuid)
 
-    async def prime_global_flag(self) -> None:
+    async def prime_global_flag(self, *, startup_metadata: dict[str, dict[str, str]] | None = None) -> None:
         """Open the cheap global gate at startup if a Workspace already opted in.
 
         Runs once during application build, never per request, so a
@@ -1311,6 +1311,13 @@ class WorkspaceSettingsService:
         metadata table is RLS-protected per Workspace and a single cross-Workspace
         scan can never see them in cloud runtime.
         """
+
+        if startup_metadata is not None:
+            if any(
+                clamp_level(row.get(OPERATION_LEVEL_KEY)) > OPERATION_LEVEL_NONE for row in startup_metadata.values()
+            ):
+                self._activate()
+            return
 
         try:
             for workspace_uuid in await self._traced_workspace_candidates():

@@ -942,12 +942,6 @@ export interface ApiRespSystemInfo {
   wizard_progress: WizardProgress | null;
 }
 
-export interface RagMigrationStatusResp {
-  needed: boolean;
-  internal_kb_count: number;
-  external_kb_count: number;
-}
-
 export interface ApiRespPluginSystemStatus {
   is_enable: boolean;
   is_connected: boolean;

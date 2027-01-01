@@ -157,9 +157,13 @@ async def test_gateway_keeps_all_advertised_current_variants_and_metadata(provid
 @pytest.mark.parametrize('stream', [False, True])
 @pytest.mark.parametrize('hide_thinking', [False, True])
 @pytest.mark.parametrize('name,level', [('MiniMax-M3.1-Flash', 'provider_default'), ('MiniMax-M3', 'disabled')])
+@pytest.mark.parametrize('native', [True, False])
 async def test_tool_followup_replays_original_assistant_not_rendered_text(
-    provider, wire, stream, hide_thinking, name, level
+    provider, wire, stream, hide_thinking, name, level, native
 ):
+    if native:
+        manifest = yaml.safe_load(Path(litellmchat.__file__).with_name('minimaxchatcmpl.yaml').read_text())
+        provider.requester_cfg['litellm_chat'] = manifest['spec']['litellm_chat']
     tool_call = {'id': 'lookup-1', 'type': 'function', 'function': {'name': 'lookup', 'arguments': '{}'}}
     original = {
         'role': 'assistant',

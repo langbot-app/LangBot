@@ -165,7 +165,6 @@
   "This edition supports one Workspace per instance": "이 에디션은 인스턴스당 워크스페이스 1개를 지원합니다",
   "Cloud Workspaces are created by the SaaS control plane": "Cloud 워크스페이스는 SaaS 컨트롤 플레인에서 생성됩니다",
   "Login with your LangBot Account to accept this invitation": "이 초대를 수락하려면 LangBot 계정으로 로그인하세요",
-  "RAG migration is not needed": "RAG 마이그레이션이 필요하지 않습니다",
   "New Agent": "새 에이전트",
   "New Chat": "새 채팅",
   "Provider {provider} does not support {model_type} models": "공급자 {provider}은(는) {model_type} 모델을 지원하지 않습니다",

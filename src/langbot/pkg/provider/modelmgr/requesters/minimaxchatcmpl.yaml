@@ -8,6 +8,9 @@ metadata:
   icon: minimax.svg
 spec:
   litellm_provider: openai
+  litellm_chat:
+    provider: minimax
+    client: httpx
   config:
   - name: base_url
     label:

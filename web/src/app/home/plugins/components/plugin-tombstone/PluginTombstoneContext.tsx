@@ -9,7 +9,7 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import type {
   PluginTombstone,
   PluginTombstoneInfo,
@@ -89,11 +89,11 @@ export function PluginTombstoneProvider({
   const refresh = useCallback(async () => {
     const current = ++requestId.current;
     try {
-      const nextInfo = await httpClient.getPluginTombstoneInfo();
+      const nextInfo = await backendClient.getPluginTombstoneInfo();
       // Only list plugins when something can be unloaded or already was.
       let nextTombstoned: TombstonedPlugin[] = [];
       if (nextInfo.policy || nextInfo.notice_at) {
-        const { plugins } = await httpClient.getPlugins();
+        const { plugins } = await backendClient.getPlugins();
         nextTombstoned = plugins
           .filter(
             (plugin) => plugin.status === 'tombstoned' && plugin.tombstone,
@@ -142,7 +142,7 @@ export function PluginTombstoneProvider({
     // Hide immediately; the server call only makes it stick.
     setInfo((prev) => (prev ? { ...prev, notice_at: null } : prev));
     try {
-      const next = await httpClient.dismissPluginTombstoneNotice();
+      const next = await backendClient.dismissPluginTombstoneNotice();
       setInfo(next);
     } catch (error) {
       toast.error(errorMessage(error) || t('pluginTombstone.dismissFailed'));
@@ -177,7 +177,7 @@ export function PluginTombstoneProvider({
   const restore = useCallback(
     (author: string, name: string) =>
       startRestore(
-        () => httpClient.restorePlugin(author, name),
+        () => backendClient.restorePlugin(author, name),
         `${author}/${name}`,
       ),
     [startRestore],
@@ -186,7 +186,7 @@ export function PluginTombstoneProvider({
   const restoreAll = useCallback(
     () =>
       startRestore(
-        () => httpClient.restoreAllPlugins(),
+        () => backendClient.restoreAllPlugins(),
         RESTORE_ALL_PLUGIN_NAME,
       ),
     [startRestore],

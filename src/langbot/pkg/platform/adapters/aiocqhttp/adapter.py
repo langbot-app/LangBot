@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import traceback
 import hmac
 from urllib.parse import urlsplit
@@ -86,6 +87,7 @@ class AiocqhttpAdapter(AiocqhttpAPIMixin, abstract_platform_adapter.AbstractPlat
             self._receive_event,
             self._validate_connection,
             self_id=expected or self_id,
+            placement_probe_slots=getattr(self._runtime.ap.platform_mgr, 'placement_probe_slots', None),
         )
         self.bot.connection = connection
         self.bot_account_id = expected or self_id
@@ -176,8 +178,12 @@ class AiocqhttpAdapter(AiocqhttpAPIMixin, abstract_platform_adapter.AbstractPlat
             await self._stopped.wait()
             return
         delay = 1
+        slots = getattr(self._runtime.ap.platform_mgr, 'onebot_placement_slots', None) if self._runtime else None
         while not self._stopped.is_set():
-            await self._validate_connection()
+            # RuntimeBot paces initial launches. Never hold a shared slot
+            # across a network handshake or a reconnect delay.
+            async with slots or contextlib.nullcontext():
+                await self._validate_connection()
             try:
                 async with connect(
                     self.config['ws_url'],

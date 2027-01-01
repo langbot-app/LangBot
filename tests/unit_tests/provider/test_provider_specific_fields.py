@@ -286,25 +286,6 @@ def gemini_chat():
     return req, model
 
 
-@pytest.mark.parametrize(
-    ('search', 'url', 'expected'),
-    [
-        (False, False, []),
-        (True, False, ['web_search']),
-        (False, True, ['url_context']),
-        (True, True, ['web_search', 'url_context']),
-    ],
-)
-def test_web_capabilities_are_discovered_independently(gemini_chat, search, url, expected):
-    req, model = gemini_chat
-    with (
-        patch('litellm.supports_web_search', return_value=search),
-        patch('litellm.supports_url_context', return_value=url),
-    ):
-        scanned = req._enrich_scanned_model(model.model_entity.name)
-    assert [a for a in scanned['abilities'] if a in ('web_search', 'url_context')] == expected
-
-
 @pytest.mark.asyncio
 async def test_web_capabilities_do_not_opt_in_to_network_access(gemini_chat):
     req, model = gemini_chat

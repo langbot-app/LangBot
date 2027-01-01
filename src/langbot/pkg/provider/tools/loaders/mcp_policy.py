@@ -45,7 +45,7 @@ def is_stdio_server(server_config: dict[str, Any] | None) -> bool:
 
 
 def require_stdio_mcp_enabled(ap: Any, server_config: dict[str, Any] | None) -> None:
-    """Fail closed for a stdio server before choosing Box or host transport."""
+    """Fail closed for a stdio server before starting its Box transport."""
 
     if is_stdio_server(server_config) and not stdio_mcp_enabled(ap):
         raise MCPStdioDisabledError()

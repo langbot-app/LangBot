@@ -55,7 +55,7 @@ def main(argv=None):
     parser.add_argument(
         '--allow-series-start',
         action='store_true',
-        help='Allow a validated plugin version or oracle revision to start a new scheduled series',
+        help='Allow version changes, oracle revisions or a reviewed migration to start a validated scheduled series',
     )
     args = parser.parse_args(argv)
     result = compare_endurance(

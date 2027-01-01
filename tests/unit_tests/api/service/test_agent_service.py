@@ -1,464 +1,568 @@
+"""Agent API contracts against real workspace data and an offline runner boundary."""
+
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import create_async_engine
 
-from langbot.pkg.api.http.service.agent import (
-    AGENT_DEFAULT_EVENT_PATTERNS,
-    AGENT_KIND_AGENT,
-    AGENT_KIND_PIPELINE,
-    PIPELINE_EVENT_PATTERNS,
-    AgentService,
-)
-from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOL_DEFINITIONS, default_agent_platform_tools
+from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
+from langbot.pkg.agent.runner.errors import RunnerNotFoundError
+from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOL_DEFINITIONS
+from langbot.pkg.api.application.contracts import ApplicationAPIException
+from langbot.pkg.api.context import ExecutionContext, PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from langbot.pkg.api.http.service.agent import AgentService
+from langbot.pkg.api.http.service.bot import BotService
 from langbot.pkg.api.http.service.model import LLMModelsService
-from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.api.http.service.pipeline import PipelineService
+from langbot.pkg.entity.persistence.agent import Agent
+from langbot.pkg.entity.persistence.agent_run import AgentRun, AgentRunEvent
+from langbot.pkg.entity.persistence.bot import Bot
+from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
+from langbot.pkg.entity.persistence.plugin import PluginSetting
+from langbot.pkg.persistence.mgr import PersistenceManager
+from langbot.pkg.pipeline.pipelinemgr import PipelineManager
 from langbot.pkg.storage.artifacts import ArtifactService
+from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
 
 pytestmark = pytest.mark.asyncio
-WORKSPACE_UUID = 'workspace-test'
+A, B = 'workspace-a', 'workspace-b'
+RUNNER = 'plugin:test/runner/default'
+OTHER = 'plugin:test/other/default'
+WELCOME = 'plugin:test/welcome/default'
+REQUEST = RequestContext(
+    instance_uuid='instance-test',
+    placement_generation=1,
+    request_id='req-1',
+    auth_type='jwt',
+    principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='account-test'),
+    workspace=WorkspaceContext(A, 'member', 'owner', frozenset()),
+)
 
 
-def _result(items: list | None = None, first_item=None):
-    result = Mock()
-    result.all = Mock(return_value=items or [])
-    result.first = Mock(return_value=first_item)
-    return result
-
-
-def _agent_row(
-    agent_uuid: str = 'agent-1',
-    name: str = 'Test Agent',
-    updated_at: dt.datetime | str | None = None,
-    config: dict | None = None,
-    supported_event_patterns: list[str] | None = None,
-):
-    return SimpleNamespace(
-        workspace_uuid=WORKSPACE_UUID,
-        uuid=agent_uuid,
-        name=name,
-        description='Agent description',
-        emoji='A',
-        kind=AGENT_KIND_AGENT,
-        component_ref='plugin:test/runner/default',
-        config=config
-        or {
-            'runner': {'id': 'plugin:test/runner/default', 'expire-time': 0},
-            'runner_config': {'plugin:test/runner/default': {'temperature': 0.2}},
-        },
-        supported_event_patterns=(supported_event_patterns if supported_event_patterns is not None else ['*']),
-        created_at=dt.datetime(2026, 1, 1, 9, 0, 0),
-        updated_at=updated_at or dt.datetime(2026, 1, 1, 10, 0, 0),
+def descriptor(runner_id, usage='agent', **fields):
+    return RunnerDescriptor(
+        id=runner_id,
+        source='plugin',
+        plugin_author='test',
+        plugin_name=runner_id.split('/')[1],
+        runner_name='default',
+        label={'en_US': runner_id},
+        usages=[usage],
+        **fields,
     )
 
 
-def _serialize_agent(model_cls, entity, masked_columns=None):
-    return {
-        'workspace_uuid': entity.workspace_uuid,
-        'uuid': entity.uuid,
-        'name': entity.name,
-        'description': entity.description,
-        'emoji': entity.emoji,
-        'kind': entity.kind,
-        'component_ref': entity.component_ref,
-        'config': entity.config,
-        'supported_event_patterns': entity.supported_event_patterns,
-        'created_at': entity.created_at,
-        'updated_at': entity.updated_at,
-    }
-
-
-def _compiled_params(statement):
-    return statement.compile().params
-
-
-def _compiled_update_values(statement):
-    return {
-        key: value
-        for key, value in statement.compile().params.items()
-        if not key.startswith(('uuid_', 'workspace_uuid_'))
-    }
-
-
-def _make_app():
-    app = SimpleNamespace()
-    app.llm_model_service = LLMModelsService(app)
-    app.persistence_mgr = SimpleNamespace(
-        execute_async=AsyncMock(),
-        serialize_model=Mock(side_effect=_serialize_agent),
-    )
-    app.pipeline_service = SimpleNamespace(
-        get_pipeline_metadata=AsyncMock(return_value=[]),
-        get_pipelines=AsyncMock(return_value=[]),
-        get_pipeline=AsyncMock(return_value=None),
-        create_pipeline=AsyncMock(),
-        update_pipeline=AsyncMock(),
-        delete_pipeline=AsyncMock(),
-        _get_default_values_from_schema=Mock(return_value={}),
-    )
-    app.runner_registry = SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(usages=['agent'], config_schema=[])),
-        list_runners=AsyncMock(return_value=[]),
-    )
-    app.tool_mgr = None
-    app.logger = Mock()
-    return app
-
-
-class TestAgentServiceMetadata:
-    async def test_get_agent_metadata_exposes_runner_config_and_kind_capabilities(self):
-        app = _make_app()
-        ai_metadata = {'name': 'ai', 'stages': [{'name': 'runner'}]}
-        app.pipeline_service.get_pipeline_metadata = AsyncMock(
-            return_value=[
-                {'name': 'trigger'},
-                ai_metadata,
-                {
-                    'name': 'output',
-                    'stages': [
-                        {
-                            'name': 'misc',
-                            'config': [
-                                {'name': 'activity-enabled', 'default': False},
-                                {'name': 'remove-think'},
-                            ],
-                        }
-                    ],
-                },
-            ]
-        )
-        host_tools = [
-            {
-                'name': 'exec',
-                'source': 'builtin',
-                'source_name': 'LangBot',
-            },
-            {
-                'name': 'weather',
-                'source': 'mcp',
-                'source_name': 'weather-server',
-            },
-        ]
-        app.tool_mgr = SimpleNamespace(get_resolved_tool_catalog=AsyncMock(return_value=host_tools))
-
-        context = ExecutionContext(instance_uuid='instance-test', workspace_uuid=WORKSPACE_UUID, placement_generation=1)
-        app.persistence_mgr.execute_async.return_value = []
-        metadata = await AgentService(app).get_agent_metadata(context)
-        app.pipeline_service.get_pipeline_metadata.assert_awaited_once_with(context)
-
-        assert metadata['runner_config'] == ai_metadata
-        assert 'activity' not in metadata
-        assert any(tool['name'] == 'event_reply' for tool in metadata['platform_tools'])
-        assert all(tool['name'] != 'call_platform_api' for tool in metadata['platform_tools'])
-        assert metadata['host_tools'] == host_tools
-        app.tool_mgr.get_resolved_tool_catalog.assert_awaited_once_with(
-            context,
-            include_skill_authoring=True,
-            include_mcp_resource_tools=True,
-        )
-        assert metadata['kinds'] == [
-            {
-                'name': AGENT_KIND_AGENT,
-                'supported_event_patterns': AGENT_DEFAULT_EVENT_PATTERNS,
-                'message_only': False,
-            },
-            {
-                'name': AGENT_KIND_PIPELINE,
-                'supported_event_patterns': PIPELINE_EVENT_PATTERNS,
-                'message_only': True,
-            },
-            {'name': 'event_processor', 'supported_event_patterns': ['*'], 'message_only': False},
-            {
-                'name': 'command_processor',
-                'supported_event_patterns': ['message.received'],
-                'message_only': True,
-            },
-        ]
-
-
-class TestAgentServiceDebug:
-    async def test_debug_artifacts_are_authorized_without_reading_bytes(self):
-        app = _make_app()
-        artifact_id = 'art_' + 'a' * 32
-        app.artifact_service = SimpleNamespace(
-            input_metadata=AsyncMock(
-                return_value=[
-                    {
-                        'id': artifact_id,
-                        'name': 'report.pdf',
-                        'mime_type': 'application/pdf',
-                        'size': 50,
-                    }
-                ]
+class Runners:
+    def __init__(self):
+        self.installed = {
+            RUNNER: descriptor(
+                RUNNER,
+                config_schema=[{'name': 'temperature', 'default': 0.2}, {'name': 'optional'}],
             ),
-            read=AsyncMock(),
-        )
-        context = SimpleNamespace(
-            instance_uuid='instance-test',
-            workspace_uuid=WORKSPACE_UUID,
-            placement_generation=1,
-            principal=SimpleNamespace(account_uuid='account-test'),
-            entitlement_revision=0,
-        )
+            OTHER: descriptor(OTHER),
+            WELCOME: descriptor(
+                WELCOME,
+                'event',
+                supported_event_patterns=['group.member_joined'],
+                config_schema=[{'name': 'greeting', 'required': True}],
+            ),
+        }
 
-        async def run_runner(event, binding, adapter_context):
-            query = adapter_context['_query']
-            assert adapter_context['_input_grant'].sender is context
-            assert adapter_context['_input_grant'].ids == frozenset({artifact_id})
-            assert not hasattr(query, '_input_artifact_ids')
-            assert event.input.attachments[0].ref == artifact_id
-            assert event.input.attachments[0].content is None
-            assert event.input.attachments[0].url is None
-            assert all(item.type == 'text' for item in event.input.contents)
-            yield SimpleNamespace(role='assistant', content='read later', all_content=None)
+    async def get(self, context, runner_id):
+        if runner_id not in self.installed:
+            raise RunnerNotFoundError(runner_id)
+        return self.installed[runner_id]
 
-        app.agent_run_orchestrator = SimpleNamespace(run=Mock(side_effect=run_runner))
-        service = AgentService(app)
-        service.get_agent = AsyncMock(
-            return_value={
-                'uuid': 'agent-1',
-                'kind': AGENT_KIND_AGENT,
-                'supported_event_patterns': ['*'],
-                'config': _agent_row().config,
-            }
-        )
-        await service.debug_agent(
-            context,
-            'agent-1',
-            {
-                'text': 'read report',
-                'artifact_ids': [artifact_id],
-                'actor': {'actor_type': 'user', 'actor_id': 'spoofed-owner'},
-            },
-        )
-        app.artifact_service.input_metadata.assert_awaited_once_with(
-            context, [artifact_id], hold=None, required=frozenset()
-        )
-        app.artifact_service.read.assert_not_awaited()
+    async def list_runners(self, context, *, usage='agent', **kwargs):
+        return [runner for runner in self.installed.values() if usage in runner.usages]
 
-    @pytest.mark.parametrize('artifact_ids', [None, '', {}, 'art_bad', ['same', 'same'], [None], ['x'] * 21])
-    async def test_debug_rejects_invalid_artifact_ids(self, artifact_ids):
-        app = _make_app()
-        app.artifact_service = ArtifactService(app)
-        service = AgentService(app)
-        service.get_agent = AsyncMock(
-            return_value={
-                'uuid': 'agent-1',
-                'kind': AGENT_KIND_AGENT,
-                'supported_event_patterns': ['*'],
-                'config': _agent_row().config,
-            }
-        )
-        with pytest.raises(ValueError, match='artifact_ids'):
-            await service.debug_agent(SimpleNamespace(), 'agent-1', {'artifact_ids': artifact_ids})
 
-    @pytest.mark.parametrize('streaming', [False, True])
-    @pytest.mark.parametrize(
-        'result_type',
-        [
-            'tool.call.started',
-            'tool.call.completed',
-            'message.delta',
-            'message.completed',
-            'processor.log',
-            'run.completed',
-        ],
+@pytest.fixture
+async def service():
+    async def binding(workspace_uuid, *, expected_generation):
+        return ExecutionContext(REQUEST.instance_uuid, workspace_uuid, expected_generation)
+
+    engine = create_async_engine('sqlite+aiosqlite://')
+    try:
+        async with engine.begin() as conn:
+            for model in (Agent, LegacyPipeline, Bot, PluginSetting, AgentRun, AgentRunEvent):
+                await conn.run_sync(model.__table__.create)
+        app = SimpleNamespace(
+            logger=logging.getLogger(__name__),
+            runner_registry=Runners(),
+            instance_config=SimpleNamespace(data={}),
+            ver_mgr=SimpleNamespace(get_current_version=lambda: '1.0.0'),
+            workspace_service=SimpleNamespace(get_execution_binding=binding),
+            sess_mgr=SimpleNamespace(session_list=[]),
+        )
+        app.persistence_mgr = PersistenceManager(app)
+        app.persistence_mgr.db = SimpleNamespace(get_engine=lambda: engine)
+        app.pipeline_mgr = PipelineManager(app)
+        app.pipeline_mgr.stage_dict = {}  # Exercise publication without running platform or model stages.
+        app.pipeline_service = PipelineService(app)
+        app.bot_service = BotService(app)
+        app.llm_model_service = LLMModelsService(app)
+        yield AgentService(app)
+    finally:
+        await engine.dispose()
+
+
+def config(runner=RUNNER, **settings):
+    return {'runner': {'id': runner}, 'runner_config': {runner: {}} if runner else {}, **settings}
+
+
+async def create(service, workspace=A, **fields):
+    result = await service.create_agent(workspace, fields)
+    assert result['kind'] == fields.get('kind', 'agent')
+    return result['uuid']
+
+
+async def test_form_metadata_describes_runners_and_available_tools(service):
+    app = service.ap
+    app.pipeline_config_meta_ai = {'name': 'ai', 'stages': [{'name': 'runner'}]}
+    app.pipeline_config_meta_output = {'name': 'output'}
+    app.pipeline_config_meta_speech = {'name': 'speech'}
+
+    async def catalog(context, *, include_skill_authoring=False, include_mcp_resource_tools=False):
+        tools = [{'name': 'weather', 'source': 'mcp', 'source_name': 'weather-server'}]
+        if include_skill_authoring:
+            tools.append({'name': 'author'})
+        if include_mcp_resource_tools:
+            tools.append({'name': 'read'})
+        return tools
+
+    app.tool_mgr = SimpleNamespace(get_resolved_tool_catalog=catalog)
+    metadata = await service.get_agent_metadata(REQUEST)
+    assert [item['id'] for item in metadata['event_processors']] == [WELCOME]
+    assert metadata['runner_config'] == app.pipeline_config_meta_ai
+    assert 'activity' not in metadata
+    tools = {tool['name'] for tool in metadata['platform_tools']}
+    assert 'event_reply' in tools and 'call_platform_api' not in tools
+    assert {tool['name'] for tool in metadata['host_tools']} == {'weather', 'author', 'read'}
+    assert {k['name']: (k['supported_event_patterns'], k['message_only']) for k in metadata['kinds']} == {
+        'agent': (['*'], False),
+        'pipeline': (['message.received'], True),
+        'event_processor': (['*'], False),
+        'command_processor': (['message.received'], True),
+    }
+
+
+async def test_agent_and_pipeline_share_a_workspace_catalog_but_keep_separate_details(service):
+    key = await create(service, name='Support', supported_event_patterns=['group.*'])
+    pipeline = await create(
+        service, REQUEST, kind='pipeline', name='Chat', description='Legacy', emoji='P', runner_id=OTHER
     )
-    async def test_debug_agent_runs_configured_runner_with_synthetic_event(self, streaming, result_type):
-        app = _make_app()
-        agent_config = _agent_row().config
-        agent_config['allowed_platform_tools'] = ['platform_get_user_info']
-        agent_config['event_tool_permissions'] = {
-            'message.*': ['event_reply'],
-            'group.member.joined': ['event_get_actor'],
-        }
-        agent_config['allowed_tools'] = ['exec', 'weather']
-        agent_config['allowed_skills'] = ['triage']
+    await create(service, B, name='Hidden')
+    await create(service, ExecutionContext(REQUEST.instance_uuid, B, 1), kind='pipeline', name='Hidden chat')
+    # Use distinct timestamps, regardless of the database clock precision.
+    db = service.ap.persistence_mgr
+    await db.execute_async(sa.update(Agent).where(Agent.uuid == key).values(updated_at=dt.datetime(2025, 1, 1)))
+    await db.execute_async(
+        sa.update(LegacyPipeline).where(LegacyPipeline.uuid == pipeline).values(updated_at=dt.datetime(2025, 1, 2))
+    )
+    items = await service.get_agents(A)
+    assert [row['uuid'] for row in items] == [pipeline, key]
+    assert all('config' not in row for row in items)
+    assert items[0]['capability'] == {'supported_event_patterns': ['message.received'], 'message_only': True}
+    assert items[1]['capability'] == {'supported_event_patterns': ['group.*'], 'message_only': False}
+    assert (await service.get_agent(A, key))['kind'] == 'agent'
+    chat = await service.get_agent(A, pipeline)
+    assert (chat['kind'], chat['component_ref'], chat['name'], chat['description'], chat['emoji']) == (
+        'pipeline',
+        'pipeline',
+        'Chat',
+        'Legacy',
+        'P',
+    )
+    assert 'enabled' not in chat and chat['config']['ai']['runner']['id'] == OTHER
+    await service.update_agent(REQUEST, pipeline, {'name': 'Renamed'})
+    assert (await service.ap.pipeline_service.get_pipeline(A, pipeline))['name'] == 'Renamed'
+    runtime = await service.ap.pipeline_mgr.get_pipeline_by_uuid(REQUEST, pipeline)
+    assert runtime.pipeline_entity.name == 'Renamed'
+    await service.delete_agent(REQUEST, pipeline)
+    assert await service.ap.pipeline_mgr.get_pipeline_by_uuid(REQUEST, pipeline) is None
+    assert await service.get_agent(A, pipeline) is None
+    assert (await service.get_agent(A, key))['name'] == 'Support'
 
-        visible_event = {
-            'type': result_type,
-            'data': {'tool_name': 'exec', 'parameters': {'command': 'echo hi'}},
-        }
-        observer = AsyncMock() if streaming else None
 
-        async def run_runner(event, binding, adapter_context):
-            assert binding.delivery_policy.enable_streaming is streaming
-            assert binding.resource_policy.allowed_skill_names == ['triage']
-            await adapter_context['_result_observer']({**visible_event, 'private_context': 'must not leak'})
-            await adapter_context['_result_observer']({'type': 'state.updated', 'data': {'private': True}})
-            if streaming:
-                # Debug events reach the client before the runner returns its final output.
-                observer.assert_awaited_once_with(visible_event)
-            yield SimpleNamespace(
-                role='assistant',
-                content='debug result',
-                all_content=None,
+async def test_edits_and_removal_only_affect_the_selected_unbound_agent(service):
+    keep = await create(service, name='Keep')
+    key = await create(service, name='Target')
+    assert await service.get_agent(B, key) is None
+    with pytest.raises(ValueError, match='not found'):
+        await service.update_agent(B, key, {'name': 'Foreign'})
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.delete_agent(B, key)
+    assert (await service.get_agent(A, key))['name'] == 'Target'
+    await service.update_agent(A, key, {'name': 'Updated'})
+    db = service.ap.persistence_mgr
+    await db.execute_async(
+        sa.insert(Bot).values(
+            uuid='bot',
+            workspace_uuid=A,
+            name='Support',
+            description='',
+            adapter='test',
+            adapter_config={},
+            event_bindings=[{'event_pattern': 'message.received', 'target_type': 'agent', 'target_uuid': key}],
+        )
+    )
+    with pytest.raises(ApplicationAPIException) as exc:
+        await service.delete_agent(A, key)
+    assert exc.value.error.code == 'resource_in_use'
+    assert (await service.get_agent(A, key))['name'] == 'Updated'
+    await db.execute_async(sa.update(Bot).where(Bot.uuid == 'bot').values(event_bindings=[]))
+    await service.delete_agent(A, key)
+    assert await service.get_agent(A, key) is None
+    remaining = await service.get_agents(A)
+    assert [(item['uuid'], item['name']) for item in remaining] == [(keep, 'Keep')]
+
+
+async def test_runner_defaults_and_immutable_identity_survive_edits(service):
+    key = await create(service, name='Support', component_ref=OTHER)
+    initial = await service.get_agent(A, key)
+    assert initial['component_ref'] == RUNNER
+    assert initial['supported_event_patterns'] == ['*'] and 'enabled' not in initial
+    assert initial['config']['runner'] == {'id': RUNNER, 'expire-time': 0}
+    assert initial['config']['runner_config'] == {RUNNER: {'temperature': 0.2}}
+    tools = initial['config']['allowed_platform_tools']
+    assert set(tools) == {tool.name for tool in PLATFORM_TOOL_DEFINITIONS if tool.scope == 'platform'}
+    assert 'platform_send_message' in tools and not any(tool.startswith('event_') for tool in tools)
+
+    # A stale reference is repaired from configuration, never copied from the caller.
+    await service.ap.persistence_mgr.execute_async(
+        sa.update(Agent).where(Agent.uuid == key).values(component_ref='stale')
+    )
+    await service.update_agent(A, key, {'component_ref': OTHER})
+    assert (await service.get_agent(A, key))['component_ref'] == RUNNER
+    await service.update_agent(
+        A,
+        key,
+        {
+            'uuid': 'ignored',
+            'workspace_uuid': B,
+            'kind': 'pipeline',
+            'name': 'Renamed',
+            'created_at': '2000-01-01',
+            'updated_at': '2000-01-01',
+            'capability': {'message_only': True},
+            'component_ref': RUNNER,
+            'config': config(OTHER),
+            'supported_event_patterns': [],
+        },
+    )
+    changed = await service.get_agent(A, key)
+    assert (changed['name'], changed['kind'], changed['created_at']) == ('Renamed', 'agent', initial['created_at'])
+    assert changed['component_ref'] == changed['config']['runner']['id'] == OTHER
+    assert changed['capability'] == {'supported_event_patterns': [], 'message_only': False}
+    await service.update_agent(A, key, {'component_ref': RUNNER, 'config': config('')})
+    assert (await service.get_agent(A, key))['component_ref'] is None
+
+
+async def test_empty_runner_tools_and_event_scope_are_not_replaced_with_defaults(service):
+    key = await create(
+        service, component_ref=OTHER, config=config('', allowed_platform_tools=[]), supported_event_patterns=[]
+    )
+    stored = await service.get_agent(A, key)
+    assert stored['component_ref'] is None
+    assert stored['config']['allowed_platform_tools'] == []
+    assert stored['capability']['supported_event_patterns'] == []
+
+
+async def test_tools_and_skills_survive_unrelated_edits_until_explicitly_replaced(service):
+    key = await create(service, config=config(allowed_skills=['triage']))
+    original = (await service.get_agent(A, key))['config']
+    assert 'allowed_tools' not in original and 'excluded_tools' not in original
+    for selection in (
+        {'excluded_tools': ['skip']},
+        {'allowed_tools': ['selected']},
+        {'allowed_tools': []},
+        {'excluded_tools': []},
+    ):
+        await service.update_agent(A, key, {'config': config(**selection)})
+        await service.update_agent(A, key, {'config': config()})
+        saved = (await service.get_agent(A, key))['config']
+        assert {k: saved[k] for k in ('allowed_tools', 'excluded_tools') if k in saved} == selection
+        assert saved.get('allowed_skills') == ['triage']
+    for selection in ([], None):
+        await service.update_agent(A, key, {'config': config(allowed_skills=selection)})
+        assert (await service.get_agent(A, key))['config']['allowed_skills'] == selection
+
+
+@pytest.mark.parametrize(
+    'invalid, error',
+    [
+        (None, 'Agent config'),
+        ([], 'Agent config'),
+        ({'runner': {'id': RUNNER}}, 'runner_config'),
+        ({'runner': {'id': 123}, 'runner_config': {}}, 'runner.id'),
+        (config(runner_config={RUNNER: ['invalid']}), 'runner_config'),
+        (config(runner_config={}), 'runner_config'),
+        (config(allowed_tools=[], excluded_tools=[]), 'excluded_tools'),
+        (config(excluded_tools=None), 'excluded_tools'),
+        (config(excluded_tools='skip'), 'excluded_tools'),
+        (config(excluded_tools=[False]), 'excluded_tools'),
+        (config(excluded_tools=[' skip']), 'excluded_tools'),
+    ],
+)
+async def test_invalid_configuration_is_never_persisted(service, invalid, error):
+    key = await create(service)
+    before = await service.get_agent(A, key)
+    with pytest.raises(ValueError, match=error):
+        await service.create_agent(A, {'config': invalid})
+    with pytest.raises(ValueError, match=error):
+        await service.update_agent(A, key, {'config': invalid, 'name': 'Invalid'})
+    assert await service.get_agent(A, key) == before
+    assert [item['uuid'] for item in await service.get_agents(A)] == [key]
+
+
+@pytest.mark.parametrize('invalid', [0, None, 'false'])
+@pytest.mark.parametrize('field', ['enable-all-tools', 'mcp-resource-agent-read-enabled', 'mcp-resources'])
+async def test_runner_flags_require_booleans(service, field, invalid):
+    value = [{'uri': 'file:///README.md', 'enabled': invalid}] if field == 'mcp-resources' else invalid
+    with pytest.raises(ValueError, match=f'{field}.*boolean'):
+        await service.create_agent(A, {'config': config(runner_config={RUNNER: {field: value}})})
+    assert await service.get_agents(A) == []
+
+
+@pytest.mark.parametrize('draft', [None, WELCOME])
+async def test_event_draft_is_inactive_until_configured_then_uses_installed_scope(service, draft):
+    key = await create(service, kind='event_processor', component_ref=draft, supported_event_patterns=['*'])
+    initial = await service.get_agent(A, key)
+    assert initial['component_ref'] == draft and initial['supported_event_patterns'] == []
+    if not draft:
+        assert initial['config'] == {}
+    await service.update_agent(
+        A, key, {'component_ref': WELCOME, 'parameters': {'greeting': 'Hello'}, 'supported_event_patterns': ['*']}
+    )
+    service.ap.runner_registry.installed.pop(WELCOME)
+    await service.update_agent(A, key, {'name': 'Offline'})
+    stored = await service.get_agent(A, key)
+    assert stored['name'] == 'Offline' and stored['component_ref'] == WELCOME
+    assert stored['config']['runner_config'] == {WELCOME: {'greeting': 'Hello'}}
+    assert stored['supported_event_patterns'] == ['group.member_joined']
+
+
+async def test_only_an_installed_event_component_with_required_parameters_can_subscribe(service):
+    for ref, error in [
+        ('invalid:a/b/c', 'Select an installed'),
+        (RUNNER, 'supported events'),
+        (WELCOME, 'Required processor parameter'),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            await service.create_agent(A, {'kind': 'event_processor', 'component_ref': ref, 'parameters': {}})
+    assert await service.get_agents(A) == []
+    key = await create(
+        service,
+        kind='event_processor',
+        component_ref=WELCOME,
+        parameters={'greeting': 'Hello'},
+        supported_event_patterns=['*'],
+    )
+    stored = await service.get_agent(A, key)
+    assert stored['config']['runner_config'] == {WELCOME: {'greeting': 'Hello'}}
+    assert stored['supported_event_patterns'] == ['group.member_joined']
+
+
+async def test_run_history_follows_the_agent_across_runner_changes_and_fences_other_traces(service):
+    key = await create(service)
+    other = await create(service)
+    processor = await create(service, kind='event_processor')
+    db = service.ap.persistence_mgr
+    for run_id, agent, binding, workspace in [
+        ('old', None, f'agent_{key}_{RUNNER}', A),
+        ('debug', None, f'debug:{key}:{RUNNER}', A),
+        ('stable', key, 'new-binding', A),
+        ('other', None, f'agent_{other}_{RUNNER}', A),
+        ('other-debug', None, f'debug:{other}:{RUNNER}', A),
+        ('conflicting', other, f'agent_{key}_{RUNNER}', A),
+        ('foreign', key, f'agent_{key}_{RUNNER}', B),
+        ('wrong-kind', None, f'event_processor:{key}', A),
+        ('processor', None, f'event_processor:{processor}', A),
+        ('foreign-processor', None, f'event_processor:{processor}', B),
+    ]:
+        await db.execute_async(
+            sa.insert(AgentRun).values(
+                run_id=run_id,
+                binding_id=binding,
+                workspace_id=workspace,
+                agent_id=agent,
+                runner_id=RUNNER,
+                status='completed',
             )
-
-        app.agent_run_orchestrator = SimpleNamespace(run=Mock(side_effect=run_runner))
-        service = AgentService(app)
-        service.get_agent = AsyncMock(
-            return_value={
-                'uuid': 'agent-1',
-                'kind': AGENT_KIND_AGENT,
-                'supported_event_patterns': ['*'],
-                'config': agent_config,
-            }
         )
-        context = SimpleNamespace(
-            instance_uuid='instance-test',
-            workspace_uuid=WORKSPACE_UUID,
-            placement_generation=1,
-            principal=SimpleNamespace(account_uuid='account-test'),
-            entitlement_revision=0,
-        )
+        if run_id in {'old', 'debug', 'stable', 'processor'}:
+            for sequence in (1, 2):
+                await db.execute_async(
+                    sa.insert(AgentRunEvent).values(run_id=run_id, sequence=sequence, type='processor.log')
+                )
 
-        result = await service.debug_agent(
-            context,
-            'agent-1',
-            {
-                'event_type': 'group.member.joined',
-                'text': 'A member joined.',
-                'data': {'member_id': 'user-1'},
-                'conversation_id': 'debug-session',
-            },
-            on_result=observer,
-        )
+    await service.update_agent(A, key, {'config': config(OTHER)})
+    page = await service.get_processor_runs(A, key)
+    assert [r['run_id'] for r in page['items']] == ['stable', 'debug', 'old']
+    older = await service.get_processor_runs(A, key, before_id=page['items'][1]['id'])
+    assert older['total'] == 3 and [r['run_id'] for r in older['items']] == ['old']
+    for run in ['old', 'debug', 'stable', 'processor']:
+        owner = processor if run == 'processor' else key
+        trace = await service.get_processor_run_events(A, owner, run, after_sequence=1)
+        assert trace['run']['run_id'] == run
+        assert [(e['run_id'], e['sequence']) for e in trace['items']] == [(run, 2)]
 
-        if streaming:
-            observer.assert_awaited_once_with(visible_event)
-            assert result['execution_events'] == []
-        else:
-            assert result['execution_events'] == [visible_event]
-        assert result['event_type'] == 'group.member.joined'
-        assert result['conversation_id'] == 'debug-session'
-        assert result['final_text'] == 'debug result'
-        assert result['outputs'] == [
-            {
-                'kind': 'SimpleNamespace',
-                'role': 'assistant',
-                'text': 'debug result',
-            }
-        ]
-        event, binding = app.agent_run_orchestrator.run.call_args.args
-        assert event.workspace_id == WORKSPACE_UUID
+    for run in ['other', 'other-debug', 'conflicting', 'foreign', 'wrong-kind']:
+        with pytest.raises(ValueError, match='Processor run not found'):
+            await service.get_processor_run_events(A, key, run)
+    for run in ['wrong-kind', 'foreign-processor']:
+        with pytest.raises(ValueError, match='Processor run not found'):
+            await service.get_processor_run_events(A, processor, run)
+
+
+@pytest.mark.parametrize('streaming', [False, True])
+async def test_debug_delivers_only_public_events_with_the_persisted_runner_policy(service, streaming):
+    key = await create(
+        service,
+        config=config(
+            allowed_platform_tools=['platform_get_user_info'],
+            event_tool_permissions={'message.*': ['event_reply'], 'group.member.joined': ['event_get_actor']},
+            allowed_tools=['exec', 'weather'],
+            allowed_skills=['triage'],
+        ),
+    )
+    visible = [
+        {'type': kind, 'data': {'tool_name': 'exec'}, 'sequence': number}
+        for number, kind in enumerate(
+            [
+                'tool.call.started',
+                'tool.call.completed',
+                'message.delta',
+                'message.completed',
+                'processor.log',
+                'run.completed',
+            ],
+            1,
+        )
+    ]
+    received = []
+
+    async def observe(data):
+        received.append(data)
+
+    async def run(event, binding, adapter_context):
+        assert binding.delivery_policy.enable_streaming is streaming
+        assert binding.delivery_policy.enable_reply is False
+        assert binding.runner_id == RUNNER and binding.agent_id == key
+        assert event.workspace_id == adapter_context['_execution_context'].workspace_uuid == A
         assert event.delivery.platform_capabilities['debug_mock'] is True
         assert 'send_message' in event.delivery.platform_capabilities['supported_apis']
         assert event.delivery.reply_target['target_id'] == 'debug-group'
-        assert binding.delivery_policy.enable_reply is False
         assert event.data == {'member_id': 'user-1'}
-        assert binding.agent_id == 'agent-1'
-        assert binding.runner_id == 'plugin:test/runner/default'
-        assert binding.resource_policy.allowed_platform_tool_names == [
+        policy = binding.resource_policy
+        assert set(policy.allowed_platform_tool_names) == {
             'platform_get_user_info',
             'event_reply',
             'event_get_actor',
             'event_get_group',
             'event_get_group_member',
-        ]
-        assert binding.resource_policy.allow_all_tools is False
-        assert binding.resource_policy.allowed_tool_names == ['exec', 'weather']
-        assert (
-            app.agent_run_orchestrator.run.call_args.kwargs['adapter_context']['_execution_context'].workspace_uuid
-            == WORKSPACE_UUID
-        )
+        }
+        assert not policy.allow_all_tools and policy.allowed_tool_names == ['exec', 'weather']
+        assert policy.allowed_skill_names == ['triage']
+        for result in visible:
+            await adapter_context['_result_observer']({**result, 'private_context': 'hidden'})
+        await adapter_context['_result_observer']({'type': 'state.updated', 'data': {'private': True}})
+        assert received == (visible if streaming else [])
+        yield SimpleNamespace(role='assistant', content='answer', all_content=None)
 
-    async def test_debug_agent_rejects_unsupported_event_type(self):
-        app = _make_app()
-        service = AgentService(app)
-        service.get_agent = AsyncMock(
-            return_value={
-                'uuid': 'agent-1',
-                'kind': AGENT_KIND_AGENT,
-                'supported_event_patterns': ['message.*'],
-                'config': _agent_row().config,
-            }
-        )
-        context = SimpleNamespace(workspace_uuid=WORKSPACE_UUID)
-
-        with pytest.raises(ValueError, match='does not support'):
-            await service.debug_agent(
-                context,
-                'agent-1',
-                {'event_type': 'group.member.joined'},
-            )
+    service.ap.agent_run_orchestrator = SimpleNamespace(run=run)
+    result = await service.debug_agent(
+        REQUEST,
+        key,
+        {
+            'event_type': 'group.member.joined',
+            'text': 'Member joined',
+            'conversation_id': 'session',
+            'data': {'member_id': 'user-1'},
+        },
+        on_result=observe if streaming else None,
+    )
+    assert received == (visible if streaming else [])
+    assert result['execution_events'] == ([] if streaming else visible)
+    assert result['conversation_id'] == 'session' and result['event_type'] == 'group.member.joined'
+    assert result['final_text'] == 'answer'
+    assert result['outputs'] == [{'kind': 'SimpleNamespace', 'role': 'assistant', 'text': 'answer'}]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'event_type',
+    'event_type, group_id, target',
     [
-        'message.received',
-        'message.edited',
-        'message.deleted',
-        'message.reaction',
-        'group.member_joined',
-        'group.member_left',
-        'group.member_banned',
-        'friend.request_received',
-        'friend.added',
-        'feedback.received',
-        'bot.invited_to_group',
-        'bot.muted',
-        'bot.unmuted',
-        'bot.removed_from_group',
-        'platform.specific',
-        'custom.probe',
+        ('message.received', None, 'user-42'),
+        ('message.reaction', '群组-42', '群组-42'),
+        ('group.member_joined', None, 'debug-group'),
+        ('bot.invited_to_group', None, 'debug-group'),
+        ('friend.request_received', None, 'user-42'),
+        ('custom.probe', '群组-42', '群组-42'),
     ],
 )
-async def test_debug_event_matrix_preserves_scope_targets_and_mock_options(event_type):
-    app = _make_app()
-    captured = []
+async def test_debug_maps_actor_and_delivery_target_without_live_platform_calls(service, event_type, group_id, target):
+    key = await create(service)
+    data = {'member_id': 'user-42', 'member_name': '测试用户🙂', 'nested': {'value': [1, 2]}}
+    if group_id:
+        data['group_id'] = group_id
 
     async def run(event, binding, adapter_context):
-        captured.append((event, binding))
-        if False:
-            yield
+        assert event.data == data and event.actor.actor_name == '测试用户🙂'
+        assert event.delivery.reply_target['target_id'] == target
+        capabilities = event.delivery.platform_capabilities
+        assert 'delete_message' not in capabilities['supported_apis']
+        assert capabilities['mock_options']['errors'] == {'event_reply': 'denied'}
+        assert event.bot_id is None and not binding.delivery_policy.enable_reply
+        yield SimpleNamespace(role='assistant', content='seen', all_content=None)
 
-    app.agent_run_orchestrator = SimpleNamespace(run=run)
-    service = AgentService(app)
-    service.get_agent = AsyncMock(
-        return_value={'kind': AGENT_KIND_AGENT, 'supported_event_patterns': ['*'], 'config': _agent_row().config}
-    )
-    context = SimpleNamespace(
-        instance_uuid='instance-test',
-        workspace_uuid=WORKSPACE_UUID,
-        placement_generation=1,
-        principal=SimpleNamespace(account_uuid='account-test'),
-        entitlement_revision=0,
-    )
-    data = {
-        'group_id': '群组-42',
-        'member_id': 'user-42',
-        'member_name': '测试用户🙂',
-        'request_id': 'request-42',
-        'nested': {'value': [1, 2]},
-    }
-    await service.debug_agent(
-        context,
-        'agent-1',
+    service.ap.agent_run_orchestrator = SimpleNamespace(run=run)
+    result = await service.debug_agent(
+        REQUEST,
+        key,
         {
             'event_type': event_type,
-            'text': 'probe',
             'data': data,
+            'text': 'probe',
             'mock': {'errors': {'event_reply': 'denied'}, 'unsupported_apis': ['delete_message']},
         },
     )
-    event, binding = captured[0]
-    assert event.data == data
-    assert event.actor.actor_name == '测试用户🙂'
-    assert event.delivery.reply_target['target_id'] == '群组-42'
-    assert 'delete_message' not in event.delivery.platform_capabilities['supported_apis']
-    assert event.delivery.platform_capabilities['mock_options']['errors'] == {'event_reply': 'denied'}
-    assert event.bot_id is None
-    assert binding.delivery_policy.enable_reply is False
+    assert result['final_text'] == 'seen'
 
 
-@pytest.mark.asyncio
+async def test_debug_artifacts_are_authorized_for_the_real_sender_without_reading_bytes(service):
+    key = await create(service)
+    ref = 'art_' + 'a' * 32
+
+    async def metadata(context, ids, **kwargs):
+        assert context is REQUEST and ids == [ref]
+        return [{'id': ref, 'name': 'report.pdf', 'mime_type': 'application/pdf', 'size': 50}]
+
+    async def run(event, binding, adapter_context):
+        grant = adapter_context['_input_grant']
+        assert grant.sender is REQUEST and grant.ids == frozenset({ref})
+        assert not hasattr(adapter_context['_query'], '_input_artifact_ids')
+        (attachment,) = event.input.attachments
+        assert attachment.ref == ref and attachment.content is None and attachment.url is None
+        assert all(item.type == 'text' for item in event.input.contents)
+        yield SimpleNamespace(role='assistant', content='read later', all_content=None)
+
+    service.ap.artifact_service = SimpleNamespace(input_metadata=metadata)
+    service.ap.agent_run_orchestrator = SimpleNamespace(run=run)
+    result = await service.debug_agent(
+        REQUEST,
+        key,
+        {'text': 'read report', 'artifact_ids': [ref], 'actor': {'actor_type': 'user', 'actor_id': 'spoofed-owner'}},
+    )
+    assert result['final_text'] == 'read later'
+
+
 @pytest.mark.parametrize(
     'payload',
     [
@@ -469,681 +573,17 @@ async def test_debug_event_matrix_preserves_scope_targets_and_mock_options(event
         {'mock': []},
         {'mock': {'errors': {'event_reply': None}}},
         {'actor': []},
+        *[{'artifact_ids': value} for value in (None, '', {}, 'art_bad', ['same', 'same'], [None], ['x'] * 21)],
     ],
 )
-async def test_debug_rejects_invalid_envelope_before_execution(payload):
-    app = _make_app()
-    app.agent_run_orchestrator = SimpleNamespace(run=Mock(side_effect=AssertionError('invalid request executed')))
-    service = AgentService(app)
-    service.get_agent = AsyncMock(
-        return_value={'kind': AGENT_KIND_AGENT, 'supported_event_patterns': ['*'], 'config': _agent_row().config}
-    )
-    with pytest.raises(ValueError):
-        await service.debug_agent(SimpleNamespace(workspace_uuid=WORKSPACE_UUID), 'agent-1', payload)
-
-
-class TestAgentServiceListAndLookup:
-    async def test_get_agents_merges_agents_and_pipelines_without_leaking_config(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(
-            return_value=_result(
-                items=[
-                    _agent_row(
-                        agent_uuid='agent-1',
-                        updated_at=dt.datetime(2026, 1, 1, 10, 0, 0),
-                        supported_event_patterns=['platform.member.*'],
-                    )
-                ]
-            )
-        )
-        app.pipeline_service.get_pipelines = AsyncMock(
-            return_value=[
-                {
-                    'uuid': 'pipeline-1',
-                    'name': 'Pipeline Agent',
-                    'description': 'Legacy pipeline',
-                    'emoji': 'P',
-                    'config': {'ai': {'runner': {'id': 'pipeline-runner'}}},
-                    'created_at': '2026-01-01T08:00:00',
-                    'updated_at': '2026-01-01T11:00:00',
-                }
-            ]
-        )
-
-        agents = await AgentService(app).get_agents(
-            WORKSPACE_UUID,
-            sort_by='updated_at',
-            sort_order='DESC',
-        )
-
-        assert [agent['uuid'] for agent in agents] == ['pipeline-1', 'agent-1']
-        assert agents[0]['kind'] == AGENT_KIND_PIPELINE
-        assert agents[0]['component_ref'] == 'pipeline'
-        assert agents[0]['capability'] == {
-            'supported_event_patterns': PIPELINE_EVENT_PATTERNS,
-            'message_only': True,
-        }
-        assert agents[1]['kind'] == AGENT_KIND_AGENT
-        assert agents[1]['capability'] == {
-            'supported_event_patterns': ['platform.member.*'],
-            'message_only': False,
-        }
-        assert all('config' not in agent for agent in agents)
-
-    async def test_get_agent_returns_agent_with_config_before_pipeline_fallback(self):
-        app = _make_app()
-        agent = _agent_row(agent_uuid='agent-1')
-        app.persistence_mgr.execute_async = AsyncMock(return_value=_result(first_item=agent))
-
-        result = await AgentService(app).get_agent(WORKSPACE_UUID, 'agent-1')
-
-        assert result['uuid'] == 'agent-1'
-        assert result['kind'] == AGENT_KIND_AGENT
-        assert result['config'] == agent.config
-        app.pipeline_service.get_pipeline.assert_not_awaited()
-
-    async def test_get_agent_falls_back_to_pipeline_product_item_with_config(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(return_value=_result(first_item=None))
-        app.pipeline_service.get_pipeline = AsyncMock(
-            return_value={
-                'uuid': 'pipeline-1',
-                'name': 'Pipeline Agent',
-                'description': 'Legacy pipeline',
-                'emoji': 'P',
-                'config': {'ai': {'runner': {'id': 'pipeline-runner'}}},
-                'created_at': '2026-01-01T08:00:00',
-                'updated_at': '2026-01-01T11:00:00',
-            }
-        )
-
-        result = await AgentService(app).get_agent(WORKSPACE_UUID, 'pipeline-1')
-
-        assert result['kind'] == AGENT_KIND_PIPELINE
-        assert 'enabled' not in result
-        assert result['config'] == {'ai': {'runner': {'id': 'pipeline-runner'}}}
-        assert result['capability']['message_only'] is True
-
-
-class TestAgentServiceCreateUpdateDelete:
-    async def test_agent_round_trips_dynamic_exclusions_and_explicit_selection(self):
-        app = _make_app()
-        service = AgentService(app)
-        row = _agent_row()
-        await service.create_agent(WORKSPACE_UUID, {'config': row.config})
-        row.config = _compiled_params(app.persistence_mgr.execute_async.await_args.args[0])['config']
-        assert 'allowed_tools' not in row.config and 'excluded_tools' not in row.config
-        service._get_agent_row = AsyncMock(return_value=row)
-        base = {'runner': row.config['runner'], 'runner_config': row.config['runner_config']}
-        for selection in (
-            {'excluded_tools': ['skip']},
-            {'allowed_tools': ['selected']},
-            {'allowed_tools': []},
-            {'excluded_tools': []},
-        ):
-            # Editing an unrelated setting without a tool catalog retains the selected mode.
-            for patch in (selection, {}):
-                await service.update_agent(WORKSPACE_UUID, row.uuid, {'config': {**base, **patch}})
-                row.config = _compiled_update_values(app.persistence_mgr.execute_async.await_args.args[0])['config']
-                saved = (await service.get_agent(WORKSPACE_UUID, row.uuid))['config']
-                assert {k: saved[k] for k in ('allowed_tools', 'excluded_tools') if k in saved} == selection
-
-    @pytest.mark.parametrize(
-        'selection',
-        [
-            {'allowed_tools': [], 'excluded_tools': []},
-            {'excluded_tools': None},
-            {'excluded_tools': 'skip'},
-            {'excluded_tools': [False]},
-            {'excluded_tools': [' skip']},
-        ],
-    )
-    async def test_invalid_exclusions_never_enable_all_tools(self, selection):
-        app = _make_app()
-        config = {**_agent_row().config, **selection}
-        with pytest.raises(ValueError, match='excluded_tools'):
-            await AgentService(app).create_agent(WORKSPACE_UUID, {'config': config})
-        app.persistence_mgr.execute_async.assert_not_awaited()
-
-    async def test_create_agent_uses_default_runner_config_from_registry(self):
-        app = _make_app()
-        runner = SimpleNamespace(
-            id='plugin:langbot-team/LocalAgent/default',
-            usages=['agent'],
-            config_schema=[
-                {'name': 'model', 'default': 'gpt-4.1'},
-                {'name': 'temperature', 'default': 0.2},
-                {'name': 'no-default'},
-            ],
-        )
-        app.runner_registry = SimpleNamespace(
-            list_runners=AsyncMock(return_value=[runner]), get=AsyncMock(return_value=runner)
-        )
-        app.pipeline_service._get_default_values_from_schema = Mock(
-            return_value={'model': 'gpt-4.1', 'temperature': 0.2}
-        )
-        app.persistence_mgr.execute_async = AsyncMock(return_value=Mock())
-
-        result = await AgentService(app).create_agent(
-            WORKSPACE_UUID,
-            {
-                'name': 'Support Agent',
-                'description': 'Handles support events',
-                'emoji': 'S',
-                'component_ref': 'plugin:caller/must-not-win/default',
-            },
-        )
-
-        insert_values = _compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        assert result['kind'] == AGENT_KIND_AGENT
-        assert result['uuid'] == insert_values['uuid']
-        assert insert_values['name'] == 'Support Agent'
-        assert insert_values['component_ref'] == runner.id
-        assert insert_values['config'] == {
-            'runner': {'id': runner.id, 'expire-time': 0},
-            'runner_config': {runner.id: {'model': 'gpt-4.1', 'temperature': 0.2}},
-            'allowed_platform_tools': default_agent_platform_tools(),
-        }
-        assert 'enabled' not in insert_values
-        assert insert_values['supported_event_patterns'] == AGENT_DEFAULT_EVENT_PATTERNS
-        app.pipeline_service._get_default_values_from_schema.assert_called_once_with(runner.config_schema)
-
-    @pytest.mark.parametrize(
-        'config',
-        [
-            None,
-            [],
-            {'runner': {'id': 'plugin:test/runner/default'}},
-            {'runner': {'id': 123}, 'runner_config': {}},
-            {
-                'runner': {'id': 'plugin:test/runner/default'},
-                'runner_config': {'plugin:test/runner/default': ['invalid']},
-            },
-            {
-                'runner': {'id': 'plugin:test/runner/default'},
-                'runner_config': {},
-            },
-        ],
-    )
-    async def test_create_agent_rejects_malformed_4x_runner_config(self, config):
-        app = _make_app()
-
-        with pytest.raises(ValueError, match='Agent config|runner_config'):
-            await AgentService(app).create_agent(
-                WORKSPACE_UUID,
-                {'name': 'Invalid Agent', 'config': config},
-            )
-
-        app.persistence_mgr.execute_async.assert_not_awaited()
-
-    @pytest.mark.parametrize(
-        ('field_name', 'invalid_value'),
-        [
-            ('enable-all-tools', 0),
-            ('enable-all-tools', None),
-            ('enable-all-tools', 'false'),
-            ('mcp-resource-agent-read-enabled', 0),
-            ('mcp-resource-agent-read-enabled', None),
-            ('mcp-resource-agent-read-enabled', 'false'),
-        ],
-    )
-    async def test_create_agent_rejects_non_boolean_security_fields_before_write(
-        self,
-        field_name,
-        invalid_value,
-    ):
-        app = _make_app()
-        runner_id = 'plugin:test/runner/default'
-
-        with pytest.raises(ValueError, match=f'{field_name}.*boolean'):
-            await AgentService(app).create_agent(
-                WORKSPACE_UUID,
-                {
-                    'name': 'Invalid Agent',
-                    'config': {
-                        'runner': {'id': runner_id},
-                        'runner_config': {runner_id: {field_name: invalid_value}},
-                    },
-                },
-            )
-
-        app.persistence_mgr.execute_async.assert_not_awaited()
-
-    @pytest.mark.parametrize('invalid_value', [0, None, 'false'])
-    async def test_create_agent_rejects_non_boolean_mcp_resource_enabled_before_write(self, invalid_value):
-        app = _make_app()
-        runner_id = 'plugin:test/runner/default'
-
-        with pytest.raises(ValueError, match=r'mcp-resources\[0\]\.enabled.*boolean'):
-            await AgentService(app).create_agent(
-                WORKSPACE_UUID,
-                {
-                    'name': 'Invalid Agent',
-                    'config': {
-                        'runner': {'id': runner_id},
-                        'runner_config': {
-                            runner_id: {
-                                'mcp-resources': [
-                                    {'uri': 'file:///README.md', 'enabled': invalid_value},
-                                ]
-                            }
-                        },
-                    },
-                },
-            )
-
-        app.persistence_mgr.execute_async.assert_not_awaited()
-
-    async def test_create_agent_derives_empty_component_ref_from_empty_runner(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(return_value=Mock())
-
-        await AgentService(app).create_agent(
-            WORKSPACE_UUID,
-            {
-                'name': 'Unconfigured Agent',
-                'component_ref': 'plugin:caller/must-not-win/default',
-                'config': {
-                    'runner': {'id': ''},
-                    'runner_config': {},
-                },
-            },
-        )
-
-        insert_values = _compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        assert insert_values['component_ref'] is None
-
-    async def test_create_agent_enables_all_bot_tools_by_default(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(return_value=Mock())
-
-        await AgentService(app).create_agent(
-            WORKSPACE_UUID,
-            {'name': 'Tool Agent', 'config': {'runner': {'id': ''}, 'runner_config': {}}},
-        )
-
-        allowed = _compiled_params(app.persistence_mgr.execute_async.await_args.args[0])['config'][
-            'allowed_platform_tools'
-        ]
-        assert allowed == sorted(
-            definition.name for definition in PLATFORM_TOOL_DEFINITIONS if definition.scope == 'platform'
-        )
-        assert 'platform_send_message' in allowed
-        assert not any(name.startswith('event_') for name in allowed)
-
-    async def test_create_agent_keeps_explicit_bot_tool_selection(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(return_value=Mock())
-
-        await AgentService(app).create_agent(
-            WORKSPACE_UUID,
-            {
-                'name': 'Narrow Agent',
-                'config': {'runner': {'id': ''}, 'runner_config': {}, 'allowed_platform_tools': []},
-            },
-        )
-
-        config = _compiled_params(app.persistence_mgr.execute_async.await_args.args[0])['config']
-        assert config['allowed_platform_tools'] == []
-
-    async def test_create_agent_preserves_explicit_empty_event_scope(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(return_value=Mock())
-
-        await AgentService(app).create_agent(
-            WORKSPACE_UUID,
-            {
-                'name': 'Dormant Agent',
-                'supported_event_patterns': [],
-                'config': {
-                    'runner': {'id': ''},
-                    'runner_config': {},
-                },
-            },
-        )
-
-        insert_values = _compiled_params(app.persistence_mgr.execute_async.await_args.args[0])
-        assert insert_values['supported_event_patterns'] == []
-
-    async def test_update_agent_rejects_malformed_4x_runner_config_before_write(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(return_value=_result(first_item=_agent_row(agent_uuid='agent-1')))
-
-        with pytest.raises(ValueError, match='runner_config'):
-            await AgentService(app).update_agent(
-                WORKSPACE_UUID,
-                'agent-1',
-                {
-                    'config': {
-                        'runner': {'id': 'plugin:test/runner/default'},
-                        'runner_config': {'plugin:test/runner/default': 'invalid'},
-                    }
-                },
-            )
-
-        assert app.persistence_mgr.execute_async.await_count == 1
-
-    async def test_update_agent_protects_immutable_fields_and_recalculates_component_ref(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(
-            side_effect=[
-                _result(first_item=_agent_row(agent_uuid='agent-1')),
-                Mock(),
-            ]
-        )
-        new_config = {
-            'runner': {'id': 'plugin:test/new-runner/default', 'expire-time': 0},
-            'runner_config': {'plugin:test/new-runner/default': {'timeout': 30}},
-        }
-
-        await AgentService(app).update_agent(
-            WORKSPACE_UUID,
-            'agent-1',
-            {
-                'uuid': 'caller-owned-uuid',
-                'kind': AGENT_KIND_PIPELINE,
-                'created_at': '2020-01-01T00:00:00',
-                'updated_at': '2020-01-01T00:00:00',
-                'capability': {'message_only': True},
-                'component_ref': 'plugin:caller/must-not-win/default',
-                'name': 'Updated Agent',
-                'config': new_config,
-                'supported_event_patterns': [],
-            },
-        )
-
-        update_values = _compiled_update_values(app.persistence_mgr.execute_async.await_args_list[1].args[0])
-        assert update_values == {
-            'name': 'Updated Agent',
-            'config': new_config,
-            'supported_event_patterns': [],
-            'component_ref': 'plugin:test/new-runner/default',
-        }
-
-    async def test_update_agent_ignores_component_ref_without_config(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(
-            side_effect=[
-                _result(first_item=_agent_row(agent_uuid='agent-1')),
-                Mock(),
-            ]
-        )
-
-        await AgentService(app).update_agent(
-            WORKSPACE_UUID,
-            'agent-1',
-            {
-                'name': 'Updated Agent',
-                'component_ref': 'plugin:caller/must-not-win/default',
-            },
-        )
-
-        update_values = _compiled_update_values(app.persistence_mgr.execute_async.await_args_list[1].args[0])
-        assert update_values == {
-            'name': 'Updated Agent',
-            'component_ref': 'plugin:test/runner/default',
-        }
-
-    async def test_update_agent_component_ref_only_repairs_from_existing_config(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(
-            side_effect=[
-                _result(first_item=_agent_row(agent_uuid='agent-1')),
-                Mock(),
-            ]
-        )
-
-        await AgentService(app).update_agent(
-            WORKSPACE_UUID,
-            'agent-1',
-            {'component_ref': 'plugin:caller/must-not-win/default'},
-        )
-
-        update_values = _compiled_update_values(app.persistence_mgr.execute_async.await_args_list[1].args[0])
-        assert update_values == {'component_ref': 'plugin:test/runner/default'}
-
-    async def test_update_agent_clears_component_ref_for_empty_runner(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(
-            side_effect=[
-                _result(first_item=_agent_row(agent_uuid='agent-1')),
-                Mock(),
-            ]
-        )
-        config = {'runner': {'id': ''}, 'runner_config': {}}
-
-        await AgentService(app).update_agent(
-            WORKSPACE_UUID,
-            'agent-1',
-            {
-                'component_ref': 'plugin:caller/must-not-win/default',
-                'config': config,
-            },
-        )
-
-        update_values = _compiled_update_values(app.persistence_mgr.execute_async.await_args_list[1].args[0])
-        assert update_values == {'config': config, 'component_ref': None}
-
-    async def test_pipeline_kind_create_update_delete_delegate_to_pipeline_service(self):
-        app = _make_app()
-        app.persistence_mgr.execute_async = AsyncMock(return_value=_result(first_item=None))
-        app.pipeline_service.create_pipeline = AsyncMock(return_value='pipeline-created')
-        app.pipeline_service.get_pipeline = AsyncMock(return_value={'uuid': 'pipeline-1'})
-        service = AgentService(app)
-
-        created = await service.create_agent(
-            WORKSPACE_UUID,
-            {
-                'kind': AGENT_KIND_PIPELINE,
-                'name': 'Pipeline Agent',
-                'description': 'Legacy pipeline',
-                'emoji': 'P',
-                'runner_id': 'plugin:test/runner/default',
-            },
-        )
-        await service.update_agent(
-            WORKSPACE_UUID,
-            'pipeline-1',
-            {'name': 'Updated Pipeline'},
-        )
-        await service.delete_agent(WORKSPACE_UUID, 'pipeline-1')
-
-        assert created == {'uuid': 'pipeline-created', 'kind': AGENT_KIND_PIPELINE}
-        app.pipeline_service.create_pipeline.assert_awaited_once_with(
-            WORKSPACE_UUID,
-            {
-                'name': 'Pipeline Agent',
-                'description': 'Legacy pipeline',
-                'emoji': 'P',
-            },
-            runner_id='plugin:test/runner/default',
-        )
-        app.pipeline_service.update_pipeline.assert_awaited_once_with(
-            WORKSPACE_UUID,
-            'pipeline-1',
-            {'name': 'Updated Pipeline'},
-        )
-        app.pipeline_service.delete_pipeline.assert_awaited_once_with(
-            WORKSPACE_UUID,
-            'pipeline-1',
-        )
-
-
-async def test_event_processor_can_be_created_before_selecting_a_plugin():
-    app = _make_app()
-    service = AgentService(app)
-    result = await service.create_agent(
-        WORKSPACE_UUID,
-        {'kind': 'event_processor', 'name': 'Unconfigured', 'supported_event_patterns': ['*']},
-    )
-    values = _compiled_params(app.persistence_mgr.execute_async.call_args.args[0])
-    assert result['kind'] == 'event_processor'
-    assert values['component_ref'] is None
-    assert values['supported_event_patterns'] == []
-    assert values['config'] == {}
-
-
-async def test_event_processor_creation_uses_installed_component_scope():
-    app = _make_app()
-    ref = 'plugin:test/welcome/default'
-    descriptor = SimpleNamespace(
-        component_kind='Runner',
-        usages=['event'],
-        supported_event_patterns=['group.member_joined'],
-        config_schema=[{'name': 'greeting', 'required': True}],
-    )
-    app.runner_registry = SimpleNamespace(get=AsyncMock(return_value=descriptor))
-    service = AgentService(app)
-    result = await service.create_agent(
-        WORKSPACE_UUID,
-        {
-            'kind': 'event_processor',
-            'name': 'Welcome',
-            'component_ref': ref,
-            'parameters': {'greeting': 'Hi'},
-            'supported_event_patterns': ['*'],
-        },
-    )
-    values = _compiled_params(app.persistence_mgr.execute_async.call_args.args[0])
-    assert result['kind'] == 'event_processor'
-    assert values['component_ref'] == ref
-    assert values['supported_event_patterns'] == ['group.member_joined']
-    assert values['config']['runner_config'][ref] == {'greeting': 'Hi'}
-
-
-async def test_unconfigured_event_processor_can_select_a_plugin_after_creation():
-    app = _make_app()
-    row = _agent_row(config={})
-    row.kind = 'event_processor'
-    row.component_ref = None
-    ref = 'plugin:test/welcome/default'
-    app.runner_registry = SimpleNamespace(
-        get=AsyncMock(
-            return_value=SimpleNamespace(
-                component_kind='Runner',
-                usages=['event'],
-                supported_event_patterns=['group.member_joined'],
-                config_schema=[{'name': 'greeting', 'required': True}],
-            )
-        )
-    )
-    service = AgentService(app)
-    service._get_agent_row = AsyncMock(return_value=row)
-    await service.update_agent(
-        WORKSPACE_UUID,
-        row.uuid,
-        {'component_ref': ref, 'parameters': {'greeting': 'Hi'}, 'supported_event_patterns': ['*']},
-    )
-    values = _compiled_update_values(app.persistence_mgr.execute_async.call_args.args[0])
-    assert values['component_ref'] == ref
-    assert values['supported_event_patterns'] == ['group.member_joined']
-    assert values['config']['runner_config'][ref] == {'greeting': 'Hi'}
-
-
-async def test_event_processor_rejects_invalid_component_and_missing_parameters():
-    app = _make_app()
-    service = AgentService(app)
-    with pytest.raises(ValueError, match='Select an installed'):
-        await service.create_agent(WORKSPACE_UUID, {'kind': 'event_processor', 'component_ref': 'invalid:a/b/c'})
-    app.persistence_mgr.execute_async.assert_not_awaited()
-    app.runner_registry.get.assert_not_awaited()
-    app.runner_registry = SimpleNamespace(
-        get=AsyncMock(
-            return_value=SimpleNamespace(
-                component_kind='Runner',
-                usages=['event'],
-                supported_event_patterns=['*'],
-                config_schema=[{'name': 'greeting', 'required': True}],
-            )
-        )
-    )
-    with pytest.raises(ValueError, match='Required processor parameter'):
-        await service.create_agent(
-            WORKSPACE_UUID, {'kind': 'event_processor', 'component_ref': 'plugin:a/b/c', 'parameters': {}}
-        )
-    app.persistence_mgr.execute_async.assert_not_awaited()
-    app.runner_registry.get.assert_awaited_once_with(WORKSPACE_UUID, 'plugin:a/b/c')
-
-
-async def test_unavailable_event_processor_can_still_be_renamed():
-    app = _make_app()
-    row = _agent_row(config={'runner': {'id': 'plugin:a/b/c'}, 'runner_config': {'plugin:a/b/c': {}}})
-    row.kind = 'event_processor'
-    row.component_ref = 'plugin:a/b/c'
-    service = AgentService(app)
-    service._get_agent_row = AsyncMock(return_value=row)
-    await service.update_agent(WORKSPACE_UUID, row.uuid, {'name': 'Renamed'})
-    assert _compiled_update_values(app.persistence_mgr.execute_async.call_args.args[0])['name'] == 'Renamed'
-
-
-@pytest.mark.parametrize(
-    'workspace,binding', [('other-workspace', 'event_processor:one'), (WORKSPACE_UUID, 'event_processor:two')]
-)
-async def test_processor_trace_rejects_other_workspace_or_instance(monkeypatch, workspace, binding):
-    service = AgentService(_make_app())
-    service.get_agent = AsyncMock(return_value={'kind': 'event_processor'})
-    service.ap.persistence_mgr.get_db_engine = Mock()
-    store = SimpleNamespace(
-        get_public_run=AsyncMock(return_value={'workspace_id': workspace, 'binding_id': binding}),
-        page_run_events=AsyncMock(),
-    )
-    monkeypatch.setattr('langbot.pkg.agent.runner.run_ledger_store.RunLedgerStore', Mock(return_value=store))
-    with pytest.raises(ValueError, match='Processor run not found'):
-        await service.get_processor_run_events(WORKSPACE_UUID, 'one', 'run')
-    store.page_run_events.assert_not_called()
-
-
-async def test_agent_runs_use_workspace_and_stable_agent_identity(monkeypatch):
-    service = AgentService(_make_app())
-    service.get_agent = AsyncMock(return_value={'kind': 'agent'})
-    service.ap.persistence_mgr.get_db_engine = Mock()
-    store = SimpleNamespace(list_runs=AsyncMock(return_value=([], None, False, 0)))
-    monkeypatch.setattr('langbot.pkg.agent.runner.run_ledger_store.RunLedgerStore', Mock(return_value=store))
-    assert (await service.get_processor_runs(WORKSPACE_UUID, 'one', before_id=12))['total'] == 0
-    store.list_runs.assert_awaited_once_with(workspace_id=WORKSPACE_UUID, agent_id='one', before_id=12)
-
-
-@pytest.mark.parametrize(
-    'binding,agent_id,workspace,allowed',
-    [
-        ('agent_one_plugin:a/old/default', None, WORKSPACE_UUID, True),
-        ('debug:one:plugin:a/new/default', None, WORKSPACE_UUID, True),
-        ('any-new-binding', 'one', WORKSPACE_UUID, True),
-        ('agent_two_plugin:a/old/default', None, WORKSPACE_UUID, False),
-        ('debug:two:plugin:a/new/default', None, WORKSPACE_UUID, False),
-        ('agent_one_plugin:a/old/default', 'two', WORKSPACE_UUID, False),
-        ('agent_one_plugin:a/old/default', None, 'other-workspace', False),
-        ('event_processor:one', None, WORKSPACE_UUID, False),
-    ],
-)
-async def test_agent_trace_authorizes_history_across_runner_changes(monkeypatch, binding, agent_id, workspace, allowed):
-    service = AgentService(_make_app())
-    service.get_agent = AsyncMock(return_value={'kind': 'agent'})
-    service.ap.persistence_mgr.get_db_engine = Mock()
-    store = SimpleNamespace(
-        get_public_run=AsyncMock(return_value={'workspace_id': workspace, 'binding_id': binding, 'agent_id': agent_id}),
-        page_run_events=AsyncMock(return_value=([], None, None, False)),
-    )
-    monkeypatch.setattr('langbot.pkg.agent.runner.run_ledger_store.RunLedgerStore', Mock(return_value=store))
-    if allowed:
-        await service.get_processor_run_events(WORKSPACE_UUID, 'one', 'run', after_sequence=100)
-        store.page_run_events.assert_awaited_once_with(run_id='run', after_sequence=100, limit=100)
-    else:
-        with pytest.raises(ValueError, match='Processor run not found'):
-            await service.get_processor_run_events(WORKSPACE_UUID, 'one', 'run')
-        store.page_run_events.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    'patch, expected', [({}, ['triage']), ({'allowed_skills': []}, []), ({'allowed_skills': None}, None)]
-)
-async def test_agent_skill_selection_survives_partial_updates(patch, expected):
-    app = _make_app()
-    row = _agent_row()
-    config = {**row.config, **patch}
-    row.config['allowed_skills'] = ['triage']
-    service = AgentService(app)
-    service._get_agent_row = AsyncMock(return_value=row)
-    await service.update_agent(WORKSPACE_UUID, row.uuid, {'config': config})
-    values = _compiled_update_values(app.persistence_mgr.execute_async.call_args.args[0])
-    assert values['config']['allowed_skills'] == expected
+async def test_debug_rejects_invalid_envelopes_before_execution(service, payload):
+    key = await create(service)
+    service.ap.artifact_service = ArtifactService(service.ap)
+    with pytest.raises(ValueError, match='artifact_ids' if 'artifact_ids' in payload else None):
+        await service.debug_agent(REQUEST, key, payload)
+
+
+async def test_debug_enforces_the_saved_event_scope(service):
+    key = await create(service, supported_event_patterns=['message.*'])
+    with pytest.raises(ValueError, match='does not support'):
+        await service.debug_agent(REQUEST, key, {'event_type': 'group.member.joined'})

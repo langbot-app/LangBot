@@ -2425,7 +2425,6 @@ class TestAgentRunProxyActions:
         'api_revoked',
     ],
 )
-@pytest.mark.skipif(not hasattr(PluginToRuntimeAction, 'REPLY_STREAM'), reason='SDK does not support streaming replies')
 async def test_reply_stream_authorization_is_run_and_workspace_scoped(case):
     from uuid import uuid4
     from langbot.pkg.agent.runner.session_registry import get_session_registry

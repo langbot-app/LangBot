@@ -2,7 +2,7 @@ import EntityLoadState from '@/components/EntityLoadState';
 import { useState, useEffect, useRef } from 'react';
 import { ApiRespPluginConfig } from '@/app/infra/entities/api';
 import { Plugin } from '@/app/infra/entities/plugin';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 import { Button } from '@/components/ui/button';
 import {
@@ -69,7 +69,7 @@ export default function PluginForm({
     setPluginInfo(undefined);
     setPluginConfig(undefined);
     // 获取插件信息
-    httpClient
+    backendClient
       .getPlugin(pluginAuthor, pluginName)
       .then((res) => {
         if (cancelled) return;
@@ -79,7 +79,7 @@ export default function PluginForm({
         if (!cancelled) setLoadFailed(true);
       });
     // 获取插件配置
-    httpClient
+    backendClient
       .getPluginConfig(pluginAuthor, pluginName)
       .then((res) => {
         if (cancelled) return;
@@ -103,7 +103,7 @@ export default function PluginForm({
 
     try {
       // 保存配置
-      const result = await httpClient.updatePluginConfig(
+      const result = await backendClient.updatePluginConfig(
         pluginAuthor,
         pluginName,
         currentFormValues.current,
@@ -135,7 +135,7 @@ export default function PluginForm({
 
       // 删除不需要的文件
       const deletePromises = filesToDelete.map((fileKey) =>
-        httpClient.deletePluginConfigFile(fileKey).catch((err) => {
+        backendClient.deletePluginConfigFile(fileKey).catch((err) => {
           console.warn(`Failed to delete file ${fileKey}:`, err);
         }),
       );

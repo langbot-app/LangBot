@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { useTranslation } from 'react-i18next';
 import { PluginLogEntry } from '@/app/infra/entities/plugin';
 import { Button } from '@/components/ui/button';
@@ -41,7 +41,7 @@ export default function MCPLogs({ serverName }: { serverName: string }) {
 
   const fetchLogs = useCallback(() => {
     setIsLoading(true);
-    httpClient
+    backendClient
       .getMcpServerLogs(serverName, 500, level === 'ALL' ? undefined : level)
       .then((res) => {
         setLogs(res.logs ?? []);

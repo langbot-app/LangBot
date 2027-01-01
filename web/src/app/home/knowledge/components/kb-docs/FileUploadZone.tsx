@@ -12,7 +12,7 @@ import CopyableId from '@/components/CopyableId';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import type { KnowledgeEngineInfo } from '@/app/infra/entities/api';
 import { Button } from '@/components/ui/button';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import type { CustomApiError } from '@/app/infra/entities/common';
@@ -203,11 +203,11 @@ export default function FileUploadZone({
         update(id, { status: 'uploading', error: undefined });
         let title = t('knowledge.documentsTab.transferFailed');
         try {
-          const { file_id } = await httpClient.uploadDocumentFile(file, {
+          const { file_id } = await backendClient.uploadDocumentFile(file, {
             workspaceUuid,
           });
           title = t('knowledge.documentsTab.importFailed');
-          const result = await httpClient.addKnowledgeBaseFile(
+          const result = await backendClient.addKnowledgeBaseFile(
             kbId,
             file_id,
             workspaceUuid,

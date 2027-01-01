@@ -256,6 +256,142 @@ async def test_platform_step_coerces_event_api_parameters():
         await platform({'action': 'send_message', 'params': {}}, ap, runtime)
 
 
+async def test_platform_step_refuses_missing_or_unreadable_booleans():
+    adapter = SimpleNamespace(
+        get_supported_apis=lambda: ['approve_friend_request'],
+        approve_friend_request=AsyncMock(return_value=None),
+    )
+    ap = SimpleNamespace(
+        platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=SimpleNamespace(adapter=adapter))),
+        telemetry=None,
+    )
+    runtime = SimpleNamespace(execution_context=SimpleNamespace(bot_uuid='b', workspace_uuid='w'))
+    for params, error in [
+        ({'request_id': 'r1'}, 'approve is required'),
+        ({'request_id': 'r1', 'approve': None}, 'approve is required'),
+        ({'request_id': 'r1', 'approve': ''}, 'approve is required'),
+        ({'request_id': 'r1', 'approve': '   '}, 'approve is required'),
+        ({'request_id': 'r1', 'approve': 'maybe'}, 'approve must be yes or no'),
+        ({'request_id': 'r1', 'approve': '不同意'}, 'approve must be yes or no'),
+        ({'request_id': 'r1', 'approve': ['x']}, 'approve must be yes or no'),
+        ({'request_id': 'r1', 'approve': {'a': 1}}, 'approve must be yes or no'),
+        ({'request_id': 'r1', 'approve': 2}, 'approve must be yes or no'),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            await platform({'action': 'approve_friend_request', 'params': params}, ap, runtime)
+    assert adapter.approve_friend_request.await_count == 0
+    for approve, expected in [
+        (True, True),
+        ('是', True),
+        (False, False),
+        ('否', False),
+        ('false', False),
+        ('reject', False),
+        (' Reject ', False),
+    ]:
+        await platform(
+            {'action': 'approve_friend_request', 'params': {'request_id': 'r1', 'approve': approve}}, ap, runtime
+        )
+        assert adapter.approve_friend_request.await_args.kwargs == {'request_id': 'r1', 'approve': expected}
+
+    context = {
+        'event_type': 'friend.request_received',
+        'data': {'request_id': 'req-7', 'user': {'id': 'u1'}},
+        'actor': {'actor_type': 'user', 'actor_id': 'u1'},
+        'delivery': {'surface': 'platform', 'reply_target': {'target_type': 'person', 'target_id': 'u1'}},
+    }
+    event_runtime = SimpleNamespace(
+        execution_context=runtime.execution_context,
+        platform_session=operations.platform_session(bot_uuid='b', context=context),
+    )
+    for params, error in [
+        ({}, 'approve is required'),
+        ({'approve': ''}, 'approve is required'),
+        ({'approve': '   '}, 'approve is required'),
+        ({'approve': 'maybe'}, 'approve must be yes or no'),
+        ({'approve': ['yes']}, 'approve must be yes or no'),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            await platform({'action': 'event_respond_friend_request', 'params': params}, ap, event_runtime)
+    assert adapter.approve_friend_request.await_count == 7
+    await platform({'action': 'event_respond_friend_request', 'params': {'approve': 'false'}}, ap, event_runtime)
+    adapter.approve_friend_request.assert_awaited_with(request_id='req-7', approve=False)
+    await platform({'action': 'event_respond_friend_request', 'params': {'approve': 'reject'}}, ap, event_runtime)
+    adapter.approve_friend_request.assert_awaited_with(request_id='req-7', approve=False)
+
+
+def test_optional_boolean_parameters_are_left_to_the_platform_default():
+    from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME
+
+    reminder = PLATFORM_TOOLS_BY_NAME['reminder_create']
+    assert operations._tool_params(reminder, {'instruction': 'drink water'}) == {'instruction': 'drink water'}
+    assert operations._tool_params(reminder, {'instruction': 'drink water', 'allow_skip': ''}) == {
+        'instruction': 'drink water'
+    }
+    assert operations._tool_params(reminder, {'instruction': 'drink water', 'allow_skip': '   '}) == {
+        'instruction': 'drink water'
+    }
+    assert operations._tool_params(reminder, {'instruction': 'drink water', 'allow_skip': 'false'}) == {
+        'instruction': 'drink water',
+        'allow_skip': False,
+    }
+    with pytest.raises(ValueError, match='allow_skip must be yes or no'):
+        operations._tool_params(reminder, {'instruction': 'drink water', 'allow_skip': 'maybe'})
+    with pytest.raises(ValueError, match='allow_skip must be yes or no'):
+        operations._tool_params(reminder, {'instruction': 'drink water', 'allow_skip': ['x']})
+    with pytest.raises(ValueError, match='allow_skip must be yes or no'):
+        operations._tool_params(reminder, {'instruction': 'drink water', 'allow_skip': 'reject'})
+
+
+async def test_platform_boolean_parameters_cover_group_invite_actions():
+    from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME
+
+    invite = PLATFORM_TOOLS_BY_NAME['event_respond_group_invite']
+    with pytest.raises(ValueError, match='approve is required'):
+        operations._tool_params(invite, {})
+    with pytest.raises(ValueError, match='approve must be yes or no'):
+        operations._tool_params(invite, {'approve': ['yes']})
+    assert operations._tool_params(invite, {'approve': 'true'}) == {'approve': True}
+    assert operations._tool_params(invite, {'approve': 'reject'}) == {'approve': False}
+    with pytest.raises(ValueError, match='approve is required'):
+        await operations._platform_params(None, 'approve_group_invite', {'request_id': 'r1'})
+    assert await operations._platform_params(None, 'approve_group_invite', {'request_id': 'r1', 'approve': '否'}) == {
+        'request_id': 'r1',
+        'approve': False,
+    }
+
+
+async def test_platform_mock_test_run_still_validates_booleans():
+    adapter = SimpleNamespace(
+        get_supported_apis=lambda: ['approve_friend_request'],
+        approve_friend_request=AsyncMock(return_value=None),
+    )
+    ap = SimpleNamespace(
+        platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=SimpleNamespace(adapter=adapter))),
+        telemetry=None,
+    )
+    context = {'delivery': {'surface': 'webui', 'platform_capabilities': {'debug_mock': True}}}
+    runtime = SimpleNamespace(
+        execution_context=SimpleNamespace(bot_uuid='b', workspace_uuid='w'),
+        platform_session=operations.platform_session(bot_uuid='b', context=context),
+    )
+    with pytest.raises(ValueError, match='approve is required'):
+        await platform({'action': 'approve_friend_request', 'params': {'request_id': 'r1'}}, ap, runtime)
+    with pytest.raises(ValueError, match='approve must be yes or no'):
+        await platform(
+            {'action': 'approve_friend_request', 'params': {'request_id': 'r1', 'approve': 'maybe'}}, ap, runtime
+        )
+    assert adapter.approve_friend_request.await_count == 0
+    result = await platform(
+        {'action': 'approve_friend_request', 'params': {'request_id': 'r1', 'approve': 'reject'}}, ap, runtime
+    )
+    assert result == {
+        'result': None,
+        'simulated': True,
+        'parameters': {'request_id': 'r1', 'approve': 'reject'},
+    }
+
+
 def test_event_patterns_and_route_compatibility():
     from langbot.pkg.workflow.triggers import accepts_event, accepts_route, event_patterns
 

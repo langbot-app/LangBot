@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { httpClient, useCurrentWorkspace } from '@/app/infra/http';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 
 type IconEntry = {
   references: number;
@@ -32,7 +32,7 @@ export function acquirePluginIcon(
     const next: IconEntry = {
       references: 0,
       url: null,
-      request: httpClient
+      request: backendClient
         .getAuthenticatedPluginIconURL(author, name, workspace)
         .catch(() => null)
         .then((url) => {

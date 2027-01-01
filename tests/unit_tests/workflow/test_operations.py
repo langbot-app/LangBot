@@ -2,28 +2,33 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.entity.persistence.monitoring import MonitoringMessage
+from langbot.pkg.entity.persistence.workspace import Workspace  # noqa: F401 - register the message foreign key target
 from langbot.pkg.workflow.operations import history
 from langbot.pkg.workflow.steps import run_step
 
 
-async def test_history_is_scoped_before_limiting():
+@pytest.mark.parametrize('group, second', [('42', 'group_42'), ('A_b%', 'groupmember_4_A_b%_7')])
+async def test_history_is_scoped_before_limiting(group, second):
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
     context = SimpleNamespace(workspace_uuid='w', bot_uuid='bot')
-    runtime = SimpleNamespace(execution_context=context, session_id='group_42')
+    session_id = f'group_{group}'
+    runtime = SimpleNamespace(execution_context=context, session_id=session_id)
     try:
         async with engine.begin() as conn:
             await conn.run_sync(MonitoringMessage.__table__.create)
             for index, (workspace, bot, session) in enumerate(
                 [
-                    ('w', 'bot', 'group_42'),
-                    ('w', 'bot', 'group_42'),
-                    ('other', 'bot', 'group_42'),
-                    ('w', 'bot', 'person_42'),
-                    ('w', 'other', 'group_42'),
+                    ('w', 'bot', session_id),
+                    ('w', 'bot', second),
+                    ('other', 'bot', session_id),
+                    ('w', 'bot', f'person_{group}'),
+                    ('w', 'other', session_id),
+                    ('w', 'bot', 'groupmember_4_a_b%_7'),
                 ]
             ):
                 await conn.execute(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import uuid
@@ -13,12 +14,13 @@ from .image_urls import OneBotImageURLs
 
 
 class OneBotConnection:
-    def __init__(self, send, receive, close, on_event, validate, *, self_id='', timeout=30):
+    def __init__(self, send, receive, close, on_event, validate, *, self_id='', timeout=30, placement_probe_slots=None):
         self.send = send
         self.receive = receive
         self.close_socket = close
         self.on_event = on_event
         self.validate = validate
+        self.placement_probe_slots = placement_probe_slots
         self.self_id = self_id
         self.timeout = timeout
         self.pending = {}
@@ -81,7 +83,8 @@ class OneBotConnection:
     async def _watch_placement(self):
         while True:
             await asyncio.sleep(5)
-            await self.validate()
+            async with self.placement_probe_slots or contextlib.nullcontext():
+                await self.validate()
 
     async def run(self):
         tasks = [asyncio.create_task(coro()) for coro in (self._read, self._consume, self._watch_placement)]

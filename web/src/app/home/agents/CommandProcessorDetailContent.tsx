@@ -17,7 +17,7 @@ import type {
   ProcessorRun,
   ProcessorRunEvent,
 } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -108,7 +108,7 @@ export default function CommandProcessorDetailContent({
   const load = useCallback(async () => {
     setFailed(false);
     try {
-      const metadata = await httpClient.getAgentMetadata();
+      const metadata = await backendClient.getAgentMetadata();
       setComponents(metadata.command_processors ?? []);
       setLoaded(true);
     } catch {
@@ -117,7 +117,7 @@ export default function CommandProcessorDetailContent({
     }
     // Run history is secondary; its failure must not block configuration.
     try {
-      const page = await httpClient.getProcessorRuns(id);
+      const page = await backendClient.getProcessorRuns(id);
       setRuns(page.items ?? []);
       setCursor(page.has_more ? page.next_cursor : null);
     } catch {
@@ -134,7 +134,7 @@ export default function CommandProcessorDetailContent({
       setSelected(run);
       setEvents([]);
       try {
-        const page = await httpClient.getProcessorRunEvents(id, run.run_id);
+        const page = await backendClient.getProcessorRunEvents(id, run.run_id);
         if (version !== requestVersion.current) return;
         setSelected(page.run);
         setEvents(page.items ?? []);
@@ -151,7 +151,7 @@ export default function CommandProcessorDetailContent({
 
   const refreshRuns = useCallback(async () => {
     try {
-      const page = await httpClient.getProcessorRuns(id);
+      const page = await backendClient.getProcessorRuns(id);
       setRuns(page.items ?? []);
       setCursor(page.has_more ? page.next_cursor : null);
       if (page.items?.[0]) await openRun(page.items[0]);
@@ -163,7 +163,7 @@ export default function CommandProcessorDetailContent({
   async function loadMoreRuns() {
     if (cursor === null) return;
     try {
-      const page = await httpClient.getProcessorRuns(id, cursor);
+      const page = await backendClient.getProcessorRuns(id, cursor);
       setRuns((current) => [
         ...new Map(
           [...current, ...page.items].map((run) => [run.run_id, run]),
@@ -187,7 +187,7 @@ export default function CommandProcessorDetailContent({
     }
     setSaving(true);
     try {
-      await httpClient.updateAgent(id, {
+      await backendClient.updateAgent(id, {
         component_ref: component.id,
         config: {
           plugin: { id: component.plugin_id },

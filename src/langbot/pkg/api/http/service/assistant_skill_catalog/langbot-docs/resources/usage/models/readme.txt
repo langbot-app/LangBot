@@ -11,6 +11,7 @@ You can also add models from other sources.
 
 ### LLM Model
 For the native **Anthropic** provider, you can discover available Claude model IDs with **Scan models**. Set the base URL to `https://api.anthropic.com` and use an API key scoped to a workspace.
+With the default URL for **Moonshot** (China or international), **Bailian**, **MiniMax**, or **xAI**, enter the model ID as the provider lists it, for example `kimi-k2.5`. LangBot uses the provider’s native LiteLLM chat adapter for these IDs. Custom gateway URLs and model IDs containing `/` keep the OpenAI-compatible route. Embedding and reranking settings stay unchanged.
 Models will be used by Chats to process messages. The first model you configure will be set as the model for the default Chat.
 You can add multiple models, and then select which model to use in the Chat.
 Enter these four parameters: `Model Name`, `Model Provider`, `Request URL`, and `API Key`, then submit.

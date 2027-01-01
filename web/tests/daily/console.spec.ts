@@ -93,7 +93,8 @@ test('cancel the first wizard exit then skip once and return to the dashboard af
   expect((await info()).wizard_status).toBe('none');
   await skip.click();
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(page).toHaveURL('/home');
+  // The sidebar replaces /home with the selected dashboard after bootstrap.
+  await expect(page).toHaveURL('/home/monitoring');
   expect(await info()).toMatchObject({
     wizard_status: 'skipped',
     wizard_progress: {
@@ -122,10 +123,24 @@ test('a desktop launch opens the dashboard without a second sign-in', async ({
     '/auth/launcher?code=' + process.env.LANGBOT_TEST_LAUNCH_CODE,
   );
   expect((await redeemed).status()).toBe(200);
-  await expect(page).toHaveURL('/home');
+  await expect(page).toHaveURL('/home/monitoring');
   await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
+  // The first-run guide can hide the sidebar. Check the reloaded page's own
+  // authenticated data request, not a late response from the first visit.
+  const [dashboard] = await Promise.all([
+    page.waitForRequest(
+      (r) =>
+        r.method() === 'GET' &&
+        new URL(r.url()).pathname === '/api/v1/monitoring/data',
+      { timeout: 5_000 },
+    ),
+    page.reload(),
+  ]);
+  const response = await dashboard.response();
+  expect(response?.status()).toBe(200);
+  expect((await response?.json()).code).toBe(0);
+  await expect(page).toHaveURL(/\/home(?:\/monitoring)?$/);
+  await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
 });
 
 test('retry after a backend outage restores the bookmarked pipeline', async ({
@@ -409,7 +424,7 @@ test('an invited viewer returns to a bookmarked pipeline through workspace selec
   await page.getByPlaceholder('Enter email address').fill(email);
   await page.getByPlaceholder('Enter password').fill(password);
   await page.getByRole('button', { name: 'Login with password' }).click();
-  await expect(page).toHaveURL('/home');
+  await expect(page).toHaveURL('/home/monitoring');
 
   const bookmark = '/home/pipelines?id=' + pipelineId;
   const bootstrap = page.waitForResponse((r) =>
@@ -477,7 +492,7 @@ test('reload a wizard draft and skip setup without duplicating the disabled bot 
     .getByRole('dialog', { name: 'Skip' })
     .getByRole('button', { name: 'OK' })
     .click();
-  await expect(page).toHaveURL('/home');
+  await expect(page).toHaveURL('/home/monitoring');
   expect(
     (await api(request, 'GET', '/api/v1/system/info')).wizard_progress,
   ).toMatchObject({

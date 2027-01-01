@@ -4,7 +4,7 @@ metadata:
   author: langbot-team
   name: ScheNotify
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/misc/ScheNotify
-  version: 0.2.7
+  version: 0.2.8
   description:
     en_US: Schedule notifications with natural language. LLM can help you set 
       reminders at specific times.

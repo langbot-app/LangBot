@@ -117,3 +117,10 @@ class QQOfficialEvent(dict):
         文件类型
         """
         return self.get('content_type', '')
+
+    @property
+    def quoted_message(self) -> Optional[Dict[str, Any]]:
+        """
+        被引用的消息：id、content、images
+        """
+        return self.get('quoted_message')

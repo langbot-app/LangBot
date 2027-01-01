@@ -121,12 +121,11 @@ for (const scenario of [
       .getByRole('dialog')
       .getByRole('tab', { name: 'Members', exact: true })
       .click();
+    const settings = page.getByRole('dialog');
+    await settings.getByRole('textbox').fill('new@example.com');
     await expect(
-      page
-        .getByRole('dialog')
-        .getByRole('heading', { name: 'Members', exact: true })
-        .first(),
-    ).toBeVisible();
+      settings.getByRole('button', { name: 'Create invitation' }),
+    ).toBeEnabled();
     await expect(
       page.getByRole('button', {
         name: 'Switch Workspace',

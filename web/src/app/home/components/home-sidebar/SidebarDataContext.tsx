@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { acquirePluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import {
-  httpClient,
+  backendClient,
   getCloudServiceClientSync,
   useCurrentWorkspace,
 } from '@/app/infra/http';
@@ -95,8 +95,8 @@ export function SidebarDataProvider({
     const requestId = ++refreshRequestIds.current.bots;
     try {
       const [resp, adaptersResp] = await Promise.all([
-        httpClient.getBots(),
-        httpClient.getAdapters().catch(() => ({ adapters: [] })),
+        backendClient.getBots(),
+        backendClient.getAdapters().catch(() => ({ adapters: [] })),
       ]);
       if (requestId !== refreshRequestIds.current.bots) return;
       setQuotaResourceLoaded('bots', true);
@@ -110,7 +110,7 @@ export function SidebarDataProvider({
           id: bot.uuid || '',
           name: bot.name,
           description: bot.description,
-          iconURL: httpClient.getAdapterIconURL(bot.adapter),
+          iconURL: backendClient.getAdapterIconURL(bot.adapter),
           updatedAt: bot.updated_at,
           enabled: bot.enable ?? true,
           legacyAdapter: legacyAdapterNames.has(bot.adapter),
@@ -127,8 +127,8 @@ export function SidebarDataProvider({
     const requestId = ++refreshRequestIds.current.pipelines;
     try {
       const [resp, workflowResp] = await Promise.all([
-        httpClient.getAgents(),
-        httpClient.getWorkflows(),
+        backendClient.getAgents(),
+        backendClient.getWorkflows(),
       ]);
       if (requestId !== refreshRequestIds.current.pipelines) return;
       setQuotaResourceLoaded('pipelines', true);
@@ -158,7 +158,7 @@ export function SidebarDataProvider({
   const refreshKnowledgeBases = useCallback(async () => {
     const requestId = ++refreshRequestIds.current.knowledgeBases;
     try {
-      const resp = await httpClient.getKnowledgeBases();
+      const resp = await backendClient.getKnowledgeBases();
       if (requestId !== refreshRequestIds.current.knowledgeBases) return;
       setQuotaResourceLoaded('knowledgeBases', true);
       setKnowledgeBases(
@@ -196,7 +196,7 @@ export function SidebarDataProvider({
     const requestId = ++refreshRequestIds.current.plugins;
     try {
       const [pluginsResp, marketplacePlugins] = await Promise.all([
-        httpClient.getPlugins(),
+        backendClient.getPlugins(),
         getCloudServiceClientSync()
           .getAllMarketplacePlugins()
           .catch(() => []),
@@ -311,7 +311,7 @@ export function SidebarDataProvider({
   const refreshMCPServers = useCallback(async () => {
     const requestId = ++refreshRequestIds.current.mcpServers;
     try {
-      const resp = await httpClient.getMCPServers();
+      const resp = await backendClient.getMCPServers();
       if (requestId !== refreshRequestIds.current.mcpServers) return;
       setQuotaResourceLoaded('mcpServers', true);
       setMCPServers(
@@ -332,7 +332,7 @@ export function SidebarDataProvider({
   const refreshSkills = useCallback(async () => {
     const requestId = ++refreshRequestIds.current.skills;
     try {
-      const resp = await httpClient.getSkills();
+      const resp = await backendClient.getSkills();
       if (requestId !== refreshRequestIds.current.skills) return;
       setQuotaResourceLoaded('skills', true);
       setSkills(

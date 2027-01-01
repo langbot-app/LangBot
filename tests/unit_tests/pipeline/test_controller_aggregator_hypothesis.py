@@ -49,6 +49,7 @@ async def test_controller_saturates_and_recovers_slots(global_cap, session_cap, 
 
     def create_task(coro, **kwargs):
         tasks.append(asyncio.create_task(coro, name=kwargs['name']))
+        return SimpleNamespace(task=tasks[-1])
 
     async def run(query):
         key = query.query_id

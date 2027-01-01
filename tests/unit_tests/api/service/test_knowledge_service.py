@@ -1,713 +1,300 @@
-"""Tests for the tenant-aware knowledge service facade."""
+"""Knowledge service contracts across persistence, runtime and the plugin boundary."""
 
-from __future__ import annotations
-
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+import asyncio
+from dataclasses import replace
 
 import pytest
 
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.service.config_revision import ConfigConflict
-from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.api.http.service.knowledge import KnowledgeService
+from langbot.pkg.core.taskmgr import AsyncTaskManager
 from langbot.pkg.rag.errors import KnowledgeUploadUnavailable
+from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+from langbot.pkg.storage.mgr import StorageMgr
+from langbot.pkg.storage.providers import localstorage
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+from tests.utils.knowledge_service import CONTEXT as A, ENGINE, knowledge_service
+
+pytestmark = pytest.mark.asyncio
+B = replace(A, workspace_uuid='00000000-0000-0000-0000-00000000000b')
 
 
-CONTEXT = ExecutionContext(
-    instance_uuid='instance-a',
-    workspace_uuid='workspace-a',
-    placement_generation=2,
-)
+@pytest.fixture
+async def service():
+    async with knowledge_service() as instance:
+        yield instance
 
 
-class _Rows:
-    def __init__(self, rows=(), *, rowcount=1):
-        self.rowcount = rowcount
-        self.rows = list(rows)
-
-    def all(self):
-        return self.rows
-
-    def __iter__(self):
-        return iter(self.rows)
+async def create(service, context=A, plugin=ENGINE, **fields):
+    return await service.create_knowledge_base(context, {'knowledge_engine_plugin_id': plugin, **fields})
 
 
-def _app():
-    return SimpleNamespace(
-        logger=Mock(),
-        instance_config=SimpleNamespace(data={}),
-        rag_mgr=SimpleNamespace(
-            get_all_knowledge_base_details=AsyncMock(return_value=[]),
-            get_knowledge_base_details=AsyncMock(return_value=None),
-            create_knowledge_base=AsyncMock(),
-            remove_knowledge_base_from_runtime=AsyncMock(),
-            load_knowledge_base=AsyncMock(),
-            get_knowledge_base_by_uuid=AsyncMock(return_value=None),
-            delete_knowledge_base=AsyncMock(),
-        ),
-        persistence_mgr=SimpleNamespace(
-            execute_async=AsyncMock(return_value=_Rows()),
-            serialize_model=Mock(return_value={}),
-        ),
-        plugin_connector=SimpleNamespace(
-            is_enable_plugin=True,
-            require_workspace_context=AsyncMock(side_effect=lambda context: context),
-            get_rag_creation_schema=AsyncMock(return_value={}),
-            get_rag_retrieval_schema=AsyncMock(return_value={}),
-            list_knowledge_engines=AsyncMock(return_value=[{'plugin_id': 'author/engine'}]),
-        ),
-    )
-
-
-@pytest.mark.asyncio
-async def test_list_and_get_forward_explicit_context():
-    app = _app()
-    app.rag_mgr.get_all_knowledge_base_details.return_value = [{'uuid': 'kb-a'}]
-    app.rag_mgr.get_knowledge_base_details.return_value = {'uuid': 'kb-a'}
-    service = KnowledgeService(app)
-
-    assert await service.get_knowledge_bases(CONTEXT) == [{'uuid': 'kb-a'}]
-    assert await service.get_knowledge_base(CONTEXT, 'kb-a') == {'uuid': 'kb-a'}
-    app.rag_mgr.get_all_knowledge_base_details.assert_awaited_once_with(CONTEXT)
-    app.rag_mgr.get_knowledge_base_details.assert_awaited_once_with(CONTEXT, 'kb-a')
-
-
-@pytest.mark.asyncio
-async def test_summaries_are_workspace_scoped_and_do_not_call_plugin_runtime():
-    app = _app()
-    rows = Mock()
-    rows.mappings.return_value.all.return_value = [
+async def test_directory_and_quota_only_include_this_workspace(service):
+    service.ap.instance_config.data = {'system': {'limitation': {'max_knowledge_bases': 1}}}
+    other = await create(service, B)
+    assert await service.get_knowledge_bases(A) == []
+    assert await service.get_knowledge_base(A, other) is None
+    key = await create(service, description='Support')
+    with pytest.raises(ValueError, match='Maximum number'):
+        await create(service)
+    assert [row['uuid'] for row in await service.get_knowledge_bases(A)] == [key]
+    service.ap.plugin_connector.available = False
+    assert await service.get_knowledge_base_summaries(A) == [
         {
-            'uuid': 'kb-a',
-            'name': 'FAQ',
-            'description': 'Support answers',
-            'knowledge_engine_plugin_id': 'author/engine',
+            'uuid': key,
+            'name': 'Untitled',
+            'description': 'Support',
+            'knowledge_engine_plugin_id': ENGINE,
             'initialized': True,
         }
     ]
-    app.persistence_mgr.execute_async.return_value = rows
-
-    summaries = await KnowledgeService(app).get_knowledge_base_summaries(CONTEXT)
-
-    assert summaries == rows.mappings.return_value.all.return_value
-    statement = app.persistence_mgr.execute_async.call_args.args[0]
-    assert 'knowledge_bases.workspace_uuid' in str(statement)
-    assert CONTEXT.workspace_uuid in statement.compile().params.values()
-    app.rag_mgr.get_all_knowledge_base_details.assert_not_awaited()
-    app.plugin_connector.require_workspace_context.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_none_context_fails_closed_before_plugin_or_manager_access():
-    app = _app()
-    service = KnowledgeService(app)
+async def test_foreign_parent_cannot_be_read_changed_or_deleted(service):
+    other = await create(service, B, name='Other')
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.update_knowledge_base(A, other, {'name': 'Stolen'})
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.retrieve_knowledge_base(A, other, 'query')
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.get_files_by_knowledge_base(A, other)
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.delete_knowledge_base(A, other)
+    assert (await service.get_knowledge_base(B, other))['name'] == 'Other'
 
+
+async def test_edit_preserves_identity_and_does_not_change_other_bases(service):
+    key = await create(service, name='Before')
+    sibling = await create(service, name='Sibling')
+    before = await service.get_knowledge_base(A, key)
+    await service.update_knowledge_base(A, key, {'uuid': 'ignored', 'workspace_uuid': B.workspace_uuid})
+    assert await service.get_knowledge_base(A, key) == before
+    revision = await service.update_knowledge_base(
+        A, key, {'uuid': 'ignored', 'name': 'New', 'description': 'Fresh'}, expected_revision=before['config_revision']
+    )
+    saved = await service.get_knowledge_base(A, key)
+    assert (saved['name'], saved['description'], saved['config_revision']) == ('New', 'Fresh', revision)
+    assert revision != before['config_revision']
+    assert (await service.get_knowledge_base(A, sibling))['name'] == 'Sibling'
+
+
+async def test_viewer_projections_do_not_mutate_stored_settings(service):
+    settings = {'dify_apikey': 'test-value', 'headers': {'Authorization': 'test-header'}}
+    with pytest.raises(ValueError, match='no existing value'):
+        await create(service, creation_settings={'dify_apikey': '***'})
+    key = await create(service, creation_settings=settings)
+    (listed,) = await service.get_knowledge_bases(A)
+    for view in [listed, await service.get_knowledge_base(A, key)]:
+        assert view['creation_settings'] == {'dify_apikey': '***', 'headers': {'Authorization': '***'}}
+    assert (await service.get_knowledge_base(A, key, include_secret=True))['creation_settings'] == settings
+    assert (await service.get_knowledge_bases(A, include_secret=True))[0]['creation_settings'] == settings
+
+
+async def test_draft_defers_validation_until_initialization(service):
+    plugin = service.ap.plugin_connector
+    plugin.creation_schema = {'schema': [{'name': 'endpoint', 'label': {'en_US': 'Endpoint'}, 'required': True}]}
+    with pytest.raises(ValueError, match='knowledge_engine_plugin_id is required'):
+        await service.create_knowledge_base(A, {})
+    with pytest.raises(ValueError, match='Endpoint is required'):
+        await create(service)
+    draft = await create(service, defer_initialization=True)
+    assert not plugin.created
+    assert not (await service.get_knowledge_base(A, draft))['initialized']
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.retrieve_knowledge_base(A, draft, 'query')
+    settings = {'endpoint': 'https://example.invalid'}
+    await service.update_knowledge_base(A, draft, {'initialize_engine': True, 'creation_settings': settings})
+    ready = await service.get_knowledge_base(A, draft)
+    assert ready['initialized'] and ready['creation_settings'] == settings
+    assert plugin.created == [(ENGINE, draft, settings)]
+
+
+@pytest.mark.parametrize('initialize', [False, True])
+async def test_edit_during_validation_keeps_the_winning_draft_or_engine(service, initialize):
+    key = await create(service, defer_initialization=True)
+    original = await service.get_knowledge_base(A, key)
+    plugin = service.ap.plugin_connector
+
+    async def edit_elsewhere(plugin_id):
+        del plugin.get_rag_creation_schema
+        await service.update_knowledge_base(A, key, {'name': 'Winner', 'initialize_engine': initialize})
+        return {}
+
+    plugin.get_rag_creation_schema = edit_elsewhere
+    with pytest.raises(ConfigConflict):
+        await service.update_knowledge_base(
+            A, key, {'name': 'Stale', 'initialize_engine': True}, expected_revision=original['config_revision']
+        )
+    assert (await service.get_knowledge_base(A, key))['name'] == 'Winner'
+    runtime = await service.ap.rag_mgr.get_knowledge_base_by_uuid(A, key)
+    if initialize:
+        assert plugin.created == [(ENGINE, key, {})]
+        assert runtime is not None and runtime.get_name() == 'Winner'
+    else:
+        assert not plugin.created and runtime is None
+
+
+@pytest.mark.parametrize('response', [TimeoutError(), {'schema': []}, [{'name': 'embedding_model_uuid'}]])
+async def test_text_only_requires_explicit_support_but_vector_creation_does_not(service, response):
+    async def schema(plugin_id):
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    service.ap.plugin_connector.get_rag_creation_schema = schema
+    with pytest.raises(ValueError, match='text-only support'):
+        await create(service, plugin=LANGRAG_PLUGIN_ID)
+    key = await create(service, plugin=LANGRAG_PLUGIN_ID, creation_settings={'embedding_model_uuid': 'model'})
+    (saved,) = await service.get_knowledge_bases(A)
+    assert saved['uuid'] == key and saved['creation_settings']['embedding_model_uuid'] == 'model'
+
+
+async def test_failed_text_initialization_restores_the_draft_and_retry_uses_full_text(service):
+    plugin = service.ap.plugin_connector
+    draft = await create(
+        service, plugin=LANGRAG_PLUGIN_ID, defer_initialization=True, retrieval_settings={'search_type': 'vector'}
+    )
+    plugin.creation_schema = [{'name': 'embedding_model_uuid', 'required': True}]
+    edit = {'initialize_engine': True, 'retrieval_settings': {'search_type': 'hybrid'}}
+    with pytest.raises(ValueError, match='required'):
+        await service.update_knowledge_base(A, draft, edit)
+
+    async def reject(plugin_id, kb_id, config):
+        raise RuntimeError('engine unavailable')
+
+    plugin.creation_schema[0]['required'] = False
+    plugin.rag_on_kb_create = reject
+    with pytest.raises(RuntimeError, match='engine unavailable'):
+        await service.update_knowledge_base(A, draft, edit)
+    saved = await service.get_knowledge_base(A, draft)
+    assert not saved['initialized'] and saved['retrieval_mode'] == 'legacy'
+    assert saved['retrieval_settings'] == {'search_type': 'vector'}
+    del plugin.rag_on_kb_create
+    await service.update_knowledge_base(A, draft, edit)
+    ready = await service.get_knowledge_base(A, draft)
+    assert ready['initialized'] and ready['retrieval_mode'] == 'full_text'
+    assert ready['retrieval_settings']['search_type'] == 'full_text'
+
+
+async def test_retrieval_combines_saved_and_per_query_settings_without_changing_the_base(service):
+    async def retrieve(plugin_id, request, *, context):
+        assert context == A and plugin_id == ENGINE and request['knowledge_base_id'] == key
+        result = {'id': request['query'], 'content': [], 'metadata': request['retrieval_settings'], 'distance': 0.2}
+        return {'results': [result]}
+
+    key = await create(service, retrieval_settings={'top_k': 7, 'lang': 'en'})
+    service.ap.plugin_connector.call_rag_retrieve = retrieve
+    (hit,) = await service.retrieve_knowledge_base(A, key, 'query', {'top_k': 3})
+    assert hit['id'] == 'query' and hit['metadata'] == {'top_k': 3, 'lang': 'en'}
+    (saved,) = await service.retrieve_knowledge_base(A, key, 'next')
+    assert saved['metadata'] == {'top_k': 7, 'lang': 'en'}
+
+
+async def test_file_lifecycle_uses_the_parent_capabilities_and_engine_document_id(service, monkeypatch, tmp_path):
+    app = service.ap
+    plugin = app.plugin_connector
+    kb = await create(service)
+    other = await create(service)
+    deleted = []
+
+    async def ingest(plugin_id, request):
+        assert plugin_id == ENGINE and request['knowledge_base_id'] == kb
+        return {'document_id': 'remote-id', 'status': 'completed'}
+
+    async def remove(plugin_id, document_id, kb_id):
+        deleted.append((plugin_id, document_id, kb_id))
+        return True
+
+    plugin.call_rag_ingest = ingest
+    plugin.call_rag_delete_document = remove
+    app.event_loop = asyncio.get_running_loop()
+    app.task_mgr = AsyncTaskManager(app)
+    monkeypatch.setattr(localstorage, 'LOCAL_STORAGE_PATH', str(tmp_path))
+    app.storage_mgr = StorageMgr(app)
+    app.storage_mgr.storage_provider = localstorage.LocalStorageProvider(app)
+    upload = await app.storage_mgr.save_scoped(
+        A, owner_type='upload_document', owner='editor', key='a.txt', value=b'FAQ'
+    )
+    try:
+        plugin.engines[0]['capabilities'] = []
+        with pytest.raises(KnowledgeUploadUnavailable, match='installed and enabled'):
+            await service.store_file(A, kb, upload)
+        assert await service.get_files_by_knowledge_base(A, kb) == []
+        plugin.engines[0]['capabilities'] = ['doc_ingestion']
+        task = await service.store_file(A, kb, upload)
+        assert isinstance(task, int)
+    finally:
+        await app.task_mgr.wait_all()
+    (file,) = await service.get_files_by_knowledge_base(A, kb)
+    assert file['status'] == 'completed'
+    assert await service.get_files_by_knowledge_base(A, other) == []
+
+    plugin.engines[0]['capabilities'] = []
+    with pytest.raises(Exception, match='does not support document deletion'):
+        await service.delete_file(A, kb, file['uuid'])
+    assert not deleted
+    plugin.engines[0]['capabilities'] = ['doc_ingestion']
+    await service.delete_file(A, kb, file['uuid'])
+    assert deleted == [(ENGINE, 'remote-id', kb)]
+    assert await service.get_files_by_knowledge_base(A, kb) == []
+
+
+async def test_missing_workspace_cannot_reach_an_engine(service):
     with pytest.raises(WorkspaceRequiredError):
         await service.get_knowledge_bases(None)
     with pytest.raises(WorkspaceRequiredError):
-        await service.create_knowledge_base(None, {'knowledge_engine_plugin_id': 'author/engine'})
-    app.plugin_connector.get_rag_creation_schema.assert_not_awaited()
-    app.rag_mgr.create_knowledge_base.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_create_validates_schema_and_binds_context():
-    app = _app()
-    app.plugin_connector.get_rag_creation_schema.return_value = {
-        'schema': [{'name': 'endpoint', 'label': {'en_US': 'Endpoint'}, 'required': True}]
-    }
-    app.rag_mgr.create_knowledge_base.return_value = SimpleNamespace(uuid='kb-created')
-    service = KnowledgeService(app)
-
-    with pytest.raises(ValueError, match='Endpoint is required'):
-        await service.create_knowledge_base(
-            CONTEXT,
-            {'knowledge_engine_plugin_id': 'author/engine'},
-        )
-
-    result = await service.create_knowledge_base(
-        CONTEXT,
-        {
-            'name': 'KB',
-            'description': 'desc',
-            'knowledge_engine_plugin_id': 'author/engine',
-            'creation_settings': {'endpoint': 'https://example.invalid'},
-        },
-    )
-    assert result == 'kb-created'
-    app.rag_mgr.create_knowledge_base.assert_awaited_once_with(
-        CONTEXT,
-        name='KB',
-        knowledge_engine_plugin_id='author/engine',
-        creation_settings={'endpoint': 'https://example.invalid'},
-        retrieval_settings={},
-        description='desc',
-    )
-
-
-@pytest.mark.asyncio
-async def test_create_draft_defers_required_validation_and_engine_initialization():
-    app = _app()
-    app.plugin_connector.get_rag_creation_schema.return_value = {
-        'schema': [{'name': 'endpoint', 'label': {'en_US': 'Endpoint'}, 'required': True}]
-    }
-    app.rag_mgr.create_knowledge_base.return_value = SimpleNamespace(uuid='kb-draft')
-
-    result = await KnowledgeService(app).create_knowledge_base(
-        CONTEXT,
-        {
-            'name': 'Draft KB',
-            'knowledge_engine_plugin_id': 'author/engine',
-            'defer_initialization': True,
-        },
-    )
-
-    assert result == 'kb-draft'
-    app.plugin_connector.get_rag_creation_schema.assert_not_awaited()
-    app.rag_mgr.create_knowledge_base.assert_awaited_once_with(
-        CONTEXT,
-        name='Draft KB',
-        knowledge_engine_plugin_id='author/engine',
-        creation_settings={},
-        retrieval_settings={},
-        description='',
-        initialize=False,
-    )
-
-
-@pytest.mark.asyncio
-async def test_update_initializes_a_draft_after_required_settings_are_complete():
-    app = _app()
-    draft = {
-        'uuid': 'kb-draft',
-        'workspace_uuid': 'workspace-a',
-        'name': 'Draft KB',
-        'description': '',
-        'knowledge_engine_plugin_id': 'author/engine',
-        'creation_settings': {},
-        'retrieval_settings': {},
-        'initialized': False,
-    }
-    initialized = {
-        **draft,
-        'creation_settings': {'endpoint': 'https://example.invalid'},
-        'initialized': True,
-    }
-    app.rag_mgr.get_knowledge_base_details.side_effect = [draft, initialized]
-    app.plugin_connector.get_rag_creation_schema.return_value = {
-        'schema': [{'name': 'endpoint', 'label': {'en_US': 'Endpoint'}, 'required': True}]
-    }
-    runtime = SimpleNamespace(_on_kb_create=AsyncMock())
-    app.rag_mgr.load_knowledge_base.return_value = runtime
-
-    await KnowledgeService(app).update_knowledge_base(
-        CONTEXT,
-        'kb-draft',
-        {
-            'name': 'Draft KB',
-            'creation_settings': {'endpoint': 'https://example.invalid'},
-            'retrieval_settings': {},
-            'initialize_engine': True,
-        },
-    )
-
-    runtime._on_kb_create.assert_awaited_once_with(CONTEXT)
-    update_statement = app.persistence_mgr.execute_async.await_args_list[0].args[0]
-    params = update_statement.compile().params
-    assert params['creation_settings'] == {'endpoint': 'https://example.invalid'}
-    assert params['initialized'] is True
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('response', [TimeoutError(), {'schema': []}, [{'name': 'embedding_model_uuid'}]])
-async def test_text_only_creation_requires_explicit_support_without_changing_vector_creation(response):
-    app = _app()
-    service = KnowledgeService(app)
-    app.plugin_connector.get_rag_creation_schema.side_effect = [response, response]
-    app.rag_mgr.create_knowledge_base.return_value = SimpleNamespace(uuid='kb')
-    data = {'knowledge_engine_plugin_id': 'langbot-team/LangRAG'}
-    with pytest.raises(ValueError, match='text-only support'):
-        await service.create_knowledge_base(CONTEXT, data)
-    app.rag_mgr.create_knowledge_base.assert_not_awaited()
-    data['creation_settings'] = {'embedding_model_uuid': 'model'}
-    assert await service.create_knowledge_base(CONTEXT, data) == 'kb'
-
-
-@pytest.mark.asyncio
-async def test_langrag_draft_uses_optional_schema_and_restores_storage_mode_after_failure():
-    app = _app()
-    draft = {
-        'uuid': 'draft',
-        'knowledge_engine_plugin_id': 'langbot-team/LangRAG',
-        'retrieval_mode': 'legacy',
-        'retrieval_settings': {'search_type': 'vector'},
-        'initialized': False,
-    }
-    service = KnowledgeService(app)
-    app.rag_mgr.get_knowledge_base_details.return_value = draft
-    schema = [{'name': 'embedding_model_uuid', 'required': True}]
-    app.plugin_connector.get_rag_creation_schema.return_value = schema
-    data = {'initialize_engine': True, 'creation_settings': {}, 'retrieval_settings': {'search_type': 'hybrid'}}
-    with pytest.raises(ValueError, match='required'):
-        await service.update_knowledge_base(CONTEXT, 'draft', data)
-    app.persistence_mgr.execute_async.assert_not_awaited()
-
-    schema[0]['required'] = False
-    app.rag_mgr.get_knowledge_base_details.side_effect = [draft, {**draft, 'initialized': True}]
-    app.rag_mgr.load_knowledge_base.return_value = SimpleNamespace(_on_kb_create=AsyncMock(side_effect=RuntimeError))
-    with pytest.raises(RuntimeError):
-        await service.update_knowledge_base(CONTEXT, 'draft', data)
-    initialize, restore = [call.args[0].compile().params for call in app.persistence_mgr.execute_async.await_args_list]
-    assert initialize['retrieval_mode'] == 'full_text'
-    assert initialize['retrieval_settings']['search_type'] == 'full_text'
-    assert restore['retrieval_mode'] == 'legacy' and restore['retrieval_settings'] == draft['retrieval_settings']
-    assert restore['initialized'] is False
-
-
-@pytest.mark.asyncio
-async def test_create_enforces_workspace_knowledge_base_limit():
-    app = _app()
-    app.instance_config.data = {'system': {'limitation': {'max_knowledge_bases': 2}}}
-    app.rag_mgr.get_all_knowledge_base_details.return_value = [{'uuid': 'kb-a'}, {'uuid': 'kb-b'}]
-    service = KnowledgeService(app)
-
-    with pytest.raises(ValueError, match=r'Maximum number of knowledge bases \(2\) reached'):
-        await service.create_knowledge_base(
-            CONTEXT,
-            {'knowledge_engine_plugin_id': 'author/engine'},
-        )
-    app.rag_mgr.create_knowledge_base.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_update_rejects_guessed_uuid_and_scopes_reload():
-    app = _app()
-    service = KnowledgeService(app)
-
-    with pytest.raises(WorkspaceNotFoundError):
-        await service.update_knowledge_base(CONTEXT, 'kb-other', {'name': 'stolen'})
-    app.persistence_mgr.execute_async.assert_not_awaited()
-
-    app.rag_mgr.get_knowledge_base_details.return_value = {'uuid': 'kb-a', 'workspace_uuid': 'workspace-a'}
-    await service.update_knowledge_base(CONTEXT, 'kb-a', {'name': 'updated', 'uuid': 'ignored'})
-    app.rag_mgr.remove_knowledge_base_from_runtime.assert_awaited_once_with(CONTEXT, 'kb-a')
-    app.rag_mgr.load_knowledge_base.assert_awaited_once_with(
-        CONTEXT,
-        {'uuid': 'kb-a', 'workspace_uuid': 'workspace-a'},
-    )
-
-
-@pytest.mark.asyncio
-async def test_runtime_retrieve_uses_execution_context():
-    app = _app()
-    entry = SimpleNamespace(model_dump=Mock(return_value={'id': 'entry-a'}))
-    runtime_kb = SimpleNamespace(retrieve=AsyncMock(return_value=[entry]))
-    app.rag_mgr.get_knowledge_base_by_uuid.return_value = runtime_kb
-    service = KnowledgeService(app)
-
-    assert await service.retrieve_knowledge_base(CONTEXT, 'kb-a', 'query', {'top_k': 3}) == [{'id': 'entry-a'}]
-    runtime_kb.retrieve.assert_awaited_once_with(CONTEXT, 'query', settings={'top_k': 3})
-
-
-@pytest.mark.asyncio
-async def test_runtime_retrieve_cross_workspace_uuid_is_not_found():
-    app = _app()
-    service = KnowledgeService(app)
-    with pytest.raises(WorkspaceNotFoundError):
-        await service.retrieve_knowledge_base(CONTEXT, 'kb-other', 'query')
-
-
-@pytest.mark.asyncio
-async def test_file_listing_checks_parent_knowledge_base_first():
-    app = _app()
-    service = KnowledgeService(app)
-    with pytest.raises(WorkspaceNotFoundError):
-        await service.get_files_by_knowledge_base(CONTEXT, 'kb-other')
-    app.persistence_mgr.execute_async.assert_not_awaited()
-
-    app.rag_mgr.get_knowledge_base_details.return_value = {'uuid': 'kb-a'}
-    row = SimpleNamespace(uuid='file-a')
-    app.persistence_mgr.execute_async.return_value = _Rows([row])
-    app.persistence_mgr.serialize_model.return_value = {'uuid': 'file-a'}
-    assert await service.get_files_by_knowledge_base(CONTEXT, 'kb-a') == [{'uuid': 'file-a'}]
-
-
-@pytest.mark.asyncio
-async def test_store_and_delete_file_require_runtime_parent_and_capability():
-    app = _app()
-    runtime_kb = SimpleNamespace(
-        get_knowledge_engine_plugin_id=Mock(return_value='author/engine'),
-        store_file=AsyncMock(return_value=17),
-        delete_file=AsyncMock(),
-    )
-    app.rag_mgr.get_knowledge_base_by_uuid.return_value = runtime_kb
-    app.rag_mgr.get_knowledge_base_details.return_value = {'knowledge_engine': {'capabilities': ['doc_ingestion']}}
-    service = KnowledgeService(app)
-
-    assert await service.store_file(CONTEXT, 'kb-a', 'upload.pdf') == 17
-    runtime_kb.store_file.assert_awaited_once_with(CONTEXT, 'upload.pdf')
-    await service.delete_file(CONTEXT, 'kb-a', 'file-a')
-    runtime_kb.delete_file.assert_awaited_once_with(CONTEXT, 'file-a')
-
-    app.rag_mgr.get_knowledge_base_details.return_value = {'knowledge_engine': {'capabilities': []}}
-    with pytest.raises(Exception, match='does not support document deletion'):
-        await service.delete_file(CONTEXT, 'kb-a', 'file-b')
-    runtime_kb.delete_file.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_delete_knowledge_base_rejects_cross_workspace_uuid():
-    app = _app()
-    service = KnowledgeService(app)
-    with pytest.raises(WorkspaceNotFoundError):
-        await service.delete_knowledge_base(CONTEXT, 'kb-other')
-    app.rag_mgr.delete_knowledge_base.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_engine_discovery_requires_context():
-    app = _app()
-    app.plugin_connector.list_knowledge_engines.return_value = [{'plugin_id': 'author/engine'}]
-    service = KnowledgeService(app)
-
-    assert await service.list_knowledge_engines(CONTEXT) == [{'plugin_id': 'author/engine'}]
+        await create(service, None)
     with pytest.raises(WorkspaceRequiredError):
         await service.list_knowledge_engines(None)
-
-
-@pytest.mark.asyncio
-async def test_engine_discovery_rejects_connector_workspace_or_generation_mismatch():
-    app = _app()
-    app.plugin_connector.require_workspace_context.side_effect = WorkspaceNotFoundError('Plugin resource not found')
-    service = KnowledgeService(app)
-
-    with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
-        await service.list_knowledge_engines(CONTEXT)
-
-    app.plugin_connector.list_knowledge_engines.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_schema_validation_refences_before_second_runtime_call():
-    app = _app()
-    app.plugin_connector.require_workspace_context.side_effect = [
-        CONTEXT,
-        WorkspaceNotFoundError('Plugin resource not found'),
-    ]
-    service = KnowledgeService(app)
-
-    with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
-        await service.create_knowledge_base(
-            CONTEXT,
-            {'knowledge_engine_plugin_id': 'author/engine'},
-        )
-
-    app.plugin_connector.get_rag_creation_schema.assert_awaited_once()
-    app.plugin_connector.get_rag_retrieval_schema.assert_not_awaited()
-    app.rag_mgr.create_knowledge_base.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_engine_schemas_are_context_gated_and_report_connector_error():
-    app = _app()
-    app.plugin_connector.get_rag_creation_schema.return_value = {'schema': ['creation']}
-    app.plugin_connector.get_rag_retrieval_schema.side_effect = RuntimeError('offline')
-    service = KnowledgeService(app)
-
-    assert await service.get_engine_creation_schema(CONTEXT, 'author/engine') == {'schema': ['creation']}
-    with pytest.raises(RuntimeError, match='offline'):
-        await service.get_engine_retrieval_schema(CONTEXT, 'author/engine')
     with pytest.raises(WorkspaceRequiredError):
-        await service.get_engine_creation_schema(None, 'author/engine')
-
-
-# Preserve the original service regression matrix with the new explicit
-# Workspace context.  These intentionally overlap a few isolation-focused
-# tests above so legacy business behavior cannot disappear behind new guards.
-class TestKnowledgeServiceInit:
-    def test_init_stores_app_reference(self):
-        app = _app()
-
-        service = KnowledgeService(app)
-
-        assert service.ap is app
-
-
-class TestGetKnowledgeBases:
-    @pytest.mark.asyncio
-    async def test_returns_all_kb_details(self):
-        app = _app()
-        app.rag_mgr.get_all_knowledge_base_details.return_value = [{'uuid': 'kb1', 'name': 'KB1'}]
-
-        result = await KnowledgeService(app).get_knowledge_bases(CONTEXT)
-
-        assert result == [{'uuid': 'kb1', 'name': 'KB1'}]
-        app.rag_mgr.get_all_knowledge_base_details.assert_awaited_once_with(CONTEXT)
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_list_when_no_kbs(self):
-        app = _app()
-
-        assert await KnowledgeService(app).get_knowledge_bases(CONTEXT) == []
-
-
-class TestGetKnowledgeBase:
-    @pytest.mark.asyncio
-    async def test_returns_kb_details_by_uuid(self):
-        app = _app()
-        app.rag_mgr.get_knowledge_base_details.return_value = {'uuid': 'kb1', 'name': 'KB1'}
-
-        result = await KnowledgeService(app).get_knowledge_base(CONTEXT, 'kb1')
-
-        assert result == {'uuid': 'kb1', 'name': 'KB1'}
-        app.rag_mgr.get_knowledge_base_details.assert_awaited_once_with(CONTEXT, 'kb1')
-
-    @pytest.mark.asyncio
-    async def test_returns_none_when_not_found(self):
-        app = _app()
-
-        assert await KnowledgeService(app).get_knowledge_base(CONTEXT, 'nonexistent') is None
-
-
-class TestCreateKnowledgeBase:
-    @pytest.mark.asyncio
-    async def test_creates_kb_with_required_fields(self):
-        app = _app()
-        app.rag_mgr.create_knowledge_base.return_value = SimpleNamespace(uuid='new_kb_uuid')
-        service = KnowledgeService(app)
-        kb_data = {
-            'name': 'Test KB',
-            'knowledge_engine_plugin_id': 'author/engine',
-            'description': 'Test description',
-        }
-
-        result = await service.create_knowledge_base(CONTEXT, kb_data)
-
-        assert result == 'new_kb_uuid'
-        app.rag_mgr.create_knowledge_base.assert_awaited_once_with(
-            CONTEXT,
-            name='Test KB',
-            knowledge_engine_plugin_id='author/engine',
-            creation_settings={},
-            retrieval_settings={},
-            description='Test description',
-        )
-
-    @pytest.mark.asyncio
-    async def test_raises_when_missing_plugin_id(self):
-        app = _app()
-
-        with pytest.raises(ValueError, match='knowledge_engine_plugin_id is required'):
-            await KnowledgeService(app).create_knowledge_base(CONTEXT, {'name': 'Test'})
-
-        app.rag_mgr.create_knowledge_base.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_creates_with_default_name(self):
-        app = _app()
-        app.rag_mgr.create_knowledge_base.return_value = SimpleNamespace(uuid='new_kb_uuid')
-
-        await KnowledgeService(app).create_knowledge_base(
-            CONTEXT,
-            {'knowledge_engine_plugin_id': 'author/engine'},
-        )
-
-        assert app.rag_mgr.create_knowledge_base.await_args.kwargs['name'] == 'Untitled'
-
-
-class TestUpdateKnowledgeBase:
-    @pytest.mark.asyncio
-    async def test_edit_during_validation_cannot_evict_the_winning_engine(self):
-        app = _app()
-        app.rag_mgr.get_knowledge_base_details.side_effect = [{'config_revision': 'seen'}, {'config_revision': 'newer'}]
-        app.persistence_mgr.execute_async.return_value = SimpleNamespace(rowcount=0)
-        with pytest.raises(ConfigConflict):
-            await KnowledgeService(app).update_knowledge_base(
-                CONTEXT, 'kb1', {'name': 'Stale'}, expected_revision='seen'
-            )
-        stmt = app.persistence_mgr.execute_async.await_args.args[0]
-        assert 'seen' in stmt.whereclause.compile().params.values()
-        app.rag_mgr.remove_knowledge_base_from_runtime.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_updates_mutable_fields_only(self):
-        app = _app()
-        app.rag_mgr.get_knowledge_base_details.return_value = {'uuid': 'kb1', 'name': 'Updated'}
-        service = KnowledgeService(app)
-
-        await service.update_knowledge_base(
-            CONTEXT,
-            'kb1',
-            {
-                'name': 'New Name',
-                'description': 'New desc',
-                'uuid': 'should_be_filtered',
-            },
-        )
-
-        update_statement = app.persistence_mgr.execute_async.await_args_list[0].args[0]
-        params = update_statement.compile().params
-        assert params['name'] == 'New Name'
-        assert params['description'] == 'New desc'
-        assert 'uuid' not in params
-        app.rag_mgr.remove_knowledge_base_from_runtime.assert_awaited_once_with(CONTEXT, 'kb1')
-
-    @pytest.mark.asyncio
-    async def test_returns_early_when_no_mutable_fields(self):
-        app = _app()
-        app.rag_mgr.get_knowledge_base_details.return_value = {'uuid': 'kb1'}
-
-        await KnowledgeService(app).update_knowledge_base(
-            CONTEXT,
-            'kb1',
-            {'uuid': 'should_be_filtered'},
-        )
-
-        app.persistence_mgr.execute_async.assert_not_awaited()
-        app.rag_mgr.remove_knowledge_base_from_runtime.assert_not_awaited()
-
-
-class TestCheckDocCapability:
-    @pytest.mark.asyncio
-    async def test_passes_when_capability_supported(self):
-        app = _app()
-        app.rag_mgr.get_knowledge_base_details.return_value = {'knowledge_engine': {'capabilities': ['doc_ingestion']}}
-
-        await KnowledgeService(app)._check_doc_capability(CONTEXT, 'kb1', 'document upload')
-
-    @pytest.mark.asyncio
-    async def test_raises_when_kb_not_found(self):
-        app = _app()
-
-        with pytest.raises(WorkspaceNotFoundError, match='Knowledge base not found'):
-            await KnowledgeService(app)._check_doc_capability(
-                CONTEXT,
-                'nonexistent',
-                'test operation',
-            )
-
-    @pytest.mark.asyncio
-    async def test_raises_when_capability_not_supported(self):
-        app = _app()
-        app.rag_mgr.get_knowledge_base_details.return_value = {
-            'knowledge_engine': {'capabilities': ['other_capability']}
-        }
-
-        with pytest.raises(KnowledgeUploadUnavailable, match='installed and enabled'):
-            await KnowledgeService(app)._check_doc_capability(
-                CONTEXT,
-                'kb1',
-                'document upload',
-            )
-
-
-class TestListKnowledgeEngines:
-    @pytest.mark.asyncio
-    async def test_returns_engines_from_plugin_connector(self):
-        app = _app()
-        app.plugin_connector.list_knowledge_engines.return_value = [{'id': 'engine1', 'name': 'Engine 1'}]
-
-        result = await KnowledgeService(app).list_knowledge_engines(CONTEXT)
-
-        assert result == [{'id': 'engine1', 'name': 'Engine 1'}]
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_when_plugin_disabled(self):
-        app = _app()
-        app.plugin_connector.is_enable_plugin = False
-
-        assert await KnowledgeService(app).list_knowledge_engines(CONTEXT) == []
-        app.plugin_connector.list_knowledge_engines.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_reports_runtime_exception(self):
-        app = _app()
-        app.plugin_connector.list_knowledge_engines.side_effect = RuntimeError('Connection error')
-
-        with pytest.raises(RuntimeError, match='Connection error'):
-            await KnowledgeService(app).list_knowledge_engines(CONTEXT)
-
-
-class TestGetEngineSchemas:
-    @pytest.mark.asyncio
-    async def test_returns_creation_schema(self):
-        app = _app()
-        app.plugin_connector.get_rag_creation_schema.return_value = {'properties': {'name': {'type': 'string'}}}
-
-        result = await KnowledgeService(app).get_engine_creation_schema(
-            CONTEXT,
-            'author/engine',
-        )
-
-        assert result == {'properties': {'name': {'type': 'string'}}}
-        app.plugin_connector.get_rag_creation_schema.assert_awaited_once_with('author/engine')
-
-    @pytest.mark.asyncio
-    async def test_returns_retrieval_schema(self):
-        app = _app()
-        app.plugin_connector.get_rag_retrieval_schema.return_value = {'properties': {'top_k': {'type': 'integer'}}}
-
-        result = await KnowledgeService(app).get_engine_retrieval_schema(
-            CONTEXT,
-            'author/engine',
-        )
-
-        assert result == {'properties': {'top_k': {'type': 'integer'}}}
-        app.plugin_connector.get_rag_retrieval_schema.assert_awaited_once_with('author/engine')
-
-    @pytest.mark.asyncio
-    async def test_reports_schema_runtime_exception(self):
-        app = _app()
-        app.plugin_connector.get_rag_creation_schema.side_effect = RuntimeError('Plugin error')
-
-        with pytest.raises(RuntimeError, match='Plugin error'):
-            await KnowledgeService(app).get_engine_creation_schema(CONTEXT, 'author/engine')
-
-
-class TestKnowledgeBaseSecretViews:
-    @pytest.mark.asyncio
-    async def test_creation_settings_are_redacted_for_resource_view_only(self):
-        app = _app()
-        raw = {
-            'uuid': 'kb-secret',
-            'creation_settings': {
-                'dify_apikey': 'dify-secret',
-                'headers': {'Authorization': 'Bearer secret'},
-            },
-        }
-        app.rag_mgr.get_all_knowledge_base_details.return_value = [raw]
-        service = KnowledgeService(app)
-
-        redacted = await service.get_knowledge_bases(CONTEXT)
-        manager_view = await service.get_knowledge_bases(CONTEXT, include_secret=True)
-
-        assert redacted[0]['creation_settings']['dify_apikey'] == '***'
-        assert redacted[0]['creation_settings']['headers']['Authorization'] == '***'
-        assert manager_view[0]['creation_settings']['dify_apikey'] == 'dify-secret'
-        assert raw['creation_settings']['dify_apikey'] == 'dify-secret'
-
-    @pytest.mark.asyncio
-    async def test_new_masked_creation_secret_is_rejected(self):
-        app = _app()
-
-        with pytest.raises(ValueError, match='no existing value'):
-            await KnowledgeService(app).create_knowledge_base(
-                CONTEXT,
-                {
-                    'knowledge_engine_plugin_id': 'author/engine',
-                    'creation_settings': {'dify_apikey': '***'},
-                },
-            )
-
-        app.rag_mgr.create_knowledge_base.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_missing_engine_is_not_an_empty_schema():
-    app = _app()
-    app.plugin_connector.list_knowledge_engines.return_value = []
+        await service.get_engine_creation_schema(None, ENGINE)
+    assert not service.ap.plugin_connector.created
+
+
+async def test_schema_lookup_distinguishes_disabled_missing_and_unavailable_engines(service):
+    plugin = service.ap.plugin_connector
+    plugin.is_enable_plugin = False
+    assert await service.list_knowledge_engines(A) == []
+    plugin.is_enable_plugin = True
+    assert await service.list_knowledge_engines(A) == plugin.engines
     with pytest.raises(WorkspaceNotFoundError, match='Knowledge engine not found'):
-        await KnowledgeService(app).get_engine_creation_schema(CONTEXT, 'missing/engine')
-    app.plugin_connector.get_rag_creation_schema.assert_not_awaited()
+        await service.get_engine_creation_schema(A, 'missing/engine')
+    plugin.creation_schema = {'schema': ['creation']}
+    plugin.retrieval_schema = {'schema': ['retrieval']}
+    assert await service.get_engine_creation_schema(A, ENGINE) == plugin.creation_schema
+    assert await service.get_engine_retrieval_schema(A, ENGINE) == plugin.retrieval_schema
+
+    async def offline(*args):
+        raise RuntimeError('offline')
+
+    plugin.get_rag_creation_schema = plugin.get_rag_retrieval_schema = offline
+    with pytest.raises(RuntimeError, match='offline'):
+        await service.get_engine_creation_schema(A, ENGINE)
+    with pytest.raises(RuntimeError, match='offline'):
+        await service.get_engine_retrieval_schema(A, ENGINE)
+    plugin.list_knowledge_engines = offline
+    with pytest.raises(RuntimeError, match='offline'):
+        await service.list_knowledge_engines(A)
+    plugin.available = False
+    with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
+        await service.list_knowledge_engines(A)
+
+
+async def test_placement_change_during_schema_validation_stops_further_dispatch(service):
+    plugin = service.ap.plugin_connector
+    retrievals = []
+
+    async def moved(plugin_id):
+        plugin.available = False
+        return {}
+
+    async def retrieval(plugin_id):
+        retrievals.append(plugin_id)
+        return {}
+
+    plugin.get_rag_creation_schema = moved
+    plugin.get_rag_retrieval_schema = retrieval
+    with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
+        await create(service)
+    assert not retrievals and not plugin.created
+    assert await service.get_knowledge_base_summaries(A) == []

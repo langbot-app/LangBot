@@ -11,8 +11,8 @@ from langbot_plugin.api.entities.builtin.command.context import ExecuteContext, 
 class DscheCommand(Command):
     """
     Command to delete a scheduled notification by index.
-    Usage: !dsche <index>
-    Example: !dsche 1
+    Usage: !dsche i <index>
+    Example: !dsche i 1
     """
 
     def __init__(self):
@@ -34,9 +34,9 @@ class DscheCommand(Command):
             # Check if index parameter is provided
             if len(context.crt_params) == 0:
                 if language == "en_US":
-                    reply = '[Notify] Command format: !dsche <index>, e.g. !dsche 1. Please use !sche to view scheduled notifications first.'
+                    reply = '[Notify] Command format: !dsche i <index>, e.g. !dsche i 1. Please use !sche to view scheduled notifications first.'
                 else:
-                    reply = '[Notify] 命令格式: !dsche <index>，例如 !dsche 1。请先使用 !sche 查看计划中的提醒'
+                    reply = '[Notify] 命令格式: !dsche i <index>，例如 !dsche i 1。请先使用 !sche 查看计划中的提醒'
                 yield CommandReturn(text=reply)
                 return
 
