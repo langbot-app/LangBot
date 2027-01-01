@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timezone, timedelta
 
 from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.entities.io.errors import ActionCallError
 
 STATE_KEY = "daily_limit_state"
 
@@ -152,11 +153,16 @@ class DailyLimitPlugin(BasePlugin):
 
     async def _load(self, st: _InstallationState) -> None:
         loaded = None
+        key = storage_key(st.scope)
         try:
-            raw = await self.get_plugin_storage(storage_key(st.scope))
+            raw = await self.get_plugin_storage(key)
             if raw:
                 loaded = json.loads(raw.decode("utf-8"))
-        except Exception as e:
+        except (KeyError, ValueError, ActionCallError) as e:
+            # Seed only when there is no usable row. After any other failure the
+            # next write would replace the saved limits with the seed.
+            if isinstance(e, ActionCallError) and not str(e).endswith(f"Storage with key {key} not found"):
+                raise
             print(f"[DailyLimit] No saved state for {st.scope} ({e}); seeding from config", flush=True)
 
         cfg = self.get_config() or {}
