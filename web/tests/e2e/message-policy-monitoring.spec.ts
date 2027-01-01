@@ -46,6 +46,8 @@ function row(
 }
 
 const ROWS = [
+  row('evt-workflow', { handled_by: 'workflow:welcome' }),
+  row('evt-retired', { handled_by: 'workflow:deleted' }),
   row('evt-help', {
     handling: 'command',
     command_kind: 'builtin',
@@ -184,10 +186,27 @@ test('execution list badges, handling filter and message policy timeline', async
   page,
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
+  await page.route('**/api/v1/workflows', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { workflows: [{ uuid: 'welcome', name: 'Greet users' }] },
+      },
+    }),
+  );
   const handlings = await mockExecutions(page);
   await page.goto('/home/monitoring');
 
-  await expect(page.getByText('System command /help')).toBeVisible();
+  await expect(page.getByText('System command /help')).toBeVisible({
+    timeout: 20_000,
+  });
+  const events = page.getByRole('button');
+  const known = events.filter({ hasText: 'message evt-workflow' });
+  await expect(known.getByText('Greet users', { exact: true })).toBeVisible();
+  await expect(known.getByText('Workflow', { exact: true })).toBeVisible();
+  const retired = events.filter({ hasText: 'message evt-retired' });
+  // After deletion, the kind badge and the fallback title both say Workflow.
+  await expect(retired.getByText('Workflow', { exact: true })).toHaveCount(2);
   await expect(page.getByText('Command denied')).toBeVisible();
   await expect(
     page.getByText('Blocked by policy · Rate limit').first(),
