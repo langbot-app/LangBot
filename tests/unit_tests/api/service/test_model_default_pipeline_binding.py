@@ -47,12 +47,6 @@ async def test_model_creation_delegates_default_pipeline_binding_to_runner_schem
     )
     monkeypatch.setattr(sys.modules['langbot.pkg.api.http.service.model'], '_validate_provider_supports', AsyncMock())
     monkeypatch.setattr(sys.modules['langbot.pkg.api.http.service.model'], '_require_runtime_provider', AsyncMock())
-    monkeypatch.setattr(
-        sys.modules['langbot.pkg.api.http.service.model'], '_normalize_llm_reasoning', lambda data: None
-    )
-    monkeypatch.setattr(
-        sys.modules['langbot.pkg.api.http.service.model'], '_validate_llm_reasoning_capability', lambda *a, **k: None
-    )
 
     uuid_value = await service.create_llm_model(
         'workspace-a',
@@ -89,12 +83,6 @@ async def test_unmigrated_pipeline_still_gets_a_legacy_model(monkeypatch):
     )
     monkeypatch.setattr(sys.modules['langbot.pkg.api.http.service.model'], '_validate_provider_supports', AsyncMock())
     monkeypatch.setattr(sys.modules['langbot.pkg.api.http.service.model'], '_require_runtime_provider', AsyncMock())
-    monkeypatch.setattr(
-        sys.modules['langbot.pkg.api.http.service.model'], '_normalize_llm_reasoning', lambda data: None
-    )
-    monkeypatch.setattr(
-        sys.modules['langbot.pkg.api.http.service.model'], '_validate_llm_reasoning_capability', lambda *a, **k: None
-    )
 
     uuid_value = await service.create_llm_model(
         'workspace-a',
