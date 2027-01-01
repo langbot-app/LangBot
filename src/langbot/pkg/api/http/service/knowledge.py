@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import PurePosixPath
-import weakref
 from uuid import uuid4
 from .config_revision import ConfigConflict
 
@@ -18,7 +17,7 @@ from ....api.http.context import ExecutionContext, RequestContext
 from ....core import app
 from ....entity.persistence import rag as persistence_rag
 from ....rag.errors import KnowledgeIngestionInProgressError, KnowledgeUploadUnavailable
-from ....rag.knowledge import vector_index
+from ....rag.knowledge import kbmgr, vector_index
 from ....rag.knowledge.settings import (
     LANGRAG_PLUGIN_ID,
     effective_retrieval_settings,
@@ -39,7 +38,6 @@ class KnowledgeService(KnowledgeDocumentService):
 
     def __init__(self, ap: app.Application) -> None:
         self.ap = ap
-        self._runtime_locks = weakref.WeakValueDictionary()
 
     @staticmethod
     def _execution_context(context: RequestContext | ExecutionContext) -> ExecutionContext:
@@ -390,7 +388,7 @@ class KnowledgeService(KnowledgeDocumentService):
         # Serialize local cache refreshes with rollback. A concurrent save can already
         # be loading the provisional runtime when the engine fails. Keep the plugin
         # callback outside the lock so another tab can still save while it runs.
-        lock = self._runtime_locks.setdefault((workspace_uuid, kb_uuid), asyncio.Lock())
+        lock = kbmgr.runtime_lock(self.ap, workspace_uuid, kb_uuid)
         try:
             async with lock:
                 await self.ap.rag_mgr.remove_knowledge_base_from_runtime(context, kb_uuid)
