@@ -162,7 +162,7 @@
   },
   {
     "id": "RockChinQ/DailyLimitPlugin",
-    "version": "0.3.4",
+    "version": "0.3.5",
     "category": "misc",
     "path": "misc/DailyLimitPlugin",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/DailyLimitPlugin"
@@ -302,7 +302,7 @@
   },
   {
     "id": "RockChinQ/WordFSRS",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "category": "misc",
     "path": "misc/WordFSRS",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/WordFSRS"
