@@ -266,14 +266,24 @@ for (const source of ['local', 'cloud_projection'] as const) {
       page.getByRole('button', { name: 'Manual Add', exact: true }),
     ).toBeDisabled();
     for (const name of cards) {
-      const card = page.getByRole('group', {
-        name: `Install ${name}`,
+      const card = page.getByRole('button', {
+        name: `View Details: ${name}`,
         exact: true,
       });
-      await expect(card).toHaveAttribute('aria-disabled', 'true');
-      await card.focus();
-      await page.keyboard.press('Enter');
-      await expect(page.getByRole('dialog')).toHaveCount(0);
+      if (name.startsWith('Grid ')) await card.click();
+      else await card.press('Enter');
+      const preview = page.getByRole('dialog', { name, exact: true });
+      await expect(preview).toContainText(`${name} description`);
+      await expect(preview).toContainText('limit (6) for this workspace');
+      await expect(
+        preview.getByRole('button', { name: 'Install', exact: true }),
+      ).toBeDisabled();
+      await expect(page.getByRole('dialog', { name: /^Install / })).toHaveCount(
+        0,
+      );
+      await expect(preview.locator(':focus')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(card).toBeFocused();
     }
     expect(installationPosts).toEqual([]);
 
@@ -288,7 +298,7 @@ for (const source of ['local', 'cloud_projection'] as const) {
         name: `View Details: ${name}`,
         exact: true,
       });
-      await expect(card).toHaveAttribute('aria-disabled', 'false');
+      await expect(card).toBeEnabled();
       await card.click();
       const preview = page.getByRole('dialog', { name, exact: true });
       await expect(preview).toContainText(`${name} description`);

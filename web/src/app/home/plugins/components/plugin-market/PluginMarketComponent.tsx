@@ -909,6 +909,9 @@ function MarketPageContent({
               <DialogDescription>
                 {preview.author}/{preview.pluginName}
                 {preview.version && ` · v${preview.version}`}
+                {installDisabled && installDisabledTooltip && (
+                  <span className="mt-2 block">{installDisabledTooltip}</span>
+                )}
               </DialogDescription>
             </DialogHeader>
             <p className="whitespace-pre-wrap text-sm">{preview.description}</p>
@@ -955,8 +958,6 @@ function MarketPageContent({
               previewOpen={preview !== null}
               tagNames={tagNames}
               onPreview={setPreview}
-              installDisabled={installDisabled}
-              installDisabledTooltip={installDisabledTooltip}
               installedIndex={installedIndex}
             />
           )}
@@ -993,8 +994,6 @@ function MarketPageContent({
                   cardVO={plugin}
                   onPreview={setPreview}
                   tagNames={tagNames}
-                  installDisabled={installDisabled}
-                  installDisabledTooltip={installDisabledTooltip}
                 />
               ))}
             </div>

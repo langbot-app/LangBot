@@ -33,14 +33,10 @@ export default function PluginMarketCardComponent({
   cardVO,
   onPreview,
   tagNames = {},
-  installDisabled = false,
-  installDisabledTooltip,
 }: {
   cardVO: PluginMarketCardVO;
   onPreview?: (cardVO: PluginMarketCardVO) => void;
   tagNames?: Record<string, string>;
-  installDisabled?: boolean;
-  installDisabledTooltip?: string;
 }) {
   const { t } = useTranslation();
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -142,7 +138,6 @@ export default function PluginMarketCardComponent({
 
   const remainingTags = cardVO.tags ? cardVO.tags.length - visibleTags : 0;
   const handlePreview = () => {
-    if (installDisabled) return;
     onPreview?.(cardVO);
   };
 
@@ -186,24 +181,17 @@ export default function PluginMarketCardComponent({
         responsive={false}
       />
     ) : null;
-  const cardContent = (
+  return (
     <div
-      role={installDisabled ? 'group' : 'button'}
+      role="button"
       tabIndex={0}
-      aria-disabled={installDisabled}
-      aria-haspopup={installDisabled ? undefined : 'dialog'}
+      aria-haspopup="dialog"
       aria-label={
         isInstalled
           ? t('market.installedCard', { name: cardVO.label })
-          : installDisabled
-            ? t('market.installCard', { name: cardVO.label })
-            : `${t('market.viewDetails')}: ${cardVO.label}`
+          : `${t('market.viewDetails')}: ${cardVO.label}`
       }
-      className={`w-[100%] h-[10rem] bg-white rounded-[10px] border border-border shadow-[0px_1px_2px_0_rgba(0,0,0,0.06)] p-3 sm:p-[1rem] transition-shadow duration-200 outline-none dark:bg-[#1f1f22] dark:shadow-[0px_1px_2px_0_rgba(255,255,255,0.04)] relative ${
-        installDisabled
-          ? 'cursor-not-allowed opacity-60'
-          : 'cursor-pointer hover:shadow-[0px_2px_5px_0_rgba(0,0,0,0.08)] focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:hover:shadow-[0px_2px_5px_0_rgba(255,255,255,0.07)]'
-      }`}
+      className="w-[100%] h-[10rem] bg-white rounded-[10px] border border-border shadow-[0px_1px_2px_0_rgba(0,0,0,0.06)] p-3 sm:p-[1rem] transition-shadow duration-200 outline-none dark:bg-[#1f1f22] dark:shadow-[0px_1px_2px_0_rgba(255,255,255,0.04)] relative cursor-pointer hover:shadow-[0px_2px_5px_0_rgba(0,0,0,0.08)] focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:hover:shadow-[0px_2px_5px_0_rgba(255,255,255,0.07)]"
       onClick={handlePreview}
       onKeyDown={(event) => {
         if (
@@ -443,18 +431,5 @@ export default function PluginMarketCardComponent({
         </div>
       </div>
     </div>
-  );
-
-  if (!installDisabled || !installDisabledTooltip) return cardContent;
-
-  return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>{cardContent}</TooltipTrigger>
-        <TooltipContent side="top" className="max-w-72 text-left">
-          {installDisabledTooltip}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
   );
 }
