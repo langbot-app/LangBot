@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import base64
 import io
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 import wave
 
+from langbot_plugin.api.entities.builtin.pipeline.query import Query
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 import pytest
 
@@ -222,6 +224,44 @@ async def test_asr_middle_voice_failure(mock_app, sample_query, monkeypatch, pol
         ]
     if too_long:
         assert voices[1] not in [call.args[0] for call in extract.await_args_list]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('policy', ['notify', 'ignore'])
+@pytest.mark.parametrize('header', [b'#!AMR\n', b'\x02#!SILK_V3'], ids=['amr', 'silk'])
+async def test_asr_missing_ffmpeg_preserves_unconverted_voice(
+    mock_app: Any, sample_query: Query, monkeypatch: pytest.MonkeyPatch, policy: str, header: bytes
+) -> None:
+    config = {'enable': True, 'model': 'asr', 'on-failure': policy}
+    sample_query.pipeline_config = {'speech': {'speech-recognition': config}}
+    monkeypatch.setattr(speech_module.audio_utils, 'is_ffmpeg_available', lambda: False)
+    monkeypatch.setattr(speech_module.audio_utils, 'is_silk_available', lambda: True)
+    wav = _create_wav_bytes()
+    # Only the header is needed for detection. No decoder should run without ffmpeg.
+    voices = [platform_message.Voice(base64=base64.b64encode(data).decode('ascii')) for data in (wav, header, wav)]
+    sample_query.message_chain = platform_message.MessageChain(voices)
+    model = Mock()
+    model.provider.invoke_asr = AsyncMock(side_effect=['first', 'last', 'unexpected'])
+    mock_app.model_mgr.get_asr_model_by_uuid = AsyncMock(return_value=model)
+
+    result = await speech_module.SpeechRecognitionStage(mock_app).process(sample_query, 'SpeechRecognitionStage')
+
+    calls = model.provider.invoke_asr.await_args_list
+    assert len(calls) == (1 if policy == 'notify' else 2)
+    assert all(call.kwargs['audio'] == wav and call.kwargs['mime'] == 'audio/wav' for call in calls)
+    if policy == 'notify':
+        assert result.result_type == ResultType.INTERRUPT
+        assert result.user_notice == 'Voice transcription failed.'
+        assert list(sample_query.message_chain) == voices
+        assert 'voice_transcript' not in sample_query.variables
+    else:
+        assert result.result_type == ResultType.CONTINUE
+        assert sample_query.variables['voice_transcript'] == 'first\nlast'
+        assert list(sample_query.message_chain) == [
+            platform_message.Plain(text='first'),
+            voices[1],
+            platform_message.Plain(text='last'),
+        ]
 
 
 @pytest.mark.asyncio
