@@ -295,3 +295,37 @@ async def test_existing_model_edit_can_be_followed_by_a_new_provider_in_the_same
         await LLMModelsService(catalog).update_llm_model(CTX, key, {'provider_uuid': next_provider})
     model = await manager.get_model_by_uuid(CTX, key)
     assert (model.model_entity.name, model.provider.provider_entity.uuid) == ('saved', next_provider)
+
+
+@pytest.mark.parametrize('service_type,kind', [(service, kind) for service, kind, _ in FAMILIES])
+@pytest.mark.parametrize('operation', ['create', 'update'])
+async def test_unavailable_runtime_provider_leaves_the_model_catalog_unchanged(catalog, service_type, kind, operation):
+    service = service_type(catalog)
+    manager = catalog.model_mgr
+    create = getattr(service, f'create_{kind}_model')
+    options = {'auto_set_to_default_pipeline': False} if kind == 'llm' else {}
+    offline = await add_provider(catalog, 'Offline')
+    # The provider still exists in the workspace but its runtime is unavailable.
+    await manager.remove_provider(CTX, offline)
+    proposed = {'name': 'Draft', 'provider_uuid': offline}
+
+    if operation == 'update':
+        original = await add_provider(catalog, 'Online')
+        key = await create(CTX, {'name': 'Published', 'provider_uuid': original}, **options)
+
+    # HTTP routes set the workspace scope without opening a transaction for the whole request.
+    async with catalog.persistence_mgr.tenant_scope(CTX.workspace_uuid):
+        with pytest.raises(Exception, match='^provider not found$'):
+            if operation == 'create':
+                await create(CTX, proposed, **options)
+            else:
+                await getattr(service, f'update_{kind}_model')(CTX, key, proposed)
+
+    rows = await getattr(service, f'get_{kind}_models')(CTX)
+    if operation == 'create':
+        assert rows == []
+    else:
+        assert [(row['uuid'], row['name'], row['provider_uuid']) for row in rows] == [(key, 'Published', original)]
+        lookup = getattr(manager, 'get_model_by_uuid' if kind == 'llm' else f'get_{kind}_model_by_uuid')
+        model = await lookup(CTX, key)
+        assert (model.model_entity.name, model.provider.provider_entity.uuid) == ('Published', original)

@@ -667,12 +667,12 @@ class EmbeddingModelsService:
         model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'text-embedding')
 
         _validate_integer_columns(persistence_model.EmbeddingModel, model_data)
+        runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
 
         await self.ap.persistence_mgr.execute_async(
             sqlalchemy.insert(persistence_model.EmbeddingModel).values(**model_data)
         )
 
-        runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
         runtime_embedding_model = await self.ap.model_mgr.load_embedding_model_with_provider(
             context,
             persistence_model.EmbeddingModel(**model_data),
@@ -763,6 +763,7 @@ class EmbeddingModelsService:
         await _validate_provider_supports(self.ap, context, provider_uuid, 'text-embedding')
 
         _validate_integer_columns(persistence_model.EmbeddingModel, model_data)
+        runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -777,7 +778,6 @@ class EmbeddingModelsService:
             raise WorkspaceNotFoundError('Model not found')
 
         await self.ap.model_mgr.remove_embedding_model(context, model_uuid)
-        runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
         runtime_embedding_model = await self.ap.model_mgr.load_embedding_model_with_provider(
             context,
             persistence_model.EmbeddingModel(
@@ -879,12 +879,12 @@ class RerankModelsService:
         model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'rerank')
 
         _validate_integer_columns(persistence_model.RerankModel, model_data)
+        runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
 
         await self.ap.persistence_mgr.execute_async(
             sqlalchemy.insert(persistence_model.RerankModel).values(**model_data)
         )
 
-        runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
         runtime_rerank_model = await self.ap.model_mgr.load_rerank_model_with_provider(
             context,
             persistence_model.RerankModel(**model_data),
@@ -975,6 +975,7 @@ class RerankModelsService:
         await _validate_provider_supports(self.ap, context, provider_uuid, 'rerank')
 
         _validate_integer_columns(persistence_model.RerankModel, model_data)
+        runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -989,7 +990,6 @@ class RerankModelsService:
             raise WorkspaceNotFoundError('Model not found')
 
         await self.ap.model_mgr.remove_rerank_model(context, model_uuid)
-        runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
         runtime_rerank_model = await self.ap.model_mgr.load_rerank_model_with_provider(
             context,
             persistence_model.RerankModel(
@@ -1107,10 +1107,10 @@ class ASRModelsService:
         model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'asr')
 
         _validate_integer_columns(persistence_model.ASRModel, model_data)
+        runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
 
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_model.ASRModel).values(**model_data))
 
-        runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
         runtime_asr_model = await self.ap.model_mgr.load_asr_model_with_provider(
             context,
             persistence_model.ASRModel(**model_data),
@@ -1199,6 +1199,7 @@ class ASRModelsService:
         await _validate_provider_supports(self.ap, context, provider_uuid, 'asr')
 
         _validate_integer_columns(persistence_model.ASRModel, model_data)
+        runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -1213,7 +1214,6 @@ class ASRModelsService:
             raise WorkspaceNotFoundError('Model not found')
 
         await self.ap.model_mgr.remove_asr_model(context, model_uuid)
-        runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
         runtime_asr_model = await self.ap.model_mgr.load_asr_model_with_provider(
             context,
             persistence_model.ASRModel(
@@ -1313,10 +1313,10 @@ class TTSModelsService:
         model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'tts')
 
         _validate_integer_columns(persistence_model.TTSModel, model_data)
+        runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
 
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_model.TTSModel).values(**model_data))
 
-        runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
         runtime_tts_model = await self.ap.model_mgr.load_tts_model_with_provider(
             context,
             persistence_model.TTSModel(**model_data),
@@ -1405,6 +1405,7 @@ class TTSModelsService:
         await _validate_provider_supports(self.ap, context, provider_uuid, 'tts')
 
         _validate_integer_columns(persistence_model.TTSModel, model_data)
+        runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -1419,7 +1420,6 @@ class TTSModelsService:
             raise WorkspaceNotFoundError('Model not found')
 
         await self.ap.model_mgr.remove_tts_model(context, model_uuid)
-        runtime_provider = await _require_runtime_provider(self.ap, context, provider_uuid)
         runtime_tts_model = await self.ap.model_mgr.load_tts_model_with_provider(
             context,
             persistence_model.TTSModel(
