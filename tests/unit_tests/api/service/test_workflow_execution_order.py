@@ -1,47 +1,58 @@
-from __future__ import annotations
+"""The execution list is consumed one offset page at a time by the workflow UI."""
 
-from sqlalchemy.dialects import sqlite
+from datetime import datetime
+from types import SimpleNamespace
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.service.workflow import WorkflowService
-
-
-class _Result:
-    def all(self):
-        return []
-
-    def scalar(self):
-        return 0
-
-
-class _Persistence:
-    def __init__(self):
-        self.statements = []
-
-    async def execute_async(self, statement):
-        self.statements.append(statement)
-        return _Result()
-
-
-class _App:
-    def __init__(self, persistence):
-        self.persistence_mgr = persistence
-
-
-def _compiled(statement) -> str:
-    return str(statement.compile(dialect=sqlite.dialect(), compile_kwargs={'literal_binds': True}))
+from langbot.pkg.entity.persistence.workflow import WorkflowExecution
+from langbot.pkg.persistence.mgr import PersistenceManager
 
 
 async def test_execution_page_order_is_deterministic():
-    """Rows sharing a start time must not move between offset pages."""
-    persistence = _Persistence()
-    service = WorkflowService(_App(persistence))
+    engine = create_async_engine('sqlite+aiosqlite://')
+    app = SimpleNamespace()
+    app.persistence_mgr = PersistenceManager(app)
+    app.persistence_mgr.db = SimpleNamespace(get_engine=lambda: engine)
+    service = WorkflowService(app)
 
-    await service.get_executions('workspace-uuid', 'workflow-uuid', limit=1, offset=1)
+    def run(key, minute, *, status='completed', workspace='studio', workflow='weekly'):
+        return dict(
+            uuid=key,
+            workspace_uuid=workspace,
+            workflow_uuid=workflow,
+            trigger='manual',
+            session_id='s',
+            input_text=key,
+            status=status,
+            started_at=datetime(2026, 1, 1, 12, minute),
+        )
 
-    statement = persistence.statements[-1]
-    order_by = _compiled(statement).split('ORDER BY', 1)[1]
-    assert 'workflow_executions.started_at DESC' in order_by
-    assert 'workflow_executions.uuid' in order_by, (
-        'paging on started_at alone leaves rows with equal timestamps in an unspecified '
-        f'order, so offset pages can skip or repeat executions: {order_by}'
-    )
+    # The equal-time batch crosses a page boundary. Neither insertion order nor
+    # UUID order alone is the order in which the history should be displayed.
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(WorkflowExecution.__table__.create)
+            await connection.execute(
+                sa.insert(WorkflowExecution),
+                [
+                    run('b', 1, status='failed'),
+                    run('z', 0),
+                    run('a', 1),
+                    run('c', 1),
+                    run('0', 2, status='failed'),
+                    run('foreign', 3, workspace='other'),
+                    run('another', 4, workflow='daily'),
+                ],
+            )
+
+        for status, expected in [(None, ['0', 'c', 'b', 'a', 'z']), ('failed', ['0', 'b'])]:
+            for offset in range(0, len(expected) + 2, 2):
+                page = await service.get_executions('studio', 'weekly', limit=2, offset=offset, status=status)
+                assert page['total'] == len(expected)
+                keys = [item['uuid'] for item in page['executions']]
+                assert keys == expected[offset : offset + 2]
+    finally:
+        await engine.dispose()
