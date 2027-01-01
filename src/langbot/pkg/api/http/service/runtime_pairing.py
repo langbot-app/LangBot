@@ -265,7 +265,12 @@ class RuntimePairing:
             query = (
                 sa.select(Machine, ApiKey)
                 .outerjoin(ApiKey, _credential(workspace, Machine.runtime_id))
-                .where(Machine.workspace_uuid == workspace)
+                # Keep the ownership record to fence the previous routing ID, but
+                # disconnected credentials no longer represent manageable devices.
+                .where(
+                    Machine.workspace_uuid == workspace,
+                    sa.or_(Machine.paired.is_(False), ApiKey.status == ApiKeyStatus.ACTIVE.value),
+                )
                 .order_by(Machine.name, Machine.runtime_id)
             )
             items = []

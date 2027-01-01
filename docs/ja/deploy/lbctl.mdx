@@ -27,6 +27,8 @@ lbctl runtime trust opencode --yes
 
 承認の取り消しには `lbctl runtime revoke opencode --yes` を使います。承認一覧の変更時は再接続で実行中のタスクが中断されるため、完了を待ってください。CLI の更新後はインスタンスの再起動が必要な場合があります。署名付きカタログとカスタム仕様には明示的なポリシーを使います。
 
+複数プロセスで運用する場合、デバイス認証、制御接続（`/api/v1/runtimes/ws`）、実行時のコールバック（`/api/v1/runtimes/runs/`）、実行を開始・制御するイベントは同じ Core プロセスで処理してください。接続や承認待ちの情報はプロセス間で共有されません。
+
 ### 明示的なポリシーを使う場合
 
 Core と Coding Agent は別のマシンでも動作します。たとえば、サーバーで Core を動かし、Agent をインストールしたノート PC で lbctl を起動します。接続はノート PC から開始します。Kimi には `kimi acp` に対応した [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp) を使用してください。アーカイブされた Python パッケージ `kimi-cli` 1.52.0 は移行案内を表示するだけで、ACP を開始できません。

@@ -372,7 +372,7 @@ async def test_a_slow_steering_turn_does_not_block_or_repeat_another(runtime):
     store = EventLogStore(r.engine)
     async with _connect(r) as socket, _started(r, socket):
         frames = []
-        for text in ['first', 'second']:
+        for text in ['', 'first', 'second']:
             source = str(uuid4())
             await store.append_event(
                 source,
@@ -385,8 +385,12 @@ async def test_a_slow_steering_turn_does_not_block_or_repeat_another(runtime):
                 metadata={'steering': {'status': 'queued', 'scope': 'conversation'}},
             )
             await registry.enqueue_steering(r.run_id, {'event': {'event_id': source}, 'input': {'text': text}})
+            if not text:
+                empty_source = source
+                continue
             r.api.wake_steering(r.run_id)
             frame = await asyncio.wait_for(socket.receive_json(), 3)
+            assert (await store.get_event(empty_source))['metadata']['steering']['status'] == 'acknowledged'
             assert frame['type'] == 'run.steer' and frame['text'] == text
             frames.append(frame)
             # A long ACP turn may outlive the registry's fallback recovery lease.
@@ -632,7 +636,7 @@ async def test_pair_once_empty_inventory_then_reconnect_and_revoke(runtime):
         assert not r.api.available(r.ctx)
     await _rejected(r, _auth(key), hello)
     await _rejected(r, r.headers, hello | {'harnesses': ['opencode']})
-    assert (await _devices(r))[node]['status'] == 'revoked'
+    assert node not in await _devices(r)
     assert (await _invite(r))['runtime_id'] != node
 
 
@@ -903,3 +907,62 @@ async def test_browser_setup_denial_revocation_expiry_and_bounds(runtime, monkey
     assert (await _device(r, 'inspect', {'user_code': data['user_code']}, owner)).status_code == 400
     response = await _device(r, 'poll', {'device_code': data['device_code']})
     assert (await response.get_json())['data'] == {'status': 'expired'}
+
+
+async def test_duplicate_registration_probes_only_an_opted_in_peer(runtime, monkeypatch):
+    r = runtime
+    async with _connect(r, runtime_probe=True) as old:
+        attempt = asyncio.create_task(_rejected(r, r.headers, _HELLO))
+        ping = await asyncio.wait_for(old.receive_json(), 3)
+        assert ping['type'] == 'runtime.ping'
+        await old.send_json({'type': 'runtime.pong', 'request_id': ping['request_id']})
+        await asyncio.wait_for(attempt, 3)
+        await old.send_json({'type': 'runtime.ping'})
+        assert await old.receive_json() == {'type': 'runtime.pong'}
+        monkeypatch.setattr('langbot.pkg.agent.runner.runtime_gateway._PROBE_TIMEOUT', 0.2)
+        async with _connect(r) as new:
+            assert (await old.receive_json())['request_id'] != ping['request_id']
+            await new.send_json({'type': 'runtime.ping'})
+            assert await new.receive_json() == {'type': 'runtime.pong'}
+
+
+async def test_stream_reuses_only_fresh_validation_and_completion_checks_again(runtime):
+    r = runtime
+    async with _connect(r) as socket, _started(r, socket) as (first, stream, _):
+        peer = r.api.connections(r.ctx)['desk']
+        check = AsyncMock(return_value=True)
+        peer.validate = check
+        peer.validated_until = 0
+        frame = {'type': 'run.event', 'run_id': r.run_id, 'event': {'type': 'message.delta', 'data': {'content': 'a'}}}
+        for _ in range(4):
+            await socket.send_json(frame)
+        await first
+        for _ in range(3):
+            await anext(stream)
+        assert check.await_count == 1
+        peer.validated_until = time.monotonic() - 1
+        await socket.send_json(frame)
+        await anext(stream)
+        assert check.await_count == 2
+        check.return_value = False
+        await socket.send_json({'type': 'run.completed', 'run_id': r.run_id})
+        assert (await anext(stream))['type'] == 'run.failed'
+        assert not r.api.available(r.ctx)
+
+
+async def test_peer_limit_rejects_before_dispatch_and_releases_capacity(runtime, monkeypatch):
+    r = runtime
+    monkeypatch.setattr('langbot.pkg.agent.runner.runtime_gateway._MAX_ACTIVE_RUNS', 1)
+    registry = get_session_registry()
+    other = str(uuid4())
+    await registry.register(other, _RUNNER, None, 'runtime/desk', {}, workspace_id=r.ctx.workspace_uuid)
+    try:
+        async with _connect(r) as socket:
+            async with _started(r, socket):
+                with pytest.raises(RunnerExecutionError, match='Runtime busy') as caught:
+                    await anext(r.api.run(r.ctx, 'desk', {**r.start, 'run_id': other}, timeout=2))
+                assert caught.value.retryable
+            assert (await socket.receive_json())['type'] == 'run.cancel'
+            assert r.api.active_runs(r.ctx, 'desk') == 0
+    finally:
+        await registry.unregister(other)

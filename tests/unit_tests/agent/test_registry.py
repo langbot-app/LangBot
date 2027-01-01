@@ -458,7 +458,7 @@ async def test_saved_plugin_binding_and_connected_program_do_not_replace_each_ot
     registry = RunnerRegistry(ap)
     saved = await registry.get(TEST_CONTEXT, plugin_id)
     gateway = gateway_for(ap)
-    peer = gateway.attach(
+    peer = await gateway.attach(
         TEST_CONTEXT,
         {'type': 'runtime.hello', 'version': 1, 'runtime_id': 'desk', 'harnesses': [harness]},
         send=AsyncMock(),

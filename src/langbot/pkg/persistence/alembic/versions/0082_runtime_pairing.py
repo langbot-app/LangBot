@@ -60,8 +60,16 @@ def downgrade() -> None:
     if inspector.has_table('execution_runtimes'):
         if conn.dialect.name == 'postgresql':
             op.execute('SET LOCAL row_security = off')
-        if conn.execute(sa.text('SELECT 1 FROM execution_runtimes WHERE paired LIMIT 1')).first():
-            raise RuntimeError('Remove paired runtime credentials and records before downgrade')
+        # A revoked key cannot become usable when the runtime_id column goes away.
+        # Keep the guard for live, pending and incomplete pairings.
+        unsafe = sa.text("""
+            SELECT 1 FROM execution_runtimes r WHERE r.paired AND NOT EXISTS (
+                SELECT 1 FROM api_keys k WHERE k.workspace_uuid = r.workspace_uuid
+                AND k.runtime_id = r.runtime_id AND k.status = 'revoked'
+            ) LIMIT 1
+        """)
+        if conn.execute(unsafe).first():
+            raise RuntimeError('Revoke paired runtime credentials before downgrade')
         op.drop_table('execution_runtimes')
     if inspector.has_table('api_keys') and 'runtime_id' in {c['name'] for c in inspector.get_columns('api_keys')}:
         if conn.dialect.name == 'postgresql':

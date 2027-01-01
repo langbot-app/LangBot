@@ -713,3 +713,21 @@ def test_claude_default_display_name_limits():
     assert 'current_model' not in catalog(
         {'current_model': 'claude-opus'}, harness='claude-code', requested_model='default'
     )
+
+
+@pytest.mark.asyncio
+async def test_read_only_knowledge_tool_uses_the_common_lookup(live, monkeypatch):
+    from langbot.pkg.agent.runner import knowledge_tools
+
+    app, session, execution = live
+    name = knowledge_tools.LOOKUP
+    auth = session['authorization']
+    tool = {'tool_name': name, 'source': 'knowledge', 'source_id': name, 'operations': ['call']}
+    auth['resources']['tools'].append(tool)
+    auth['authorized_operations']['tool'][name] = ['call']
+    lookup = AsyncMock(return_value={'text': 'result'})
+    monkeypatch.setattr(knowledge_tools, 'execute_lookup', lookup)
+    params = {'query': 'find'}
+    result = await ExecutionAPI(app).invoke_runtime('tool.call', session, {'name': name, 'arguments': params})
+    assert result == {'result': {'text': 'result'}}
+    lookup.assert_awaited_once_with(app, execution, session, session['execution_query'], tool, params)

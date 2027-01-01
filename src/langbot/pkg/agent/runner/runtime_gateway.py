@@ -29,6 +29,9 @@ CONTROL_LIMIT = 512 * 1024
 _MAX_BUFFERED = 2 * 1024 * 1024
 _MAX_RUN_SECONDS = 3600
 _OPTIONS_TIMEOUT = 25
+_MAX_ACTIVE_RUNS = 8  # Same limit as lbctl's execution queue.
+_PROBE_TIMEOUT = 2
+_STREAM_AUTH_TTL = 2
 _STEERING_WINDOW = 8  # lbctl bounds the pending ACP turns on the execution machine.
 _ID = re.compile(IDENTIFIER)
 _TOKEN = re.compile(r'lbr_[A-Za-z0-9_-]{43}')
@@ -55,6 +58,9 @@ class RuntimePeer:
     paired: bool = False
     close: Callable[[int], Awaitable[None]] | None = field(default=None, repr=False)
     runtime_options: bool = False
+    probe_key: str | None = field(default=None, repr=False)
+    probe: tuple[str, asyncio.Event] | None = field(default=None, repr=False)
+    validated_until: float = 0
     option_requests: dict[str, asyncio.Future] = field(default_factory=dict, repr=False)
 
     async def send(self, message):
@@ -154,7 +160,27 @@ class RuntimeGateway:
         self._peers: dict[tuple, RuntimePeer] = {}
         self._runs: dict[str, _Run] = {}
 
-    def attach(self, identity, hello, *, send, validate, close=None):
+    async def _probe_existing(self, peer, key_id):
+        # Only a reconnect using the same credential may challenge a live peer.
+        # Legacy peers cannot answer and keep the normal disconnect timeout.
+        if not peer.ready or not key_id or peer.probe_key != key_id or peer.probe:
+            return
+        nonce, pong = secrets.token_hex(16), asyncio.Event()
+        peer.probe = nonce, pong
+        try:
+            async with asyncio.timeout(_PROBE_TIMEOUT):
+                await peer.send({'type': 'runtime.ping', 'request_id': nonce})
+                await pong.wait()
+        except (TimeoutError, ConnectionError):
+            self.detach(peer)
+            if peer.close:
+                with contextlib.suppress(Exception):
+                    async with asyncio.timeout(_PROBE_TIMEOUT):
+                        await peer.close(1001)
+        finally:
+            peer.probe = None
+
+    async def attach(self, identity, hello, *, send, validate, close=None):
         node = hello.get('runtime_id')
         harnesses = hello.get('harnesses')
         detected = hello.get('detected', [])
@@ -181,6 +207,7 @@ class RuntimeGateway:
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in detected)
             or len(set(detected)) != len(detected)
             or type(hello.get('runtime_options', False)) is not bool
+            or type(hello.get('runtime_probe', False)) is not bool
             or not isinstance(version, str)
             or not re.fullmatch(r'[a-zA-Z0-9._+-]{0,96}', version)
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in harnesses)
@@ -188,8 +215,11 @@ class RuntimeGateway:
         ):
             raise ValueError('Invalid runtime registration')
         key = (_scope(identity), node)
-        if key in self._peers:
-            raise ValueError('Runtime already connected')
+        key_id = getattr(identity, 'api_key_uuid', None)
+        if old := self._peers.get(key):
+            await self._probe_existing(old, key_id)
+            if key in self._peers:
+                raise ValueError('Runtime already connected')
         if sum(scope == key[0] for scope, _ in self._peers) >= 64:
             raise ValueError('Runtime capacity exceeded')
         peer = RuntimePeer(
@@ -203,6 +233,7 @@ class RuntimeGateway:
             missing_adapters=tuple(missing),
             lbctl_version=version,
             runtime_options=hello.get('runtime_options', False),
+            probe_key=key_id if hello.get('runtime_probe') else None,
             paired=paired is not None,
             close=close,
         )
@@ -213,6 +244,8 @@ class RuntimeGateway:
         if peer.closed:
             return
         peer.closed = True
+        if peer.probe:
+            peer.probe[1].set()
         self._peers.pop((peer.scope, peer.runtime_id), None)
         for future in peer.option_requests.values():
             if not future.done():
@@ -249,11 +282,17 @@ class RuntimeGateway:
     def available(self, context) -> list[tuple[str, str]]:
         return sorted((node, harness) for node, peer in self.connections(context).items() for harness in peer.harnesses)
 
-    async def revalidate(self, peer):
+    async def revalidate(self, peer, *, streaming=False):
         if not peer.closed:
+            # Reuse a short positive check only for output chunks. Run starts,
+            # callbacks, terminal frames and control operations always check live.
+            now = time.monotonic()
+            if streaming and now < peer.validated_until:
+                return
             try:
                 async with asyncio.timeout(10):
                     if await peer.validate() and not peer.closed:
+                        peer.validated_until = now + _STREAM_AUTH_TTL
                         return
             except Exception:
                 pass
@@ -316,6 +355,10 @@ class RuntimeGateway:
             if future is not None and not future.done():
                 future.set_result(frame)
             return
+        if frame.get('type') == 'runtime.pong' and peer.probe_key:
+            if peer.probe and frame.get('request_id') == peer.probe[0]:
+                peer.probe[1].set()
+            return
         if frame.get('type') == 'runtime.ping':
             await self.revalidate(peer)
             await peer.send({'type': 'runtime.pong'})
@@ -336,7 +379,7 @@ class RuntimeGateway:
             raise ValueError('Unknown runtime control frame')
         if frame.get('type') == 'run.event' and not isinstance(frame.get('event'), dict):
             raise ValueError('Invalid runtime control frame')
-        await self.revalidate(peer)
+        await self.revalidate(peer, streaming=frame['type'] == 'run.event')
         if run.ended:
             return
         try:
@@ -380,6 +423,9 @@ class RuntimeGateway:
 
             if not await authorize_binding(self.ap, context, session, runner_id) or peer.closed:
                 raise PermissionError('Runtime unavailable for this binding')
+        # Keep admission adjacent to registration, with no await between them.
+        if self.active_runs(context, runtime_id) >= _MAX_ACTIVE_RUNS:
+            raise RunnerExecutionError(runner_id, 'Runtime busy', retryable=True)
         lifetime = min(timeout, _MAX_RUN_SECONDS)
         if not math.isfinite(lifetime) or lifetime <= 0:
             raise TimeoutError
@@ -457,7 +503,12 @@ class RuntimeGateway:
             text = item['input'].get('text') or '\n'.join(
                 c.get('text', '') for c in item['input'].get('contents', []) if c.get('type') == 'text'
             )
-            if not text or run.ended:
+            if not text.strip():
+                # No ACP turn can represent this item. Consume its durable claim
+                # so a later message never waits for its lease to expire.
+                await self._acknowledge(run_id, run, delivery_id)
+                continue
+            if run.ended:
                 return
             await self.revalidate(run.peer)
             if run.ended:

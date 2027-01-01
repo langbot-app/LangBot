@@ -27,6 +27,8 @@ lbctl runtime trust opencode --yes
 
 用 `lbctl runtime revoke opencode --yes` 撤销授权。改变授权集合会重连本地节点并中断其运行中的任务，请先等待任务结束。升级 CLI 后，已运行的实例可能需要重启一次以加载新功能。签名清单与自定义规格请使用显式策略。
 
+使用多进程部署时，请将设备授权、控制连接（`/api/v1/runtimes/ws`）、运行回调（`/api/v1/runtimes/runs/`）以及触发和控制这些任务的事件交给同一个 Core 进程处理。不同进程不共享连接和待确认的授权。
+
 ### 高级用法：显式策略
 
 Core 和 Coding Agent 可以分开部署。例如，Core 部署在服务器上，开发者在装有 Agent 的笔记本上启动 lbctl，由笔记本主动连接服务器。接入 Kimi 时，请安装支持 `kimi acp` 的 [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp)。已归档的 Python 包 `kimi-cli` 1.52.0 只会输出迁移提示，无法启动 ACP。

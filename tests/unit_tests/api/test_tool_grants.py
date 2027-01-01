@@ -444,3 +444,23 @@ async def test_runtime_pipeline_catalog_uses_editor_permissions_with_plugin_runt
         assert catalog['model.llm.create'] is expected
         assert not catalog['artifact.get']
         assert data['workspace_operations'] == []
+
+
+@pytest.mark.asyncio
+async def test_unchanged_runtime_can_be_edited_offline_but_rebinding_still_requires_a_live_runner(test_host):
+    from langbot.pkg.agent.runner.errors import RunnerNotFoundError
+
+    service = AgentService(test_host)
+    test_host.runner_registry = SimpleNamespace(get=AsyncMock(side_effect=RunnerNotFoundError(RUNTIME_ID)))
+    ctx = make_context('operator', frozenset({Permission.RESOURCE_VIEW.value, Permission.RESOURCE_MANAGE.value}))
+    service._get_agent_row = AsyncMock(return_value=SimpleNamespace(kind='agent', config=_runner_config(RUNTIME_ID)))
+    service._write_agent_update = AsyncMock()
+    config = _runner_config(RUNTIME_ID)
+    config['runner_config'][RUNTIME_ID] = {'timeout': 125}
+    await service.update_agent(ctx, 'agent', {'config': config, 'name': 'Updated while offline'})
+    saved = service._write_agent_update.await_args.args[2]
+    assert saved['config']['runner_config'][RUNTIME_ID]['timeout'] == 125
+    assert saved['component_ref'] == RUNTIME_ID
+    with pytest.raises(ValueError):
+        await service.update_agent(ctx, 'agent', {'config': _runner_config('runtime:other/opencode')})
+    service._write_agent_update.assert_awaited_once()

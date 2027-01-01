@@ -79,7 +79,9 @@ async def _tool(ap, execution, session, data):
     if source['source'] == 'platform':
         result = await platform_tools.execute_platform_tool(ap, execution, session, name, params)
     elif source['source'] == 'knowledge':
-        result = await knowledge_tools.execute_document_tool(ap, execution, session, params)
+        result = await knowledge_tools.execute_knowledge_tool(
+            ap, execution, session, session['execution_query'], name, params
+        )
     else:
         result = await ap.tool_mgr.execute_func_call(
             name=name, parameters=params, query=session['execution_query'], source_ref=source

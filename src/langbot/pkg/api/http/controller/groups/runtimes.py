@@ -150,7 +150,9 @@ class RuntimesRouterGroup(group.RouterGroup):
                     hello = json.loads(raw)
                     if not isinstance(hello, dict):
                         raise ValueError('Invalid runtime registration')
-                    peer = gateway.attach(identity, hello, send=socket.send, validate=validate, close=socket.close)
+                    peer = await gateway.attach(
+                        identity, hello, send=socket.send, validate=validate, close=socket.close
+                    )
                     await gateway.revalidate(peer)
                     await pairing.register(identity, peer)
                     await peer.send({'type': 'runtime.ready', 'version': 1})

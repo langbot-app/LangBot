@@ -574,7 +574,8 @@ class AgentService:
             return
 
         old_config = existing_agent.config if isinstance(existing_agent.config, dict) else {}
-        await require_runtime_access(self.ap, context, RunnerConfigResolver.resolve_agent_id(old_config))
+        previous_runner = RunnerConfigResolver.resolve_agent_id(old_config)
+        await require_runtime_access(self.ap, context, previous_runner)
         old_ops = old_config.get('allowed_workspace_operations', [])
 
         update_data = {
@@ -611,7 +612,10 @@ class AgentService:
         else:
             _, runner_id, _ = RunnerConfigResolver.resolve_agent_config(existing_agent.config)
         update_data['component_ref'] = runner_id
-        if existing_agent.kind == AGENT_KIND_AGENT:
+        # The owner may edit an existing binding while the machine is asleep.
+        # New selections still need a live, authorized Runner.
+        unchanged_runtime = runner_id == previous_runner and (runner_id or '').startswith('runtime:')
+        if existing_agent.kind == AGENT_KIND_AGENT and not unchanged_runtime:
             await self._validate_runner_for_agent(context, runner_id)
 
         if 'config' in update_data and isinstance(update_data['config'], dict):
@@ -632,7 +636,7 @@ class AgentService:
                     old_ops,
                     new_config.get('allowed_workspace_operations', old_ops),
                     runner_id=runner_id,
-                    previous_runner_id=RunnerConfigResolver.resolve_agent_id(old_config),
+                    previous_runner_id=previous_runner,
                 )
             else:
                 new_config['allowed_workspace_operations'] = old_ops

@@ -27,6 +27,8 @@ The supervisor connects to the instance's loopback port with its existing local 
 
 Use `lbctl runtime revoke opencode --yes` to remove access. Changing the approved set reconnects the local node and interrupts its active runs. Finish pending work first. A CLI upgrade may require one instance restart to load the new supervisor. Use an explicit policy for a signed catalog or custom spec.
 
+Route device authorization, the control connection (`/api/v1/runtimes/ws`), run callbacks (`/api/v1/runtimes/runs/`) and the events that start or control these runs to the same Core process. Workers do not share live connections or pending approvals.
+
 ### Advanced deployment with an explicit policy
 
 Core and the Coding Agent can run on different machines. For example, run Core on a server and start lbctl on the developer laptop where the agent is installed. The laptop initiates the connection. For Kimi, install [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp) with support for `kimi acp`. The archived Python package `kimi-cli` 1.52.0 prints a migration notice instead of starting ACP.
