@@ -451,26 +451,28 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
     _MAX_FLOOD_RETRIES: typing.ClassVar[int] = 3
     _MAX_FLOOD_WAIT_SECONDS: typing.ClassVar[int] = 60
 
-    async def _edit_stream_text(self, args: dict, *, is_final: bool) -> None:
-        """Edit a streamed message, waiting out flood control for the final text.
+    async def _edit_stream_text(self, args: dict, *, is_final: bool) -> bool:
+        """Return whether Telegram accepted this edit, retrying only final text.
 
         Flood limits are shared by every chat of the bot. A skipped intermediate
         edit is repaired by the next one, but a failed final edit would leave a
         partial message behind and make the pipeline send the answer again.
         """
         remaining = self._MAX_FLOOD_WAIT_SECONDS
-        for attempt in range(self._MAX_FLOOD_RETRIES + 1):
+        retries = self._MAX_FLOOD_RETRIES
+        while True:
             try:
                 await self.bot.edit_message_text(**args)
-                return
+                return True
             except telegram.error.RetryAfter as exc:
                 if not is_final:
-                    return
+                    return False
                 delay = exc.retry_after
                 if isinstance(delay, datetime.timedelta):
                     delay = delay.total_seconds()
-                if attempt == self._MAX_FLOOD_RETRIES or delay > remaining:
+                if not retries or delay > remaining:
                     raise
+                retries -= 1
                 remaining -= delay
                 await asyncio.sleep(delay)
 
@@ -558,17 +560,18 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
             content = texts[0]
             args = self._build_message_args(chat_id, content, message_id=stream_id)
             try:
-                await self._edit_stream_text(args, is_final=is_final)
+                edited = await self._edit_stream_text(args, is_final=is_final)
             except telegram.error.BadRequest as exc:
                 if _is_message_too_long(exc):
                     args['text'] = self._process_markdown(content[:4000] + '\n\n… (truncated)')
-                    await self._edit_stream_text(args, is_final=is_final)
+                    edited = await self._edit_stream_text(args, is_final=is_final)
                 elif 'Message is not modified' in str(exc):
                     # The final chunk can repeat the last edit.
-                    pass
+                    edited = True
                 else:
                     raise
-            self.msg_stream_id[message_id] = ('message', stream_id, True)
+            if edited:
+                self.msg_stream_id[message_id] = ('message', stream_id, True)
 
         if complete:
             self.msg_stream_id.pop(message_id)
