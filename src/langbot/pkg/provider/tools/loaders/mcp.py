@@ -11,6 +11,7 @@ import math
 import re
 import time
 import typing
+import weakref
 import ipaddress
 from functools import lru_cache
 from urllib.parse import unquote, urlparse
@@ -1805,6 +1806,26 @@ def _execution_context_from_query(query: pipeline_query.Query) -> ExecutionConte
 _task_mcp_sessions = contextvars.ContextVar('task_mcp_sessions', default=None)
 
 
+class MCPHostUpdate:
+    """A pending configuration change, from selection through session startup."""
+
+    def __init__(self):
+        self.current = True
+        self.task: asyncio.Task | None = None
+
+    def supersede(self) -> None:
+        self.current = False
+        if self.task is not None:
+            self.task.cancel()
+
+    def track(self, task: asyncio.Task) -> None:
+        self.task = task
+        task.add_done_callback(self._finished)
+
+    def _finished(self, task: asyncio.Task) -> None:
+        self.task = None
+
+
 class MCPLoader(loader.ToolLoader):
     """MCP 工具加载器。
 
@@ -1818,6 +1839,11 @@ class MCPLoader(loader.ToolLoader):
     def __init__(self, ap: app.Application):
         super().__init__(ap)
         self.sessions = {}
+        # A caller or its pending task owns the update. Completed edits and deleted
+        # servers must not leave permanent entries in a long-running workspace.
+        self._host_updates: weakref.WeakValueDictionary[tuple[str, str, int, str], MCPHostUpdate] = (
+            weakref.WeakValueDictionary()
+        )
         self._task_sessions_by_query: dict[tuple, list[RuntimeMCPSession]] = {}
         self._hosted_mcp_tasks = []
         self._hosted_mcp_tasks_by_scope: dict[
@@ -2087,16 +2113,29 @@ class MCPLoader(loader.ToolLoader):
                 if isinstance(result, BaseException):
                     self.ap.logger.error(f'Error shutting down MCP session {session.server_name}: {result}')
 
+    def begin_server_change(self, context: TenantContext, server_uuid: str) -> MCPHostUpdate:
+        key = (*self._scope_key(context), server_uuid)
+        previous = self._host_updates.get(key)
+        if previous is not None:
+            previous.supersede()
+        update = MCPHostUpdate()
+        self._host_updates[key] = update
+        return update
+
     async def _host_server_configs_bounded(
         self,
         server_configs: typing.Sequence[tuple[ExecutionContext, dict],],
+        updates: typing.Sequence[MCPHostUpdate] | None = None,
     ) -> None:
         """Create at most one lifecycle batch of MCP host tasks at a time."""
 
         for offset in range(0, len(server_configs), self._lifecycle_concurrency):
             batch = server_configs[offset : offset + self._lifecycle_concurrency]
             tasks: list[asyncio.Task] = []
-            for execution_context, config in batch:
+            for index, (execution_context, config) in enumerate(batch, offset):
+                update = updates[index] if updates is not None else None
+                if update is not None and not update.current:
+                    continue
                 task = create_detached_task(
                     self.host_mcp_server(execution_context, config),
                     after_commit_manager=getattr(
@@ -2106,6 +2145,8 @@ class MCPLoader(loader.ToolLoader):
                     ),
                     workspace_uuid=execution_context.workspace_uuid,
                 )
+                if update is not None:
+                    update.track(task)
                 tasks.append(task)
                 try:
                     self.track_hosted_task(task, execution_context)
@@ -2142,6 +2183,7 @@ class MCPLoader(loader.ToolLoader):
         await self._reset_runtime_state()
 
         pending_hosts: list[tuple[ExecutionContext, dict]] = []
+        updates: list[MCPHostUpdate] = []
 
         async def queue_server(binding, server) -> None:
             config = self.ap.persistence_mgr.serialize_model(
@@ -2168,6 +2210,7 @@ class MCPLoader(loader.ToolLoader):
                 )
                 return
             pending_hosts.append((execution_context, config))
+            updates.append(self.begin_server_change(execution_context, server.uuid))
 
         cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
         if cloud_runtime:
@@ -2185,7 +2228,7 @@ class MCPLoader(loader.ToolLoader):
 
         if pending_hosts:
             dispatch_task = create_detached_task(
-                self._host_server_configs_bounded(pending_hosts),
+                self._host_server_configs_bounded(pending_hosts, updates),
                 after_commit_manager=getattr(self.ap, 'persistence_mgr', None),
             )
             self._track_host_dispatch_task(dispatch_task)
@@ -2928,11 +2971,14 @@ class MCPLoader(loader.ToolLoader):
 
     async def remove_mcp_server(self, context: TenantContext, server_name: str):
         """移除 MCP 服务器"""
-        await self._assert_execution_active(context)
         key = self._session_key(context, server_name)
-        if key not in self.sessions:
+        selected = self.sessions.get(key)
+        await self._assert_execution_active(context)
+        if selected is None:
             self.ap.logger.warning(f'MCP server {server_name} not found in sessions, skipping removal')
             return
+        if self.sessions.get(key) is not selected:
+            return  # A different server acquired this name during the placement check.
 
         session = self._pop_session(context, server_name)
         if session is None:
