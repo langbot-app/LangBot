@@ -186,3 +186,35 @@ def test_swapped_business_ids_retain_the_association_with_each_jobs_status():
             "/jobs/1/id": second,
             "/jobs/1/status": "succeeded",
         }
+
+
+async def test_optional_rag_replay_cannot_evict_checkpoint_receipt_fields():
+    from pkg.context_pipeline import ContextCompactor, ContextFrame, _attach_summary_references
+    from pkg.rag import RagChunk
+    from pkg.request_presentation import CandidateToolPresentation
+
+    ctx, _, _ = make_run()
+    presenter = CandidateToolPresentation(ctx, [], [], {}, set(), None, {})
+    counter = make_token_counter()
+    compactor = ContextCompactor(ContextBudget(window_tokens=408, reserve_tokens=0), token_counter=counter)
+    source = [Message(role="tool", tool_call_id="lookup-1", content=json.dumps(FACTS))]
+    prose = "Kept all files. " * 70
+    packet = _attach_summary_references(
+        f"<conversation_summary>\nv=1 source=llm count=1\n{prose}\n</conversation_summary>", source, 1000
+    )
+
+    def turn(extra):
+        return ContextFrame.from_turn(
+            [
+                Message(role="system", content=packet),
+                Message(role="user", content="What was the result?" + extra),
+            ]
+        )
+
+    chunks = [RagChunk("kb", "earlier evidence", 0)]
+    first, _ = await presenter._inject(turn(""), chunks, [], compactor)
+    assert first.rag
+    second, _ = await presenter._inject(turn("Y" * 8), chunks, [], compactor)
+    assert await counter.count(second.to_messages()) <= 408
+    assert second.history[0].content == packet
+    assert not second.rag

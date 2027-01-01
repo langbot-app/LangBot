@@ -1280,6 +1280,14 @@ class ContextCompactor:
                 for body, refs, paths in groups
             )
         )
+        # This is optional RAG, not a true request overflow: don't pay for
+        # replay by removing a typed receipt field or an exact file path.
+        # Preserve the existing prefix (and order) through the last such fact.
+        for _, refs, paths in groups:
+            if paths:
+                lo = max(lo, len(refs) + len(paths))
+            else:
+                lo = max(lo, max((i for i, line in enumerate(refs, 1) if line.startswith("- {")), default=0))
         hi = max((len(refs) + len(paths) for _, refs, paths in groups), default=0)
         if not hi or await self._count_request_async(project(lo).to_messages()) > budget:
             return frame
