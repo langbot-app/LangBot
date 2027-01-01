@@ -27,16 +27,13 @@ The supervisor connects to the instance's loopback port with its existing local 
 
 Use `lbctl runtime revoke opencode --yes` to remove access. Changing the approved set reconnects the local node and interrupts its active runs. Finish pending work first. A CLI upgrade may require one instance restart to load the new supervisor. Use an explicit policy for a signed catalog or custom spec.
 
-### Connect a computer from the WebUI
+### Connect a computer
 
-1. Open **Runtimes** above **Models** at the bottom left, then select **Connect computer**. Run the generated command on the computer that will execute your tasks. It installs the CLI and starts setup. If the current CLI is already installed, use the shorter command, for example `lbctl setup --endpoint https://core.example.com`. For remote machines, use an HTTPS address reachable from the machine and your browser.
-2. Sign in to LangBot in the browser and choose a Workspace. Over SSH or on a headless server, select the headless option or add `--no-browser` and open the link on another device you control. The link lasts five minutes. Keep it private. Approve only a request you started and check the address, computer name and code against your terminal.
-3. Select the programs to authorize and confirm. You can leave all unchecked to connect the machine only. The machine is personal by default. Before sharing it, check who can trigger its Agents and Chat pipelines and where their attachments will go.
-4. When the machine comes online, create an Agent from an approved program or select this machine and program for an existing Agent or Chat pipeline. Save and send a test message. Going offline preserves the binding. Reconnecting does not replay unfinished work.
+Open **Runtimes** at the bottom left and run the copied command on the target computer. It installs the CLI and opens your browser. If the CLI is already installed, run `lbctl setup --endpoint https://core.example.com`. Over SSH, add `--no-browser` and open the terminal link on another device.
 
-Install and sign in to your coding tools first. The CLI reuses existing programs. On macOS and Linux with Node.js 22+ and npm, selecting a detected Codex or Claude Code installation marked for preparation installs its ACP adapter in the current user's runtime directory. Repeat the same command to resume an interrupted install. No extra Runner plugin is required. Existing plugin bindings keep working.
+Sign in to LangBot, check the code and connect. The computer is personal by default. The CLI discovers supported programs, including later installations. Select a program to create an Agent. On Linux and macOS with Node.js 22+ and npm, the CLI prepares missing adapters for installed Codex and Claude Code clients.
 
-By default the runtime starts in the background at user login. If a user service is unavailable, the CLI announces a fallback to the foreground. Use `--foreground` to run it in the terminal and Ctrl+C to disconnect. Use `lbctl runtime paired` to inspect the connection or `lbctl runtime connect` to reconnect manually. Advanced settings retain one-time pairing codes. Wait for active tasks to finish, revoke access in the panel and run `lbctl runtime unpair --yes` to remove the local connection and its login service. Working files stay on disk.
+The runtime starts at user login. Use `--foreground` to run it in the terminal. Use `lbctl runtime revoke codex --profile default --yes` to disable Codex. To disconnect permanently, revoke access in the panel and run `lbctl runtime unpair --yes` to remove the connection and its login service. Existing plugins and manual pairings keep their own settings.
 
 Route device authorization, the control connection (`/api/v1/runtimes/ws`), run callbacks (`/api/v1/runtimes/runs/`) and the events that start or control these runs to the same Core process. Workers do not share live connections or pending approvals.
 
