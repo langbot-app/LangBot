@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-from dataclasses import replace
 import asyncio
 import hashlib
-import os
+import logging
 import pathlib
+import secrets
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-
+from pydantic import ValidationError
 
 from langbot_plugin.box.client import BoxRuntimeClient, ActionRPCBoxClient
 from langbot_plugin.box.errors import (
@@ -34,11 +36,13 @@ from langbot_plugin.box.models import (
 )
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.security import (
+    BOX_CONTROL_TOKEN_ENV,
     BOX_CONTROL_TOKEN_HEADER,
     BOX_INSTANCE_HEADER,
     BOX_PLACEMENT_GENERATION_HEADER,
     BOX_WORKSPACE_HEADER,
 )
+from langbot_plugin.box.tenancy import namespace_session_id
 from langbot.pkg.box.binding import BoxRunContext, BoxRunPhase, run_context
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.box.transfers import BoxTransferCoordinator
@@ -58,9 +62,40 @@ from tests.utils.box import (
 )
 
 
+LOGGER = logging.getLogger(__name__)
+
+
+def cloud_app():
+    app = make_app(LOGGER)
+    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
+    app.instance_config.data['box'].update(
+        backend='nsjail',
+        runtime={'endpoint': 'ws://box:5410'},
+        admission=SandboxAdmissionPolicy(required=True, workspace_quota_mb=32).model_dump(),
+    )
+    return app
+
+
+@asynccontextmanager
+async def running_box(tmp_path, *, backend=None, output_limit_chars=4000, **config):
+    """Exercise Core and the in-process SDK with only the execution backend simulated."""
+    backend = backend or FakeBackend(LOGGER)
+    runtime = BoxRuntime(logger=LOGGER, backends=[backend], data_dir=tmp_path / 'runtime')
+    service = BoxService(
+        make_app(LOGGER, **config),
+        client=InProcessBoxRuntimeClient(LOGGER, runtime),
+        output_limit_chars=output_limit_chars,
+    )
+    try:
+        await service.initialize()
+        yield service, backend
+    finally:
+        await service.shutdown()
+
+
 @pytest.mark.asyncio
 async def test_docker_fixture_surfaces_cleanup_errors_and_restores_app(tmp_path, monkeypatch):
-    app = make_app(Mock(), enabled=False)
+    app = make_app(LOGGER, enabled=False)
     config = app.instance_config.data['box']
     original = dict(config)
     shutdown = AsyncMock(side_effect=RuntimeError('could not stop session'))
@@ -84,7 +119,7 @@ async def test_box_service_without_explicit_client_initializes_internal_connecto
 
     monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
 
-    service = BoxService(make_app(Mock()))
+    service = BoxService(make_app(LOGGER))
     await service.initialize()
 
     assert service.client is connector.client
@@ -99,7 +134,7 @@ async def test_network_startup_distinguishes_offline_and_incompatible_runtime(fa
     compatibility = getattr(errors, 'BoxRuntimeCompatibilityError', None)
     if compatibility is None:
         pytest.skip('typed network compatibility requires the coordinated SDK')
-    app = make_app(Mock())
+    app = make_app(LOGGER)
     app.instance_config.data['box']['file_transfer_mode'] = 'network'
     error = errors.BoxRuntimeUnavailableError('offline')
     if failure == 'incompatible':
@@ -121,16 +156,7 @@ async def test_network_startup_distinguishes_offline_and_incompatible_runtime(fa
 async def test_cloud_initialize_validation_failure_closes_connector_and_cancels_reconnect(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    logger = Mock()
-    app = make_app(logger)
-    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
-    app.instance_config.data['box'].update(
-        {
-            'backend': 'nsjail',
-            'runtime': {'endpoint': 'ws://box:5410'},
-            'admission': SandboxAdmissionPolicy(required=True, workspace_quota_mb=32).model_dump(),
-        }
-    )
+    app = cloud_app()
     connector = Mock()
     connector.client = Mock(spec=BoxRuntimeClient)
     connector.initialize = AsyncMock()
@@ -158,37 +184,23 @@ async def test_cloud_initialize_validation_failure_closes_connector_and_cancels_
 
 
 def test_box_service_never_assumes_shared_filesystem_or_emits_host_path(tmp_path):
-    logger = Mock()
     host_root = tmp_path / 'box'
-    service = BoxService(make_app(logger, host_root=str(host_root)), client=Mock(spec=BoxRuntimeClient))
-
-    assert not hasattr(service, 'shares_filesystem_with_box')
-    assert not hasattr(service, 'host_root')
-    assert not hasattr(service, 'default_workspace')
+    service = BoxService(make_app(LOGGER, host_root=str(host_root)))
     spec = service.build_spec({'cmd': 'echo hi', 'session_id': 'private-workspace'})
     assert spec.host_path is None
-    assert not (host_root / 'default').exists()
+    assert not host_root.exists()
 
 
 @pytest.mark.asyncio
 async def test_cloud_initialize_succeeds_without_shared_volume(tmp_path):
-    logger = Mock()
-    backend = FakeBackend(logger)
+    backend = FakeBackend(LOGGER)
     backend.name = 'nsjail'
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'runtime-data')
-    app = make_app(logger)
-    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
-    app.instance_config.data['box'].update(
-        {
-            'backend': 'nsjail',
-            'runtime': {'endpoint': 'ws://box:5410'},
-            'admission': SandboxAdmissionPolicy(required=True, workspace_quota_mb=32).model_dump(),
-        }
-    )
+    runtime = BoxRuntime(logger=LOGGER, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'runtime-data')
+    app = cloud_app()
     runtime.init(app.instance_config.data['box'])
     backend.strict_readiness_checks = ('namespace_isolation',)
     backend.get_readiness = AsyncMock(return_value={'available': True, 'namespace_isolation': True})
-    service = BoxService(app, client=InProcessBoxRuntimeClient(logger, runtime))
+    service = BoxService(app, client=InProcessBoxRuntimeClient(LOGGER, runtime))
 
     await service.initialize()
 
@@ -197,181 +209,53 @@ async def test_cloud_initialize_succeeds_without_shared_volume(tmp_path):
     await runtime.shutdown()
 
 
-def test_box_build_spec_injects_local_default_env():
-    logger = Mock()
-    app = make_app(logger)
-    app.instance_config.data['box']['local']['env'] = {'JENKINS_BASE_URL': 'https://jenkins.example.com'}
-    service = BoxService(app, client=Mock())
-
-    spec = service.build_spec({'cmd': 'echo hi', 'session_id': 'default-env'})
-
-    assert spec.env == {'JENKINS_BASE_URL': 'https://jenkins.example.com'}
-
-
-def test_box_build_spec_per_call_env_overrides_local_default():
-    logger = Mock()
-    app = make_app(logger)
+def test_local_env_overrides_are_limited_to_the_current_request():
+    app = make_app(LOGGER)
     app.instance_config.data['box']['local']['env'] = {
-        'JENKINS_BASE_URL': 'https://default.example.com',
-        'KEEP_ME': 'yes',
-    }
-    service = BoxService(app, client=Mock())
-
-    spec = service.build_spec(
-        {'cmd': 'echo hi', 'session_id': 'override-env', 'env': {'JENKINS_BASE_URL': 'https://override.example.com'}}
-    )
-
-    assert spec.env == {'JENKINS_BASE_URL': 'https://override.example.com', 'KEEP_ME': 'yes'}
-
-
-def test_box_build_spec_ignores_invalid_local_env_entries():
-    logger = Mock()
-    app = make_app(logger)
-    app.instance_config.data['box']['local']['env'] = {
-        'OK': 'value',
+        'ORIGIN': 'default',
+        'KEEP': 'yes',
         '': 'empty-key',
         '   ': 'blank-key',
-        'BAD_VALUE': 123,
+        'INVALID': 123,
         3: 'non-string-key',
     }
-    service = BoxService(app, client=Mock())
-
-    spec = service.build_spec({'cmd': 'echo hi', 'session_id': 'invalid-env'})
-
-    assert spec.env == {'OK': 'value'}
+    service = BoxService(app)
+    first = service.build_spec({'session_id': 'one', 'env': {'ORIGIN': 'request', 'EXTRA': 'once'}})
+    second = service.build_spec({'session_id': 'two'})
+    assert first.env == {'ORIGIN': 'request', 'KEEP': 'yes', 'EXTRA': 'once'}
+    assert second.env == {'ORIGIN': 'default', 'KEEP': 'yes'}
 
     app.instance_config.data['box']['local']['env'] = 'not-a-dict'
-    service = BoxService(app, client=Mock())
-    spec = service.build_spec({'cmd': 'echo hi', 'session_id': 'non-dict-env'})
-
-    assert spec.env == {}
+    assert BoxService(app).build_spec({'session_id': 'invalid'}).env == {}
 
 
-def test_box_build_spec_ignores_local_env_in_multi_workspace_deployment():
-    logger = Mock()
-    app = make_app(logger)
-    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
-    app.instance_config.data['box'].update(
-        {
-            'backend': 'nsjail',
-            'runtime': {'endpoint': 'ws://box:5410'},
-            'admission': SandboxAdmissionPolicy(required=True, workspace_quota_mb=32).model_dump(),
-        }
-    )
-    app.instance_config.data['box']['local']['env'] = {'JENKINS_BASE_URL': 'https://jenkins.example.com'}
-    service = BoxService(app, client=Mock())
-
-    spec = service.build_spec({'cmd': 'echo hi', 'session_id': 'cloud-env', 'env': {'PER_CALL': '1'}})
-
-    assert service.default_env == {}
+def test_cloud_env_does_not_inherit_operator_values(caplog):
+    app = cloud_app()
+    app.instance_config.data['box']['local']['env'] = {'ORIGIN': 'local'}
+    spec = BoxService(app).build_spec({'session_id': 'cloud-env', 'env': {'PER_CALL': '1'}})
     assert spec.env == {'PER_CALL': '1'}
-    logger.warning.assert_any_call('box.local.env is ignored in multi-workspace deployments.')
+    assert any('box.local.env' in message for message in caplog.messages)
 
 
 @pytest.mark.asyncio
-async def test_box_service_get_sessions_delegates_to_client():
-    client = Mock()
-    client.get_sessions = AsyncMock(return_value=[{'session_id': 'test-session'}])
-
-    service = BoxService(make_app(Mock()), client=client)
-    service._available = True
-
-    sessions = await service.get_sessions(_CONTEXT)
-
-    assert sessions == [{'session_id': 'test-session'}]
-    client.get_sessions.assert_awaited_once_with(action_context=_ACTION_CONTEXT)
-
-
-@pytest.mark.asyncio
-async def test_box_service_get_sessions_raises_typed_error_when_runtime_unavailable():
-    client = Mock()
-    client.get_sessions = AsyncMock()
-
-    service = BoxService(make_app(Mock()), client=client)
-    service._available = False
-
-    with pytest.raises(BoxRuntimeUnavailableError):
-        await service.get_sessions(_CONTEXT)
-    client.get_sessions.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_box_service_get_storage_analysis_is_binding_checked_and_scoped():
-    client = Mock()
-    client.get_storage_analysis = AsyncMock(return_value={'total_size_bytes': 42, 'directories': []})
-
-    service = BoxService(make_app(Mock()), client=client)
-    service._available = True
-
-    result = await service.get_storage_analysis(_CONTEXT)
-
-    assert result == {'total_size_bytes': 42, 'directories': []}
-    client.get_storage_analysis.assert_awaited_once_with(action_context=_ACTION_CONTEXT)
-
-
-@pytest.mark.asyncio
-async def test_box_service_relay_connection_is_binding_checked_and_scoped():
-    app = make_app(Mock())
-    client = Mock()
-    client.get_managed_process_websocket_url = Mock(
-        return_value='ws://box/v1/sessions/physical/managed-process/server-a/ws'
-    )
-    connector = Mock()
-    connector.ws_relay_base_url = 'http://box:5410'
-    connector.get_relay_headers = Mock(
-        return_value={
-            BOX_CONTROL_TOKEN_HEADER: 'secret',
-            BOX_INSTANCE_HEADER: _CONTEXT.instance_uuid,
-            BOX_WORKSPACE_HEADER: _CONTEXT.workspace_uuid,
-            BOX_PLACEMENT_GENERATION_HEADER: '1',
-        }
-    )
-    service = BoxService(app, client=client)
-    service._runtime_connector = connector
-
-    url, headers = await service.get_managed_process_websocket_connection(
-        _CONTEXT,
-        'mcp-shared',
-        'server-a',
-    )
-
-    assert url == 'ws://box/v1/sessions/physical/managed-process/server-a/ws'
+async def test_box_service_relay_connection_uses_current_placement(monkeypatch):
+    token = secrets.token_urlsafe(32)
+    monkeypatch.setenv(BOX_CONTROL_TOKEN_ENV, token)
+    app = make_app(LOGGER)
+    app.instance_config.data['box']['runtime']['endpoint'] = 'wss://box.example:5410'
+    service = BoxService(app)
+    url, headers = await service.get_managed_process_websocket_connection(_CONTEXT, 'mcp-shared', 'server-a')
+    physical = namespace_session_id(_ACTION_CONTEXT, 'mcp-shared')
+    assert url == f'wss://box.example:5410/v1/sessions/{physical}/managed-process/server-a/ws'
+    assert headers[BOX_CONTROL_TOKEN_HEADER] == token
+    assert headers[BOX_INSTANCE_HEADER] == _CONTEXT.instance_uuid
     assert headers[BOX_WORKSPACE_HEADER] == _CONTEXT.workspace_uuid
     assert headers[BOX_PLACEMENT_GENERATION_HEADER] == '1'
-    app.workspace_service.get_execution_binding.assert_awaited_once_with(
-        _CONTEXT.workspace_uuid,
-        expected_generation=_CONTEXT.placement_generation,
-    )
-    action_context = connector.get_relay_headers.call_args.args[0]
-    assert action_context == _ACTION_CONTEXT
-    client.get_managed_process_websocket_url.assert_called_once_with(
-        'mcp-shared',
-        'http://box:5410',
-        'server-a',
-        action_context=_ACTION_CONTEXT,
-    )
+    assert service.runtime_readiness_url() == 'https://box.example:5410/readyz'
 
-
-@pytest.mark.asyncio
-async def test_box_service_relay_connection_rejects_stale_binding():
-    app = make_app(Mock())
-    app.workspace_service.get_execution_binding.return_value = SimpleNamespace(
-        instance_uuid=_CONTEXT.instance_uuid,
-        workspace_uuid=_CONTEXT.workspace_uuid,
-        placement_generation=2,
-    )
-    client = Mock()
-    service = BoxService(app, client=client)
-    service._runtime_connector = Mock()
-
+    app.workspace_service.get_execution_binding.return_value = replace(_CONTEXT, placement_generation=2)
     with pytest.raises(BoxValidationError, match='stale Workspace placement'):
-        await service.get_managed_process_websocket_connection(
-            _CONTEXT,
-            'mcp-shared',
-            'server-a',
-        )
-
-    service._runtime_connector.get_relay_headers.assert_not_called()
+        await service.get_managed_process_websocket_connection(_CONTEXT, 'mcp-shared', 'server-a')
 
 
 def test_box_service_dispose_delegates_to_internal_connector(monkeypatch: pytest.MonkeyPatch):
@@ -380,7 +264,7 @@ def test_box_service_dispose_delegates_to_internal_connector(monkeypatch: pytest
 
     monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
 
-    service = BoxService(make_app(Mock()))
+    service = BoxService(make_app(LOGGER))
     service.dispose()
 
     connector.dispose.assert_called_once()
@@ -394,7 +278,7 @@ async def test_box_service_dispose_schedules_shutdown_on_event_loop(monkeypatch:
 
     monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
 
-    app = make_app(Mock())
+    app = make_app(LOGGER)
     loop = asyncio.get_running_loop()
     app.event_loop = loop
 
@@ -419,7 +303,7 @@ async def test_box_service_shutdown_reaps_connector_when_runtime_rpc_is_offline(
 
     monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
 
-    service = BoxService(make_app(Mock()))
+    service = BoxService(make_app(LOGGER))
     await service.shutdown()
 
     connector.client.shutdown.assert_awaited_once()
@@ -430,7 +314,7 @@ async def test_box_service_shutdown_reaps_connector_when_runtime_rpc_is_offline(
 async def test_box_service_reconnect_restores_availability(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    app = make_app(Mock())
+    app = make_app(LOGGER)
     service = BoxService(app, client=Mock(spec=BoxRuntimeClient))
     connector = Mock()
     connector.reconnect = AsyncMock()
@@ -444,7 +328,7 @@ async def test_box_service_reconnect_restores_availability(
 
 @pytest.mark.asyncio
 async def test_reconnect_backs_off_after_disconnect_callback_and_failure(monkeypatch):
-    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     service._reconnect_task = asyncio.current_task()
     connector = Mock()
     delays = []
@@ -464,7 +348,7 @@ async def test_reconnect_backs_off_after_disconnect_callback_and_failure(monkeyp
 
 @pytest.mark.asyncio
 async def test_reconnect_limits_immediate_retries_after_verification_disconnect(monkeypatch):
-    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     service._reconnect_task = asyncio.current_task()
     connector = Mock(reconnect=AsyncMock())
     delays = []
@@ -485,7 +369,7 @@ async def test_reconnect_limits_immediate_retries_after_verification_disconnect(
 async def test_cloud_box_service_reconnect_restores_runtime_only(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    app = make_app(Mock())
+    app = make_app(LOGGER)
     service = BoxService(app, client=Mock(spec=BoxRuntimeClient))
     service._cloud_managed = True
     connector = Mock()
@@ -501,121 +385,73 @@ async def test_cloud_box_service_reconnect_restores_runtime_only(
 
 
 @pytest.mark.asyncio
-async def test_box_runtime_reuses_request_session(tmp_path):
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'box')
+async def test_runtime_reuses_session_and_rejects_conflicting_limits(tmp_path):
+    backend = FakeBackend(LOGGER)
+    runtime = BoxRuntime(logger=LOGGER, backends=[backend], data_dir=tmp_path / 'box')
     await runtime.initialize()
-
-    first = BoxSpec.model_validate({'cmd': 'echo first', 'session_id': 'req-1'})
-    second = BoxSpec.model_validate({'cmd': 'echo second', 'session_id': 'req-1'})
-
-    await runtime.execute(first, action_context=_ACTION_CONTEXT)
-    await runtime.execute(second, action_context=_ACTION_CONTEXT)
-
-    assert backend.start_calls == ['req-1']
-    assert backend.exec_calls == [('req-1', 'echo first'), ('req-1', 'echo second')]
-    await runtime.shutdown()
+    try:
+        for command in ('first', 'second'):
+            await runtime.execute(BoxSpec(cmd=command, session_id='shared', cpus=1.0), action_context=_ACTION_CONTEXT)
+        with pytest.raises(BoxSessionConflictError):
+            await runtime.execute(
+                BoxSpec(cmd='conflict', session_id='shared', cpus=2.0), action_context=_ACTION_CONTEXT
+            )
+        assert backend.start_calls == ['shared']
+        assert backend.exec_calls == [('shared', 'first'), ('shared', 'second')]
+    finally:
+        await runtime.shutdown()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('outcome', ['success', 'exit_error', 'box_error', 'timeout'])
-async def test_execution_telemetry_counts_sandbox_outcomes(outcome):
+async def test_execution_telemetry_counts_sandbox_outcomes(tmp_path, outcome):
     from langbot.pkg.telemetry import trace
     from tests.unit_tests.telemetry.test_trace import make_counters
 
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    app = make_app(logger)
-    _, counters = make_counters()
-    app.telemetry = SimpleNamespace(execution=counters)
-    service = BoxService(app, client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-    if outcome == 'box_error':
-        service.client.execute = AsyncMock(side_effect=BoxError('backend failed'))
-    elif outcome in {'exit_error', 'timeout'}:
-        service.client.execute = AsyncMock(
-            return_value=BoxExecutionResult(
-                session_id='person_test_user',
-                backend_name='fake',
-                status=BoxExecutionStatus.TIMED_OUT if outcome == 'timeout' else BoxExecutionStatus.COMPLETED,
-                exit_code=None if outcome == 'timeout' else 1,
-                stdout='',
-                stderr='private output',
-                duration_ms=1,
-            )
-        )
-    binding = trace.bind()
-    try:
-        if outcome == 'box_error':
-            with pytest.raises(BoxError):
-                await service.execute_tool({'command': 'private command'}, make_query())
-        else:
-            await service.execute_tool({'command': 'private command'}, make_query())
-        expected = {'execs': 1}
-        if outcome != 'success':
-            expected['errors'] = 1
-        assert binding.state.features == {'sandbox': expected}
-    finally:
-        trace.unbind_root(binding)
-        await service.shutdown()
+    class OutcomeBackend(FakeBackend):
+        async def exec(self, session, spec):
+            if outcome == 'box_error':
+                raise BoxError('backend failed')
+            result = await super().exec(session, spec)
+            if outcome == 'timeout':
+                return result.model_copy(update={'status': BoxExecutionStatus.TIMED_OUT, 'exit_code': None})
+            if outcome == 'exit_error':
+                return result.model_copy(update={'exit_code': 1, 'stderr': 'private output'})
+            return result
+
+    async with running_box(tmp_path, backend=OutcomeBackend(LOGGER)) as (service, _):
+        _, counters = make_counters()
+        service.ap.telemetry = SimpleNamespace(execution=counters)
+        binding = trace.bind()
+        try:
+            if outcome == 'box_error':
+                with pytest.raises(BoxError):
+                    await service.execute_tool({'command': 'private command'}, make_query())
+            else:
+                result = await service.execute_tool({'command': 'private command'}, make_query())
+                assert result['ok'] is (outcome == 'success')
+            expected = {'execs': 1} if outcome == 'success' else {'execs': 1, 'errors': 1}
+            assert binding.state.features == {'sandbox': expected}
+        finally:
+            trace.unbind_root(binding)
 
 
 @pytest.mark.asyncio
-async def test_box_client_timings_use_only_the_bound_run_id():
-    logger = Mock()
-    runtime = BoxRuntime(logger=logger, backends=[FakeBackend(logger)])
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-    try:
+async def test_box_client_timings_use_only_the_bound_run_id(tmp_path):
+    async with running_box(tmp_path) as (service, _):
         with patch('langbot.pkg.box.service.perf') as timing:
             result = await service.execute_tool({'command': 'private command'}, make_query(7))
         assert result['ok'] is True
         assert [(call.args, call.kwargs) for call in timing.span.call_args_list] == [
             ((stage,), {'run_id': 'run-7'}) for stage in ('box.placement', 'box.client', 'box.revalidate')
         ]
-    finally:
-        await service.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_box_service_defaults_session_id_from_query():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    result = await service.execute_tool({'command': 'pwd'}, make_query(7))
-
-    assert result['session_id'] == 'person_test_user'
-    assert result['ok'] is True
-    assert backend.start_calls == ['person_test_user']
-
-
-@pytest.mark.asyncio
-async def test_box_service_fails_closed_when_backend_unavailable():
-    logger = Mock()
-    backend = FakeBackend(logger, available=False)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    with pytest.raises(BoxBackendUnavailableError):
-        await service.execute_tool({'command': 'echo hello'}, make_query(9))
-
-
-@pytest.mark.asyncio
-async def test_box_service_rejects_caller_host_mount_and_allocates_runtime_workspace(tmp_path):
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'runtime-box')
+async def test_rejected_host_mount_cannot_affect_query_workspace(tmp_path):
     host_dir = tmp_path / 'mounted-workspace'
     host_dir.mkdir()
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-    try:
+    async with running_box(tmp_path) as (service, backend):
         with pytest.raises(BoxAdmissionError, match='Host filesystem mounts are not supported'):
             await service.execute_spec_payload(
                 {
@@ -629,293 +465,112 @@ async def test_box_service_rejects_caller_host_mount_and_allocates_runtime_works
         assert backend.start_calls == []
 
         result = await service.execute_tool({'command': 'pwd'}, make_query(15))
-        assert result['ok'] is True
+        assert result['ok'] and result['session_id'] == 'person_test_user'
         assert backend.start_calls == ['person_test_user']
         assert backend.exec_calls == [('person_test_user', 'pwd')]
-        assert '.langbot-network-workspaces' in (backend.start_specs[0].host_path or '')
-    finally:
-        await service.shutdown()
-        await runtime.shutdown()
+        workspace = pathlib.Path(backend.start_specs[0].host_path)
+        assert workspace.is_dir() and workspace.is_relative_to(tmp_path / 'runtime')
+        assert not list(host_dir.iterdir())
+
+
+class OutputBackend(FakeBackend):
+    def __init__(self, stdout, stderr):
+        super().__init__(LOGGER)
+        self.stdout = stdout
+        self.stderr = stderr
+
+    async def exec(self, session, spec):
+        result = await super().exec(session, spec)
+        return result.model_copy(update={'stdout': self.stdout, 'stderr': self.stderr})
 
 
 @pytest.mark.asyncio
-async def test_box_runtime_rejects_resource_limit_conflict_in_same_session(tmp_path):
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'box')
-    await runtime.initialize()
-
-    first = BoxSpec.model_validate({'cmd': 'echo first', 'session_id': 'req-resource', 'cpus': 1.0})
-    second = BoxSpec.model_validate({'cmd': 'echo second', 'session_id': 'req-resource', 'cpus': 2.0})
-
-    await runtime.execute(first, action_context=_ACTION_CONTEXT)
-
-    with pytest.raises(BoxSessionConflictError):
-        await runtime.execute(second, action_context=_ACTION_CONTEXT)
-    await runtime.shutdown()
-
-
-# ── Truncation tests ──────────────────────────────────────────────────
-
-
-class FakeBackendWithOutput(FakeBackend):
-    """FakeBackend that returns configurable stdout/stderr."""
-
-    def __init__(self, logger: Mock, stdout: str = '', stderr: str = ''):
-        super().__init__(logger)
-        self._stdout = stdout
-        self._stderr = stderr
-
-    async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
-        self.exec_calls.append((session.session_id, spec.cmd))
-        return BoxExecutionResult(
-            session_id=session.session_id,
-            backend_name=self.name,
-            status=BoxExecutionStatus.COMPLETED,
-            exit_code=0,
-            stdout=self._stdout,
-            stderr=self._stderr,
-            duration_ms=5,
-        )
-
-
-class FakeBackendWritingFiles(FakeBackend):
-    """Fake backend that writes files into the mounted host workspace during exec."""
-
-    def __init__(self, logger: Mock, files_to_write: list[tuple[str, int]]):
-        super().__init__(logger)
-        self._files_to_write = files_to_write
-
-    async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
-        self.exec_calls.append((session.session_id, spec.cmd))
-        if session.host_path:
-            for relative_path, size in self._files_to_write:
-                host_path = os.path.join(session.host_path, relative_path)
-                os.makedirs(os.path.dirname(host_path), exist_ok=True)
-                with open(host_path, 'wb') as f:
-                    f.write(b'x' * size)
-        return BoxExecutionResult(
-            session_id=session.session_id,
-            backend_name=self.name,
-            status=BoxExecutionStatus.COMPLETED,
-            exit_code=0,
-            stdout='wrote files',
-            stderr='',
-            duration_ms=5,
-        )
-
-
-@pytest.mark.asyncio
-async def test_truncate_short_output_unchanged():
-    logger = Mock()
-    backend = FakeBackendWithOutput(logger, stdout='hello world')
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime), output_limit_chars=100)
-    await service.initialize()
-
-    result = await service.execute_tool({'command': 'echo hello'}, make_query(20))
-
-    assert result['stdout'] == 'hello world'
-    assert result['stdout_truncated'] is False
-
-
-@pytest.mark.asyncio
-async def test_truncate_preserves_head_and_tail():
-    logger = Mock()
-    # Build output: "AAAA...BBB..." where each section is identifiable
-    head_marker = 'HEAD_START|'
-    tail_marker = '|TAIL_END'
-    filler = 'x' * 500
-    big_output = f'{head_marker}{filler}{tail_marker}'
-
-    backend = FakeBackendWithOutput(logger, stdout=big_output)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
+@pytest.mark.parametrize('long_stream', ['stdout', 'stderr'])
+async def test_truncation_preserves_both_ends_and_leaves_the_other_stream_intact(tmp_path, long_stream):
+    short_stream = 'stderr' if long_stream == 'stdout' else 'stdout'
     limit = 100
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime), output_limit_chars=limit)
-    await service.initialize()
-
-    result = await service.execute_tool({'command': 'cat big'}, make_query(21))
-
-    assert result['stdout_truncated'] is True
-    stdout = result['stdout']
-    # Head part should contain the head marker
-    assert stdout.startswith(head_marker)
-    # Tail part should contain the tail marker
-    assert stdout.endswith(tail_marker)
-    # Should contain the truncation notice
-    assert 'characters truncated' in stdout
-    assert len(stdout) <= limit
+    # A stream exactly at the limit must pass through without truncation.
+    values = {long_stream: 'HEAD_START|' + 'x' * 500 + '|TAIL_END', short_stream: 'a' * limit}
+    async with running_box(tmp_path, backend=OutputBackend(**values), output_limit_chars=limit) as (service, _):
+        result = await service.execute_tool({'command': 'emit'}, make_query())
+    output = result[long_stream]
+    assert result[f'{long_stream}_truncated'] is True
+    assert output.startswith('HEAD_START|') and output.endswith('|TAIL_END')
+    assert 'characters truncated' in output and len(output) <= limit
+    assert result[short_stream] == values[short_stream]
+    assert result[f'{short_stream}_truncated'] is False
 
 
 @pytest.mark.asyncio
-async def test_truncate_at_exact_limit_not_truncated():
-    logger = Mock()
-    exact_output = 'a' * 200
-    backend = FakeBackendWithOutput(logger, stdout=exact_output)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime), output_limit_chars=200)
-    await service.initialize()
-
-    result = await service.execute_tool({'command': 'echo a'}, make_query(22))
-
-    assert result['stdout'] == exact_output
-    assert result['stdout_truncated'] is False
-
-
-@pytest.mark.asyncio
-async def test_truncate_stderr_independently():
-    logger = Mock()
-    backend = FakeBackendWithOutput(logger, stdout='short', stderr='E' * 300)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime), output_limit_chars=100)
-    await service.initialize()
-
-    result = await service.execute_tool({'command': 'fail'}, make_query(23))
-
-    assert result['stdout_truncated'] is False
-    assert result['stderr_truncated'] is True
-    assert 'characters truncated' in result['stderr']
-    assert len(result['stderr']) <= 100
-
-
-# ── Profile tests ─────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    'profile, network, cpus, memory, readonly',
+    [
+        ('default', BoxNetworkMode.ON, 1.0, 512, True),
+        ('offline', BoxNetworkMode.OFF, 1.0, 512, True),
+        ('network_basic', BoxNetworkMode.ON, 1.0, 512, True),
+        ('network_extended', BoxNetworkMode.ON, 2.0, 1024, False),
+    ],
+)
+async def test_profile_defaults_reach_backend(tmp_path, profile, network, cpus, memory, readonly):
+    async with running_box(tmp_path, profile=profile) as (service, backend):
+        result = await service.execute_tool({'command': 'echo hi'}, make_query())
+        assert result['ok'] is True
+        (spec,) = backend.start_specs
+        assert spec.image == BUILTIN_PROFILES[profile].image
+        assert spec.timeout_sec == BUILTIN_PROFILES[profile].timeout_sec
+        assert (spec.network, spec.cpus, spec.memory_mb, spec.read_only_rootfs) == (network, cpus, memory, readonly)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('profile_name,network', [('default', BoxNetworkMode.ON), ('offline', BoxNetworkMode.OFF)])
-async def test_profile_default_provides_defaults(profile_name, network):
-    """When tool call omits network/image, profile defaults are used."""
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger, profile=profile_name), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    result = await service.execute_tool({'command': 'echo hi'}, make_query(30))
-
-    assert result['ok'] is True
-    spec = backend.start_specs[0]
-    profile = BUILTIN_PROFILES[profile_name]
-    assert spec.network == network
-    assert spec.image == profile.image
-    assert spec.timeout_sec == profile.timeout_sec
+async def test_profile_unlocked_field_can_be_overridden(tmp_path):
+    async with running_box(tmp_path) as (service, backend):
+        result = await service.execute_spec_payload(
+            {'cmd': 'echo hi', 'timeout_sec': 60, 'network': 'off', 'session_id': 'person_test_user'},
+            make_query(),
+        )
+        assert result['ok'] is True
+        (spec,) = backend.start_specs
+        assert spec.timeout_sec == 60 and spec.network == BoxNetworkMode.OFF
 
 
 @pytest.mark.asyncio
-async def test_profile_unlocked_field_can_be_overridden():
-    """Spec payload can override unlocked profile fields."""
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    result = await service.execute_spec_payload(
-        {'cmd': 'echo hi', 'timeout_sec': 60, 'network': 'off', 'session_id': 'person_test_user'},
-        make_query(31),
-    )
-
-    assert result['ok'] is True
-    spec = backend.start_specs[0]
-    assert spec.timeout_sec == 60
-    assert spec.network == BoxNetworkMode.OFF
-
-
-@pytest.mark.asyncio
-async def test_profile_locked_field_cannot_be_overridden():
-    """offline_readonly profile locks network and host_path_mode."""
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(
-        make_app(logger, profile='offline_readonly'), client=InProcessBoxRuntimeClient(logger, runtime)
-    )
-    await service.initialize()
-
-    result = await service.execute_spec_payload(
-        {'cmd': 'echo hi', 'network': 'on', 'host_path_mode': 'rw', 'session_id': 'person_test_user'},
-        make_query(32),
-    )
-
-    assert result['ok'] is True
-    spec = backend.start_specs[0]
-    assert spec.network == BoxNetworkMode.OFF
-    assert spec.host_path_mode == BoxHostMountMode.READ_ONLY
+async def test_offline_readonly_enforces_all_locks(tmp_path):
+    async with running_box(tmp_path, profile='offline_readonly') as (service, backend):
+        result = await service.execute_spec_payload(
+            {
+                'cmd': 'echo hi',
+                'network': 'on',
+                'host_path_mode': 'rw',
+                'read_only_rootfs': False,
+                'session_id': 'person_test_user',
+                'timeout_sec': 999,
+            },
+            make_query(),
+        )
+        assert result['ok'] is True
+        (spec,) = backend.start_specs
+        assert spec.network == BoxNetworkMode.OFF
+        assert spec.host_path_mode == BoxHostMountMode.READ_ONLY
+        assert spec.read_only_rootfs is True
+        assert spec.timeout_sec == BUILTIN_PROFILES['offline_readonly'].max_timeout_sec <= 120
 
 
 @pytest.mark.asyncio
-async def test_profile_timeout_clamped_to_max():
-    """timeout_sec exceeding max_timeout_sec is clamped."""
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    result = await service.execute_tool({'command': 'echo hi', 'timeout_sec': 999}, make_query(33))
-
-    assert result['ok'] is True
-    spec = backend.start_specs[0]
-    # default profile max_timeout_sec = 120
-    assert spec.timeout_sec == 120
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('timeout_value', ['999', 999.0])
-async def test_profile_timeout_clamped_for_coercible_inputs(timeout_value):
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    await service.execute_tool({'command': 'echo hi', 'timeout_sec': timeout_value}, make_query(34))
-
-    spec = backend.start_specs[0]
-    assert spec.timeout_sec == 120
+@pytest.mark.parametrize('timeout', [999, '999', 999.0])
+async def test_profile_timeout_clamped_to_max(tmp_path, timeout):
+    async with running_box(tmp_path) as (service, backend):
+        result = await service.execute_tool({'command': 'echo hi', 'timeout_sec': timeout}, make_query())
+        assert result['ok'] is True
+        assert backend.start_specs[0].timeout_sec == 120
 
 
 def test_unknown_profile_raises_error():
-    """Config referencing a non-existent profile name raises immediately."""
-    logger = Mock()
-    runtime = BoxRuntime(logger=logger, backends=[FakeBackend(logger)], session_ttl_sec=300)
     with pytest.raises(BoxValidationError, match='unknown box profile'):
-        BoxService(make_app(logger, profile='nonexistent'), client=InProcessBoxRuntimeClient(logger, runtime))
-
-
-def test_builtin_profiles_are_consistent():
-    """Basic sanity check on all built-in profiles."""
-    assert 'default' in BUILTIN_PROFILES
-    assert 'offline' in BUILTIN_PROFILES
-    assert 'offline_readonly' in BUILTIN_PROFILES
-    assert 'network_basic' in BUILTIN_PROFILES
-    assert 'network_extended' in BUILTIN_PROFILES
-
-    default = BUILTIN_PROFILES['default']
-    assert default.network == BoxNetworkMode.ON
-    assert BUILTIN_PROFILES['offline'] == default.model_copy(update={'name': 'offline', 'network': BoxNetworkMode.OFF})
-
-    offline = BUILTIN_PROFILES['offline_readonly']
-    assert offline.network == BoxNetworkMode.OFF
-    assert offline.host_path_mode == BoxHostMountMode.READ_ONLY
-    assert 'network' in offline.locked
-    assert 'host_path_mode' in offline.locked
-    assert 'read_only_rootfs' in offline.locked
-    assert offline.max_timeout_sec <= BUILTIN_PROFILES['default'].max_timeout_sec
-
-    basic = BUILTIN_PROFILES['network_basic']
-    assert basic.network == BoxNetworkMode.ON
-    assert basic.read_only_rootfs is True
-
-    extended = BUILTIN_PROFILES['network_extended']
-    assert extended.network == BoxNetworkMode.ON
-    assert extended.read_only_rootfs is False
-    assert extended.cpus > BUILTIN_PROFILES['default'].cpus
-    assert extended.memory_mb > BUILTIN_PROFILES['default'].memory_mb
+        BoxService(make_app(LOGGER, profile='nonexistent'))
 
 
 @pytest.mark.asyncio
-async def test_profile_default_applies_resource_limits(monkeypatch):
+async def test_profile_default_applies_resource_limits(tmp_path, monkeypatch):
     """Default profile resource limits are applied to BoxSpec."""
     profile = BUILTIN_PROFILES['default'].model_copy(
         update={
@@ -927,237 +582,70 @@ async def test_profile_default_applies_resource_limits(monkeypatch):
         }
     )
     monkeypatch.setitem(BUILTIN_PROFILES, 'default', profile)
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    await service.execute_tool({'command': 'echo hi'}, make_query(40))
-
-    spec = backend.start_specs[0]
-    profile = BUILTIN_PROFILES['default']
-    assert spec.cpus == profile.cpus
-    assert spec.memory_mb == profile.memory_mb
-    assert spec.pids_limit == profile.pids_limit
-    assert spec.read_only_rootfs == profile.read_only_rootfs
-    assert spec.workspace_quota_mb == profile.workspace_quota_mb
+    async with running_box(tmp_path) as (service, backend):
+        await service.execute_tool({'command': 'echo hi'}, make_query())
+        (spec,) = backend.start_specs
+        assert spec.cpus == profile.cpus
+        assert spec.memory_mb == profile.memory_mb
+        assert spec.pids_limit == profile.pids_limit
+        assert spec.read_only_rootfs == profile.read_only_rootfs
+        assert spec.workspace_quota_mb == profile.workspace_quota_mb
 
 
 @pytest.mark.asyncio
-async def test_box_service_applies_workspace_quota_from_config(tmp_path):
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'box')
-    app = make_app(logger, workspace_quota_mb=32)
-    service = BoxService(app, client=InProcessBoxRuntimeClient(logger, runtime))
+async def test_configured_workspace_quota_reaps_oversized_session(tmp_path):
+    class WritingBackend(FakeBackend):
+        async def exec(self, session, spec):
+            pathlib.Path(session.host_path, 'output.bin').write_bytes(b'x' * (2 * 1024 * 1024))
+            return await super().exec(session, spec)
 
-    await service.initialize()
-    try:
-        await service.execute_tool({'command': 'echo hi'}, make_query(43))
-        assert backend.start_specs[0].workspace_quota_mb == 32
-    finally:
-        await service.shutdown()
-        await runtime.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_box_service_rejects_and_cleans_up_when_execution_exceeds_workspace_quota(tmp_path):
-    logger = Mock()
-    backend = FakeBackendWritingFiles(logger, files_to_write=[('output.bin', 2 * 1024 * 1024)])
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'box')
-    app = make_app(logger, workspace_quota_mb=1)
-    service = BoxService(app, client=InProcessBoxRuntimeClient(logger, runtime))
-
-    await service.initialize()
-    try:
+    async with running_box(tmp_path, backend=WritingBackend(LOGGER), workspace_quota_mb=1) as (service, backend):
         with pytest.raises(BoxValidationError, match='workspace quota exceeded'):
-            await service.execute_tool({'command': 'generate-output'}, make_query(45))
-
-        assert backend.start_calls == ['person_test_user']
-        assert backend.stop_calls == ['person_test_user']
-    finally:
-        await service.shutdown()
-        await runtime.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_profile_offline_readonly_locks_read_only_rootfs():
-    """offline_readonly locks read_only_rootfs so it cannot be overridden."""
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(
-        make_app(logger, profile='offline_readonly'), client=InProcessBoxRuntimeClient(logger, runtime)
-    )
-    await service.initialize()
-
-    await service.execute_spec_payload(
-        {'cmd': 'echo hi', 'read_only_rootfs': False, 'session_id': 'person_test_user'}, make_query(41)
-    )
-
-    spec = backend.start_specs[0]
-    assert spec.read_only_rootfs is True
-
-
-@pytest.mark.asyncio
-async def test_profile_network_extended_has_relaxed_limits():
-    """network_extended profile provides higher resource limits."""
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(
-        make_app(logger, profile='network_extended'), client=InProcessBoxRuntimeClient(logger, runtime)
-    )
-    await service.initialize()
-
-    await service.execute_tool({'command': 'echo hi'}, make_query(42))
-
-    spec = backend.start_specs[0]
-    assert spec.network == BoxNetworkMode.ON
-    assert spec.cpus == 2.0
-    assert spec.memory_mb == 1024
-    assert spec.read_only_rootfs is False
+            await service.execute_tool({'command': 'generate-output'}, make_query())
+        assert backend.start_specs[0].workspace_quota_mb == 1
+        assert backend.start_calls == backend.stop_calls == ['person_test_user']
+        assert await service.get_sessions(_CONTEXT) == []
 
 
 def test_box_spec_validates_resource_limits():
-    """BoxSpec rejects invalid resource limit values."""
-    with pytest.raises(Exception):
-        BoxSpec.model_validate({'cmd': 'echo', 'session_id': 's1', 'cpus': 0})
-    with pytest.raises(Exception):
-        BoxSpec.model_validate({'cmd': 'echo', 'session_id': 's1', 'memory_mb': 10})
-    with pytest.raises(Exception):
-        BoxSpec.model_validate({'cmd': 'echo', 'session_id': 's1', 'pids_limit': 0})
-    with pytest.raises(Exception):
-        BoxSpec.model_validate({'cmd': 'echo', 'session_id': 's1', 'workspace_quota_mb': -1})
-
-
-# ── Observability tests ───────────────────────────────────────────────
+    for field, value in [('cpus', 0), ('memory_mb', 10), ('pids_limit', 0), ('workspace_quota_mb', -1)]:
+        with pytest.raises(ValidationError) as error:
+            BoxSpec.model_validate({'cmd': 'echo', 'session_id': 's1', field: value})
+        assert field in str(error.value)
 
 
 @pytest.mark.asyncio
-async def test_runtime_get_status_reports_backend_and_sessions(tmp_path):
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'box')
-    await runtime.initialize()
-
-    status = await runtime.get_status()
-    assert status['backend']['name'] == 'fake'
-    assert status['backend']['available'] is True
-    assert status['active_sessions'] == 0
-
-    await runtime.execute(
-        BoxSpec.model_validate({'cmd': 'echo', 'session_id': 'obs-1'}), action_context=_ACTION_CONTEXT
-    )
-    status = await runtime.get_status()
-    assert status['active_sessions'] == 1
-    await runtime.shutdown()
+async def test_workspace_selection_reuses_connected_runtime_backend_info(tmp_path):
+    async with running_box(tmp_path) as (service, _):
+        client = service.client
+        with patch.object(client, 'get_backend_info', wraps=client.get_backend_info) as probe:
+            first = await service.resolve_workspace_selection(_CONTEXT)
+            second = await service.resolve_workspace_selection(_CONTEXT)
+            assert first['backend'] == second['backend'] == 'fake'
+            probe.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_runtime_get_sessions_returns_session_info(tmp_path):
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'box')
-    await runtime.initialize()
+async def test_failed_executions_are_scoped_in_dashboard_and_anonymous_in_ops(tmp_path):
+    async with running_box(tmp_path, backend=FakeBackend(LOGGER, available=False)) as (service, _):
+        info = await service.client.get_backend_info()
+        assert info['name'] is None and info['available'] is False
+        for query_id in range(100, 151):
+            with pytest.raises(BoxBackendUnavailableError):
+                await service.execute_tool({'command': 'private command'}, make_query(query_id))
 
-    await runtime.execute(
-        BoxSpec.model_validate({'cmd': 'echo', 'session_id': 'obs-2'}), action_context=_ACTION_CONTEXT
-    )
-    sessions = runtime.get_sessions()
-    assert len(sessions) == 1
-    assert sessions[0]['session_id'] == 'obs-2'
-    assert sessions[0]['backend_name'] == 'fake'
-    assert 'created_at' in sessions[0]
-    assert 'last_used_at' in sessions[0]
-    await runtime.shutdown()
+        errors = service.get_recent_errors(_CONTEXT)
+        assert [row['query_id'] for row in errors] == [str(i) for i in range(101, 151)]
+        assert all(row['type'] == 'BoxBackendUnavailableError' and row['timestamp'] for row in errors)
+        assert (await service.get_status(_CONTEXT))['recent_error_count'] == 50
+        assert service.get_recent_errors(replace(_CONTEXT, workspace_uuid='other')) == []
+        assert service.get_recent_errors(replace(_CONTEXT, instance_uuid='other')) == []
 
-
-@pytest.mark.asyncio
-async def test_runtime_get_backend_info_when_no_backend():
-    logger = Mock()
-    backend = FakeBackend(logger, available=False)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
-
-    info = await runtime.get_backend_info()
-    assert info['name'] is None
-    assert info['available'] is False
-
-
-@pytest.mark.asyncio
-async def test_workspace_selection_reuses_connected_runtime_backend_info():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    client = InProcessBoxRuntimeClient(logger, runtime)
-    client.get_backend_info = AsyncMock(return_value={'name': 'fake', 'available': True})
-    service = BoxService(make_app(logger), client=client)
-    await service.initialize()
-
-    with patch(
-        'langbot.pkg.box.settings.get_settings',
-        new=AsyncMock(return_value={'backend': None, 'e2b': {}, 'limits': {}}),
-    ):
-        first = await service.resolve_workspace_selection(_CONTEXT)
-        second = await service.resolve_workspace_selection(_CONTEXT)
-
-    assert first['backend'] == second['backend'] == 'fake'
-    client.get_backend_info.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_service_records_errors_on_failure():
-    logger = Mock()
-    backend = FakeBackend(logger, available=False)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    with pytest.raises(Exception):
-        await service.execute_tool({'command': 'echo hello'}, make_query(50))
-
-    errors = service.get_recent_errors(_CONTEXT)
-    assert len(errors) == 1
-    assert errors[0]['type'] == 'BoxBackendUnavailableError'
-    assert errors[0]['query_id'] == '50'
-    assert 'timestamp' in errors[0]
-
-
-@pytest.mark.asyncio
-async def test_service_error_ring_buffer_capped():
-    logger = Mock()
-    backend = FakeBackend(logger, available=False)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    for i in range(60):
-        with pytest.raises(Exception):
-            await service.execute_tool({'command': 'fail'}, make_query(100 + i))
-
-    errors = service.get_recent_errors(_CONTEXT)
-    assert len(errors) == 50
-    # Oldest should have been evicted, newest kept
-    assert errors[0]['query_id'] == '110'
-    assert errors[-1]['query_id'] == '159'
-
-
-@pytest.mark.asyncio
-async def test_service_get_status_aggregates_runtime_and_profile():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    status = await service.get_status(_CONTEXT)
-    assert status['profile'] == 'default'
-    assert status['backend']['name'] == 'fake'
-    assert status['backend']['available'] is True
-    assert status['active_sessions'] == 0
-    assert status['recent_error_count'] == 0
+        summary = service.runtime_ops_summary()
+        assert summary['recent_errors'] == {'buffered': 50, 'by_type': {'BoxBackendUnavailableError': 50}}
+        assert summary['usage_reporting']['acked_total'] == 0
+        assert _CONTEXT.workspace_uuid not in repr(summary) and errors[0]['message'] not in repr(summary)
+        assert service.runtime_readiness_url() is None
 
 
 # ── In-process RPC client/server tests ─────────────────────────────────
@@ -1189,409 +677,193 @@ def _make_queue_connection_pair():
     return client_conn, server_conn
 
 
-async def _make_rpc_pair(runtime: BoxRuntime):
-    """Create an in-process (ActionRPCBoxClient, server_task, client_task) connected via queues."""
+@pytest.fixture
+async def rpc_box(tmp_path):
+    """Send real Core requests through both SDK handlers, isolating only transport and execution."""
     from langbot_plugin.box.server import BoxServerHandler
     from langbot_plugin.runtime.io.handler import Handler
 
-    client_conn, server_conn = _make_queue_connection_pair()
-
-    server_handler = BoxServerHandler(
-        server_conn,
+    backend = FakeBackend(LOGGER)
+    runtime = BoxRuntime(logger=LOGGER, backends=[backend], session_ttl_sec=300, data_dir=tmp_path / 'box')
+    await runtime.initialize()
+    left, right = _make_queue_connection_pair()
+    host = Handler(left)
+    server = BoxServerHandler(
+        right,
         runtime,
         host_control_authenticated=True,
         trusted_instance_uuid=_CONTEXT.instance_uuid,
     )
-    server_task = asyncio.create_task(server_handler.run())
-
-    client_handler = Handler.__new__(Handler)
-    Handler.__init__(client_handler, client_conn)
-    client_task = asyncio.create_task(client_handler.run())
-
-    client = ActionRPCBoxClient(logger=Mock())
-    client.set_handler(client_handler)
-
-    return client, server_task, client_task
-
-
-@pytest.mark.asyncio
-async def test_rpc_client_execute():
-    """ActionRPCBoxClient correctly calls server and parses result."""
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
-
-    client, server_task, client_task = await _make_rpc_pair(runtime)
+    client = ActionRPCBoxClient(logger=LOGGER)
+    client.set_handler(host)
+    service = BoxService(make_app(LOGGER), client=client)
+    tasks = [asyncio.create_task(handler.run()) for handler in (host, server)]
     try:
-        spec = BoxSpec.model_validate({'cmd': 'echo remote', 'session_id': 'r-1'})
-        result = await client.execute(spec, action_context=_ACTION_CONTEXT)
-
-        assert result.session_id == 'r-1'
-        assert result.status == BoxExecutionStatus.COMPLETED
-        assert result.exit_code == 0
-        assert result.stdout == 'executed: echo remote'
+        await service.initialize()
+        assert service.available
+        yield service, backend
     finally:
-        server_task.cancel()
-        client_task.cancel()
+        await service.shutdown()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await runtime.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_rpc_client_get_sessions():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
+async def test_rpc_session_lifecycle_is_visible_in_status_and_listing(rpc_box):
+    service, backend = rpc_box
+    client = service.client
+    info = await client.get_backend_info()
+    assert info['name'] == 'fake' and info['available'] is True
+    status = await service.get_status(_CONTEXT)
+    assert status['enabled'] and status['available'] and not status.get('connector_error')
+    assert status['profile'] == 'default' and status['recent_error_count'] == 0
+    assert status['backend']['name'] == 'fake' and status['backend']['available'] is True
+    assert status['active_sessions'] == 0
 
-    client, server_task, client_task = await _make_rpc_pair(runtime)
-    try:
-        spec = BoxSpec.model_validate({'cmd': 'echo hi', 'session_id': 'r-2'})
-        await client.execute(spec, action_context=_ACTION_CONTEXT)
+    spec = BoxSpec(cmd='echo remote', session_id='created')
+    created = await client.create_session(spec, action_context=_ACTION_CONTEXT)
+    assert created['session_id'] == 'created' and created['backend_name'] == 'fake'
+    result = await client.execute(spec, action_context=_ACTION_CONTEXT)
+    assert result.session_id == 'created' and result.status == BoxExecutionStatus.COMPLETED
+    assert result.exit_code == 0 and result.stdout == 'executed: echo remote'
+    (physical,) = backend.start_calls
+    (session,) = await service.get_sessions(_CONTEXT)
+    assert session['session_id'] == 'created' and session['backend_name'] == 'fake'
+    assert session['created_at'] and session['last_used_at']
+    status = await service.get_status(_CONTEXT)
+    assert status['active_sessions'] == 1 and status['managed_processes'] == 0
+    assert status['session_ttl_sec'] == 300
 
-        sessions = await client.get_sessions(action_context=_ACTION_CONTEXT)
-        assert len(sessions) == 1
-        assert sessions[0]['session_id'] == 'r-2'
-    finally:
-        server_task.cancel()
-        client_task.cancel()
-        await runtime.shutdown()
+    await client.delete_session('created', action_context=_ACTION_CONTEXT)
+    assert backend.stop_calls == [physical]
+    assert await service.get_sessions(_CONTEXT) == []
+    assert (await service.get_status(_CONTEXT))['active_sessions'] == 0
+    with pytest.raises(BoxSessionNotFoundError):
+        await client.delete_session('created', action_context=_ACTION_CONTEXT)
 
 
 @pytest.mark.asyncio
-async def test_rpc_generation_advance_retires_old_session_and_rejects_old_context():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
+async def test_rpc_workspace_listing_and_storage_exclude_peer_data_and_reject_stale_placement(rpc_box):
+    service, backend = rpc_box
+    other = _ACTION_CONTEXT.model_copy(update={'workspace_uuid': 'workspace-b'})
+    for ctx, key, content in [(_ACTION_CONTEXT, 'own', b'12345'), (other, 'peer', b'xyz')]:
+        await service.client.execute(BoxSpec(cmd='write', session_id=key), action_context=ctx)
+        pathlib.Path(backend.start_specs[-1].host_path, 'payload.bin').write_bytes(content)
+
+    assert [row['session_id'] for row in await service.get_sessions(_CONTEXT)] == ['own']
+    report = await service.get_storage_analysis(_CONTEXT)
+    assert report['size_bytes'] == 5 and report['active_sessions'] == 1
+
+    service.ap.workspace_service.get_execution_binding.return_value = replace(_CONTEXT, placement_generation=2)
+    with pytest.raises(BoxValidationError, match='stale Workspace placement'):
+        await service.get_sessions(_CONTEXT)
+    with pytest.raises(BoxValidationError, match='stale Workspace placement'):
+        await service.get_storage_analysis(_CONTEXT)
+
+
+@pytest.mark.asyncio
+async def test_rpc_generation_advance_retires_old_session_and_rejects_old_context(rpc_box):
+    service, backend = rpc_box
+    client = service.client
     second_context = _ACTION_CONTEXT.model_copy(update={'placement_generation': 2})
+    spec = BoxSpec(cmd='echo generation', session_id='shared')
+    await client.execute(spec, action_context=_ACTION_CONTEXT)
+    await client.execute(spec, action_context=second_context)
 
-    client, server_task, client_task = await _make_rpc_pair(runtime)
-    try:
-        spec = BoxSpec.model_validate({'cmd': 'echo generation', 'session_id': 'shared'})
-        await client.execute(spec, action_context=_ACTION_CONTEXT)
-        await client.execute(spec, action_context=second_context)
-
-        assert len(backend.start_calls) == 2
-        assert backend.start_calls[0] != backend.start_calls[1]
-        assert backend.stop_calls == [backend.start_calls[0]]
-        assert [session['session_id'] for session in await client.get_sessions(action_context=second_context)] == [
-            'shared'
-        ]
-        with pytest.raises(BoxError, match='Stale Box placement generation'):
-            await client.execute(spec, action_context=_ACTION_CONTEXT)
-    finally:
-        server_task.cancel()
-        client_task.cancel()
-        await runtime.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_rpc_client_get_status():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
-
-    client, server_task, client_task = await _make_rpc_pair(runtime)
-    try:
-        status = await client.get_status(action_context=_ACTION_CONTEXT)
-
-        assert status['backend']['name'] == 'fake'
-        assert status['backend']['available'] is True
-        assert status['active_sessions'] == 0
-        await client.execute(BoxSpec(cmd='true', session_id='status-session'), action_context=_ACTION_CONTEXT)
-        status = await client.get_status(action_context=_ACTION_CONTEXT)
-        assert status['active_sessions'] == 1
-        assert status['managed_processes'] == 0
-        assert status['session_ttl_sec'] == 300
-    finally:
-        server_task.cancel()
-        client_task.cancel()
-        await runtime.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_rpc_client_get_backend_info():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
-
-    client, server_task, client_task = await _make_rpc_pair(runtime)
-    try:
-        info = await client.get_backend_info()
-
-        assert info['name'] == 'fake'
-        assert info['available'] is True
-    finally:
-        server_task.cancel()
-        client_task.cancel()
-        await runtime.shutdown()
-
-
-# ── RPC-based delete/create/conflict tests ────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_rpc_client_delete_session():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
-
-    client, server_task, client_task = await _make_rpc_pair(runtime)
-    try:
-        spec = BoxSpec.model_validate({'cmd': 'echo hi', 'session_id': 'r-del-1'})
+    first, second = backend.start_calls
+    assert first != second and backend.stop_calls == [first]
+    assert [s['session_id'] for s in await client.get_sessions(action_context=second_context)] == ['shared']
+    with pytest.raises(BoxError, match='Stale Box placement generation'):
         await client.execute(spec, action_context=_ACTION_CONTEXT)
 
-        physical_session_id = backend.start_calls[0]
-        await client.delete_session('r-del-1', action_context=_ACTION_CONTEXT)
 
-        assert backend.stop_calls == [physical_session_id]
-        sessions = await client.get_sessions(action_context=_ACTION_CONTEXT)
-        assert len(sessions) == 0
-    finally:
-        server_task.cancel()
-        client_task.cancel()
-        await runtime.shutdown()
+@pytest.mark.asyncio
+async def test_rpc_client_exec_raises_conflict_error(rpc_box):
+    service, backend = rpc_box
+    spec = BoxSpec(cmd='echo first', session_id='existing', network='off')
+    await service.client.execute(spec, action_context=_ACTION_CONTEXT)
+    with pytest.raises(BoxSessionConflictError):
+        await service.client.execute(
+            BoxSpec(cmd='echo second', session_id='existing', network='on'), action_context=_ACTION_CONTEXT
+        )
+    assert len(backend.exec_calls) == 1
+
+
+@pytest.mark.parametrize('mode', [BoxHostMountMode.READ_WRITE, BoxHostMountMode.READ_ONLY])
+def test_mounted_workdir_must_stay_inside_the_selected_mount(mode):
+    args = dict(session_id='session', cmd='pwd', host_path='/home/user/data', host_path_mode=mode)
+    with pytest.raises(ValidationError, match='workdir must stay under mount_path'):
+        BoxSpec(**args, workdir='/opt/custom')
+    spec = BoxSpec(**args, mount_path='/project', workdir='/project/src')
+    assert spec.mount_path == '/project' and spec.workdir == '/project/src'
+    with pytest.raises(ValidationError, match='workdir must stay under mount_path'):
+        BoxSpec(**args, mount_path='/project', workdir='/workspace')
+
+
+def test_unmounted_workspace_accepts_custom_workdir():
+    spec = BoxSpec(
+        session_id='test', cmd='pwd', host_path='/home/user/data', host_path_mode='none', workdir='/opt/custom'
+    )
+    assert spec.host_path_mode == BoxHostMountMode.NONE and spec.workdir == '/opt/custom'
 
 
 @pytest.mark.asyncio
-async def test_rpc_client_delete_session_raises_not_found():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
-
-    client, server_task, client_task = await _make_rpc_pair(runtime)
-    try:
-        with pytest.raises(BoxSessionNotFoundError):
-            await client.delete_session('nonexistent', action_context=_ACTION_CONTEXT)
-    finally:
-        server_task.cancel()
-        client_task.cancel()
-        await runtime.shutdown()
+async def test_disabled_service_reports_reason_without_opening_connection():
+    client = Mock(spec=BoxRuntimeClient)
+    service = BoxService(make_app(LOGGER, enabled=False), client=client)
+    await service.initialize()
+    status = await service.get_status(_CONTEXT)
+    assert status['enabled'] is service.enabled is False
+    assert status['available'] is service.available is False
+    assert 'disabled' in status['connector_error'].lower()
+    assert await service.get_sessions(_CONTEXT) == []
+    client.initialize.assert_not_awaited()
+    client.get_sessions.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_rpc_client_create_session():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
-
-    client, server_task, client_task = await _make_rpc_pair(runtime)
-    try:
-        spec = BoxSpec.model_validate({'cmd': 'placeholder', 'session_id': 'r-create-1'})
-        info = await client.create_session(spec, action_context=_ACTION_CONTEXT)
-        assert info['session_id'] == 'r-create-1'
-        assert info['backend_name'] == 'fake'
-
-        sessions = await client.get_sessions(action_context=_ACTION_CONTEXT)
-        assert len(sessions) == 1
-    finally:
-        server_task.cancel()
-        client_task.cancel()
-        await runtime.shutdown()
+async def test_failed_connection_reports_unavailable_and_refuses_requests():
+    client = Mock(spec=BoxRuntimeClient)
+    client.initialize.side_effect = RuntimeError('docker daemon not running')
+    service = BoxService(make_app(LOGGER), client=client)
+    await service.initialize()
+    status = await service.get_status(_CONTEXT)
+    assert status['enabled'] is True and status['available'] is False
+    assert 'docker daemon' in status['connector_error']
+    with pytest.raises(BoxRuntimeUnavailableError):
+        await service.get_sessions(_CONTEXT)
+    client.get_sessions.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_rpc_client_exec_raises_conflict_error():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    await runtime.initialize()
-
-    client, server_task, client_task = await _make_rpc_pair(runtime)
+async def test_connected_runtime_with_unusable_backend_reports_unavailable():
+    client = Mock(spec=BoxRuntimeClient)
+    client.get_status.return_value = {'backend': {'name': 'nsjail', 'available': False}, 'active_sessions': 0}
+    service = BoxService(make_app(LOGGER), client=client)
+    await service.initialize()
     try:
-        spec1 = BoxSpec.model_validate({'cmd': 'echo first', 'session_id': 'r-conflict-1', 'network': 'off'})
-        await client.execute(spec1, action_context=_ACTION_CONTEXT)
-
-        spec2 = BoxSpec.model_validate({'cmd': 'echo second', 'session_id': 'r-conflict-1', 'network': 'on'})
-        with pytest.raises(BoxSessionConflictError):
-            await client.execute(spec2, action_context=_ACTION_CONTEXT)
-    finally:
-        server_task.cancel()
-        client_task.cancel()
-        await runtime.shutdown()
-
-
-# ── BoxHostMountMode.NONE tests ─────────────────────────────────────
-
-
-class TestBoxHostMountModeNone:
-    def test_none_mode_is_valid_enum(self):
-        assert BoxHostMountMode.NONE.value == 'none'
-
-    def test_spec_with_none_mode_skips_workdir_check(self):
-        """When host_path_mode is NONE, workdir validation is skipped."""
-        spec = BoxSpec(
-            session_id='test',
-            cmd='echo hi',
-            host_path='/home/user/data',
-            host_path_mode=BoxHostMountMode.NONE,
-            workdir='/opt/custom',  # Not under /workspace, should be allowed
-        )
-        assert spec.host_path_mode == BoxHostMountMode.NONE
-        assert spec.workdir == '/opt/custom'
-
-    def test_spec_with_rw_mode_requires_workspace_workdir(self):
-        """When host_path_mode is RW, workdir must be under mount_path."""
-        with pytest.raises(Exception):
-            BoxSpec(
-                session_id='test',
-                cmd='echo hi',
-                host_path='/home/user/data',
-                host_path_mode=BoxHostMountMode.READ_WRITE,
-                workdir='/opt/custom',
-            )
-
-    def test_spec_with_ro_mode_requires_workspace_workdir(self):
-        """When host_path_mode is RO, workdir must be under mount_path."""
-        with pytest.raises(Exception):
-            BoxSpec(
-                session_id='test',
-                cmd='echo hi',
-                host_path='/home/user/data',
-                host_path_mode=BoxHostMountMode.READ_ONLY,
-                workdir='/opt/custom',
-            )
-
-    def test_spec_with_custom_mount_path_allows_matching_workdir(self):
-        spec = BoxSpec(
-            session_id='test',
-            cmd='echo hi',
-            host_path='/home/user/data',
-            host_path_mode=BoxHostMountMode.READ_WRITE,
-            mount_path='/project',
-            workdir='/project/src',
-        )
-        assert spec.mount_path == '/project'
-        assert spec.workdir == '/project/src'
-
-    def test_spec_with_custom_mount_path_rejects_outside_workdir(self):
-        with pytest.raises(Exception):
-            BoxSpec(
-                session_id='test',
-                cmd='echo hi',
-                host_path='/home/user/data',
-                host_path_mode=BoxHostMountMode.READ_WRITE,
-                mount_path='/project',
-                workdir='/workspace',
-            )
-
-
-class TestBoxDisabledByConfig:
-    """``box.enabled = false`` must keep the BoxService usable as a status
-    surface but skip every connection attempt and report unavailable."""
-
-    @pytest.mark.asyncio
-    async def test_initialize_skips_connector_when_disabled(self):
-        logger = Mock()
-        app = make_app(logger, enabled=False)
-        client = Mock(spec=BoxRuntimeClient)
-        client.initialize = AsyncMock()
-        service = BoxService(app, client=client)
-
-        await service.initialize()
-
-        # The client must not be touched; we did not even open a connection.
-        client.initialize.assert_not_awaited()
-        assert service.enabled is False
-        assert service.available is False
-        # The reason is captured so the dashboard / UI can show it.
-        assert 'disabled' in service._connector_error.lower()
-
-    @pytest.mark.asyncio
-    async def test_get_status_reports_disabled(self):
-        logger = Mock()
-        service = BoxService(make_app(logger, enabled=False), client=Mock(spec=BoxRuntimeClient))
-        await service.initialize()
-
         status = await service.get_status(_CONTEXT)
-
-        assert status['available'] is False
-        assert status['enabled'] is False
-        assert 'disabled' in status['connector_error'].lower()
-
-    @pytest.mark.asyncio
-    async def test_get_status_distinguishes_enabled_but_unavailable(self):
-        logger = Mock()
-        client = Mock(spec=BoxRuntimeClient)
-        client.initialize = AsyncMock(side_effect=RuntimeError('docker daemon not running'))
-        service = BoxService(make_app(logger, enabled=True), client=client)
-
-        await service.initialize()
-
-        status = await service.get_status(_CONTEXT)
-        assert status['available'] is False
-        assert status['enabled'] is True
-        assert 'docker daemon' in status['connector_error']
-
-    @pytest.mark.asyncio
-    async def test_get_status_downgrades_available_when_backend_dead(self):
-        """The connector can be healthy while the runtime reports no usable
-        backend (operator selected nsjail but binary missing, Docker daemon
-        crashed after handshake, ...). The top-level ``available`` must
-        reflect the combined state so the dashboard / useBoxStatus hook /
-        skill_service gate stay consistent with the native-tool gate."""
-        logger = Mock()
-        client = Mock(spec=BoxRuntimeClient)
-        client.initialize = AsyncMock()
-        client.get_status = AsyncMock(
-            return_value={
-                'backend': {'name': 'nsjail', 'available': False},
-                'active_sessions': 0,
-            }
-        )
-        service = BoxService(make_app(logger, enabled=True), client=client)
-        await service.initialize()
-
-        status = await service.get_status(_CONTEXT)
-        assert status['available'] is False
-        assert status['enabled'] is True
-        # The detailed backend object is preserved for the dialog
+        assert status['enabled'] is True and status['available'] is False
         assert status['backend'] == {'name': 'nsjail', 'available': False}
         assert 'nsjail' in status['connector_error']
+    finally:
+        await service.shutdown()
 
-    @pytest.mark.asyncio
-    async def test_get_status_keeps_available_true_when_backend_ok(self):
-        logger = Mock()
-        client = Mock(spec=BoxRuntimeClient)
-        client.initialize = AsyncMock()
-        client.get_status = AsyncMock(
-            return_value={
-                'backend': {'name': 'docker', 'available': True},
-                'active_sessions': 2,
-            }
-        )
-        service = BoxService(make_app(logger, enabled=True), client=client)
-        await service.initialize()
 
-        status = await service.get_status(_CONTEXT)
-        assert status['available'] is True
-        assert status['backend'] == {'name': 'docker', 'available': True}
-        # No spurious connector_error overlay when everything is healthy
-        assert 'connector_error' not in status or not status['connector_error']
-
-    @pytest.mark.asyncio
-    async def test_disconnect_callback_is_no_op_when_disabled(self):
-        logger = Mock()
-        service = BoxService(make_app(logger, enabled=False), client=Mock(spec=BoxRuntimeClient))
-
-        # Should be safe to fire; must not flip reconnect state on a disabled
-        # service. If it tried to schedule a reconnect, the test would hang.
-        await service._on_runtime_disconnect(connector=Mock())
-
-        assert service._reconnecting is False
+@pytest.mark.asyncio
+async def test_disconnect_callback_is_no_op_when_disabled():
+    service = BoxService(make_app(LOGGER, enabled=False), client=Mock(spec=BoxRuntimeClient))
+    await service._on_runtime_disconnect(connector=Mock())
+    assert service._reconnecting is False
 
 
 @pytest.mark.asyncio
 async def test_disconnect_callback_does_not_schedule_on_closing_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     closed_loop = Mock()
     closed_loop.is_closed.return_value = True
     monkeypatch.setattr('langbot.pkg.box.service.asyncio.get_running_loop', Mock(return_value=closed_loop))
@@ -1607,7 +879,7 @@ async def test_disconnect_callback_does_not_schedule_on_closing_event_loop(
 async def test_disconnect_callback_closes_reconnect_coroutine_when_task_creation_races_with_loop_close(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     loop = Mock()
     loop.is_closed.return_value = False
     loop.create_task.side_effect = RuntimeError('event loop is closed')
@@ -1628,7 +900,7 @@ async def test_disconnect_callback_closes_reconnect_coroutine_when_task_creation
 
 
 def test_disconnect_callback_does_not_schedule_without_running_event_loop():
-    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     callback = service._on_runtime_disconnect(connector=Mock())
 
     with pytest.raises(StopIteration):
@@ -1757,7 +1029,7 @@ class TestAttachmentHelpers:
 
 class TestInboundAttachmentNetworkTransfer:
     def _service(self) -> BoxService:
-        service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+        service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
         service._available = True
         return service
 
@@ -1812,29 +1084,23 @@ class TestInboundAttachmentNetworkTransfer:
 
     @pytest.mark.asyncio
     async def test_passthrough_noop_when_unavailable(self):
-        service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+        service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
         service._available = False
         query = make_query()
         assert await service.materialize_inbound_attachment(query, 'att-1', Mock()) is None
 
 
 @pytest.mark.asyncio
-async def test_execution_cannot_override_runner_bound_session():
-    logger = Mock()
-    backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
-    await service.initialize()
-
-    with pytest.raises(BoxValidationError, match='session_id must match the bound Box'):
-        await service.execute_spec_payload({'cmd': 'true', 'session_id': 'other-box'}, make_query())
-
-    assert backend.start_calls == []
+async def test_execution_cannot_override_runner_bound_session(tmp_path):
+    async with running_box(tmp_path) as (service, backend):
+        with pytest.raises(BoxValidationError, match='session_id must match the bound Box'):
+            await service.execute_spec_payload({'cmd': 'true', 'session_id': 'other-box'}, make_query())
+        assert backend.start_calls == []
 
 
 @pytest.mark.skipif('backend' not in BoxSpec.model_fields, reason='requires in-tree Box SDK')
 def test_workspace_admin_caps_also_constrain_inherited_defaults_and_numeric_strings():
-    app = make_app(Mock())
+    app = make_app(LOGGER)
     app.instance_config.data['box']['workspace_limit_caps'] = {
         'memory_mb': 64,
         'cpus': 0.5,
@@ -1844,7 +1110,7 @@ def test_workspace_admin_caps_also_constrain_inherited_defaults_and_numeric_stri
         'max_sessions': 2,
         'workspace_quota_mb': 10,
     }
-    box = BoxService(app, client=Mock())
+    box = BoxService(app)
     for payload in ({}, {'memory_mb': '2048', 'cpus': '4', 'pids_limit': '512', 'timeout_sec': '90'}):
         spec = box.build_spec({'session_id': 'limits', 'backend': 'docker', **payload})
         assert spec.memory_mb == 64 and spec.cpus == 0.5 and spec.pids_limit == 16
@@ -1854,8 +1120,8 @@ def test_workspace_admin_caps_also_constrain_inherited_defaults_and_numeric_stri
 
 @pytest.mark.skipif('backend' not in BoxSpec.model_fields, reason='requires in-tree Box SDK')
 def test_workspace_limit_defaults_and_optional_caps():
-    app = make_app(Mock())
-    box = BoxService(app, client=Mock())
+    app = make_app(LOGGER)
+    box = BoxService(app)
     assert box.workspace_limit_caps() == {}
     assert box.workspace_limit_defaults() == {
         'timeout_sec': 30,
@@ -1904,12 +1170,11 @@ def test_workspace_limit_defaults_and_optional_caps():
 
 @pytest.mark.asyncio
 async def test_sync_runtime_max_sessions_raises_runtime_limit_when_needed():
-    app = make_app(Mock())
+    app = make_app(LOGGER)
     app.instance_config.data['box']['limits'] = {'max_sessions': 64, 'max_managed_processes': 64}
     client = Mock(spec=BoxRuntimeClient)
-    client.init = AsyncMock()
     box = BoxService(app, client=client)
-    box._available = True
+    await box.initialize()
 
     await box._sync_runtime_max_sessions(32)
     client.init.assert_not_awaited()
@@ -1921,15 +1186,16 @@ async def test_sync_runtime_max_sessions_raises_runtime_limit_when_needed():
     await box._sync_runtime_max_sessions(128)
     await box._sync_runtime_max_sessions(96)
     assert client.init.await_count == 1
+    await box.shutdown()
 
 
 def test_default_template_can_build_a_box_with_the_installed_sdk():
     import yaml
 
     template = pathlib.Path(__file__).resolve().parents[3] / 'src/langbot/templates/config.yaml'
-    app = make_app(Mock())
+    app = make_app(LOGGER)
     app.instance_config.data = yaml.safe_load(template.read_text())
-    box = BoxService(app, client=Mock())
+    box = BoxService(app)
     spec = box.build_spec({'session_id': 'fresh-install'})
     assert spec.session_id == 'fresh-install' and spec.timeout_sec > 0
 
@@ -1940,7 +1206,7 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
     from langbot_plugin.box.errors import BoxSessionNotFoundError
 
     class _TimeoutOnceBackend(FakeBackend):
-        def __init__(self, logger: Mock):
+        def __init__(self, logger: logging.Logger):
             super().__init__(logger)
             self.name = 'docker'
             self.fail_next_timeout = True
@@ -1959,11 +1225,10 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
                 )
             return await super().exec(session, spec)
 
-    logger = Mock()
-    backend = _TimeoutOnceBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    app = make_app(logger)
-    service = BoxService(app, client=InProcessBoxRuntimeClient(logger, runtime))
+    backend = _TimeoutOnceBackend(LOGGER)
+    runtime = BoxRuntime(logger=LOGGER, backends=[backend], session_ttl_sec=300)
+    app = make_app(LOGGER)
+    service = BoxService(app, client=InProcessBoxRuntimeClient(LOGGER, runtime))
     runner = RunnerBoxService(service)
     await service.initialize()
     try:
@@ -1996,14 +1261,13 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
 
 @pytest.mark.asyncio
 async def test_shared_code_acquires_once_and_pins_backend_limits_and_generation():
-    logger = Mock()
-    backend = FakeBackend(logger)
+    backend = FakeBackend(LOGGER)
     backend.name = 'docker'
-    runtime = BoxRuntime(logger=logger, backends=[backend])
-    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    runtime = BoxRuntime(logger=LOGGER, backends=[backend])
+    client = InProcessBoxRuntimeClient(LOGGER, runtime, namespace_sessions=True)
     client.create_session = AsyncMock(wraps=client.create_session)
     client.execute = AsyncMock(wraps=client.execute)
-    service = BoxService(make_app(logger), client=client)
+    service = BoxService(make_app(LOGGER), client=client)
     selection = {
         'backend': 'docker',
         'e2b': None,
@@ -2041,12 +1305,11 @@ async def test_delayed_retirement_on_same_binding(tmp_path, after_recovery):
                 return result.model_copy(update={'status': BoxExecutionStatus.TIMED_OUT})
             return result
 
-    logger = Mock()
-    backend = TimeoutBackend(logger)
+    backend = TimeoutBackend(LOGGER)
     backend.name = 'docker'
-    runtime = BoxRuntime(logger=logger, backends=[backend], data_dir=tmp_path)
-    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
-    service = BoxService(make_app(logger), client=client)
+    runtime = BoxRuntime(logger=LOGGER, backends=[backend], data_dir=tmp_path)
+    client = InProcessBoxRuntimeClient(LOGGER, runtime, namespace_sessions=True)
+    service = BoxService(make_app(LOGGER), client=client)
     runner = RunnerBoxService(service)
     await service.initialize()
     try:
@@ -2110,7 +1373,7 @@ async def test_delayed_retirement_on_same_binding(tmp_path, after_recovery):
 @pytest.mark.asyncio
 async def test_workflow_cleanup_never_removes_an_unowned_session():
     client = Mock(spec=BoxRuntimeClient)
-    service = BoxService(make_app(Mock()), client=client)
+    service = BoxService(make_app(LOGGER), client=client)
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
     await service.release_ephemeral_sandbox(_CONTEXT, shared)
     scheduled = SharedSandbox(_CONTEXT.workspace_uuid, 'scheduled-' + '1' * 64)
@@ -2137,7 +1400,7 @@ async def test_workflow_cleanup_never_removes_an_unowned_session():
 @pytest.mark.asyncio
 async def test_workflow_cleanup_finishes_before_propagating_cancellation():
     client = Mock(spec=BoxRuntimeClient)
-    service = BoxService(make_app(Mock()), client=client)
+    service = BoxService(make_app(LOGGER), client=client)
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
     shared.pin({'session_id': shared.scope + '-backend-docker', 'session_generation': 'original'})
     entered, resume = asyncio.Event(), asyncio.Event()
@@ -2236,7 +1499,7 @@ async def test_run_cleanup_defers_second_cancel_during_placement_check(stale):
 
 @pytest.mark.asyncio
 async def test_shared_code_rejects_foreign_workspace_and_caller_chosen_identity():
-    service = BoxService(make_app(Mock()), client=Mock())
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
     with pytest.raises(BoxValidationError, match='another Workspace'):
         await service.execute_in_context('foreign', {'cmd': 'true'}, shared_sandbox=shared)
@@ -2257,7 +1520,7 @@ async def test_shared_code_rejects_foreign_workspace_and_caller_chosen_identity(
 
 @pytest.mark.asyncio
 async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
-    service = BoxService(make_app(Mock()), client=Mock())
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
     run_context(query).shared = shared
@@ -2271,7 +1534,7 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
 
 @pytest.mark.asyncio
 async def test_timeout_recovery_rejects_unrelated_generation():
-    service = BoxService(make_app(Mock()), client=Mock())
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
     binding = run_context(query).binding
     binding.handle = replace(binding.handle, generation='unrelated')
@@ -2283,7 +1546,7 @@ async def test_timeout_recovery_rejects_unrelated_generation():
 @pytest.mark.asyncio
 @pytest.mark.parametrize('change', ['binding', 'outputs', 'turn', 'generation', 'placement'])
 async def test_timeout_recovery_rechecks_waiting_caller(change):
-    service = BoxService(make_app(Mock()), client=Mock())
+    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
     binding = run_context(query).binding
     binding.handle = replace(binding.handle, generation='g2')
@@ -2315,7 +1578,7 @@ async def test_ephemeral_workflow_code_releases_suffixed_session_and_preserves_p
     from langbot.pkg.workflow import operations as workflow_operations
 
     class _ScriptedBackend(FakeBackend):
-        def __init__(self, logger: Mock):
+        def __init__(self, logger: logging.Logger):
             super().__init__(logger)
             self.name = 'docker'
             self.stopped_ids: list[str] = []
@@ -2344,11 +1607,10 @@ async def test_ephemeral_workflow_code_releases_suffixed_session_and_preserves_p
             self.stopped_ids.append(session.session_id)
             await super().stop_session(session)
 
-    logger = Mock()
-    backend = _ScriptedBackend(logger)
-    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
-    app = make_app(logger)
-    service = BoxService(app, client=InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True))
+    backend = _ScriptedBackend(LOGGER)
+    runtime = BoxRuntime(logger=LOGGER, backends=[backend], session_ttl_sec=300)
+    app = make_app(LOGGER)
+    service = BoxService(app, client=InProcessBoxRuntimeClient(LOGGER, runtime, namespace_sessions=True))
     service.resolve_workspace_selection = AsyncMock(
         return_value={
             'backend': 'docker',
@@ -2419,8 +1681,7 @@ async def test_ephemeral_workflow_code_releases_suffixed_session_and_preserves_p
 async def test_ephemeral_workflow_code_preserves_cloud_global_session():
     from langbot.pkg.workflow import operations as workflow_operations
 
-    logger = Mock()
-    app = make_app(logger)
+    app = make_app(LOGGER)
     app.deployment = SimpleNamespace(multi_workspace_enabled=True)
     app.instance_config.data['box'] = {
         'enabled': True,
@@ -2441,12 +1702,7 @@ async def test_ephemeral_workflow_code_preserves_cloud_global_session():
             'workspace_quota_mb': 64,
         },
     }
-    client = Mock()
-    client.upload_file = AsyncMock()
-    client.download_file = AsyncMock()
-    client.prepare_artifact = AsyncMock()
-    client.cleanup_run_files = AsyncMock()
-    client.delete_session = AsyncMock()
+    client = Mock(spec=BoxRuntimeClient)
     client.execute = AsyncMock(
         return_value=BoxExecutionResult(
             session_id='global',
@@ -2460,9 +1716,7 @@ async def test_ephemeral_workflow_code_preserves_cloud_global_session():
     )
     service = BoxService(app, client=client)
     service._available = True
-    service._validated_execution_context = AsyncMock(return_value=_CONTEXT)
     service._require_validated_workspace_sandbox = AsyncMock()
-    service._sync_runtime_max_sessions = AsyncMock()
     app.box_service = service
 
     result = await workflow_operations.code(
@@ -2486,11 +1740,7 @@ async def test_ephemeral_workflow_code_preserves_cloud_global_session():
 async def test_ephemeral_cleanup_propagates_caller_cancel_after_execute_error_and_ignores_not_found():
     logger = Mock()
     app = make_app(logger)
-    client = Mock()
-    client.upload_file = AsyncMock()
-    client.download_file = AsyncMock()
-    client.prepare_artifact = AsyncMock()
-    client.cleanup_run_files = AsyncMock()
+    client = Mock(spec=BoxRuntimeClient)
 
     entered_delete = asyncio.Event()
     finish_delete = asyncio.Event()
@@ -2505,15 +1755,13 @@ async def test_ephemeral_cleanup_propagates_caller_cancel_after_execute_error_an
     client.delete_session = AsyncMock(side_effect=slow_delete)
 
     service = BoxService(app, client=client)
-    service._validated_execution_context = AsyncMock(return_value=_CONTEXT)
-    service._require_validated_workspace_sandbox = AsyncMock()
-    service.resolve_workspace_selection = AsyncMock(return_value={'backend': 'docker', 'e2b': None, 'limits': {}})
-    service._sync_runtime_max_sessions = AsyncMock()
+    client.get_backend_info.return_value = {'name': 'docker', 'available': True}
+    await service.initialize()
 
     # P1: execute raises BoxError, then caller cancels while delete_session is in flight.
     # Cleanup must still finish AND CancelledError must win (with BoxError chained as __context__).
     task = asyncio.create_task(service.execute_in_context(_CONTEXT, {'cmd': 'false'}, ephemeral=True))
-    await entered_delete.wait()
+    await asyncio.wait_for(entered_delete.wait(), timeout=5)
     task.cancel()
     await asyncio.sleep(0)
     assert not task.done()
@@ -2572,43 +1820,21 @@ async def test_ephemeral_cleanup_propagates_caller_cancel_after_execute_error_an
     res_ok = await service.execute_in_context(_CONTEXT, {'cmd': 'true'}, ephemeral=True)
     assert res_ok.ok is True
     logger.warning.assert_called_once()
-
-
-def test_runtime_ops_summary_aggregates_errors_without_tenant_data(monkeypatch: pytest.MonkeyPatch):
-    connector = Mock()
-    connector.client = Mock()
-    connector.uses_websocket = Mock(return_value=True)
-    connector.ws_relay_base_url = 'http://box:5410/'
-    monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
-    service = BoxService(make_app(Mock()))
-    service._recent_errors.append(
-        {'type': 'BoxError', 'message': 'secret detail', 'workspace_uuid': 'ws-1', 'query_id': 'q'}
-    )
-    service._recent_errors.append({'type': 'BoxError', 'workspace_uuid': 'ws-2'})
-
-    summary = service.runtime_ops_summary()
-
-    assert summary['recent_errors'] == {'buffered': 2, 'by_type': {'BoxError': 2}}
-    assert summary['usage_reporting']['acked_total'] == 0
-    assert 'ws-1' not in repr(summary) and 'secret detail' not in repr(summary)
-    assert service.runtime_readiness_url() == ('http://box:5410/readyz' if service.enabled else None)
-
-    connector.uses_websocket.return_value = False
-    assert service.runtime_readiness_url() is None
+    await service.shutdown()
 
 
 @pytest.mark.asyncio
 async def test_explicit_node_limit_remains_fixed_on_workspace_change():
-    app = make_app(Mock())
+    app = make_app(LOGGER)
     config = app.instance_config.data['box']
     config.update(limits={'max_sessions': 8}, allow_workspace_capacity_expansion=False)
     client = Mock(spec=BoxRuntimeClient)
-    client.init = AsyncMock()
     box = BoxService(app, client=client)
-    box._available = True
+    await box.initialize()
     await box._sync_runtime_max_sessions(128)
     client.init.assert_not_awaited()
     assert box.workspace_limit_caps()['max_sessions'] == 8
     assert box.build_spec({'session_id': 'fixed', 'workspace_max_sessions': 99}).workspace_max_sessions == 8
     config['workspace_limit_caps'] = {'max_sessions': 3}
     assert box.workspace_limit_caps()['max_sessions'] == 3
+    await box.shutdown()
