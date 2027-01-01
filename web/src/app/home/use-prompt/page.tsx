@@ -695,13 +695,6 @@ export default function UsePromptPage() {
                       </Select>
                     )}
                     <CodingPluginNotice id={newRunner} />
-                    {isRuntimeRunnerId(newRunner) && (
-                      <p className="break-words text-xs text-muted-foreground">
-                        {t('runtimeMachines.location', {
-                          target: runnerLabel(newRunner),
-                        })}
-                      </p>
-                    )}
                   </div>
                 </div>
               ) : targetLoading || !schemaLoaded ? (

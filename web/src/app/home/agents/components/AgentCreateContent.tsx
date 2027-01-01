@@ -49,21 +49,32 @@ export default function AgentCreateContent({
   onCreated,
   allowedKinds,
   embedded = false,
+  initialRunner,
 }: {
   onCreated: (agentId: string) => void;
   allowedKinds?: AgentKind[];
   embedded?: boolean;
+  initialRunner?: string | null;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const quotas = useWorkspaceQuotaStatus();
+  // A deep link can suggest a target, but only live Workspace metadata can authorize it.
+  const preset =
+    initialRunner &&
+    isRuntimeRunnerId(initialRunner) &&
+    (!allowedKinds || allowedKinds.includes('agent'))
+      ? initialRunner
+      : '';
   const [kind, setKind] = useState<AgentKind>(
-    allowedKinds?.includes('pipeline') || !allowedKinds
-      ? 'pipeline'
-      : allowedKinds[0],
+    preset
+      ? 'agent'
+      : allowedKinds?.includes('pipeline') || !allowedKinds
+        ? 'pipeline'
+        : allowedKinds[0],
   );
   const [metadata, setMetadata] = useState<GetAgentMetadataResponseData>();
-  const [runner, setRunner] = useState('');
+  const [runner, setRunner] = useState(preset);
   const [loading, setLoading] = useState(true);
   const loadMetadata = useCallback(async () => {
     setLoading(true);
@@ -95,6 +106,9 @@ export default function AgentCreateContent({
         : (metadata?.runner_config?.stages
             .find((stage) => stage.name === 'runner')
             ?.config.find((item) => item.name === 'id')?.options ?? []);
+  const invalidRuntime =
+    isRuntimeRunnerId(runner) &&
+    !runnerOptions.some((item) => item.name === runner);
   const selectorLabel = t(
     kind === 'command_processor'
       ? 'agents.commandProcessor.selectPlugin'
@@ -111,7 +125,7 @@ export default function AgentCreateContent({
     resolver: zodResolver(formSchema),
     defaultValues: {
       name: '',
-      emoji: '⚙️',
+      emoji: preset ? '🤖' : '⚙️',
     },
   });
 
@@ -177,7 +191,7 @@ export default function AgentCreateContent({
       }
       return;
     }
-    if (!runner) {
+    if (!runner || invalidRuntime) {
       toast.error(selectorLabel);
       return;
     }
@@ -414,7 +428,8 @@ export default function AgentCreateContent({
             loading ||
             (kind === 'workflow' ? quotas.workflows : quotas.pipelines)
               .disabled ||
-            (kind !== 'workflow' && !runner)
+            (kind !== 'workflow' && !runner) ||
+            invalidRuntime
           }
         >
           {form.formState.isSubmitting && (
@@ -467,7 +482,7 @@ export default function AgentCreateContent({
                 <CardHeader>
                   <CardTitle>{t('agents.basicInfo')}</CardTitle>
                   <CardDescription>
-                    {kind === 'workflow'
+                    {kind === 'workflow' || isRuntimeRunnerId(runner)
                       ? t('workflows.createBasicInfo')
                       : t('agents.createBasicInfoDescription')}
                   </CardDescription>

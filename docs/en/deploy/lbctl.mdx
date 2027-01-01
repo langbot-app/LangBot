@@ -27,6 +27,24 @@ The supervisor connects to the instance's loopback port with its existing local 
 
 Use `lbctl runtime revoke opencode --yes` to remove access. Changing the approved set reconnects the local node and interrupts its active runs. Finish pending work first. A CLI upgrade may require one instance restart to load the new supervisor. Use an explicit policy for a signed catalog or custom spec.
 
+### Connect a computer
+
+Open **Runtimes** at the bottom left and select **Add runtime** at the top right. Copy the command to the target computer. The installer reuses a matching CLI and opens your browser. Over SSH, expand **No browser**, run the command shown there and open the sign-in link on another device you control.
+
+Sign in to LangBot with an account that has `runtime.operate` permission. Check the workspace and code, then connect the computer. The CLI discovers supported programs, including later installations. Select a program to create an Agent. On Linux and macOS with Node.js 22+ and npm, the CLI prepares missing adapters for installed Codex and Claude Code clients.
+
+The green dot and **Online** on the runtime card mean lbctl is connected to Core. The option to create Agents from this computer is disabled while offline and returns automatically on reconnection.
+
+The runtime starts at user login. Use `--foreground` to run it in the terminal. Use `lbctl runtime revoke codex --profile default --yes` to disable Codex.
+
+Open **···** on the runtime card and select **Connection details** to see the CLI version, last connection time and linked Agents. Runtime owners with management access can select **Edit** to rename the runtime without changing existing bindings or permissions. Selecting **Disconnect** and confirming revokes access and interrupts active runs. Run `lbctl runtime unpair --yes` on the computer to remove its local connection and login service. Existing plugins and manual pairings keep their own settings.
+
+### Choose a model for an Agent
+
+When you open an Agent’s settings, **Runtime model** shows the model and reasoning level the connected program reports for a new session. Each missing value appears as **Unable to read**. You can override these values per Agent. Refreshing keeps your choices. Select **Clear override** to use the program’s setting again. Changing the provider, model or reasoning level selects a separate conversation for that combination.
+
+Codex reads providers from the runtime’s `runtime-home/.codex/config.toml`. OpenCode groups models by provider. Other programs offer the choices they report. If no models appear, check that the runtime is online and the program is signed in under its runtime account, then refresh. Credentials stay on the execution machine.
+
 Route device authorization, the control connection (`/api/v1/runtimes/ws`), run callbacks (`/api/v1/runtimes/runs/`) and the events that start or control these runs to the same Core process. Workers do not share live connections or pending approvals.
 
 ### Advanced deployment with an explicit policy

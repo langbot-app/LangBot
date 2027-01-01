@@ -1064,3 +1064,90 @@ for (const source of ['node', 'model', 'advanced']) {
       });
   });
 }
+
+test('an inline Agent can select a model on a shared runtime', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const id = 'runtime:shared/gemini';
+  const label = { en_US: 'Gemini CLI · Shared' };
+  const field = {
+    name: 'runtime-options',
+    type: 'runtime-options',
+    label: { en_US: 'Runtime model' },
+    default: {},
+  };
+  await page.route('**/api/v1/agents/_/metadata', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          runner_config: {
+            name: 'ai',
+            stages: [
+              {
+                name: 'runner',
+                config: [
+                  {
+                    name: 'id',
+                    type: 'select',
+                    options: [{ name: id, label }],
+                  },
+                ],
+              },
+              { name: id, label, config: [field] },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/runtimes/shared/options', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          current_model: 'demo-model',
+          providers: [],
+          models: [{ id: 'demo-model' }],
+          efforts: [],
+        },
+      },
+    }),
+  );
+  const calls = await mockWorkflow(page, {
+    nodes: [
+      step('start', 'start', { type: 'message' }),
+      step(
+        'agent',
+        'agent',
+        {
+          input: 'Hello',
+          agent: { runner: { id }, runner_config: { [id]: {} } },
+        },
+        300,
+      ),
+    ],
+    edges: [{ from: 'start', to: 'agent' }],
+  });
+  await page.goto('/home/workflows?id=workflow-1');
+  await page.getByTestId('step-agent').click({ position: { x: 100, y: 20 } });
+  const chooser = page.getByTestId('runtime-options');
+  await chooser
+    .getByRole('button', {
+      name: 'demo-model · Unable to read reasoning level',
+    })
+    .click();
+  await chooser.getByRole('combobox', { name: 'Model Name' }).click();
+  await page.getByRole('option', { name: 'demo-model' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        calls.saved?.graph.nodes.find((node) => node.id === 'agent')?.config
+          .agent,
+    )
+    .toMatchObject({
+      runner_config: { [id]: { 'runtime-options': { model: 'demo-model' } } },
+    });
+});

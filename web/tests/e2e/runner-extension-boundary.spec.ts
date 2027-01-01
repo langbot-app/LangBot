@@ -214,7 +214,15 @@ for (const surface of ['agents', 'pipelines'] as const) {
                 {
                   name: runtime,
                   label,
+                  description: { en_US: 'Run on a connected lbctl machine' },
                   config: [
+                    {
+                      id: runtime + '.runtime-options',
+                      type: 'runtime-options',
+                      name: 'runtime-options',
+                      label: { en_US: 'Runtime model' },
+                      default: {},
+                    },
                     {
                       id: runtime + '.mcp-servers-json',
                       name: 'mcp-servers-json',
@@ -261,6 +269,19 @@ for (const surface of ['agents', 'pipelines'] as const) {
             : { configs: [runner] };
         return route.fulfill({ json: { code: 0, data } });
       });
+      await page.route('**/api/v1/runtimes/dev.laptop/options', (route) =>
+        route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              current_model: 'demo/chat',
+              providers: ['demo'],
+              models: [{ id: 'demo/chat', provider: 'demo' }],
+              efforts: [],
+            },
+          },
+        }),
+      );
       await page.goto('/home/' + surface + '?id=' + id);
       const picker = page.getByRole('combobox', {
         name: 'Runner',
@@ -273,6 +294,22 @@ for (const surface of ['agents', 'pipelines'] as const) {
         await expect(
           page.getByRole('status', { name: 'Runner ready' }),
         ).toBeVisible();
+      const models = page.getByTestId('runtime-options');
+      const section = page.getByTestId(
+        surface === 'agents' ? 'agent-config' : 'chat-config',
+      );
+      await expect(section).not.toContainText('Messages, attachments');
+      await expect(section).not.toContainText(
+        'Run on a connected lbctl machine',
+      );
+      await expect(section.locator('a[href="/home/runtimes"]')).toHaveCount(0);
+      await models
+        .getByRole('button', {
+          name: 'demo/chat · Unable to read reasoning level',
+        })
+        .click();
+      await models.getByRole('combobox', { name: 'Model Name' }).click();
+      await page.getByRole('option', { name: 'demo/chat' }).click();
       const mcp = page
         .getByRole('region', { name: 'Configuration', exact: true })
         .getByRole('textbox');
@@ -312,7 +349,10 @@ for (const surface of ['agents', 'pipelines'] as const) {
       expect(ai.runner.id).toEqual(runtime);
       if (surface === 'agents')
         expect(ai.allowed_workspace_operations).toEqual(['bot.list']);
-      expect(ai.runner_config[runtime]).toEqual({ 'mcp-servers-json': value });
+      expect(ai.runner_config[runtime]).toEqual({
+        'mcp-servers-json': value,
+        'runtime-options': { provider: 'demo', model: 'demo/chat' },
+      });
       expect(
         ai.runner_config['plugin:langbot-team/LocalAgent/default'],
       ).toHaveProperty('model');
@@ -320,6 +360,7 @@ for (const surface of ['agents', 'pipelines'] as const) {
       await page.reload();
       await expect(picker).toContainText(label.en_US);
       await expect(mcp).toHaveValue(value);
+      await expect(models).toContainText('demo/chat');
       connected = false;
       await page.reload();
       await expect(picker).toContainText(runtime);
