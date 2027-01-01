@@ -21,7 +21,15 @@ from ..utils import perf
 
 # Reuse the split status slot for short, deadline-bound writes. Event and
 # outcome remain separate transactions so lease recovery can see the event.
-_STATUS_WRITES = frozenset({'monitoring.update_message_status', 'ledger.append_terminal_event', 'ledger.finalize_run'})
+# A Runner fails its whole turn when a steering acknowledgement misses the deadline.
+_STATUS_WRITES = frozenset(
+    {
+        'monitoring.update_message_status',
+        'ledger.append_terminal_event',
+        'ledger.finalize_run',
+        'event_log.acknowledge_steering_deliveries',
+    }
+)
 
 
 class _WriterQueue(asyncio.Lock):
