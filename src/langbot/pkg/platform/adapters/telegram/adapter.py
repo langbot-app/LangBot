@@ -55,6 +55,9 @@ def _is_message_too_long(exc: Exception) -> bool:
     return 'message is too long' in text or 'message_too_long' in text
 
 
+_QUOTE_ARGS = frozenset({'reply_to_message_id', 'allow_sending_without_reply'})
+
+
 class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatformAdapter):
     """Telegram adapter (EBA version)."""
 
@@ -320,6 +323,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 args['message_thread_id'] = message_thread_id
             if reply_to_message_id is not None:
                 args['reply_to_message_id'] = reply_to_message_id
+                args['allow_sending_without_reply'] = True
 
             if component_type == 'text':
                 if self.config.get('markdown_card', False):
@@ -374,6 +378,8 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
 
             if quote_origin and incoming is not None:
                 args['reply_to_message_id'] = incoming.id
+                # The quoted message may be deleted before the answer is ready.
+                args['allow_sending_without_reply'] = True
 
             if component_type == 'text':
                 if self.config.get('markdown_card', False):
@@ -419,7 +425,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         for part in (text[:cut], text[cut:]):
             if part.strip():
                 sent.extend(await self._send_text(args, part))
-                args = {key: value for key, value in args.items() if key != 'reply_to_message_id'}
+                args = {key: value for key, value in args.items() if key not in _QUOTE_ARGS}
         return sent
 
     async def _send_photo_or_document(self, photo: bytes, args: dict):
