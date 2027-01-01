@@ -32,7 +32,10 @@ export default function SetupGuide({ onManual }: { onManual: () => void }) {
   }
 
   return (
-    <section className="min-w-0 rounded-xl border bg-card p-4 shadow-xs sm:p-6">
+    <section
+      id="runtime-setup"
+      className="min-w-0 rounded-xl border bg-card p-4 shadow-xs sm:p-6"
+    >
       <div className="mb-5 flex items-start gap-3">
         <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-blue-500/10 text-blue-500">
           <SquareTerminal className="size-5" />
@@ -76,7 +79,7 @@ export default function SetupGuide({ onManual }: { onManual: () => void }) {
         <div className="mt-3 flex flex-wrap items-center gap-4 rounded-lg border bg-muted/40 p-3.5">
           <code
             data-testid="runtime-setup-command"
-            className="min-w-0 flex-1 basis-96 select-all break-all text-sm leading-6"
+            className="min-w-0 flex-1 basis-96 select-all text-sm leading-6 [overflow-wrap:anywhere]"
             dir="ltr"
           >
             {command}

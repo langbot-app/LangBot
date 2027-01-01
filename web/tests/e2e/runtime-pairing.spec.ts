@@ -460,6 +460,25 @@ test('the sidebar leads to one command with no credential and no pairing request
   expect(operations).toEqual([]);
 });
 
+test('the setup panel for another computer can collapse without changing connections', async ({
+  page,
+}) => {
+  const { operations } = await openPanel(page, [desk]);
+  const toggle = page.getByTestId('runtime-add');
+  await expect(toggle).toHaveAccessibleName('Connect computer');
+  await toggle.click();
+  await expect(toggle).toHaveAccessibleName('Collapse');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByTestId('runtime-setup-command')).toHaveCSS(
+    'overflow-wrap',
+    'anywhere',
+  );
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('runtime-setup-command')).toHaveCount(0);
+  expect(operations).toEqual([]);
+});
+
 const challenge = 'x'.repeat(32);
 const activation = path + '/activate#' + challenge;
 

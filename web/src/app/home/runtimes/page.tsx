@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Laptop, Plus, RefreshCw, Loader2 } from 'lucide-react';
+import { ChevronUp, Laptop, Plus, RefreshCw, Loader2 } from 'lucide-react';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import { api, type RuntimeList } from './runtimePairing';
@@ -115,11 +115,13 @@ function RuntimeListView({
               <Button
                 data-testid="runtime-add"
                 aria-expanded={setup}
+                aria-controls={setup ? 'runtime-setup' : undefined}
+                variant={setup ? 'outline' : 'default'}
                 disabled={failed}
                 onClick={() => setSetup(!setup)}
               >
-                <Plus className={setup ? 'rotate-45' : ''} />
-                {t('runtimeMachines.connect')}
+                {setup ? <ChevronUp /> : <Plus />}
+                {t(setup ? 'bots.collapse' : 'runtimeMachines.connect')}
               </Button>
             )}
           </div>
