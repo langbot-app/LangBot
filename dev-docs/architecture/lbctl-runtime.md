@@ -81,6 +81,10 @@ The public key file contains the Base64 encoding of the 32 raw public bytes. Ver
 
 The saved ID determines the transport. A `plugin:` binding continues to use the Plugin Runtime even when an equivalent program appears on a paired machine. A `runtime:` binding stays pinned to its machine. Disconnecting either side never redirects a turn. Test a separate Agent and verify permissions, file exchange and follow-up prompts before changing an existing binding. Threads and credentials are not transferred. Removal requires a separate decision.
 
+### Rolling back Core
+
+Record the original schema revision and back up the database and plugin packages before upgrading. Rolling back the AgenticRAG configuration restores business data only. With all writers stopped, restore the matching schema before starting an older Core that cannot read revision `0082_runtime_pairing`. The upgrade regression exercises Alembic downgrade to the recorded revision on a database without paired machines. The migration refuses a downgrade while paired machine records exist. In that case use a coordinated pre-upgrade backup and explicitly account for subsequent writes. Do not stamp an old revision onto a newer schema.
+
 ## Run operations
 
 The daemon supplies the child with the run credential and a short usage guide. The child uses `lbctl run` and POST requests under `/api/v1/runtimes/runs/{run_id}/{operation}`. The HTTP controller verifies the live connection and token, then repeats the authorization check after reading the bounded request. ExecutionAPI uses the same live Host session for all operations.
