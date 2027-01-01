@@ -389,6 +389,24 @@ Agent runner plugin:langbot-team/LocalAgent/default execution failed: Action inv
 - 使用内置 Agent（LocalAgent）时，下一条消息会先去掉没有得到回复的历史消息再重试一次；仍被拦截时，只带当前这条消息重试。当前消息本身被拦截时，需要修改后再发。
 - 使用其他 Runner，或问题持续出现时，发送 `/new` 开始新会话。
 
+### 当前消息超出模型的上下文预算（Model input exceeds the budget for the current turn）
+
+**报错信息**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: Model input exceeds the budget for the current turn
+```
+
+**原因**
+
+内置 Agent 会先压缩历史消息和知识库内容。如果压缩后仍然放不下系统提示词、工具说明和当前这条消息，就会停止本次请求。常见于模型的上下文窗口较小或填得过小，以及系统提示词、启用的工具或单条消息过长。
+
+**处理方式**
+
+- 在「模型」页面检查该模型的「上下文窗口」，填写模型实际支持的数值，或换用上下文窗口更大的模型。
+- 在聊天的 AI 设置里打开「高级设置」，检查「上下文窗口 Token 数」是否过小、「输出保留 Token 数」是否过大。
+- 缩短系统提示词，关闭用不到的工具和 MCP，或把长文本拆成几条消息发送。
+
 ## Runner
 
 ### 聊天没有选择 Runner（no runner selected）
@@ -532,6 +550,24 @@ Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid"
 
 - 基础 URL 填写 LangBot 能访问到的地址：同一台机器上的 Docker 部署可以用宿主机局域网 IP，或 `http://host.docker.internal`（Linux 需在 compose 中配置 `extra_hosts`）；也可以把两个服务放进同一个 Docker 网络后使用服务名。LangBot Cloud 只能访问公网地址。
 - 在 Dify 应用的「访问 API」页面重新生成 API Key 并填入 Runner 配置。详见 [Dify](/zh/usage/pipelines/dify)。
+
+### Dify 运行超时（Runner timed out）
+
+**报错信息**
+
+```text
+Agent runner plugin:langbot-team/DifyAgent/default execution failed: Runner timed out
+```
+
+**原因**
+
+Dify 没有在 Runner 设置的「超时时间」内完成回答。这个时间默认是 30 秒，包含工作流、知识库检索和工具调用的步骤往往需要更久。
+
+**处理方式**
+
+- 在聊天的 AI 设置里打开「高级设置」，把「超时时间」调大，例如 120 秒。工作流较长时，按它在 Dify 中的实际耗时再留一些余量。
+- 在 Dify 应用的日志里查看这次运行的耗时，优化最慢的节点。
+- 如果 Dify 日志里没有这次运行，检查 LangBot 与 Dify 之间的网络和代理。详见 [Dify](/zh/usage/pipelines/dify)。
 
 ## 机器人平台
 
