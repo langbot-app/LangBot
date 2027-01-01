@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -22,13 +20,10 @@ from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.application.plugin_capabilities import LEGACY_CAPABILITIES
 from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.workspace import WorkspaceExecutionState
-from langbot.pkg.persistence.mgr import PersistenceManager
 from langbot.pkg.plugin.connector import PluginRuntimeConnector
 from langbot.pkg.plugin.errors import PluginConfigConflict, PluginRuntimeNotConnectedError
 from langbot.pkg.plugin.handler import RuntimeConnectionHandler
 from langbot.pkg.workspace.errors import WorkspaceGenerationMismatchError, WorkspaceNotFoundError
-from langbot.pkg.workspace.policy import CloudWorkspacePolicy
-from langbot.pkg.workspace.service import WorkspaceService
 
 pytestmark = pytest.mark.asyncio
 
@@ -103,11 +98,7 @@ def installation(name, workspace='workspace-a', **fields):
 
 
 @pytest.fixture
-async def connector(plugin_db):
-    connection = await plugin_db.connection()
-    await connection.run_sync(WorkspaceExecutionState.__table__.create)
-    for workspace in ('workspace-a', 'workspace-b'):
-        plugin_db.add(WorkspaceExecutionState(workspace_uuid=workspace, instance_uuid='instance-a', source='cloud'))
+async def connector(plugin_db, projected_app):
     plugin_db.add(installation('engine', 'workspace-b'))
     plugin_db.add(
         installation(
@@ -119,14 +110,7 @@ async def connector(plugin_db):
     )
     await plugin_db.commit()
 
-    app = SimpleNamespace(
-        instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
-        deployment=SimpleNamespace(mode='cloud'),
-        logger=logging.getLogger(__name__),
-    )
-    app.persistence_mgr = PersistenceManager(app)
-    app.persistence_mgr.db = SimpleNamespace(get_engine=lambda: plugin_db.bind)
-    app.workspace_service = WorkspaceService(app, policy=CloudWorkspacePolicy(), instance_uuid='instance-a')
+    app = projected_app
     core = PluginRuntimeConnector(app, disconnected)
     core.handler = LocalRuntime(app)
     await core.require_workspace_context(TEST_EXECUTION_CONTEXT)
