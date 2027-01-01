@@ -2051,6 +2051,23 @@ export default function DynamicFormItemComponent({
       );
 
     case DynamicFormItemType.PROMPT_EDITOR: {
+      // Empty prompt lists are valid. Materialize the system message only on edit.
+      if (
+        config.name === 'session-prompt' &&
+        Array.isArray(field.value) &&
+        (field.value.length === 0 ||
+          (field.value.length === 1 && isSimplePrompt(field.value)))
+      ) {
+        return (
+          <InstructionEditor
+            value={field.value[0]?.content ?? ''}
+            onChange={(content) =>
+              field.onChange([{ role: 'system', content }])
+            }
+            onBlur={field.onBlur}
+          />
+        );
+      }
       if (!isSimplePrompt(field.value)) {
         return <StructuredFieldEditor field={field} prompt />;
       }

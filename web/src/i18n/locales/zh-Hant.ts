@@ -2961,7 +2961,7 @@ const zhHant = {
     basicInfoDescription: '設定名稱、圖示和描述',
     runnerSettings: '執行器',
     advanced: '進階',
-    instructionsTitle: '預設指令',
+    instructionsTitle: 'Agent 提示詞',
     instructionsPreview: '預覽',
     instructionsPlaceholder:
       '寫下這個 Agent 的職責、目標和輸出要求，支援 Markdown。',
