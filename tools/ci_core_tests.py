@@ -261,6 +261,40 @@ def _enabled(key):
     return value == 'true'
 
 
+def focused_unit_targets(paths, root):
+    """Only ordinary, present unit modules qualify. Moves include their deleted source."""
+    selected = set(paths)
+    for name in paths:
+        path = PurePosixPath(name)
+        if (
+            len(path.parts) < 3
+            or path.parts[:2] != ('tests', 'unit_tests')
+            or (len(path.parts) > 3 and path.parts[2] not in {'api', 'pipeline', 'platform', 'workflow'})
+            or '..' in path.parts
+            or not re.fullmatch(r'test_\w+\.py', path.name)
+            or not (root / path).is_file()
+            or (root / path).is_symlink()
+        ):
+            return []
+
+    # Tests sometimes import helpers from other test modules. Follow literal
+    # module references across directories (including relative imports).
+    consumers = {}
+    for source in (root / 'tests').rglob('*.py'):
+        if source.is_symlink():
+            return []
+        for stem in set(re.findall(r'\btest_\w+\b', source.read_text(encoding='utf-8'))):
+            consumers.setdefault(stem, set()).add(source.relative_to(root).as_posix())
+    pending = list(selected)
+    while pending:
+        for name in consumers.get(PurePosixPath(pending.pop()).stem, set()) - selected:
+            if not name.startswith('tests/unit_tests/') or not PurePosixPath(name).match('test_*.py'):
+                return []  # Shared helpers or integration consumers retain the normal plan.
+            selected.add(name)
+            pending.append(name)
+    return sorted(selected)
+
+
 def build_plan():
     paths = json.loads(os.environ['CHANGED_PATHS'])
     if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
@@ -324,13 +358,38 @@ def build_plan():
     if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' and os.environ.get('NIGHTLY_MATRIX') == 'true':
         # Every Daily owns the full cross-version regression moved out of PRs.
         versions = ['3.14', '3.11', '3.12', '3.13']
+    runtime_contracts = full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence'))
+    pr = os.environ.get('GITHUB_EVENT_NAME') == 'pull_request' and bool(paths)
+    focused = focused_unit_targets(paths, Path.cwd()) if pr and unit and not full_unit else []
+    draft = pr and unit and os.environ.get('PR_DRAFT') == 'true'
+    if focused:
+        targets = ['tests/smoke', *focused]
+    # Root modules can supply shared helpers. Expand their consumers without
+    # dropping any contracts from their normal ready-for-review plan.
+    if draft or (focused and all(len(PurePosixPath(p).parts) > 3 for p in paths)):
+        # Job conditions and the coverage gate must consume the same selection.
+        # Independent contracts and Core Smoke still use the original classifier.
+        if full_unit:
+            targets = ['tests/smoke'] + sorted(
+                p
+                for p in paths
+                if p.startswith('tests/unit_tests/')
+                and PurePosixPath(p).match('test_*.py')
+                and (Path.cwd() / p).is_file()
+            )
+        plan = {job: job == 'test' for job in plan}
+        full_unit = full_e2e = runtime_contracts = False
+        startup_lanes = []
+        versions = ['3.12']
     return {
+        'collect_unit': draft
+        or (pr and unit and not full_unit and any(p.startswith('tests/unit_tests/') for p in paths)),
         'selection': plan,
         'python_versions': versions,
         # Preserve full matrix fallback on missing diffs or a changed Python environment.
         'secondary_smoke': plan['unit-shards'] and bool(paths) and PYTHON_INPUTS.isdisjoint(paths),
         'full_unit': full_unit,
-        'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
+        'runtime_contracts': runtime_contracts,
         'full_e2e': full_e2e,
         'startup_lanes': startup_lanes,
         'browser_groups': browser_groups if 'browser' in startup_lanes else [],

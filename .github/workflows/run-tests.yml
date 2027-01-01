@@ -48,6 +48,7 @@ jobs:
       python_versions: ${{ steps.plan.outputs.python_versions }}
       primary_python: ${{ fromJSON(steps.plan.outputs.python_versions)[0] }}
       unit_targets: ${{ steps.plan.outputs.unit_targets }}
+      collect_unit: ${{ steps.plan.outputs.collect_unit }}
       secondary_smoke: ${{ steps.plan.outputs.secondary_smoke }}
       integration_targets: ${{ steps.plan.outputs.integration_targets }}
       full_unit: ${{ steps.plan.outputs.full_unit }}
@@ -66,6 +67,7 @@ jobs:
         id: plan
         env:
           CHANGED_PATHS: ${{ steps.changes.outputs.changed_paths }}
+          PR_DRAFT: ${{ github.event.pull_request.draft || false }}
           CORE: ${{ steps.changes.outputs.core }}
           CORE_FULL: ${{ steps.changes.outputs.core_full }}
           SDK: ${{ steps.changes.outputs.sdk }}
@@ -179,6 +181,10 @@ jobs:
       - name: Verify Core shards and combine coverage
         if: *combine-core
         run: uv run --no-sync python -m tools.ci_core_shards combine .qa/core
+
+      - name: Collect all Core unit modules before focused execution
+        if: needs.plan.outputs.collect_unit == 'true'
+        run: uv run --no-sync pytest --collect-only -qqq tests/unit_tests
 
       - name: Run unit + smoke tests
         if: ${{ !fromJSON(needs.plan.outputs.selection)['unit-shards'] || matrix.python-version != needs.plan.outputs.primary_python }}
