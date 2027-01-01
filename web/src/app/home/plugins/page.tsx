@@ -2,7 +2,7 @@ import PluginInstalledComponent, {
   PluginInstalledComponentRef,
 } from '@/app/home/plugins/components/plugin-installed/PluginInstalledComponent';
 import PluginDetailContent from './PluginDetailContent';
-import { useCurrentWorkspace } from '@/app/infra/http';
+import { useCurrentWorkspace, backendClient } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import {
   Power,
@@ -27,7 +27,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import React, { useState, useRef, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { httpClient } from '@/app/infra/http/HttpClient';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { ApiRespPluginSystemStatus } from '@/app/infra/entities/api';
@@ -75,7 +74,7 @@ function PluginListView() {
       try {
         setStatusLoading(true);
         setStatusError(false);
-        const status = await httpClient.getPluginSystemStatus();
+        const status = await backendClient.getPluginSystemStatus();
         setPluginSystemStatus(status);
       } catch (error) {
         console.error('Failed to fetch plugin system status:', error);
@@ -123,7 +122,7 @@ function PluginListView() {
 
   const handleShowDebugInfo = async () => {
     try {
-      const info = await httpClient.getPluginDebugInfo();
+      const info = await backendClient.getPluginDebugInfo();
       setDebugInfo(info);
       setDebugPopoverOpen(true);
     } catch (error) {

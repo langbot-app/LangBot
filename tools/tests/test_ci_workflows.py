@@ -410,6 +410,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertIn('not test_historical_sdk_proxy_and_message_entities', command)
 
         for module in (
+            'test_agentic_rag_upgrade.py',
             'test_artifact_mixed_acceptance.py',
             'test_artifact_lifecycle_soak.py',
             'test_artifact_persistence.py',

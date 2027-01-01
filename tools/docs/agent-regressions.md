@@ -62,7 +62,7 @@ Specify `sqlite` for the SQLite lane. Each input is a run root containing `gate/
 
 Scheduled and extended untraced Daily jobs compare each phase to the latest eligible earlier scheduled Daily on the default branch. A successful run qualifies. If the run failed elsewhere, both mixed jobs and the combined coverage and performance job must have succeeded. Runs predating that gate require the original coverage dashboard job instead. A failed or incomplete comparison cannot advance the rolling reference.
 
-The workflow selects artifacts per database, including partial reruns. Hosted comparisons ignore ephemeral host names and require the same architecture and CPU count. Missing evidence, a failed business gate, a changed workload, or fewer than 30 successes per scenario and phase makes the verdict `INCOMPLETE` and fails the job.
+The workflow selects artifacts per database, including partial reruns. Hosted comparisons ignore ephemeral host names and require the same architecture and CPU count. Missing evidence, a failed business gate, an unreviewed workload change, or fewer than 30 successes per scenario and phase makes the verdict `INCOMPLETE` and fails the job.
 
 | Metric | Regression threshold |
 | --- | --- |
@@ -75,7 +75,31 @@ The workflow selects artifacts per database, including partial reruns. Hosted co
 
 The report warns about unmet target RPS even when the relative comparison passes. It reports short-phase GC changes separately because one collection can cross a phase boundary. A legacy baseline without any process GC counters produces a warning. A missing candidate counter or a counter reset invalidates the comparison.
 
-A rolling comparison can miss gradual degradation. To freeze a reference or change the workload, set the repository variable `DAILY_PERFORMANCE_BASELINE_RUN_ID` to an earlier completed scheduled Daily from the default branch with passing mixed evidence on both databases. This overrides rolling selection. The run must remain in the latest 50 completed scheduled runs with unexpired artifacts. Clear the pin after a successful comparison to return to the rolling baseline.
+A rolling comparison can miss gradual degradation. To freeze a reference, set the repository variable `DAILY_PERFORMANCE_BASELINE_RUN_ID` to an earlier completed scheduled Daily from the default branch with passing mixed evidence on both databases. This overrides rolling selection. The run must remain in the latest 50 completed scheduled runs with unexpired artifacts. Clear the pin after a successful comparison to return to the rolling baseline.
+
+### Review a workload migration
+
+The rolling gate normally requires matching resources and plugin IDs. An intentional
+workload change can start a separate series after review. For example, [#3929](https://github.com/langbot-app/LangBot/pull/3929)
+moved GeneralParsers into LangRAG, changing the plugin list, three pipeline bindings,
+the knowledge document parser and the HTML fixture. Comparing latency or RSS across
+that boundary would mix different work.
+
+1. Compare the old and new scheduled artifacts in strict mode using the command above.
+   Inspect the expanded `gate/suite/workload.json`, the plugin manifests and the fixture
+   changes. Check both database and Box backends. The output JSON includes
+   `resource_keys` when resources differ. Each key hashes the sorted plugin IDs and
+   the ordered resources as compact, key-sorted JSON.
+2. For a reviewed migration, register the **ordered pair** of keys with its change
+   reference in `REVIEWED_MIGRATIONS` in `tools/capabilities/endurance_baseline.py`.
+   Include positive and negative controls for that change. Do not authorize arbitrary
+   resource differences. Preserve the same cases, load geometry, host class, oracle
+   file set, limits, thresholds and mock scenarios.
+3. Replay with `--hosted --allow-series-start` to audit the scheduled policy. Each
+   side must have complete evidence. A migration produces `BASELINE_ONLY` with the
+   reference and no relative verdict. Reversed or unknown transitions stay
+   `INCOMPLETE`. The next comparable run measures regressions normally. A pinned
+   reference or a manual workflow never enables this automatic transition.
 
 ### Docker Box memory during mixed load
 

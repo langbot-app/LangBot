@@ -364,7 +364,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     async def _client_args(self, args):
         pool = getattr(self, '_http_pool', None)
         provider = args.get('custom_llm_provider') or self._get_custom_llm_provider()
-        if pool is None or provider not in ('openai', 'openrouter') or args.get('client') is not None:
+        chat = self.requester_cfg.get('litellm_chat', {})
+        if pool is None or args.get('client') is not None:
+            yield args
+            return
+        if provider not in ('openai', 'openrouter') and not (provider and provider == chat.get('provider')):
             yield args
             return
         # Preserve explicitly customized LiteLLM transports and TLS settings.
@@ -392,7 +396,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 state.metrics['transport_setup_ms'] = round(
                     state.metrics.get('transport_setup_ms', 0) + (time.perf_counter() - transport_started) * 1000, 3
                 )
-            if provider == 'openrouter' or get_secret_bool('EXPERIMENTAL_OPENAI_BASE_LLM_HTTP_HANDLER'):
+            if (
+                provider == 'openrouter'
+                or (provider == chat.get('provider') and chat.get('client') == 'httpx')
+                or get_secret_bool('EXPERIMENTAL_OPENAI_BASE_LLM_HTTP_HANDLER')
+            ):
                 yield {**args, 'client': _LeasedHTTPHandler(client, args.get('timeout', 120))}
                 return
             # A fresh lightweight SDK wrapper keeps rotating keys, organization
@@ -454,9 +462,23 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     def _get_custom_llm_provider(self) -> str | None:
         return self.requester_cfg.get('custom_llm_provider') or None
 
+    def _chat_provider(self, model: requester.RuntimeLLMModel, extra_args: dict) -> str | None:
+        if self._uses_openrouter_protocol():
+            return 'openrouter'
+        default = self._get_custom_llm_provider()
+        chat = self.requester_cfg.get('litellm_chat')
+        if not chat or '/' in model.model_entity.name:
+            return default
+        # Preserve redirected calls and options a native adapter may silently drop.
+        for params in (model.model_entity.extra_args, extra_args):
+            if params and any(
+                key in params
+                for key in ('model', 'api_base', 'base_url', 'custom_llm_provider', 'client', 'web_search_options')
+            ):
+                return default
+        return chat['provider']
+
     def _uses_openrouter_protocol(self) -> bool:
-        # OpenRouter's shipped metadata also serves OpenAI-compatible non-chat
-        # operations. Select gateway chat semantics independently of it.
         return (
             self._get_custom_llm_provider() == 'openrouter'
             or self.requester_cfg.get('requester_name') == 'openrouter-chat-completions'
@@ -556,49 +578,34 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return [f'openrouter/xiaomi/{normalized_model_name}']
         return []
 
-    def _known_context_length_fallback(self, model_name: str) -> int | None:
-        normalized_model_name = (model_name or '').lower()
-        if normalized_model_name.startswith('deepseek-v4-'):
-            return 1_000_000
-        if normalized_model_name.startswith(('kimi-k2.5', 'kimi-k2.6')):
-            return 256 * 1024
-        if normalized_model_name.startswith('moonshot-v1-8k'):
-            return 8 * 1024
-        if normalized_model_name.startswith('moonshot-v1-32k'):
-            return 32 * 1024
-        if normalized_model_name.startswith('moonshot-v1-128k') or normalized_model_name == 'moonshot-v1-auto':
-            return 128 * 1024
-        return None
-
     def _safe_context_length(self, model_name: str) -> int | None:
         return self._cached_metadata(('model', model_name), lambda: self._uncached_model_info(model_name))
 
     def _uncached_model_info(self, model_name):
-        helper = getattr(litellm, 'get_model_info', None)
-        if not callable(helper):
-            return self._known_context_length_fallback(model_name)
-
-        candidates = self._metadata_model_candidates(model_name)
-        candidates.append(model_name)
-        litellm_model_name = self._build_litellm_model_name(model_name)
-        if litellm_model_name != model_name:
-            candidates.append(litellm_model_name)
-        for provider in self._metadata_provider_candidates(model_name):
-            candidates.append(f'{provider}/{model_name}')
-
-        tried_candidates = []
+        candidates = dict.fromkeys(
+            [
+                *self._metadata_model_candidates(model_name),
+                model_name,
+                self._build_litellm_model_name(model_name),
+                *(f'{provider}/{model_name}' for provider in self._metadata_provider_candidates(model_name)),
+            ]
+        )
         for candidate in candidates:
-            if candidate in tried_candidates:
-                continue
-            tried_candidates.append(candidate)
             try:
-                model_info = helper(candidate)
+                info = litellm.get_model_info(candidate)
             except Exception:
                 continue
-            context_length = self._context_length_from_litellm_model_info(model_info)
-            if context_length is not None:
-                return context_length
-        return self._known_context_length_fallback(model_name)
+            length = self._context_length_from_litellm_model_info(info)
+            if length is not None:
+                return length
+
+        # A catalog entry can still be usable when provider resolution fails.
+        catalog = getattr(litellm, 'model_cost', {})
+        for candidate in candidates:
+            length = self._context_length_from_litellm_model_info(catalog.get(candidate))
+            if length is not None:
+                return length
+        return None
 
     def _supports_function_calling(self, model_name: str) -> bool:
         return self._safe_litellm_bool_helper('supports_function_calling', model_name)
@@ -623,7 +630,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         basename = normalized_name.rsplit('/', 1)[-1]
         if basename.startswith(('gpt-', 'chatgpt-', 'o1', 'o3', 'o4')):
             return 'openai'
-        if basename.startswith('claude-'):
+        # Bedrock model IDs prefix Claude with the vendor and an optional region: us.anthropic.claude-*.
+        if basename.startswith('claude-') or 'anthropic.claude-' in basename:
             return 'anthropic'
         if basename.startswith('deepseek-'):
             return 'deepseek'
@@ -670,11 +678,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         return inferred_family
 
     @staticmethod
-    def _is_anthropic_adaptive_model(model_name: str) -> bool:
-        basename = model_name.lower().rsplit('/', 1)[-1]
+    def _anthropic_adaptive_fallback(basename: str) -> bool:
+        """Keep legacy gateway aliases usable when LiteLLM has no adaptive thinking flag."""
         if 'mythos-preview' in basename:
             return True
-
         parts = basename.split('-')
         if len(parts) < 3 or parts[0] != 'claude':
             return False
@@ -685,10 +692,16 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return len(parts) >= 4 and parts[2] == '4' and parts[3] in {'6', '7', '8'}
         return parts[1] == '5' and parts[2] in model_families
 
-    @staticmethod
-    def _is_anthropic_always_thinking_model(model_name: str) -> bool:
-        normalized_name = model_name.lower()
-        return any(marker in normalized_name for marker in ('fable-5', 'mythos-5', 'mythos-preview'))
+    def _anthropic_thinking_profile(self, model_name: str) -> tuple[bool, bool]:
+        info = self._safe_model_info(model_name)
+        basename = model_name.lower().rsplit('/', 1)[-1]
+        always_on = info.get('thinking_always_on')
+        if always_on is None:
+            always_on = any(marker in basename for marker in ('fable-5', 'mythos-5', 'mythos-preview'))
+        adaptive = info.get('supports_adaptive_thinking')
+        if adaptive is None:
+            adaptive = always_on or self._anthropic_adaptive_fallback(basename)
+        return adaptive, always_on
 
     @staticmethod
     def _is_dedicated_qwen_thinking_model(model_name: str) -> bool:
@@ -744,14 +757,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return ['provider_default', 'disabled', 'enabled']
 
         if family == 'anthropic' and normalized_name.startswith('claude-'):
-            levels = ['provider_default']
-            adaptive = self._is_anthropic_adaptive_model(normalized_name)
-            if adaptive and not self._is_anthropic_always_thinking_model(normalized_name):
-                levels.append('disabled')
-            levels.extend(['low', 'medium', 'high'])
-            if adaptive:
-                levels.extend(['xhigh', 'max'])
-            return levels
+            return ['provider_default', 'low', 'medium', 'high']
 
         if family == 'openai' and normalized_name.startswith(('gpt-5', 'o1', 'o3', 'o4')):
             return ['provider_default', 'low', 'medium', 'high']
@@ -760,17 +766,16 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
     def _openai_reasoning_levels(self, model_name: str) -> list[str]:
         model_info = self._safe_model_info(model_name)
+        declared = model_info.get('reasoning_effort_levels')
         levels = ['provider_default']
-        if model_info.get('supports_none_reasoning_effort') is True:
-            levels.append('disabled')
-        if model_info.get('supports_minimal_reasoning_effort') is True:
-            levels.append('minimal')
-        for level in ('low', 'medium', 'high'):
-            if model_info.get(f'supports_{level}_reasoning_effort') is not False:
-                levels.append(level)
-        for level in ('xhigh', 'max'):
-            if model_info.get(f'supports_{level}_reasoning_effort') is True:
-                levels.append(level)
+        for effort in ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'):
+            if isinstance(declared, (list, tuple)):
+                supported = effort in declared
+            else:
+                flag = model_info.get(f'supports_{effort}_reasoning_effort')
+                supported = flag is True or (flag is None and effort in ('low', 'medium', 'high'))
+            if supported:
+                levels.append('disabled' if effort == 'none' else effort)
         return levels
 
     def _safe_model_info(self, model_name: str) -> dict[str, typing.Any]:
@@ -812,12 +817,19 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return reasoning.default_reasoning_capabilities()
 
         normalized_name = model_name.lower()
+        adaptive = False
         if family == 'openai':
             levels = self._openai_reasoning_levels(model_name)
+        elif family == 'anthropic':
+            adaptive, always_on = self._anthropic_thinking_profile(model_name)
+            levels = ['provider_default']
+            if adaptive and not always_on:
+                levels.append('disabled')
+            levels.extend(['low', 'medium', 'high'])
+            if adaptive:
+                levels.extend(['xhigh', 'max'])
         elif known_levels is not None:
             levels = known_levels
-        elif family == 'anthropic':
-            levels = ['provider_default', 'low', 'medium', 'high']
         elif family in {'deepseek', 'qwen', 'mimo', 'volcengine'}:
             levels = ['provider_default', 'disabled', 'enabled']
         elif family == 'doubao':
@@ -843,7 +855,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             capabilities['legacy_levels'] = ['enabled']
         if self._uses_openrouter_protocol():
             capabilities['budget_tokens'] = {'min': 1, 'max': 32768}
-        elif family == 'anthropic' and not self._is_anthropic_adaptive_model(normalized_name):
+        elif family == 'anthropic' and not adaptive:
             if normalized_name.rsplit('/', 1)[-1].startswith(
                 ('claude-3-7-', 'claude-sonnet-4', 'claude-opus-4', 'claude-haiku-4')
             ):
@@ -879,18 +891,21 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             if family == 'qwen':
                 return {'extra_body': {'enable_thinking': True, 'thinking_budget': budget}}
             return {'thinking': {'type': 'enabled', 'budget_tokens': budget}}
+        if family == 'deepseek' and self._get_custom_llm_provider() != 'deepseek':
+            # OpenAI-compatible gateways bypass LiteLLM's native DeepSeek mapping.
+            if level in {'enabled', 'disabled'}:
+                return {'extra_body': {'thinking': {'type': level}}}
+            return {'extra_body': {'thinking': {'type': 'enabled'}, 'reasoning_effort': level}}
+        if family in {'deepseek', 'anthropic'} and level in {'enabled', 'disabled'}:
+            return {'thinking': {'type': level}}
         if level == 'disabled':
-            if family in {'deepseek', 'kimi', 'mimo', 'doubao'}:
+            if family in {'kimi', 'mimo', 'doubao', 'volcengine'}:
                 return {'extra_body': {'thinking': {'type': 'disabled'}}}
             if family == 'qwen':
                 return {'extra_body': {'enable_thinking': False}}
-            if family == 'volcengine':
-                return {'extra_body': {'thinking': {'type': 'disabled'}}}
-            if family == 'anthropic':
-                return {'thinking': {'type': 'disabled'}}
             return {'reasoning_effort': 'none'}
         if level == 'enabled':
-            if family in {'deepseek', 'kimi', 'mimo', 'volcengine'}:
+            if family in {'kimi', 'mimo', 'volcengine'}:
                 return {'extra_body': {'thinking': {'type': 'enabled'}}}
             if family == 'qwen':
                 return {'extra_body': {'enable_thinking': True}}
@@ -900,13 +915,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 'extra_body': {
                     'enable_thinking': True,
                     'thinking_budget': self._QWEN_REASONING_BUDGETS[level],
-                }
-            }
-        if family == 'deepseek':
-            return {
-                'extra_body': {
-                    'thinking': {'type': 'enabled'},
-                    'reasoning_effort': level,
                 }
             }
         return {'reasoning_effort': level}
@@ -1722,9 +1730,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             )
             if cache_preparation:
                 state.prepared[message_key] = copy.deepcopy(req_messages)
-        # OpenRouter shares requester metadata with OpenAI-compatible non-chat
-        # operations, but chat needs its own adapter to preserve cache markers.
-        chat_provider = 'openrouter' if self._uses_openrouter_protocol() else self._get_custom_llm_provider()
+        chat_provider = self._chat_provider(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
         model_name = self._build_litellm_model_name(model.model_entity.name, chat_provider)
         api_key = model.provider.token_mgr.get_token()
@@ -1739,7 +1745,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             args['stream_options'] = {'include_usage': True}
         self._build_common_args(args)
 
-        if chat_provider == 'openrouter':
+        if chat_provider == 'openrouter' or chat_provider != self._get_custom_llm_provider():
             args['custom_llm_provider'] = chat_provider
 
         # Apply model-level extra_args first, then call-level extra_args
@@ -1828,7 +1834,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             model_name=model.model_entity.name,
             pdf_input_declared='pdf_input' in (model.model_entity.abilities or []),
         )
-        chat_provider = 'openrouter' if self._uses_openrouter_protocol() else self._get_custom_llm_provider()
+        chat_provider = self._chat_provider(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
         conversion_ms = (time.perf_counter() - conversion_started) * 1000
         count_args: dict[str, typing.Any] = {

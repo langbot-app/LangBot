@@ -138,6 +138,148 @@ async def test_workflow_service_reconciles_cron_and_interval_triggers():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('winner', ['edit', 'restore', 'remove', 'exclude_new_start', 'delete'])
+async def test_a_late_projection_cannot_replace_schedules_of_a_newer_workflow(monkeypatch, winner):
+    from langbot.pkg.persistence.mgr import PersistenceManager
+    from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
+    from tests.unit_tests.schedule.test_schedule_hardening_lang746 import WORKSPACE, _repository
+
+    engine, _ = await _repository()
+    persistence = PersistenceManager(SimpleNamespace())
+    persistence.db = SimpleNamespace(get_engine=lambda: engine)
+    repository = SchedulerRepository(persistence)
+    service = WorkflowService(
+        SimpleNamespace(
+            persistence_mgr=persistence,
+            instance_config=SimpleNamespace(data={}),
+            scheduler_mgr=SimpleNamespace(repository=repository),
+        )
+    )
+
+    def graph(*starts, hour=8):
+        nodes = []
+        for key in starts:
+            config = {
+                'type': 'schedule',
+                'bot_uuid': 'reports',
+                'targets': [{'type': 'person', 'id': key}],
+                'cron': f'15 {hour} * * *',
+            }
+            nodes.append({'type': 'start', 'id': key, 'name': key, 'config': config})
+        return {'nodes': nodes or [{'type': 'start', 'id': 'chat', 'config': {'type': 'message'}}], 'edges': []}
+
+    try:
+        flow = await service.create_workflow(WORKSPACE, {'graph': graph('orders', 'refunds')})
+        read = repository.list_tasks
+        original = {t.owner_key: t.uuid for t in await read(WORKSPACE)}
+        await repository.pause_task(WORKSPACE, original['refunds'])
+        if winner == 'remove':
+            await service.update_workflow(WORKSPACE, flow, {'graph': graph('orders')})
+        late = {'name': 'Renamed'}
+        if winner == 'restore':
+            late = {'graph': graph()}
+        elif winner == 'exclude_new_start':
+            late = {'graph': graph('extra', 'orders', 'refunds')}
+
+        committed = {}
+
+        async def save_after_snapshot(*args, **kwargs):
+            snapshot = await read(*args, **kwargs)
+            monkeypatch.setattr(repository, 'list_tasks', read)
+            if winner == 'restore':
+                await service.restore_version(WORKSPACE, flow, 1)
+            elif winner == 'delete':
+                await service.delete_workflow(WORKSPACE, flow)
+            else:
+                ids = ('orders',) if winner == 'remove' else ('orders', 'refunds')
+                await service.update_workflow(WORKSPACE, flow, {'graph': graph(*ids, hour=12)})
+            committed['rows'] = await snapshot_rows()
+            return snapshot
+
+        async def snapshot_rows():
+            return {
+                task.owner_key: (task.uuid, task.schedule_version, task.status, task.cron_expression, task.next_run_at)
+                for task in await read(WORKSPACE, include_archived=True)
+            }
+
+        monkeypatch.setattr(repository, 'list_tasks', save_after_snapshot)
+        if winner == 'remove':
+            await service.restore_version(WORKSPACE, flow, 1)
+        else:
+            await service.update_workflow(WORKSPACE, flow, late)
+
+        expected = set() if winner == 'delete' else {'orders'} if winner == 'remove' else {'orders', 'refunds'}
+        saved = await service.get_workflow(WORKSPACE, flow)
+        assert (saved is None) == (winner == 'delete')
+        if saved is not None:
+            assert {t['start'] for t in saved['triggers']} == expected
+        assert await snapshot_rows() == committed['rows']
+        visible = {t.owner_key: t for t in await read(WORKSPACE)}
+        assert set(visible) == expected
+        if 'refunds' in visible:
+            assert visible['refunds'].uuid == original['refunds'] and visible['refunds'].status == 'paused'
+        ready = await repository.horizon_scan(dt.datetime.max)
+        assert [row['task_uuid'] for row in ready] == ([] if winner == 'delete' else [original['orders']])
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('peer', ['active', 'paused', 'archived'])
+async def test_overlapping_projections_of_the_same_start_only_create_it_once(monkeypatch, peer):
+    from langbot.pkg.entity.errors.schedule import ScheduleChanged
+    from langbot.pkg.persistence.mgr import PersistenceManager
+    from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
+    from tests.unit_tests.schedule.test_schedule_hardening_lang746 import WORKSPACE, _repository
+
+    engine, _ = await _repository()
+    persistence = PersistenceManager(SimpleNamespace())
+    persistence.db = SimpleNamespace(get_engine=lambda: engine)
+    app = SimpleNamespace(persistence_mgr=persistence, instance_config=SimpleNamespace(data={}))
+    service = WorkflowService(app)
+    notifications = []
+    repository = SchedulerRepository(persistence, after_commit=lambda task: notifications.append(task.uuid))
+    read = repository.list_tasks
+    config = {
+        'type': 'schedule',
+        'bot_uuid': 'reports',
+        'targets': [{'type': 'person', 'id': 'sales'}],
+        'cron': '15 8 * * *',
+    }
+    graph = {'nodes': [{'type': 'start', 'id': 'orders', 'config': config}], 'edges': []}
+    try:
+        # Two callers read back the same saved revision before either projects its new start.
+        flow = await service.create_workflow(WORKSPACE, {'graph': graph})
+        saved = await service.get_workflow(WORKSPACE, flow)
+        app.scheduler_mgr = SimpleNamespace(repository=repository)
+
+        async def project_after_snapshot(*args, **kwargs):
+            snapshot = await read(*args, **kwargs)
+            assert not snapshot
+            monkeypatch.setattr(repository, 'list_tasks', read)
+            await service._reconcile_schedules(WORKSPACE, flow, saved)
+            [task] = await read(WORKSPACE)
+            if peer == 'paused':
+                await repository.pause_task(WORKSPACE, task.uuid)
+            elif peer == 'archived':
+                await repository.archive_task(WORKSPACE, task.uuid)
+            return snapshot
+
+        monkeypatch.setattr(repository, 'list_tasks', project_after_snapshot)
+        with pytest.raises(ScheduleChanged) if peer == 'archived' else contextlib.nullcontext():
+            await service._reconcile_schedules(WORKSPACE, flow, saved)
+
+        [task] = await read(WORKSPACE, include_archived=True)
+        assert (task.owner_ref, task.owner_key, task.status) == (flow, 'orders', peer)
+        assert task.schedule_version == (1 if peer == 'active' else 2)
+        assert notifications == [task.uuid] * task.schedule_version
+        ready = await repository.horizon_scan(dt.datetime.max)
+        assert [row['task_uuid'] for row in ready] == ([task.uuid] if peer == 'active' else [])
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_startup_projects_schedules_of_workflows_saved_before_the_scheduler():
     repo = _MemoryRepo()
     rows = {

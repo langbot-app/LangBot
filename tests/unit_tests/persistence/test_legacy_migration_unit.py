@@ -369,6 +369,12 @@ async def test_sqlite_lifecycle_checkpoint_transaction_renew_and_completion() ->
             'progress': {'step': 'done'},
         }
 
+        key = WorkspaceMigration.checkpoint_key(ctx.instance_uuid, 'skills-v1')
+        assert await migration.checkpoint({ctx.workspace_uuid: {key: json.dumps(finished)}}) == finished
+        assert await migration.checkpoint({ctx.workspace_uuid: {}}) is None
+        with pytest.raises(ValueError, match='invalid'):
+            await migration.checkpoint({ctx.workspace_uuid: {key: json.dumps(dict(finished, instance_uuid='other'))}})
+
         # Re-entering after completion observes completed=True without re-acquiring a lease.
         replay = WorkspaceMigration(ap, ctx, 'skills-v1')
         async with replay:

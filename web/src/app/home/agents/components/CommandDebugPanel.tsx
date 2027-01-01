@@ -6,7 +6,7 @@ import type {
   CommandOutput,
   CommandProcessorDescriptor,
 } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -88,7 +88,10 @@ export default function CommandDebugPanel({
     const input = `${command} ${args}`.trim();
     setRunning(true);
     try {
-      const result = await httpClient.debugCommandProcessor(processorId, input);
+      const result = await backendClient.debugCommandProcessor(
+        processorId,
+        input,
+      );
       setEntries((current) => [{ input, result }, ...current]);
     } catch (error) {
       setEntries((current) => [

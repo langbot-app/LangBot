@@ -460,10 +460,10 @@ class ToolManager:
         if source == 'mcp':
             return await self.mcp_tool_loader.get_tool(context, name, source_id=source_id)
         if source == 'knowledge':
-            from ...agent.runner.knowledge_tools import TOOL_NAME, frozen_tool
+            from ...agent.runner.knowledge_tools import frozen_tool
 
-            item = frozen_tool(host_context.run_session, 'detail')
-            if name != TOOL_NAME or source_id != TOOL_NAME or not item:
+            item = frozen_tool(host_context.run_session, 'detail', name)
+            if source_id != name or not item:
                 return None
             return resource_tool.LLMTool(
                 name=name,
@@ -706,18 +706,18 @@ class ToolManager:
             execution_context = get_query_execution_context(query)
             host_context = self._query_tool_context(query)
             if source_ref['source'] == 'knowledge':
-                from ...agent.runner.knowledge_tools import TOOL_NAME, execute_document_tool
+                from ...agent.runner.knowledge_tools import execute_knowledge_tool
 
-                if name != TOOL_NAME or source_ref.get('source_id') != TOOL_NAME:
+                if source_ref.get('source_id') != name:
                     raise ToolNotFoundError(name)
                 return await self._invoke_tool_with_monitoring(
                     source='knowledge',
                     name=name,
                     parameters=parameters,
                     query=query,
-                    source_id=TOOL_NAME,
-                    invoke=lambda: execute_document_tool(
-                        self.ap, execution_context, host_context.run_session, parameters
+                    source_id=name,
+                    invoke=lambda: execute_knowledge_tool(
+                        self.ap, execution_context, host_context.run_session, query, name, parameters
                     ),
                 )
             await self._bind_plugin_workspace(execution_context)

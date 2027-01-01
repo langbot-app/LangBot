@@ -123,6 +123,10 @@ async def _record_llm_calls(ap, context, calls):
     for call in calls:
         try:
             usage = call.get('usage') or {}
+            details = {'workflow_run': context.run_id}
+            # Providers may report an authoritative total without a complete breakdown.
+            if usage.get('total_tokens') is not None:
+                details['usage'] = {'total_tokens': usage['total_tokens']}
             await service.record_llm_call(
                 context.execution,
                 bot_id=getattr(context.execution, 'bot_uuid', None) or '',
@@ -136,7 +140,7 @@ async def _record_llm_calls(ap, context, calls):
                 duration=int((call.get('timing') or {}).get('total_ms') or 0),
                 status='success' if call.get('status') == 'success' else 'error',
                 error_message=call.get('error'),
-                details={'workflow_run': context.run_id},
+                details=details,
             )
         except Exception as exc:
             ap.logger.warning(f'Failed to record a workflow model call: {type(exc).__name__}')

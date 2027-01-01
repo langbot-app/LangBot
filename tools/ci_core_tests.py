@@ -475,9 +475,22 @@ def suggest(paths):
             'tests/unit_tests/workflow/test_shared_sandbox.py',
             'tests/integration/box/test_box_integration.py::test_workflow_agent_and_code_share_one_sandbox_generation',
         )
-    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/', 'plugins/misc/AgenticRAG/'):
+    if touches('src/langbot/pkg/persistence/retire_agentic_rag.py'):
+        pytest('Check workspace cutover and rollback.', 'tests/integration/persistence/test_retire_agentic_rag.py')
+    if touches('src/langbot/pkg/agent/runner/knowledge_'):
         pytest(
-            'Check revised support documents, automatic retrieval and explicit AgenticRAG tool calls.',
+            'Verify Core lookup and independent third-party tools.',
+            'tests/unit_tests/agent/test_knowledge_lookup.py',
+            'tests/e2e/test_agentic_rag_compatibility.py',
+        )
+    if touches(
+        'src/langbot/pkg/agent/runner/knowledge_',
+        'src/langbot/pkg/rag/',
+        'plugins/KnowledgeEngine/LangRAG/',
+        'plugins/Runner/LocalAgent/',
+    ):
+        pytest(
+            'Check revised support documents, automatic retrieval and explicit knowledge tool calls.',
             'tests/e2e/test_knowledge_customer_journey.py',
         )
     if 'box' in lanes and touches(
@@ -711,13 +724,6 @@ def suggest(paths):
     # Daily exercises paths outside the three installed PR groups. Make those
     # groups directly replayable when their UI, fixture or plugin changes.
     groups = 'src/langbot/pkg/api/http/controller/groups/'
-    legacy_knowledge = (
-        'web/src/app/home/knowledge/components/kb-migration-dialog/',
-        'web/src/app/home/knowledge/page.tsx',
-        groups + 'knowledge/migration.py',
-        'tests/daily/browser_migration.py',
-        'web/tests/daily/knowledge-migration.ts',
-    )
     account_panel = 'web/src/app/home/components/account-settings-dialog/AccountSettingsPanel.tsx'
     login = 'web/src/app/login/'
     password = 'web/src/app/home/components/password-change-dialog/'
@@ -730,6 +736,7 @@ def suggest(paths):
     peer = 'tests/daily/peer_core.py'
     daily_browser = {
         'editors': (
+            'web/src/app/home/knowledge/page.tsx',
             'web/src/app/home/components/models-dialog/component/provider-form/ProviderForm.tsx',
             'web/src/app/home/knowledge/components/kb-form/KBForm.tsx',
             'web/src/app/home/workflows/WorkflowDetailContent.tsx',
@@ -829,8 +836,6 @@ def suggest(paths):
             groups + 'box.py',
             groups + 'workspaces.py',
         ),
-        'migration': legacy_knowledge,
-        'dismissal': legacy_knowledge,
         'sharing': (
             'web/src/app/home/components/space-share/PromptLibrary',
             'web/src/app/home/components/space-share/SharePromptDialog.tsx',

@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: LangflowAgent
-  version: 0.2.6
+  version: 0.2.7
   compatibility:
     langbot:
       min: "4.12.4"

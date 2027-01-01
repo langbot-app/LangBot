@@ -15,6 +15,7 @@ from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 WORKSPACE_UUID = 'workspace-a'
 
 
+@pytest.mark.usefixtures('statement_only_routes')
 async def test_bind_event_route_compares_and_swaps_the_database_snapshot(tmp_path):
     from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
 

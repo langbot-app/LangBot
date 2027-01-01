@@ -740,9 +740,9 @@ class ContextAssembler:
 
     async def _retrieve_rag_chunks(self, query_text: str) -> list[RagChunk]:
         with perf.span("agent.retrieval"):
-            if not query_text:
+            if not query_text or self.ctx.config.get("knowledge-auto-retrieve") is False:
                 return []
-            allowed_kb_ids = set(kb.kb_id for kb in self.api.get_allowed_knowledge_bases())
+            allowed_kb_ids = {kb.kb_id for kb in self.api.get_allowed_knowledge_bases() if "retrieve" in kb.operations}
             kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)
             if not kb_ids:
                 return []

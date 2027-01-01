@@ -17,6 +17,8 @@ from langbot.pkg.utils import httpclient
 
 QQ_SELECT_ACTION_PREFIX = '__langbot_select__:'
 _MAX_CALLBACK_BODY_BYTES = 1024 * 1024
+# ``message_type`` of a message that quotes another one.
+MESSAGE_TYPE_QUOTE = 103
 
 
 def get_select_field_options(form_data: dict) -> tuple[str, list[str]]:
@@ -399,7 +401,43 @@ class QQOfficialClient:
                 message_data['image_attachments'] = item['url']
                 message_data['content_type'] = mime
                 break
+
+        quoted = self._parse_quoted_message(d)
+        if quoted:
+            message_data['quoted_message'] = quoted
+
         return message_data
+
+    @staticmethod
+    def _parse_quoted_message(d: dict) -> Optional[Dict[str, Any]]:
+        """Text and images of the message this one quotes; QQ sends the original as ``msg_elements[0]``."""
+        elements = d.get('msg_elements')
+        if d.get('message_type') != MESSAGE_TYPE_QUOTE or not isinstance(elements, list) or not elements:
+            return None
+        original = elements[0]
+        if not isinstance(original, dict):
+            return None
+        content = original.get('content')
+        images = []
+        for attachment in original.get('attachments') or []:
+            if not isinstance(attachment, dict) or not attachment.get('url'):
+                continue
+            content_type = str(attachment.get('content_type') or '')
+            if content_type.startswith('image/'):
+                url = attachment['url']
+                images.append(
+                    {
+                        'url': url if url.startswith(('https://', 'http://')) else f'https://{url}',
+                        'content_type': content_type,
+                    }
+                )
+        if not images and not (isinstance(content, str) and content.strip()):
+            return None
+        return {
+            'id': original.get('msg_idx') or None,
+            'content': content if isinstance(content, str) else '',
+            'images': images,
+        }
 
     def allocate_msg_seq(self) -> int:
         """Reserve a sequence for a new outgoing message, including a stream."""

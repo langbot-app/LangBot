@@ -8,6 +8,9 @@ metadata:
   icon: xai.svg
 spec:
   litellm_provider: openai
+  litellm_chat:
+    provider: xai
+    client: httpx
   config:
   - name: base_url
     label:

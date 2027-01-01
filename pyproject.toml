@@ -76,13 +76,16 @@ dependencies = [
     "boto3>=1.35.0",
     "pgvector>=0.4.1",
     "botocore>=1.42.39",
-    "litellm>=1.108.3", # filelock<5, so filelock advisories can be cleared
+    "litellm>=1.116.0",
     "pyasn1>=0.6.5", # GHSA-2qm8-x737-gmw5, GHSA-mm57-4v3p-rchx
     "anyio>=4.14.2", # GHSA-82r6-8w77-94w6 (critical, TLS host name spoofing)
     "oauthlib>=4.0.1", # GHSA-3jp2-3mrg-2vxc
     "filelock>=4.2.1", # GHSA-v4x8-3wr5-3wq8 and the rest of the 4.2.0 set
     "webauthn>=3.0.0",
     "httpx[socks]>=0.28.1",
+    # Before 0.24.0 a cancelled create_connection(sock=...) closed the descriptor twice; the
+    # second close hit an unrelated connection and libuv aborted the process (exit 134).
+    "uvloop>=0.24.0; sys_platform == 'linux' and platform_python_implementation == 'CPython'",
 ]
 keywords = [
     "bot",

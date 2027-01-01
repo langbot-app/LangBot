@@ -10,6 +10,7 @@ from langbot_plugin.box.models import BoxExecutionStatus
 
 from ..entity.persistence.monitoring import MonitoringMessage
 from ..i18n import t
+from .values import yes_no
 
 MAX_HISTORY = 1000
 
@@ -85,7 +86,7 @@ def message_text(content):
 
 
 async def history(config, ap, runtime):
-    from ..persistence.session_summary_contract import build_monitoring_session_id
+    from ..persistence.session_summary_contract import build_monitoring_session_id, group_member_match
 
     if getattr(runtime, 'test_history', None) is not None:
         messages = [
@@ -106,8 +107,7 @@ async def history(config, ap, runtime):
         raise ValueError('Group history requires a group conversation')
     model = MonitoringMessage
     if config.get('scope') == 'group':
-        members = f'groupmember_{len(chat)}_{chat}_'
-        where = sa.or_(model.session_id == runtime.session_id, model.session_id.startswith(members, autoescape=True))
+        where = sa.or_(model.session_id == runtime.session_id, group_member_match(model.session_id, chat))
     else:
         where = model.session_id == build_monitoring_session_id(kind, chat, runtime.user_id or None)
     query = sa.select(model.timestamp, model.user_name, model.role, model.message_content).where(
@@ -227,10 +227,39 @@ PLATFORM_APIS = {
 STEP_ONLY_TOOLS = {'event_reply', 'platform_send_message', 'request_interaction'}
 
 
-def _flag(value):
+def _blank(value):
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _boolean(name, value):
+    """Parse an explicit yes/no scalar; refuse anything that does not read as one."""
     if isinstance(value, bool):
         return value
-    return str(value).strip().lower() not in ('', '0', 'false', 'no', 'off', 'reject')
+    if isinstance(value, str):
+        word = value.strip().casefold()
+        if name == 'approve' and word == 'reject':
+            return False
+        result = yes_no(word)
+    elif isinstance(value, (int, float)) and value in (0, 1):
+        result = bool(value)
+    else:
+        result = None
+    if result is None:
+        raise ValueError(f'{name} must be yes or no')
+    return result
+
+
+def _required_boolean(name, value):
+    if _blank(value):
+        raise ValueError(f'{name} is required')
+    return _boolean(name, value)
+
+
+def _validate_platform_booleans(action, raw):
+    for spec in PLATFORM_APIS[action]:
+        name, _, kind = spec.partition(':')
+        if kind == 'bool':
+            _required_boolean(name, raw.get(name))
 
 
 async def _platform_params(ap, action, raw):
@@ -241,7 +270,7 @@ async def _platform_params(ap, action, raw):
         if kind == 'int':
             params[name] = int(value or 0)
         elif kind == 'bool':
-            params[name] = True if value is None else _flag(value)
+            params[name] = _required_boolean(name, value)
         elif kind == 'optional':
             if value not in (None, ''):
                 params[name] = str(value)
@@ -265,13 +294,17 @@ def _tool_params(definition, raw):
     params = {}
     for name, field in properties.items():
         value = raw.get(name)
-        if value in (None, '') and name not in required and field.get('type') != 'boolean':
-            continue
         kind = field.get('type')
-        if kind == 'integer':
+        if kind == 'boolean':
+            if _blank(value):
+                if name in required:
+                    raise ValueError(f'{name} is required')
+                continue
+            params[name] = _boolean(name, value)
+        elif value in (None, '') and name not in required:
+            continue
+        elif kind == 'integer':
             params[name] = int(value or 0)
-        elif kind == 'boolean':
-            params[name] = True if value is None else _flag(value)
         elif value is not None:
             params[name] = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     return params
@@ -353,6 +386,7 @@ async def platform(config, ap, runtime, call):
     if action not in PLATFORM_APIS:
         raise ValueError(f'{action} cannot be called from a workflow')
     if mock:
+        _validate_platform_booleans(action, raw)
         return {'result': None, 'simulated': True, 'parameters': raw}
     bot_uuid = config.get('bot_uuid') or session['authorization'].get('bot_id')
     if not bot_uuid:

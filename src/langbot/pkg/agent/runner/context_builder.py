@@ -64,6 +64,7 @@ class ModelContext(typing.TypedDict, total=False):
 
     context_window_tokens: int
     supports_tools: bool
+    tool_names: list[str]
 
 
 def model_context(entity: typing.Any) -> ModelContext:

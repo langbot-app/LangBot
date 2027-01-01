@@ -54,7 +54,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { cn } from '@/lib/utils';
 import {
   ACTION_TYPES,
@@ -206,7 +206,7 @@ export default function WxoaMenuEditor({
     }
     setPublished('loading');
     try {
-      const result = await httpClient.callBotPlatformApi<{
+      const result = await backendClient.callBotPlatformApi<{
         published: Record<string, unknown> | null;
       }>(botId, 'menu.get');
       setPublished(result.published);
@@ -217,7 +217,7 @@ export default function WxoaMenuEditor({
 
   useEffect(() => {
     let cancelled = false;
-    httpClient.getBot(botId).then((res) => {
+    backendClient.getBot(botId).then((res) => {
       if (cancelled) return;
       const config = (res.bot.adapter_config || {}) as Record<string, unknown>;
       const loaded = normalizeMenu(config[MENU_CONFIG_KEY]);
@@ -433,7 +433,7 @@ export default function WxoaMenuEditor({
     if (!adapterConfig) return false;
     try {
       const nextConfig = { ...adapterConfig, [MENU_CONFIG_KEY]: next };
-      await httpClient.updateBot(botId, { adapter_config: nextConfig });
+      await backendClient.updateBot(botId, { adapter_config: nextConfig });
       setAdapterConfig(nextConfig);
       setSavedSnapshot(JSON.stringify(next));
       return true;
@@ -466,14 +466,14 @@ export default function WxoaMenuEditor({
       }
       try {
         if (menu.buttons.length) {
-          const result = await httpClient.callBotPlatformApi<{
+          const result = await backendClient.callBotPlatformApi<{
             published: Record<string, unknown>;
           }>(botId, 'menu.publish');
           setPublished(result.published);
         } else {
           // An empty menu means "no menu" on WeChat too.
           try {
-            await httpClient.callBotPlatformApi(botId, 'menu.delete');
+            await backendClient.callBotPlatformApi(botId, 'menu.delete');
           } catch (error) {
             if (!isNoMenuError(error)) throw error;
           }
@@ -495,7 +495,7 @@ export default function WxoaMenuEditor({
     setConfirm(null);
     setBusy('import');
     try {
-      const result = await httpClient.callBotPlatformApi<{
+      const result = await backendClient.callBotPlatformApi<{
         menu: CustomMenu;
         warnings: string[];
       }>(botId, 'menu.import_console');
@@ -530,7 +530,7 @@ export default function WxoaMenuEditor({
     setConfirm(null);
     setBusy('delete');
     try {
-      await httpClient.callBotPlatformApi(botId, 'menu.delete');
+      await backendClient.callBotPlatformApi(botId, 'menu.delete');
       setPublished(null);
       toast.success(t('wxoaMenu.toasts.deleted'));
     } catch (error) {

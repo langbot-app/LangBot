@@ -131,10 +131,10 @@ async def test_category_switches(monkeypatch, knowledge, tool):
 @pytest.mark.parametrize(
     'source,owner,action,expected',
     [
-        ('plugin', 'langbot-team/AgenticRAG', 'query', 2),
-        ('plugin', 'langbot-team/AgenticRAG', 'list', 1),
-        ('plugin', 'other/AgenticRAG', 'list', 1),
-        ('mcp', 'langbot-team/AgenticRAG', 'list', 1),
+        ('plugin', 'example/Docs', 'query', 2),
+        ('plugin', 'example/Docs', 'list', 1),
+        ('plugin', 'other/Docs', 'list', 1),
+        ('mcp', 'example/Docs', 'list', 1),
     ],
 )
 async def test_each_tool_and_retrieval_has_its_own_notice(monkeypatch, source, owner, action, expected):
@@ -152,7 +152,7 @@ async def test_each_tool_and_retrieval_has_its_own_notice(monkeypatch, source, o
         manager,
         source=source,
         source_id=owner,
-        name='query_knowledge',
+        name='lookup_docs',
         parameters={'action': action},
         query=query,
         invoke=invoke,
@@ -160,7 +160,7 @@ async def test_each_tool_and_retrieval_has_its_own_notice(monkeypatch, source, o
     assert result == 'result'
     assert query.adapter.reply_message.await_count == expected
     notices = [str(call.kwargs['message']) for call in query.adapter.reply_message.await_args_list]
-    assert notices[0] == '🛠️ Agent 正在调用工具：query_knowledge'
+    assert notices[0] == '🛠️ Agent 正在调用工具：lookup_docs'
     if action == 'query':
         assert notices[1] == '🔍 Agent 正在查询知识库：docs'
     manager._record_tool_call.assert_awaited_once()

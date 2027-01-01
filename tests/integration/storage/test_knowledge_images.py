@@ -175,6 +175,9 @@ async def test_pdf_uses_only_figures_from_matching_page(documents, artifact_repl
     hit = {'id': 'c2', 'metadata': {'file_id': file.uuid}, 'content': [{'page': 2, 'text': 'Terminal'}]}
     vision.remember_hits(query, d.kb_id, [hit])
     assert _images(await _resolve(d, query, [hit])) == pixels
+    result = {'kb_id': d.kb_id, 'chunk_id': 'c2', 'document_id': file.uuid, 'text': 'Terminal'}
+    assert _images(await _resolve(d, query, {'results': [result]})) == pixels
+    assert isinstance(await _resolve(d, query, {'results': [{**result, 'kb_id': 'other'}]}), str)
 
 
 async def test_pdf_text_does_not_bind_literal_images_and_unsupported_pdfs_fall_back(documents, monkeypatch):  # noqa: F811

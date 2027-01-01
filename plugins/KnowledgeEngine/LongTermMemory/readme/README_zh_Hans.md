@@ -188,13 +188,13 @@ Milvus 和 pgvector 会静默丢弃它们不认识的 metadata 字段。这意�
 - 开发或排障时，可以使用 `!memory`、`!memory profile`、`!memory search`、`!memory list`、`!memory forget` 查看当前状态。
 - `!memory export` 只导出当前 scope 下的 L1 画像，方便做备份或迁移。
 
-## 与 AgenticRAG 的关系
+## 与 LocalAgent 的关系
 
-如果同时启用了 AgenticRAG：
+如果同时启用了 LocalAgent：
 
 - LongTermMemory 会先把自己的 memory KB 从 naive RAG 预处理列表里移除。
 - L2 自动记忆召回仍由 LongTermMemory 自己完成。
-- 同一个 memory KB 仍然可以被 AgenticRAG 的 `query_knowledge` 工具主动访问，用于更深一步的 agentic 检索。
+- 同一个 memory KB 仍然可以被 LocalAgent 的 `knowledge` 工具主动访问，用于更深一步的 agentic 检索。
 
 这样设计的好处是：
 
@@ -454,13 +454,13 @@ L2 检索不是只看向量相似度，还会结合时间衰退做重排。越�
 
 在记忆控制台的「导出」页选择状态并导出情景记忆，或使用 `!memory export l2`。导出范围由当前 `user_key` 决定。
 
-### Q9. 和 AgenticRAG 同时启用时会不会重复召回？
+### Q9. 和 LocalAgent 同时启用时会不会重复召回？
 
 当前设计就是为了解决这个问题：
 
 - LongTermMemory 会主动移除自己的 naive RAG 预处理
 - L2 自动 recall 由 LongTermMemory 自己完成
-- 如果模型还需要更深入查询，同一个 memory KB 还可以通过 AgenticRAG 主动查询
+- 如果模型还需要更深入查询，同一个 memory KB 还可以通过 LocalAgent 主动查询
 
 所以它们是互补关系，不是简单叠加两次同样的召回。
 

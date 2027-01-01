@@ -471,6 +471,26 @@ The Claude Code and Codex Runners call the `claude` / `codex` command-line tools
 - Install and sign in to the CLI in the environment that runs the plugin, or set `command` in the Runner's advanced settings to the command's absolute path.
 - If you cannot install it there, switch the Runner location to SSH or daemon mode and connect to a machine that has the CLI installed.
 
+### Claude Code cannot be used with root/sudo privileges
+
+**Error**
+
+```text
+--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons
+```
+
+**Cause**
+
+The Claude Code Runner turns on **Skip Interactive Permissions** by default, and Claude Code does not allow the root user to use that option. In a Docker deployment plugins run as root inside the container, so this error appears.
+
+**Fix**
+
+Choose one:
+
+- Turn off **Skip Interactive Permissions** in the Runner's advanced settings. Claude Code then refuses actions that need approval, such as editing files.
+- Run Claude Code as a regular user: switch the Runner location to SSH or daemon mode and connect to a machine where you sign in as a regular user.
+- If plugins run in an isolated container, set **Environment JSON** to `{"IS_SANDBOX": "1"}` to keep skipping approvals. Do not do this on a host where LangBot runs directly as root: Claude Code could then change anything on that machine without asking.
+
 ### The Runner has no API key (api-key is required)
 
 **Error**
@@ -558,6 +578,54 @@ WeChat Official Accounts only accept API calls from servers in the API IP whitel
 **Fix**
 
 Add the IP from the error to the Official Account's API IP whitelist, save and retry. See [WeChat Official Account](/en/usage/platforms/wxoa).
+
+### Telegram: The token was rejected by the server
+
+**Error**
+
+```text
+InvalidToken: The token `***` was rejected by the server.
+```
+
+**Cause**
+
+Telegram does not accept the token in the bot settings. Usually it was copied incompletely, or the token was reset or the bot deleted in BotFather.
+
+**Fix**
+
+Send `/mybots` to [BotFather](https://t.me/BotFather), select the bot and open **API Token**. Copy the whole token into the bot settings in LangBot and save. If you no longer use this bot, disable or delete it in LangBot. See [Telegram](/en/usage/platforms/telegram).
+
+### Discord: Improper token has been passed
+
+**Error**
+
+```text
+LoginFailure: Improper token has been passed.
+```
+
+**Cause**
+
+Discord does not accept the token in the bot settings. Usually the token was reset, or the Application ID, Public Key or Client Secret was entered instead.
+
+**Fix**
+
+Open your application's **Bot** page in the [Discord Developer Portal](https://discord.com/developers/applications) and select **Reset Token**. Enter the new token in the bot settings in LangBot and save. See [Discord](/en/usage/platforms/discord).
+
+### Discord: requesting privileged intents that have not been enabled
+
+**Error**
+
+```text
+PrivilegedIntentsRequired: Shard ID None is requesting privileged intents that have not been explicitly enabled in the developer portal.
+```
+
+**Cause**
+
+LangBot needs **Server Members Intent** and **Message Content Intent** to receive member events and message text, but they are not enabled for the application.
+
+**Fix**
+
+Open your application's **Bot** page in the [Discord Developer Portal](https://discord.com/developers/applications), enable both under **Privileged Gateway Intents** and save. Then disable and enable the bot in LangBot. See [Discord](/en/usage/platforms/discord).
 
 ## LangBot Cloud
 

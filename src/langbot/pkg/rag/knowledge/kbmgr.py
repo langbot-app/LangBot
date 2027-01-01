@@ -6,6 +6,7 @@ import inspect
 import mimetypes
 import os.path
 import uuid
+import weakref
 import zipfile
 from typing import Any
 
@@ -23,6 +24,7 @@ from langbot.pkg.i18n import t
 from langbot.pkg.plugin.errors import PluginNotInstalledError
 from langbot.pkg.persistence.repositories.plugin_settings import legacy_vision_settings
 from langbot.pkg.rag.service.text_store import draft_document_id, draft_owner, upload_document_id
+from langbot.pkg.workspace.startup import load_cloud_rows
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
 from langbot.pkg.telemetry import usage
 
@@ -1387,6 +1389,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             return False
 
 
+def runtime_lock(ap: app.Application, workspace_uuid: str, kb_uuid: str) -> asyncio.Lock:
+    """Serialize local runtime publication and rollback across creation and later edits."""
+    locks = ap.__dict__.setdefault('_knowledge_runtime_locks', weakref.WeakValueDictionary())
+    return locks.setdefault((workspace_uuid, kb_uuid), asyncio.Lock())
+
+
 class RAGManager:
     ap: app.Application
 
@@ -1621,6 +1629,7 @@ class RAGManager:
         mode = retrieval_mode(self.ap, knowledge_engine_plugin_id, creation_settings) if initialize else 'legacy'
         kb_data = {
             'uuid': kb_uuid,
+            'config_revision': '0',
             'retrieval_mode': mode,
             'retain_originals': retain_originals,
             'emoji': emoji,
@@ -1641,19 +1650,28 @@ class RAGManager:
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_rag.KnowledgeBase).values(kb_data))
 
         if initialize:
-            # Drafts stay out of the runtime until their engine settings are saved.
-            runtime_kb = await self.load_knowledge_base(execution_context, kb)
-
-            # Roll back the record and runtime entry if plugin initialization fails.
+            workspace_uuid = execution_context.workspace_uuid
+            lock = runtime_lock(self.ap, workspace_uuid, kb_uuid)
             try:
+                async with lock:
+                    runtime_kb = await self.load_knowledge_base(execution_context, kb)
+                # Do not block another editor while the plugin is starting.
                 await runtime_kb._on_kb_create(execution_context)
-            except Exception:
-                self._pop_runtime(execution_context, kb_uuid)
-                await self.ap.persistence_mgr.execute_async(
-                    sqlalchemy.delete(persistence_rag.KnowledgeBase)
-                    .where(persistence_rag.KnowledgeBase.workspace_uuid == execution_context.workspace_uuid)
-                    .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)
-                )
+            except (Exception, asyncio.CancelledError):
+                async with lock:
+                    self._pop_runtime(execution_context, kb_uuid)
+                    table = persistence_rag.KnowledgeBase
+                    scope = (table.workspace_uuid == workspace_uuid, table.uuid == kb_uuid)
+                    removed = await self.ap.persistence_mgr.execute_async(
+                        sqlalchemy.delete(table).where(*scope, table.config_revision == kb_data['config_revision'])
+                    )
+                    if getattr(removed, 'rowcount', None) == 0:
+                        # Another save owns the settings. Keep them as a retryable draft.
+                        await self.ap.persistence_mgr.execute_async(
+                            sqlalchemy.update(table)
+                            .where(*scope, table.initialized.is_(True))
+                            .values(initialized=False, config_revision=uuid.uuid4().hex)
+                        )
                 raise
 
         self.ap.logger.info(f'Created new Knowledge Base {name} ({kb_uuid}) using plugin {knowledge_engine_plugin_id}')
@@ -1667,36 +1685,29 @@ class RAGManager:
         self._scope_generations = {}
         self._knowledge_keys_by_scope = {}
 
-        list_bindings = getattr(self.ap.workspace_service, 'list_active_execution_bindings', None)
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
         cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
         if cloud_runtime:
-            if not callable(list_bindings) or not callable(tenant_uow):
-                raise RuntimeError('Cloud knowledge loading requires explicit instance discovery and tenant UoWs')
-            for binding in await list_bindings():
-                async with tenant_uow(binding.workspace_uuid):
-                    result = await self.ap.persistence_mgr.execute_async(
-                        sqlalchemy.select(persistence_rag.KnowledgeBase)
-                        .where(persistence_rag.KnowledgeBase.workspace_uuid == binding.workspace_uuid)
-                        .order_by(persistence_rag.KnowledgeBase.uuid)
-                    )
-                    for knowledge_base in result.all():
-                        if knowledge_base.initialized is False:
-                            continue
-                        try:
-                            await self.load_knowledge_base(
-                                ExecutionContext(
-                                    instance_uuid=binding.instance_uuid,
-                                    workspace_uuid=binding.workspace_uuid,
-                                    placement_generation=binding.placement_generation,
-                                ),
-                                knowledge_base,
-                                _binding_validated=True,
-                            )
-                        except Exception as e:
-                            self.ap.logger.error(
-                                'Error loading knowledge base %s (%s)', knowledge_base.uuid, type(e).__name__
-                            )
+
+            async def consume(binding, rows):
+                for knowledge_base in rows:
+                    if knowledge_base.initialized is False:
+                        continue
+                    try:
+                        await self.load_knowledge_base(
+                            ExecutionContext(
+                                instance_uuid=binding.instance_uuid,
+                                workspace_uuid=binding.workspace_uuid,
+                                placement_generation=binding.placement_generation,
+                            ),
+                            knowledge_base,
+                            _binding_validated=True,
+                        )
+                    except Exception as e:
+                        self.ap.logger.error(
+                            'Error loading knowledge base %s (%s)', knowledge_base.uuid, type(e).__name__
+                        )
+
+            await load_cloud_rows(self.ap, persistence_rag.KnowledgeBase, consume)
             return
 
         # Compatibility path for isolated manager tests and older embedders.

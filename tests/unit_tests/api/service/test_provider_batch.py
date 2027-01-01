@@ -1,78 +1,24 @@
 """New providers and their first models share a transaction outcome."""
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import create_async_engine
 
-from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.api.http.service.model import (
-    ASRModelsService,
-    EmbeddingModelsService,
-    LLMModelsService,
-    RerankModelsService,
-    TTSModelsService,
-)
-from langbot.pkg.api.http.service.provider import ModelProviderService
+from langbot.pkg.api.http.service.model import LLMModelsService
 from langbot.pkg.core.task_boundary import create_detached_task
-from langbot.pkg.entity.persistence.model import (
-    ASRModel,
-    CodexCredential,
-    EmbeddingModel,
-    LLMModel,
-    ModelProvider,
-    RerankModel,
-    TTSModel,
-)
-from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
-from langbot.pkg.provider.modelmgr.modelmgr import ModelManager
-from langbot.pkg.provider.modelmgr.requester import ProviderAPIRequester
+from langbot.pkg.entity.persistence.model import LLMModel, ModelProvider
+from langbot.pkg.persistence.mgr import PersistenceMode
+from tests.unit_tests.api.service.model_catalog import CTX, FAMILIES, open_catalog
 
 pytestmark = pytest.mark.asyncio
-CTX = ExecutionContext('instance', 'studio', 1)
-FAMILIES = [
-    (LLMModelsService, 'llm', LLMModel),
-    (EmbeddingModelsService, 'embedding', EmbeddingModel),
-    (RerankModelsService, 'rerank', RerankModel),
-    (ASRModelsService, 'asr', ASRModel),
-    (TTSModelsService, 'tts', TTSModel),
-]
-
-
-class LocalRequester(ProviderAPIRequester):
-    async def invoke_llm(self, *args, **kwargs):
-        raise AssertionError('Catalog operations must not call a model')
-
-    async def aclose(self):
-        self.ap.closed.append(self)
 
 
 @pytest.fixture
 async def catalog(tmp_path, request):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "catalog.db"}', **getattr(request, 'param', {}))
-    ap = SimpleNamespace(
-        logger=Mock(),
-        instance_config=SimpleNamespace(data={}),
-        closed=[],
-        workspace_service=SimpleNamespace(get_execution_binding=AsyncMock(return_value=CTX)),
-    )
-    db = ap.persistence_mgr = PersistenceManager(ap)
-    db.db = SimpleNamespace(get_engine=lambda: engine)
-    manager = ap.model_mgr = ModelManager(ap)
-    manager.requester_dict['local'] = LocalRequester
-    manager.requester_components = [SimpleNamespace(metadata=SimpleNamespace(name='local'), spec={})]
-    ap.provider_service = ModelProviderService(ap)
-    try:
-        async with engine.begin() as conn:
-            for table in (ModelProvider, CodexCredential, *(cls for _, _, cls in FAMILIES)):
-                await conn.run_sync(table.__table__.create)
-        yield ap
-    finally:
-        await manager.shutdown()
-        await engine.dispose()
+    # Separate connections must see only committed rows, including when the pool has a single slot.
+    async with open_catalog(f'sqlite+aiosqlite:///{tmp_path / "catalog.db"}', **getattr(request, 'param', {})) as app:
+        yield app
 
 
 async def add_provider(ap, name='Local'):
@@ -295,3 +241,37 @@ async def test_existing_model_edit_can_be_followed_by_a_new_provider_in_the_same
         await LLMModelsService(catalog).update_llm_model(CTX, key, {'provider_uuid': next_provider})
     model = await manager.get_model_by_uuid(CTX, key)
     assert (model.model_entity.name, model.provider.provider_entity.uuid) == ('saved', next_provider)
+
+
+@pytest.mark.parametrize('service_type,kind', [(service, kind) for service, kind, _ in FAMILIES])
+@pytest.mark.parametrize('operation', ['create', 'update'])
+async def test_unavailable_runtime_provider_leaves_the_model_catalog_unchanged(catalog, service_type, kind, operation):
+    service = service_type(catalog)
+    manager = catalog.model_mgr
+    create = getattr(service, f'create_{kind}_model')
+    options = {'auto_set_to_default_pipeline': False} if kind == 'llm' else {}
+    offline = await add_provider(catalog, 'Offline')
+    # The provider still exists in the workspace but its runtime is unavailable.
+    await manager.remove_provider(CTX, offline)
+    proposed = {'name': 'Draft', 'provider_uuid': offline}
+
+    if operation == 'update':
+        original = await add_provider(catalog, 'Online')
+        key = await create(CTX, {'name': 'Published', 'provider_uuid': original}, **options)
+
+    # HTTP routes set the workspace scope without opening a transaction for the whole request.
+    async with catalog.persistence_mgr.tenant_scope(CTX.workspace_uuid):
+        with pytest.raises(Exception, match='^provider not found$'):
+            if operation == 'create':
+                await create(CTX, proposed, **options)
+            else:
+                await getattr(service, f'update_{kind}_model')(CTX, key, proposed)
+
+    rows = await getattr(service, f'get_{kind}_models')(CTX)
+    if operation == 'create':
+        assert rows == []
+    else:
+        assert [(row['uuid'], row['name'], row['provider_uuid']) for row in rows] == [(key, 'Published', original)]
+        lookup = getattr(manager, 'get_model_by_uuid' if kind == 'llm' else f'get_{kind}_model_by_uuid')
+        model = await lookup(CTX, key)
+        assert (model.model_entity.name, model.provider.provider_entity.uuid) == ('Published', original)

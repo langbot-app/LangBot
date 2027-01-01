@@ -75,13 +75,15 @@ Identical images uploaded within a workspace share the same stored data. Each do
 ### Keyword expansion and follow-up reads
 With LangRAG’s parent-child index, **Context Window** counts parent chunks on each side of a hit. Set it to `1` to include the previous and next parents when available, regardless of how many children each contains.
 If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
-With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its neighboring passages or read the same document a page at a time. This works for knowledge bases indexed in the Core database and only within the knowledge bases bound to the current chat.
+With LocalAgent lookup enabled, the model can read nearby passages or page through a document in supported full-text bases.
 
 ## Using the Knowledge Base
 Go to your Chat configuration, under the "AI" tab, choose `Local Agent` as the runner, then select the knowledge base you just created.
-On supported versions of LocalAgent, adding a knowledge base in the WebUI chat Agent editor turns on **Agent knowledge lookup** by default. If you turned it off, it stays off. This switch is in the knowledge section and applies to all bases selected for that Agent. Other configuration paths keep the runner’s defaults.
-With lookup enabled, the model can use `knowledge` to list authorized bases, run additional searches and read surrounding passages where supported. Automatic retrieval stays on. If `query_knowledge` is already available, LocalAgent skips adding `knowledge`.
-If a `knowledge` search exceeds `max-tool-result-chars`, LocalAgent shortens snippets and marks the result as `truncated`. It can omit document names and then lower-ranked hits to make room for source IDs and the list of knowledge bases that failed. Reduce `top_k` or raise the character limit to see more of each hit. If even one source cannot fit, the tool reports a budget error. Below 19 characters, only a generic preview of the error fits the configured preview limit.
+Core supplies the read-only `knowledge` tool to Runners. Document editing requires separate authorization. LocalAgent 0.2.24 no longer registers the tool locally. Deploy it with a Core version that provides the tool before resuming traffic.
+
+With a knowledge base selected, LocalAgent 0.2.24 defaults both **Agent knowledge lookup** (`knowledge-tool-enabled`) and **Automatic knowledge retrieval** (`knowledge-auto-retrieve`) to on. Saved settings take precedence, including an explicit `false`. For on-demand search only, turn off automatic retrieval and leave lookup on. If the model does not search, there are zero searches. Turn both off to disable both paths. Other plugins may recall memories independently.
+Use `knowledge` with `list`, `search` or `read`. Search only selected, authorized bases. Pass one `kb_id` or a non-empty array of distinct `kb_ids`. Check `failed_kb_ids` before treating an empty result as a miss.
+If a `knowledge` search exceeds `max-tool-result-chars`, Core shortens snippets and marks the result as `truncated`. It can omit document names and then lower-ranked hits to make room for source IDs and the list of knowledge bases that failed. Reduce `top_k` or raise the character limit to see more of each hit. If even one source cannot fit, the tool reports a budget error. Below 19 characters, only a generic preview of the error fits the configured preview limit.
 
 ### Configure Reranking (Optional)
 After selecting a knowledge base, you can configure a **Rerank Model** below to improve retrieval quality:

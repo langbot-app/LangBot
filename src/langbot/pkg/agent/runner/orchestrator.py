@@ -17,7 +17,6 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.api.entities.builtin.provider import prompt as provider_prompt
 from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 
-from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from .reply_stream import ReplyStreamRequest, ReplyStreamSession
 from .context_extensions import prepare_run_context, snapshot_turn_context
 from ..delegation import reusable_delegation_scope
@@ -410,6 +409,18 @@ class AgentRunOrchestrator:
             kb_owners=kb_owners,
             settings=settings,
         )
+        from .knowledge_lookup import LOOKUP, GUIDANCE, lookup_config, summarize_event
+
+        lookup_enabled = any(
+            t.get('source') == 'knowledge' and t.get('source_id') == LOOKUP and 'call' in t['operations']
+            for t in resources.get('tools', [])
+        )
+        if lookup_enabled:
+            if binding.runner_config.get('knowledge-auto-retrieve') is False:
+                extra = [*(extra or []), {'role': 'system', 'content': GUIDANCE}]
+            for hints in context['runtime']['metadata'].get('model_contexts', {}).values():
+                if hints.get('supports_tools') is False:
+                    hints['tool_names'] = [LOOKUP]
         prompt_extensions = snapshot_turn_context(
             query_variables if binding.processor_type == 'pipeline' else {}, extra
         )
@@ -468,7 +479,7 @@ class AgentRunOrchestrator:
         context['context']['available_apis']['run_outputs'] = can_register_outputs(
             context.get('delivery') or {}, resources.get('tools', []), publication
         )
-        context['context']['available_apis']['reply_stream'] = hasattr(PluginToRuntimeAction, 'REPLY_STREAM') and any(
+        context['context']['available_apis']['reply_stream'] = any(
             tool.get('tool_name') == 'event_reply' and tool.get('tool_type') == 'platform'
             for tool in resources.get('tools', [])
         )
@@ -629,6 +640,7 @@ class AgentRunOrchestrator:
                 execution_query=execution_query,
                 platform_context=freeze_platform_context(event),
                 editable_knowledge_base_uuids=binding.resource_policy.editable_knowledge_base_uuids,
+                knowledge_config=lookup_config(descriptor, binding.runner_config) if lookup_enabled else None,
                 reply_streams=reply_streams,
                 binding_id=binding.binding_id,
                 processor_type=binding.processor_type,
@@ -654,6 +666,8 @@ class AgentRunOrchestrator:
 
             with journal_deadline(), perf.span('ledger.input', run_id=run_id):
                 await self.journal.write_input(event, run_id, descriptor.id)
+
+            lookup_actions = {}
 
             async def timed_runner_results():
                 agent_id = (binding.agent_id or binding.processor_id) if binding.processor_type == 'agent' else None
@@ -758,6 +772,10 @@ class AgentRunOrchestrator:
                             # disconnect finalization.
                             terminal_usage = usage
 
+                        if lookup_enabled and result_type in ('tool.call.started', 'tool.call.completed'):
+                            result_dict['data'] = summarize_event(
+                                lookup_actions, result_type, result_dict.get('data') or {}
+                            )
                         if result_type == 'tool.call.started':
                             result_data = result_dict.get('data') or {}
                             tool_definition = PLATFORM_TOOLS_BY_NAME.get(result_data.get('tool_name'))

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { AsyncTask } from '@/app/infra/entities/api';
 
 export enum AsyncTaskStatus {
@@ -54,7 +54,7 @@ export function useAsyncTask(
     alreadySuccessRef.current = false;
 
     const interval = setInterval(() => {
-      httpClient
+      backendClient
         .getAsyncTask(taskId)
         .then((res: AsyncTask) => {
           if (res.runtime.done) {

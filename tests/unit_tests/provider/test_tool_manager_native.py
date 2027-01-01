@@ -197,6 +197,18 @@ async def test_tool_manager_rechecks_workspace_entitlement_before_native_invocat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [True, False, None])
+async def test_box_warning_distinguishes_disabled_from_unavailable(enabled):
+    service = SimpleNamespace(enabled=enabled, available=False)
+    logger = Mock()
+    loader = NativeToolLoader(SimpleNamespace(box_service=service, logger=logger))
+    await loader.initialize()
+    assert logger.warning.call_count == int(enabled is not False)
+    assert logger.info.call_count == int(enabled is False)
+    assert await loader.get_tools() == []
+
+
+@pytest.mark.asyncio
 async def test_native_tool_loader_hides_tools_when_box_unavailable():
     loader = NativeToolLoader(SimpleNamespace(box_service=SimpleNamespace(available=False)))
 

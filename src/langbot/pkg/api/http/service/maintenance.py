@@ -5,6 +5,7 @@ import datetime
 import functools
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,9 @@ class MaintenanceService:
 
     def __init__(self, ap: app.Application) -> None:
         self.ap = ap
+        # A restart can safely begin another pass. Never carry a file handle
+        # or an unverified deletion decision across maintenance runs.
+        self._upload_cursors: dict[str, str] = {}
 
     def _max_files_per_run(self) -> int:
         cleanup_cfg = (
@@ -336,7 +340,7 @@ class MaintenanceService:
         return True
 
     async def _cleanup_expired_uploaded_files(self, context: ExecutionContext, retention_days: int) -> int:
-        candidates = await self._expired_uploaded_candidates(context, retention_days, include_paths=True)
+        candidates = await self._expired_uploaded_candidates(context, retention_days, include_paths=True, advance=True)
         if not candidates:
             return 0
         provider = self.ap.storage_mgr.storage_provider
@@ -363,7 +367,7 @@ class MaintenanceService:
         return [item for item in candidates if item['key'] not in protected]
 
     async def _expired_uploaded_candidates(
-        self, context: TenantContext, retention_days: int, *, include_paths: bool = False
+        self, context: TenantContext, retention_days: int, *, include_paths: bool = False, advance: bool = False
     ) -> list[dict[str, Any]]:
         """Apply the same retention and ingestion exclusions to preview and cleanup."""
         if getattr(self.ap.storage_mgr, 'persistent_content', False) is True:
@@ -378,7 +382,31 @@ class MaintenanceService:
             candidates = await self._expired_s3_upload_candidates(context, retention_days)
         else:
             return []
-        return await self._exclude_ingestion_uploads(context, candidates)
+        eligible = await self._exclude_ingestion_uploads(context, candidates)
+        if advance:
+            workspace = require_workspace_uuid(context)
+            if len(candidates) < self._max_files_per_run():
+                # End of the pass. Recheck previously held uploads next time.
+                self._upload_cursors.pop(workspace, None)
+            elif not eligible:
+                # Normal deletions make space for more candidates on the next
+                # pass. Only a full page of protected items needs a cursor.
+                self._upload_cursors[workspace] = candidates[-1]['key']
+        return eligible
+
+    def _upload_prefixes(self, context: TenantContext) -> Iterator[tuple[str, str, str | None]]:
+        """Resume within the current placement's upload roots only."""
+        prefixes = {}
+        for owner in UPLOAD_OWNER_TYPES:
+            prefix = self.ap.storage_mgr.scoped_prefix(context, owner_type=owner)
+            prefixes.setdefault(prefix, owner)
+        cursor = self._upload_cursors.get(require_workspace_uuid(context))
+        start = next((p for p in prefixes if cursor and cursor.startswith(p)), None)
+        for prefix, owner in prefixes.items():
+            if start is not None and prefix != start:
+                continue
+            yield prefix, owner, cursor if start is not None else None
+            start = None
 
     async def _expired_s3_upload_candidates(
         self,
@@ -410,13 +438,9 @@ class MaintenanceService:
         max_candidates = self._max_files_per_run()
         paginator = provider.s3_client.get_paginator('list_objects_v2')
 
-        seen_prefixes: set[str] = set()
-        for owner_type in UPLOAD_OWNER_TYPES:
-            prefix = self.ap.storage_mgr.scoped_prefix(context, owner_type=owner_type)
-            if prefix in seen_prefixes:
-                continue
-            seen_prefixes.add(prefix)
-            for page in paginator.paginate(Bucket=provider.bucket_name, Prefix=prefix):
+        for prefix, owner_type, after in self._upload_prefixes(context):
+            resume = {'StartAfter': after} if after is not None else {}
+            for page in paginator.paginate(Bucket=provider.bucket_name, Prefix=prefix, **resume):
                 for obj in page.get('Contents', []):
                     key = obj.get('Key', '')
                     last_modified = obj.get('LastModified')
@@ -462,15 +486,19 @@ class MaintenanceService:
         cutoff = datetime.datetime.now().timestamp() - retention_days * 86400
         candidates = []
         max_candidates = self._max_files_per_run()
-        seen_roots: set[Path] = set()
-        for owner_type in UPLOAD_OWNER_TYPES:
-            scoped_root = storage_root / self.ap.storage_mgr.scoped_prefix(context, owner_type=owner_type)
-            if scoped_root in seen_roots:
-                continue
-            seen_roots.add(scoped_root)
+        for prefix, _, after in self._upload_prefixes(context):
+            scoped_root = storage_root / prefix
             if not scoped_root.exists():
                 continue
+            if after is not None and not (storage_root / after).is_file():
+                after = None
             for entry in scoped_root.rglob('*'):
+                # Directory enumeration is not lexical. Skip names before the
+                # marker without inspecting their contents or timestamps.
+                if after is not None:
+                    if entry.relative_to(storage_root).as_posix() == after:
+                        after = None
+                    continue
                 if not entry.is_file():
                     continue
                 stat = entry.stat()

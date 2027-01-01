@@ -11,6 +11,7 @@ import math
 import re
 import time
 import typing
+import weakref
 import ipaddress
 from functools import lru_cache
 from urllib.parse import unquote, urlparse
@@ -25,8 +26,7 @@ import anyio
 import httpx
 
 import uuid as uuid_module
-from mcp import ClientSession, StdioServerParameters, types as mcp_types
-from mcp.client.stdio import stdio_client
+from mcp import ClientSession, types as mcp_types
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
@@ -38,6 +38,7 @@ from ....core import app
 from ....core.task_boundary import create_detached_task, run_in_workspace_uow
 from ....api.http.context import ExecutionContext
 from ....api.http.service.tenant import TenantContext, require_workspace_uuid
+from ....workspace.startup import load_cloud_rows
 from ....workspace.errors import WorkspaceError, WorkspaceInvariantError
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
@@ -455,46 +456,15 @@ class RuntimeMCPSession:
         )
 
     async def _init_stdio_python_server(self):
-        # Final transport gate: this must run before both the Box branch and
-        # the backwards-compatible host-stdio branch.  Service/UI checks are
-        # usability guards; this is the execution security boundary.
+        # Enforce the instance policy at execution time, before starting any transport.
         require_stdio_mcp_enabled(self.ap, self.server_config)
-
-        if self._uses_box_stdio():
-            await self._box_stdio_runtime.initialize()
-            return
-
-        # Box is configured but explicitly disabled. Refuse stdio MCP rather
-        # than silently falling through to host-stdio — the operator asked for
-        # the sandbox and the failure mode should be visible. An enabled Box
-        # that is reconnecting is handled above and waits for availability.
-        #
-        # Set ``error_phase = BOX_UNAVAILABLE`` BEFORE raising so the retry
-        # wrapper can distinguish a deliberately disabled Box from an enabled
-        # runtime that is still reconnecting. Keep the message itself short —
-        # the frontend ignores it for this phase.
-        box_service = getattr(self.ap, 'box_service', None)
-        if box_service is not None and not getattr(box_service, 'available', False):
+        if not self._uses_box_stdio():
             self.error_phase = MCPSessionErrorPhase.BOX_UNAVAILABLE
-            if not getattr(box_service, 'enabled', True):
-                raise RuntimeError('box_disabled_in_config')
-            raise RuntimeError('box_unavailable')
-
-        # Legacy: no box_service installed at all (pre-Box dev mode). Fall
-        # through to host-stdio for backward compatibility.
-        server_params = StdioServerParameters(
-            command=self.server_config['command'],
-            args=self.server_config['args'],
-            env=self.server_config['env'],
-        )
-
-        stdio_transport = await self.exit_stack.enter_async_context(stdio_client(server_params))
-
-        stdio, write = stdio_transport
-
-        self.session = await self.exit_stack.enter_async_context(ClientSession(stdio, write))
-
-        await self.session.initialize()
+            if getattr(self.ap, 'box_service', None) is None:
+                raise RuntimeError('box_unavailable')
+            raise RuntimeError('box_disabled_in_config')
+        # An enabled Box may still be reconnecting. Its initializer waits for availability.
+        await self._init_box_stdio_server()
 
     async def _init_box_stdio_server(self):
         await self._box_stdio_runtime.initialize()
@@ -930,9 +900,7 @@ class RuntimeMCPSession:
                                 self._stop_for_stale_execution(fence_error)
                                 return
                             continue
-                        # Explicitly disabled Box is a deliberate refusal, not a
-                        # transient failure. Surface it immediately without log
-                        # spam or a misleading "Failed after N attempts" message.
+                        # A missing or disabled Box cannot recover via a transport retry.
                         self.retry_count = attempt + 1
                         self.status = MCPSessionStatus.ERROR
                         self.error_message = str(e)
@@ -1838,6 +1806,26 @@ def _execution_context_from_query(query: pipeline_query.Query) -> ExecutionConte
 _task_mcp_sessions = contextvars.ContextVar('task_mcp_sessions', default=None)
 
 
+class MCPHostUpdate:
+    """A pending configuration change, from selection through session startup."""
+
+    def __init__(self):
+        self.current = True
+        self.task: asyncio.Task | None = None
+
+    def supersede(self) -> None:
+        self.current = False
+        if self.task is not None:
+            self.task.cancel()
+
+    def track(self, task: asyncio.Task) -> None:
+        self.task = task
+        task.add_done_callback(self._finished)
+
+    def _finished(self, task: asyncio.Task) -> None:
+        self.task = None
+
+
 class MCPLoader(loader.ToolLoader):
     """MCP 工具加载器。
 
@@ -1851,6 +1839,11 @@ class MCPLoader(loader.ToolLoader):
     def __init__(self, ap: app.Application):
         super().__init__(ap)
         self.sessions = {}
+        # A caller or its pending task owns the update. Completed edits and deleted
+        # servers must not leave permanent entries in a long-running workspace.
+        self._host_updates: weakref.WeakValueDictionary[tuple[str, str, int, str], MCPHostUpdate] = (
+            weakref.WeakValueDictionary()
+        )
         self._task_sessions_by_query: dict[tuple, list[RuntimeMCPSession]] = {}
         self._hosted_mcp_tasks = []
         self._hosted_mcp_tasks_by_scope: dict[
@@ -2120,16 +2113,29 @@ class MCPLoader(loader.ToolLoader):
                 if isinstance(result, BaseException):
                     self.ap.logger.error(f'Error shutting down MCP session {session.server_name}: {result}')
 
+    def begin_server_change(self, context: TenantContext, server_uuid: str) -> MCPHostUpdate:
+        key = (*self._scope_key(context), server_uuid)
+        previous = self._host_updates.get(key)
+        if previous is not None:
+            previous.supersede()
+        update = MCPHostUpdate()
+        self._host_updates[key] = update
+        return update
+
     async def _host_server_configs_bounded(
         self,
         server_configs: typing.Sequence[tuple[ExecutionContext, dict],],
+        updates: typing.Sequence[MCPHostUpdate] | None = None,
     ) -> None:
         """Create at most one lifecycle batch of MCP host tasks at a time."""
 
         for offset in range(0, len(server_configs), self._lifecycle_concurrency):
             batch = server_configs[offset : offset + self._lifecycle_concurrency]
             tasks: list[asyncio.Task] = []
-            for execution_context, config in batch:
+            for index, (execution_context, config) in enumerate(batch, offset):
+                update = updates[index] if updates is not None else None
+                if update is not None and not update.current:
+                    continue
                 task = create_detached_task(
                     self.host_mcp_server(execution_context, config),
                     after_commit_manager=getattr(
@@ -2139,6 +2145,8 @@ class MCPLoader(loader.ToolLoader):
                     ),
                     workspace_uuid=execution_context.workspace_uuid,
                 )
+                if update is not None:
+                    update.track(task)
                 tasks.append(task)
                 try:
                     self.track_hosted_task(task, execution_context)
@@ -2175,6 +2183,7 @@ class MCPLoader(loader.ToolLoader):
         await self._reset_runtime_state()
 
         pending_hosts: list[tuple[ExecutionContext, dict]] = []
+        updates: list[MCPHostUpdate] = []
 
         async def queue_server(binding, server) -> None:
             config = self.ap.persistence_mgr.serialize_model(
@@ -2201,22 +2210,16 @@ class MCPLoader(loader.ToolLoader):
                 )
                 return
             pending_hosts.append((execution_context, config))
+            updates.append(self.begin_server_change(execution_context, server.uuid))
 
-        list_bindings = getattr(self.ap.workspace_service, 'list_active_execution_bindings', None)
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
         cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
         if cloud_runtime:
-            if not callable(list_bindings) or not callable(tenant_uow):
-                raise RuntimeError('Cloud MCP loading requires explicit instance discovery and tenant UoWs')
-            for binding in await list_bindings():
-                async with tenant_uow(binding.workspace_uuid):
-                    result = await self.ap.persistence_mgr.execute_async(
-                        sqlalchemy.select(persistence_mcp.MCPServer)
-                        .where(persistence_mcp.MCPServer.workspace_uuid == binding.workspace_uuid)
-                        .order_by(persistence_mcp.MCPServer.uuid)
-                    )
-                    for server in result.all():
-                        await queue_server(binding, server)
+
+            async def consume(binding, rows):
+                for server in rows:
+                    await queue_server(binding, server)
+
+            await load_cloud_rows(self.ap, persistence_mcp.MCPServer, consume)
         else:
             # Compatibility path for isolated loader tests and older embedders.
             result = await self.ap.persistence_mgr.execute_async(sqlalchemy.select(persistence_mcp.MCPServer))
@@ -2225,7 +2228,7 @@ class MCPLoader(loader.ToolLoader):
 
         if pending_hosts:
             dispatch_task = create_detached_task(
-                self._host_server_configs_bounded(pending_hosts),
+                self._host_server_configs_bounded(pending_hosts, updates),
                 after_commit_manager=getattr(self.ap, 'persistence_mgr', None),
             )
             self._track_host_dispatch_task(dispatch_task)
@@ -2968,11 +2971,14 @@ class MCPLoader(loader.ToolLoader):
 
     async def remove_mcp_server(self, context: TenantContext, server_name: str):
         """移除 MCP 服务器"""
-        await self._assert_execution_active(context)
         key = self._session_key(context, server_name)
-        if key not in self.sessions:
+        selected = self.sessions.get(key)
+        await self._assert_execution_active(context)
+        if selected is None:
             self.ap.logger.warning(f'MCP server {server_name} not found in sessions, skipping removal')
             return
+        if self.sessions.get(key) is not selected:
+            return  # A different server acquired this name during the placement check.
 
         session = self._pop_session(context, server_name)
         if session is None:

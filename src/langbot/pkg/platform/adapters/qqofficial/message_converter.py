@@ -110,6 +110,14 @@ class QQOfficialMessageConverter(abstract_platform_adapter.AbstractMessageConver
         if event.is_at_bot:
             components.append(platform_message.At(target=event.get('bot_account_id') or 'justbot'))
 
+        if event.quoted_message:
+            content = event.quoted_message['content']
+            origin = parse_qqofficial_face_components(content) if content else []
+            origin.extend(await qqofficial_attachments(event.quoted_message['images']))
+            components.append(
+                platform_message.Quote(id=event.quoted_message['id'], origin=platform_message.MessageChain(origin))
+            )
+
         components.extend(await qqofficial_attachments(event.attachment_items))
 
         if event.content:

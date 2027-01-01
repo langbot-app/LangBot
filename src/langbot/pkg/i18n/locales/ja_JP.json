@@ -165,7 +165,6 @@
   "This edition supports one Workspace per instance": "このエディションではインスタンスごとにワークスペースは1つです",
   "Cloud Workspaces are created by the SaaS control plane": "クラウドのワークスペースは SaaS 管理画面で作成します",
   "Login with your LangBot Account to accept this invitation": "招待を承諾するには LangBot アカウントでログインしてください",
-  "RAG migration is not needed": "RAG の移行は不要です",
   "New Agent": "新しい Agent",
   "New Chat": "新しいチャット",
   "Provider {provider} does not support {model_type} models": "プロバイダー {provider} は {model_type} モデルに対応していません",

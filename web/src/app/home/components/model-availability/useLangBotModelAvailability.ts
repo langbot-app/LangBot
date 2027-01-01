@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { LangBotModelAvailabilityItem } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 const CACHE_TTL_MS = 60_000;
 
@@ -16,7 +16,7 @@ async function loadMetadata(): Promise<ModelMetadataMap> {
   }
   if (pendingRequest) return pendingRequest;
 
-  pendingRequest = httpClient
+  pendingRequest = backendClient
     .getLangBotModelAvailability()
     .then((response) => {
       const next: ModelMetadataMap = {};

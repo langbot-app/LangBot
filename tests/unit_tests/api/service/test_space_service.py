@@ -1,1094 +1,308 @@
-"""
-Unit tests for SpaceService.
-
-Tests LangBot Space API interactions including:
-- OAuth URL generation
-- Token exchange and refresh
-- User info retrieval
-- Credits caching
-- Model listing
-
-Source: src/langbot/pkg/api/http/service/space.py
-"""
-
-from __future__ import annotations
+"""Space contracts at the HTTP boundary, with real account and catalog persistence."""
 
 from collections import OrderedDict
-import json
-import sqlalchemy
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
+import aiohttp
 import pytest
-from unittest.mock import AsyncMock, Mock, patch, MagicMock
-from types import SimpleNamespace
-import datetime
-import time
+import sqlalchemy as sa
+from aiohttp import test_utils, web
+from sqlalchemy.ext.asyncio import create_async_engine
 
-from langbot.pkg.api.http.service.space import SpaceService
-from langbot.pkg.entity.persistence.user import User
+from langbot.pkg.core import app as app  # Load the service in the normal Core startup order.
+from langbot.pkg.api.http.service import space
 from langbot.pkg.entity.persistence.model import LLMModel, ModelProvider
-from langbot.pkg.utils import constants
-
-
-pytestmark = pytest.mark.asyncio
-
-
-def _set_response_body(response: MagicMock, body: dict | str) -> None:
-    """Configure an aiohttp-like streaming body on an HTTP response mock."""
-
-    raw_body = body.encode() if isinstance(body, str) else json.dumps(body).encode()
-
-    class Content:
-        async def iter_chunked(self, _chunk_size: int):
-            midpoint = max(len(raw_body) // 2, 1)
-            yield raw_body[:midpoint]
-            if midpoint < len(raw_body):
-                yield raw_body[midpoint:]
-
-    response.headers = {}
-    response.content = Content()
-    response.charset = 'utf-8'
-
-
-def _create_mock_user(
-    email: str = 'test@example.com',
-    account_type: str = 'space',
-    space_account_uuid: str = 'space-uuid-123',
-    space_access_token: str = 'access_token_123',
-    space_refresh_token: str = 'refresh_token_123',
-    space_access_token_expires_at: datetime.datetime = None,
-) -> Mock:
-    """Helper to create mock User entity."""
-    user = Mock(spec=User)
-    user.user = email
-    user.account_type = account_type
-    user.space_account_uuid = space_account_uuid
-    user.space_access_token = space_access_token
-    user.space_refresh_token = space_refresh_token
-    user.space_access_token_expires_at = space_access_token_expires_at
-    return user
-
-
-def _create_mock_result(items: list = None, first_item=None):
-    """Create mock result object for persistence queries."""
-    result = Mock()
-    result.all = Mock(return_value=items or [])
-    result.first = Mock(return_value=first_item)
-    return result
-
-
-class TestSpaceServiceGetOAuthAuthorizeUrl:
-    """Tests for get_oauth_authorize_url method."""
-
-    def test_get_oauth_authorize_url_basic(self):
-        """Returns OAuth URL with redirect_uri."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {
-            'space': {
-                'oauth_authorize_url': 'https://space.langbot.app/auth/authorize',
-            }
-        }
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = service.get_oauth_authorize_url('http://localhost/callback')
-
-        # Verify
-        query = parse_qs(urlsplit(result).query)
-        assert query['redirect_uri'] == ['http://localhost/callback']
-        assert query['code_contract'] == ['redirect-v1']
-        assert 'https://space.langbot.app/auth/authorize' in result
-
-    def test_get_oauth_authorize_url_with_state(self):
-        """Returns OAuth URL with redirect_uri and state."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {
-            'space': {
-                'oauth_authorize_url': 'https://space.langbot.app/auth/authorize',
-            }
-        }
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = service.get_oauth_authorize_url('http://localhost/callback', state='random_state')
-
-        # Verify
-        params = parse_qs(urlsplit(result).query)
-        assert params['redirect_uri'] == ['http://localhost/callback']
-        assert params['state'] == ['random_state']
-
-    def test_get_oauth_authorize_url_default_config(self):
-        """Uses default OAuth URL when config not set."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = service.get_oauth_authorize_url('http://localhost/callback')
-
-        # Verify - uses default URL
-        assert 'https://space.langbot.app/auth/authorize' in result
-
-
-class TestSpaceServiceGetUserByEmail:
-    """Tests for _get_user_by_email internal method."""
-
-    async def test_get_user_by_email_found(self):
-        """Returns user when found."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        mock_user = _create_mock_user(email='found@example.com')
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service._get_user_by_email('found@example.com')
-
-        # Verify
-        assert result is not None
-        assert result.user == 'found@example.com'
-        statement = ap.persistence_mgr.execute_async.await_args.args[0]
-        assert statement.whereclause.compare(User.user == 'found@example.com')
-
-    async def test_get_user_by_email_not_found(self):
-        """Returns None when user not found."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        mock_result = _create_mock_result([])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service._get_user_by_email('notfound@example.com')
-
-        # Verify
-        assert result is None
-
-
-class TestSpaceServiceEnsureValidToken:
-    """Tests for _ensure_valid_token internal method."""
-
-    async def test_ensure_valid_token_user_not_found(self):
-        """Returns None when user not found."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        mock_result = _create_mock_result([])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service._ensure_valid_token('notfound@example.com')
-
-        # Verify
-        assert result is None
-
-    async def test_ensure_valid_token_not_space_account(self):
-        """Returns None when user is not a space account."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        mock_user = _create_mock_user(email='local@example.com', account_type='local')
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service._ensure_valid_token('local@example.com')
-
-        # Verify
-        assert result is None
-
-    async def test_ensure_valid_token_no_access_token(self):
-        """Returns None when user has no access token."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        mock_user = _create_mock_user(space_access_token=None)
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service._ensure_valid_token('test@example.com')
-
-        # Verify
-        assert result is None
-
-    async def test_ensure_valid_token_valid_token(self):
-        """Returns valid access token when not expired."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        # Token expires in 1 hour (valid)
-        mock_user = _create_mock_user(
-            space_access_token='valid_token',
-            space_access_token_expires_at=datetime.datetime.now() + datetime.timedelta(hours=1),
-        )
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service._ensure_valid_token('test@example.com')
-
-        # Verify
-        assert result == 'valid_token'
-
-    async def test_ensure_valid_token_expired_no_refresh(self):
-        """Returns None when token expired and no refresh token."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        # Token expired 1 hour ago
-        mock_user = _create_mock_user(
-            space_access_token='expired_token',
-            space_refresh_token=None,
-            space_access_token_expires_at=datetime.datetime.now() - datetime.timedelta(hours=1),
-        )
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service._ensure_valid_token('test@example.com')
-
-        # Verify
-        assert result is None
-
-
-class TestSpaceServiceGetCredits:
-    """Tests for get_credits method."""
-
-    async def test_get_credits_no_user(self):
-        """Returns None when user not found."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-        ap.persistence_mgr = SimpleNamespace()
-        mock_result = _create_mock_result([])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service.get_credits('notfound@example.com')
-
-        # Verify
-        assert result is None
-
-    async def test_get_credits_returns_cached_value(self):
-        """Returns cached credits without API call."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-        ap.persistence_mgr = SimpleNamespace()
-        mock_result = _create_mock_result([])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Pre-populate cache
-        service._credits_cache = {'cached@example.com': (100, time.time())}
-
-        # Execute
-        result = await service.get_credits('cached@example.com')
-
-        # Verify - returns cached value without API call
-        assert result == 100
-
-    async def test_cached_credit_lookup_does_not_scan_all_users(self):
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace(data={})
-        ap.persistence_mgr = SimpleNamespace()
-        service = SpaceService(ap)
-
-        class AtMostOneStepOrderedDict(OrderedDict):
-            def __iter__(self):
-                iterator = super().__iter__()
-                yielded = False
-
-                def next_entry():
-                    nonlocal yielded
-                    if yielded:
-                        raise AssertionError('credits cache scanned all users')
-                    yielded = True
-                    return next(iterator)
-
-                class AtMostOneStepIterator:
-                    def __iter__(self):
-                        return self
-
-                    def __next__(self):
-                        return next_entry()
-
-                return AtMostOneStepIterator()
-
-        now = time.time()
-        service._credits_cache = AtMostOneStepOrderedDict(
-            (f'user-{index}@example.com', (index, now)) for index in range(512)
-        )
-
-        assert await service.get_credits('user-511@example.com') == 511
-
-    async def test_get_credits_cache_expired_refreshes(self):
-        """Refreshes expired cache."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-        ap.persistence_mgr = SimpleNamespace()
-
-        mock_user = _create_mock_user(
-            space_access_token='valid_token',
-            space_access_token_expires_at=datetime.datetime.now() + datetime.timedelta(hours=1),
-        )
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Pre-populate expired cache (70 seconds ago, past 60s TTL)
-        service._credits_cache = {'test@example.com': (50, time.time() - 70)}
-
-        # Mock get_user_info to return new credits
-        service.get_user_info = AsyncMock(return_value={'credits': 200})
-
-        # Execute
-        result = await service.get_credits('test@example.com')
-
-        # Verify - cache was refreshed
-        assert result == 200
-        assert service._credits_cache['test@example.com'][0] == 200
-
-    async def test_get_credits_force_refresh(self):
-        """Force refresh ignores cache."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-        ap.persistence_mgr = SimpleNamespace()
-
-        mock_user = _create_mock_user(
-            space_access_token='valid_token',
-            space_access_token_expires_at=datetime.datetime.now() + datetime.timedelta(hours=1),
-        )
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Pre-populate cache
-        service._credits_cache = {'test@example.com': (100, time.time())}
-
-        # Mock get_user_info to return new credits
-        service.get_user_info = AsyncMock(return_value={'credits': 300})
-
-        # Execute with force_refresh=True
-        result = await service.get_credits('test@example.com', force_refresh=True)
-
-        # Verify - fresh value returned
-        assert result == 300
-
-    async def test_get_credits_returns_cached_on_exception(self):
-        """Returns cached fallback value when API fails."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-        ap.persistence_mgr = SimpleNamespace()
-
-        mock_user = _create_mock_user(
-            space_access_token='valid_token',
-            space_access_token_expires_at=datetime.datetime.now() + datetime.timedelta(hours=1),
-        )
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Pre-populate expired cache - will try to refresh and fail
-        service._credits_cache = {'test@example.com': (150, time.time() - 70)}
-
-        # Mock get_user_info to raise exception
-        service.get_user_info = AsyncMock(side_effect=Exception('API Error'))
-
-        # Execute - should return cached fallback value (even though expired)
-        result = await service.get_credits('test@example.com')
-
-        # Verify - returns cached fallback value (150) because API failed
-        assert result == 150
-
-
-class TestSpaceServiceRefreshToken:
-    """Tests for refresh_token method."""
-
-    async def test_refresh_token_success(self):
-        """Refreshes token successfully."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response
-        mock_response = MagicMock()
-        mock_response.status = 200
-        mock_response.json = AsyncMock(
-            return_value={
-                'code': 0,
-                'data': {
-                    'access_token': 'new_access_token',
-                    'refresh_token': 'new_refresh_token',
-                    'expires_in': 3600,
-                },
-            }
-        )
-        _set_response_body(mock_response, mock_response.json.return_value)
-
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.post = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
-
-            # Use async context manager mock
-            mock_session_obj.post.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.post.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            # Execute
-            result = await service.refresh_token('old_refresh_token')
-
-        # Verify
-        assert result['access_token'] == 'new_access_token'
-        mock_session_obj.post.assert_called_once_with(
-            'https://space.langbot.app/api/v1/accounts/token/refresh', json={'refresh_token': 'old_refresh_token'}
-        )
-
-    async def test_refresh_token_api_error(self):
-        """Raises ValueError on API error."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response with error
-        mock_response = MagicMock()
-        mock_response.status = 200
-        mock_response.json = AsyncMock(
-            return_value={
-                'code': 1,
-                'msg': 'Invalid refresh token',
-            }
-        )
-        mock_response.text = AsyncMock(return_value='{"code":1,"msg":"Invalid refresh token"}')
-        _set_response_body(mock_response, mock_response.json.return_value)
-
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.post = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
-
-            mock_session_obj.post.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.post.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            # Execute & Verify
-            with pytest.raises(ValueError, match='Failed to refresh token'):
-                await service.refresh_token('invalid_refresh_token')
-
-    async def test_refresh_token_http_error(self):
-        """Raises ValueError on HTTP error."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response with error status
-        mock_response = MagicMock()
-        mock_response.status = 500
-        mock_response.text = AsyncMock(return_value='Internal Server Error')
-        _set_response_body(mock_response, mock_response.text.return_value)
-
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.post = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
-
-            mock_session_obj.post.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.post.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            # Execute & Verify
-            with pytest.raises(ValueError, match='Failed to refresh token'):
-                await service.refresh_token('refresh_token')
-
-
-class TestSpaceServiceExchangeOAuthCode:
-    """Tests for exchange_oauth_code method."""
-
-    async def test_exchange_oauth_code_success(self):
-        """Exchanges OAuth code successfully."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response
-        mock_response = MagicMock()
-        mock_response.status = 200
-        mock_response.json = AsyncMock(
-            return_value={
-                'code': 0,
-                'data': {
-                    'access_token': 'new_access_token',
-                    'refresh_token': 'new_refresh_token',
-                    'expires_in': 3600,
-                },
-            }
-        )
-        _set_response_body(mock_response, mock_response.json.return_value)
-
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.post = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
-
-            mock_session_obj.post.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.post.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            # Execute
-            result = await service.exchange_oauth_code(
-                'auth_code',
-                ['workspace-1'],
-                {'workspace-1': 1_700_000_000},
-                redirect_uri='https://oss.example/auth/space/callback',
+from langbot.pkg.entity.persistence.user import User
+from langbot.pkg.persistence.mgr import PersistenceManager
+from langbot.pkg.utils import constants, httpclient
+
+
+ACCOUNT = 'member@example.invalid'
+OTHER = 'other@example.invalid'
+CALLBACK = 'https://client.example.invalid/return?a=1&b=2'
+BEST = dict(uuid='upstream', model_id='best', category='chat', provider='catalog', status='active')
+NEXT = dict(BEST, uuid='second', model_id='fallback')
+CONTEXT = SimpleNamespace(
+    instance_uuid='instance', workspace_uuid='selected', placement_generation=7, principal=None, entitlement_revision=0
+)
+
+
+class Peer:
+    """A loopback Space endpoint. Keep request evidence independent of the client's call signature."""
+
+    def __init__(self):
+        self.replies = {}
+        self.requests = []
+
+    def reply(self, path, data=None, *, error=None, status=200):
+        self.replies['/api/v1/' + path] = (status, {'code': 1 if error else 0, 'msg': error, 'data': data})
+
+    async def handle(self, request):
+        self.requests.append(
+            SimpleNamespace(
+                path=request.path,
+                method=request.method,
+                query=dict(request.query),
+                body=await request.json() if request.can_read_body else None,
+                authorization=request.headers.get('Authorization'),
             )
-
-        # Verify
-        assert result['access_token'] == 'new_access_token'
-        assert mock_session_obj.post.call_args.kwargs['json'] == {
-            'code': 'auth_code',
-            'redirect_uri': 'https://oss.example/auth/space/callback',
-            'instance_id': constants.instance_id,
-            'workspace_uuids': ['workspace-1'],
-            'workspace_created_ats': {'workspace-1': 1_700_000_000},
-        }
-
-    async def test_exchange_oauth_code_api_error(self):
-        """Raises ValueError on API error."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response with error
-        mock_response = MagicMock()
-        mock_response.status = 200
-        mock_response.json = AsyncMock(return_value={'code': 1, 'msg': 'Invalid code'})
-        mock_response.text = AsyncMock(return_value='{"code":1,"msg":"Invalid code"}')
-        _set_response_body(mock_response, mock_response.json.return_value)
-
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.post = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
-
-            mock_session_obj.post.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.post.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            # Execute & Verify
-            with pytest.raises(ValueError, match='Failed to exchange OAuth code'):
-                await service.exchange_oauth_code('invalid_code')
-
-
-class TestSpaceServiceGetUserInfoRaw:
-    """Tests for get_user_info_raw method."""
-
-    async def test_get_user_info_raw_success(self):
-        """Gets user info successfully."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response
-        mock_response = MagicMock()
-        mock_response.status = 200
-        mock_response.json = AsyncMock(
-            return_value={
-                'code': 0,
-                'data': {
-                    'email': 'test@example.com',
-                    'credits': 100,
-                },
-            }
         )
-        _set_response_body(mock_response, mock_response.json.return_value)
+        if request.path not in self.replies:
+            raise web.HTTPNotFound()
+        status, payload = self.replies[request.path]
+        if status != 200:
+            return web.Response(status=status, text=payload['msg'])
+        if callable(payload['data']):
+            payload = dict(payload, data=payload['data'](request))
+        return web.json_response(payload)
 
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.get = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
 
-            mock_session_obj.get.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.get.return_value.__aexit__ = AsyncMock(return_value=None)
+@pytest.fixture
+def peer():
+    return Peer()
 
-            # Execute
-            result = await service.get_user_info_raw('access_token')
 
-        # Verify
-        assert result['email'] == 'test@example.com'
-        assert result['credits'] == 100
-        mock_session_obj.get.assert_called_once_with(
-            'https://space.langbot.app/api/v1/accounts/me', headers={'Authorization': 'Bearer access_token'}
+@pytest.fixture
+async def service(peer, monkeypatch):
+    api = web.Application()
+    api.router.add_route('*', '/{path:.*}', peer.handle)
+    async with test_utils.TestServer(api, host='127.0.0.1') as server, aiohttp.ClientSession() as client:
+        monkeypatch.setattr(httpclient, 'get_session', lambda: client)
+        monkeypatch.setattr(constants, 'instance_id', 'instance')
+        config = {'space': {'url': str(server.make_url('')).rstrip('/')}}
+        application = SimpleNamespace(instance_config=SimpleNamespace(data=config))
+        engine = create_async_engine('sqlite+aiosqlite://')
+        db = application.persistence_mgr = PersistenceManager(application)
+        db.db = SimpleNamespace(get_engine=lambda: engine)
+        try:
+            async with engine.begin() as conn:
+                for entity in (User, ModelProvider, LLMModel):
+                    await conn.run_sync(entity.__table__.create)
+            yield space.SpaceService(application)
+        finally:
+            await engine.dispose()
+
+
+async def account(service, email=ACCOUNT, *, kind='space', access='current', refresh=None, expires=None):
+    await service.ap.persistence_mgr.execute_async(
+        sa.insert(User).values(
+            user=email,
+            normalized_email=email,
+            password='',
+            account_type=kind,
+            space_access_token=access,
+            space_refresh_token=refresh,
+            space_access_token_expires_at=expires,
         )
-
-    async def test_get_user_info_raw_api_error(self):
-        """Raises ValueError on API error."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response with error
-        mock_response = MagicMock()
-        mock_response.status = 200
-        mock_response.json = AsyncMock(return_value={'code': 1, 'msg': 'Unauthorized'})
-        mock_response.text = AsyncMock(return_value='{"code":1,"msg":"Unauthorized"}')
-        _set_response_body(mock_response, mock_response.json.return_value)
-
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.get = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
-
-            mock_session_obj.get.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.get.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            # Execute & Verify
-            with pytest.raises(ValueError, match='Failed to get user info'):
-                await service.get_user_info_raw('invalid_token')
-
-
-class TestSpaceServiceGetUserInfo:
-    """Tests for get_user_info method (with token validation)."""
-
-    async def test_get_user_info_no_token(self):
-        """Returns None when no valid token."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-        ap.persistence_mgr = SimpleNamespace()
-        mock_result = _create_mock_result([])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Execute
-        result = await service.get_user_info('notfound@example.com')
-
-        # Verify
-        assert result is None
-
-    async def test_get_user_info_with_valid_token(self):
-        """Returns user info with valid token."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-        ap.persistence_mgr = SimpleNamespace()
-
-        mock_user = _create_mock_user(
-            space_access_token='valid_token',
-            space_access_token_expires_at=datetime.datetime.now() + datetime.timedelta(hours=1),
-        )
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Mock get_user_info_raw
-        service.get_user_info_raw = AsyncMock(return_value={'email': 'test@example.com', 'credits': 100})
-
-        # Execute
-        result = await service.get_user_info('test@example.com')
-
-        # Verify
-        assert result == {'email': 'test@example.com', 'credits': 100}
-        service.get_user_info_raw.assert_awaited_once_with('valid_token')
-
-
-class TestSpaceServiceGetModels:
-    """Tests for get_models method."""
-
-    async def test_get_models_success(self):
-        """Gets models successfully."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response with proper model data matching SpaceModel schema
-        mock_response = MagicMock()
-        mock_response.status = 200
-        mock_response.json = AsyncMock(
-            return_value={
-                'code': 0,
-                'data': {
-                    'models': [
-                        {
-                            'uuid': 'uuid-1',
-                            'model_id': 'model-1',
-                            'provider': 'provider-1',
-                            'category': 'chat',
-                            'status': 'active',
-                        },
-                        {
-                            'uuid': 'uuid-2',
-                            'model_id': 'model-2',
-                            'provider': 'provider-2',
-                            'category': 'rerank',
-                            'status': 'active',
-                        },
-                    ]
-                },
-            }
-        )
-        _set_response_body(mock_response, mock_response.json.return_value)
-
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.get = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
-
-            mock_session_obj.get.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.get.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            # Execute
-            result = await service.get_models()
-
-        # Verify
-        assert len(result) == 2
-        assert result[1].category == 'rerank'
-
-    async def test_get_models_api_error(self):
-        """Raises ValueError on API error."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-
-        service = SpaceService(ap)
-
-        # Mock HTTP response with error
-        mock_response = MagicMock()
-        mock_response.status = 200
-        mock_response.json = AsyncMock(return_value={'code': 1, 'msg': 'Unauthorized'})
-        mock_response.text = AsyncMock(return_value='{"code":1,"msg":"Unauthorized"}')
-        _set_response_body(mock_response, mock_response.json.return_value)
-
-        with patch('langbot.pkg.api.http.service.space.httpclient.get_session') as mock_session:
-            mock_session_obj = MagicMock()
-            mock_session_obj.get = MagicMock(return_value=mock_response)
-            mock_session.return_value = mock_session_obj
-
-            mock_session_obj.get.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            mock_session_obj.get.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            # Execute & Verify
-            with pytest.raises(ValueError, match='Failed to get models'):
-                await service.get_models()
-
-
-class TestSpaceServiceGetModelSelection:
-    """Tests for availability-ranked model selection."""
-
-    @pytest.mark.parametrize(
-        'response_shape', ['direct', 'models-envelope', 'availability-wrapper', 'legacy-flat-wrapper']
     )
-    async def test_preserves_selection_order_and_category_query(self, response_shape):
-        ap = SimpleNamespace(instance_config=SimpleNamespace(data={}))
-        service = SpaceService(ap)
-        models = [
-            {
-                'uuid': 'best-model',
-                'model_id': 'best-chat-model',
-                'listed_at': '2026-09-09T19:00:00.000929Z',
-                'provider': 'provider-1',
-                'category': 'chat',
-                'status': 'active',
-            },
-            {
-                'uuid': 'fallback-model',
-                'model_id': 'fallback-chat-model',
-                'provider': 'provider-2',
-                'category': 'chat',
-                'status': 'active',
-            },
-        ]
-        if response_shape == 'models-envelope':
-            data = {'models': models}
-        elif response_shape == 'availability-wrapper':
-            data = [
-                {
-                    'model': model,
-                    'availability': {
-                        'up': True,
-                        'last_probed_at': '2026-09-11T12:01:18Z',
-                        'latency_ms': index + 10,
-                        'http_code': 200,
-                    },
-                }
-                for index, model in enumerate(models)
-            ]
-        elif response_shape == 'legacy-flat-wrapper':
-            data = [{'model': model, 'latency_ms': index + 10, 'http_code': 200} for index, model in enumerate(models)]
-        else:
-            data = models
-        payload = {'code': 0, 'data': data}
-        mock_response = MagicMock(status=200)
 
-        with (
-            patch('langbot.pkg.api.http.service.space.httpclient.get_session') as get_session,
-            patch(
-                'langbot.pkg.api.http.service.space.httpclient.read_json_limited',
-                new=AsyncMock(return_value=payload),
-            ),
-        ):
-            session = MagicMock()
-            session.get.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            session.get.return_value.__aexit__ = AsyncMock(return_value=None)
-            get_session.return_value = session
 
-            result = await service.get_model_selection('chat')
+def test_authorize_url_preserves_redirect_and_optional_state():
+    config = {}
+    service = space.SpaceService(SimpleNamespace(instance_config=SimpleNamespace(data=config)))
+    url = urlsplit(service.get_oauth_authorize_url(CALLBACK))
+    assert url._replace(query='').geturl() == 'https://space.langbot.app/auth/authorize'
+    assert parse_qs(url.query) == {'redirect_uri': [CALLBACK], 'code_contract': ['redirect-v1']}
 
-        assert [model.uuid for model in result] == ['best-model', 'fallback-model']
-        assert result[0].model_dump()['listed_at'] == '2026-09-09T19:00:00.000929Z'
-        assert result[1].listed_at is None
-        if response_shape == 'availability-wrapper':
-            assert result[0].availability.up is True
-            assert result[0].availability.last_probed_at == '2026-09-11T12:01:18Z'
-            assert result[0].availability.latency_ms == 10
-        session.get.assert_called_once_with(
-            'https://space.langbot.app/api/v1/models/selection',
-            params={'category': 'chat'},
+    custom = 'https://custom.example.invalid/authorize'
+    config['space'] = {'oauth_authorize_url': custom}
+    customized = space.SpaceService(SimpleNamespace(instance_config=SimpleNamespace(data=config)))
+    url = urlsplit(customized.get_oauth_authorize_url(CALLBACK, state='a+b&c'))
+    assert url._replace(query='').geturl() == custom
+    assert parse_qs(url.query) == {'redirect_uri': [CALLBACK], 'code_contract': ['redirect-v1'], 'state': ['a+b&c']}
+
+
+@pytest.mark.parametrize('workspaces', [[], ['selected']])
+async def test_oauth_exchange_sends_explicit_workspace_binding(service, peer, workspaces):
+    peer.reply('accounts/oauth/token', {'access_token': 'issued'})
+    created = {key: 1700000000 for key in workspaces}
+    result = await service.exchange_oauth_code('fixture', workspaces or None, created or None, redirect_uri=CALLBACK)
+    assert result == {'access_token': 'issued'}
+    (request,) = peer.requests
+    assert request.method == 'POST'
+    assert request.body == {
+        'code': 'fixture',
+        'redirect_uri': CALLBACK,
+        'instance_id': 'instance',
+        'workspace_uuids': workspaces,
+        'workspace_created_ats': created,
+    }
+
+
+@pytest.mark.parametrize(
+    'method, args, endpoint, status',
+    [
+        ('exchange_oauth_code', ('fixture',), 'accounts/oauth/token', 200),
+        ('refresh_token', ('fixture',), 'accounts/token/refresh', 200),
+        ('refresh_token', ('fixture',), 'accounts/token/refresh', 503),
+        ('get_user_info_raw', ('fixture',), 'accounts/me', 200),
+        ('get_models', (), 'models', 200),
+    ],
+)
+async def test_api_and_http_failures_preserve_the_space_message(service, peer, method, args, endpoint, status):
+    peer.reply(endpoint, error='catalog unavailable', status=status)
+    with pytest.raises(ValueError, match='catalog unavailable'):
+        await getattr(service, method)(*args)
+
+
+async def test_unavailable_accounts_skip_profile_and_credit_requests(service, peer):
+    await account(service, kind='local')
+    await account(service, OTHER, access=None)
+    await account(service, 'expired@example.invalid', expires=datetime.now() - timedelta(minutes=1))
+    for email in (ACCOUNT, OTHER, 'expired@example.invalid', 'missing@example.invalid'):
+        assert await service.get_valid_access_token(email) is None
+        assert await service.get_user_info(email) is None
+        assert await service.get_credits(email) is None
+    assert not peer.requests
+
+
+async def test_refresh_before_expiry_persists_for_only_the_requested_account(service, peer):
+    await account(service, OTHER, access='other', expires=datetime.now() + timedelta(hours=1))
+    await account(service, refresh='renew', expires=datetime.now() + timedelta(seconds=30))
+    peer.reply('accounts/token/refresh', {'access_token': 'renewed', 'expires_in': 3600})
+    peer.reply('accounts/me', {'email': ACCOUNT, 'credits': 150})
+    assert await service.get_user_info(ACCOUNT) == {'email': ACCOUNT, 'credits': 150}
+
+    reopened = space.SpaceService(service.ap)
+    assert await reopened.get_valid_access_token(ACCOUNT) == 'renewed'
+    assert await reopened.get_valid_access_token(OTHER) == 'other'
+    assert len(peer.requests) == 2
+    renewed, profile = peer.requests
+    assert (renewed.method, renewed.body) == ('POST', {'refresh_token': 'renew'})
+    assert (profile.method, profile.authorization) == ('GET', 'Bearer renewed')
+
+
+async def test_credits_are_cached_per_account_with_forced_and_expired_refresh(service, peer, monkeypatch):
+    now = 1000
+    monkeypatch.setattr(space, 'time', SimpleNamespace(time=lambda: now))
+    await account(service)
+    await account(service, OTHER, access='other')
+    peer.reply('accounts/me', {'credits': 0})
+    assert await service.get_credits(ACCOUNT) == 0
+    peer.reply('accounts/me', {'credits': 10})
+    assert await service.get_credits(OTHER) == 10
+    assert peer.requests[-1].authorization == 'Bearer other'
+    now += 30
+    assert await service.get_credits(ACCOUNT) == 0
+    assert len(peer.requests) == 2
+    peer.reply('accounts/me', {'credits': 25})
+    assert await service.get_credits(ACCOUNT, force_refresh=True) == 25
+    now += 35
+    peer.reply('accounts/me', {'credits': 30})
+    assert await service.get_credits(OTHER) == 30
+    assert await service.get_credits(ACCOUNT) == 25
+    now += 60
+    peer.reply('accounts/me', error='offline', status=503)
+    assert await service.get_credits(ACCOUNT) == 25
+    assert len(peer.requests) == 5
+
+
+async def test_cached_credit_lookup_does_not_scan_all_users():
+    # Performance regression. Count visited keys without depending on wall-clock speed.
+    class BoundedCache(OrderedDict):
+        def __iter__(self):
+            for index, key in enumerate(super().__iter__()):
+                assert index < 2, 'scanned unrelated accounts on a cache hit'
+                yield key
+
+    service = space.SpaceService(SimpleNamespace())
+    now = space.time.time()
+    service._credits_cache = BoundedCache((f'user-{i}', (i, now)) for i in range(512))
+    assert await service.get_credits('user-511') == 511
+
+
+async def test_public_catalog_uses_the_full_page_and_preserves_categories(service, peer):
+    catalog = [dict(BEST, uuid=f'id-{i}', model_id=f'chat-{i}') for i in range(12)]
+    catalog.append(dict(NEXT, category='rerank'))
+
+    def page(request):
+        return {'models': catalog[: int(request.query.get('page_size', '10'))]}
+
+    peer.reply('models', page)
+    models = await service.get_models()
+    assert [(model.model_id, model.category) for model in models] == [
+        (item['model_id'], item['category']) for item in catalog
+    ]
+    assert peer.requests[0].method == 'GET'
+
+
+@pytest.mark.parametrize('shape', ['direct', 'models', 'availability', 'legacy'])
+async def test_ranked_selection_preserves_order_and_probe_metadata(service, peer, shape):
+    listed = '2026-09-09T19:00:00.000929Z'
+    models = [dict(BEST, listed_at=listed), NEXT]
+    probe = {'up': True, 'last_probed_at': '2026-09-11T12:01:18Z', 'latency_ms': 10, 'http_code': 200}
+    data = {
+        'direct': models,
+        'models': {'models': models},
+        'availability': [{'model': model, 'availability': probe} for model in models],
+        'legacy': [{'model': model, **probe} for model in models],
+    }[shape]
+    peer.reply('models/selection', data)
+    first, second = await service.get_model_selection('chat')
+    assert (first.uuid, second.uuid) == ('upstream', 'second')
+    assert (first.listed_at, second.listed_at) == (listed, None)
+    if shape in ('availability', 'legacy'):
+        health = first.availability
+        assert health.up is True
+        assert health.last_probed_at == probe['last_probed_at']
+        assert (health.latency_ms, health.http_code) == (10, 200)
+    assert peer.requests[0].query == {'category': 'chat'}
+
+
+async def test_unfiltered_selection_preserves_prices_and_unknown_health(service, peer):
+    model = dict(BEST, category='embedding', input_credits=20, output_credits=40)
+    peer.reply('models/selection', {'models': [{'model': model, 'availability': {'up': None}}]})
+    (selected,) = await service.get_model_selection()
+    assert (selected.category, selected.input_credits, selected.output_credits) == ('embedding', 20, 40)
+    assert selected.availability.up is None
+    assert not peer.requests[0].query
+
+
+async def add_model(service, workspace, uuid, name, requester='space-chat-completions'):
+    db = service.ap.persistence_mgr
+    provider = f'provider-{uuid}'
+    await db.execute_async(
+        sa.insert(ModelProvider).values(
+            uuid=provider,
+            workspace_uuid=workspace,
+            name=provider,
+            requester=requester,
+            base_url='https://unused.invalid',
         )
-
-    async def test_selection_without_category_fetches_all_model_statuses(self):
-        ap = SimpleNamespace(instance_config=SimpleNamespace(data={}))
-        service = SpaceService(ap)
-        payload = {
-            'code': 0,
-            'data': {
-                'models': [
-                    {
-                        'model': {
-                            'uuid': 'embedding-model',
-                            'model_id': 'text-embedding',
-                            'category': 'embedding',
-                            'input_credits': 20,
-                            'output_credits': 40,
-                        },
-                        'availability': {'up': None, 'last_probed_at': None},
-                    }
-                ]
-            },
-        }
-        mock_response = MagicMock(status=200)
-
-        with (
-            patch('langbot.pkg.api.http.service.space.httpclient.get_session') as get_session,
-            patch(
-                'langbot.pkg.api.http.service.space.httpclient.read_json_limited',
-                new=AsyncMock(return_value=payload),
-            ),
-        ):
-            session = MagicMock()
-            session.get.return_value.__aenter__ = AsyncMock(return_value=mock_response)
-            session.get.return_value.__aexit__ = AsyncMock(return_value=None)
-            get_session.return_value = session
-
-            result = await service.get_model_selection()
-
-        assert result[0].category == 'embedding'
-        assert result[0].input_credits == 20
-        assert result[0].output_credits == 40
-        assert result[0].availability.up is None
-        session.get.assert_called_once_with(
-            'https://space.langbot.app/api/v1/models/selection',
-            params=None,
-        )
-
-    async def test_recommended_model_uses_first_selection_and_refreshes_once(self):
-        local_model = SimpleNamespace(uuid='local-model-uuid', name='best-chat-model')
-        persistence = SimpleNamespace(
-            execute_async=AsyncMock(
-                side_effect=[
-                    _create_mock_result(first_item=None),
-                    _create_mock_result(first_item=local_model),
-                ]
-            )
-        )
-        model_mgr = SimpleNamespace(sync_new_models_from_space=AsyncMock())
-        ap = SimpleNamespace(
-            instance_config=SimpleNamespace(data={}),
-            persistence_mgr=persistence,
-            model_mgr=model_mgr,
-        )
-        service = SpaceService(ap)
-        service.get_model_selection = AsyncMock(
-            return_value=[
-                SimpleNamespace(uuid='best-upstream-uuid', model_id='best-chat-model'),
-                SimpleNamespace(uuid='fallback-upstream-uuid', model_id='fallback-chat-model'),
-            ]
-        )
-        context = SimpleNamespace(
-            instance_uuid='instance',
-            workspace_uuid='workspace',
-            placement_generation=1,
-            principal=SimpleNamespace(),
-            entitlement_revision=0,
-        )
-
-        result = await service.get_recommended_chat_model(context)
-
-        assert result == {'uuid': 'local-model-uuid', 'name': 'best-chat-model'}
-        service.get_model_selection.assert_awaited_once_with('chat')
-        model_mgr.sync_new_models_from_space.assert_awaited_once()
-        assert persistence.execute_async.await_count == 2
-        execution = model_mgr.sync_new_models_from_space.await_args.args[0]
-        assert (execution.instance_uuid, execution.workspace_uuid, execution.placement_generation) == (
-            'instance',
-            'workspace',
-            1,
-        )
-        for call in persistence.execute_async.await_args_list:
-            assert call.args[0].whereclause.compare(
-                sqlalchemy.and_(
-                    LLMModel.workspace_uuid == 'workspace',
-                    ModelProvider.requester == 'space-chat-completions',
-                    sqlalchemy.or_(LLMModel.uuid == 'best-upstream-uuid', LLMModel.name == 'best-chat-model'),
-                )
-            )
+    )
+    await db.execute_async(
+        sa.insert(LLMModel).values(uuid=uuid, workspace_uuid=workspace, name=name, provider_uuid=provider)
+    )
 
 
-class TestSpaceServiceCreditsCache:
-    """Tests for credits cache behavior."""
+async def test_recommendation_refreshes_the_selected_workspace_once_and_keeps_the_first_choice(service, peer):
+    await add_model(service, 'other', 'foreign', 'best')
+    await add_model(service, 'selected', 'custom', 'best', requester='custom')
+    await add_model(service, 'selected', 'second', 'fallback')
+    peer.reply('models/selection', [BEST, NEXT])
+    refreshes = []
 
-    def test_credits_cache_initialized(self):
-        """Verify _credits_cache is initialized as empty dict."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
+    async def synchronize(context):
+        refreshes.append((context.instance_uuid, context.workspace_uuid, context.placement_generation))
+        await add_model(service, context.workspace_uuid, 'local', 'best')
 
-        service = SpaceService(ap)
-
-        # Verify
-        assert hasattr(service, '_credits_cache')
-        assert service._credits_cache == {}
-
-    async def test_credits_cache_updates_on_success(self):
-        """Cache updates when get_credits succeeds."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.instance_config = SimpleNamespace()
-        ap.instance_config.data = {}
-        ap.persistence_mgr = SimpleNamespace()
-
-        mock_user = _create_mock_user(
-            space_access_token='valid_token',
-            space_access_token_expires_at=datetime.datetime.now() + datetime.timedelta(hours=1),
-        )
-        mock_result = _create_mock_result([mock_user])
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=mock_result)
-
-        service = SpaceService(ap)
-
-        # Mock get_user_info
-        service.get_user_info = AsyncMock(return_value={'credits': 500})
-
-        # Execute
-        result = await service.get_credits('test@example.com')
-
-        # Verify - cache updated
-        assert result == 500
-        assert 'test@example.com' in service._credits_cache
-        assert service._credits_cache['test@example.com'][0] == 500
+    service.ap.model_mgr = SimpleNamespace(sync_new_models_from_space=synchronize)
+    result = await service.get_recommended_chat_model(CONTEXT)
+    assert result == {'uuid': 'local', 'name': 'best'}
+    assert refreshes == [('instance', 'selected', 7)]
+    assert peer.requests[0].query == {'category': 'chat'}
 
 
 @pytest.mark.parametrize('status', [200, 503])
-async def test_assistant_recommendation_uses_dedicated_endpoint_without_fallback(status):
-    service = SpaceService(SimpleNamespace(instance_config=SimpleNamespace(data={})))
-    service.get_model_selection = AsyncMock()
-    service._resolve_recommended_model = AsyncMock(return_value={'uuid': 'local', 'name': 'deepseek-v4-flash'})
-    response = MagicMock(status=status)
-    _set_response_body(
-        response,
-        {
-            'code': 0,
-            'data': {
-                'model': {
-                    'uuid': 'upstream',
-                    'model_id': 'deepseek-v4-flash',
-                    'category': 'chat',
-                    'provider': 'deepseek',
-                    'status': 'active',
-                }
-            },
-        },
-    )
-    session = MagicMock()
-    session.get.return_value.__aenter__ = AsyncMock(return_value=response)
-    session.get.return_value.__aexit__ = AsyncMock(return_value=None)
-    context = object()
-    with patch('langbot.pkg.api.http.service.space.httpclient.get_session', return_value=session):
-        if status == 200:
-            assert await service.get_recommended_assistant_model(context) == {
-                'uuid': 'local',
-                'name': 'deepseek-v4-flash',
-            }
-            args = service._resolve_recommended_model.await_args.args
-            assert args[0] is context
-            assert args[1].model_id == 'deepseek-v4-flash'
-        else:
-            with pytest.raises(ValueError, match='No recommended assistant model'):
-                await service.get_recommended_assistant_model(context)
-            service._resolve_recommended_model.assert_not_awaited()
-    service.get_model_selection.assert_not_awaited()
-    session.get.assert_called_once_with('https://space.langbot.app/api/v1/models/assistant/recommendation')
+async def test_assistant_uses_dedicated_recommendation_without_chat_fallback(service, peer, status):
+    await add_model(service, 'selected', 'upstream', 'local-alias')
+    peer.reply('models/assistant/recommendation', {'model': BEST}, status=status)
+    if status == 200:
+        result = await service.get_recommended_assistant_model(CONTEXT)
+        assert result == {'uuid': 'upstream', 'name': 'local-alias'}
+    else:
+        with pytest.raises(ValueError, match='No recommended assistant model'):
+            await service.get_recommended_assistant_model(CONTEXT)
+    assert [request.path for request in peer.requests] == ['/api/v1/models/assistant/recommendation']

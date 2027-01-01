@@ -54,6 +54,7 @@ from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType
 from ..api.http.authz import WorkspaceRequiredError
 from ..api.http.service.bot_errors import bot_error_message
 from ..workspace.errors import WorkspaceInvariantError
+from ..workspace.startup import load_cloud_rows
 
 from .logger import EventLogger
 from .ingress_dedup import InboundDeliveries, InboundDelivery, delivery_key
@@ -133,6 +134,10 @@ def _eba_event_models() -> dict[str, type]:
 _GROUP_RULES_BYPASSED_BY_COMMAND: contextvars.ContextVar[bool] = contextvars.ContextVar(
     'group_rules_bypassed_by_command', default=False
 )
+
+
+_HANDSHAKE_SLOT_SECONDS = 2
+_HANDSHAKE_TIMEOUT_SECONDS = 30
 
 
 class RuntimeBot:
@@ -3456,6 +3461,33 @@ class RuntimeBot:
         self.task_context.set_current_action('Running...')
         self._observe_alert(recovered=True)
 
+    @contextlib.asynccontextmanager
+    async def _adapter_listener(self):
+        """Pace Cloud launches independently for handshake and lifetime listeners."""
+        handshake = getattr(self.adapter, 'startup_returns_when_connected', False)
+        manager = getattr(self.ap, 'platform_mgr', None)
+        slots = getattr(manager, 'handshake_slots' if handshake else 'connection_slots', None)
+        listener = None
+        try:
+            async with slots if slots is not None else contextlib.nullcontext():
+                if slots is not None:
+                    # Placement and entitlement may change while waiting in line.
+                    await self.assert_execution_active()
+                listener = asyncio.create_task(self.adapter.run_async())
+                if slots is not None:
+                    # Let the next handshake start even if this SDK is still
+                    # waiting for its first connection or sleeping between retries.
+                    await asyncio.wait({listener}, timeout=_HANDSHAKE_SLOT_SECONDS if handshake else 0.125)
+            if slots is not None and handshake:
+                done, _ = await asyncio.wait({listener}, timeout=_HANDSHAKE_TIMEOUT_SECONDS)
+                if not done:
+                    raise TimeoutError('Platform adapter connection timed out')
+            yield listener
+        finally:
+            if listener is not None and not listener.done():
+                listener.cancel()
+                await asyncio.gather(listener, return_exceptions=True)
+
     async def run(self):
         # run_async may return while adapter-owned listeners are still active.
         if self.task_wrapper is not None or self._shutdown_started:
@@ -3474,8 +3506,7 @@ class RuntimeBot:
                         await self.initialize()
                     self.adapter_status = 'starting'
                     self.task_context.set_current_action('Starting...')
-                    listener = asyncio.create_task(self.adapter.run_async())
-                    try:
+                    async with self._adapter_listener() as listener:
                         window = None if getattr(self.adapter, 'startup_returns_when_connected', False) else 30
                         done, _ = await asyncio.wait({listener}, timeout=window)
                         if done:
@@ -3488,10 +3519,6 @@ class RuntimeBot:
                         await listener
                         if window is not None:
                             self.task_context.set_current_action('Exited.')
-                    finally:
-                        if not listener.done():
-                            listener.cancel()
-                            await asyncio.gather(listener, return_exceptions=True)
                     return
                 except Exception as exc:
                     message = bot_error_message(exc, self.bot_entity.adapter_config)
@@ -3575,6 +3602,14 @@ class PlatformManager:
 
     def __init__(self, ap: app.Application = None):
         self.ap = ap
+        cloud = getattr(getattr(ap, 'deployment', None), 'mode', None) == 'cloud'
+        self.connection_slots = asyncio.Semaphore(8) if cloud else None
+        self.handshake_slots = asyncio.Semaphore(8) if cloud else None
+        # Forward retries can arrive together. Limit their database work only.
+        self.onebot_placement_slots = asyncio.Semaphore(8) if cloud else None
+        # Existing long-lived sockets keep checking placement during startup.
+        # Bound those background probes separately from new handshakes.
+        self.placement_probe_slots = asyncio.Semaphore(3) if cloud else None
         self._bots_by_key: dict[tuple[str, str, str], RuntimeBot] = {}
         self._bot_keys_by_workspace: dict[
             str,
@@ -3961,27 +3996,12 @@ class PlatformManager:
                 except Exception as exc:
                     self.ap.logger.warning(f'Failed to stop old platform runtime during reload: {exc}')
 
-        list_bindings = getattr(
-            self.ap.workspace_service,
-            'list_active_execution_bindings',
-            None,
-        )
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-        cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
-        if cloud_runtime:
-            if not callable(list_bindings) or not callable(tenant_uow):
-                raise RuntimeError('Cloud platform loading requires explicit instance discovery and tenant UoWs')
-            for binding in await list_bindings():
-                try:
-                    async with tenant_uow(binding.workspace_uuid):
-                        await self._load_workspace_bots(
-                            binding.workspace_uuid,
-                            _binding=binding,
-                        )
-                except Exception as exc:
-                    self.ap.logger.error(
-                        f'Failed to load Workspace bots for {binding.workspace_uuid}: {exc}\n{traceback.format_exc()}'
-                    )
+        if getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime':
+
+            async def consume(binding, rows):
+                await self._load_bot_rows(binding.workspace_uuid, rows, binding)
+
+            await load_cloud_rows(self.ap, persistence_bot.Bot, consume)
             return
 
         instance_uow = getattr(self.ap.persistence_mgr, 'instance_discovery_uow', None)
@@ -4031,8 +4051,10 @@ class PlatformManager:
             .where(persistence_bot.Bot.workspace_uuid == workspace_uuid)
             .order_by(persistence_bot.Bot.uuid)
         )
-        binding = _binding
-        for bot in result.all():
+        await self._load_bot_rows(workspace_uuid, result.all(), _binding)
+
+    async def _load_bot_rows(self, workspace_uuid, rows, binding) -> None:
+        for bot in rows:
             # Disabled drafts may not have the credentials needed to construct
             # an adapter. They become runtime bots when explicitly enabled.
             if not bot.enable:
@@ -4299,13 +4321,15 @@ class PlatformManager:
         return None
 
     async def run(self):
-        # This method will only be called when the application launching
-        for proxy_bot in self.websocket_proxy_bots.values():
-            await proxy_bot.run()
-
-        for bot in self.bots:
+        # Snapshot the registries because HTTP can modify them between starts.
+        for bot in [*self.websocket_proxy_bots.values(), *self.bots]:
+            if self._stopping:
+                return
             if bot.enable:
                 await bot.run()
+                if self.connection_slots is not None:
+                    # Do not enqueue thousands of supervisors in one loop tick.
+                    await asyncio.sleep(0.01)
 
     async def shutdown(self):
         # Set before waiting for the lock: a load that gets it later must not start its Bot.

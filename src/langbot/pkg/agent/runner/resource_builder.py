@@ -77,24 +77,6 @@ class AgentResourceBuilder:
             selected = variables['_knowledge_base_uuids']
             if not isinstance(selected, list):
                 selected = []
-            # The preprocessor pins the legacy query tool. Recheck its actual
-            # source and call grant after the Runner installation filter.
-            source = (variables.get('_host_tool_source_refs') or {}).get('query_knowledge')
-            if (
-                variables.get('_host_query_knowledge_available') is True
-                and variables.get('_skip_automatic_knowledge_retrieval') is True
-                and isinstance(source, dict)
-                and source.get('source') == 'plugin'
-                and source.get('source_id')
-                and any(
-                    tool['tool_name'] == 'query_knowledge'
-                    and tool.get('source') == 'plugin'
-                    and tool.get('source_id') == source['source_id']
-                    and 'call' in tool['operations']
-                    for tool in resources.get('tools', [])
-                )
-            ):
-                selected = []
         elif not managed:
             return binding.runner_config
         return config_schema.project_automatic_knowledge_bases(
@@ -178,12 +160,21 @@ class AgentResourceBuilder:
             descriptor,
             runner_config,
         )
-        if resource_policy.editable_knowledge_base_uuids and runner_uses_host_tools:
-            from .knowledge_tools import TOOL_NAME, document_tool
+        if knowledge_bases and 'call' in host_tool_operations:
+            from .knowledge_lookup import lookup_config, lookup_tool
+            from .knowledge_tools import document_tool
 
-            document = document_tool(binding, event, knowledge_bases, host_tool_operations)
-            if document and not any(tool['tool_name'] == TOOL_NAME for tool in tools):
-                tools.append(document)
+            existing = {tool['tool_name'] for tool in tools}
+            for item in (
+                lookup_tool(lookup_config(descriptor, runner_config), knowledge_bases, host_tool_operations),
+                document_tool(binding, event, knowledge_bases, host_tool_operations),
+            ):
+                if (
+                    item
+                    and item['tool_name'] not in existing
+                    and item['tool_name'] not in resource_policy.excluded_tool_names
+                ):
+                    tools.append(item)
         if getattr(self.ap, 'skill_mgr', None) is not None:
             await self.ap.skill_mgr.reload_skills(execution_context)
         skills = self._build_skills_from_binding(

@@ -60,11 +60,6 @@ def workflow(name):
 
 
 class RepositoryTests(unittest.TestCase):
-    def test_imported_debug_configuration_is_not_lost(self):
-        relative = 'misc/AgenticRAG/.vscode/launch.json'
-        self.assertTrue((ROOT / relative).is_file())
-        self.assertIn('!misc/AgenticRAG/.vscode/', (ROOT / '.gitignore').read_text())
-
     def test_release_zip_excludes_sources_and_packages(self):
         data = workflow('build-release-artifacts.yaml')
         steps = data['jobs']['build-artifacts']['steps']
@@ -175,6 +170,15 @@ class RepositoryTests(unittest.TestCase):
     def test_original_identities_are_preserved(self):
         imported = json.loads((ROOT / 'SOURCE.json').read_text())
         current = {entry['id']: entry['path'] for entry in check_catalog()}
+        # The import ledger is immutable. A retired identity must not reappear.
+        retired = 'langbot-team/AgenticRAG'
+        self.assertNotIn(retired, current)
+        path = imported['plugins'].pop(retired)
+        self.assertFalse((ROOT / path).exists())
+        with tempfile.TemporaryDirectory() as directory, patch('package_plugin.subprocess.run') as build:
+            with self.assertRaises(ValueError):
+                package_plugin(path, Path(directory))
+            build.assert_not_called()
         for identity, relative in imported['plugins'].items():
             self.assertEqual(current[identity], relative)
 

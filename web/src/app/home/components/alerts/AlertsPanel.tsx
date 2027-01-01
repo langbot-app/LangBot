@@ -24,13 +24,12 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import langbotIcon from '@/app/assets/langbot-logo.webp';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { rememberSpaceBindReturnPath } from '@/app/infra/space-bind-return';
 import {
   backendClient,
   systemInfo,
   useCurrentWorkspace,
 } from '@/app/infra/http';
+import { rememberSpaceBindReturnPath } from '@/app/infra/space-bind-return';
 import type {
   AlertDelivery,
   AlertEmailChannel,
@@ -106,7 +105,7 @@ function SignInCta() {
       rememberSpaceBindReturnPath(
         `${window.location.pathname}?action=showAlerts`,
       );
-      const response = await httpClient.getSpaceBindAuthorizeUrl(
+      const response = await backendClient.getSpaceBindAuthorizeUrl(
         `${window.location.origin}/auth/space/callback?mode=bind`,
       );
       window.location.href = spaceLink(response.authorize_url, 'alerts');

@@ -1,5 +1,4 @@
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { getCloudServiceClient } from '@/app/infra/http';
+import { backendClient, getCloudServiceClient } from '@/app/infra/http';
 import { getActiveWorkspaceUuid } from '@/app/infra/http/workspaceContext';
 import type { IDynamicFormItemOption } from '@/app/infra/entities/form/dynamic';
 import type { PipelineConfigTab } from '@/app/infra/entities/pipeline';
@@ -174,7 +173,7 @@ export async function loadRunnerCatalog(
         runner_usage: runnerUsage,
       }),
       cloudClient.getRecommendationLists().catch(() => ({ lists: [] })),
-      httpClient.getPlugins().catch(() => ({ plugins: [] })),
+      backendClient.getPlugins().catch(() => ({ plugins: [] })),
     ]);
 
   const remainingPageCount = Math.max(
@@ -267,7 +266,7 @@ async function startRunnerInstall(
     throw new RunnerMarketplaceError('version-unavailable');
   }
 
-  const { task_id: taskId } = await httpClient.installPluginFromMarketplace(
+  const { task_id: taskId } = await backendClient.installPluginFromMarketplace(
     plugin.author,
     plugin.name,
     version,
@@ -318,7 +317,7 @@ async function waitForRunnerInstall(
   const installDeadline = Date.now() + RUNNER_INSTALL_TIMEOUT_MS;
   let installCompleted = false;
   while (true) {
-    const task = await httpClient.getAsyncTask(pending.taskId);
+    const task = await backendClient.getAsyncTask(pending.taskId);
     onProgress?.(task);
     if (task.runtime.done) {
       if (task.runtime.exception) {
@@ -345,7 +344,7 @@ async function waitForRunnerRegistration(
     name: pending.pluginName,
   });
   while (Date.now() < registrationDeadline) {
-    const metadata = await httpClient.getGeneralPipelineMetadata();
+    const metadata = await backendClient.getGeneralPipelineMetadata();
     const configTab = metadata.configs.find((config) => config.name === 'ai');
     const runnerStage = configTab?.stages.find(
       (stage) => stage.name === 'runner',
@@ -401,7 +400,7 @@ async function finishEventProcessorInstall(
   await waitForRunnerInstall(pending, onProgress);
   const deadline = Date.now() + RUNNER_REGISTRATION_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    const metadata = await httpClient.getAgentMetadata();
+    const metadata = await backendClient.getAgentMetadata();
     // Only the event registry is authoritative; Agent-only Runners are invalid.
     const candidates = (metadata.event_processors ?? []).filter(
       (component) =>
@@ -443,7 +442,7 @@ async function finishCommandProcessorInstall(
   await waitForRunnerInstall(pending, onProgress);
   const deadline = Date.now() + RUNNER_REGISTRATION_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    const metadata = await httpClient.getAgentMetadata();
+    const metadata = await backendClient.getAgentMetadata();
     // Commands are usable once the Host lists the plugin's Command components.
     const component = (metadata.command_processors ?? []).find(
       (item) => item.plugin_id === pending.pluginId,
@@ -514,7 +513,7 @@ export async function installMarketplaceBotPlugin(
   try {
     while (Date.now() < deadline) {
       try {
-        const { plugin: installed } = await httpClient.getPlugin(
+        const { plugin: installed } = await backendClient.getPlugin(
           pending.pluginAuthor,
           pending.pluginName,
         );

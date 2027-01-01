@@ -8,6 +8,9 @@ metadata:
   icon: moonshot.png
 spec:
   litellm_provider: openai
+  litellm_chat:
+    provider: moonshot
+    client: openai
   config:
   - name: base_url
     label:

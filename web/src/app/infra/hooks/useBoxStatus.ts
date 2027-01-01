@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ApiRespBoxStatus } from '@/app/infra/entities/api';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 
 /**
  * Shared hook for Box runtime status — used by every UI surface that needs
@@ -26,7 +26,7 @@ export function useBoxStatus(refreshMs = 30_000) {
   const refresh = useCallback(async () => {
     const reqId = ++sequence.current;
     try {
-      const data = await httpClient.getBoxStatus();
+      const data = await backendClient.getBoxStatus();
       if (reqId === sequence.current) setStatus(data);
     } catch {
       if (reqId === sequence.current) setStatus(null);

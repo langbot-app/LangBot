@@ -27,7 +27,6 @@ from pkg.context_pipeline import (
     HostContextTokenCounter,
     LLMContextSummarizer,
 )
-from pkg.knowledge_tool import build_knowledge_tool
 from pkg.model_calling import build_llm_tools
 from pkg.workspace_tools import WorkspaceToolsManager
 
@@ -80,15 +79,6 @@ class AgentRunAssembler:
         tools.extend(workspace_manager.tools)
         all_allowed_tools = allowed_tools | workspace_manager._tool_names
         local_tools = {}
-        knowledge_config = self.ctx.config
-        explicit = self.ctx.context.selected_knowledge_base_ids
-        if explicit is not None:
-            knowledge_config = {**knowledge_config, "knowledge-bases": explicit}
-        knowledge = build_knowledge_tool(self.api, knowledge_config, all_allowed_tools)
-        if knowledge:
-            tools.append(knowledge)
-            all_allowed_tools.add(knowledge.name)
-            local_tools[knowledge.name] = knowledge.func
 
         def reader(name):
             async def read(**arguments):
@@ -129,7 +119,10 @@ class AgentRunAssembler:
         def model_context(model_id: str) -> ContextCompactor:
             hints = contexts.get(model_id, {})
             level = levels.get(model_id, "provider_default")
-            funcs = [] if hints.get("supports_tools") is False else tools
+            funcs = tools
+            if hints.get("supports_tools") is False:
+                names = hints.get("tool_names", ())
+                funcs = [tool for tool in tools if tool.name in names]
             return ContextCompactor(
                 ContextBudget.from_context(self.ctx, hints),
                 summarizer=LLMContextSummarizer(

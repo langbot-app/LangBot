@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: LocalAgent
-  version: 0.2.23
+  version: 0.2.24
   compatibility:
     langbot:
       # The runtime also enforces the SDK minimum for open_box in requirements.txt.

@@ -190,7 +190,9 @@ def time_bucket(
             pattern = '%Y-%m-%dT%H:00:00' if bucket == 'hour' else '%Y-%m-%dT00:00:00'
         else:
             pattern = '%Y-%m-%d %H:00' if bucket == 'hour' else '%Y-%m-%d'
-        return sqlalchemy.func.strftime(pattern, column)
+        # SQLite can round 23:59:59.999999 into tomorrow while retaining hour 23.
+        # These UTC DateTime values need only whole seconds for grouping, not for filtering.
+        return sqlalchemy.func.strftime(pattern, sqlalchemy.func.substr(column, 1, 19))
     raise ValueError(f'Unsupported database dialect for time bucketing: {dialect_name}')
 
 

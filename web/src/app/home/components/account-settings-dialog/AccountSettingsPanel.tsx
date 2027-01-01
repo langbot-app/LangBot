@@ -11,8 +11,7 @@ import {
   ItemDescription,
   ItemActions,
 } from '@/components/ui/item';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import { systemInfo } from '@/app/infra/http';
+import { backendClient, systemInfo } from '@/app/infra/http';
 import {
   Loader2,
   ExternalLink,
@@ -119,7 +118,7 @@ export default function AccountSettingsPanel({
 
   async function loadTotpStatus() {
     try {
-      const own = await httpClient.getTotpStatus();
+      const own = await backendClient.getTotpStatus();
       setTotpStatus(own);
       setTotpRows((prev) => {
         const rest = prev.filter((row) => row.account_uuid !== accountUuid);
@@ -143,7 +142,7 @@ export default function AccountSettingsPanel({
   // Owners and admins may see and manage every Account's second factor.
   async function loadTotpAccounts() {
     try {
-      const res = await httpClient.getTotpAccounts();
+      const res = await backendClient.getTotpAccounts();
       // The role rule lives in the API: owners and admins receive the Workspace
       // list, everyone else receives 403. Deriving manager state from the list
       // length would hide oversight in a single-member Workspace.
@@ -165,7 +164,7 @@ export default function AccountSettingsPanel({
   async function loadUserInfo() {
     setLoading(true);
     try {
-      const info = await httpClient.getUserInfo();
+      const info = await backendClient.getUserInfo();
       setAccountType(info.account_type);
       setHasPassword(info.has_password);
       setUserEmail(info.user);
@@ -180,7 +179,7 @@ export default function AccountSettingsPanel({
 
   async function loadPasskeyCapability() {
     try {
-      const res = await httpClient.getAccountInfo();
+      const res = await backendClient.getAccountInfo();
       const supported =
         res.passkey_login_enabled === true || res.passkey_supported === true;
       setPasskeySupported(supported);
@@ -197,7 +196,7 @@ export default function AccountSettingsPanel({
   async function loadPasskeys() {
     setPasskeyLoading(true);
     try {
-      const list = await httpClient.getPasskeys();
+      const list = await backendClient.getPasskeys();
       setPasskeys(list);
     } catch {
       // ignore
@@ -210,11 +209,11 @@ export default function AccountSettingsPanel({
     setRegisteringPasskey(true);
     try {
       const { options, challenge_token } =
-        await httpClient.getPasskeyRegisterOptions();
+        await backendClient.getPasskeyRegisterOptions();
       const regResp = await startRegistration({ optionsJSON: options });
       const defaultName =
         prompt(t('account.passkeyNamePlaceholder')) || undefined;
-      await httpClient.verifyPasskeyRegister(
+      await backendClient.verifyPasskeyRegister(
         challenge_token,
         regResp,
         defaultName,
@@ -235,7 +234,7 @@ export default function AccountSettingsPanel({
   const handleDeletePasskey = async (uuid: string) => {
     if (!confirm(t('account.deletePasskeyConfirm'))) return;
     try {
-      await httpClient.deletePasskey(uuid);
+      await backendClient.deletePasskey(uuid);
       toast.success(t('account.passkeyDeleteSuccess'));
       await loadPasskeys();
     } catch (error: any) {
@@ -247,7 +246,7 @@ export default function AccountSettingsPanel({
     const newName = prompt(t('account.passkeyName'), currentName);
     if (!newName || !newName.trim() || newName === currentName) return;
     try {
-      await httpClient.renamePasskey(uuid, newName.trim());
+      await backendClient.renamePasskey(uuid, newName.trim());
       toast.success(t('account.passkeyRenameSuccess'));
       await loadPasskeys();
     } catch (error: any) {
@@ -260,7 +259,8 @@ export default function AccountSettingsPanel({
     try {
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
-      const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
+      const response =
+        await backendClient.getSpaceBindAuthorizeUrl(redirectUri);
       window.location.href = spaceLink(
         response.authorize_url,
         'account_settings',

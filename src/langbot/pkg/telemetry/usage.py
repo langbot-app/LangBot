@@ -37,7 +37,6 @@ SCHEMA = {
     'kb.file.delete': ('engine',),
     'kb.document.write': ('action', 'by', 'outcome'),
     'kb.retrieve': ('engine', 'origin', 'outcome', 'hit', 'dur'),
-    'kb.migration.run': ('outcome',),
     'ugc.share.preview': ('type',),
     'ugc.share.submit': ('type', 'mode', 'outcome', 'err'),
     'ugc.library.browse': ('kind',),
@@ -390,7 +389,7 @@ def observe_runtime(metric):
                 raise
             finally:
                 try:
-                    dims = {} if metric == 'kb.migration.run' else {'engine': self.get_knowledge_engine_plugin_id()}
+                    dims = {'engine': self.get_knowledge_engine_plugin_id()}
                     elapsed = time.monotonic() - started
                     if metric == 'kb.retrieve':
                         dims.update(
@@ -405,9 +404,7 @@ def observe_runtime(metric):
                             err=error,
                             dur=bucket(elapsed, (10, 60, 300), ('<10s', '<60s', '<5m', '>=5m')),
                         )
-                    elif metric == 'kb.migration.run':
-                        dims['outcome'] = outcome
-                    if outcome == 'ok' or metric in ('kb.retrieve', 'kb.file.ingest', 'kb.migration.run'):
+                    if outcome == 'ok' or metric in ('kb.retrieve', 'kb.file.ingest'):
                         inc(self.ap, execution_context.workspace_uuid, metric, **dims)
                 except Exception:
                     pass

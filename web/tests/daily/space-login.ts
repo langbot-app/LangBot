@@ -19,7 +19,7 @@ export async function signInWithPassword(
   await page
     .getByRole('button', { name: 'Login with password', exact: true })
     .click();
-  await expect(page).toHaveURL('/home');
+  await expect(page).toHaveURL('/home/monitoring');
 }
 
 export async function account(page: Page, email: string) {
@@ -81,7 +81,8 @@ export async function consent(
   // Navigation may release Chromium's response body. The destination and
   // authenticated account checks establish that Core accepted the callback.
   expect((await callback).status()).toBe(200);
-  await expect(page).toHaveURL(mode === 'init' ? '/wizard' : '/home', {
-    timeout: 15000,
-  });
+  await expect(page).toHaveURL(
+    mode === 'init' ? '/wizard' : '/home/monitoring',
+    { timeout: 15000 },
+  );
 }

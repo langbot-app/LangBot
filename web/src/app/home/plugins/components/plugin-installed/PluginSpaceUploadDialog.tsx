@@ -40,7 +40,7 @@ import {
   Puzzle,
   Globe,
 } from 'lucide-react';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import { useAuthenticatedPluginIcon } from '@/hooks/useAuthenticatedPluginResource';
 import type { PluginSpaceUploadConfig } from '@/app/infra/entities/plugin';
 import type { I18nObject } from '@/app/infra/entities/common';
@@ -273,7 +273,10 @@ export default function PluginSpaceUploadDialog({
       setLoadingConfig(true);
       setLoadError(false);
       try {
-        const info = await httpClient.getPluginSpaceUploadConfig(author, name);
+        const info = await backendClient.getPluginSpaceUploadConfig(
+          author,
+          name,
+        );
         setConfig(info);
         setLabelDraft(toDraft(info.metadata.label));
         setDescriptionDraft(toDraft(info.metadata.description));
@@ -326,7 +329,8 @@ export default function PluginSpaceUploadDialog({
     try {
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
-      const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
+      const response =
+        await backendClient.getSpaceBindAuthorizeUrl(redirectUri);
       window.location.href = spaceLink(response.authorize_url, 'plugin_upload');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
@@ -349,7 +353,7 @@ export default function PluginSpaceUploadDialog({
     }, 300);
 
     try {
-      await httpClient.uploadPluginToSpace(author, name, {
+      await backendClient.uploadPluginToSpace(author, name, {
         sync_github: false,
         changelog: changelog.trim(),
         manifest_overrides: {},

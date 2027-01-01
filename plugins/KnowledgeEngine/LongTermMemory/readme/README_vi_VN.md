@@ -175,13 +175,13 @@ Vì vậy cả L1 và L2 đều đi vào ngữ cảnh mô hình trước khi t�
 - Để kiểm tra và gỡ lỗi, bạn có thể sử dụng `!memory`, `!memory profile`, `!memory search`, `!memory list` và `!memory forget`
 - `!memory export` chỉ xuất cấu hình L1 của phạm vi hiện tại để sao lưu hoặc di chuyển
 
-## Quan hệ với AgenticRAG
+## Quan hệ với LocalAgent
 
-Khi AgenticRAG được bật cùng với LongTermMemory:
+Khi LocalAgent được bật cùng với LongTermMemory:
 
 - LongTermMemory loại bỏ KB bộ nhớ của chính nó khỏi quá trình tiền xử lý RAG thông thường
 - truy xuất L2 tự động vẫn được xử lý bởi chính LongTermMemory
-- cùng một KB bộ nhớ vẫn có thể được truy vấn rõ ràng thông qua công cụ `query_knowledge` của AgenticRAG
+- cùng một KB bộ nhớ vẫn có thể được truy vấn rõ ràng thông qua công cụ `knowledge` của LocalAgent
 
 Điều này tránh việc truy xuất trùng lặp trong khi vẫn bảo toàn cả hai con đường:
 
@@ -427,13 +427,13 @@ Vì vậy, đây không phải là một thất bại hoàn toàn, nhưng nó c�
 
 Chọn trạng thái trong thẻ **Xuất** của bảng điều khiển bộ nhớ rồi xuất các tình tiết, hoặc chạy `!memory export l2`. Phạm vi xuất được xác định bởi `user_key` hiện tại.
 
-### Q9. LongTermMemory và AgenticRAG có bị trùng lặp truy xuất khi cả hai đều được bật không?
+### Q9. LongTermMemory và LocalAgent có bị trùng lặp truy xuất khi cả hai đều được bật không?
 
 Không, sự trùng lặp đó chính là điều mà thiết kế hiện tại tránh được:
 
 - LongTermMemory loại bỏ tiền xử lý RAG thông thường của chính nó
 - việc gọi lại L2 tự động được xử lý bởi LongTermMemory
-- việc truy xuất sâu hơn có thể thực hiện thông qua AgenticRAG
+- việc truy xuất sâu hơn có thể thực hiện thông qua LocalAgent
 
 ## Bảng điều khiển Bộ nhớ
 

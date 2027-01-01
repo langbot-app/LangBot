@@ -44,7 +44,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { httpClient } from '@/app/infra/http/HttpClient';
+import { backendClient } from '@/app/infra/http';
 import {
   pickPromptVersion,
   promptLanguageName,
@@ -129,7 +129,7 @@ export default function PromptLibraryDialog({
 
   const loadFavorites = useCallback(async () => {
     try {
-      const res = await httpClient.listFavoritePrompts();
+      const res = await backendClient.listFavoritePrompts();
       setFavoritesAvailable(res.available);
       setFavoriteIds(new Set(res.prompt_ids || []));
       return res.prompts || [];
@@ -155,7 +155,7 @@ export default function PromptLibraryDialog({
           );
         }
       } else {
-        const res = await httpClient.listLibraryPrompts({
+        const res = await backendClient.listLibraryPrompts({
           kind,
           q: submitted,
           page_size: 40,
@@ -188,7 +188,7 @@ export default function PromptLibraryDialog({
   const toggleFavorite = async (p: LibraryPrompt) => {
     const next = !favoriteIds.has(p.prompt_id);
     try {
-      const res = await httpClient.setPromptFavorite(p.author, p.name, next);
+      const res = await backendClient.setPromptFavorite(p.author, p.name, next);
       setFavoriteIds((prev) => {
         const s = new Set(prev);
         if (next) s.add(p.prompt_id);
@@ -218,7 +218,7 @@ export default function PromptLibraryDialog({
       version.messages.map((m) => ({ role: m.role, content: m.content })),
       mode,
     );
-    void httpClient
+    void backendClient
       .trackLibraryPromptUse(selected.author, selected.name, selected.kind)
       .catch(() => undefined);
     toast.success(t('promptLibrary.applied'));

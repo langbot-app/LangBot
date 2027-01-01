@@ -373,6 +373,9 @@ async def test_topics_list_what_really_exists(ap):
     assert any(row['operation'] == 'execution.get_binary_storage' for row in narrowed['operations'])
     for name in ('platform_actions', 'operations'):
         assert len(json.dumps(await builder.topic(ap, context(), name))) < 16000
+    actions = await builder.topic(ap, context(), 'platform_actions')
+    friend = next(row for row in actions if row['action'] == 'event_respond_friend_request')
+    assert friend['required'] == ['approve']
 
 
 def test_preview_names_actions_and_events():

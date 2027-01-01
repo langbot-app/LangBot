@@ -114,6 +114,16 @@ def messages(results):
     return [r["data"]["chunk"] for r in results if r["type"] == "message.delta"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [b'{"type":"end"}', b'{"type":"begin"}\n{"type":"end"}\n'])
+async def test_empty_stream_never_replies_with_control_records(runner_module, monkeypatch, body):
+    wire(monkeypatch, Body([body]))
+    results = await collect(runner_module, context())
+    assert messages(results) == []
+    assert results[-1]["type"] == "run.failed"
+    assert results[-1]["data"]["code"] == "n8n.empty_response"
+
+
 def assert_success(results):
     assert results[-1]["type"] == "run.completed", results
     assert not any(r["type"] == "run.failed" for r in results), results

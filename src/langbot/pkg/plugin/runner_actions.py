@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 import time
 
-
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.runtime.io import handler
 
 from ..api.http.context import ExecutionContext
@@ -15,7 +15,6 @@ from ..agent.runner.run_ledger_store import TERMINAL_STATUSES, is_private_run
 from .agent_run_support import (
     AGENT_RUN_ADMIN_PERMISSION,
     RUNTIME_ADMIN_PERMISSION,
-    _plugin_runtime_action,
     _has_runner_admin_permission,
     _deadline_seconds_from_payload,
     _get_run_authorization,
@@ -33,7 +32,7 @@ from .agent_run_support import (
 
 
 def register(h):
-    @h.action(_plugin_runtime_action('RUN_GET', 'run_get'))
+    @h.action(PluginToRuntimeAction.RUN_GET)
     async def run_get(data: dict[str, Any]) -> handler.ActionResponse:
         """Get one Host-owned run record visible to the current run."""
         timing_started = time.perf_counter()
@@ -128,7 +127,7 @@ def register(h):
             h.ap.logger.error(f'RUN_GET error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run get error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_LIST', 'run_list'))
+    @h.action(PluginToRuntimeAction.RUN_LIST)
     async def run_list(data: dict[str, Any]) -> handler.ActionResponse:
         """List Host-owned runs visible to the current run conversation."""
         run_id = data.get('run_id')
@@ -224,7 +223,7 @@ def register(h):
             h.ap.logger.error(f'RUN_LIST error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run list error: {e}')
 
-    @h.action(_plugin_runtime_action('RUNNER_LIST', 'runner_list'))
+    @h.action(PluginToRuntimeAction.RUNNER_LIST)
     async def runner_list(data: dict[str, Any]) -> handler.ActionResponse:
         """List Host-discovered Runner descriptors."""
         run_id = data.get('run_id')
@@ -288,7 +287,7 @@ def register(h):
             h.ap.logger.error(f'RUNNER_LIST error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Runner list error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_EVENTS_PAGE', 'run_events_page'))
+    @h.action(PluginToRuntimeAction.RUN_EVENTS_PAGE)
     async def run_events_page(data: dict[str, Any]) -> handler.ActionResponse:
         """Page result events for one Host-owned run visible to current run."""
         run_id = data.get('run_id')
@@ -368,7 +367,7 @@ def register(h):
             h.ap.logger.error(f'RUN_EVENTS_PAGE error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run events page error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_CANCEL', 'run_cancel'))
+    @h.action(PluginToRuntimeAction.RUN_CANCEL)
     async def run_cancel(data: dict[str, Any]) -> handler.ActionResponse:
         """Request cancellation for one Host-owned run visible to the current run."""
         run_id = data.get('run_id')
@@ -510,15 +509,15 @@ def register(h):
             h.ap.logger.error(f'{api_name.upper().replace(" ", "_")} error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'{api_name} error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_RETRY', 'run_retry'))
+    @h.action(PluginToRuntimeAction.RUN_RETRY)
     async def run_retry(data: dict[str, Any]) -> handler.ActionResponse:
         return await _requeue_run(data, resume=False)
 
-    @h.action(_plugin_runtime_action('RUN_RESUME', 'run_resume'))
+    @h.action(PluginToRuntimeAction.RUN_RESUME)
     async def run_resume(data: dict[str, Any]) -> handler.ActionResponse:
         return await _requeue_run(data, resume=True)
 
-    @h.action(_plugin_runtime_action('RUN_CANCEL_ACK', 'run_cancel_ack'))
+    @h.action(PluginToRuntimeAction.RUN_CANCEL_ACK)
     async def run_cancel_ack(data: dict[str, Any]) -> handler.ActionResponse:
         """Persist cancellation cleanup acknowledgement for a run."""
         run_id = data.get('run_id')
@@ -582,7 +581,7 @@ def register(h):
             h.ap.logger.error(f'RUN_CANCEL_ACK error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run cancellation acknowledgement error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_APPEND_RESULT', 'run_append_result'))
+    @h.action(PluginToRuntimeAction.RUN_APPEND_RESULT)
     async def run_append_result(data: dict[str, Any]) -> handler.ActionResponse:
         """Append one result event for a Host-owned run visible to the current run."""
         run_id = data.get('run_id')
@@ -695,7 +694,7 @@ def register(h):
             h.ap.logger.error(f'RUN_APPEND_RESULT error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run append result error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_FINALIZE', 'run_finalize'))
+    @h.action(PluginToRuntimeAction.RUN_FINALIZE)
     async def run_finalize(data: dict[str, Any]) -> handler.ActionResponse:
         """Finalize one Host-owned run visible to the current run."""
         run_id = data.get('run_id')
@@ -774,7 +773,7 @@ def register(h):
             h.ap.logger.error(f'RUN_FINALIZE error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run finalize error: {e}')
 
-    @h.action(_plugin_runtime_action('RUNTIME_REGISTER', 'runtime_register'))
+    @h.action(PluginToRuntimeAction.RUNTIME_REGISTER)
     async def runtime_register(data: dict[str, Any]) -> handler.ActionResponse:
         """Register or update one Host-owned runtime registry record."""
         run_id = data.get('run_id')
@@ -833,7 +832,7 @@ def register(h):
             h.ap.logger.error(f'RUNTIME_REGISTER error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Runtime register error: {e}')
 
-    @h.action(_plugin_runtime_action('RUNTIME_HEARTBEAT', 'runtime_heartbeat'))
+    @h.action(PluginToRuntimeAction.RUNTIME_HEARTBEAT)
     async def runtime_heartbeat(data: dict[str, Any]) -> handler.ActionResponse:
         """Refresh one Host-owned runtime heartbeat."""
         run_id = data.get('run_id')
@@ -891,7 +890,7 @@ def register(h):
             h.ap.logger.error(f'RUNTIME_HEARTBEAT error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Runtime heartbeat error: {e}')
 
-    @h.action(_plugin_runtime_action('RUNTIME_LIST', 'runtime_list'))
+    @h.action(PluginToRuntimeAction.RUNTIME_LIST)
     async def runtime_list(data: dict[str, Any]) -> handler.ActionResponse:
         """List Host-owned runtime registry records."""
         run_id = data.get('run_id')
@@ -956,7 +955,7 @@ def register(h):
             h.ap.logger.error(f'RUNTIME_LIST error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Runtime list error: {e}')
 
-    @h.action(_plugin_runtime_action('RUNTIME_RECONCILE', 'runtime_reconcile'))
+    @h.action(PluginToRuntimeAction.RUNTIME_RECONCILE)
     async def runtime_reconcile(data: dict[str, Any]) -> handler.ActionResponse:
         """Reconcile stale runtime heartbeats and expired claim leases."""
         run_id = data.get('run_id')
@@ -1021,7 +1020,7 @@ def register(h):
             h.ap.logger.error(f'RUNTIME_RECONCILE error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Runtime reconcile error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_STATS', 'run_stats'))
+    @h.action(PluginToRuntimeAction.RUN_STATS)
     async def run_stats(data: dict[str, Any]) -> handler.ActionResponse:
         """Get run statistics within a time window (admin-only)."""
         run_id = data.get('run_id')
@@ -1077,7 +1076,7 @@ def register(h):
             h.ap.logger.error(f'RUN_STATS error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run stats error: {e}')
 
-    @h.action(_plugin_runtime_action('RUNTIME_STATS', 'runtime_stats'))
+    @h.action(PluginToRuntimeAction.RUNTIME_STATS)
     async def runtime_stats(data: dict[str, Any]) -> handler.ActionResponse:
         """Get runtime registry statistics (admin-only)."""
         run_id = data.get('run_id')
@@ -1121,7 +1120,7 @@ def register(h):
             h.ap.logger.error(f'RUNTIME_STATS error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Runtime stats error: {e}')
 
-    @h.action(_plugin_runtime_action('RUNNER_STATS', 'runner_stats'))
+    @h.action(PluginToRuntimeAction.RUNNER_STATS)
     async def runner_stats(data: dict[str, Any]) -> handler.ActionResponse:
         """Get runner-aggregated statistics (admin-only)."""
         run_id = data.get('run_id')
@@ -1177,7 +1176,7 @@ def register(h):
             h.ap.logger.error(f'RUNNER_STATS error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Runner stats error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_CLAIM', 'run_claim'))
+    @h.action(PluginToRuntimeAction.RUN_CLAIM)
     async def run_claim(data: dict[str, Any]) -> handler.ActionResponse:
         """Claim one queued run for a runtime lease."""
         run_id = data.get('run_id')
@@ -1255,7 +1254,7 @@ def register(h):
             h.ap.logger.error(f'RUN_CLAIM error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run claim error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_RENEW_CLAIM', 'run_renew_claim'))
+    @h.action(PluginToRuntimeAction.RUN_RENEW_CLAIM)
     async def run_renew_claim(data: dict[str, Any]) -> handler.ActionResponse:
         """Renew one run claim lease."""
         run_id = data.get('run_id')
@@ -1325,7 +1324,7 @@ def register(h):
             h.ap.logger.error(f'RUN_RENEW_CLAIM error: {e}', exc_info=True)
             return handler.ActionResponse.error(message=f'Run renew claim error: {e}')
 
-    @h.action(_plugin_runtime_action('RUN_RELEASE_CLAIM', 'run_release_claim'))
+    @h.action(PluginToRuntimeAction.RUN_RELEASE_CLAIM)
     async def run_release_claim(data: dict[str, Any]) -> handler.ActionResponse:
         """Release one run claim lease."""
         run_id = data.get('run_id')

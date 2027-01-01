@@ -175,13 +175,13 @@ LongTermMemory を使う場合は、Chroma、Qdrant、SeekDB のいずれかを�
 - 状態確認やデバッグには `!memory`、`!memory profile`、`!memory search`、`!memory list`、`!memory forget` を使えます
 - `!memory export` は現在の scope の L1 プロフィールだけを出力します
 
-## AgenticRAG との関係
+## LocalAgent との関係
 
-AgenticRAG と同時に有効にした場合:
+LocalAgent と同時に有効にした場合:
 
 - LongTermMemory は自分の memory KB を naive RAG 前処理対象から外します
 - L2 の自動 recall は引き続き LongTermMemory 自身が行います
-- 同じ memory KB は AgenticRAG の `query_knowledge` ツールから明示的に再検索できます
+- 同じ memory KB は LocalAgent の `knowledge` ツールから明示的に再検索できます
 
 これにより、記憶の二重注入を避けつつ、必要ならより深い agentic retrieval も可能にしています。
 
@@ -419,13 +419,13 @@ L2 の順位付けはベクトル類似度だけでなく、時間減衰も考�
 
 メモリコンソールの「エクスポート」タブで状態を選んで出力するか、`!memory export l2` を実行します。出力範囲は現在の `user_key` で決まります。
 
-### Q9. AgenticRAG と一緒に使うと二重に recall されませんか？
+### Q9. LocalAgent と一緒に使うと二重に recall されませんか？
 
 その重複を避けるのが現在の設計です。
 
 - LongTermMemory は naive RAG 前処理から自分の KB を外します
 - 自動 L2 recall は LongTermMemory が担当します
-- さらに必要なら AgenticRAG から明示的に query できます
+- さらに必要なら LocalAgent から明示的に query できます
 
 ## メモリコンソール
 

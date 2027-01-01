@@ -174,16 +174,30 @@ spec:
         field: advanced-settings
         operator: eq
         value: true
+    - name: knowledge-auto-retrieve
+      label:
+        en_US: Automatic knowledge retrieval
+        zh_Hans: 自动检索知识库
+      description:
+        en_US: Turn off and enable agent knowledge lookup for on-demand search only. With both off there is no lookup.
+        zh_Hans: 关闭自动检索并开启主动检索可按需查库。两项都关闭时不检索。
+      type: boolean
+      required: false
+      default: true
+      show_if:
+        field: advanced-settings
+        operator: eq
+        value: true
     - name: knowledge-tool-enabled
       label:
         en_US: Agent knowledge lookup
         zh_Hans: Agent 主动检索知识库
       description:
-        en_US: Let the model search selected knowledge bases again and read nearby passages in supported full-text bases. Automatic retrieval stays on.
-        zh_Hans: 允许模型在自动检索后主动补查所选知识库，并在支持的全文库中阅读命中段落的上下文。
+        en_US: Let the model search selected knowledge bases again and read nearby passages in supported full-text bases.
+        zh_Hans: 允许模型主动检索所选知识库，并在支持的全文库中阅读命中段落的上下文。
       type: boolean
       required: false
-      default: false
+      default: true
       show_if:
         field: advanced-settings
         operator: eq
