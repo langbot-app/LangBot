@@ -9,9 +9,16 @@ from langbot.pkg.api.http.service.model import LLMModelsService
 from langbot.pkg.core.task_boundary import create_detached_task
 from langbot.pkg.entity.persistence.model import LLMModel, ModelProvider
 from langbot.pkg.persistence.mgr import PersistenceMode
-from tests.unit_tests.api.service.model_catalog import CTX, FAMILIES, model_catalog  # noqa: F401
+from tests.unit_tests.api.service.model_catalog import CTX, FAMILIES, open_catalog
 
 pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+async def catalog(tmp_path, request):
+    # Separate connections must see only committed rows, including when the pool has a single slot.
+    async with open_catalog(f'sqlite+aiosqlite:///{tmp_path / "catalog.db"}', **getattr(request, 'param', {})) as app:
+        yield app
 
 
 async def add_provider(ap, name='Local'):

@@ -1,5 +1,6 @@
 """A real model catalog with an offline requester for service and transaction tests."""
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -51,8 +52,14 @@ async def _binding(workspace_uuid, *, expected_generation=None):
 
 
 @pytest.fixture(name='catalog')
-async def model_catalog(tmp_path, request):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "catalog.db"}', **getattr(request, 'param', {}))
+async def model_catalog():
+    async with open_catalog('sqlite+aiosqlite://') as app:
+        yield app
+
+
+@asynccontextmanager
+async def open_catalog(url, **engine_options):
+    engine = create_async_engine(url, **engine_options)
     ap = SimpleNamespace(
         logger=Mock(),
         instance_config=SimpleNamespace(data={}),
