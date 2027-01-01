@@ -18,7 +18,7 @@ from ..request_policy import current_call
 from ..http_pool import RequesterHTTPPool, requester_http_client
 from ..errors import RequesterError
 from ..codex_auth import BASE_URL, CodexAuth, LOGIN_REQUIRED
-from ..codex_catalog import reasoning_catalog
+from ..codex_catalog import refresh_catalogs
 from ..codex_errors import CodexProviderError
 from ....i18n import t
 
@@ -143,6 +143,7 @@ class CodexRequester(requester.ProviderAPIRequester):
         self.auth = CodexAuth(self.ap)
         self.workspace = self.requester_cfg['workspace_uuid']
         self.provider = self.requester_cfg['provider_uuid']
+        await refresh_catalogs(self.ap, self.workspace, [self])
         # Opaque replay data stays server-side; handles are scoped to the same query,
         # model and OAuth connection. No token or encrypted reasoning enters messages.
         self._replay = OrderedDict()
@@ -153,8 +154,7 @@ class CodexRequester(requester.ProviderAPIRequester):
             await self._http_pool.aclose()
 
     def get_reasoning_capabilities(self, model):
-        catalog = reasoning_catalog(self.ap, self.workspace, self.provider)
-        levels = catalog.get(model.model_entity.name, _DEFAULT_EFFORTS)
+        levels = self.reasoning_levels.get(model.model_entity.name, _DEFAULT_EFFORTS)
         return {
             'supported': bool(levels),
             'levels': ['provider_default', *levels],
@@ -286,16 +286,12 @@ class CodexRequester(requester.ProviderAPIRequester):
             'stream': True,
             'include': ['reasoning.encrypted_content'],
         }
-        reasoning_config = reasoning.resolve_reasoning_config(model, extra_args)
-        level = reasoning_config['level']
+        level = self.generation_reasoning_config(model, extra_args)['level']
         if level != 'provider_default':
-            reasoning.validate_reasoning_capabilities(
-                reasoning_config, self.get_reasoning_capabilities(model), model.model_entity.name
-            )
             body['reasoning'] = {'effort': 'none' if level == 'disabled' else level, 'summary': 'auto'}
         elif isinstance(args.get('reasoning'), dict) and 'effort' in args['reasoning']:
             # Honor raw advanced options, but do not send a known-unsupported effort.
-            allowed = reasoning_catalog(self.ap, self.workspace, self.provider).get(model.model_entity.name)
+            allowed = self.reasoning_levels.get(model.model_entity.name)
             effort = args['reasoning']['effort']
             if allowed is not None and ('disabled' if effort == 'none' else effort) not in allowed:
                 raise reasoning.ReasoningConfigError(
@@ -489,7 +485,6 @@ class CodexRequester(requester.ProviderAPIRequester):
         ), usage
 
     async def scan_models(self, api_key=None):
-        catalog = reasoning_catalog(self.ap, self.workspace, self.provider)
         tokens = await self.auth.access(self.workspace, self.provider)
         try:
             async with asyncio.timeout(90), requester_http_client(self) as client:
@@ -532,8 +527,8 @@ class CodexRequester(requester.ProviderAPIRequester):
                             'owned_by': 'openai',
                         }
                     # Publish only a complete, successfully parsed scan.
-                    catalog.clear()
-                    catalog.update(levels)
+                    await self.auth.save_reasoning_levels(self.workspace, self.provider, tokens, levels)
+                    self.reasoning_levels = levels
                     return {'models': list(result.values()), 'debug': None}
         except (httpx.HTTPError, TimeoutError):
             raise ValueError('ChatGPT model discovery network error. Please retry.') from None

@@ -144,16 +144,8 @@ class RuntimeProvider:
             raise WorkspaceInvariantError('LLM invocation requires an ExecutionContext when query is absent')
         return execution_context
 
-    def _validate_reasoning(self, model, extra_args):
-        config = reasoning.resolve_reasoning_config(model, extra_args)
-        if config['level'] != 'provider_default':
-            reasoning.validate_reasoning_config(config, model.model_entity.extra_args)
-            reasoning.validate_reasoning_config(config, extra_args)
-            reasoning.validate_reasoning_capabilities(
-                config, self.requester.get_reasoning_capabilities(model), model.model_entity.name
-            )
-
     def _call_state(self, query, model, extra_args, context):
+        reasoning_config = reasoning.validate_for_generation(model, self.requester, extra_args)
         config = getattr(self.requester, 'requester_cfg', {})
         policy = request_policy.RequestPolicy.resolve(config, model.model_entity.extra_args, extra_args)
         if query is not None:
@@ -161,7 +153,9 @@ class RuntimeProvider:
                 query.variables = {}
             query.variables.pop(LLM_USAGE_QUERY_VARIABLE, None)
             query.variables.pop(STREAM_USAGE_QUERY_VARIABLE, None)
-        return request_policy.CallState(policy, request_policy.opaque_conversation_id(query, context))
+        state = request_policy.CallState(policy, request_policy.opaque_conversation_id(query, context))
+        state.prepared['reasoning_config', id(model), id(extra_args)] = reasoning_config
+        return state
 
     async def _record_call(self, query, model, state, status, error, produced_output: bool | None = None):
         state.mark('total_ms')
@@ -232,7 +226,6 @@ class RuntimeProvider:
         """Preserve the legacy Message return while owning retries and deadlines."""
         context = self._resolve_llm_execution_context(query, execution_context)
         self._validate_invocation(model, context)
-        self._validate_reasoning(model, extra_args)
         state = self._call_state(query, model, extra_args, context)
         status, error = 'success', None
         produced_output: bool | None = None
@@ -296,7 +289,6 @@ class RuntimeProvider:
         """Never retry after a raw upstream event or a legacy adapter chunk."""
         context = self._resolve_llm_execution_context(query, execution_context)
         self._validate_invocation(model, context)
-        self._validate_reasoning(model, extra_args)
         state = self._call_state(query, model, extra_args, context)
         status, error = 'success', None
         produced_output = False
@@ -746,8 +738,13 @@ class ProviderAPIRequester(metaclass=abc.ABCMeta):
         """Return normalized reasoning controls supported by a model."""
         return reasoning.default_reasoning_capabilities()
 
-    def supports_pdf_input(self, model: RuntimeLLMModel) -> bool:
-        return False
+    def generation_reasoning_config(self, model: RuntimeLLMModel, extra_args=None) -> dict:
+        """Reuse the host's validated policy across retries. Direct adapter calls validate here."""
+        state = request_policy.current_call.get()
+        key = ('reasoning_config', id(model), id(extra_args))
+        if state is not None and key in state.prepared:
+            return state.prepared[key]
+        return reasoning.validate_for_generation(model, self, extra_args)
 
     @abc.abstractmethod
     async def invoke_llm(

@@ -24,7 +24,6 @@ from ...api.http.authz import Permission, has_permission
 from ...api.http.service.tenant import require_workspace_uuid
 from ...workspace.errors import WorkspaceNotFoundError
 from ...i18n import t
-from .codex_catalog import invalidate_catalog
 
 REQUESTER = 'openai-codex'
 BASE_URL = 'https://chatgpt.com/backend-api/codex'
@@ -174,6 +173,17 @@ class CodexAuth:
         )
         if result.rowcount != 1:
             raise ValueError(t('ChatGPT authorization was cancelled or replaced. Please retry.'))
+
+    async def save_reasoning_levels(self, workspace: str, provider: str, tokens: dict, levels: dict) -> None:
+        """Commit a completed scan only to the connection that requested it."""
+        async with self._lease(workspace, provider) as owner:
+            row = await self._read(workspace, provider)
+            payload = dict(row['payload']) if row else {}
+            current = payload.get('tokens')
+            if not current or current.get('connection_id') != tokens.get('connection_id'):
+                raise ValueError(t('ChatGPT authorization was cancelled or replaced. Please retry.'))
+            payload['reasoning_levels'] = levels
+            await self._save(workspace, provider, owner, payload)
 
     async def _post(self, path: str, *, data=None, json_body=None) -> httpx.Response:
         try:
@@ -341,7 +351,6 @@ class CodexAuth:
                     'completed': {'authorization_id': authorization_id, 'account_uuid': context.account_uuid},
                 },
             )
-            invalidate_catalog(self.ap, workspace, provider)
             return {'status': 'connected'}
 
     async def disconnect(self, context, provider: str) -> None:
@@ -351,7 +360,6 @@ class CodexAuth:
             .where(*self._where(workspace, provider))
             .values(payload={}, lease_owner=None, lease_until=0, version=CodexCredential.version + 1)
         )
-        invalidate_catalog(self.ap, workspace, provider)
 
     async def cancel(self, context, provider: str, authorization_id: str) -> None:
         workspace = await self._provider(context, provider, user=True)
@@ -415,6 +423,7 @@ class CodexAuth:
             ):
                 payload['invalid'] = True
                 payload.pop('tokens', None)
+                payload.pop('reasoning_levels', None)
                 payload.pop('completed', None)
                 await self._save(workspace, provider, owner, payload)
                 raise ValueError(t(LOGIN_REQUIRED))

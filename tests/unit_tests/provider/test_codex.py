@@ -67,7 +67,8 @@ def requester(monkeypatch, handler):
     obj = CodexRequester(SimpleNamespace(), {})
     obj.workspace, obj.provider = 'w', 'p'
     obj._replay = OrderedDict()
-    obj.auth = SimpleNamespace(access=AsyncMock(return_value=TOKENS))
+    obj.auth = SimpleNamespace(access=AsyncMock(return_value=TOKENS), save_reasoning_levels=AsyncMock())
+    obj.reasoning_levels = {}
     return obj
 
 

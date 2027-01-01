@@ -418,7 +418,40 @@ def test_new_api_unknown_alias_stays_conservative(monkeypatch):
     }
 
 
-def test_preserved_legacy_alias_level_has_an_explicit_recovery_path(monkeypatch):
+@pytest.mark.asyncio
+async def test_retry_uses_one_reasoning_policy_and_next_call_rechecks_the_provider(monkeypatch):
+    request = _requester('openai')
+    model = _runtime_model(request, name='gpt-5')
+    model.provider = requester.RuntimeProvider(
+        model.execution_context, model.provider.provider_entity, model.provider.token_mgr, request
+    )
+    model.provider.token_mgr.get_token = lambda: 'fixture'
+    levels = ['provider_default', 'high']
+    monkeypatch.setattr(request, 'get_reasoning_capabilities', lambda _: {'supported': True, 'levels': levels})
+    sent = []
+
+    async def send(*, model, messages, extra_args, **kwargs):
+        args = await request._build_completion_args(model, messages, extra_args=extra_args)
+        sent.append(args['reasoning_effort'])
+        if len(sent) == 1:
+            levels.remove('high')
+            raise errors.RequesterError('transient', retryable=True)
+        return provider_message.Message(role='assistant', content='ok')
+
+    monkeypatch.setattr(request, 'invoke_llm', send)
+    extra = {'reasoning_config': {'level': 'high'}, 'request_policy': {'retries': 1, 'backoff_base': 0.001}}
+    result = await model.provider.invoke_llm(
+        None, model, [], extra_args=extra, execution_context=model.execution_context
+    )
+    assert result.content == 'ok'
+    with pytest.raises(reasoning.ReasoningConfigError, match='not supported'):
+        await model.provider.invoke_llm(None, model, [], extra_args=extra, execution_context=model.execution_context)
+    assert sent == ['high', 'high']
+    assert model.model_entity.reasoning_config == {'level': 'provider_default'}
+
+
+@pytest.mark.asyncio
+async def test_preserved_legacy_alias_level_has_an_explicit_recovery_path(monkeypatch):
     request = _requester('openai', 'new-api-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
     model = _runtime_model(request, 'high', name='company-internal-alias')
@@ -427,12 +460,14 @@ def test_preserved_legacy_alias_level_has_an_explicit_recovery_path(monkeypatch)
     )
 
     with pytest.raises(ValueError, match='company-internal-alias.*set.*provider_default'):
-        model.provider._validate_reasoning(model, {})
+        await model.provider.invoke_llm(None, model, [], execution_context=model.execution_context)
     with pytest.raises(ValueError, match='company-internal-alias.*set.*provider_default'):
         reasoning.model_with_reasoning_level(model, 'high')
 
     recovered = reasoning.model_with_reasoning_level(model, 'provider_default')
-    model.provider._validate_reasoning(recovered, {})
+    request.invoke_llm = AsyncMock(return_value=provider_message.Message(role='assistant', content='ok'))
+    result = await model.provider.invoke_llm(None, recovered, [], execution_context=model.execution_context)
+    assert result.content == 'ok'
     assert request._build_reasoning_args(recovered) == {}
     assert model.model_entity.reasoning_config == {'level': 'high'}
 

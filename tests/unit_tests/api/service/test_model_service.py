@@ -8,7 +8,8 @@ import sqlalchemy as sa
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.service.model import LLMModelsService, RerankModelsService
-from langbot.pkg.entity.persistence.model import ModelProvider
+from langbot.pkg.entity.persistence.model import CodexCredential, ModelProvider
+from langbot.pkg.provider.modelmgr.requesters.codex import CodexRequester
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 from tests.unit_tests.api.service.model_catalog import CTX, FAMILIES, LocalRequester, model_catalog  # noqa: F401
 
@@ -190,6 +191,41 @@ async def test_reasoning_is_validated_against_the_requester_and_returned_to_the_
         'levels': ['provider_default', 'high'],
         'source': 'litellm',
     }
+
+
+async def test_codex_editor_and_runtime_see_scans_from_another_worker(catalog):
+    catalog.model_mgr.requester_components.append(
+        SimpleNamespace(metadata=SimpleNamespace(name='openai-codex'), spec={})
+    )
+    catalog.model_mgr.requester_dict['openai-codex'] = CodexRequester
+    service = LLMModelsService(catalog)
+    key = await catalog.provider_service.create_provider(CTX, {'name': 'Codex', 'requester': 'openai-codex'})
+    other = await catalog.provider_service.create_provider(CTX, {'name': 'Other', 'requester': 'openai-codex'})
+
+    async def publish(levels):
+        await catalog.persistence_mgr.execute_async(
+            sa.update(CodexCredential)
+            .where(CodexCredential.provider_uuid == key)
+            .values(payload={'reasoning_levels': {'example': levels}})
+        )
+
+    await publish(['disabled', 'medium'])
+    fields = {'name': 'example', 'provider_uuid': key}
+    model_id = await create_chat(catalog, {**fields, 'reasoning_config': {'level': 'disabled'}})
+    peer_id = await create_chat(catalog, {**fields, 'provider_uuid': other})
+    assert (await service.get_llm_model(CTX, model_id))['reasoning_capabilities']['levels'] == [
+        'provider_default',
+        'disabled',
+        'medium',
+    ]
+    await publish([])
+    current = await catalog.model_mgr.get_model_by_uuid(CTX, model_id)
+    assert current.provider.requester.get_reasoning_capabilities(current)['supported'] is False
+    listed = {m['uuid']: m['reasoning_capabilities'] for m in await service.get_llm_models(CTX)}
+    assert listed[model_id]['supported'] is False
+    assert listed[peer_id]['supported'] is True
+    with pytest.raises(ValueError, match='not supported'):
+        await service.update_llm_model(CTX, model_id, {'reasoning_config': {'level': 'medium'}})
 
 
 @pytest.mark.parametrize('original,invalid', [(1024, 1024.0), (1, True)])

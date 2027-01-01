@@ -32,14 +32,7 @@ REASONING_LEVELS: tuple[str, ...] = (
 )
 DEFAULT_REASONING_CONFIG: dict[str, str] = {'level': 'provider_default'}
 
-_CONFLICTING_TOP_LEVEL_ARGS = {
-    'reasoning_effort',
-    'thinking',
-    'enable_thinking',
-    'thinking_budget',
-    'reasoning',
-}
-_CONFLICTING_EXTRA_BODY_ARGS = {
+_CONFLICTING_ARGS = {
     'reasoning_effort',
     'thinking',
     'enable_thinking',
@@ -84,33 +77,36 @@ def validate_reasoning_config(
 ) -> dict[str, typing.Any]:
     """Validate a model-facing reasoning config and conflicting raw arguments."""
     config = normalize_reasoning_config(value)
-    if config['level'] == 'provider_default':
-        return config
+    _check_conflicts(config, extra_args)
+    return config
 
-    conflicts = find_reasoning_arg_conflicts(extra_args)
+
+def _check_conflicts(config, *layers):
+    if config['level'] == 'provider_default':
+        return
+
+    conflicts = dict.fromkeys(key for args in layers for key in find_reasoning_arg_conflicts(args))
     if conflicts:
         raise ReasoningConfigError('reasoning_config conflicts with advanced parameters: ' + ', '.join(conflicts))
-    return config
 
 
 def find_reasoning_arg_conflicts(extra_args: typing.Any) -> list[str]:
     if not isinstance(extra_args, dict):
         return []
 
-    conflicts = [key for key in sorted(_CONFLICTING_TOP_LEVEL_ARGS) if key in extra_args]
+    conflicts = [key for key in sorted(_CONFLICTING_ARGS) if key in extra_args]
     extra_body = extra_args.get('extra_body')
     if isinstance(extra_body, dict):
-        conflicts.extend(f'extra_body.{key}' for key in sorted(_CONFLICTING_EXTRA_BODY_ARGS) if key in extra_body)
+        conflicts.extend(f'extra_body.{key}' for key in sorted(_CONFLICTING_ARGS) if key in extra_body)
     return conflicts
 
 
 def validate_reasoning_capabilities(
-    config: typing.Any,
+    config: dict[str, typing.Any],
     capabilities: typing.Mapping[str, typing.Any],
     model_name: str,
 ) -> None:
-    """Ensure an explicit reasoning level can be honored by the requester."""
-    config = normalize_reasoning_config(config)
+    """Check a normalized configuration against the selected provider."""
     level = config['level']
     if 'budget_tokens' in config:
         limits = capabilities.get('budget_tokens')
@@ -141,15 +137,8 @@ def validate_reasoning_capabilities(
         )
 
 
-def default_reasoning_capabilities(
-    supported: bool = False,
-    source: str = 'unknown',
-) -> dict[str, typing.Any]:
-    return {
-        'supported': supported,
-        'levels': ['provider_default'],
-        'source': source,
-    }
+def default_reasoning_capabilities() -> dict[str, typing.Any]:
+    return {'supported': False, 'levels': ['provider_default'], 'source': 'unknown'}
 
 
 def model_with_reasoning_level(
@@ -163,13 +152,10 @@ def model_with_reasoning_level(
     """
     if level is None:
         return model
-    config = validate_reasoning_config({'level': level}, model.model_entity.extra_args)
-    if level != 'provider_default':
-        validate_reasoning_capabilities(
-            config, model.provider.requester.get_reasoning_capabilities(model), model.model_entity.name
-        )
     scoped_model = copy.copy(model)
-    scoped_model.reasoning_config_override = copy.deepcopy(config)
+    scoped_model.reasoning_config_override = {'level': level}
+    # Reject an invalid Runner override before handing it to the provider.
+    validate_for_generation(scoped_model, model.provider.requester)
     return scoped_model
 
 
@@ -185,3 +171,12 @@ def resolve_reasoning_config(model, extra_args=None):
     if override is not None:
         value = override
     return normalize_reasoning_config(value)
+
+
+def validate_for_generation(model, requester, extra_args=None):
+    """Resolve precedence once, then check both argument layers and the provider's limits."""
+    config = resolve_reasoning_config(model, extra_args)
+    if config['level'] != 'provider_default':
+        _check_conflicts(config, model.model_entity.extra_args, extra_args)
+        validate_reasoning_capabilities(config, requester.get_reasoning_capabilities(model), model.model_entity.name)
+    return config

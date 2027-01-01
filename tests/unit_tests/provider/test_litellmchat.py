@@ -1,6 +1,7 @@
 """Requester contracts at the LiteLLM and HTTP boundaries. No live provider calls."""
 
 import asyncio
+import base64
 import json
 import logging
 from types import SimpleNamespace
@@ -17,8 +18,9 @@ from langbot.pkg.provider.modelmgr.requesters import litellmchat
 from langbot.pkg.provider.modelmgr.token import TokenManager
 from langbot.pkg.provider.tools.toolmgr import ToolManager
 from langbot_plugin.api.entities.builtin.pipeline.query import Query
-from langbot_plugin.api.entities.builtin.provider.message import Message
+from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
+from tests.utils.artifact_media import text_pdf
 
 
 # Also used by the request-policy, embedding retry and OpenCode route suites.
@@ -708,6 +710,45 @@ async def test_scan_models_orders_chat_first_and_uses_provider_and_catalog_metad
     assert by_id['gpt-4o']['context_length'] == 128000
     assert by_id['custom']['context_length'] == 131072
     assert by_id['moonshot-v1-128k']['context_length'] == 131072
+
+
+@pytest.mark.asyncio
+async def test_only_native_pdf_checks_metadata_for_count_and_dispatch(monkeypatch, completion):
+    probes, counted = [], []
+
+    def supports_pdf_input(model, **kwargs):
+        probes.append(model)
+        return model == 'verified-gateway-alias'
+
+    def count(messages, **kwargs):
+        counted.append(messages)
+        return 12
+
+    monkeypatch.setattr(litellm, 'supports_pdf_input', supports_pdf_input, raising=False)
+    monkeypatch.setattr(litellm, 'token_counter', count)
+    requests = completion(reply('ok'))
+    client = adapter(custom_llm_provider='openai')
+    model = MockRuntimeModel('verified-gateway-alias')
+    text = [Message(role='user', content='[attachment att-1: report.pdf]')]
+    await client.count_tokens(model, text)
+    await client.invoke_llm(None, model, text)
+    assert probes == []
+
+    data = 'data:application/pdf;base64,' + base64.b64encode(text_pdf('Native input')).decode()
+    native = [Message(role='user', content=[ContentElement.from_file_base64(data, 'report.pdf')])]
+    await client.count_tokens(model, native)
+    await client.invoke_llm(None, model, native)
+    assert probes == ['verified-gateway-alias']
+    assert counted == [request['messages'] for request in requests]
+    assert counted[-1][0]['content'] == [{'type': 'file', 'file': {'file_data': data, 'filename': 'report.pdf'}}]
+
+    other = MockRuntimeModel('unknown-alias')
+    with pytest.raises(errors.RequesterError) as count_error:
+        await client.count_tokens(other, native)
+    with pytest.raises(errors.RequesterError) as send_error:
+        await client.invoke_llm(None, other, native)
+    assert count_error.value.code == send_error.value.code == 'unsupported_pdf_input'
+    assert len(counted) == len(requests) == 2
 
 
 @pytest.mark.parametrize('code', ['unsupported_pdf_input', 'bad_request'])

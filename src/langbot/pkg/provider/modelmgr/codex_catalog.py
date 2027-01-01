@@ -1,26 +1,28 @@
-"""Codex model metadata shared by temporary scan requesters and live requesters."""
+"""Read the signed-in Codex connection's scan without loading its credentials."""
 
-from collections import OrderedDict
+from contextlib import nullcontext
 
+import sqlalchemy as sa
 
-def _cache(ap) -> OrderedDict:
-    cache = getattr(ap, '_codex_reasoning_catalogs', None)
-    if not isinstance(cache, OrderedDict):
-        cache = OrderedDict()
-        ap._codex_reasoning_catalogs = cache
-    return cache
+from ...entity.persistence.model import CodexCredential
+from .codex_auth import CodexAuth
 
 
-def reasoning_catalog(ap, workspace: str, provider: str) -> dict[str, tuple[str, ...]]:
-    cache = _cache(ap)
-    key = workspace, provider
-    result = cache.setdefault(key, {})
-    cache.move_to_end(key)
-    if len(cache) > 256:
-        cache.popitem(last=False)
-    return result
-
-
-def invalidate_catalog(ap, workspace: str, provider: str) -> None:
-    # Detach in-flight scans as well as any metadata from a previous sign-in.
-    _cache(ap).pop((workspace, provider), None)
+async def refresh_catalogs(ap, workspace, requesters):
+    """Refresh one Workspace in a single query, including scans made by other workers."""
+    targets = {
+        req for req in requesters if isinstance(getattr(req, 'auth', None), CodexAuth) and req.workspace == workspace
+    }
+    if not targets:
+        return
+    tenant_scope = getattr(ap.persistence_mgr, 'tenant_scope', None)
+    async with tenant_scope(workspace) if callable(tenant_scope) else nullcontext():
+        rows = await ap.persistence_mgr.execute_async(
+            sa.select(CodexCredential.provider_uuid, CodexCredential.payload['reasoning_levels']).where(
+                CodexCredential.workspace_uuid == workspace,
+                CodexCredential.provider_uuid.in_({req.provider for req in targets}),
+            )
+        )
+    levels = dict(rows.all())
+    for req in targets:
+        req.reasoning_levels = levels.get(req.provider) or {}

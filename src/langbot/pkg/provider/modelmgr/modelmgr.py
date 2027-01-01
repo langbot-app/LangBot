@@ -26,6 +26,7 @@ from ...entity.persistence import model as persistence_model
 from ...workspace.entities import WorkspaceExecutionBinding
 from ...workspace.errors import WorkspaceError, WorkspaceInvariantError, WorkspaceNotFoundError
 from . import requester, token
+from .codex_catalog import refresh_catalogs
 
 
 _CacheKey = tuple[str, str, int, str]
@@ -1612,6 +1613,7 @@ class ModelManager:
         if model is None:
             raise ValueError(f'LLM model {model_uuid} not found')
         self._ensure_same_scope(execution_context, model.execution_context, resource='LLM model')
+        await refresh_catalogs(self.ap, execution_context.workspace_uuid, [model.provider.requester])
         return model
 
     @_transaction_catalog

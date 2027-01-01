@@ -607,9 +607,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 return length
         return None
 
-    def supports_pdf_input(self, model: requester.RuntimeLLMModel) -> bool:
-        return self._safe_litellm_bool_helper('supports_pdf_input', model.model_entity.name)
-
     def _supports_reasoning(self, model_name: str) -> bool:
         return self._safe_litellm_bool_helper('supports_reasoning', model_name)
 
@@ -871,17 +868,18 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             }
         return capabilities
 
-    def _build_reasoning_args(self, model: requester.RuntimeLLMModel) -> dict[str, typing.Any]:
-        level = self._reasoning_level(model)
+    def generation_reasoning_config(self, model, extra_args=None):
+        try:
+            return super().generation_reasoning_config(model, extra_args)
+        except reasoning.ReasoningConfigError as exc:
+            raise errors.RequesterError(str(exc), code='invalid_policy') from exc
+
+    def _build_reasoning_args(self, model: requester.RuntimeLLMModel, config=None) -> dict[str, typing.Any]:
+        if config is None:
+            config = self.generation_reasoning_config(model)
+        level = config['level']
         if level == 'provider_default':
             return {}
-
-        config = reasoning.normalize_reasoning_config(self._reasoning_config_value(model))
-        capabilities = self.get_reasoning_capabilities(model)
-        try:
-            reasoning.validate_reasoning_capabilities(config, capabilities, model.model_entity.name)
-        except ValueError as exc:
-            raise errors.RequesterError(str(exc), code='invalid_policy') from exc
 
         family = self._reasoning_family(model.model_entity.name, model)
         if family == 'minimax':
@@ -920,18 +918,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 }
             }
         return {'reasoning_effort': level}
-
-    @staticmethod
-    def _reasoning_config_value(model: requester.RuntimeLLMModel) -> typing.Any:
-        raw_config = getattr(model, 'reasoning_config_override', None)
-        if raw_config is None:
-            raw_config = getattr(model.model_entity, 'reasoning_config', None)
-        if not isinstance(raw_config, dict):
-            return None
-        return raw_config
-
-    def _reasoning_level(self, model: requester.RuntimeLLMModel) -> str:
-        return reasoning.normalize_reasoning_config(self._reasoning_config_value(model))['level']
 
     def _infer_model_type(self, model_id: str, model_payload: dict[str, typing.Any] | None = None) -> str:
         if model_payload:
@@ -999,7 +985,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         reasoning_family: str = '',
         include_reasoning_context: bool = True,
         model_name: str | None = None,
-        pdf_supported: bool | None = None,
     ) -> list[dict]:
         """Convert LangBot messages to LiteLLM/OpenAI format."""
         req_messages = []
@@ -1079,15 +1064,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     if isinstance(part, dict) and part.get('type') in ('file_base64', 'file_url'):
                         file_data = part.get('file_base64') or part.get('file_url')
                         if isinstance(file_data, str) and file_data.startswith('data:application/pdf;base64,'):
-                            supported = (
-                                pdf_supported
-                                if pdf_supported is not None
-                                else (
-                                    model_name is not None
-                                    and self._safe_litellm_bool_helper('supports_pdf_input', model_name)
-                                )
-                            )
-                            if not supported:
+                            if not model_name or not self._safe_litellm_bool_helper('supports_pdf_input', model_name):
                                 raise errors.RequesterError(
                                     t(
                                         'The selected model does not support native PDF input; read the PDF as text instead.'
@@ -1696,22 +1673,15 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         preparation_start = time.perf_counter()
         state = current_call.get()
         cache_preparation = state is not None and state.policy.retries > 0
-        scoped_model = copy.copy(model)
-        try:
-            scoped_model.reasoning_config_override = reasoning.resolve_reasoning_config(model, extra_args)
-        except ValueError as exc:
-            raise errors.RequesterError(str(exc), code='invalid_policy') from exc
-        model = scoped_model
+        reasoning_config = self.generation_reasoning_config(model, extra_args)
         reasoning_family = self._reasoning_family(model.model_entity.name, model)
-        reasoning_level = self._reasoning_level(model)
-        pdf_supported = self.supports_pdf_input(model)
+        reasoning_level = reasoning_config['level']
         message_key = (
             'messages',
             id(messages),
             reasoning_family,
             reasoning_level != 'disabled',
             model.model_entity.name,
-            pdf_supported,
         )
         if cache_preparation and message_key in state.prepared:
             req_messages = copy.deepcopy(state.prepared[message_key])
@@ -1722,7 +1692,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 reasoning_family=reasoning_family,
                 include_reasoning_context=reasoning_level != 'disabled',
                 model_name=model.model_entity.name,
-                pdf_supported=pdf_supported,
             )
             if cache_preparation:
                 state.prepared[message_key] = copy.deepcopy(req_messages)
@@ -1750,14 +1719,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         args.update(extra_args)
         args.pop('reasoning_config', None)
 
-        reasoning_args = self._build_reasoning_args(model)
+        reasoning_args = self._build_reasoning_args(model, reasoning_config)
         if reasoning_args:
-            conflicts = reasoning.find_reasoning_arg_conflicts(model.model_entity.extra_args)
-            conflicts.extend(reasoning.find_reasoning_arg_conflicts(extra_args))
-            if conflicts:
-                raise errors.RequesterError(
-                    'reasoning_config conflicts with advanced parameters: ' + ', '.join(dict.fromkeys(conflicts))
-                )
             reasoning_extra_body = reasoning_args.get('extra_body')
             if isinstance(reasoning_extra_body, dict):
                 existing_extra_body = args.get('extra_body') or {}
@@ -1773,7 +1736,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     raise errors.RequesterError('allowed_openai_params must be an array')
                 args['allowed_openai_params'] = list(dict.fromkeys([*allowed_openai_params, 'reasoning_effort']))
 
-        budget = model.reasoning_config_override.get('budget_tokens')
+        budget = reasoning_config.get('budget_tokens')
         if budget is not None and reasoning_family == 'anthropic' and not self._uses_openrouter_protocol():
             output_limit = args.get('max_completion_tokens', args.get('max_tokens'))
             if type(output_limit) is not int or output_limit <= budget:
@@ -1828,7 +1791,6 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             reasoning_family=self._reasoning_family(model.model_entity.name, model),
             include_reasoning_context=reasoning_config['level'] != 'disabled',
             model_name=model.model_entity.name,
-            pdf_supported=self.supports_pdf_input(model),
         )
         chat_provider = self._chat_provider(model, extra_args)
         self._adapt_messages_for_provider(req_messages, chat_provider)
