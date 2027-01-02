@@ -10,6 +10,7 @@ from typing import Callable
 from langbot.libs.official_account_api.access_token import AccessToken
 from langbot.libs.official_account_api.oaevent import OAEvent
 from langbot.libs.official_account_api.customer_service import describe_errcode
+from langbot.libs.official_account_api.text_split import split_text
 
 import asyncio
 
@@ -632,14 +633,18 @@ class OAClientForLongerResponse(_InstantReplyMixin):
             await self.logger.error(f'OfficialAccount passive processing failed: {traceback.format_exc()}')
 
     async def set_message(self, from_user: int, message_id: int, content: str):
-        if self.customer_service is not None:
+        parts = split_text(str(content)[: self._MAX_CONTENT_CHARS])
+        while self.customer_service is not None:
             try:
-                code = await self.customer_service.send(str(from_user), content)
+                code = await self.customer_service.send(str(from_user), parts[0])
             except Exception as exc:
                 # Do not expose request URLs containing access tokens or AppSecret.
                 self.user_msg_queue.pop(from_user, None)
                 raise RuntimeError(f'OfficialAccount customer message failed ({type(exc).__name__})') from None
             if code == 0:
+                parts.pop(0)
+                if parts:
+                    continue
                 self.user_msg_queue.pop(from_user, None)
                 return False
             if code not in {48001, 45015, 45047, 43004}:
@@ -650,15 +655,12 @@ class OAClientForLongerResponse(_InstantReplyMixin):
             await self.logger.info(
                 f'OfficialAccount customer message unavailable (errcode={code}); reply queued for next message'
             )
+            break
         if from_user not in self.msg_queue:
             self.msg_queue[from_user] = []
 
-        self.msg_queue[from_user].append(
-            {
-                'msg_id': message_id,
-                'content': str(content)[: self._MAX_CONTENT_CHARS],
-            }
-        )
+        # A callback can return one message, so each part waits for a message of the user.
+        self.msg_queue[from_user].extend({'msg_id': message_id, 'content': part} for part in parts)
         self.msg_queue[from_user] = self.msg_queue[from_user][-self._MAX_MESSAGES_PER_USER :]
         self._prune_queues()
         return True
