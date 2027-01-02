@@ -316,6 +316,43 @@ async def test_lark_message_converter_maps_outbound_components():
 
 
 @pytest.mark.asyncio
+async def test_lark_message_converter_keeps_quote_and_forward_order():
+    def chain(text):
+        return platform_message.MessageChain([platform_message.Plain(text=text)])
+
+    text_elements, _ = await LarkMessageConverter.yiri2target(
+        platform_message.MessageChain(
+            [
+                platform_message.Plain(text='before'),
+                platform_message.Quote(id='om_1', origin=chain('quoted')),
+                platform_message.Plain(text='between'),
+                platform_message.Forward(
+                    node_list=[
+                        platform_message.ForwardMessageNode(sender_name='Alice', message_chain=chain('from alice')),
+                        platform_message.ForwardMessageNode(sender_name='Bob', message_chain=chain('from bob')),
+                    ]
+                ),
+                platform_message.Plain(text='after'),
+            ]
+        ),
+        DummyAPIClient(),
+    )
+
+    texts = [ele['text'].strip() for paragraph in text_elements for ele in paragraph]
+    assert texts == [
+        'before',
+        '[引用消息 om_1]',
+        'quoted',
+        'between',
+        '[Alice]',
+        'from alice',
+        '[Bob]',
+        'from bob',
+        'after',
+    ]
+
+
+@pytest.mark.asyncio
 async def test_lark_message_converter_maps_inbound_components():
     with patch.object(
         LarkMessageConverter,
