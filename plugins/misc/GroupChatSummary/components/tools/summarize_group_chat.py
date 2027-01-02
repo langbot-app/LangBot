@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from langbot_plugin.api.definition.components.tool.tool import Tool
@@ -50,7 +51,7 @@ class SummarizeGroupChat(Tool):
         if hours is not None:
             try:
                 hours = float(hours)
-                if hours <= 0:
+                if not math.isfinite(hours) or hours <= 0:
                     return "Hours must be positive."
             except (ValueError, TypeError):
                 return "Invalid hours parameter."
