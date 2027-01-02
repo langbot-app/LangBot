@@ -320,6 +320,26 @@ def test_slack_platform_api_map_matches_manifest():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('raw_text', 'expected'),
+    [
+        ('if a &lt; b &amp;&amp; c &gt; d: pass', 'if a < b && c > d: pass'),
+        # What the user typed was "&lt;".
+        ('write &amp;lt; in HTML', 'write &lt; in HTML'),
+        # Slack leaves every other character reference as it was typed.
+        ('a&nbsp;b &quot;c&quot;', 'a&nbsp;b &quot;c&quot;'),
+    ],
+)
+async def test_slack_message_converter_reads_escaped_characters(raw_text, expected):
+    event = slack_event('im')
+    event['event']['text'] = raw_text
+
+    chain = await SlackMessageConverter.target2yiri(event)
+
+    assert [part.text for part in chain if isinstance(part, platform_message.Plain)] == [expected]
+
+
+@pytest.mark.asyncio
 async def test_slack_message_converter_maps_common_components_to_text():
     text = await SlackMessageConverter.yiri2target(
         platform_message.MessageChain(
