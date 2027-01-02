@@ -83,7 +83,7 @@ class TestFileIdEncoding:
         # '{'=7B '}'=7D '*'=2A '%'=25
         assert enc == 'a%7Bb%7Dc%2Ad%25e'
         # No raw FT-unsafe char survives.
-        assert all(ch not in enc for ch in '{}*') or '%' in enc
+        assert all(ch not in enc for ch in '{}*')
 
     def test_encoding_is_deterministic_and_collision_safe(self):
         mod = get_valkey_module()
@@ -161,11 +161,31 @@ class TestFilterToFt:
         # Non-indexed fields are dropped (returns empty expression).
         assert backend._triples_to_ft({'some_other_field': 'x'}) == ''
 
-    def test_multiple_supported_keys_anded(self):
+    def test_multiple_supported_conditions_anded(self):
         backend = make_backend()
-        # Two conditions on the same indexed field are joined with a space (AND).
-        result = backend._triples_to_ft({'file_id': {'$in': ['a', 'b']}})
-        assert result == '@file_id:{a|b}'
+        # Multiple conditions on an indexed field are joined with a space (AND).
+        result = backend._triples_to_ft({'file_id': {'$in': ['a', 'b'], '$ne': 'c'}})
+        assert result == '@file_id:{a|b} -@file_id:{c}'
+
+    @pytest.mark.parametrize('bad_value', [True, False, float('nan'), float('inf'), float('-inf')])
+    @pytest.mark.parametrize('op', ['$gt', '$gte', '$lt', '$lte'])
+    def test_numeric_range_rejects_bool_and_non_finite(self, op, bad_value):
+        backend = make_backend()
+        with pytest.raises(ValueError):
+            backend._triples_to_ft({'file_id': {op: bad_value}})
+
+    @pytest.mark.parametrize('empty_seq', [[], (), set()])
+    def test_empty_in_returns_match_none_and_empty_nin_is_omitted(self, empty_seq):
+        backend = make_backend()
+        assert backend._triples_to_ft({'file_id': {'$in': empty_seq}}) is None
+        assert backend._triples_to_ft({'file_id': {'$nin': empty_seq}}) == ''
+
+    @pytest.mark.parametrize('op', ['$in', '$nin'])
+    @pytest.mark.parametrize('bad_value', ['abc', 42, {'a': 1}])
+    def test_in_and_nin_reject_non_collection_operands(self, op, bad_value):
+        backend = make_backend()
+        with pytest.raises(ValueError, match='requires a list/tuple/set'):
+            backend._triples_to_ft({'file_id': {op: bad_value}})
 
 
 class TestTextEscaping:
@@ -435,3 +455,150 @@ class TestCredentialsBuild:
         assert len(cred_calls) == 1
         assert cred_calls[0] == {'password': 'secret', 'username': 'acluser'}
         assert created['conf']['credentials'] == ('CRED', {'password': 'secret', 'username': 'acluser'})
+
+
+class TestPublicApiWireContracts:
+    """Behavioral tests exercising public ValkeySearchVectorDatabase methods over a fake client."""
+
+    @staticmethod
+    def _wire_backend(mod, monkeypatch, search_reply=None):
+        backend = make_backend()
+        warnings: list[str] = []
+        infos: list[str] = []
+        backend.ap = type(
+            'Ap',
+            (),
+            {
+                'logger': type(
+                    'L',
+                    (),
+                    {
+                        'info': lambda self, msg, *a, **k: infos.append(msg),
+                        'warning': lambda self, msg, *a, **k: warnings.append(msg),
+                    },
+                )()
+            },
+        )()
+        backend._ensured_indexes = {'idx:col1'}
+        backend._vector_weight_warned = False
+        client = AsyncMock()
+        backend._client = client
+
+        captured: list[dict] = []
+
+        async def fake_search(cli, index, query, options):
+            captured.append({'client': cli, 'index': index, 'query': query, 'options': options})
+            return search_reply if search_reply is not None else [0, {}]
+
+        monkeypatch.setattr(
+            mod,
+            'ft',
+            type('FT', (), {'search': staticmethod(fake_search), 'info': staticmethod(AsyncMock())})(),
+            raising=False,
+        )
+        monkeypatch.setattr(mod, 'FtSearchLimit', lambda offset, limit: (offset, limit), raising=False)
+        monkeypatch.setattr(mod, 'FtSearchOptions', lambda **kw: kw, raising=False)
+        monkeypatch.setattr(
+            mod, 'ReturnField', lambda field_identifier, alias=None: (field_identifier, alias), raising=False
+        )
+        return backend, client, captured, warnings
+
+    async def test_vector_search_parenthesizes_negated_and_multi_term_prefilters(self, monkeypatch):
+        mod = get_valkey_module()
+        reply = [
+            1,
+            {
+                b'kb:col1:chunk-1': {
+                    b'distance': b'0.12',
+                    b'document': b'doc text',
+                    b'metadata_json': b'{"file_id": "f-keep"}',
+                }
+            },
+        ]
+        backend, _, captured, _ = self._wire_backend(mod, monkeypatch, search_reply=reply)
+
+        res = await backend.search('col1', [1.0, 2.0], k=3, search_type='vector', filter={'file_id': {'$ne': 'f-drop'}})
+        assert res['ids'] == [['chunk-1']]
+        assert res['distances'][0] == [pytest.approx(0.12)]
+        assert res['metadatas'] == [[{'file_id': 'f-keep'}]]
+        assert captured[0]['query'] == r'(-@file_id:{f\-drop})=>[KNN 3 @vector $BLOB AS __vec_score]'
+        assert captured[0]['options']['params']['BLOB'] == struct.pack('<2f', 1.0, 2.0)
+
+    async def test_hybrid_search_combines_filter_and_escaped_text_inside_parens(self, monkeypatch):
+        mod = get_valkey_module()
+        backend, _, captured, warnings = self._wire_backend(mod, monkeypatch)
+
+        await backend.search(
+            'col1',
+            [0.5],
+            k=4,
+            search_type='hybrid',
+            query_text='hello@world foo',
+            filter={'file_id': 'a{b}'},
+            vector_weight=0.7,
+        )
+        assert (
+            captured[0]['query']
+            == r'(@file_id:{a\%7Bb\%7D} @document:hello\@world @document:foo)=>[KNN 4 @vector $BLOB AS __vec_score]'
+        )
+        assert len(warnings) == 1
+
+    async def test_empty_in_filter_short_circuits_search_list_and_delete_without_wire_calls(self, monkeypatch):
+        mod = get_valkey_module()
+        backend, client, captured, _ = self._wire_backend(mod, monkeypatch)
+
+        assert await backend.search('col1', [1.0], filter={'file_id': {'$in': ()}}) == {
+            'ids': [[]],
+            'metadatas': [[]],
+            'distances': [[]],
+        }
+        assert await backend.list_by_filter('col1', filter={'file_id': {'$in': []}}) == ([], 0)
+        assert await backend.delete_by_filter('col1', filter={'file_id': {'$in': set()}}) == 0
+        assert captured == []
+        client.delete.assert_not_called()
+
+    async def test_add_embeddings_rejects_mismatched_ids_before_ensuring_index(self, monkeypatch):
+        mod = get_valkey_module()
+        backend, client, _, _ = self._wire_backend(mod, monkeypatch)
+        ensure_index = AsyncMock()
+        backend._ensure_index = ensure_index
+
+        with pytest.raises(ValueError, match='same length'):
+            await backend.add_embeddings('col1', ['id1', 'id2'], [[1.0, 2.0]], [{}])
+
+        ensure_index.assert_not_awaited()
+        client.exec.assert_not_awaited()
+
+    async def test_add_embeddings_encodes_file_id_and_packs_vector_on_wire(self, monkeypatch):
+        mod = get_valkey_module()
+        backend, client, _, _ = self._wire_backend(mod, monkeypatch)
+
+        class _FakeBatch:
+            def __init__(self, is_atomic=False):
+                self.is_atomic = is_atomic
+                self.ops = []
+
+            def hset(self, key, mapping):
+                self.ops.append((key, mapping))
+
+        monkeypatch.setattr(mod, 'Batch', _FakeBatch, raising=False)
+        await backend.add_embeddings(
+            'col1',
+            ['doc-1'],
+            [[1.0, -0.5]],
+            [{'file_id': 'a{b}*c'}],
+            documents=['body text'],
+        )
+        client.exec.assert_awaited_once()
+        sent_batch = client.exec.await_args.args[0]
+        assert sent_batch.ops == [
+            (
+                'kb:col1:doc-1',
+                {
+                    'vector': struct.pack('<2f', 1.0, -0.5),
+                    'metadata_json': '{"file_id": "a{b}*c"}',
+                    'file_id': 'a%7Bb%7D%2Ac',
+                    'document': 'body text',
+                },
+            )
+        ]
