@@ -44,6 +44,7 @@ async def test_run_respects_independent_file_grants(
     native = sys.modules["pkg.native_cli"]
     context = file_context(tmp_path, **{"langbot-assets-enabled": assets})
     context.context.available_apis.run_outputs = output_grant
+    context.context.available_apis.output_reply = output_grant
     context.context.available_apis.input_attachments = input_grant
     context.context.available_apis.input_attachment_chunks = False
     if enabled is not None:
@@ -81,7 +82,7 @@ async def test_run_respects_independent_file_grants(
         yield native.RunnerResult.run_completed(ctx.run_id)
 
     monkeypatch.setattr(runner, "_run_local_or_ssh", turn)
-    frames = [event async for event in runner.run(context)]
+    frames = [event async for event in runner.invoke(context)]
     assert [f.data["file_ids"] for f in frames if f.data.get("file_ids")] == (
         [["file-result"]] if expected_output else []
     )

@@ -406,6 +406,47 @@ test('sending survives model labels appearing and disappearing in stream snapsho
   expect(errors).toEqual([]);
 });
 
+for (const disabled of [true, false]) {
+  test(`Space account respects the model service setting (disabled=${disabled})`, async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, {
+      authenticated: true,
+      withAssistant: true,
+      disableModelsService: disabled,
+    });
+    await page.route('**/api/v1/user/info', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            account_uuid: 'account-playwright',
+            user: 'admin@example.com',
+            account_type: 'space',
+            has_password: true,
+          },
+        },
+      }),
+    );
+    let recommendations = 0;
+    await page.route('**/api/v1/assistant/recommended-model', (route) => {
+      recommendations++;
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: { uuid: 'llm-valid', name: 'Valid Mock Model' },
+        },
+      });
+    });
+    await page.goto('/home/bots');
+    const panel = page.getByRole('dialog', { name: 'Workspace assistant' });
+    await expect(
+      panel.getByRole('combobox', { name: 'Select Model' }),
+    ).toContainText('Valid Mock Model');
+    expect(recommendations).toBe(disabled ? 0 : 1);
+  });
+}
+
 test('selects the available local model on entry and submits the visible model', async ({
   page,
 }) => {
@@ -1474,7 +1515,6 @@ test('the chosen model stays chosen until it is gone', async ({ page }) => {
           models: offered.map(([uuid, name]) => ({
             uuid,
             name,
-            abilities: ['func_call'],
             provider: { uuid: 'p', name: 'Provider', requester: 'openai' },
           })),
         },
@@ -2742,7 +2782,6 @@ async function useLangBotModels(page: import('@playwright/test').Page) {
                 name: 'LangBot Models',
                 requester: 'space-chat-completions',
               },
-              abilities: ['func_call'],
             },
           ],
         },

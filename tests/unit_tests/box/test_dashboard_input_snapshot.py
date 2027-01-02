@@ -15,7 +15,7 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
 from langbot.pkg.agent.runner import input_spool
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner.output_files import run_artifact_context
 from langbot.pkg.plugin import agent_run_support, input_attachment_actions
 from tests.integration.storage.test_dashboard_artifact_inputs import _admit, _part, _socket
@@ -110,7 +110,7 @@ async def test_dashboard_runner_and_box_share_bytes_but_recheck_grant(
     assert await run_context(query).inputs.bind(app, query, context)
     registry = AgentRunSessionRegistry()
     monkeypatch.setattr(agent_run_support, 'get_session_registry', lambda: registry)
-    run_id = state.binding.run_id
+    run_id = state.box.binding.run_id
     await registry.register(
         run_id=run_id,
         runner_id='plugin:test/runner/default',
@@ -138,7 +138,7 @@ async def test_dashboard_runner_and_box_share_bytes_but_recheck_grant(
         result = await box.runner.import_attachments(query, ['att-1'])
         item = result['items'][0]
         assert item['name'] == 'original.bin'
-        assert await box.client.download_file(state.binding.session_id, item['path'], box.action_context) == body
+        assert await box.client.download_file(state.box.binding.session_id, item['path'], box.action_context) == body
 
     try:
         first, second = (box_read, runner_read) if box_first else (runner_read, box_read)
@@ -155,7 +155,7 @@ async def test_dashboard_runner_and_box_share_bytes_but_recheck_grant(
             await raw(args)
         with pytest.raises(FileNotFoundError):
             await box.runner.import_attachments(query, ['att-2'])
-        assert set(state.binding.imported) == {'att-1'}
+        assert set(state.box.binding.imported) == {'att-1'}
     finally:
         sa.event.remove(engine, 'before_cursor_execute', record)
         await box.service.cleanup_run_files(query)

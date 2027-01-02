@@ -277,6 +277,41 @@ For platform files supplied by an adapter stream or an HTTP(S) URL, the Host wri
 
 For providers that can skip individual unreadable attachments, import `upload_inputs` from `langbot_plugin.api.agent_tools.upload_inputs` (SDK 0.7.38). Call `await upload_inputs(ctx)` and use `item.decode()` for each upload. A failed Host read never falls back to an inline copy. Set `include_file_urls=True` only if your provider handles older file URL elements. The SDK does not fetch these URLs.
 
+### Files for this run
+
+`ctx.files.inputs()` yields `ref`, `name`, `mime_type` and `content` (bytes) in order. An unreadable reference raises an error. Read up to 20 distinct references of up to 10 MiB each and 50 MiB total. Use the chunk API above for larger inputs.
+
+`await ctx.files.add(filename, content, mime_type=..., source_id=...)` selects a result. The filename identifies a retry by default. Pass distinct, stable `source_id` values for different outputs with the same name. The limit is 10 MiB per file with a shared run budget of 100 outputs and 50 MiB. Failed or cancelled runs discard the selection. `runner.output_delivery_denied` means the direct reply was blocked before sending. For `runner.output_delivery_unconfirmed`, check the original conversation before sending anything else.
+
+Use the lower-level methods below for manual delivery. Choose one delivery path per output. Reads require `output_read` or `run_outputs`. Registration requires `run_outputs`. Replies also need `output_reply` and publication needs `output_commit`.
+
+| Method | Returns | Behavior |
+| --- | --- | --- |
+| `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `RunFile` | Register selected output bytes with the live run |
+| `await ctx.read_run_file(file_id, **options)` | `list[dict]` | Read an exported file as bounded text or structured image/PDF content |
+| `await ctx.commit_run_files(file_ids)` | `list[RunFile]` | Publish exported files to the producer policy's authorized recipient |
+| `await ctx.reply_files(file_ids)` | `Any` | Reply with exported IDs, subject to event reply authorization |
+
+A Runner using its own execution directory can return a file without acquiring a Box. Check `ctx.context.available_apis.run_outputs` before calling this API. Pass the same `upload_id`, filename, media type and bytes when retrying an upload. The returned `id` can be delivered with the existing file reply API. Registration does not send a message or grant permanent access. Each file is limited to 10 MiB.
+
+`RunFile` contains `id`, `name`, `type`, `size`, and optional `path`. Exported files additionally include `artifact_id`, `mime_type`, `digest`, `lifecycle` and `expires_at`. The `id` remains a UUID run-local handle; use it for reading, committing and replying. `artifact_id` does not authorize account Artifact API access. Output handles belong to this run and cannot be sent twice.
+
+`read_run_file` accepts the same modes and text/page ranges as [Artifact reads](/en/develop/artifacts), including reads after delivery while the run is still active. Commit requires an explicit producer publication policy, frozen at run start and revalidated on commit. The recipient can manage committed files through the account Artifact API after the run ends; another account, key or run gains no access. Successful publication returns `lifecycle="persistent"` and `expires_at=None`; an idempotent retry preserves any later recipient release. Export, read and reply do not commit automatically. Finalization attempts bounded cleanup of unpublished outputs; Core crashes, cleanup failures and timeouts fall back to their original 24-hour expiry before maintenance collection. See [publication and release](/en/develop/artifacts#runner-output-files) for setup and authorization.
+
+#### Manual delivery
+
+`ctx.delivery.automatic_reply` is `True` for Chat execution: return files using `RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])`. Agents and plugin processors explicitly call `ctx.reply_files()`.
+
+With automatic replies, every `RunnerResult.message_completed` is sent as its own message, so a Runner can post progress before its answer. `RunnerResult.message_delta` chunks update one streamed message on platforms that support streaming; elsewhere only completed messages are sent, and a run that ends with deltas alone sends its last result once. If a completed message holds a list of content blocks, its text blocks are joined in order and sent as one message.
+
+#### Remote services and local programs
+
+Remote Runners use the configured service’s file protocol. Dify, n8n, Multica, DeerFlow, Langflow and WeKnora can deliver files reported by the current response. Langflow flows must identify their input file component. Coze and DashScope workflows can submit an explicit result of up to 512 KiB with `deliver_output_bytes` through their configured LangBot Asset Gateway. TBox can return supported image answers. See each plugin’s README for accepted inputs and deployment options. Set `output-files-enabled` to `false` to disable remote output delivery.
+
+**Legacy coding Runners**
+
+With the matching SDK and Core, Codex, Claude Code and ACP enable local file delivery by default when the run grants it. Set `local-output-files-enabled` to `false` to disable returning generated files. Local delivery uses the workspace shared by the Runner and its agent process.
+
 ### Box and attachments
 
 The Runner owns enablement, acquisition, and reuse policy. Use the [LangBot Box APIs](/en/plugin/dev/apis/common#box-sandbox) for resources and these context methods for the current run.
@@ -289,32 +324,14 @@ The Runner owns enablement, acquisition, and reuse policy. Use the [LangBot Box 
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | Import selected input `ref` values, or all inputs; returns sandbox paths |
 | `await ctx.export_selected_box_files(paths)` | `list[BoxFile]` | Return only pending files selected by this call, in path order |
 | `await ctx.export_box_files(paths)` | `list[BoxFile]` | Register selected absolute sandbox paths and return all pending files for this run, including previous batches |
-| `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `BoxFile` | Register selected output bytes with the live run |
-| `await ctx.read_run_file(file_id, **options)` | `list[dict]` | Read an exported file as bounded text or structured image/PDF content |
-| `await ctx.commit_run_files(file_ids)` | `list[BoxFile]` | Publish exported files to the producer policy's authorized recipient |
-| `await ctx.reply_files(file_ids)` | `Any` | Reply with exported IDs, subject to event reply authorization |
-
-A Runner using its own execution directory can return a file without acquiring a Box. Check `ctx.context.available_apis.run_outputs` before calling this API. Pass the same `upload_id`, filename, media type and bytes when retrying an upload. The returned `id` can be delivered with the existing file reply API. Registration does not send a message or grant permanent access. Each file is limited to 10 MiB.
-
-With the matching SDK and Core, Codex, Claude Code and ACP enable local file delivery by default when the run grants it. Set `local-output-files-enabled` to `false` to disable returning generated files. Local delivery uses the workspace shared by the Runner and its agent process.
-
-Remote Runners use the configured service’s file protocol. Dify, n8n, Multica, DeerFlow, Langflow and WeKnora can deliver files reported by the current response. Langflow flows must identify their input file component. Coze and DashScope workflows can submit an explicit result of up to 512 KiB with `deliver_output_bytes` through their configured LangBot Asset Gateway. TBox can return supported image answers. See each plugin’s README for accepted inputs and deployment options. Set `output-files-enabled` to `false` to disable remote output delivery.
 
 Keep one plan per run. When a sandbox tool is first needed, call `await plan.open(ctx, lambda: reuse_key)`. Use the exact `plan.inputs[ref]` in a command or file operation and `plan.outbox` for generated files. The Host stages referenced inputs and creates the output directory on first use. Dynamic paths assembled inside a program require explicit import. When the plan is absent, use the explicit binding and import APIs. Input metadata stays unchanged.
 
-`BoxFile` contains `id`, `name`, `type`, `size`, and optional `path`. Exported files additionally include `artifact_id`, `mime_type`, `digest`, `lifecycle` and `expires_at`. The `id` remains a UUID run-local handle; use it for reading, committing and replying. `artifact_id` does not authorize account Artifact API access. Output handles belong to this run and cannot be sent twice.
-
-`read_run_file` accepts the same modes and text/page ranges as [Artifact reads](/en/develop/artifacts), including reads after delivery while the run is still active. Commit requires an explicit producer publication policy, frozen at run start and revalidated on commit. The recipient can manage committed files through the account Artifact API after the run ends; another account, key or run gains no access. Successful publication returns `lifecycle="persistent"` and `expires_at=None`; an idempotent retry preserves any later recipient release. Export, read and reply do not commit automatically. Finalization attempts bounded cleanup of unpublished outputs; Core crashes, cleanup failures and timeouts fall back to their original 24-hour expiry before maintenance collection. See [publication and release](/en/develop/artifacts#runner-output-files) for setup and authorization.
+Check `await ctx.api.get_box_status()` first. Pass the Host's `required_reuse_key` to `ctx.open_box()` when present. Otherwise you can compute a key from `ctx.variables`. Runs sharing a Box still have separate attachment directories.
 
 Batch registration must complete before sandbox source files are removed. Registration failure leaves the sources intact; source cleanup failure after acceptance returns the accepted IDs with a warning. Keep those IDs rather than repeating delivery. Platform file replies load the registered Artifact bytes; there is no general run-file HTTP endpoint.
 
-Check `await ctx.api.get_box_status()` first. Pass the Host's `required_reuse_key` to `ctx.open_box()` when present. Otherwise you can compute a key from `ctx.variables`. Runs sharing a Box still have separate attachment directories.
-
 Neither method sends a message. Use `export_selected_box_files` to deliver one batch or `export_box_files` to see all pending files in the run. An empty selection is valid. Do not automatically retry after a timeout or an invalid response.
-
-`ctx.delivery.automatic_reply` is `True` for Chat execution: return files using `RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])`. Agents and plugin processors explicitly call `ctx.reply_files()`.
-
-With automatic replies, every `RunnerResult.message_completed` is sent as its own message, so a Runner can post progress before its answer. `RunnerResult.message_delta` chunks update one streamed message on platforms that support streaming; elsewhere only completed messages are sent, and a run that ends with deltas alone sends its last result once. If a completed message holds a list of content blocks, its text blocks are joined in order and sent as one message.
 
 External runners use the same flow through `AgentRunExternalTools`: `langbot_get_box_status`, `langbot_list_boxes`, `langbot_acquire_box`, `langbot_bind_box`, `langbot_import_box_attachments`, `langbot_export_box_files` and `langbot_read_run_file`. `langbot_read_input_attachment` is available when input attachments can be read. `langbot_reply_files` is available when the run has event reply permission. When `reuse_key` is omitted, the required status key, conversation ID, or run ID is used in that order. All calls retain the current run authorization. Commit is an explicit Runner API call, not a default model tool.
 

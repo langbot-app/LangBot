@@ -15,6 +15,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
 
 from langbot_plugin.api.entities.builtin.provider.message import Message
+from langbot.pkg.agent.runner.knowledge_lookup import select_figure
 from langbot.pkg.api.context import ExecutionContext
 from langbot.pkg.entity.persistence.artifact import ArtifactReference
 from langbot.pkg.entity.persistence.rag import KnowledgeBase
@@ -80,17 +81,25 @@ def _images(parts):
     ]
 
 
-async def _resolve(d, query, payload):
+async def _resolve(d, query, payload, *, selection=None):
     messages = [Message(role='tool', content=json.dumps(payload), tool_call_id='lookup')]
-    resolved = await vision.with_knowledge_images(
-        d.ap,
-        ExecutionContext.from_request(d.context),
-        query,
-        SimpleNamespace(model_entity=SimpleNamespace(abilities=['vision'])),
-        messages,
-        {'run_id': 'run'},
-        SimpleNamespace(is_resource_allowed=lambda *args: True),
-    )
+    session = {'run_id': 'run'}
+    registry = SimpleNamespace(is_resource_allowed=lambda *args: True)
+
+    async def resolve():
+        return await vision.with_knowledge_images(
+            d.ap, ExecutionContext.from_request(d.context), query, messages, session, registry, can_read=True
+        )
+
+    resolved = await resolve()
+    if isinstance(resolved[-1].content, list):
+        assert not _images(resolved[-1].content)
+    refs = list(session['figure_offers'])
+    for ref in refs if selection is None else [refs[selection]]:
+        receipt = select_figure(session, registry, ref)
+        messages.append(Message(role='tool', content=json.dumps(receipt), tool_call_id=ref))
+    if session['figure_offers']:
+        resolved = await resolve()
     assert messages[0].content == json.dumps(payload)
     return resolved[-1].content
 
@@ -322,6 +331,7 @@ async def test_duplicate_captions_prioritize_anchor_share_slots_and_signal_omiss
     assert len(pixels) == 3
     assert pixels[0][2] > 240 and pixels[0][0] < 10
     assert min(pixels[1]) > 240
+    assert _images(await _resolve(d, query, payload, selection=1)) == [pixels[1]]
     assert 'unavailable' in parts[-1].text
 
 

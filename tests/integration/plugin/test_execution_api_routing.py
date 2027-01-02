@@ -211,6 +211,10 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
         async def call_action(self, action, payload=None, timeout=None, **kwargs):
             name = getattr(action, 'value', str(action))
             recorded[name] = payload or {}
+            if name == 'commit_run_files':
+                return {
+                    'items': [{'id': 'file-1', 'name': 'result.txt', 'type': 'file', 'size': 5, 'artifact_id': 'art-1'}]
+                }
             if 'page' in name or 'list' in name:
                 return {'items': [], 'total_count': 0, 'has_more': False, 'next_cursor': None, 'prev_cursor': None}
             return {'id': 'dummy', 'status': 'online', 'runtime_id': 'rt-1', 'run_id': 'r-1', 'token': 't'}
@@ -254,6 +258,7 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
                 'reply_stream': True,
                 'input_attachments': True,
                 'run_outputs': True,
+                'output_commit': True,
                 'box': True,
             }
         },
@@ -349,7 +354,9 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
     if hasattr(runner, 'register_run_output'):
         await try_call(runner.register_run_output('result.txt', b'bytes', mime_type='text/plain', upload_id='selected'))
     await try_call(runner.read_run_file('file-1'))
-    await try_call(runner.commit_run_files(['file-1']))
+    [published] = await runner.commit_run_files(['file-1'])
+    assert published.id == 'file-1' and published.artifact_id == 'art-1'
+    assert recorded['commit_run_files'] == {'run_id': 'run-123', 'file_ids': ['file-1']}
     await try_call(runner.event_get('evt-1'))
     await try_call(runner.event_page())
     await try_call(runner.steering_pull())

@@ -8,6 +8,7 @@ from langbot_plugin.api.entities.builtin.runner.box import (
     BoxFile,
     RunBoxFiles,
 )
+from langbot_plugin.api.entities.builtin.runner.files import RunFile
 from langbot_plugin.api.entities.builtin.runner.session_controls import SessionRequest
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 from langbot_plugin.api.entities.builtin.runner.run_ledger import (
@@ -59,6 +60,9 @@ from langbot_plugin.api.entities.builtin.runner.interaction import (
     InteractionRequest,
     InteractionResult,
 )
+
+if typing.TYPE_CHECKING:
+    from langbot_plugin.api.agent_tools.run_files import RunnerFiles
 
 
 class AdapterContext(pydantic.BaseModel):
@@ -158,6 +162,18 @@ class RunnerContext(pydantic.BaseModel):
 
     _api: typing.Any = pydantic.PrivateAttr(default=None)
     _results: typing.Any = pydantic.PrivateAttr(default=None)
+    _files: typing.Any = pydantic.PrivateAttr(default=None)
+
+    @property
+    def files(self) -> RunnerFiles:
+        """Read granted inputs and select files for delivery on successful completion."""
+        if self._results is None or self.session_control is not None:
+            raise RuntimeError("Files require an active Runner invocation")
+        if self._files is None:
+            from langbot_plugin.api.agent_tools.run_files import RunnerFiles
+
+            self._files = RunnerFiles(self)
+        return self._files
 
     @property
     def api(self):
@@ -240,17 +256,17 @@ class RunnerContext(pydantic.BaseModel):
 
     async def register_run_output(
         self, filename: str, content: bytes, *, mime_type: str, upload_id: str
-    ) -> BoxFile:
+    ) -> RunFile:
         """Register bytes selected for this run without sending a reply."""
         return await self.api.register_run_output(
             filename, content, mime_type=mime_type, upload_id=upload_id
         )
 
     async def read_run_file(self, file_id: str, **options) -> list[dict]:
-        """Read a run-owned exported handle using the frozen Box grant."""
+        """Read a registered handle using this run's file grant."""
         return await self.api.read_run_file(file_id, **options)
 
-    async def commit_run_files(self, file_ids: list[str]) -> list["BoxFile"]:
+    async def commit_run_files(self, file_ids: list[str]) -> list[RunFile]:
         """Publish selected files to the Host-authorized recipient without sending a message."""
         return await self.api.commit_run_files(file_ids)
 

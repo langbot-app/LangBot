@@ -422,7 +422,7 @@ EXECUTION_OPERATIONS = (
         True,
     ),
     ExecutionOperation('get_llm_models', Empty, _output('ExecutionModelsOutput', llm_models=(list[str], ...))),
-    ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run'),
+    ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run', error_details=_agent_api_error),
     ExecutionOperation(
         'invoke_llm',
         ModelCall,
@@ -719,6 +719,7 @@ EXECUTION_OPERATIONS = (
         _output('ExecutionRegisterRunOutputOutput', file=(Object, ...)),
         'run',
         True,
+        error_details=_agent_api_error,
     ),
     ExecutionOperation(
         'read_run_file',

@@ -8,12 +8,13 @@ from unittest.mock import AsyncMock
 import pytest
 import sqlalchemy as sa
 from langbot_plugin.box.errors import BoxValidationError
+from langbot.pkg.agent.runner.errors import RunValidationError
 
 from langbot.pkg.agent.runner import orchestrator as orchestrator_module
 from langbot.pkg.agent.runner.output_files import register_run_output
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from tests.utils.box import bind_run, make_binding, make_selected_file
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.entity.persistence.artifact import Artifact
@@ -118,11 +119,12 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
         assert not task.done() and not jobs[0].done()
         if cleanup_times_out:
             await asyncio.wait_for(task, timeout=3)
-            assert run_context(query).binding is None and not jobs[0].done()
+            assert run_context(query).box is None and not jobs[0].done()
         publish.set()
-        with pytest.raises(BoxValidationError, match='access has ended'):
+        expected = BoxValidationError if source == 'box' else RunValidationError
+        with pytest.raises(expected, match='access has ended'):
             await asyncio.wait_for(jobs[0], timeout=3)
-        with pytest.raises(BoxValidationError):
+        with pytest.raises(expected):
             await asyncio.wait_for(jobs[1], timeout=3)
         await asyncio.wait_for(task, timeout=3)
         run_id = connector.contexts[0]['run_id']
@@ -147,7 +149,7 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
             application.box_service.cleanup_run_files.assert_not_awaited()
         else:
             application.box_service.cleanup_run_files.assert_awaited_once_with(query)
-        assert run_context(query).binding is None
+        assert run_context(query).box is None
         assert await get_session_registry().get(run_id) is None
     finally:
         publish.set()

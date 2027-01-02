@@ -123,9 +123,11 @@ async def test_attachment_import_failure_does_not_abort_preparation():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("automatic_reply", [True, False])
-async def test_completion_returns_files_for_pipeline_or_explicitly_replies(automatic_reply):
+@pytest.mark.parametrize("automatic_reply,output_reply", [(True, None), (False, None), (True, False), (False, True)])
+async def test_completion_returns_files_for_pipeline_or_explicitly_replies(automatic_reply, output_reply):
     ctx = context()
+    if output_reply is not None:
+        ctx.context.available_apis.output_reply = output_reply
     ctx.delivery.automatic_reply = automatic_reply
     ctx.export_selected_box_files.return_value = [BoxFile(id="file", name="a.txt", type="File", size=1)]
     box = LocalAgentBox(ctx, None)

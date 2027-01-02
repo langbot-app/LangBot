@@ -4,7 +4,7 @@
 
 Ejecuta Codex CLI como LangBot Runner.
 
-Esta versión requiere `langbot-plugin>=0.7.37,<0.8`. Usa Core, Plugin Runtime y SDK de la misma copia del repositorio. El Runtime rechaza los paquetes incompatibles antes de cargar el Runner.
+Esta versión requiere `langbot-plugin>=0.7.38,<0.8`. Usa Core, Plugin Runtime y SDK de la misma copia del repositorio. El Runtime rechaza los paquetes incompatibles antes de cargar el Runner.
 
 ## Información del paquete
 

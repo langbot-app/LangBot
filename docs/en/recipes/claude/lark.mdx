@@ -21,7 +21,7 @@ The default WebSocket long connection needs no public IP. Where long connection 
 
 1. Create an API key in the Anthropic console.
 2. In LangBot, open **Models**, add an LLM model with the provider set to Anthropic, then paste the API key and the model ID.
-3. Enable **Tool Use** if the model supports function calling; MCP tools, Skills and the sandbox need it.
+3. For MCP, Skills and sandbox tools, choose a model that supports tool calls and grant the Agent access.
 4. Keep the provider's default request URL unless you use a gateway. Use a current Claude model ID from Anthropic's documentation.
 
 ## 2. Create a Chat
@@ -48,7 +48,7 @@ Search for the bot in Feishu/Lark, send it a direct message, then add it to a gr
 
 ## Troubleshooting
 
-- The agent never calls tools: enable **Tool Use** on the model.
+- If the Agent never calls tools, check its grants and provider support.
 - No messages arrive: confirm the app version is published and the event subscription uses the same mode (long connection or webhook) as LangBot.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.
 

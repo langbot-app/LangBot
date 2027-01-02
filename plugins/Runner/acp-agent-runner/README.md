@@ -19,7 +19,7 @@ It is a thin runtime adapter:
 
 For a Host scheduler event (`schedule.triggered`), the Runner sends the task and its author as user-level turn data. The event grants no additional tools or permissions. Internal assignments ask for the deliverable only. When the scheduler allows a silent reply, the model may return `[NO_REPLY]`. Review the execution account and workspace before scheduling unattended work.
 
-This build requires `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the SDK from this checkout. The Runtime rejects incompatible packages before loading the Runner. References arrive as untrusted data in the current user turn. An external client may retain them in its conversation history. Use a separate session for participants who must not share history.
+This build requires `langbot-plugin>=0.7.38,<0.8`. Use Core, the Plugin Runtime and the SDK from this checkout. The Runtime rejects incompatible packages before loading the Runner. References arrive as untrusted data in the current user turn. An external client may retain them in its conversation history. Use a separate session for participants who must not share history.
 
 For turns with references, ACP ignores the selection made by `!switch` and uses the session bound to the current Host conversation, or starts a new one. Set `reuse-session=false` for fresh sessions on ordinary runs. Checkpoint recovery follows the original run.
 

@@ -12,8 +12,8 @@ import {
 
 export type ExtraArg = {
   key: string;
-  type: 'string' | 'number' | 'boolean' | 'object';
-  // For 'object' type, value holds a JSON string that will be parsed on save.
+  type: 'string' | 'number' | 'boolean' | 'object' | 'json';
+  // The JSON editor also preserves arrays and null returned by the API.
   value: string;
 };
 
@@ -36,7 +36,6 @@ export type TestResult =
 
 export type SelectedScannedModel = {
   model: ScannedProviderModel;
-  abilities: string[];
 };
 
 export type ScanModelsResult = {
@@ -58,14 +57,12 @@ export interface ModelItemProps {
   onDelete: () => void;
   onUpdate: (
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
   ) => Promise<void>;
   onTest: (
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
   ) => Promise<void>;
@@ -97,7 +94,6 @@ export interface ProviderCardProps {
   onAddModel: (
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -113,7 +109,6 @@ export interface ProviderCardProps {
     modelId: string,
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -124,7 +119,6 @@ export interface ProviderCardProps {
   onTestModel: (
     name: string,
     modelType: ModelType,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
   ) => Promise<void>;

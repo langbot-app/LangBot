@@ -1,11 +1,10 @@
-"""Authenticated plugin Box resources and invocation file operations."""
+"""Authenticated Box resources and sandbox-bound file transfers."""
 
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 from langbot_plugin.runtime.io.handler import ActionResponse
-from ..agent.runner.output_files import commit_run_files, outputs_for, read_run_file, register_run_output
 from ..box.runner import RunnerBoxService
 from ..box.export_errors import BoxExportError
-from .agent_run_support import _get_run_authorization, _resolve_action_query, _validate_agent_run_session
+from .agent_run_support import _resolve_action_query, _validate_agent_run_session
 
 
 def register(h):
@@ -15,68 +14,29 @@ def register(h):
         query = None
         run_id = data.get('run_id')
         context_actions = {
-            Action.REGISTER_RUN_OUTPUT,
             Action.OPEN_BOX,
             Action.BIND_BOX,
             Action.IMPORT_BOX_ATTACHMENTS,
             Action.EXPORT_BOX_FILES,
-            Action.READ_RUN_FILE,
-            Action.COMMIT_RUN_FILES,
         }
         if action in context_actions and not run_id:
             return ActionResponse.error('run_id is required for Box context operations')
         if run_id:
-            shared_output = action in {Action.READ_RUN_FILE, Action.COMMIT_RUN_FILES}
-            capability = 'run_outputs' if action == Action.REGISTER_RUN_OUTPUT else 'box'
             session, error = await _validate_agent_run_session(
                 run_id,
                 data.get('caller_plugin_identity'),
                 h.ap,
                 'Box API',
-                api_capability=None if shared_output else capability,
+                api_capability='box',
             )
             if error:
                 return error
-            if shared_output:
-                allowed = _get_run_authorization(session).get('available_apis', {})
-                if not (allowed.get('run_outputs') or allowed.get('box')):
-                    return ActionResponse.error('Run file access not authorized')
-            query = _resolve_action_query(
-                {} if shared_output or action == Action.REGISTER_RUN_OUTPUT else data, session, h.ap, action_context
-            )
+            query = _resolve_action_query({}, session, h.ap, action_context)
             if query is None:
                 return ActionResponse.error('The current execution context has expired')
-            from ..box.binding import run_context
+            from ..agent.runner.run_context import run_context
 
             run_context(query).require_open(run_id)
-            if shared_output:
-                outputs_for(query, run_id=run_id)
-        if action == Action.REGISTER_RUN_OUTPUT:
-            result = await register_run_output(
-                h.ap,
-                query,
-                run_id,
-                data.get('filename'),
-                data.get('content_base64'),
-                data.get('mime_type', 'application/octet-stream'),
-                data.get('upload_id'),
-            )
-            return ActionResponse.success(result)
-        if action == Action.READ_RUN_FILE:
-            return ActionResponse.success(
-                await read_run_file(
-                    h.ap,
-                    query,
-                    data['file_id'],
-                    **{
-                        key: data[key]
-                        for key in ('mode', 'offset', 'max_chars', 'page_start', 'page_end')
-                        if key in data
-                    },
-                )
-            )
-        if action == Action.COMMIT_RUN_FILES:
-            return ActionResponse.success(await commit_run_files(h.ap, query, data.get('file_ids')))
         service = RunnerBoxService(h.ap.box_service)
         if action == Action.GET_BOX_STATUS:
             return ActionResponse.success(await service.status(context, query))
@@ -125,7 +85,6 @@ def register(h):
                 return ActionResponse.error(f'{type(exc).__name__}: {exc}')
 
     for action in (
-        Action.REGISTER_RUN_OUTPUT,
         Action.GET_BOX_STATUS,
         Action.LIST_BOXES,
         Action.ACQUIRE_BOX,
@@ -133,7 +92,5 @@ def register(h):
         Action.BIND_BOX,
         Action.IMPORT_BOX_ATTACHMENTS,
         Action.EXPORT_BOX_FILES,
-        Action.READ_RUN_FILE,
-        Action.COMMIT_RUN_FILES,
     ):
         register_action(action)

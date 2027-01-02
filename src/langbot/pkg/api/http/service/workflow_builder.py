@@ -93,8 +93,7 @@ async def default_model(ap, context) -> str | None:
     chosen = await ap.llm_model_service.get_default_model(context)
     if chosen and any(model.get('uuid') == chosen for model in models):
         return chosen
-    capable = [model for model in models if 'func_call' in (model.get('abilities') or [])]
-    return (capable or models or [{}])[0].get('uuid')
+    return (models or [{}])[0].get('uuid')
 
 
 async def _expand_agent(ap, context, config, stored, model_uuid) -> dict:
@@ -358,7 +357,15 @@ def _sample(samples, replies):
         given = samples.get(node['id'])
         given = given if isinstance(given, dict) else {}
         branch = None
-        if kind in ('agent', 'call', 'llm'):
+        if kind in ('dispatch_agent', 'agent_receipt'):
+            outputs = {
+                'request_id': '',
+                'run_id': '',
+                'status': 'simulated',
+                'delivery': 'none',
+                'output_artifact_ids': [],
+            }
+        elif kind in ('agent', 'call', 'llm'):
             outputs = {'text': f'({node["name"] or kind})', **_sample_fields(config.get('fields'))}
             if config.get('fields'):
                 outputs['ok'] = True

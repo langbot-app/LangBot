@@ -1473,9 +1473,70 @@ const ptBR = {
     },
   },
   runtimeMachines: {
+    unreadable: 'Não foi possível obter',
+    modelUnreadable: 'Não foi possível obter o modelo',
+    effortUnreadable: 'Não foi possível obter o nível de raciocínio',
+    bothUnreadable: 'Não foi possível obter o modelo nem o nível de raciocínio',
+    clearOverride: 'Limpar seleção',
+    noProvider: 'Não especificado',
+    optionsFailed: 'Confira a conexão e o login e atualize a lista.',
+    selectionMissing: 'Uma opção salva não está disponível.',
+    connect: 'Conectar computador',
+    platform: 'Sistema operacional',
+    headless: 'Sem navegador',
+    foreground: 'Apenas em primeiro plano',
+    manual: 'Usar código de uso único',
+    confirm: 'Conectar e ativar programas locais',
+    deny: 'Recusar',
+    approvedHint: 'Conexão aprovada',
+    denied: 'Conexão recusada',
+    invalid: 'Link indisponível',
+    forbidden: 'Sem permissão para conectar a este espaço de trabalho',
+    open: 'Ver ambientes',
     tab: 'Ambientes de execução',
-    location:
-      'Execução em {{target}}. Mensagens, anexos e recursos autorizados podem ser enviados para esta máquina.',
+    add: 'Adicionar ambiente',
+    empty: 'Nenhum ambiente ainda',
+    pair: 'Parear ambiente',
+    details: 'Detalhes da conexão',
+    id: 'ID do ambiente',
+    version: 'Versão do lbctl',
+    status: 'Status',
+    actions: 'Ações de {{name}}',
+    revoke: 'Desvincular',
+    revokeTitle: 'Desvincular {{id}}?',
+    revokeHint:
+      'O acesso será revogado e as tarefas em andamento serão interrompidas. Para usar a máquina novamente, reconecte-a.',
+    online: 'Online',
+    offline: 'Offline',
+    paired: 'Vinculada',
+    lastSeen: 'Última conexão',
+    unapproved: 'Instalado sem autorização',
+    copy: 'Copiar comando',
+    remaining: 'O comando de uso único expira em {{time}}',
+    cancelPair: 'Cancelar vínculo',
+    url: 'URL do Core',
+    urlHint:
+      'Use uma URL HTTPS confiável acessível pela máquina. HTTP é permitido apenas em endereços de loopback.',
+    generate: 'Gerar comando',
+    expired: 'O código expirou. Gere um novo comando.',
+    loadFailed:
+      'Não foi possível atualizar a lista de máquinas. Tente novamente.',
+    pairFailed:
+      'Não foi possível gerar o código. Confira o nome e suas permissões.',
+    cancelFailed:
+      'Não foi possível confirmar o cancelamento. Não compartilhe o comando até expirar.',
+    revokeFailed:
+      'Não foi possível desvincular a máquina. Atualize a lista e tente novamente.',
+    nameHint: 'Use de 1 a 64 caracteres, sem caracteres de controle.',
+    local: 'No host do Core',
+    pending: 'Aguardando pareamento',
+    revoked: 'Desvinculado',
+    expiredStatus: 'Pareamento expirado',
+    adapter: 'Adaptador ausente',
+    impact: 'Agentes {{agents}} · Fluxos {{pipelines}} · Em execução {{runs}}',
+    create: 'Criar agente',
+    cancelPairHint:
+      'Ao cancelar, o comando de pareamento ainda não usado perde a validade.',
   },
   common: {
     settingsChanged:
@@ -1749,7 +1810,6 @@ const ptBR = {
     modelName: 'Nome do modelo',
     modelProvider: 'Provedor do modelo',
     modelBaseURL: 'URL base',
-    modelAbilities: 'Recursos do modelo',
     saveSuccess: 'Salvo com sucesso',
     saveError: 'Falha ao salvar: ',
     createSuccess: 'Criado com sucesso',
@@ -1770,10 +1830,6 @@ const ptBR = {
     scanURLDescription:
       'Informe o endpoint real da lista de modelos quando a varredura de modelos não usar o mesmo endereço da invocação do modelo.',
     apiKey: 'Chave de API',
-    abilities: 'Recursos',
-    selectModelAbilities: 'Selecione os recursos do modelo',
-    visionAbility: 'Visão',
-    functionCallAbility: 'Chamada de função',
     reasoningAbility: 'Raciocínio',
     reasoningLevel: 'Nível de raciocínio',
     reasoningLevels: {
@@ -6319,6 +6375,8 @@ const ptBR = {
     issueCountHint:
       'Etapas com problemas ficam marcadas em vermelho no canvas. Corrija-as para que o fluxo de trabalho possa ser executado.',
     steps: {
+      dispatch_agent: 'Delegar ao Agent',
+      agent_receipt: 'Recibo do Agent',
       start: 'Início',
       llm: 'Chamada única ao modelo',
       classify: 'Classificar',
@@ -6349,6 +6407,8 @@ const ptBR = {
       convert: 'Conversão de mensagens',
     },
     stepDesc: {
+      dispatch_agent: 'Delegar a um Agent salvo e continuar',
+      agent_receipt: 'Consultar, aguardar ou cancelar uma tarefa delegada',
       start: 'Quando este fluxo é executado',
       llm: 'Um prompt, uma resposta, sem ferramentas',
       classify: 'Roteia conforme o que o usuário quer',
@@ -6425,6 +6485,10 @@ const ptBR = {
       noTarget: 'Nenhum processador selecionado',
     },
     outputs: {
+      request_id: 'ID da solicitação',
+      run_id: 'ID da execução do Agent',
+      output_artifact_ids: 'IDs dos arquivos publicados',
+      delivery: 'Entrega de arquivos',
       text: 'Texto',
       sender_name: 'Nome do remetente',
       sender_id: 'ID do remetente',
@@ -6468,6 +6532,12 @@ const ptBR = {
       id: 'ID da linha',
     },
     issues: {
+      dispatch_message_only:
+        'A delegação exige uma mensagem encaminhada diretamente a este fluxo.',
+      invalid_delegation:
+        'Use IDs fixos e nomes de arquivos exatos. Evite modelos, caminhos, curingas e duplicatas.',
+      invalid_dispatch_source:
+        'Escolha uma etapa de delegação executada em todos os caminhos até aqui.',
       start_missing: 'O fluxo de trabalho não tem início',
       not_tree: 'As etapas estão conectadas em ciclo ou duas vezes',
       branch_unknown: 'Conectada a uma ramificação que não existe mais',
@@ -7232,6 +7302,40 @@ const ptBR = {
       fieldsHint:
         'Opcional. As etapas seguintes recebem cada campo, e nada é enviado.',
       more: 'Mais configurações do Agente',
+    },
+    delegation: {
+      recentChats: 'Escolher conversas recentes',
+      choosePeople: 'Escolher usuários',
+      manualIds: 'Digitar IDs',
+      recent: 'Usar conversas recentes',
+      chooseBot: 'Selecione um bot para ver suas conversas recentes.',
+      privateOnly:
+        'Somente este usuário pode iniciar a tarefa na conversa privada selecionada.',
+      membersHint:
+        'Somente os usuários selecionados podem iniciar tarefas nessas conversas. Para um membro sem conversa privada recente, digite o ID da plataforma.',
+      emptyHint: 'Nenhum resultado. Feche a lista e digite os IDs.',
+      chatHint:
+        'Use o ID do grupo ou o ID do usuário para conversas privadas na plataforma.',
+      senderHint:
+        'Um ID de remetente por linha, conforme recebido pelo bot. Evite nomes de exibição.',
+      batch: 'Colar lista',
+      rows: 'Editar linhas',
+      publication:
+        'Para responder com arquivos, configure o Agent para publicá-los na sua conta.',
+      approval:
+        'Ao salvar, os remetentes indicados poderão executar este Agent neste bot nas conversas permitidas. O teste simula a delegação.',
+      allowed_chats: 'Conversas permitidas',
+      allowed_senders: 'IDs de remetentes permitidos',
+      input_files: 'Arquivos para o Agent',
+      reply_files: 'Arquivos publicados para responder na conversa original',
+      filesHint:
+        'Insira um nome exato por linha. Deixe em branco para não selecionar arquivos.',
+      ttl: 'Limite em segundos (1–3600)',
+      source: 'Escolha uma delegação anterior',
+      action: 'Ação',
+      wait: 'Aguardar conclusão',
+      check: 'Consultar status',
+      cancel: 'Solicitar cancelamento',
     },
     call: {
       target: 'Qual',

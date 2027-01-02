@@ -138,5 +138,6 @@ async def test_scoped_commands_and_next_turn_reach_one_desktop_thread(clean_agen
     assert json.loads(db.read_text())[ids[0]] == rows[ids[0]]
     rpc = [json.loads(line) for line in (tmp_path / 'rpc.log').read_text().splitlines()]
     assert [args['threadId'] for op, args in rpc if op == 'turn/start'] == [ids[1]]
+    assert [args['input'] for op, args in rpc if op == 'turn/start'] == [[{'type': 'text', 'text': 'continue'}]]
     assert [args for op, args in rpc if op == 'thread/settings/update'] == [{'threadId': ids[1], 'effort': 'high'}]
     assert not any(op == 'thread/start' for op, _ in rpc)

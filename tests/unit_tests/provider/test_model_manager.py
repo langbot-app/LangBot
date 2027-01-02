@@ -7,6 +7,7 @@ import pytest
 import sqlalchemy as sa
 
 from langbot.pkg.discover.engine import Component
+from langbot.pkg.entity.dto.space_model import SpaceModel
 from langbot.pkg.entity.errors.provider import ProviderNotFoundError, RequesterNotFoundError
 from langbot.pkg.entity.persistence.model import LLMModel, ModelProvider, TTSModel
 from langbot.pkg.persistence.mgr import PersistenceMode
@@ -127,19 +128,22 @@ async def test_space_sync_persists_every_family_and_preserves_user_overrides(app
     await seed_provider(app, 'remote', SPACE)
     await seed_provider(app, 'custom')
     app.remote_models = [
-        SimpleNamespace(
+        SpaceModel(
             uuid=kind,
             model_id=f'{kind}-v1',
             category='chat' if kind == 'llm' else kind,
             default_voice='cosy:alex' if kind == 'tts' else None,
-            llm_abilities=['func_call'],
+            provider='custom',
+            status='active',
             featured_order=10,
         )
         for _, kind, _ in FAMILIES
     ]
     app.remote_models.append(
-        SimpleNamespace(uuid='plain', model_id='plain', category='tts', default_voice=None, featured_order=2)
+        SpaceModel(uuid='plain', model_id='plain', category='tts', provider='custom', status='active', featured_order=2)
     )
+    removed = {'abilities', 'llm_abilities'}
+    assert all(removed.isdisjoint(entry.model_dump()) for entry in app.remote_models)
     await manager.initialize()
     await manager.sync_new_models_from_space(CTX)
     for _, kind, _ in FAMILIES:
@@ -147,7 +151,24 @@ async def test_space_sync_persists_every_family_and_preserves_user_overrides(app
         assert (item.name, item.provider_uuid, item.prefered_ranking) == (f'{kind}-v1', 'remote', 10)
         assert item.extra_args == ({'voice': 'cosy:alex'} if kind == 'tts' else {})
     assert (await manager.get_tts_model_by_uuid(CTX, 'plain')).model_entity.extra_args == {}
-    assert (await manager.get_model_by_uuid(CTX, 'llm')).model_entity.abilities == ['func_call']
+    assert removed.isdisjoint(await app.llm_model_service.get_llm_model(CTX, 'llm'))
+
+    async def writes():
+        # The fixture uses a single in-memory SQLite connection.
+        async with app.persistence_mgr.get_db_engine().connect() as connection:
+            return await connection.scalar(sa.select(sa.func.total_changes()))
+
+    # Preserve a saved policy even when this requester cannot rediscover the alias.
+    settings = {'reasoning_config': {'level': 'high'}, 'extra_args': {'temperature': 0.1}, 'context_length': 32000}
+    await app.persistence_mgr.execute_async(sa.update(LLMModel).where(LLMModel.uuid == 'llm').values(**settings))
+    await manager.load_models_from_db()
+    baseline = await writes()
+    await manager.sync_new_models_from_space(CTX)
+    assert await writes() == baseline
+    next(entry for entry in app.remote_models if entry.category == 'chat').featured_order = 15
+    await manager.sync_new_models_from_space(CTX)
+    assert await writes() == baseline + 1
+    assert (await manager.get_model_by_uuid(CTX, 'llm')).model_entity.prefered_ranking == 15
 
     await app.tts_models_service.update_tts_model(CTX, 'tts', {'extra_args': {'voice': 'user-choice'}})
     await app.persistence_mgr.execute_async(
@@ -158,15 +179,13 @@ async def test_space_sync_persists_every_family_and_preserves_user_overrides(app
         remote.featured_order = 20
     await manager.sync_new_models_from_space(CTX)
 
-    async def writes():
-        # The fixture uses a single in-memory SQLite connection.
-        async with app.persistence_mgr.get_db_engine().connect() as connection:
-            return await connection.scalar(sa.select(sa.func.total_changes()))
-
     synced = await writes()
     await manager.sync_new_models_from_space(CTX)
     assert await writes() == synced
     await manager.load_models_from_db()
+    saved = await app.llm_model_service.get_llm_model(CTX, 'llm')
+    assert removed.isdisjoint(saved)
+    assert {name: saved[name] for name in settings} == settings
     for _, kind, _ in FAMILIES:
         item = (await lookup(manager, kind)(CTX, kind)).model_entity
         assert (item.name, item.prefered_ranking) == (f'{kind}-v1-new', 20)

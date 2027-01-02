@@ -47,7 +47,7 @@ Add the official account as a friend with its QR code and send a message.
 
 ## Troubleshooting
 
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - Webhook verification fails: check the URL and that HTTPS works from the public internet.
 - No replies: turn off LINE's auto-reply messages in the Official Account Manager so they do not answer instead of the bot.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.

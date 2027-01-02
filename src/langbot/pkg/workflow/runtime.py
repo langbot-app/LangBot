@@ -38,6 +38,11 @@ class WorkflowRuntime:
     replies: list[platform_message.MessageChain] = dataclasses.field(default_factory=list)
     """Every message chain replied during the execution, for manual runs and tests."""
 
+    # Host-only state. Workflow expressions and test payloads never supply these values.
+    checkpoint: typing.Any = dataclasses.field(default=None, repr=False)
+    resume: typing.Any = dataclasses.field(default=None, repr=False)
+    source_bot: typing.Any = dataclasses.field(default=None, repr=False)
+    duplicate: bool = False
     depth: int = 0
     session_id: str = ''
     user_id: str = ''

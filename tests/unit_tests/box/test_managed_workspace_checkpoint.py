@@ -300,7 +300,7 @@ async def test_offline_workspace_reopens_with_typed_io_and_rejects_old_writers(m
             service._available = True
             async with service.assistant.turn():
                 async with service.assistant._opened(context) as query:
-                    bound = query.binding
+                    bound = query.box.binding
                     if not restart:
                         await operate(query, 'write', path, content='stable bytes')
                         old = bound.handle

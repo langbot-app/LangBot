@@ -218,10 +218,10 @@ async def test_model_runtime_workspace_mismatch_denies(host, action):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('action', [PluginToRuntimeAction.INVOKE_LLM, PluginToRuntimeAction.INVOKE_LLM_STREAM])
-async def test_host_reuses_core_ability_validation_before_provider_call(host, action):
+async def test_host_reuses_provider_level_validation_before_provider_call(host, action):
     await host.register()
-    host.models[PRIMARY].model_entity.abilities = []
-    with pytest.raises(ValueError, match='reasoning ability'):
+    host.models[PRIMARY].provider.requester.get_reasoning_capabilities = lambda model: {'supported': False}
+    with pytest.raises(ValueError, match='not supported'):
         await call(host, action, reasoning_level='high')
     assert not host.provider.calls
 

@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from langbot_plugin.api.proxies.invocation import bind_invocation
 
 from tests.test_plugin_layout import _native_ctx
 
@@ -24,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 )
 @pytest.mark.asyncio
 async def test_vendor_files_require_grant_and_confirmed_completion(monkeypatch, provider, scenario):
-    pytest.importorskip("langbot_plugin.api.agent_tools.remote_outputs")
     slug = "coze-agent" if provider == "coze" else "dashscope-agent"
     monkeypatch.syspath_prepend(str(ROOT / slug))
     for name in list(sys.modules):
@@ -33,7 +31,6 @@ async def test_vendor_files_require_grant_and_confirmed_completion(monkeypatch, 
     module = importlib.import_module("components.runner.default")
     runner = object.__new__(module.DefaultRunner)
     handler = object()
-    runner._plugin_runtime_handler = handler
     api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="file-1")))
     runner.get_run_api = lambda ctx: api
     if provider == "coze":
@@ -49,9 +46,10 @@ async def test_vendor_files_require_grant_and_confirmed_completion(monkeypatch, 
         "output-files-enabled": scenario != "disabled",
     }
     ctx = _native_ctx(config)
-    ctx._api = api
+    runner.bind_runtime(plugin_runtime_handler=handler, plugin_config=config)
     ctx.delivery.automatic_reply = True
-    object.__setattr__(ctx.context.available_apis, "run_outputs", scenario != "denied")
+    ctx.context.available_apis.run_outputs = scenario != "denied"
+    ctx.context.available_apis.output_reply = scenario != "denied"
     allowed = scenario in ("success", "with_text", "truncated", "failed")
     called = []
     data = b"workbook contents"
@@ -141,8 +139,7 @@ async def test_vendor_files_require_grant_and_confirmed_completion(monkeypatch, 
         "AsyncCozeClient" if provider == "coze" else "DashScopeClient",
         FakeCoze if provider == "coze" else FakeDash,
     )
-    with bind_invocation(handler, api, config=config):
-        events = [event async for event in runner.run(ctx)]
+    events = [event async for event in runner.invoke(ctx)]
     assert called == ([] if scenario == "bridge_off" else [True])
     assert api.register_run_output.await_count == int(allowed)
     if allowed:

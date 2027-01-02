@@ -4,7 +4,7 @@
 
 เรียกใช้เอเจนต์เขียนโค้ดที่รองรับ Agent Client Protocol เป็น LangBot Runner
 
-รุ่นนี้ต้องใช้ `langbot-plugin>=0.7.37,<0.8` โปรดใช้ Core, Plugin Runtime และ SDK จากซอร์สชุดเดียวกัน หากเวอร์ชัน SDK ไม่ตรงตามข้อกำหนด Runtime จะปฏิเสธแพ็กเกจก่อนโหลด Runner
+รุ่นนี้ต้องใช้ `langbot-plugin>=0.7.38,<0.8` โปรดใช้ Core, Plugin Runtime และ SDK จากซอร์สชุดเดียวกัน หากเวอร์ชัน SDK ไม่ตรงตามข้อกำหนด Runtime จะปฏิเสธแพ็กเกจก่อนโหลด Runner
 
 ## ข้อมูลแพ็กเกจ
 

@@ -3,7 +3,7 @@ title: "MCP 服务器"
 description: "为 LangBot 接入 MCP（Model Context Protocol）服务器，用外部工具与数据源扩展 AI 机器人能力。"
 ---
 
-LangBot 支持调用来自 MCP 服务器的工具。添加 MCP 后，启用了工具使用能力的内置 Agent 即可在对话中调用这些工具。
+LangBot 支持调用来自 MCP 服务器的工具。添加 MCP 后，获得授权的内置 Agent 即可在对话中调用这些工具。
 
 工具调用成功且 `content` 数组为空时，LangBot 会将工具返回的 `structuredContent` 对象作为 JSON 文本传给 Agent。如果 `content` 已有内容块，LangBot 只使用这些内容块，避免重复传递结果。
 
@@ -25,7 +25,7 @@ LangBot 支持调用来自 MCP 服务器的工具。添加 MCP 后，启用了�
 </Note>
 
 <Note>
-MCP 工具需要聊天使用**内置 Agent**，并选择**已开启工具使用能力**的模型——见[模型](../models/readme)。Dify、n8n、Langflow、Coze 等外部运行器使用各自平台的工具机制。
+MCP 工具需要聊天使用**内置 Agent**，并选择**支持工具调用**的模型——见[模型](../models/readme)。Dify、n8n、Langflow、Coze 等外部运行器使用各自平台的工具机制。
 </Note>
 
 ## 安装 MCP 服务器
@@ -119,4 +119,4 @@ stdio MCP 运行在纯网络 Box 模式下，不再支持通过 `box.host_path` 
 | stdio MCP 一直连接中 | Box Runtime 是否可用，`startup_timeout_sec` 是否过短 |
 | 依赖安装失败 | sandbox 是否允许网络，包名和参数是否正确 |
 | 旧 `box.host_path` 报错 | 移除 `box.host_path`，改用 `npx` / `uvx` 或远程 HTTP/SSE MCP 服务 |
-| Agent 看不到 MCP 工具 | 聊天是否使用内置 Agent、模型是否启用工具使用能力、MCP 是否在聊天中绑定 |
+| Agent 看不到 MCP 工具 | 聊天是否使用内置 Agent、模型是否支持工具调用、MCP 是否在聊天中绑定 |

@@ -47,7 +47,7 @@ Open the app in the WeCom client and send it a message.
 
 ## Troubleshooting
 
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - **request URL failed** when saving the callback: the URL is not publicly reachable over HTTPS, or the Token/EncodingAESKey in LangBot does not match.
 - Replies fail to send: add LangBot's outbound IP to the corporate trusted IP list.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.

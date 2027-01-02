@@ -14,6 +14,9 @@ from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 from .context_builder import AgentResources
 from ...provider.tools.toolmgr import ToolSourceRef
 
+if typing.TYPE_CHECKING:
+    from ...rag.knowledge.vision import FigureOffer
+
 
 MAX_STEERING_QUEUE_ITEMS = 100
 STEERING_LEASE_SECONDS = 30
@@ -90,6 +93,9 @@ class AgentRunSession(typing.TypedDict):
     authorization: RunAuthorizationSnapshot
     status: AgentRunSessionStatus
     reply_streams: typing.Any
+    figure_generation: typing.NotRequired[int]
+    figure_offers: typing.NotRequired[dict[str, FigureOffer]]
+    selected_figures: typing.NotRequired[set[str]]
     steering_queue: list[SteeringQueueItem]
     processor_type: typing.NotRequired[str | None]
     processor_id: typing.NotRequired[str | None]

@@ -135,7 +135,24 @@ RUNTIME_E2E_TEST = 'tests/e2e/test_lbctl_runtime.py'
 HARNESS_RELEASE_TEST = 'tests/unit_tests/agent/test_harness_release.py'
 RUNTIME_KNOWLEDGE_TEST = 'tests/e2e/test_lbctl_knowledge.py'
 RUNTIME_FILE_TEST = 'tests/e2e/test_runtime_file_delivery.py'
+PUBLIC_RUNNER_FILES = 'tests/e2e/test_runner_public_files.py'
+WORKFLOW_RECOVERY_TEST = 'tests/e2e/test_workflow_agent_recovery.py'
+RUNTIME_TURN_TEST = 'tests/e2e/test_runtime_turn_projection.py'
+RUNTIME_JOURNEY_TEST = 'tests/e2e/test_agent_file_journey.py'
 LBCTL_RUNTIME_PATHS = (
+    WORKFLOW_RECOVERY_TEST,
+    'tests/e2e/utils/workflow_acp_peer.py',
+    'tests/e2e/utils/workflow_recovery_crash.py',
+    'tests/e2e/utils/journey_storage.py',
+    'tools/verify_agent_journeys.py',
+    'src/langbot/pkg/workflow/delegation',
+    'src/langbot/pkg/workflow/checkpoint.py',
+    'src/langbot/pkg/persistence/alembic/versions/0083_workflow_delegation.py',
+    'src/langbot/pkg/api/application/workflow_operations.py',
+    RUNTIME_TURN_TEST,
+    RUNTIME_JOURNEY_TEST,
+    'tests/e2e/utils/commission_acp_peer.py',
+    'src/langbot/pkg/agent/runner/file_handoff.py',
     'scripts/build/sign_runtime_harnesses.py',
     'src/langbot/pkg/entity/runtime_harness.py',
     HARNESS_RELEASE_TEST,
@@ -543,6 +560,9 @@ def suggest(paths):
                 RUNTIME_E2E_TEST,
                 RUNTIME_KNOWLEDGE_TEST,
                 RUNTIME_FILE_TEST,
+                RUNTIME_JOURNEY_TEST,
+                WORKFLOW_RECOVERY_TEST,
+                RUNTIME_TURN_TEST,
             )
         )
         pytest(
@@ -554,13 +574,33 @@ def suggest(paths):
         pytest(
             'Opt in by setting LANGBOT_TEST_LBCTL to the absolute path of a paired runtime-capable lbctl binary.',
             RUNTIME_E2E_TEST,
+            RUNTIME_TURN_TEST,
+        )
+        pytest(
+            'Use LANGBOT_TEST_LBCTL and Docker with python:3.12-alpine for the IM to EBA file handoff.',
+            RUNTIME_JOURNEY_TEST,
+        )
+        pytest(
+            'Set LANGBOT_TEST_LBCTL for real restarts. Use LANGBOT_JOURNEY_BACKEND=postgres-minio and disposable '
+            'PostgreSQL/MinIO services to exercise external persistence.',
+            WORKFLOW_RECOVERY_TEST,
         )
         pytest(
             'Use LANGBOT_TEST_LBCTL and a prefetched LANGBOT_PLUGIN_WHEELHOUSE for LangRAG, HTTP Bot and Feishu files.',
             RUNTIME_KNOWLEDGE_TEST,
             RUNTIME_FILE_TEST,
         )
-        services.difference_update((RUNTIME_GATEWAY_TEST, RUNTIME_E2E_TEST, RUNTIME_KNOWLEDGE_TEST, RUNTIME_FILE_TEST))
+        services.difference_update(
+            (
+                RUNTIME_GATEWAY_TEST,
+                RUNTIME_E2E_TEST,
+                RUNTIME_KNOWLEDGE_TEST,
+                RUNTIME_FILE_TEST,
+                RUNTIME_JOURNEY_TEST,
+                WORKFLOW_RECOVERY_TEST,
+                RUNTIME_TURN_TEST,
+            )
+        )
     if focused - services:
         pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
     if touches(
@@ -651,6 +691,8 @@ def suggest(paths):
         'src/langbot/pkg/agent/runner/input_',
         'src/langbot/pkg/agent/runner/dashboard_inputs.py',
         'src/langbot/pkg/plugin/input_attachment_actions.py',
+        'src/langbot/pkg/agent/runner/run_context.py',
+        'src/langbot/pkg/agent/runner/query_entry_adapter.py',
         'src/langbot/pkg/platform/adapters/websocket/',
         'src/langbot/pkg/plugin/dashboard_media.py',
     ):
@@ -721,8 +763,46 @@ def suggest(paths):
             'tests/integration/storage/test_task_lifecycle.py',
             'tests/integration/storage/test_task_receipts.py',
         )
+    if touches(
+        PUBLIC_RUNNER_FILES,
+        'tests/e2e/utils/public_file_runner.py',
+        'tests/e2e/utils/runner_runtime.py',
+        'tests/e2e/utils/qa_runner_plugin.py',
+        'src/langbot/pkg/agent/runner/errors.py',
+        'src/langbot/pkg/agent/runner/file_',
+        'src/langbot/pkg/agent/runner/output_',
+        'src/langbot/pkg/agent/runner/run_file',
+        'src/langbot/pkg/agent/runner/run_context.py',
+        'src/langbot/pkg/agent/runner/run_inputs.py',
+        'src/langbot/pkg/agent/runner/runtime_files.py',
+        'src/langbot/pkg/agent/runner/orchestrator.py',
+        'src/langbot/pkg/agent/runner/platform_tools.py',
+        'src/langbot/pkg/agent/schedule_executor.py',
+        'src/langbot/pkg/plugin/input_attachment_actions.py',
+        'src/langbot/pkg/plugin/output_file_actions.py',
+        'src/langbot/pkg/plugin/handler.py',
+        'src/langbot/pkg/message_policy/',
+        'sdk/src/langbot_plugin/api/definition/components/runner/',
+        'sdk/src/langbot_plugin/api/entities/builtin/runner/',
+        'sdk/src/langbot_plugin/api/agent_tools/',
+        'sdk/src/langbot_plugin/api/proxies/runner/',
+        'sdk/src/langbot_plugin/api/proxies/langbot_api.py',
+        'sdk/tests/api/test_runner_files.py',
+    ):
+        services.discard(PUBLIC_RUNNER_FILES)
+        pytest(
+            'Verify the installed third-party file API in chat, direct and private runs without Box.',
+            PUBLIC_RUNNER_FILES,
+            '--required-suite',
+            'runner_files',
+        )
     box_files = touches(
-        'src/langbot/pkg/box/', 'src/langbot/pkg/agent/runner/output_files.py', 'sdk/src/langbot_plugin/box/'
+        'src/langbot/pkg/box/',
+        'src/langbot/pkg/agent/runner/run_context.py',
+        'src/langbot/pkg/agent/runner/output_files.py',
+        'src/langbot/pkg/plugin/output_file_actions.py',
+        'sdk/src/langbot_plugin/api/proxies/runner/outputs.py',
+        'sdk/src/langbot_plugin/box/',
     )
     if box_files:
         pytest(

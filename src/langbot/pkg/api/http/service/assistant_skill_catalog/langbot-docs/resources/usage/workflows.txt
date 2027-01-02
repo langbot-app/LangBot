@@ -83,6 +83,15 @@ Raw HTML is not split: at scale 1 a size rejection gives the `convert` step the 
 Every step can go on when it fails, under "If it fails": its results are empty and "What went wrong" tells why. Steps that only read or compute can also be tried again up to 3 times.
 If the Runner cancels an Agent run while the workflow is waiting for it, the step fails without retrying. This also applies when you call a saved Agent. The workflow discards any pending answer and leaves messages already sent in place. If you choose to continue, later steps get empty text and the error.
 
+### Delegate a report to a saved Agent
+When a bot routes an ordinary message directly to a workflow, queue the work and continue with independent steps. Existing synchronous calls keep their current behavior. Test runs return simulated receipts.
+1. In **Dispatch Agent**, select a saved Agent and bot. Choose a recent group or private chat and select allowed senders. Choosing a group does not authorize all its members. You can also enter platform IDs manually. For bulk input, paste entries such as `group:oc_sales` or `person:ou_lee`, one per line. The bot, chat and sender must all match. Only the instruction accepts templates. The deadline includes queue time and defaults to 300 seconds (1–3600).
+2. List exact input filenames such as `orders.xlsx`, one per line. Missing or ambiguous files stop dispatch. Core binds only selected attachments as temporary artifacts owned by the approving manager. The child has no chat reply permission.
+3. Add **Agent receipt** when the result is needed. Choose the upstream dispatch and check, wait or request cancellation. Use `status` for the actual outcome, including after cancellation. Only files published to the manager appear in `output_artifact_ids`.
+4. To return files, enable publication on the target Agent for the same manager who saves the workflow. Select wait and list exact output names such as `commission.xlsx`. On successful completion, each name must match exactly one publication. The original conversation's reply policy applies. Leave the list empty to send nothing.
+Save with an account or named API key with resource view, management and runtime permissions. A run can dispatch up to 32 assignments, counting each loop iteration separately. Reconfigure grants after importing templates. Workflow, target or publication changes can invalidate existing approvals.
+**After a restart**, Core reconciles the stored request ID and resumes from the checkpoint. Check `delivery` and the platform's `message_id` separately from task completion. If the process stopped during a send, inspect the original conversation for an `unconfirmed` delivery. Core never automatically resends it. An interrupted external operation with unknown effects also stops the run for review.
+
 ## Kinds of data
 A small icon beside each result tells whether it is **text**, a **number**, **yes/no**, a **list**, **details** or a **voice**. Some results, such as an HTTP response, are only **known once it runs**.
 Conditions offer the comparisons that fit:

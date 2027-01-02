@@ -203,6 +203,7 @@ class AgentRunExternalTools:
         self.api = api
         self.ctx = ctx
         self._tools = collect_agent_tools(self)
+        self._reply_attempts: set[str] = set()
 
     @classmethod
     def all_mcp_tools(
@@ -272,15 +273,23 @@ class AgentRunExternalTools:
                     "langbot_bind_box",
                     "langbot_import_box_attachments",
                     "langbot_export_box_files",
-                    "langbot_read_run_file",
                 }
             )
-            if any(
+        outputs = getattr(available_apis, "run_outputs", False)
+        if outputs or getattr(available_apis, "output_read", False):
+            names.add("langbot_read_run_file")
+        if outputs:
+            # Direct replies still require the platform tool. Automatic Chat delivery
+            # attaches IDs to message.completed and cannot grant a direct send.
+            if getattr(available_apis, "output_reply", None) is True and any(
                 item.tool_name == "event_reply"
+                and item.tool_type == "platform"
                 and _operation_allowed(item.operations, "call")
                 for item in self.ctx.resources.tools
             ):
                 names.add("langbot_reply_files")
+            if getattr(available_apis, "output_commit", False) is True:
+                names.add("langbot_commit_run_files")
         if available_apis.history_page:
             names.add("langbot_history_page")
         if any(
@@ -768,7 +777,7 @@ class AgentRunExternalTools:
 
     @agent_tool(
         name="langbot_read_run_file",
-        description="Read a file ID returned by this run's sandbox export. Auto returns bounded text or a structured image; PDF defaults to text. Use native for PDF visual content with a supporting model. Text offsets are Unicode characters; use next_offset to continue. At most ten PDF pages per call. Page rendering is unavailable.",
+        description="Read an output registered in this run by file ID. Auto returns bounded text or a structured image; PDF defaults to text. Use native for PDF visual content with a supporting model. Text offsets are Unicode characters; use next_offset to continue. At most ten PDF pages per call. Page rendering is unavailable.",
         args_model=ReadRunFileArgs,
         read_only=True,
     )
@@ -784,9 +793,29 @@ class AgentRunExternalTools:
         return await self.api.export_selected_box_files(args.paths)
 
     @agent_tool(
+        name="langbot_commit_run_files",
+        description="Publish only explicitly requested output file IDs from this run to the recipient authorized by the Host. This does not send a chat reply.",
+        args_model=ReplyFilesArgs,
+    )
+    async def commit_run_files(self, args: ReplyFilesArgs):
+        if len(set(args.file_ids)) != len(args.file_ids) or not all(
+            key.strip() for key in args.file_ids
+        ):
+            raise ValueError("Expected distinct non-empty output IDs")
+        committed = await self.api.commit_run_files(args.file_ids)
+        # Published Artifact IDs go to the caller through its authorized receipt.
+        return {"status": "published", "file_ids": [item.id for item in committed]}
+
+    @agent_tool(
         name="langbot_reply_files",
-        description="Send exported file IDs as a reply to the current event, subject to platform reply authorization.",
+        description="Reply to the current event with registered output file IDs. Do not resend a reply with an unknown outcome.",
         args_model=ReplyFilesArgs,
     )
     async def reply_files(self, args: ReplyFilesArgs):
+        if self._reply_attempts.intersection(args.file_ids):
+            raise ValueError(
+                "File reply already attempted. Check delivery before retrying."
+            )
+        # The Host might have sent the reply before the transport failed.
+        self._reply_attempts.update(args.file_ids)
         return await self.api.reply_files(args.file_ids)

@@ -8,7 +8,7 @@ from langbot_plugin.box.client import ActionRPCBoxClient, BoxRuntimeClient
 from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, BoxHostMountMode
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.box.service import BoxService
 from tests.utils.box import bind_run, make_binding, BOX_CONTEXT as _CONTEXT, make_app, make_query
 
@@ -111,7 +111,7 @@ async def test_network_export_rejects_readonly_workspace_before_transfer(tmp_pat
         service.ap.instance_config.data['box']['local']['profile'] = 'offline_readonly'
         service.profile = service._load_profile()
     else:
-        run_context(query).binding.spec['host_path_mode'] = 'ro'
+        run_context(query).box.binding.spec['host_path_mode'] = 'ro'
     with pytest.raises(BoxValidationError, match='requires a writable workspace'):
         await service.collect_selected_files(query, ['/tmp/private-output.bin'])
     client.execute.assert_not_called()

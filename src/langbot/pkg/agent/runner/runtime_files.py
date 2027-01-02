@@ -1,6 +1,6 @@
 """Read and deliver only the resources of this authenticated invocation."""
 
-from ...box.binding import run_context
+from .run_context import run_context
 from . import output_files, platform_tools
 from .run_inputs import InputReadError
 
@@ -31,24 +31,32 @@ async def read_input(ap, execution, session, data):
 
 
 async def reply(ap, execution, session, ids):
+    """The execution machine queues Chat files for its final message."""
     query = session['execution_query']
-    async with output_files.locked_outputs(query, run_id=session['run_id']) as registry:
-        if not ids:
+    if session['authorization']['processor_type'] == 'pipeline':
+        if not isinstance(ids, list) or not ids:
             raise ValueError('Missing files')
-        registry.select(ids)
-        if session['authorization']['processor_type'] == 'pipeline':
-            # Pipeline attachments must be emitted with the completed message.
+        async with output_files.locked_outputs(query, run_id=session['run_id']) as registry:
             selected = session.setdefault('runtime_reply_files', [])
-            combined = [*selected, *ids]
-            registry.select(combined)
+            registry.select([*selected, *ids])
             await output_files.authorize_output_delivery(ap, query, registry)
             selected.extend(ids)
             return {'status': 'queued', 'file_ids': ids}
+    await reply_to_event(ap, execution, session, query, ids)
+    return {'status': 'delivered', 'file_ids': ids}
+
+
+async def reply_to_event(ap, execution, session, query, ids, *, quote_origin=False):
+    """Both transports authenticate first. Only the original event may receive these files."""
+    if not isinstance(ids, list) or not ids:
+        raise ValueError('Missing files')
+    ids = ids.copy()
+    async with output_files.locked_outputs(query, run_id=session['run_id']) as registry:
+        registry.select(ids)
         files = await output_files.exported_message(ap, query, ids)
         name, parameters, message = platform_tools.resolve_platform_api_call(
-            session, None, 'send_message', {'message': files.model_dump(mode='json')}, 'event_reply'
+            session, None, 'send_message', {'message': files, 'quote_origin': quote_origin}, 'event_reply'
         )
-
         sending = False
 
         async def before_delivery():
@@ -57,7 +65,7 @@ async def reply(ap, execution, session, ids):
             sending = True
 
         try:
-            await platform_tools.execute_platform_tool(
+            result = await platform_tools.execute_platform_tool(
                 ap,
                 execution,
                 session,
@@ -67,11 +75,16 @@ async def reply(ap, execution, session, ids):
                 before_delivery=before_delivery,
                 require_delivery=True,
             )
-        except RuntimeError as exc:
+        except BaseException as exc:
             if not sending:
                 raise
-            # The platform monitor keeps the original failure. Do not expose
-            # adapter details to the child or replay a potentially sent reply.
-            raise RuntimeDeliveryError from exc
+            # The adapter may have accepted the files before cancellation or a lost acknowledgement.
+            registry.unconfirmed.update(ids)
+            if not isinstance(exc, Exception):
+                raise
+            raise RuntimeDeliveryError('File delivery was not confirmed. Do not resend.') from exc
+        if not sending:
+            raise PermissionError('File delivery was not attempted')
+        # The Query may already have been reused while the adapter was sending.
         registry.submitted.update(ids)
-        return {'status': 'delivered', 'file_ids': ids}
+        return result

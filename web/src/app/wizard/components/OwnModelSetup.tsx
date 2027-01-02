@@ -1,13 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ArrowLeft,
-  Check,
-  Eye,
-  Loader2,
-  Pencil,
-  RefreshCw,
-  Wrench,
-} from 'lucide-react';
+import { ArrowLeft, Check, Loader2, Pencil, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import ProviderForm from '@/app/home/components/models-dialog/component/provider-form/ProviderForm';
@@ -21,7 +13,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -56,8 +47,6 @@ export default function OwnModelSetup({
     useState<ScanFallbackReason>(null);
   const [manualModelName, setManualModelName] = useState('');
   const [manualContextLength, setManualContextLength] = useState('');
-  const [manualVision, setManualVision] = useState(false);
-  const [manualFunctionCall, setManualFunctionCall] = useState(false);
 
   const parsedManualContextLength = useMemo(() => {
     if (!manualContextLength.trim()) return null;
@@ -72,10 +61,6 @@ export default function OwnModelSetup({
       return;
     }
 
-    const abilities = [
-      ...(manualVision ? ['vision'] : []),
-      ...(manualFunctionCall ? ['func_call'] : []),
-    ];
     const modelName = manualModelName.trim();
     onSelectionChange({
       source: 'manual',
@@ -84,15 +69,12 @@ export default function OwnModelSetup({
         id: modelName,
         name: modelName,
         type: 'llm',
-        abilities,
         context_length: parsedManualContextLength,
         already_added: false,
       },
     });
   }, [
-    manualFunctionCall,
     manualModelName,
-    manualVision,
     mode,
     onSelectionChange,
     parsedManualContextLength,
@@ -363,41 +345,6 @@ export default function OwnModelSetup({
                       {t('models.contextLengthInvalid')}
                     </p>
                   )}
-                </div>
-
-                <div className="flex flex-wrap gap-5">
-                  <div className="flex items-center gap-2">
-                    <Checkbox
-                      id="wizard-manual-vision"
-                      checked={manualVision}
-                      onCheckedChange={(checked) =>
-                        setManualVision(checked === true)
-                      }
-                    />
-                    <Label
-                      htmlFor="wizard-manual-vision"
-                      className="flex items-center gap-1.5"
-                    >
-                      <Eye className="size-4" />
-                      {t('models.visionAbility')}
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Checkbox
-                      id="wizard-manual-function-call"
-                      checked={manualFunctionCall}
-                      onCheckedChange={(checked) =>
-                        setManualFunctionCall(checked === true)
-                      }
-                    />
-                    <Label
-                      htmlFor="wizard-manual-function-call"
-                      className="flex items-center gap-1.5"
-                    >
-                      <Wrench className="size-4" />
-                      {t('models.functionCallAbility')}
-                    </Label>
-                  </div>
                 </div>
               </div>
             </TabsContent>

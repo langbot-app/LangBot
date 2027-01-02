@@ -32,6 +32,7 @@ from ...utils import httpclient
 MediaComponent = typing.Union[platform_message.Image, platform_message.Voice, platform_message.File]
 
 MEDIA_TYPES = (platform_message.Image, platform_message.Voice, platform_message.File)
+_MEDIA_CONTENT_TYPES = frozenset({'image_url', 'image_base64', 'file_url', 'file_base64'})
 
 # Bounds every single attachment materialized into Host memory.
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -232,13 +233,31 @@ def render_input(
     return RenderedInput(contents=contents, media=media, plain_text=''.join(plain_parts))
 
 
+def include_quoted_messages(query: typing.Any) -> bool:
+    """Use the admitted message policy. Unbound legacy callers used to render quotes."""
+    config = getattr(query, 'pipeline_config', None) or {}
+    return bool(config.get('trigger', {}).get('misc', {}).get('combine-quote-message', True))
+
+
+def query_input(query: typing.Any) -> RenderedInput:
+    """Share one fallback projection across steering, run admission and file lookup."""
+    pinned = getattr(query, '_runner_input', None)
+    if not isinstance(pinned, RenderedInput):
+        pinned = render_input(getattr(query, 'message_chain', None), include_quotes=include_quoted_messages(query))
+        object.__setattr__(query, '_runner_input', pinned)
+    return pinned
+
+
 def media_by_ref(query: typing.Any) -> dict[str, InputMedia]:
     """Media addressable by ref for one execution query."""
-    media = remembered_media(query)
-    if media is None:
-        media = render_input(getattr(query, 'message_chain', None), include_quotes=True).media
-        remember_media(query, media)
-    return {item.ref: item for item in media}
+    return {item.ref: item for item in query_input(query).media}
+
+
+def has_attachments(agent_input) -> bool:
+    """Check for media before steering, without allocating refs or opening the source."""
+    return bool(agent_input.attachments) or any(
+        content.type in _MEDIA_CONTENT_TYPES for content in getattr(agent_input, 'contents', ())
+    )
 
 
 def prepare_input_files(query, agent_input, previous) -> dict:
@@ -259,12 +278,21 @@ def prepare_input_files(query, agent_input, previous) -> dict:
     def source_key(item):
         return item.type, item.url, item.content, item.name
 
-    by_source = {source_key(item): item for item in agent_input.attachments}
+    by_source = None
     content_attachments = {}
     for index, content in enumerate(agent_input.contents):
         candidate = _content_attachment(content)
         if candidate is None:
             continue
+        if by_source is None:
+            by_source = {source_key(item): item for item in agent_input.attachments}
+            # A plugin can echo admitted inline media while editing model content.
+            # Match against the pinned source without carrying bytes in the envelope
+            # or hashing them on ordinary text-only turns.
+            for item in agent_input.attachments:
+                source = media.get(item.ref)
+                if source is not None and (inline := getattr(source.component, 'base64', None)):
+                    by_source[(source.kind, None, inline, source.name)] = item
         key = source_key(candidate)
         attachment = by_source.get(key)
         if attachment is None:
@@ -298,7 +326,7 @@ def prepare_input_files(query, agent_input, previous) -> dict:
 
     normalized = []
     for index, content in enumerate(agent_input.contents):
-        if content.type not in {'image_url', 'image_base64', 'file_url', 'file_base64'}:
+        if content.type not in _MEDIA_CONTENT_TYPES:
             normalized.append(content)
             continue
         attachment = content_attachments.get(index)
@@ -327,13 +355,13 @@ def _content_attachment(content):
 
 def remembered_media(query: typing.Any) -> list[InputMedia] | None:
     """Media list pinned by ``remember_media``, if any."""
-    media = getattr(query, '_input_media', None)
-    return media if isinstance(media, list) else None
+    pinned = getattr(query, '_runner_input', None)
+    return pinned.media if isinstance(pinned, RenderedInput) else None
 
 
 def remember_media(query: typing.Any, media: list[InputMedia]) -> None:
-    """Pin the media list the Runner input was rendered from to its query."""
-    object.__setattr__(query, '_input_media', list(media))
+    """A processed prompt owns its text. Even an empty selection replaces the fallback."""
+    object.__setattr__(query, '_runner_input', RenderedInput(contents=[], media=list(media), plain_text=''))
 
 
 _TRANSFER_BLOCK = 64 * 1024

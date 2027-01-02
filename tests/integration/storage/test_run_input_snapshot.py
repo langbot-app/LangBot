@@ -10,7 +10,7 @@ import pytest
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 
 from langbot.pkg.agent.runner.run_inputs import InputGrant
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner import input_media, input_spool
 from tests.integration.storage.test_artifact_run_inputs import _run_context
 from tests.integration.storage.test_input_artifact_actions import (

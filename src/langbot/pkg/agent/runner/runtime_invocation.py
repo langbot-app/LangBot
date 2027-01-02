@@ -8,6 +8,10 @@ import json
 import time
 from urllib.parse import urlsplit
 
+from langbot_plugin.api.entities.builtin.runner.context_access import ContextAccess
+from langbot_plugin.api.entities.builtin.runner.turn_input import render_projected_turn
+from pydantic import ValidationError
+
 from ...pipeline.pool import get_query_execution_context
 from ...entity.runtime_harness import HarnessSpec
 from .errors import RunnerExecutionError
@@ -53,6 +57,7 @@ def can_commit_outputs(session):
     """Advertise only the capability. Core retains the publication policy and recipient."""
     return bool(
         session['authorization']['available_apis'].get('run_outputs')
+        and session['authorization']['available_apis'].get('output_commit') is True
         and getattr(session.get('execution_query'), '_output_publication', None)
     )
 
@@ -71,9 +76,41 @@ def listed_resources(session):
         key: [{field: item[field] for field in names if field in item} for item in resources.get(key, [])]
         for key, names in fields.items()
     }
+    listed['output_reply'] = bool(auth['available_apis'].get('output_reply'))
     if can_commit_outputs(session):
         listed['output_commit'] = True
     return listed
+
+
+def _turn_text(runner_id, context, run_id, has_attachments):
+    """Use only the Host's verified projection, including explicit schedule rejection."""
+    trigger = context.get('trigger') or {}
+    event = context.get('event') or {}
+    actor = context.get('actor') or {}
+    scheduled = 'schedule.triggered' in (trigger.get('type'), event.get('event_type'))
+    try:
+        access = ContextAccess.model_validate(context.get('context') or {})
+    except ValidationError:
+        # Validation details can include the instruction or private reference text.
+        raise RunnerExecutionError(runner_id, 'Invalid Host turn context') from None
+    task = access.scheduled_task
+    if scheduled or task is not None:
+        if (
+            task is None
+            or trigger.get('type') != 'schedule.triggered'
+            or event.get('event_type') != 'schedule.triggered'
+            or trigger.get('source') != 'scheduler'
+            or event.get('source') != 'scheduler'
+            or actor.get('actor_type') != 'system'
+            or actor.get('actor_id') != 'scheduler'
+            or context.get('session_control') is not None
+        ):
+            raise RunnerExecutionError(runner_id, 'Missing or invalid scheduled task')
+    data = context.get('input') or {}
+    raw = data.get('text') or '\n'.join(c.get('text', '') for c in data.get('contents', ()) if c.get('type') == 'text')
+    return render_projected_turn(
+        raw, task=task, refs=access.turn_references, run_id=run_id, has_attachments=has_attachments
+    )
 
 
 def _start(descriptor, context, session):
@@ -112,9 +149,6 @@ def _start(descriptor, context, session):
         for entry in prompt:
             if isinstance(entry, dict) and isinstance(entry.get('content'), str):
                 parts.append(entry['content'])
-    for addition in session.get('prompt_extensions', ()):
-        if isinstance(addition, dict) and isinstance(addition.get('text'), str):
-            parts.append(addition['text'])
     event = context.get('event') or {}
     parts.append(
         json.dumps(
@@ -128,9 +162,6 @@ def _start(descriptor, context, session):
         )
     )
     data = context.get('input') or {}
-    text = data.get('text') or '\n'.join(c.get('text', '') for c in data.get('contents', ()) if c.get('type') == 'text')
-    if text:
-        parts.append(text)
     attachments = []
     if auth['available_apis'].get('input_attachments'):
         for attachment in data.get('attachments', ()):
@@ -142,6 +173,9 @@ def _start(descriptor, context, session):
                         if attachment.get(key) is not None
                     }
                 )
+    text = _turn_text(descriptor.id, context, run_id, bool(attachments))
+    if text:
+        parts.append(text)
     return {
         'run_id': run_id,
         'harness': spec,
@@ -151,6 +185,7 @@ def _start(descriptor, context, session):
         'agent_id': auth.get('processor_id') or '',
         'prompt': '\n\n'.join(parts),
         'attachments': attachments,
+        **({'input_mode': 'on-demand'} if config.get('on-demand-inputs') is True else {}),
         'resources': listed_resources(session),
         'mcp_servers': remote_servers(config.get('mcp-servers-json')),
     }

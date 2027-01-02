@@ -248,9 +248,10 @@ class InteractionManager:
                 if isinstance(handle, dict):
                     handle = InteractionHandle.model_validate(handle)
                 await self.store.record_delivery_success(run_id, request.interaction_id, handle.model_dump(mode='json'))
-            from ...box.binding import run_context
+            from .run_context import run_context
 
-            turn = run_context(session.get('execution_query')).managed_turn
+            box = run_context(session.get('execution_query')).box
+            turn = box.managed_turn if box is not None else None
             waiting = contextlib.nullcontext()
             if turn and turn.run_id == run_id and not future.done():
                 waiting = turn.waiting(self.ap.box_service.client)

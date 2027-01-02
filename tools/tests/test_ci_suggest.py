@@ -69,6 +69,8 @@ class SuggestTests(unittest.TestCase):
             ('handoff.py', 'test_event_handoff.py'),
             ('run_ledger_store.py', 'test_handoff_ledger.py'),
             ('output_files.py', 'test_register_run_output.py'),
+            ('run_context.py', 'test_register_run_output.py'),
+            ('run_context.py', 'test_run_input_snapshot.py'),
         ):
             checks = suggest(['src/langbot/pkg/agent/runner/' + source])
             self.assertTrue({'box', 'persistence', 'permissions'}.issubset(checks['lanes']))
@@ -76,6 +78,14 @@ class SuggestTests(unittest.TestCase):
         checks = suggest(['sdk/src/langbot_plugin/box/file_batches.py'])
         for target in ('test_file_batches.py', 'test_network_file_plugin_runtime.py'):
             self.assertTrue(any(target in item['command'] for item in checks['commands']))
+
+    def test_run_file_actions_select_storage_contracts(self):
+        for source in (
+            'src/langbot/pkg/plugin/output_file_actions.py',
+            'sdk/src/langbot_plugin/api/proxies/runner/outputs.py',
+        ):
+            checks = suggest([source])
+            self.assertTrue(any('test_register_run_output.py' in item['command'] for item in checks['commands']))
 
     def test_plugin_delegation_runs_without_an_official_consumer(self):
         for source in ('assignment.py', 'delegation.py'):
@@ -91,6 +101,23 @@ class SuggestTests(unittest.TestCase):
             commands = ' '.join(item['command'] for item in checks['commands'])
             self.assertIn('tests/e2e/test_agent_team_delegation.py', commands)
             self.assertIn('agent_team_journey', commands)
+
+    def test_public_files_exercise_an_installed_runner_without_sandbox_or_cli(self):
+        target = 'tests/e2e/test_runner_public_files.py'
+        for source in (
+            target,
+            'tests/e2e/utils/public_file_runner.py',
+            'sdk/src/langbot_plugin/api/agent_tools/run_files.py',
+            'sdk/src/langbot_plugin/api/definition/components/runner/runner.py',
+            'src/langbot/pkg/agent/runner/output_files.py',
+            'src/langbot/pkg/agent/runner/platform_tools.py',
+            'src/langbot/pkg/agent/runner/runtime_files.py',
+            'src/langbot/pkg/plugin/handler.py',
+        ):
+            with self.subTest(path=source):
+                checks = suggest([source])
+                commands = [shlex.split(item['command']) for item in checks['commands'] if target in item['command']]
+                self.assertEqual([args[-3:] for args in commands], [[target, '--required-suite', 'runner_files']])
 
     def test_checkpoint_paths_select_storage_and_runtime(self):
         for source in (

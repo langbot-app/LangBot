@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 from dataclasses import replace
 from types import SimpleNamespace
@@ -299,6 +300,34 @@ async def test_workspace_refresh_does_not_synchronize_another_tenant_or_generati
     )
     await PlatformManager.sync_workspace_commands(manager, context)
     manager.ap.bot_service.sync_platform_commands.assert_awaited_once_with(context, 'one')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['cloud_runtime', 'oss'])
+async def test_plugin_refresh_synchronizes_commands_inside_the_workspace_scope(mode):
+    from langbot.pkg.plugin.connector import PluginRuntimeConnector
+
+    _, context, _, _ = sync_service()
+    active = []
+    seen = []
+
+    @contextlib.asynccontextmanager
+    async def tenant_scope(workspace_uuid):
+        active.append(workspace_uuid)
+        yield
+        active.pop()
+
+    async def sync(_):
+        seen.append(list(active))
+
+    connector = PluginRuntimeConnector.__new__(PluginRuntimeConnector)
+    connector.ap = SimpleNamespace(
+        platform_mgr=SimpleNamespace(sync_workspace_commands=sync),
+        persistence_mgr=SimpleNamespace(mode=SimpleNamespace(value=mode), tenant_scope=tenant_scope),
+    )
+    await connector._refresh_platform_commands(context)
+
+    assert seen == [['workspace'] if mode == 'cloud_runtime' else []]
 
 
 @pytest.mark.asyncio

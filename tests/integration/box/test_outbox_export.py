@@ -73,9 +73,9 @@ async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks
             message = await exported_message(app, query, [item['id']])
             assert base64.b64decode(message.root[0].base64) == payload
             if previous_file_id:
-                from langbot_plugin.box.errors import BoxValidationError
+                from langbot.pkg.agent.runner.errors import RunValidationError
 
-                with pytest.raises(BoxValidationError, match='does not belong'):
+                with pytest.raises(RunValidationError, match='does not belong'):
                     await exported_message(app, query, [previous_file_id])
             previous_file_id = item['id']
             remaining = await box.execute_tool({'command': f'find {shlex.quote(outbox)} -type f'}, query)

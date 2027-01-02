@@ -988,3 +988,321 @@ test('schedule targets and the send step pick chats, or keep a variable', async 
   await panel.getByRole('button', { name: 'Pick a chat' }).click();
   await expect(panel.getByTestId('template-field')).toHaveCount(1);
 });
+
+for (const source of ['node', 'model', 'advanced']) {
+  test(`a legacy workflow level from the ${source} can be reset without changing its model`, async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { authenticated: true });
+    await page.route('**/api/v1/provider/models/llm**', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            models: [
+              {
+                uuid: 'alias',
+                name: 'old-alias',
+                provider_uuid: 'custom',
+                provider: { uuid: 'custom', name: 'Custom' },
+                extra_args:
+                  source === 'advanced'
+                    ? { reasoning_config: { level: 'high' } }
+                    : {},
+                reasoning_config: {
+                  level: source === 'model' ? 'high' : 'provider_default',
+                },
+                reasoning_capabilities: {
+                  supported: false,
+                  levels: ['provider_default'],
+                  source: 'unknown',
+                },
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const calls = await mockWorkflow(page, {
+      nodes: [
+        step('msg', 'start', { type: 'message' }),
+        step(
+          'welcome',
+          'llm',
+          {
+            model_uuid: 'alias',
+            reasoning: source === 'node' ? 'high' : undefined,
+            prompt: 'Hi',
+          },
+          0,
+          300,
+        ),
+      ],
+      edges: [{ from: 'msg', to: 'welcome' }],
+    });
+    await openEditor(page);
+    await page
+      .getByTestId('step-welcome')
+      .click({ position: { x: 60, y: 12 } });
+    await page
+      .getByRole('button', { name: /High.*Use provider default/ })
+      .click();
+    await expect(
+      page.getByRole('button', { name: /High.*Use provider default/ }),
+    ).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect
+      .poll(
+        () =>
+          calls.saved?.graph.nodes.find((node) => node.id === 'welcome')
+            ?.config,
+      )
+      .toMatchObject({
+        model_uuid: 'alias',
+        reasoning: 'provider_default',
+        prompt: 'Hi',
+      });
+  });
+}
+
+test('an inline Agent can select a model on a shared runtime', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const id = 'runtime:shared/gemini';
+  const label = { en_US: 'Gemini CLI · Shared' };
+  const field = {
+    name: 'runtime-options',
+    type: 'runtime-options',
+    label: { en_US: 'Runtime model' },
+    default: {},
+  };
+  await page.route('**/api/v1/agents/_/metadata', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          runner_config: {
+            name: 'ai',
+            stages: [
+              {
+                name: 'runner',
+                config: [
+                  {
+                    name: 'id',
+                    type: 'select',
+                    options: [{ name: id, label }],
+                  },
+                ],
+              },
+              { name: id, label, config: [field] },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/runtimes/shared/options', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          current_model: 'demo-model',
+          providers: [],
+          models: [{ id: 'demo-model' }],
+          efforts: [],
+        },
+      },
+    }),
+  );
+  const calls = await mockWorkflow(page, {
+    nodes: [
+      step('start', 'start', { type: 'message' }),
+      step(
+        'agent',
+        'agent',
+        {
+          input: 'Hello',
+          agent: { runner: { id }, runner_config: { [id]: {} } },
+        },
+        300,
+      ),
+    ],
+    edges: [{ from: 'start', to: 'agent' }],
+  });
+  await page.goto('/home/workflows?id=workflow-1');
+  await page.getByTestId('step-agent').click({ position: { x: 100, y: 20 } });
+  const chooser = page.getByTestId('runtime-options');
+  await chooser
+    .getByRole('button', {
+      name: 'demo-model · Unable to read reasoning level',
+    })
+    .click();
+  await chooser.getByRole('combobox', { name: 'Model Name' }).click();
+  await page.getByRole('option', { name: 'demo-model' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        calls.saved?.graph.nodes.find((node) => node.id === 'agent')?.config
+          .agent,
+    )
+    .toMatchObject({
+      runner_config: { [id]: { 'runtime-options': { model: 'demo-model' } } },
+    });
+});
+
+test('private Agent dispatch saves explicit grants and only wait may return files', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    sessionCandidates: [
+      {
+        bot_uuid: 'inbox',
+        bot_name: 'Orders inbox',
+        platform: 'lark-omni',
+        session: 'group_finance',
+        type: 'group',
+        id: 'finance',
+        display_name: 'Finance',
+        last_sender_name: 'Morgan',
+        last_active: '2026-02-24T10:12:00Z',
+        message_count: 1,
+      },
+      {
+        bot_uuid: 'inbox',
+        bot_name: 'Orders inbox',
+        platform: 'lark-omni',
+        session: 'person_alice',
+        type: 'person',
+        id: 'alice',
+        display_name: 'Alice',
+        last_sender_name: null,
+        last_active: '2026-02-24T10:12:00Z',
+        message_count: 1,
+      },
+      {
+        bot_uuid: 'another',
+        bot_name: 'Other',
+        platform: 'lark-omni',
+        session: 'person_other',
+        type: 'person',
+        id: 'other',
+        display_name: 'Other user',
+        last_sender_name: null,
+        last_active: '2026-02-24T10:12:00Z',
+        message_count: 1,
+      },
+    ],
+  });
+  await page.route(
+    (url) => url.pathname === '/api/v1/agents',
+    (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            agents: [
+              { kind: 'agent', uuid: 'analyst', name: 'Settlement analyst' },
+              { kind: 'pipeline', uuid: 'chat', name: 'Chat only' },
+            ],
+          },
+        },
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === '/api/v1/platform/bots',
+    (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            bots: [
+              { uuid: 'inbox', name: 'Orders inbox', adapter: 'lark-omni' },
+            ],
+          },
+        },
+      }),
+  );
+  const calls = await mockWorkflow(page, {
+    nodes: [
+      step('msg', 'start', { type: 'message' }),
+      step('job', 'dispatch_agent', { text: '{{ trigger.text }}' }, 0, 200),
+      step('welcome', 'agent_receipt', {}, 0, 430),
+    ],
+    edges: [
+      { from: 'msg', to: 'job' },
+      { from: 'job', to: 'welcome' },
+    ],
+  });
+  await openEditor(page);
+  const panel = page.getByTestId('step-panel');
+  await page.getByTestId('step-job').click({ position: { x: 60, y: 12 } });
+  await panel.getByRole('combobox', { name: 'Select a processor' }).click();
+  await expect(page.getByRole('option', { name: 'Chat only' })).toHaveCount(0);
+  await page.getByRole('option', { name: 'Settlement analyst' }).click();
+  await panel.getByRole('combobox', { name: 'Bot', exact: true }).click();
+  await page.getByRole('option', { name: 'Orders inbox' }).click();
+  const picker = page.getByTestId('session-picker');
+  await panel.getByTestId('workflow-chats-add').click();
+  await expect(picker.getByRole('option')).toHaveCount(2);
+  await expect(picker.getByText('Other user')).toHaveCount(0);
+  await picker.getByRole('option', { name: /group_finance/ }).click();
+  await expect(panel.getByTestId('session-list')).toHaveCount(1);
+  await panel.getByTestId('workflow-senders-add').click();
+  await expect(picker.getByRole('option')).toHaveCount(1);
+  await picker.getByRole('option', { name: /Alice/ }).click();
+  const scope = panel.getByTestId('workflow-scope');
+  await expect(scope.getByTestId('session-list')).toHaveCount(2);
+  await expect(scope).toContainText('Alice');
+  await scope.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: test.info().outputPath('workflow-delegation-scope.png'),
+  });
+  await panel.getByTestId('workflow-scope-manual').click();
+  const chats = 'workflow-allowed_chats';
+  await expect(panel.getByTestId(chats + '-id-0')).toHaveValue('finance');
+  await expect(panel.getByLabel('Allowed sender IDs')).toHaveValue('alice');
+  await panel.getByTestId(chats + '-id-0').fill('team');
+  await panel.getByTestId(chats + '-add').click();
+  await panel.getByTestId(chats + '-kind-1').click();
+  await page.getByRole('option', { name: 'Private' }).click();
+  await panel.getByTestId(chats + '-id-1').fill('alice');
+  await panel.getByTestId(chats + '-add').click();
+  await panel.getByTestId(chats + '-remove-2').click();
+  await panel.getByLabel('Allowed sender IDs').fill('alice\nbob');
+  await panel.getByLabel('Input filenames').fill('orders.xlsx');
+  await panel.getByRole('spinbutton').fill('120');
+  await page.getByTestId('step-welcome').click({ position: { x: 60, y: 12 } });
+  await panel.getByRole('combobox', { name: 'Dispatch Agent' }).click();
+  await page.getByRole('option', { name: 'job' }).click();
+  const reply = panel.getByLabel('Published files to reply with');
+  await reply.fill('result.xlsx');
+  await panel.getByRole('combobox', { name: 'Action' }).click();
+  await page.getByRole('option', { name: 'Check status' }).click();
+  await expect(reply).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        calls.saved?.graph.nodes.find((node) => node.id === 'welcome')?.config,
+    )
+    .toMatchObject({
+      dispatch_id: 'job',
+      action: 'check',
+      reply_files: '',
+    });
+  expect(
+    calls.saved?.graph.nodes.find((node) => node.id === 'job')?.config,
+  ).toMatchObject({
+    target_uuid: 'analyst',
+    bot_uuid: 'inbox',
+    allowed_chats: 'group:team\nperson:alice',
+    allowed_senders: 'alice\nbob',
+    input_files: 'orders.xlsx',
+    ttl_seconds: 120,
+    text: '{{ trigger.text }}',
+  });
+});

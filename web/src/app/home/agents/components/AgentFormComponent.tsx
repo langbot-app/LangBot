@@ -885,6 +885,7 @@ function AgentFormComponent(
     <SubsetForm
       key={`${currentRunner}:${items.map((item) => item.name).join(',')}`}
       items={items}
+      runnerId={currentRunner}
       read={readRunnerConfig}
       write={writeRunnerConfig}
       systemContext={
@@ -1126,7 +1127,7 @@ function AgentFormComponent(
                       ) : undefined
                     }
                   />
-                  {activeRunnerStage?.description && (
+                  {!runtimeRunner && activeRunnerStage?.description && (
                     <p className="text-xs text-muted-foreground">
                       {extractI18nObject(activeRunnerStage.description)}
                     </p>

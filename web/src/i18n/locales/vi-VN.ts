@@ -1435,9 +1435,66 @@ const viVN = {
     },
   },
   runtimeMachines: {
+    unreadable: 'Không đọc được',
+    modelUnreadable: 'Không đọc được mô hình',
+    effortUnreadable: 'Không đọc được mức độ suy luận',
+    bothUnreadable: 'Không đọc được mô hình và mức độ suy luận',
+    clearOverride: 'Bỏ lựa chọn',
+    noProvider: 'Chưa chỉ định',
+    optionsFailed: 'Kiểm tra kết nối và đăng nhập rồi tải lại.',
+    selectionMissing: 'Một tùy chọn đã lưu hiện không khả dụng.',
+    connect: 'Kết nối máy tính',
+    platform: 'Hệ điều hành',
+    headless: 'Không có trình duyệt',
+    foreground: 'Chỉ chạy ở nền trước',
+    manual: 'Dùng mã một lần',
+    confirm: 'Kết nối và bật chương trình cục bộ',
+    deny: 'Từ chối',
+    approvedHint: 'Đã duyệt kết nối',
+    denied: 'Đã từ chối kết nối',
+    invalid: 'Liên kết không khả dụng',
+    forbidden: 'Không có quyền kết nối với không gian làm việc này',
+    open: 'Xem môi trường chạy',
     tab: 'Môi trường chạy',
-    location:
-      'Chạy trên {{target}}. Tin nhắn, tệp đính kèm và tài nguyên được phép có thể được gửi đến máy này.',
+    add: 'Thêm môi trường chạy',
+    empty: 'Chưa có môi trường chạy',
+    pair: 'Ghép nối máy',
+    details: 'Chi tiết kết nối',
+    id: 'ID môi trường chạy',
+    version: 'Phiên bản lbctl',
+    status: 'Trạng thái',
+    actions: 'Thao tác với {{name}}',
+    revoke: 'Hủy liên kết',
+    revokeTitle: 'Hủy liên kết với {{id}}?',
+    revokeHint:
+      'Quyền truy cập sẽ bị thu hồi và các tác vụ đang chạy sẽ dừng. Để dùng lại máy này, hãy kết nối lại.',
+    online: 'Trực tuyến',
+    offline: 'Ngoại tuyến',
+    paired: 'Đã ghép nối',
+    lastSeen: 'Kết nối lần cuối',
+    unapproved: 'Đã cài, chưa cấp quyền',
+    copy: 'Sao chép lệnh',
+    remaining: 'Lệnh dùng một lần hết hạn sau {{time}}',
+    cancelPair: 'Hủy ghép nối',
+    url: 'URL Core',
+    urlHint:
+      'Nhập URL HTTPS đáng tin cậy mà máy truy cập được. HTTP chỉ dùng cho địa chỉ vòng lặp cục bộ.',
+    generate: 'Tạo lệnh',
+    expired: 'Mã đã hết hạn. Hãy tạo lệnh mới.',
+    loadFailed: 'Không thể làm mới danh sách máy. Hãy thử lại.',
+    pairFailed: 'Không tạo được mã. Kiểm tra tên và quyền của bạn.',
+    cancelFailed:
+      'Không thể xác nhận việc hủy. Giữ kín lệnh cho đến khi hết hạn.',
+    revokeFailed: 'Không thể hủy liên kết. Hãy làm mới danh sách và thử lại.',
+    nameHint: 'Dùng 1–64 ký tự, không chứa ký tự điều khiển.',
+    local: 'Cùng máy với Core',
+    pending: 'Đang chờ ghép nối',
+    revoked: 'Đã hủy liên kết',
+    expiredStatus: 'Hết hạn ghép nối',
+    adapter: 'Thiếu bộ điều hợp',
+    impact: 'Agent {{agents}} · Quy trình {{pipelines}} · Đang chạy {{runs}}',
+    create: 'Tạo Agent',
+    cancelPairHint: 'Hủy sẽ vô hiệu hóa ngay lệnh ghép nối chưa dùng.',
   },
   common: {
     settingsChanged:
@@ -1707,7 +1764,6 @@ const viVN = {
     modelName: 'Tên mô hình',
     modelProvider: 'Nhà cung cấp mô hình',
     modelBaseURL: 'URL cơ sở',
-    modelAbilities: 'Khả năng mô hình',
     saveSuccess: 'Lưu thành công',
     saveError: 'Lưu thất bại: ',
     createSuccess: 'Tạo thành công',
@@ -1728,10 +1784,6 @@ const viVN = {
     scanURLDescription:
       'Điền điểm cuối danh sách mô hình thực tế khi quét mô hình không sử dụng cùng địa chỉ với việc gọi mô hình.',
     apiKey: 'API Key',
-    abilities: 'Khả năng',
-    selectModelAbilities: 'Chọn khả năng mô hình',
-    visionAbility: 'Khả năng thị giác',
-    functionCallAbility: 'Gọi hàm',
     reasoningAbility: 'Khả năng suy luận',
     reasoningLevel: 'Mức độ suy luận',
     reasoningLevels: {
@@ -6177,6 +6229,8 @@ const viVN = {
     issueCountHint:
       'Các bước có vấn đề được tô đỏ trên canvas. Sửa chúng để workflow chạy được.',
     steps: {
+      dispatch_agent: 'Giao việc cho Agent',
+      agent_receipt: 'Biên nhận của Agent',
       start: 'Điểm bắt đầu',
       llm: 'Gọi mô hình một lần',
       classify: 'Phân loại',
@@ -6207,6 +6261,8 @@ const viVN = {
       convert: 'Chuyển đổi tin nhắn',
     },
     stepDesc: {
+      dispatch_agent: 'Giao việc cho Agent đã lưu và tiếp tục',
+      agent_receipt: 'Kiểm tra, chờ hoặc hủy tác vụ đã giao',
       start: 'Khi nào luồng này chạy',
       llm: 'Một prompt, một câu trả lời, không công cụ',
       classify: 'Rẽ nhánh theo ý định người dùng',
@@ -6277,6 +6333,10 @@ const viVN = {
       noTarget: 'Chưa chọn bộ xử lý',
     },
     outputs: {
+      request_id: 'ID yêu cầu',
+      run_id: 'ID lượt chạy Agent',
+      output_artifact_ids: 'ID tệp đã công bố',
+      delivery: 'Kết quả gửi tệp',
       text: 'Văn bản',
       sender_name: 'Tên người gửi',
       sender_id: 'ID người gửi',
@@ -6320,6 +6380,12 @@ const viVN = {
       id: 'ID hàng',
     },
     issues: {
+      dispatch_message_only:
+        'Chỉ có thể giao việc từ tin nhắn được chuyển trực tiếp đến quy trình này.',
+      invalid_delegation:
+        'Dùng ID cố định và tên tệp chính xác. Không dùng mẫu, đường dẫn, ký tự đại diện hoặc mục trùng lặp.',
+      invalid_dispatch_source:
+        'Chọn bước giao việc chạy trên mọi đường dẫn đến đây.',
       start_missing: 'Thiếu bước bắt đầu',
       not_tree: 'Các bước tạo vòng lặp hoặc bị lặp',
       branch_unknown: 'Nối tới nhánh không còn tồn tại',
@@ -7051,6 +7117,41 @@ const viVN = {
       fields: 'Trả lời theo trường',
       fieldsHint: 'Tùy chọn. Bước sau nhận từng trường, không gửi gì.',
       more: 'Thiết lập Agent khác',
+    },
+    delegation: {
+      recentChats: 'Chọn cuộc trò chuyện gần đây',
+      choosePeople: 'Chọn người dùng',
+      manualIds: 'Nhập ID thủ công',
+      recent: 'Dùng cuộc trò chuyện gần đây',
+      chooseBot: 'Chọn bot để xem các cuộc trò chuyện gần đây.',
+      privateOnly:
+        'Chỉ người này có thể bắt đầu tác vụ trong cuộc trò chuyện riêng đã chọn.',
+      membersHint:
+        'Chỉ những người đã chọn mới có thể bắt đầu tác vụ ở đây. Nếu thành viên nhóm chưa trò chuyện riêng gần đây, hãy nhập ID của họ trên nền tảng.',
+      emptyHint:
+        'Không có kết quả phù hợp. Đóng danh sách để nhập ID thủ công.',
+      chatHint:
+        'Nhập ID nhóm trên nền tảng hoặc ID người dùng nếu là trò chuyện riêng.',
+      senderHint:
+        'Mỗi dòng một ID người gửi mà bot đã chọn nhận được. Không dùng tên hiển thị.',
+      batch: 'Dán danh sách',
+      rows: 'Sửa từng dòng',
+      publication:
+        'Để trả lời bằng tệp, hãy cấu hình Agent công bố các tệp đó cho tài khoản của bạn.',
+      approval:
+        'Khi lưu, người gửi được chỉ định có thể chạy Agent qua bot này trong các cuộc trò chuyện được phép. Lượt thử chỉ mô phỏng việc giao tác vụ.',
+      allowed_chats: 'Cuộc trò chuyện được phép',
+      allowed_senders: 'ID người gửi được phép',
+      input_files: 'Tên tệp gửi cho Agent',
+      reply_files: 'Tệp đã công bố để trả lời cuộc trò chuyện gốc',
+      filesHint:
+        'Nhập một tên tệp chính xác mỗi dòng. Để trống nếu không chọn tệp.',
+      ttl: 'Giới hạn thời gian tính bằng giây (1–3600)',
+      source: 'Chọn bước giao việc trước đó',
+      action: 'Thao tác',
+      wait: 'Chờ hoàn thành',
+      check: 'Kiểm tra trạng thái',
+      cancel: 'Yêu cầu hủy',
     },
     call: {
       target: 'Cái nào',

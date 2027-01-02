@@ -1105,7 +1105,6 @@ class TestPostgreSQLTenantRuntime:
                                 workspace_uuid=workspace_uuid,
                                 name='Capacity LLM',
                                 provider_uuid=provider_uuid,
-                                abilities=[],
                                 extra_args={},
                             ),
                             persistence_model.EmbeddingModel(
@@ -1241,6 +1240,7 @@ class TestPostgreSQLTenantRuntime:
             )
             bindings = startup.bindings
             assert len(bindings) == workspace_count
+            assert statement_counts['plugin_settings'] == workspace_count
 
             model_manager = ModelManager(runtime_application)
 
@@ -1314,6 +1314,15 @@ class TestPostgreSQLTenantRuntime:
                 for binding in bindings
             ]
             runtime_application.workspace_service.release_startup_execution_bindings()
+            # A tenant can save a configuration after HTTP starts but before
+            # the shared Runtime connects. Only that Workspace needs a reread.
+            changed = bindings[0].workspace_uuid
+            async with cloud_manager.tenant_uow(changed) as uow:
+                await uow.execute(
+                    sa.update(persistence_plugin.PluginSetting)
+                    .where(persistence_plugin.PluginSetting.workspace_uuid == changed)
+                    .values(config={'limit': 3}, runtime_revision=2)
+                )
             await plugin_connector.reconcile_projected_workspaces()
 
             elapsed = time.monotonic() - wall_started
@@ -1344,7 +1353,12 @@ class TestPostgreSQLTenantRuntime:
             assert len(plugin_handler.reconciled) == workspace_count
             assert len(plugin_handler.bindings) == workspace_count
             assert plugin_handler.reconcile_timeout == 300.0
-            assert all(count == workspace_count for name, count in statement_counts.items() if name not in model_tables)
+            assert [(s.binding.workspace_uuid, s.binding.runtime_revision) for s in plugin_handler.reconciled] == [
+                (b.workspace_uuid, 2 if b.workspace_uuid == changed else 1) for b in bindings
+            ]
+            for name, count in statement_counts.items():
+                if name not in model_tables:
+                    assert count == workspace_count + (name == 'plugin_settings'), statement_counts
             if max_elapsed is not None:
                 assert elapsed <= max_elapsed
 

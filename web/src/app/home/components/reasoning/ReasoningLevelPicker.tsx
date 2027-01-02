@@ -1,6 +1,6 @@
 import { BrainCircuit, ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { ReasoningLevel } from '@/app/infra/entities/api';
+import type { LLMModel, ReasoningLevel } from '@/app/infra/entities/api';
 import { Button } from '@/components/ui/button';
 import {
   Popover,
@@ -21,6 +21,26 @@ export const REASONING_LEVELS: ReasoningLevel[] = [
   'max',
 ];
 
+// Mirror resolve_reasoning_config when there is no per-call override.
+export function savedReasoningLevel(model?: LLMModel): ReasoningLevel {
+  const args = model?.extra_args;
+  if (args && typeof args === 'object' && 'reasoning_config' in args) {
+    const config = args.reasoning_config;
+    if (config && typeof config === 'object') {
+      if ('level' in config) {
+        return (
+          REASONING_LEVELS.find((level) => level === config.level) ??
+          'provider_default'
+        );
+      }
+      if ('budget_tokens' in config && config.budget_tokens != null)
+        return 'enabled';
+    }
+    return 'provider_default';
+  }
+  return model?.reasoning_config?.level ?? 'provider_default';
+}
+
 export const REASONING_LEVEL_LABEL_KEYS: Record<ReasoningLevel, string> = {
   provider_default: 'models.reasoningLevels.providerDefault',
   disabled: 'models.reasoningLevels.disabled',
@@ -32,6 +52,34 @@ export const REASONING_LEVEL_LABEL_KEYS: Record<ReasoningLevel, string> = {
   xhigh: 'models.reasoningLevels.xhigh',
   max: 'models.reasoningLevels.max',
 };
+
+// An old explicit level can outlive its provider metadata. Keep the reset
+// action available without offering unsupported levels for new configurations.
+export function ResetReasoningLevel({
+  value,
+  onReset,
+}: {
+  value: ReasoningLevel;
+  onReset: () => void;
+}) {
+  const { t } = useTranslation();
+  if (value === 'provider_default') return null;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="h-auto min-w-0 whitespace-normal text-xs"
+      onClick={onReset}
+    >
+      <span className="text-muted-foreground">
+        {t(REASONING_LEVEL_LABEL_KEYS[value])}
+      </span>
+      <ChevronRight className="size-3 shrink-0" />
+      {t(REASONING_LEVEL_LABEL_KEYS.provider_default)}
+    </Button>
+  );
+}
 
 interface ReasoningLevelPickerProps {
   value: ReasoningLevel;

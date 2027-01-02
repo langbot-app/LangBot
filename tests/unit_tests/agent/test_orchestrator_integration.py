@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import RunPhase, run_context
 from tests.utils.box import bind_run, make_binding
 from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
@@ -1267,6 +1267,7 @@ async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_a
         return pinned_context if attachments else ''
 
     mcp_loader = types.SimpleNamespace(
+        needs_task_sandbox=lambda *args: False,
         task_sandbox_scope=lambda *_, **__: contextlib.nullcontext(),
         build_resource_context_for_query=AsyncMock(side_effect=build_resource_context),
     )
@@ -1288,6 +1289,7 @@ async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_a
     steering_query.message_chain = platform_message.MessageChain(
         [item for item in steering_query.message_chain if not isinstance(item, platform_message.File)]
     )
+    steering_query.user_message.content = [provider_message.ContentElement.from_text('hello')]
     steering_query.variables['_pipeline_mcp_resource_attachments'] = [
         {
             'server_uuid': 'srv-1',
@@ -1470,7 +1472,7 @@ class TestQueryEntrySessionQueryId:
         assert session['execution_query'] is query
         assert box_service.materialize_session_id is None
         assert '_host_box_scope' not in query.variables
-        assert run_context(query).binding is None
+        assert run_context(query).box is None
 
     @pytest.mark.asyncio
     async def test_query_id_registered_in_session_for_query_entry_flow(self, clean_agent_state):
@@ -1553,6 +1555,7 @@ class TestQueryEntrySessionQueryId:
             return 'Pinned documentation'
 
         mcp_loader = types.SimpleNamespace(
+            needs_task_sandbox=lambda *args: False,
             task_sandbox_scope=lambda *_, **__: contextlib.nullcontext(),
             build_resource_context_for_query=AsyncMock(side_effect=build_resource_context),
         )
@@ -2227,6 +2230,7 @@ class TestQueryEntryAdapterHostCapabilities:
         )
         ap = FakeApplication(plugin_connector, db_engine)
         mcp_loader = types.SimpleNamespace(
+            needs_task_sandbox=lambda *args: False,
             task_sandbox_scope=lambda *_, **__: contextlib.nullcontext(),
             build_resource_context_for_query=AsyncMock(return_value='Pinned documentation'),
         )
@@ -2533,7 +2537,7 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
             await asyncio.gather(task, return_exceptions=True)
     run_id = connector.contexts[0]['run_id']
     assert expired == [run_id]
-    assert run_context(query).binding is None
+    assert run_context(query).box is None
     assert await get_session_registry().get(run_id) is None
 
 
@@ -2839,7 +2843,9 @@ async def test_run_snapshot_and_diagnostics_respect_partial_installation_grants(
         assert summary['granted'][kind] == int(permission in granted)
         assert summary['unavailable'].get(kind, 0) == int(permission not in granted)
     assert ctx['resources']['models'] == []
-    assert ctx['context']['available_apis']['box'] == ('sandbox' in granted)
+    apis = ctx['context']['available_apis']
+    assert apis['box'] == ('sandbox' in granted)
+    assert apis['output_read'] == (apis['run_outputs'] or 'sandbox' in granted)
     assert ctx['context']['available_apis']['storage'] == ('storage.plugin' in granted)
 
 
@@ -3075,9 +3081,8 @@ async def test_invalid_session_reply_cannot_replace_selection(clean_agent_state,
 
 @pytest.mark.asyncio
 async def test_preparation_owns_query_before_first_await_and_releases_on_error():
-    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.agent.runner.errors import RunValidationError
     from langbot.pkg.api.context import ExecutionContext
-    from langbot.pkg.box.binding import BoxRunPhase
 
     entered, release = asyncio.Event(), asyncio.Event()
     original = ExecutionContext('instance', 'a', 1)
@@ -3102,7 +3107,7 @@ async def test_preparation_owns_query_before_first_await_and_releases_on_error()
     pending = asyncio.create_task(start(original))
     try:
         await asyncio.wait_for(entered.wait(), 2)
-        with pytest.raises(BoxValidationError, match='already has an active'):
+        with pytest.raises(RunValidationError, match='already has an active'):
             await start(other)
         assert query._execution_context == original
         publication.snapshot_for_run.assert_awaited_once()
@@ -3110,8 +3115,44 @@ async def test_preparation_owns_query_before_first_await_and_releases_on_error()
         release.set()
         with pytest.raises(RuntimeError, match='preparation failed'):
             await pending
-    assert run_context(query).phase is BoxRunPhase.CLOSED
+    assert run_context(query).phase is RunPhase.CLOSED
     with pytest.raises(RuntimeError, match='preparation failed'):
         await start(other)
     assert run_context(query).execution_context == other
-    assert run_context(query).phase is BoxRunPhase.CLOSED
+    assert run_context(query).phase is RunPhase.CLOSED
+
+
+@pytest.mark.asyncio
+async def test_file_input_works_without_a_box_service(clean_agent_state):
+    from langbot.pkg.agent.runner.runtime_files import read_input
+
+    query = make_query()
+    query.message_chain[-1] = platform_message.File(name='plain.txt', base64=base64.b64encode(b'Hello').decode())
+    query.user_message = None
+
+    class FileOnly(FakePluginConnector):
+        async def run_runner(self, *, context, **kwargs):
+            session = await get_session_registry().get(context['run_id'])
+            assert session['execution_query'] is query
+            apis = session['authorization']['available_apis']
+            assert apis['input_attachments'] and not apis['box']
+            assert apis['output_read'] == apis['run_outputs']
+            assert 'box_files' not in context['runtime']['metadata']
+            [attachment] = context['input']['attachments']
+            assert attachment['name'] == 'plain.txt'
+            assert not any(attachment.get(k) for k in ('url', 'content', 'path'))
+            run = run_context(query)
+            assert run.phase is RunPhase.ACTIVE and run.box is None
+            self.observed = await read_input(ap, run.execution_context, session, {'ref': attachment['ref']})
+            assert run_context(query) is run and run.box is None
+            yield {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': 'done'}}}
+
+    connector = FileOnly()
+    ap = FakeApplication(connector, clean_agent_state)
+    ap.box_service = None
+    host = AgentRunOrchestrator(ap, FakeRegistry(make_descriptor()))
+    result = [m async for m in host.run_from_query(query)]
+    assert connector.observed == (b'Hello', 5)
+    assert result[-1].content == 'done'
+    assert run_context(query).phase is RunPhase.CLOSED
+    assert run_context(query).box is None

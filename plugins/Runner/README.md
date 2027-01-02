@@ -6,9 +6,16 @@
 
 ## SDK 兼容性
 
-本工作树的 LocalAgent 使用 `open_box` 和文件交接接口，Coze、TBox 和 Dify 使用 SDK 的共享附件读取接口。这四个 Runner 要求 `langbot-plugin>=0.7.38,<0.8`。Codex、Claude Code 和 ACP 仍要求 `langbot-plugin>=0.7.37,<0.8`。请配套使用同一工作树的 Core、插件运行时和 SDK。运行时在加载插件前检查依赖。
+本工作树的 LocalAgent 和 12 个文件运行器要求 `langbot-plugin>=0.7.38,<0.8`。请配套使用同一工作树的 Core、Plugin Runtime 和 SDK。已发布的 Core 4.12.4 自带 SDK 0.7.37，无法执行新版运行器。CI 用 0.7.36 和 0.7.37 验证安装时拒绝，再用仓内 SDK 验证实际执行。
 
-CI 使用仓内 SDK 做集成测试，并用已发布的 SDK 验证安装准入。0.7.36 缺少本轮任务接口，0.7.37 已有该接口，但仍应拒绝这四个依赖新版接口的 Runner。每个 Runner 的最低要求见各自的 `requirements.txt`。
+当前清单中的 4.12.4 是本仓库开发版本。发布前需先发布带文件接口的 SDK，确认首个配套 Core 发布版，再更新各插件的最低 Core 版本以及 `tests/test_turn_sdk_contract.py` 的 `FIRST_CORE_WITH_SDK`。
+
+## 文件交付
+
+- 自己生成字节时，读取 `ctx.files.inputs()`，用 `await ctx.files.add(name, data, mime_type=...)` 选定结果。
+- 远程服务通过 `run_files.remote_outputs` 绑定同一份文件登记。插件负责识别当前响应的产物、校验来源、下载和提供稳定的来源 ID。私有任务只接受允许名单中的文件。Coze 和百炼通过 SDK 的网关接收回调。
+- 本地编程运行器通过 `run_files.local_outputs` 管理本轮临时目录。程序显式选择文件。目录清理后仍可使用已登记的句柄完成交付。
+- 交付统一由 `Runner.invoke` 在成功结束时完成。编写测试时也从这里进入。不要在插件中重复调用收尾方法。失败、取消或丢失投递回执时禁止自动重发。
 
 ## 仓库边界
 

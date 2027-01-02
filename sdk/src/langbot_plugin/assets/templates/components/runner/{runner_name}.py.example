@@ -8,6 +8,11 @@ from langbot_plugin.api.entities.builtin.provider.message import Message
 
 class {{ runner_attr }}(Runner):
     async def run(self, ctx: RunnerContext):
+        # Optional file processing, independent of the execution environment:
+        # async for item in ctx.files.inputs():
+        #     ...  # Process item.content (bytes) from item.name.
+        # await ctx.files.add("report.csv", report_bytes, mime_type="text/csv")
+        # Only selected results are delivered when this invocation succeeds.
         # Runner.invoke handles session controls first. Handle any custom
         # commands before rendering the model input for this turn.
         text = ctx.get_turn_input()

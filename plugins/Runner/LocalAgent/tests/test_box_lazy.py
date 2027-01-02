@@ -36,6 +36,7 @@ def test_long_file_plans_never_truncate_a_path_or_corrupt_the_message():
 async def test_paged_references_cover_every_input_without_opening_a_box():
     from pkg.agent_core import LangBotToolExecutor, ToolCallRequest
     from pkg.messages import MAX_ATTACHMENT_REFERENCE_CHARS
+    from pkg.run_assembly import _attachment_pages
 
     ctx = context()
     items = ctx.input.attachments = [InputAttachment(ref=f"att-{i}", name="x" * 230) for i in range(45)]
@@ -46,10 +47,12 @@ async def test_paged_references_cover_every_input_without_opening_a_box():
     plan = SimpleNamespace(outbox="/workspace/outbox/r", inputs=paths, open=AsyncMock())
     ctx.planned_box_files = lambda: plan
     box = LocalAgentBox(ctx, api())
-    executor = LangBotToolExecutor(box, set(), max_result_chars=512)
+    first, pager = _attachment_pages(ctx, box.files)
+    executor = LangBotToolExecutor(box, {pager.name}, max_result_chars=512)
+    executor.local_tools[pager.name] = pager.func
     box.install_tool([], executor)
     assert executor.allowed_tools == {"list_input_attachments", "export_box_files"}
-    page = json.loads(box.references)
+    page = json.loads(first)
     seen = {}
     while True:
         assert page["attachments"]
@@ -72,7 +75,7 @@ async def test_paged_references_cover_every_input_without_opening_a_box():
         assert outcome.event_result["count"] == len(page["attachments"]) > 0
     assert seen == paths
     with pytest.raises(ValueError, match="offset"):
-        await box.list_input_attachments(-1)
+        await pager.func(-1)
     plan.open.assert_not_awaited()
     ctx.import_box_attachments.assert_not_awaited()
 

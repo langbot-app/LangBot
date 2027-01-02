@@ -18,7 +18,7 @@ change often here. Never put a credential in a step: add a secret setting with a
 user to fill it in under workflow settings.
 Schedules run in the timezone of the workflow (IANA name given when saving, default UTC): set it for
 the user, e.g. Asia/Shanghai, and say which one you chose.
-Any step except start, condition and handoff may have on_error: "continue" (then {{ id.error }} says why)."""
+Any step except start, condition, handoff, dispatch_agent and agent_receipt may have on_error: "continue" (then {{ id.error }} says why)."""
 
 START_OUTPUTS = (
     'text sender_id sender_name is_group group_id chat_type chat_id message_id platform bot_uuid images voice'
@@ -129,6 +129,20 @@ STEPS: dict[str, tuple[str, str, str, dict]] = {
         'target_type: agent | chat | workflow | event_processor, target_uuid, text?, deliver: reply | collect',
         'text',
         {'target_type': 'agent', 'target_uuid': 'uuid of an existing Agent', 'deliver': 'reply'},
+    ),
+    'dispatch_agent': (
+        'Queue a saved Agent for a permitted message and continue.',
+        'Fixed target_uuid, bot_uuid, allowed_chats (group:ID or person:ID), allowed_senders (IDs), '
+        'input_files? (exact names), ttl_seconds? (1-3600). One entry per line. Only text? accepts templates.',
+        'request_id run_id status',
+        {'target_uuid': 'agent-id', 'bot_uuid': 'bot-id', 'allowed_chats': 'group:team', 'allowed_senders': 'user-id'},
+    ),
+    'agent_receipt': (
+        'Look up, wait for or cancel a dispatch from this execution.',
+        'Fixed dispatch_id (upstream step ID on every path), action? wait | check | cancel, '
+        'reply_files? (one exact published name per line, wait only, original chat).',
+        'request_id run_id status output_artifact_ids delivery message_id',
+        {'dispatch_id': 'dispatch_1', 'action': 'wait'},
     ),
     'knowledge': (
         'Search a knowledge base.',

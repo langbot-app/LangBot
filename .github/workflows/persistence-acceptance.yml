@@ -171,11 +171,39 @@ jobs:
             -k 'postgres-database or postgres-minio' "${extra[@]}" \
             -q --tb=short -rs -o xfail_strict=true --junitxml="$out/storage-backends.xml"
           python tools/verify_junit.py "$out/storage-backends.xml"
+      - name: Build the paired runtime client for file journeys
+        if: ${{ !cancelled() && inputs.uploaded_artifacts && steps.stores.outcome == 'success' }}
+        uses: ./.github/actions/build-lbctl
+        id: journey-cli
+        with:
+          ref: 'e9c3300d5e75f80823f655d606a78a7c6eed00e3'
+      - name: Reconcile Agent files and Workflow restarts on PostgreSQL and MinIO
+        if: ${{ !cancelled() && steps.journey-cli.outcome == 'success' }}
+        env:
+          LANGBOT_TEST_LBCTL: ${{ steps.journey-cli.outputs.binary }}
+          LANGBOT_JOURNEY_BACKEND: postgres-minio
+          SPACE__DISABLE_RELEASE_CHECK: 'true'
+          SPACE__DISABLE_MODELS_SERVICE: 'true'
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+        run: |
+          set -euo pipefail
+          export LANGBOT_WORKFLOW_RECOVERY_LOGS="$RUNNER_TEMP/agent-storage"
+          mkdir -p "$LANGBOT_WORKFLOW_RECOVERY_LOGS"
+          docker pull python:3.12-alpine
+          out=.qa/persistence-runtime
+          report="$out/agent-storage.xml"
+          uv run --no-sync pytest tests/e2e/test_agent_file_journey.py tests/e2e/test_workflow_agent_recovery.py \
+            -q -s --tb=short -o xfail_strict=true --junitxml="$report" \
+            > "$LANGBOT_WORKFLOW_RECOVERY_LOGS/agent.log" 2>&1
+          python -m tools.verify_agent_journeys "$report"
+          uv run --no-sync python -m tools.runners.log_scan --input "$LANGBOT_WORKFLOW_RECOVERY_LOGS"/*.log \
+            --allowlist tools/log_scan_allowlist.yaml --output "$RUNNER_TEMP/agent-storage-scan"
+          echo 'Agent storage: 6 PostgreSQL + MinIO journeys passed, including Docker Box and four Workflow restarts.' >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve execution scope and service logs
         if: always()
         run: |
           mkdir -p .qa/persistence-runtime
-          printf 'Candidate: %s\nSDK: in-tree\nBox: host\nStorage: PostgreSQL + MinIO\nE2B/nsjail: not exercised\n' \
+          printf 'Candidate: %s\nSDK: in-tree\nBox: host (plus Docker for the full Agent journey)\nStorage: PostgreSQL + MinIO\nE2B/nsjail: not exercised\n' \
             "$GITHUB_SHA" | tee .qa/persistence-runtime/scope.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Remove owned MinIO
         if: always()

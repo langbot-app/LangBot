@@ -119,6 +119,21 @@ export function bindTemplate(
   const unfilled: string[] = [];
   const nodes = graph.nodes.map((node): WorkflowStep => {
     const config = { ...(node.config as Values) };
+    // A template cannot authorize delegation or select a Workspace's files.
+    if (node.type === 'dispatch_agent') {
+      Object.assign(config, {
+        target_uuid: '',
+        bot_uuid: '',
+        allowed_chats: '',
+        allowed_senders: '',
+        input_files: '',
+      });
+      unfilled.push(node.id);
+    }
+    if (node.type === 'agent_receipt' && config.reply_files) {
+      config.reply_files = '';
+      unfilled.push(node.id);
+    }
     const kind = MODEL_STEPS[node.type];
     if (kind && !config.model_uuid) {
       if (models[kind]) config.model_uuid = models[kind];

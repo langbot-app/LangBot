@@ -21,7 +21,7 @@ LINE 通过 Webhook 推送消息，LangBot 需要公网 HTTPS 地址；LangBot C
 
 1. 在 OpenAI 控制台创建 API Key。
 2. 在 LangBot 的 **模型** 页面新增 LLM 模型，供应商选择 OpenAI，请求地址填写 `https://api.openai.com/v1`，再填入 API Key 和模型名称。
-3. 如果模型支持函数调用，请勾选 **工具调用**；MCP 工具、Skills 和沙箱都依赖它。
+3. 使用 MCP、Skills 和沙箱时，请选择支持工具调用的模型并为 Agent 授权。
 4. 模型名请使用 OpenAI 模型列表中的最新 ID；其他 OpenAI 兼容接口也按同样方式填写各自的请求地址。
 
 ## 2. 创建聊天

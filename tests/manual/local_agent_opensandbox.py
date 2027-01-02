@@ -341,6 +341,6 @@ def test_live_local_agent_opensandbox(local_agent, live_profile):  # noqa: F811
             ap, {'requester_name': 'litellm', 'custom_llm_provider': provider, 'base_url': base}
         )
         await requester.initialize()
-        await inject_llm_model(ap, requester, model_name=model, abilities=['func_call'], ephemeral_token=key)
+        await inject_llm_model(ap, requester, model_name=model, ephemeral_token=key)
 
     run_scenario(local_agent, configure)

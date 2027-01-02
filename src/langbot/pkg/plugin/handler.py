@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from contextlib import aclosing
-from functools import partial
 
 import asyncio
 import inspect
@@ -54,6 +53,8 @@ from ..entity.persistence import plugin as persistence_plugin
 from ..entity.persistence import bstorage as persistence_bstorage
 from ..provider.modelmgr import errors as model_errors
 from ..provider.modelmgr import requester as model_requester
+from ..provider.modelmgr.request_policy import STRUCTURED_ERRORS
+from ..i18n import t
 from ..entity.persistence import bot as persistence_bot
 
 from ..workspace.errors import WorkspaceNotFoundError
@@ -102,6 +103,12 @@ def _is_host_reserved_query_var(key: str) -> bool:
 
 
 _serialize_plugin_api_result = capabilities.plain
+
+
+def _file_reply_error(code: str, message: str) -> handler.ActionResponse:
+    return handler.ActionResponse.error(
+        message=message, data={'error': {'code': code, 'message': message, 'retryable': False}}
+    )
 
 
 DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 180.0
@@ -160,18 +167,25 @@ def _make_rag_error_response(error: Exception, error_type: str, **extra_context)
     return handler.ActionResponse.error(message=message)
 
 
-def _content_policy_error_response(exc: Exception) -> handler.ActionResponse | None:
-    """Return a structured error for provider content-review refusals.
-
-    Runners receive the stable ``content_policy`` code instead of only the
-    localized text, so they can recover without parsing translated messages.
-    """
-    if not isinstance(exc, model_errors.RequesterError) or exc.code != 'content_policy':
-        return None
-    return handler.ActionResponse.error(
-        message=str(exc),
-        data={'error': {'code': 'content_policy', 'message': str(exc), 'retryable': False}},
+def _model_error_response(exc: Exception) -> handler.ActionResponse | None:
+    """Propagate the no-replay boundary even if the provider emitted only hidden events."""
+    started = getattr(exc, 'stream_started', False) is True
+    actionable = isinstance(exc, model_errors.RequesterError) and exc.code in (
+        'content_policy',
+        'unsupported_pdf_input',
+        'unsupported_tools',
     )
+    if not started and not actionable:
+        return None
+    if isinstance(exc, STRUCTURED_ERRORS):
+        code, message = exc.code, str(exc)
+    else:
+        # Never pass through raw exceptions from an upstream decoder.
+        code, message = 'provider_error', t('Internal server error')
+    error = {'code': code, 'message': message, 'retryable': False}
+    if started or (actionable and exc.phase == 'stream_started'):
+        error['details'] = {'stream_started': True}
+    return handler.ActionResponse.error(message=message, data={'error': error})
 
 
 def _pop_query_llm_usage(query: Any) -> dict[str, Any] | None:
@@ -406,14 +420,10 @@ def _plugin_monitoring_variables(
     }
 
 
-def _model_tools(model, tools, session):
-    if 'func_call' in (model.model_entity.abilities or []):
-        return tools
+def _can_read_figures(session, funcs):
     from ..agent.runner.knowledge_tools import LOOKUP, frozen_tool
 
-    if frozen_tool(session, 'call', LOOKUP):
-        return [tool for tool in tools if tool.name == LOOKUP]
-    return []
+    return bool(frozen_tool(session, 'call', LOOKUP)) and any(tool.name == LOOKUP for tool in funcs)
 
 
 def _resolve_remove_think(data: dict[str, Any], query: Any | None) -> bool:
@@ -1489,62 +1499,68 @@ class RuntimeConnectionHandler(handler.Handler):
             )
 
         async def call_run_platform_api(data):
+            file_ids = data.get('file_ids')
+
+            def denied(error):
+                if file_ids is None:
+                    return error
+                return _file_reply_error('file_delivery_denied', error.message)
+
             action_context, _ = await self._require_plugin_action_context()
             session, error = await _validate_agent_run_session(
                 data['run_id'], data.get('caller_plugin_identity'), self.ap, 'call_platform_api'
             )
             if error:
-                return error
-            file_ids = data.get('file_ids')
-            if isinstance(file_ids, list):
-                file_ids = file_ids.copy()
-            before_delivery = None
-            try:
-                async with contextlib.AsyncExitStack() as stack:
-                    if file_ids is not None:
-                        from ..agent.runner.output_files import (
-                            authorize_output_delivery,
-                            exported_message,
-                            locked_outputs,
-                        )
+                return denied(error)
+            from ..agent.runner import runtime_files
 
-                        query = _resolve_action_query({}, session, self.ap, action_context)
-                        outputs = await stack.enter_async_context(locked_outputs(query, run_id=data['run_id']))
-                        files = await exported_message(self.ap, query, file_ids)
-                        before_delivery = partial(authorize_output_delivery, self.ap, query, outputs)
-                        data = {
-                            **data,
-                            'params': {**(data.get('params') or {}), 'message': files.model_dump(mode='json')},
-                        }
+            try:
+                params = data.get('params') or {}
+                if file_ids is not None:
+                    if (
+                        data['action'] != 'send_message'
+                        or data.get('context_tool') != 'event_reply'
+                        or data.get('bot_uuid') not in (None, session['authorization'].get('bot_id'))
+                        or set(params) - {'message', 'quote_origin'}
+                    ):
+                        raise PermissionError('Files can only reply to the original event')
+                    capabilities = session['authorization']['available_apis']
+                    if not capabilities.get('run_outputs') or not capabilities.get('output_reply'):
+                        raise PermissionError('No conversation reply destination')
+                    tool_name = 'event_reply'
+                else:
                     tool_name, parameters, message = resolve_platform_api_call(
-                        session,
-                        data.get('bot_uuid'),
-                        data['action'],
-                        data.get('params') or {},
-                        data.get('context_tool'),
+                        session, data.get('bot_uuid'), data['action'], params, data.get('context_tool')
                     )
-                    session, error = await _validate_run_authorization(
-                        data['run_id'], 'tool', tool_name, self.ap, data.get('caller_plugin_identity'), operation='call'
+                approved, error = await _validate_run_authorization(
+                    data['run_id'], 'tool', tool_name, self.ap, data.get('caller_plugin_identity'), operation='call'
+                )
+                if error:
+                    return denied(error)
+                if approved is not session:
+                    raise PermissionError('Run session changed during authorization')
+                _, error = _validate_frozen_tool_source_identity(session, tool_name, self.ap)
+                if error:
+                    return denied(error)
+                execution = self._execution_context(action_context)
+                if file_ids is not None:
+                    query = _resolve_action_query({}, session, self.ap, action_context)
+                    if query is None:
+                        raise PermissionError('The current execution context has expired')
+                    result = await runtime_files.reply_to_event(
+                        self.ap, execution, session, query, file_ids, quote_origin=params.get('quote_origin', False)
                     )
-                    if error:
-                        return error
-                    _, error = _validate_frozen_tool_source_identity(session, tool_name, self.ap)
-                    if error:
-                        return error
+                else:
                     result = await execute_platform_tool(
-                        self.ap,
-                        self._execution_context(action_context),
-                        session,
-                        tool_name,
-                        parameters,
-                        message_chain=message,
-                        **({'before_delivery': before_delivery} if before_delivery is not None else {}),
+                        self.ap, execution, session, tool_name, parameters, message_chain=message
                     )
-                    if file_ids is not None:
-                        # Delivery already succeeded. Record it on the registry that supplied the bytes,
-                        # even if finalization stopped waiting for this action during the send.
-                        outputs.submitted.update(file_ids)
-                    return handler.ActionResponse.success(data={'result': _serialize_plugin_api_result(result)})
+                return handler.ActionResponse.success(data={'result': _serialize_plugin_api_result(result)})
+            except runtime_files.RuntimeDeliveryError as exc:
+                return _file_reply_error('file_delivery_unconfirmed', str(exc))
+            except PermissionError as exc:
+                if file_ids is None:
+                    raise
+                return _file_reply_error('file_delivery_denied', str(exc))
             except (ValueError, KeyError, TypeError) as exc:
                 return handler.ActionResponse.error(message=str(exc))
 
@@ -1783,6 +1799,17 @@ class RuntimeConnectionHandler(handler.Handler):
                 messages_obj = await refresh_model_images(
                     self.ap, self._execution_context(action_context), query, messages_obj
                 )
+                if session and getattr(query, '_kb_hits', None):
+                    messages_obj = await knowledge_vision.with_knowledge_images(
+                        self.ap,
+                        self._execution_context(action_context),
+                        query,
+                        messages_obj,
+                        session,
+                        get_session_registry(),
+                        can_read=_can_read_figures(session, funcs_obj),
+                        publish=False,
+                    )
                 if suffix is None:
                     return handler.ActionResponse.success(data={'tokens': await count(messages_obj, funcs_obj)})
 
@@ -1792,7 +1819,9 @@ class RuntimeConnectionHandler(handler.Handler):
                 tokens = await count(messages_obj, funcs_obj) if suffix_tokens <= suffix['max_tokens'] else None
                 return handler.ActionResponse.success(data={'suffix_tokens': suffix_tokens, 'tokens': tokens})
             except Exception as exc:
-                return handler.ActionResponse.error(message=f'Token counting failed: {exc}')
+                return _model_error_response(exc) or handler.ActionResponse.error(
+                    message=f'Token counting failed: {exc}'
+                )
 
         @self.action(PluginToRuntimeAction.INVOKE_LLM)
         async def invoke_llm(data: dict[str, Any]) -> handler.ActionResponse:
@@ -1844,17 +1873,16 @@ class RuntimeConnectionHandler(handler.Handler):
                 query = _build_plugin_action_query(action_context, plugin_identity)
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             remove_think = _resolve_remove_think(data, query)
-            effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
             if session and getattr(query, '_kb_hits', None):
                 messages = await knowledge_vision.with_knowledge_images(
                     self.ap,
                     execution_context,
                     query,
-                    llm_model,
                     [provider_message.Message.model_validate(message) for message in messages],
                     session,
                     get_session_registry(),
+                    can_read=_can_read_figures(session, funcs_obj),
                 )
             try:
                 result = await capabilities.invoke_llm(
@@ -1863,12 +1891,12 @@ class RuntimeConnectionHandler(handler.Handler):
                     llm_model,
                     messages,
                     query=query,
-                    funcs=effective_funcs,
+                    funcs=funcs_obj,
                     extra_args=extra_args,
                     remove_think=remove_think,
                 )
-            except model_errors.RequesterError as exc:
-                error_response = _content_policy_error_response(exc)
+            except Exception as exc:
+                error_response = _model_error_response(exc)
                 if error_response is None:
                     raise
                 return error_response
@@ -1950,16 +1978,15 @@ class RuntimeConnectionHandler(handler.Handler):
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
             effective_extra_args = _merge_model_extra_args(llm_model, extra_args, llm_policy=True)
             remove_think = _resolve_remove_think(data, query)
-            effective_funcs = _model_tools(llm_model, funcs_obj, session)
 
             messages_obj = await knowledge_vision.with_knowledge_images(
                 self.ap,
                 execution_context,
                 query,
-                llm_model,
                 messages_obj,
                 session,
                 get_session_registry(),
+                can_read=_can_read_figures(session, funcs_obj),
             )
             try:
                 async with aclosing(
@@ -1967,7 +1994,7 @@ class RuntimeConnectionHandler(handler.Handler):
                         query=query,
                         model=llm_model,
                         messages=messages_obj,
-                        funcs=effective_funcs,
+                        funcs=funcs_obj,
                         extra_args=effective_extra_args,
                         remove_think=remove_think,
                         execution_context=execution_context,
@@ -1981,8 +2008,8 @@ class RuntimeConnectionHandler(handler.Handler):
                                 'chunk': chunk.model_dump(),
                             },
                         )
-            except model_errors.RequesterError as exc:
-                error_response = _content_policy_error_response(exc)
+            except Exception as exc:
+                error_response = _model_error_response(exc)
                 if error_response is None:
                     raise
                 yield error_response
@@ -2766,10 +2793,11 @@ class RuntimeConnectionHandler(handler.Handler):
 
         agent_pull_actions.register(self)
         runner_actions.register(self)
-        from . import box_actions, input_attachment_actions
+        from . import box_actions, input_attachment_actions, output_file_actions
 
-        box_actions.register(self)
         input_attachment_actions.register(self)
+        output_file_actions.register(self)
+        box_actions.register(self)
         agent_state_actions.register(self)
 
         @self.action(CommonAction.PING)

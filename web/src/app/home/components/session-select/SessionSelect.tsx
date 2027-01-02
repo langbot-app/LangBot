@@ -44,6 +44,10 @@ export interface SessionSelectRules {
   types?: readonly string[];
   /** Accept wildcard entries (``group_*``, ``person_*``, ``*_<id>``). */
   allowWildcard?: boolean;
+  /** When supplied, allow only returned candidates accepted by this predicate. */
+  candidateFilter?: (item: SessionCandidate) => boolean;
+  /** Optional next step when no candidates are available. */
+  emptyHint?: string;
 }
 
 function useRelativeTime() {
@@ -169,6 +173,8 @@ export function SessionPicker({
   botUuids = [],
   types,
   allowWildcard,
+  candidateFilter,
+  emptyHint,
   selected = [],
   onPick,
   children,
@@ -196,28 +202,31 @@ export function SessionPicker({
     enabled: open,
   });
   const relative = useRelativeTime();
-  const groups = groupCandidatesByBot(candidates);
+  const groups = groupCandidatesByBot(
+    candidateFilter ? candidates.filter(candidateFilter) : candidates,
+  );
   const singleBot = botUuids.length === 1;
   const manual = validateSession(query, { types: kinds, allowWildcard });
   const exact =
     manual.ok && candidates.some((item) => item.session === manual.value);
-  const wildcards = allowWildcard
-    ? kinds
-        .map((kind) => ({
-          value: `${kind}_*`,
-          label:
-            kind === 'person'
-              ? t('sessionSelector.allPersons')
-              : t('sessionSelector.allGroups'),
-        }))
-        .filter(
-          (item) =>
-            !query.trim() ||
-            `${item.value} ${item.label}`
-              .toLowerCase()
-              .includes(query.trim().toLowerCase()),
-        )
-    : [];
+  const wildcards =
+    allowWildcard && !candidateFilter
+      ? kinds
+          .map((kind) => ({
+            value: `${kind}_*`,
+            label:
+              kind === 'person'
+                ? t('sessionSelector.allPersons')
+                : t('sessionSelector.allGroups'),
+          }))
+          .filter(
+            (item) =>
+              !query.trim() ||
+              `${item.value} ${item.label}`
+                .toLowerCase()
+                .includes(query.trim().toLowerCase()),
+          )
+      : [];
   const typeOnly = kinds.length === 1 ? kinds[0] : null;
   const errorText =
     !manual.ok && manual.reason !== 'empty'
@@ -259,6 +268,17 @@ export function SessionPicker({
         className="w-[min(26rem,calc(100vw-2rem))] p-0"
         align={align}
         data-testid="session-picker"
+        onCloseAutoFocus={(event) => {
+          // A second picker can take focus during this one's exit animation.
+          const content = event.target as HTMLElement;
+          const { activeElement, body } = content.ownerDocument;
+          if (
+            activeElement &&
+            activeElement !== body &&
+            !content.contains(activeElement)
+          )
+            event.preventDefault();
+        }}
       >
         <Command shouldFilter={false} loop>
           <CommandInput
@@ -317,7 +337,8 @@ export function SessionPicker({
                       <span className="truncate">
                         {item.type === 'person'
                           ? item.display_name || item.id
-                          : t('sessionSelector.groupTitle', { id: item.id })}
+                          : (candidateFilter && item.display_name) ||
+                            t('sessionSelector.groupTitle', { id: item.id })}
                       </span>
                       <span className="truncate text-xs text-muted-foreground">
                         <span className="font-mono">{item.session}</span>
@@ -339,7 +360,7 @@ export function SessionPicker({
                 ))}
               </CommandGroup>
             ))}
-            {manual.ok && !exact && (
+            {!candidateFilter && manual.ok && !exact && (
               <CommandGroup heading={t('sessionSelector.manual')}>
                 <CommandItem
                   value={`manual:${manual.value}`}
@@ -353,7 +374,7 @@ export function SessionPicker({
                 </CommandItem>
               </CommandGroup>
             )}
-            {nothing && !manual.ok && (
+            {nothing && (candidateFilter || !manual.ok) && (
               <div className="space-y-1 px-3 py-4 text-center text-sm">
                 <p className="text-muted-foreground">
                   {error
@@ -364,7 +385,11 @@ export function SessionPicker({
                         ? t('sessionSelector.noMatches')
                         : t('sessionSelector.noSessions')}
                 </p>
-                {errorText ? (
+                {candidateFilter ? (
+                  emptyHint && (
+                    <p className="text-xs text-muted-foreground">{emptyHint}</p>
+                  )
+                ) : errorText ? (
                   <p className="text-destructive" role="alert">
                     {errorText}
                   </p>
@@ -381,7 +406,7 @@ export function SessionPicker({
                 )}
               </div>
             )}
-            {!nothing && errorText && !groups.length && (
+            {!candidateFilter && !nothing && errorText && !groups.length && (
               <p className="px-3 py-2 text-xs text-destructive" role="alert">
                 {errorText}
               </p>
@@ -398,6 +423,7 @@ export function useSessionLookup(
   botUuids: readonly string[],
   types?: readonly string[],
   enabled = true,
+  candidateFilter?: (item: SessionCandidate) => boolean,
 ) {
   const { known } = useSessionCandidates({
     botUuids,
@@ -407,10 +433,11 @@ export function useSessionLookup(
   return useMemo(() => {
     const map = new Map<string, SessionCandidate>();
     for (const item of known) {
-      if (!map.has(item.session)) map.set(item.session, item);
+      if ((!candidateFilter || candidateFilter(item)) && !map.has(item.session))
+        map.set(item.session, item);
     }
     return map;
-  }, [known]);
+  }, [known, candidateFilter]);
 }
 
 /** Single chat: a select-like button that opens the picker. */
@@ -431,7 +458,12 @@ export function SessionSelector({
   ariaLabel?: string;
 }) {
   const { t } = useTranslation();
-  const lookup = useSessionLookup(rules.botUuids ?? [], rules.types, !!value);
+  const lookup = useSessionLookup(
+    rules.botUuids ?? [],
+    rules.types,
+    !!value,
+    rules.candidateFilter,
+  );
   return (
     <div className={cn('flex min-w-0 gap-1', className)}>
       <SessionPicker
@@ -487,6 +519,7 @@ export function SessionMultiSelector({
   onChange,
   disabled,
   addLabel,
+  addTestId,
   renderExtra,
   className,
   ...rules
@@ -495,6 +528,7 @@ export function SessionMultiSelector({
   onChange: (value: string[]) => void;
   disabled?: boolean;
   addLabel?: string;
+  addTestId?: string;
   renderExtra?: (entry: string) => ReactNode;
   className?: string;
 }) {
@@ -503,6 +537,7 @@ export function SessionMultiSelector({
     rules.botUuids ?? [],
     rules.types,
     value.length > 0,
+    rules.candidateFilter,
   );
   const showBot = (rules.botUuids?.length ?? 0) !== 1;
   return (
@@ -554,6 +589,7 @@ export function SessionMultiSelector({
           size="sm"
           disabled={disabled}
           className="h-8"
+          data-testid={addTestId}
         >
           <Plus className="size-3.5" />
           {addLabel ?? t('sessionSelector.add')}

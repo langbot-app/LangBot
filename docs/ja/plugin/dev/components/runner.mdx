@@ -32,6 +32,34 @@ Agent でこの Runner とモデルを選び、短い質問を送ります。テ
 
 会話または独立した Agent の定期タスクで `run.cancelled` または `code="cancelled"` を含む `run.failed` を受け取ると、今回の実行は `cancelled`（理由は `runner_cancelled`）と記録されます。スケジューラは再試行せず、`message.completed` を受け取った後でも未送信の返信を破棄します。正常に終了し、返信しないことを選んだ場合は成功として扱います。
 
+## 添付ファイルを読み取って結果を返す
+
+ユーザーが整数の `amount` 列を含む UTF-8 の CSV を 2 件送信したとします。次の Runner は標準ライブラリとプラグイン SDK だけで合計を返します。Box やチャットの認証情報は不要です。
+
+Core、Runtime、SDK は対応する開発版を使います。Runner の YAML に `spec.capabilities.multimodal_input: true` と `execution.python.attr: SalesRunner` を設定します。必要なツールだけを申請してください。直接返信には `event_reply` が必要です。
+
+```python
+import csv
+from io import StringIO
+
+from langbot_plugin.api.definition.components.runner import Runner, RunnerResult
+
+
+class SalesRunner(Runner):
+    async def run(self, ctx):
+        if not ctx.input.attachments:
+            yield RunnerResult.run_failed(ctx.run_id, error="Expected CSV input")
+            return
+        total = 0
+        async for file in ctx.files.inputs():
+            rows = csv.DictReader(StringIO(file.content.decode("utf-8")))
+            total += sum(int(row["amount"]) for row in rows)
+        await ctx.files.add("summary.csv", f"total\n{total}\n".encode(), mime_type="text/csv")
+        yield RunnerResult.run_completed(ctx.run_id)
+```
+
+`inputs()` は必要に応じて読み取ります。必須の添付がない場合はタスクを失敗させてください。`add()` で結果を選択します。成功すると、チャットでは最終メッセージに添付し、直接実行の Agent は元の会話に返信します。非公開の受け渡しのみ許可されたタスクは指定の受取人にだけ返します。他のファイルは実行環境に残ります。`reply_files()` を重ねて呼ぶ必要はありません。
+
 ## 外部 Agent に実行中のリソースを提供する
 
 `run(ctx)` 内で Host を呼び出すには `ctx.api` を使います。外部 Agent が MCP に対応していれば、呼び出しの間だけ `AgentRunMCPAccess` を開きます。以下の `client.run` は利用するクライアントの例です。サーバー設定をクライアントの仕様に合わせ、`with` ブロック内で呼び出しを完了してください。この設定をログに記録したり、別の実行で再利用したりしないでください。

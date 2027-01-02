@@ -133,7 +133,6 @@ async def test_streaming_image_uses_registered_bytes_and_single_delivery(monkeyp
     ],
 )
 async def test_runner_only_publishes_a_successful_scoped_image(monkeypatch, capability, fails, prior, expected):
-    pytest.importorskip("langbot_plugin.api.agent_tools.remote_outputs")
     from components.runner import default as module
 
     ctx = RunnerContext(
@@ -142,15 +141,16 @@ async def test_runner_only_publishes_a_successful_scoped_image(monkeypatch, capa
         event={"event_id": "image", "event_type": "message.received", "source": "test"},
         config={"app-id": "fixture", "api-key": "fixture", "streaming": True},
         input={"text": "draw"},
-        context={"available_apis": {"run_outputs": capability}},
+        context={"available_apis": {"run_outputs": capability, "output_reply": capability}},
         delivery={"surface": "test", "automatic_reply": True},
         state={"conversation": {"external.conversation_id": prior}},
         actor={"actor_type": "user", "actor_id": "fixture"},
         resources={},
         runtime={},
     )
-    ctx._api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="f-id")))
-    runner = object.__new__(DefaultRunner)
+    api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="f-id")))
+    runner = DefaultRunner()
+    monkeypatch.setattr(runner, "get_run_api", lambda ctx: api)
     monkeypatch.setattr(runner, "_get_user_id", lambda ctx: "fixture-user")
     called = []
 
@@ -171,7 +171,8 @@ async def test_runner_only_publishes_a_successful_scoped_image(monkeypatch, capa
 
     monkeypatch.setattr(module, "AsyncTboxClient", lambda **kwargs: SimpleNamespace(chat=chat, timeout=3))
     monkeypatch.setattr(TboxImages, "register", register)
-    frames = [f async for f in runner.run(ctx)]
+    frames = [f async for f in runner.invoke(ctx)]
+    assert api.register_run_output.await_count == int(expected)
     assert frames[-1].type == ("run.failed" if fails or prior else "run.completed")
     assert called == (["mine"] if expected else [])
     if expected:

@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 
+class RunValidationError(ValueError):
+    """The invocation or its file selection is invalid or no longer active."""
+
+
 class RunnerError(Exception):
     """Base error for agent runner operations."""
 

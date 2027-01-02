@@ -10,7 +10,7 @@ import weakref
 import pytest
 
 from langbot.pkg.agent.runner.run_inputs import InputGrant
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner import dashboard_inputs as inputs, input_spool
 from langbot.pkg.storage.artifacts import ArtifactError
 from tests.integration.storage.test_artifact_management import _pins, _system

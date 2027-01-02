@@ -63,6 +63,7 @@ def run_migrations_online() -> None:
 
     context.configure(
         connection=connection,
+        transactional_ddl=context.config.attributes.get('transactional_ddl'),
         target_metadata=target_metadata,
         # render_as_batch=True is critical for SQLite ALTER TABLE support
         render_as_batch=True,

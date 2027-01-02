@@ -46,7 +46,7 @@ Times are seconds; timeouts must be finite and positive. Unknown policy fields a
 Authentication, invalid-request and exhausted-quota failures are not retried. Retries stop after any upstream event, including reasoning or usage. `Retry-After` is bounded by the remaining budget. Core disables LiteLLM and provider SDK retries for managed calls; gateways may independently retry. This adds no tool replay, model fallback or embedding/rerank retries. Legacy third-party requesters still own their transport configuration.
 
 ## Reasoning budgets
-For LiteLLM-backed models, `count_tokens` counts input messages and tools independently of generation reasoning capability checks. A supported reasoning level and the reasoning ability are still required when generating a response. A successful count does not validate generation settings.
+LiteLLM counts messages and tools with `count_tokens`. Generation separately validates the requested reasoning level against provider support.
 The Runner-only method `ctx.api.count_tokens_with_suffix` checks whether new messages fit a token budget. It requires the model’s existing `count_tokens` permission.
 ```python
 suffix_tokens, full_tokens = await ctx.api.count_tokens_with_suffix(

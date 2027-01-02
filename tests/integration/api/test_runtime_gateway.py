@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, File
 from langbot.pkg.agent.runner.event_log_store import EventLogStore
-from langbot.pkg.box.binding import BoxRunContext
+from langbot.pkg.agent.runner.run_context import RunContext
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.runtime_gateway import gateway_for
 from langbot.pkg.agent.runner.session_registry import get_session_registry
@@ -50,7 +50,7 @@ async def runtime(workspace_api):  # noqa: F811
     query = SimpleNamespace(
         _execution_context=context, message_chain=MessageChain([File(name='a.txt', base64='YWJjZA==')])
     )
-    state = BoxRunContext.start(query, run_id, context, {})
+    state = RunContext.start(query, run_id, context)
     await registry.register(
         run_id,
         _RUNNER,
@@ -153,7 +153,7 @@ async def test_control_stream_and_run_scoped_http(runtime):
         for invalid in (r.headers, {}, {**headers, 'X-Workspace-Id': 'other'}):
             assert (await r.client.post(r.url, headers=invalid)).status_code == 403
         assert (await r.client.post(r.url.replace(r.run_id, 'other'), headers=headers)).status_code == 403
-        assert r.state.inputs.spool is None
+        assert r.state.inputs.spool is None and r.state.box is None
         res = await r.client.post(r.url, headers=headers, json={'ref': 'att-1', 'offset': 1, 'length': 2})
         assert res.status_code == 200 and await res.get_data() == b'bc' and res.headers['X-File-Size'] == '4'
         for typ, content in (('message.delta', 'ye'), ('message.delta', 's'), ('message.completed', 'yes')):
@@ -167,7 +167,7 @@ async def test_control_stream_and_run_scoped_http(runtime):
         end = await anext(stream)
         assert end['type'] == 'run.completed' and 'message' not in end['data']
         assert (await r.client.post(r.url, headers=headers)).status_code == 403
-        assert r.state.inputs.spool is not None
+        assert r.state.inputs.spool is not None and r.state.box is None
 
 
 @pytest.mark.parametrize('reason', ['revoked', 'unregistered', 'cancelled', 'other-host'])
@@ -189,7 +189,7 @@ async def test_callback_rechecks_original_grant(runtime, reason):
             async with r.engine.begin() as conn:
                 await conn.execute(sa.update(AgentRun).where(AgentRun.run_id == r.run_id).values(**fields))
         assert (await r.client.post(r.url, headers=headers)).status_code == 403
-        assert r.state.inputs.spool is not None
+        assert r.state.inputs.spool is not None and r.state.box is None
 
 
 async def test_cancel_and_timeout_fence_late_results(runtime):
@@ -347,7 +347,7 @@ async def test_revocation_during_http_body_stops_dispatch(runtime):
             await request.send(b'"att-1"}')
             await request.send_complete()
         assert (await request.as_response()).status_code == 403
-        assert r.state.inputs.spool is None
+        assert r.state.inputs.spool is None and r.state.box is None
 
 
 async def test_invalid_event_fails_one_run_without_dispatching_host_actions(runtime):
@@ -411,7 +411,7 @@ async def test_runtime_http_rejects_invalid_body_before_dispatch(runtime):
         assert (await r.client.post(upload, headers=headers, json={})).status_code == 400
         response = await r.client.post(r.url, headers=headers, data=b' ' * (256 * 1024 + 1))
         assert response.status_code == 413
-        assert r.state.inputs.spool is None
+        assert r.state.inputs.spool is None and r.state.box is None
         assert (await r.client.post(r.url, headers=headers, json={'ref': 'att-1'})).status_code == 200
 
 

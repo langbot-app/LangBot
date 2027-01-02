@@ -49,7 +49,7 @@ def test_board_delegates_to_local_agent_without_a_schedule(runner_client, tmp_pa
         base_url=backend.base_url,
         api_keys=['test-key'],
     )
-    model = create('provider/models/llm', name=model_name, provider_uuid=provider, abilities=[])
+    model = create('provider/models/llm', name=model_name, provider_uuid=provider)
     agent = create(
         'agents',
         name='Writer',

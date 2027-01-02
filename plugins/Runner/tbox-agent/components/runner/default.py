@@ -12,7 +12,7 @@ import typing
 from contextlib import aclosing
 
 from langbot_plugin.api.agent_tools.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
-from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs
+from langbot_plugin.api.agent_tools.run_files import remote_outputs
 from langbot_plugin.api.agent_tools.upload_inputs import UploadInputError, upload_inputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
@@ -269,19 +269,17 @@ class DefaultRunner(Runner):
             # Upload files if present. Multimodal inputs must not silently
             # degrade to text-only when provider upload fails.
             files = await self._upload_input_files(ctx, client)
-            images = None
-            if is_stream and ctx.config.get("output-files-enabled", True) is True:
-                if outputs := RemoteOutputs.for_run(ctx):
-                    images = TboxImages(outputs)
+            outputs = remote_outputs(
+                ctx, enabled=is_stream and ctx.config.get("output-files-enabled", True) is True, error_prefix="tbox"
+            )
+            images = TboxImages(outputs) if outputs is not None else None
 
             # Own every delegated generator through downstream backpressure/close.
             async with aclosing(
                 self._run_chat(ctx, client, app_id, user_id, input_text, conversation_id, files, is_stream, images)
             ) as results:
-                outgoing = images.outputs.finish(ctx, results, error_prefix="tbox") if images else results
-                async with aclosing(outgoing):
-                    async for result in outgoing:
-                        yield result
+                async for result in results:
+                    yield result
         except TboxAPIError as e:
             yield RunnerResult.run_failed(
                 ctx.run_id,

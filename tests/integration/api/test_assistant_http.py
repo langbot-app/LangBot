@@ -38,15 +38,15 @@ async def assistant_api(workspace_api):  # noqa: F811
     return ap, request
 
 
-async def test_assistant_recommendation_must_resolve_to_a_tool_capable_local_model(assistant_api):
+async def test_assistant_recommendation_must_resolve_to_a_local_model(assistant_api):
     ap, request = assistant_api
     ap.space_service = SimpleNamespace(get_recommended_assistant_model=AsyncMock(return_value={'uuid': 'ranked'}))
-    model = SimpleNamespace(model_entity=SimpleNamespace(name='Delivery desk', abilities=['func_call']))
+    model = SimpleNamespace(model_entity=SimpleNamespace(name='Delivery desk'))
     lookup = AsyncMock(return_value=model)
     ap.model_mgr = SimpleNamespace(get_model_by_uuid=lookup)
     assert await request('/recommended-model') == {'uuid': 'ranked', 'name': 'Delivery desk'}
     assert lookup.await_args.args[1] == 'ranked'
-    model.model_entity.abilities.clear()
+    lookup.side_effect = LookupError('missing model')
     await request('/recommended-model', expected=503)
 
 
@@ -54,9 +54,7 @@ async def test_assistant_recommendation_must_resolve_to_a_tool_capable_local_mod
 async def test_change_direction_during_an_http_turn(assistant_api, stop):
     ap, request = assistant_api
     provider = SimpleNamespace()
-    model = SimpleNamespace(
-        provider=provider, model_entity=SimpleNamespace(name='local', abilities=['func_call'], extra_args={})
-    )
+    model = SimpleNamespace(provider=provider, model_entity=SimpleNamespace(name='local', extra_args={}))
     ap.space_service = SimpleNamespace(get_recommended_assistant_model=AsyncMock(return_value={'uuid': 'local'}))
     ap.model_mgr = SimpleNamespace(get_model_by_uuid=AsyncMock(return_value=model))
     started, release = asyncio.Event(), asyncio.Event()

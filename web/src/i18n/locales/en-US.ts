@@ -1435,9 +1435,69 @@ const enUS = {
     },
   },
   runtimeMachines: {
+    unreadable: 'Unable to read',
+    modelUnreadable: 'Unable to read model',
+    effortUnreadable: 'Unable to read reasoning level',
+    bothUnreadable: 'Unable to read model or reasoning level',
+    clearOverride: 'Clear override',
+    noProvider: 'Not specified',
+    optionsFailed: 'Check the runtime connection and sign-in, then refresh.',
+    selectionMissing: 'A saved choice is unavailable.',
+    connect: 'Connect computer',
+    platform: 'Operating system',
+    headless: 'No browser',
+    foreground: 'Run in foreground only',
+    manual: 'Use a one-time code',
+    confirm: 'Connect and enable local programs',
+    deny: 'Decline',
+    approvedHint: 'Connection approved',
+    denied: 'Connection declined',
+    invalid: 'Link unavailable',
+    forbidden: 'No permission to connect to this workspace',
+    open: 'View runtimes',
     tab: 'Runtimes',
-    location:
-      'Runs on {{target}}. Messages, attachments and authorized resources may reach this machine.',
+    add: 'Add runtime',
+    empty: 'No runtimes yet',
+    pair: 'Pair runtime',
+    details: 'Connection details',
+    id: 'Runtime ID',
+    version: 'lbctl version',
+    status: 'Status',
+    actions: 'Actions for {{name}}',
+    revoke: 'Disconnect',
+    revokeTitle: 'Disconnect {{id}}?',
+    revokeHint:
+      'This revokes access and interrupts active runs. Reconnect this computer to use it again.',
+    online: 'Online',
+    offline: 'Offline',
+    paired: 'Paired',
+    lastSeen: 'Last connected',
+    unapproved: 'Installed, not authorized',
+    copy: 'Copy command',
+    remaining: 'One-time command expires in {{time}}',
+    cancelPair: 'Cancel pairing',
+    url: 'Core URL',
+    urlHint:
+      'Use a trusted HTTPS URL reachable from the machine. HTTP is allowed only for loopback addresses.',
+    generate: 'Generate command',
+    expired: 'This code expired. Generate a new command.',
+    loadFailed: 'Could not refresh the runtime list. Try again.',
+    pairFailed:
+      'Could not generate a code. Check the name and your permissions.',
+    cancelFailed:
+      'Could not confirm cancellation. Keep the command private until it expires.',
+    revokeFailed: 'Could not disconnect. Refresh the list and try again.',
+    nameHint: 'Use 1–64 characters without control characters.',
+    local: 'On the Core host',
+    pending: 'Awaiting pairing',
+    revoked: 'Disconnected',
+    expiredStatus: 'Pairing expired',
+    adapter: 'Adapter missing',
+    impact:
+      'Agents {{agents}} · Pipelines {{pipelines}} · Active runs {{runs}}',
+    create: 'Create agent',
+    cancelPairHint:
+      'Cancelling invalidates the unused pairing command immediately.',
   },
   common: {
     settingsChanged:
@@ -1709,7 +1769,6 @@ const enUS = {
     modelName: 'Model Name',
     modelProvider: 'Model Provider',
     modelBaseURL: 'Base URL',
-    modelAbilities: 'Model Abilities',
     saveSuccess: 'Saved successfully',
     saveError: 'Save failed: ',
     createSuccess: 'Created successfully',
@@ -1730,10 +1789,6 @@ const enUS = {
     scanURLDescription:
       'Fill in the actual model-list endpoint when model scanning does not use the same address as model invocation.',
     apiKey: 'API Key',
-    abilities: 'Abilities',
-    selectModelAbilities: 'Select model abilities',
-    visionAbility: 'Vision Ability',
-    functionCallAbility: 'Function Call',
     reasoningAbility: 'Reasoning',
     reasoningLevel: 'Reasoning level',
     reasoningLevels: {
@@ -6196,6 +6251,8 @@ const enUS = {
     issueCountHint:
       'Steps with problems are marked red on the canvas. Fix them so the workflow can run.',
     steps: {
+      dispatch_agent: 'Dispatch Agent',
+      agent_receipt: 'Agent receipt',
       start: 'Start',
       llm: 'Single model call',
       classify: 'Classify',
@@ -6226,6 +6283,8 @@ const enUS = {
       convert: 'Message conversion',
     },
     stepDesc: {
+      dispatch_agent: 'Queue a saved Agent and continue',
+      agent_receipt: 'Check, wait for or cancel a dispatched task',
       start: 'When this flow runs',
       llm: 'One prompt, one answer, no tools',
       classify: 'Route by what the user wants',
@@ -6298,6 +6357,10 @@ const enUS = {
       noTarget: 'No processor selected',
     },
     outputs: {
+      request_id: 'Request ID',
+      run_id: 'Agent run ID',
+      output_artifact_ids: 'Published file IDs',
+      delivery: 'File delivery',
       text: 'Text',
       sender_name: 'Sender name',
       sender_id: 'Sender ID',
@@ -6341,6 +6404,12 @@ const enUS = {
       id: 'Row ID',
     },
     issues: {
+      dispatch_message_only:
+        'Dispatch requires a message routed directly to this workflow.',
+      invalid_delegation:
+        'Use fixed IDs and exact filenames. Omit templates, paths, wildcards and duplicates.',
+      invalid_dispatch_source:
+        'Select a dispatch step that runs on every path leading here.',
       start_missing: 'The workflow has no start',
       not_tree: 'Steps are connected in a loop or twice',
       branch_unknown: 'Connected to a branch that no longer exists',
@@ -7085,6 +7154,41 @@ const enUS = {
       fieldsHint:
         'Optional. Later steps then get each field, and nothing is sent.',
       more: 'More Agent settings',
+    },
+    delegation: {
+      recentChats: 'Choose recent chats',
+      choosePeople: 'Choose users',
+      manualIds: 'Enter IDs',
+      recent: 'Use recent chats',
+      chooseBot: 'Choose a bot to see its recent chats.',
+      privateOnly:
+        'Only this user may start the task in the selected private chat.',
+      membersHint:
+        'Only selected users may start a task in these chats. If a group member has no recent private chat, enter their platform ID.',
+      emptyHint:
+        'No available matches. Close this list and enter IDs manually.',
+      chatHint:
+        'Enter the platform group ID or the user ID for a private chat.',
+      senderHint:
+        'One platform sender ID per line. Use IDs from the selected bot, not display names.',
+      batch: 'Paste list',
+      rows: 'Edit rows',
+      publication:
+        'For a file reply, the selected Agent must publish those files to your account.',
+      approval:
+        'Saving allows the listed senders in the listed chats to run this Agent through this bot. Test runs simulate the dispatch.',
+      allowed_chats: 'Allowed chats',
+      allowed_senders: 'Allowed sender IDs',
+      input_files: 'Input filenames',
+      reply_files: 'Published files to reply with',
+      filesHint:
+        'Enter one exact filename per line. Leave blank to select no files.',
+      ttl: 'Time limit in seconds (1–3600)',
+      source: 'Choose an earlier dispatch',
+      action: 'Action',
+      wait: 'Wait for completion',
+      check: 'Check status',
+      cancel: 'Request cancellation',
     },
     call: {
       target: 'Which one',

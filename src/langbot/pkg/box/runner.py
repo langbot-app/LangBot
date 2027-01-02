@@ -9,10 +9,14 @@ from langbot_plugin.api.entities.builtin.runner import box as runner_box
 from langbot_plugin.box import client as box_client
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import BoxExecutionStatus
-from .binding import BoxRunGuard, BoxScope, RunBoxBinding, SessionHandle, binding_for, run_context
+from .binding import BoxRunGuard, BoxScope, RunBoxBinding, SessionHandle, binding_for, require_open_run
+from .export_errors import export_error
+from ..agent.runner.errors import RunValidationError
+from ..agent.runner.run_context import run_context
 from .transfers import BoxTransferCoordinator
 from ..agent.runner.output_files import (
     OutputFile,
+    RunOutputLimitError,
     outputs_for,
     run_artifact_context,
 )
@@ -26,19 +30,45 @@ from ..i18n import t
 ASSISTANT_WORKSPACE = 'assistant'
 
 
+def prepare_run_box(ap, query, run_id, context, *, owner, selection, shared, plan):
+    """Bind only the admitted identity and plan until a sandbox operation needs a backend."""
+
+    async def setup(box):
+        from .agent_workspace import AgentWorkspaceTurn
+        from .managed_turn import ManagedBoxTurn
+
+        run = run_context(query)
+        selected = selection if selection is not None else await ap.box_service.resolve_workspace_selection(context)
+        _require_current_run(query, run)
+        if run.box is not box or run.run_id != run_id:
+            raise BoxValidationError(t('Run file access has ended.'))
+        box.backend = selected['backend']
+        box.e2b_config = selected['e2b']
+        box.limits = selected.get('limits', {})
+        if shared is not None:
+            box.shared = shared
+        box.file_plan = plan
+        box.managed_turn = ManagedBoxTurn.for_run(ap.box_service, query, run_id, context)
+        if box.shared is None:
+            box.agent_turn = AgentWorkspaceTurn.for_run(ap, box.backend, run_id, context, owner)
+
+    return setup
+
+
 def _require_current_run(query, state):
     if query is not None and run_context(query) is not state:
         raise BoxValidationError(t('Run file access has ended.'))
-    state.require_open()
+    require_open_run(state)
 
 
 async def acquire_run_session(box, context, query, spec, backend, *, scope=None, shared=None):
     """Register the same run both on initial acquisition and after a command timeout."""
     state = run_context(query)
-    if state.agent_turn is not None:
-        return await state.agent_turn.acquire(box, context, query, spec)
-    turn = state.managed_turn
-    receipts = state.receipts
+    sandbox = state.ensure_box()
+    if sandbox.agent_turn is not None:
+        return await sandbox.agent_turn.acquire(box, context, query, spec)
+    turn = sandbox.managed_turn
+    receipts = sandbox.receipts
 
     async def create(token=None):
         _require_current_run(query, state)
@@ -50,7 +80,7 @@ async def acquire_run_session(box, context, query, spec, backend, *, scope=None,
             session_id = spec['session_id']
             # Pin the repeat CREATE itself. Rejecting its reply after a timeout
             # would leave an unrelated VM occupying the slot and break recovery.
-            current = state.binding
+            current = sandbox.binding
             previous = current.handle if isinstance(current, RunBoxBinding) else None
             if previous is None or not previous.matches_logical_id(session_id):
                 previous = next((h for h in receipts.values() if h.matches_logical_id(session_id)), None)
@@ -62,8 +92,8 @@ async def acquire_run_session(box, context, query, spec, backend, *, scope=None,
             context,
             {**spec, 'managed_turn_id': token} if token else spec,
             selected_backend=backend,
-            selected_e2b_config=state.e2b_config,
-            selected_limits=state.limits,
+            selected_e2b_config=sandbox.e2b_config,
+            selected_limits=sandbox.limits,
             query=query,
         )
 
@@ -75,7 +105,22 @@ class RunnerBoxService:
         self.box = box
 
     @staticmethod
-    def plan_files(query, run_id: str, refs: list[str]) -> dict | None:
+    async def _prepare(query, run_id=None):
+        """First sandbox request pins the workspace once, before any session lookup."""
+        run = run_context(query)
+        require_open_run(run, run_id)
+        box = run.ensure_box()
+        if run.box_setup is not None:
+            async with box.setup_lock:
+                _require_current_run(query, run)
+                if run.box_setup is not None:
+                    await run.box_setup(box)
+                    _require_current_run(query, run)
+                    run.box_setup = None
+        return run
+
+    @staticmethod
+    def plan_files(query, run_id: str, refs: list[str]) -> runner_box.RunBoxFiles | None:
         """Publish destinations without allocating, reading or staging any data."""
         if not hasattr(runner_box, 'RunBoxFiles') or not hasattr(box_client, 'EnsureOutbox'):
             return None
@@ -85,12 +130,10 @@ class RunnerBoxService:
         for ref in refs:
             if ref and (target := BoxTransferCoordinator.input_target(run_id, ref, available.get(ref))):
                 paths[ref] = target[1]
-        state.file_plan = runner_box.RunBoxFiles(run_id=run_id, outbox=f'/workspace/outbox/{run_id}', inputs=paths)
-        return state.file_plan.model_dump()
+        return runner_box.RunBoxFiles(run_id=run_id, outbox=f'/workspace/outbox/{run_id}', inputs=paths)
 
     @staticmethod
-    def _shared_sandbox(context, query) -> SharedSandbox | None:
-        state = run_context(query)
+    def _shared_sandbox(context, state) -> SharedSandbox | None:
         shared = state.shared
         if shared is None:
             return None
@@ -117,9 +160,8 @@ class RunnerBoxService:
         return receipt is not None and receipt.generation == item.get('session_generation')
 
     async def status(self, context, query=None):
-        state = run_context(query)
-        state.require_open()
-        shared = self._shared_sandbox(context, query)
+        state = await self._prepare(query)
+        shared = self._shared_sandbox(context, state.box)
         status = await self.box.get_status(context)
         _require_current_run(query, state)
         capacity = status.get('capacity', {})
@@ -141,10 +183,9 @@ class RunnerBoxService:
         }
 
     async def sessions(self, context, query=None, *, installation_uuid=None):
-        state = run_context(query)
-        state.require_open()
-        self._shared_sandbox(context, query)
-        agent_turn = state.agent_turn
+        state = await self._prepare(query)
+        self._shared_sandbox(context, state.box)
+        agent_turn = state.box.agent_turn
         if agent_turn is not None:
             agent_turn.authorize(context, installation_uuid)
             if not agent_turn.receipt:
@@ -160,7 +201,7 @@ class RunnerBoxService:
                 if item.get('durable_workspace') == agent_turn.name
                 and SessionHandle.from_session(scope, item) == agent_turn.receipt
             ]
-        return [item for item in items if not item.get('durable_workspace') and self._visible(state, item)]
+        return [item for item in items if not item.get('durable_workspace') and self._visible(state.box, item)]
 
     async def _all_sessions(self, context):
         context = await self.box.require_workspace_sandbox(context)
@@ -179,23 +220,22 @@ class RunnerBoxService:
         return {'id': item['session_id'], 'status': item.get('status', 'idle')}
 
     async def _pin_selection(self, context, query, state):
-        if not self.box.managed_admission_required and query is not None and state.e2b_config is None:
+        if not self.box.managed_admission_required and query is not None and state.box.e2b_config is None:
             selection = await self.box.resolve_workspace_selection(context)
             _require_current_run(query, state)
-            if state.e2b_config is None:
-                state.backend = state.backend or selection['backend']
-                state.e2b_config = selection['e2b']
-                state.limits = selection.get('limits', {})
+            if state.box.e2b_config is None:
+                state.box.backend = state.box.backend or selection['backend']
+                state.box.e2b_config = selection['e2b']
+                state.box.limits = selection.get('limits', {})
 
     async def acquire(self, context, data, query=None, *, installation_uuid=None):
-        shared = self._shared_sandbox(context, query)
+        state = await self._prepare(query)
+        shared = self._shared_sandbox(context, state.box)
         scope = BoxScope.for_run(context, query, shared)
-        state = run_context(query)
-        state.require_open()
         await self._pin_selection(context, query, state)
         request = runner_box.BoxAcquireRequest.model_validate(data)
         key = request.reuse_key
-        agent_turn = state.agent_turn
+        agent_turn = state.box.agent_turn
         if shared is not None:
             if key != shared.scope:
                 raise BoxValidationError('The run requires its own sandbox scope')
@@ -213,7 +253,7 @@ class RunnerBoxService:
             raise BoxValidationError('Only the Box image can be specified; resource limits are Host-owned')
         spec = {'session_id': session_id, **request.options}
         _require_current_run(query, state)
-        backend = state.backend
+        backend = state.box.backend
         result = await acquire_run_session(self.box, context, query, spec, backend, scope=scope, shared=shared)
         _require_current_run(query, state)
         if shared is not None:
@@ -221,7 +261,7 @@ class RunnerBoxService:
         if query is not None:
             # The first receipt owns this ID, even if another acquire raced a replacement.
             handle = SessionHandle.from_session(scope, result)
-            if state.receipts.setdefault(handle.session_id, handle) != handle:
+            if state.box.receipts.setdefault(handle.session_id, handle) != handle:
                 raise BoxValidationError(
                     t('Bound Box generation is no longer available; start a new run and explicitly acquire a Box')
                 )
@@ -229,45 +269,43 @@ class RunnerBoxService:
 
     async def open(self, context, query, run_id, data, *, installation_uuid=None):
         """Select once per run. Competing opens must not allocate a losing key."""
-        state = run_context(query)
-        state.require_open(run_id)
+        state = await self._prepare(query, run_id)
         request = runner_box.BoxAcquireRequest.model_validate(data)
         options = dict(request.options)
         planned = options.pop('run_files', False)
         if planned is not False:
-            if planned is not True or state.file_plan is None or state.file_plan.run_id != run_id:
+            if planned is not True or state.box.file_plan is None or state.box.file_plan.run_id != run_id:
                 raise BoxValidationError('No file plan for this Box run')
             data = {**data, 'options': options}
-        async with state.binding_lock:
+        async with state.box.binding_lock:
             _require_current_run(query, state)
-            state.require_open(run_id)
-            if state.binding is not None:
-                shared = self._shared_sandbox(context, query)
+            require_open_run(state, run_id)
+            if state.box.binding is not None:
+                shared = self._shared_sandbox(context, state.box)
                 scope = BoxScope.for_run(context, query, shared)
                 key = scope.logical_id(request.reuse_key, managed=self.box.managed_admission_required)
                 if (
-                    state.binding.scope != scope
-                    or not state.binding.handle.matches_logical_id(key)
+                    state.box.binding.scope != scope
+                    or not state.box.binding.handle.matches_logical_id(key)
                     or (shared is not None and request.reuse_key != shared.scope)
-                    or any(state.binding.spec.get(k) != v or k != 'image' for k, v in options.items())
+                    or any(state.box.binding.spec.get(k) != v or k != 'image' for k, v in options.items())
                 ):
                     raise BoxValidationError('A run cannot change its Box after binding')
-                box_id = state.binding.session_id
+                box_id = state.box.binding.session_id
             else:
                 acquired = await self.acquire(context, data, query, installation_uuid=installation_uuid)
                 _require_current_run(query, state)
                 box_id = acquired['id']
-                if box_id not in state.receipts:
+                if box_id not in state.box.receipts:
                     raise BoxValidationError('Box acquisition has no matching receipt')
             result = await self._bind(context, query, run_id, box_id, installation_uuid=installation_uuid)
             if planned:
-                state.binding.use_planned_files = True
+                state.box.binding.use_planned_files = True
             return result
 
     async def bind(self, context, query, run_id, box_id, *, durable=None, installation_uuid=None):
-        state = run_context(query)
-        state.require_open(run_id)
-        async with state.binding_lock:
+        state = await self._prepare(query, run_id)
+        async with state.box.binding_lock:
             _require_current_run(query, state)
             return await self._bind(
                 context, query, run_id, box_id, durable=durable, installation_uuid=installation_uuid
@@ -283,18 +321,17 @@ class RunnerBoxService:
         durable=None,
         installation_uuid=None,
     ):
-        shared = self._shared_sandbox(context, query)
+        state = await self._prepare(query, run_id)
+        shared = self._shared_sandbox(context, state.box)
         scope = BoxScope.for_run(context, query, shared)
-        state = run_context(query)
-        state.require_open(run_id)
         await self._pin_selection(context, query, state)
-        agent_turn = state.agent_turn
+        agent_turn = state.box.agent_turn
         if agent_turn is not None:
             agent_turn.authorize(context, installation_uuid)
             if run_id != agent_turn.run_id or not agent_turn.receipt or agent_turn.receipt.session_id != box_id:
                 raise BoxValidationError(t('Box not found in the current Workspace'))
             durable = agent_turn.name
-        current = state.binding
+        current = state.box.binding
         if current is not None:
             binding_for(query)
             if current.run_id != run_id or current.session_id != box_id or (current.scope and current.scope != scope):
@@ -306,10 +343,10 @@ class RunnerBoxService:
             item is None
             or item['session_id'] != box_id
             or (item.get('durable_workspace') or None) != durable
-            or not self._visible(state, item)
+            or not self._visible(state.box, item)
         ):
             raise BoxValidationError(t('Box not found in the current Workspace'))
-        backend = state.backend
+        backend = state.box.backend
         if backend is not None and item.get('backend_name') != backend:
             raise BoxValidationError('Box does not match the task sandbox backend')
         fields = ('image', 'network', 'cpus', 'memory_mb', 'pids_limit', 'read_only_rootfs', 'persistent')
@@ -317,12 +354,12 @@ class RunnerBoxService:
         if backend is not None:
             spec['backend'] = backend
         if not self.box.managed_admission_required:
-            limits = state.limits or {}
+            limits = state.box.limits or {}
             if limits.get('config') and not has_limits_revision(box_id, limits['revision']):
                 raise BoxValidationError('Box does not match the task workspace limits')
             if limits.get('config'):
                 spec = self.box.apply_workspace_limits(spec, limits)
-            selected_config = state.e2b_config
+            selected_config = state.box.e2b_config
             if item.get('backend_name') == 'e2b' and selected_config is not None:
                 suffix = backend_suffix('e2b', selected_config['revision'] if selected_config else None)
                 if not item['session_id'].endswith(suffix):
@@ -341,12 +378,12 @@ class RunnerBoxService:
             )
         # Selecting a visible pre-existing Box without acquire remains supported.
         # A run which acquired this ID must bind exactly the observed incarnation.
-        expected = state.receipts.get(box_id)
+        expected = state.box.receipts.get(box_id)
         if expected is not None and expected != handle:
             raise BoxValidationError(
                 t('Bound Box generation is no longer available; start a new run and explicitly acquire a Box')
             )
-        turn = state.managed_turn
+        turn = state.box.managed_turn
         managed = bool(turn and item.get('managed_turn_supported') and not durable)
         if managed:
             await turn.bind(self.box.client, run_id, box_id, generation)
@@ -361,7 +398,7 @@ class RunnerBoxService:
             retains_workspace_on_timeout=item.get('retains_workspace_on_timeout'),
         )
         outputs_for(query, run_id=run_id, create=True)
-        state.binding = binding
+        state.box.binding = binding
         return self.binding_info(binding)
 
     @staticmethod
@@ -375,7 +412,7 @@ class RunnerBoxService:
         """Resolve only literal Host destinations. Never parse or rewrite a command."""
         guard = BoxRunGuard(query)
         binding = guard.binding
-        plan = guard.run.file_plan
+        plan = guard.box.file_plan
         if plan is None or plan.run_id != binding.run_id or plan.outbox != self.binding_info(binding)['outbox']:
             raise BoxValidationError('The Box file plan has expired')
         if binding.session_generation != spec.expected_session_generation:
@@ -555,16 +592,34 @@ class RunnerBoxService:
                 )
                 for item in items
             ]
-            selected = await outputs.register_batch(
-                self.box.ap, query, files, guard=guard, byte_limit=self.box.ATTACHMENT_MAX_TOTAL_BYTES
-            )
             try:
-                warning = await self.box.clear_selected_files(query, items)
-            except Exception:
-                warning = 'Files accepted, but cleanup failed; do not repeat delivery.'
-            await outputs.check_committed(self.box.ap, query, context, guard)
+                selected = await outputs.register_batch(
+                    self.box.ap,
+                    query,
+                    files,
+                    source_is_current=guard.is_current,
+                    interruptible=True,
+                    byte_limit=self.box.ATTACHMENT_MAX_TOTAL_BYTES,
+                )
+                try:
+                    warning = await self.box.clear_selected_files(query, items)
+                except Exception:
+                    warning = 'Files accepted, but cleanup failed; do not repeat delivery.'
+                await outputs.check_committed(self.box.ap, query, context, guard.is_current)
+            except RunOutputLimitError as exc:
+                raise export_error(
+                    exc.kind,
+                    limit=exc.limit,
+                    actual=exc.actual,
+                    remaining=exc.remaining,
+                    path=exc.source_path,
+                    absolute_path=True,
+                ) from exc
+            except RunValidationError as exc:
+                raise BoxValidationError(str(exc)) from exc
+            excluded = outputs.submitted | outputs.unconfirmed
             return {
                 'warning': warning,
-                'selected_ids': [key for key in selected if key not in outputs.submitted],
-                'items': [dict(item) for key, item in outputs.exported.items() if key not in outputs.submitted],
+                'selected_ids': [key for key in selected if key not in excluded],
+                'items': [dict(item) for key, item in outputs.exported.items() if key not in excluded],
             }

@@ -439,7 +439,11 @@ async def test_scoped_box_binding_and_exports(sdk_runtime, denied_a, automatic_r
     contexts = [context(o) for o in ("a", "b")]
     for ctx in contexts:
         ctx.delivery.automatic_reply = automatic_reply
-        ctx.context.available_apis.box = True
+        caps = ctx.context.available_apis
+        caps.box = True
+        caps.run_outputs = True
+        if "output_reply" in type(caps).model_fields:
+            caps.output_reply = True
         ctx.config["box-session-id-template"] = "{global}"
         ctx.resources.tools = [ToolResource(tool_name="exec", operations=["detail", "call"])]
     results = await asyncio.gather(*(host.run(c, o) for c, o in zip(contexts, ("a", "b"))))

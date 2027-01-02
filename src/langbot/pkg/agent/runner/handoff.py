@@ -6,7 +6,9 @@ import asyncio
 from collections import Counter
 import hashlib
 import json
+import math
 import time
+from weakref import WeakValueDictionary
 
 from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
 from langbot_plugin.api.entities.builtin.runner.event import ActorContext
@@ -22,7 +24,7 @@ from ..delegation import resolve_delegation
 from .config_resolver import RunnerConfigResolver
 from .host_models import AgentBinding, AgentEventEnvelope, BindingScope, DeliveryPolicy, ResourcePolicy, StatePolicy
 from .run_inputs import InputGrant
-from .run_ledger_store import HandoffConflict, RunLedgerStore
+from .run_ledger_store import HandoffConflict, RunLedgerStore, TERMINAL_STATUSES
 from .runtime_access import require_runtime_access
 
 
@@ -78,6 +80,15 @@ class EventHandoff:
         # Keep idle discovery to one read at a time. Never wait on a Runner under this lock.
         self._probe = asyncio.Lock()
         self._ready: dict[str, None] = {}
+        # Only the active parent Host materializes IM input. Serialize conflicting retries
+        # before publishing files. The durable queue still arbitrates acceptance.
+        self._file_submissions: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    def from_run(self, caller, query, occurrence_id):
+        """Create an explicit Host-only step; never expose a manager identity to the Runner."""
+        from .file_handoff import RunFileHandoff
+
+        return RunFileHandoff(self, caller, query, occurrence_id)
 
     def _notify(self, workspace):
         self._ready[workspace] = None
@@ -120,7 +131,18 @@ class EventHandoff:
         )
 
     async def submit(
-        self, caller, request_id, agent_id, text, *, source, artifact_ids=None, ttl_seconds=300, execution=None
+        self,
+        caller,
+        request_id,
+        agent_id,
+        text,
+        *,
+        source,
+        artifact_ids=None,
+        ttl_seconds=300,
+        execution=None,
+        workflow_policy=None,
+        expected_target=None,
     ):
         """Acknowledge only after the ledger row and independent input references commit."""
         run_id, owner = _identity(caller, request_id)
@@ -145,6 +167,14 @@ class EventHandoff:
         request = dict(source=source, text=text, artifact_ids=ids)
         sender = await self._authorized_caller(caller)
         binding = await self._binding(sender, agent_id)
+        if workflow_policy is not None:
+            if (
+                source != 'workflow'
+                or agent_id != workflow_policy['target']
+                or _digest(binding.model_dump(mode='json')) != expected_target['binding']
+            ):
+                raise PermissionError('Workflow dispatch target changed')
+            request['workflow_policy'] = workflow_policy
         return await self._accept(sender, run_id, owner, request_id, request, binding, run_id, ttl_seconds)
 
     async def delegate(self, caller, request_id, action_spec, *, timeout_seconds=300):
@@ -182,6 +212,11 @@ class EventHandoff:
             binding_id=binding.binding_id,
             payload=dict(
                 owner=owner,
+                **(
+                    {'parent_run_id': request['parent_run_id'], 'selection': request['selection']}
+                    if 'parent_run_id' in request
+                    else {}
+                ),
                 fingerprint=fingerprint,
                 request=request,
                 target=_digest(binding.model_dump(mode='json')),
@@ -219,6 +254,25 @@ class EventHandoff:
             raise FileNotFoundError('Dispatch not found')
         outputs = await files.published_outputs(sender, [run_id])
         return dict(run_id=run_id, status=row['status'], output_artifact_ids=outputs.get(run_id, []))
+
+    async def wait_for_receipt(self, caller, request_id, deadline):
+        """Recheck the durable receipt after a restart or lost notification, without replaying effects.
+
+        The deadline is an absolute Unix timestamp. Even after it passes a confirmed
+        terminal result wins. Lack of a final receipt never implies cancellation.
+        """
+        if type(deadline) not in (int, float) or not math.isfinite(deadline):
+            raise ValueError('Expected a finite receipt deadline')
+        delay = 0.1
+        while True:
+            receipt = await self.receipt(caller, request_id)
+            if receipt['status'] in TERMINAL_STATUSES:
+                return receipt
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise TimeoutError('Assignment did not reach a confirmed terminal state')
+            await asyncio.sleep(min(delay, remaining))
+            delay = min(delay * 1.5, 2.0)
 
     async def cancel(self, caller, request_id):
         receipt = await self.receipt(caller, request_id)
@@ -271,6 +325,15 @@ class EventHandoff:
             binding = await self._binding(sender, claim['agent_id'])
             event = self._host_event(claim, request, sender)
             adapter = {}
+            if 'workflow_policy' in request:
+                principal, approved = await self.ap.workflow_service.authorize_assignment(
+                    execution, request['workflow_policy']
+                )
+                if _identity(principal, 'workflow')[1] != payload['owner'] or approved['target'] != claim['agent_id']:
+                    raise PermissionError('Workflow assignment no longer authorized')
+                adapter['_expected_publication'] = approved['publication']
+            if payload.get('parent_run_id'):
+                adapter['_expected_publication'] = request['publication']
         if _digest(binding.model_dump(mode='json')) != payload['target']:
             raise PermissionError('Agent definition changed while queued')
         if not delegated or request['private_files']:

@@ -357,6 +357,25 @@ def test_workflow_payload_finds_credentials_in_code_settings_and_behind_many_war
     assert len(findings) == 50
 
 
+def test_workflow_payload_drops_delegation_authority_and_file_selections():
+    bindings = {
+        'target_uuid': 'analyst',
+        'bot_uuid': 'bot',
+        'allowed_senders': 'alice\nbob',
+        'allowed_chats': 'group:team',
+        'input_files': 'orders.csv',
+    }
+    result, findings = _share(
+        {'type': 'dispatch_agent', 'config': {**bindings, 'text': '{{ trigger.text }}'}},
+        {'type': 'agent_receipt', 'config': {'dispatch_id': 'n0', 'reply_files': 'results.csv'}},
+    )
+    _, dispatch, receipt = result['payload']['graph']['nodes']
+    assert dispatch['config'] == {**dict.fromkeys(bindings, ''), 'text': '{{ trigger.text }}'}
+    assert receipt['config'] == {'dispatch_id': 'n0', 'reply_files': ''}
+    assert {item['field'] for item in result['cleared']} == {*bindings, 'reply_files'}
+    assert findings == []
+
+
 def test_workflow_payload_unbinds_accounts_tables_and_params():
     result, findings = _share(
         {'type': 'start', 'config': {'type': 'command', 'name': 'x', 'bots': [MODEL]}},

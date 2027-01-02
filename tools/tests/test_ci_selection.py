@@ -68,6 +68,11 @@ class ChangeSelectionTests(unittest.TestCase):
             ('renderer/Dockerfile', {'core', 'permissions', 'plugin_identity'}, {'frontend'}),
             ('src/langbot/pkg/command/runner_sessions.py', {'core', 'sdk', 'plugins', 'plugin_identity'}, {'frontend'}),
             (
+                'tests/e2e/utils/public_file_runner.py',
+                {'core', 'sdk', 'permissions', 'persistence', 'plugins', 'plugin_identity'},
+                {'seekdb'},
+            ),
+            (
                 'src/langbot/pkg/agent/runner/session_controls.py',
                 {'core', 'sdk', 'plugins', 'plugin_identity'},
                 {'frontend'},

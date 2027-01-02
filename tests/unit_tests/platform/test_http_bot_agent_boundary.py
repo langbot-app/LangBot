@@ -13,7 +13,8 @@ import yaml
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import events, message
 from langbot_plugin.box.client import BoxRuntimeClient
-from langbot_plugin.api.proxies.runner.box import RunnerBoxAPIMixin
+from langbot_plugin.api.entities.builtin.runner.resources import AgentResources
+from langbot_plugin.api.proxies.runner.api import RunnerAPIProxy
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
 from langbot.pkg.api.http.context import ExecutionContext
@@ -26,15 +27,38 @@ from langbot.pkg.agent.runner.platform_tools import (
     resolve_agent_platform_tool_names,
     resolve_platform_api_call,
 )
-from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, run_context
 from tests.utils.box import bind_run, make_binding, make_selected_file
-from langbot.pkg.agent.runner.output_files import exported_message, outputs_for
+from langbot.pkg.agent.runner.output_files import outputs_for
+from langbot.pkg.agent.runner.runtime_files import reply_to_event
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.discover.engine import Component
 from langbot.pkg.platform.botmgr import RuntimeBot
 from langbot.pkg.platform.sources import http_bot_signing as signing
 from langbot.pkg.platform.adapters.http_bot.adapter import HttpBotAdapter
+
+
+def file_reply_api(app, context, session, query):
+    """Bridge just the RPC. Check SDK grants and use Core's production delivery path."""
+    run_id = outputs_for(query).run_id
+    grants = {'run_outputs': True, 'output_reply': True}
+
+    async def call_action(action, data, timeout, **kwargs):
+        assert action == PluginToRuntimeAction.CALL_PLATFORM_API
+        assert data['run_id'] == run_id
+        assert data['action'] == 'send_message' and data['context_tool'] == 'event_reply'
+        assert data['params'] == {'message': []}
+        result = await reply_to_event(app, context, {**session, 'run_id': run_id}, query, data['file_ids'])
+        return {'result': result}
+
+    ctx = SimpleNamespace(
+        run_id=run_id,
+        resources=AgentResources(),
+        context={'available_apis': grants},
+        runtime=SimpleNamespace(deadline_at=None),
+    )
+    return RunnerAPIProxy(ctx, SimpleNamespace(call_action=call_action))
 
 
 def discovered_adapter():
@@ -336,7 +360,7 @@ async def test_sync_waits_for_authorized_exported_file_after_final_text(
         }
         query = SimpleNamespace(
             _execution_context=context,
-            _box_run=bind_run(BoxRunContext(), make_binding('generated-run', 'box', {}, 'generated-run')),
+            _run_context=bind_run(RunContext(), make_binding('generated-run', 'box', {}, 'generated-run')),
         )
         box = SimpleNamespace(
             ap=app,
@@ -358,22 +382,7 @@ async def test_sync_waits_for_authorized_exported_file_after_final_text(
         box.collect_selected_files.assert_awaited_once_with(query, paths)
         file_ids = [item['id'] for item in exported['items']]
 
-        class FileReplyAPI(RunnerBoxAPIMixin):
-            async def _box_call(self, rpc_action, **data):
-                assert rpc_action == PluginToRuntimeAction.CALL_PLATFORM_API
-                files = await exported_message(app, query, data['file_ids'])
-                tool, params, rich = resolve_platform_api_call(
-                    session,
-                    agent_event.bot_id,
-                    data['action'],
-                    {**data['params'], 'message': files.model_dump()},
-                    data['context_tool'],
-                )
-                result = await execute_platform_tool(app, object(), session, tool, params, message_chain=rich)
-                outputs_for(query).submitted.update(data['file_ids'])
-                return {'result': result}
-
-        await FileReplyAPI().reply_files(file_ids)
+        await file_reply_api(app, context, session, query).reply_files(file_ids)
         file_delivered.set()
 
     web = quart.Quart(__name__)
