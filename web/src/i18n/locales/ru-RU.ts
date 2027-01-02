@@ -1804,6 +1804,8 @@ const ruRU = {
       'Укажите фактический эндпоинт списка моделей, если сканирование моделей использует другой адрес, нежели вызов модели.',
     apiKey: 'API-ключ',
     reasoningAbility: 'Рассуждение',
+    webSearchAbility: 'Поддерживает поиск в интернете',
+    urlContextAbility: 'Поддерживает чтение URL',
     reasoningLevel: 'Уровень рассуждений',
     reasoningLevels: {
       providerDefault: 'Использовать настройки поставщика',

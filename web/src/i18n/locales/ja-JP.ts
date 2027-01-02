@@ -1799,6 +1799,8 @@ const jaJP = {
       'モデルスキャンがモデル呼び出しと同じアドレスを使用しない場合は、実際のモデルリストのエンドポイントを入力してください。',
     apiKey: 'APIキー',
     reasoningAbility: '推論',
+    webSearchAbility: 'ウェブ検索に対応',
+    urlContextAbility: 'URL の読み取りに対応',
     reasoningLevel: '推論レベル',
     reasoningLevels: {
       providerDefault: 'プロバイダーの既定値を使用',

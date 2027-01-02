@@ -90,6 +90,8 @@ export interface ApiRespModelProvider {
 
 export interface ScannedProviderModel {
   id: string;
+  supports_web_search?: boolean;
+  supports_url_context?: boolean;
   name: string;
   type: 'llm' | 'embedding';
   display_name?: string;

@@ -597,6 +597,8 @@ class ModelProviderService:
                     'display_name': model.get('display_name'),
                     'description': model.get('description'),
                     'context_length': model.get('context_length'),
+                    'supports_web_search': model.get('supports_web_search') is True,
+                    'supports_url_context': model.get('supports_url_context') is True,
                     'owned_by': model.get('owned_by'),
                     'input_modalities': model.get('input_modalities', []),
                     'output_modalities': model.get('output_modalities', []),

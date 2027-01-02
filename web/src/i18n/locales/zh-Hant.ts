@@ -1681,6 +1681,8 @@ const zhHant = {
       '當模型掃描與模型調用不使用相同地址時，請填寫實際的模型列表端點。',
     apiKey: 'API Key',
     reasoningAbility: '思考能力',
+    webSearchAbility: '支援網路搜尋',
+    urlContextAbility: '支援網址讀取',
     reasoningLevel: '思考等級',
     reasoningLevels: {
       providerDefault: '使用供應商預設值',

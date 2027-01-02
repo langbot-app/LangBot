@@ -1791,6 +1791,8 @@ const koKR = {
       '모델 검색 주소가 모델 호출 주소와 다르면 실제 모델 목록 엔드포인트를 입력하세요.',
     apiKey: 'API Key',
     reasoningAbility: '추론',
+    webSearchAbility: '웹 검색 지원',
+    urlContextAbility: 'URL 읽기 지원',
     reasoningLevel: '추론 수준',
     reasoningLevels: {
       providerDefault: '공급자 기본값 사용',

@@ -1785,6 +1785,8 @@ const viVN = {
       'Điền điểm cuối danh sách mô hình thực tế khi quét mô hình không sử dụng cùng địa chỉ với việc gọi mô hình.',
     apiKey: 'API Key',
     reasoningAbility: 'Khả năng suy luận',
+    webSearchAbility: 'Hỗ trợ tìm kiếm trên web',
+    urlContextAbility: 'Hỗ trợ đọc URL',
     reasoningLevel: 'Mức độ suy luận',
     reasoningLevels: {
       providerDefault: 'Dùng giá trị mặc định của nhà cung cấp',

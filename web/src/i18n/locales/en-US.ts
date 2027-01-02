@@ -1790,6 +1790,8 @@ const enUS = {
       'Fill in the actual model-list endpoint when model scanning does not use the same address as model invocation.',
     apiKey: 'API Key',
     reasoningAbility: 'Reasoning',
+    webSearchAbility: 'Supports web search',
+    urlContextAbility: 'Supports URL reading',
     reasoningLevel: 'Reasoning level',
     reasoningLevels: {
       providerDefault: 'Use provider default',

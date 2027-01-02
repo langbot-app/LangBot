@@ -197,6 +197,7 @@
   "Insufficient balance or quota for this model. Please top up and try again.": "このモデルの残高またはクォータが不足しています。チャージしてから再試行してください。",
   "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new.": "モデル提供元のコンテンツ審査により、この入力はブロックされました。言い換えて再試行するか、/new で新しい会話を始めてください。",
   "No API key is configured for this model provider": "このモデルプロバイダーには API キーが設定されていません",
+  "Web search or URL reading cannot be combined with function tools or this tool_choice. Remove the web options or use a chat without function tools.": "ウェブ検索や URL の読み取りは、関数ツールまたは現在の tool_choice と併用できません。ウェブ関連の設定を削除するか、関数ツールを使用しないチャットを選んでください。",
   "This item is still used by the event bindings of these bots: {bots}. Change those bindings first, then delete it.": "次のボットのイベントバインディングがまだこの項目を使用しています：{bots}。先にそれらのバインディングを変更してから削除してください。",
   "Artifact operations require an account or API key": "アーティファクトの操作にはアカウントまたは API キーが必要です",
   "Artifact has expired": "アーティファクトの有効期限が切れています",

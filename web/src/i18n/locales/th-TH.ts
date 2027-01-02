@@ -1754,6 +1754,8 @@ const thTH = {
       'กรอกปลายทางรายการโมเดลจริงเมื่อการสแกนโมเดลไม่ได้ใช้ที่อยู่เดียวกับการเรียกใช้โมเดล',
     apiKey: 'API Key',
     reasoningAbility: 'ความสามารถในการให้เหตุผล',
+    webSearchAbility: 'รองรับการค้นหาเว็บ',
+    urlContextAbility: 'รองรับการอ่าน URL',
     reasoningLevel: 'ระดับการให้เหตุผล',
     reasoningLevels: {
       providerDefault: 'ใช้ค่าเริ่มต้นของผู้ให้บริการ',

@@ -63,6 +63,21 @@ LocalAgent 先接收附件引用，需要时才读取选中的图片或文件。
 升级前请核对工具权限、停止旧进程并备份数据库。配套更新 Core、WebUI 和 LocalAgent。首次启动会删除 `llm_models.abilities` 列。降级迁移只会补回空列表，恢复原值需要使用升级前的备份。
 </Note>
 
+#### 联网搜索和网址读取
+
+扫描模型时，LangBot 会根据 LiteLLM 提供的信息分别显示模型是否支持联网搜索和网址读取。添加模型后，这两项功能默认关闭。以 **Google Gemini** 供应商的 Gemini 2.5 Pro 为例，编辑模型，在**额外参数**中按需添加以下参数。
+
+- 联网搜索使用 `web_search_options`，类型选择**对象**，值填 `{}`。LiteLLM 会将这个通用参数转换为 Google 搜索。
+- 读取提示词中的网址使用 `tools`，类型选择 **JSON**，值填 `[{"url_context": {}}]`。这是 Gemini 的工具格式，LiteLLM 暂无通用的网址读取参数。
+
+可以同时添加这两项。单独测试网址读取时，可以让 Gemini 总结一个允许 Google 访问的公开网页。删除对应参数即可关闭该功能。
+
+<Warning>
+请使用未配置函数工具的对话。在 Gemini 上，如果函数工具或强制工具选择与联网功能冲突，LangBot 会在发出请求前提示错误。请移除冲突的参数，或换一个对话。
+
+仅在能展示配套搜索建议并符合 [Google 使用要求](https://aistudio.google.com/docs/terms#grounding-with-google-search) 的集成中启用 Google 搜索。LangBot 的纯文本聊天适配器不会展示这些建议。
+</Warning>
+
 ### 嵌入模型 (Embedding Model)
 
 嵌入模型将被用于计算消息的向量，若您需要使用知识库，请配置此模型。

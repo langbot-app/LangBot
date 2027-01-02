@@ -197,6 +197,7 @@
   "Insufficient balance or quota for this model. Please top up and try again.": "該模型的餘額或額度不足，請儲值後重試。",
   "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new.": "模型服務商的內容審核攔截了這則輸入。請修改後重試，或傳送 /new 開始新對話。",
   "No API key is configured for this model provider": "該模型供應商未設定 API Key",
+  "Web search or URL reading cannot be combined with function tools or this tool_choice. Remove the web options or use a chat without function tools.": "網路搜尋或網址讀取無法與函式工具或目前的 tool_choice 同時使用。請移除連網參數，或選擇不使用函式工具的對話。",
   "This item is still used by the event bindings of these bots: {bots}. Change those bindings first, then delete it.": "以下機器人的事件綁定仍在使用此項：{bots}。請先修改這些綁定，再刪除。",
   "Artifact operations require an account or API key": "資產操作需要帳戶或 API 金鑰身分",
   "Artifact has expired": "資產已過期",

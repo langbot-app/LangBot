@@ -1828,6 +1828,8 @@ const esES = {
       'Ingresa el endpoint real de la lista de modelos cuando el escaneo de modelos no utiliza la misma dirección que la invocación del modelo.',
     apiKey: 'Clave API',
     reasoningAbility: 'Razonamiento',
+    webSearchAbility: 'Admite búsquedas web',
+    urlContextAbility: 'Admite lectura de URL',
     reasoningLevel: 'Nivel de razonamiento',
     reasoningLevels: {
       providerDefault: 'Usar valor predeterminado del proveedor',

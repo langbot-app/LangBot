@@ -9,6 +9,7 @@ import {
   Check,
   RefreshCw,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -462,8 +463,18 @@ export default function AddModelPopover({
                                     }
                                   />
                                   <div className="min-w-0 flex-1">
-                                    <div className="text-sm font-medium break-all">
+                                    <div className="flex flex-wrap items-center gap-2 text-sm font-medium break-all">
                                       {model.name}
+                                      {model.supports_web_search && (
+                                        <Badge variant="outline">
+                                          {t('models.webSearchAbility')}
+                                        </Badge>
+                                      )}
+                                      {model.supports_url_context && (
+                                        <Badge variant="outline">
+                                          {t('models.urlContextAbility')}
+                                        </Badge>
+                                      )}
                                     </div>
                                     <div className="text-xs text-muted-foreground">
                                       {model.already_added

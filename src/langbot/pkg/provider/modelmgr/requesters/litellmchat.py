@@ -31,7 +31,7 @@ from litellm.llms.openai.openai import OpenAIChatCompletion
 from litellm.secret_managers.main import get_secret, get_secret_bool
 
 from .. import errors, reasoning, requester
-from . import minimax
+from . import minimax, web_tools
 from ....utils import httpclient, image
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
@@ -971,6 +971,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         }
 
         if model_type == 'llm':
+            # Scan hints are informational only. Requests opt in via extra_args.
+            for key in ('supports_web_search', 'supports_url_context'):
+                if self._safe_litellm_bool_helper(key, model_id):
+                    scanned_model[key] = True
             context_length = self._context_length_from_scan_payload(model_payload)
             if context_length is None:
                 context_length = self._safe_context_length(model_id)
@@ -1745,6 +1749,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     code='invalid_policy',
                 )
 
+        tools = []
         if funcs:
             tool_key = ('tools', id(funcs))
             if cache_preparation and tool_key in state.prepared:
@@ -1753,13 +1758,15 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 tools = copy.deepcopy(await self.ap.tool_mgr.generate_tools_for_openai(funcs))
                 if cache_preparation:
                     state.prepared[tool_key] = copy.deepcopy(tools)
-            if tools:
-                args['tools'] = tools
-                args.setdefault('tool_choice', 'auto')
-                # LangBot owns tool discovery and execution. LiteLLM 1.92+
-                # otherwise probes its optional MCP gateway for every tool call
-                # and imports proxy-only dependencies such as FastAPI.
-                args['_skip_mcp_handler'] = True
+
+        web_tools.validate(chat_provider, args, has_functions=bool(tools))
+        if tools:
+            args['tools'] = tools
+            args.setdefault('tool_choice', 'auto')
+            # LangBot owns tool discovery and execution. LiteLLM 1.92+
+            # otherwise probes its optional MCP gateway for every tool call
+            # and imports proxy-only dependencies such as FastAPI.
+            args['_skip_mcp_handler'] = True
 
         cache_family = reasoning_family
         if cache_family == 'openrouter':

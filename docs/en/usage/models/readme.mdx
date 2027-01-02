@@ -46,6 +46,21 @@ LocalAgent receives attachment references first and reads only selected images o
 Check tool permissions, stop old processes and back up the database before upgrading Core, WebUI and LocalAgent together. Startup removes `llm_models.abilities`. Downgrading restores empty lists. Restore the backup to recover previous values.
 </Note>
 
+#### Web search and URL reading
+
+The model scan lists web search and URL reading separately when LiteLLM reports support. Adding a model leaves both off. To enable either feature on **Google Gemini** (for example, Gemini 2.5 Pro), edit the model and add the corresponding entry under **Extra Parameters**.
+
+- For web search, set `web_search_options` to an **Object** with value `{}`. LiteLLM maps this shared option to Google Search.
+- To read links in the prompt, set `tools` to **JSON** with value `[{"url_context": {}}]`. This example uses Gemini's tool format. LiteLLM has no shared URL-reading option yet.
+
+You can use both entries together. To try URL reading alone, ask Gemini to summarize a public page that Google may retrieve. Remove the corresponding entry to turn a feature off.
+
+<Warning>
+Use a chat without function tools. On Gemini, conflicting functions or a forced tool choice cause an error before the request is sent. Remove the conflicting options or choose another chat.
+
+Enable Google Search only in integrations that can display the required search suggestions and comply with [Google's requirements](https://aistudio.google.com/docs/terms#grounding-with-google-search). LangBot's plain-text adapters do not render those suggestions.
+</Warning>
+
 ### Embedding Model
 
 Embedding models are used to compute vector representations of messages. If you need to use knowledge bases, please configure this model.

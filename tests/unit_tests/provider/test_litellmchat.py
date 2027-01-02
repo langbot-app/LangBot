@@ -680,6 +680,7 @@ async def test_scan_models_orders_chat_first_and_uses_provider_and_catalog_metad
                 {'id': 'moonshot-v1-128k'},
                 {'id': 'kimi-k2.6'},
                 {'id': 'custom', 'supports_image_in': True, 'context_length': 131072},
+                {'id': 'custom-web'},
             ]
         }
     )
@@ -694,6 +695,8 @@ async def test_scan_models_orders_chat_first_and_uses_provider_and_catalog_metad
         },
     )
     monkeypatch.setattr(litellm, 'model_cost', {})
+    monkeypatch.setattr(litellm, 'supports_web_search', lambda model, **kwargs: model in ('o3', 'custom-web'))
+    monkeypatch.setattr(litellm, 'supports_url_context', lambda model, **kwargs: model in ('custom', 'custom-web'))
 
     result = await adapter(base_url='https://gateway.test/v1', custom_llm_provider='openai').scan_models(
         api_key='test-key'
@@ -702,12 +705,14 @@ async def test_scan_models_orders_chat_first_and_uses_provider_and_catalog_metad
     assert str(request.url) == 'https://gateway.test/v1/models'
     assert request.headers['authorization'] == 'Bearer test-key'
     models = result['models']
-    assert len(models) == 7 and all(m['type'] == 'llm' for m in models[:5])
+    assert len(models) == 8 and all(m['type'] == 'llm' for m in models[:6])
     by_id = {m['id']: m for m in models}
     assert by_id['text-embedding-3-small']['type'] == 'embedding'
     assert by_id['bge-reranker-v2']['type'] == 'rerank'
     assert all(not {'abilities', 'llm_abilities'}.intersection(item) for item in models)
     assert by_id['gpt-4o']['context_length'] == 128000
+    assert {m['id'] for m in models if m.get('supports_web_search')} == {'o3', 'custom-web'}
+    assert {m['id'] for m in models if m.get('supports_url_context')} == {'custom', 'custom-web'}
     assert by_id['custom']['context_length'] == 131072
     assert by_id['moonshot-v1-128k']['context_length'] == 131072
 

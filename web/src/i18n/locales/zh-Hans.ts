@@ -1683,6 +1683,8 @@ const zhHans = {
       '当模型扫描接口与模型调用接口不是同一个地址时，在这里填写实际的模型列表接口。',
     apiKey: 'API Key',
     reasoningAbility: '思考能力',
+    webSearchAbility: '支持联网搜索',
+    urlContextAbility: '支持网址读取',
     reasoningLevel: '思考档位',
     reasoningLevels: {
       providerDefault: '使用供应商默认值',

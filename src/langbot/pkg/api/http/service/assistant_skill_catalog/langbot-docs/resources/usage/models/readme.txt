@@ -21,8 +21,17 @@ LocalAgent receives attachment references first and reads only selected images o
 #### Upgrading from manual model capability settings
 - **Reasoning levels**. Upgrading preserves saved levels. If you manually enabled reasoning for a custom alias and provider metadata cannot confirm a level such as `high`, the first call after upgrading can fail. Check the model and any overrides in pipelines, agents and workflow nodes before upgrading. Set unsupported levels to `provider_default` or use a recognized model name that supports the level. The same steps resolve the error after upgrading.
 - **Tool calls**. Some OpenAI-compatible services and older Ollama models reject requests containing `tools`. Review tool and knowledge base grants for the run. Remove unused grants or choose a model that accepts tool calls.
-- **PDFs and earlier images**. If native PDF support is unknown, use text mode or extract the text first in pipelines and plugins. Only LocalAgent retries once with text when the provider explicitly rejects a single identifiable native PDF before output starts. Text extraction loses images and layout. For host-managed models, images in earlier messages are removed from history sent to the model. Reattach images you need for follow-up questions.
+- **Native PDFs**. Manual settings no longer apply. If LiteLLM cannot confirm support, including for an unknown custom alias, LangBot rejects native input before sending the PDF. Only LocalAgent can retry automatically with text, once per run. For direct model calls from plugins and pipelines, extract text first if support is unclear. Extraction loses images and layout.
+- **Earlier images**. For host-managed models, images in earlier messages are removed from history sent to the model. Reattach images you need for follow-up questions.
 Check tool permissions, stop old processes and back up the database before upgrading Core, WebUI and LocalAgent together. Startup removes `llm_models.abilities`. Downgrading restores empty lists. Restore the backup to recover previous values.
+
+#### Web search and URL reading
+The model scan lists web search and URL reading separately when LiteLLM reports support. Adding a model leaves both off. To enable either feature on **Google Gemini** (for example, Gemini 2.5 Pro), edit the model and add the corresponding entry under **Extra Parameters**.
+- For web search, set `web_search_options` to an **Object** with value `{}`. LiteLLM maps this shared option to Google Search.
+- To read links in the prompt, set `tools` to **JSON** with value `[{"url_context": {}}]`. This example uses Gemini's tool format. LiteLLM has no shared URL-reading option yet.
+You can use both entries together. To try URL reading alone, ask Gemini to summarize a public page that Google may retrieve. Remove the corresponding entry to turn a feature off.
+Use a chat without function tools. On Gemini, conflicting functions or a forced tool choice cause an error before the request is sent. Remove the conflicting options or choose another chat.
+Enable Google Search only in integrations that can display the required search suggestions and comply with Google's requirements (https://aistudio.google.com/docs/terms#grounding-with-google-search). LangBot's plain-text adapters do not render those suggestions.
 
 ### Embedding Model
 Embedding models are used to compute vector representations of messages. If you need to use knowledge bases, please configure this model.

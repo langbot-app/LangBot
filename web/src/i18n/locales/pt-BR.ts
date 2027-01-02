@@ -1831,6 +1831,8 @@ const ptBR = {
       'Informe o endpoint real da lista de modelos quando a varredura de modelos não usar o mesmo endereço da invocação do modelo.',
     apiKey: 'Chave de API',
     reasoningAbility: 'Raciocínio',
+    webSearchAbility: 'Oferece pesquisa na web',
+    urlContextAbility: 'Permite ler URLs',
     reasoningLevel: 'Nível de raciocínio',
     reasoningLevels: {
       providerDefault: 'Usar o padrão do provedor',
