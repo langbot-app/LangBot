@@ -95,6 +95,16 @@ class QQOfficialEvent(dict):
         return self.get('member_openid') or self.get('openid') or ''
 
     @property
+    def attachment_items(self) -> list:
+        """Ordered native attachments, including events from older QQ clients."""
+        items = self.get('attachments')
+        if isinstance(items, list):
+            return items
+        if url := self.get('image_attachments'):
+            return [{'url': url, 'content_type': self.content_type or 'image'}]
+        return []
+
+    @property
     def attachments(self) -> str:
         """
         附件url

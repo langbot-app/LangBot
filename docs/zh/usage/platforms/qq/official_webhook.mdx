@@ -90,6 +90,10 @@ description: "通过 QQ 官方机器人 API（Webhook）接入 LangBot，在 QQ 
 
 QQ 的[文本交互文档](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/text-chain.html)声明普通文本也支持 At，但已有[适配器实测反馈](https://github.com/nonebot/adapter-qq/issues/220)及用户验收发现普通文本会原样显示标签。因此 LangBot 对普通文本群聊采用上述兼容处理。
 
+## 接收附件
+
+在私聊和群聊中，QQ Official Omni 按 QQ 事件里的顺序保留附件。两张图片会分别交给智能体，语音作为语音消息，视频和文档作为文件。你可以在正文里说明要比较哪几张图片。实际可用的附件类型和数量取决于 QQ 下发的数据。无法识别或地址无效的附件会显示为 `[QQ attachment unavailable]`，其余附件仍会处理。
+
 ## 发布方式
 
 进入 `首页` 的发布流程 ，按照流程进行机器人发布，上线。

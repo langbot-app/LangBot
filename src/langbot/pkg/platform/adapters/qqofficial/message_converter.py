@@ -6,7 +6,7 @@ import re
 
 from langbot.libs.qq_official_api.qqofficialevent import QQOfficialEvent
 from langbot.pkg.platform.qqofficial_faces import parse_qqofficial_face_components
-from langbot.pkg.utils import image
+from langbot.pkg.platform.adapters.qqofficial.attachments import qqofficial_attachments
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
@@ -113,14 +113,12 @@ class QQOfficialMessageConverter(abstract_platform_adapter.AbstractMessageConver
         if event.quoted_message:
             content = event.quoted_message['content']
             origin = parse_qqofficial_face_components(content) if content else []
-            for item in event.quoted_message['images']:
-                origin.append(await _image_component(item['url'], item['content_type']))
+            origin.extend(await qqofficial_attachments(event.quoted_message['images']))
             components.append(
                 platform_message.Quote(id=event.quoted_message['id'], origin=platform_message.MessageChain(origin))
             )
 
-        if event.attachments:
-            components.append(await _image_component(event.attachments, event.content_type))
+        components.extend(await qqofficial_attachments(event.attachment_items))
 
         if event.content:
             components.extend(parse_qqofficial_face_components(event.content))
@@ -129,14 +127,6 @@ class QQOfficialMessageConverter(abstract_platform_adapter.AbstractMessageConver
             components.append(platform_message.Unknown(text=f'[unsupported qqofficial event: {event.t or "unknown"}]'))
 
         return platform_message.MessageChain(components)
-
-
-async def _image_component(url: str, content_type: str) -> platform_message.Image:
-    try:
-        base64_url = await image.get_qq_official_image_base64(pic_url=url, content_type=content_type)
-    except Exception:
-        return platform_message.Image(url=url)
-    return platform_message.Image(url=url, base64=base64_url)
 
 
 def _parse_timestamp(value: str) -> datetime.datetime:

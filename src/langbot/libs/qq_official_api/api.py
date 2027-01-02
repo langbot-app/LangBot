@@ -389,16 +389,18 @@ class QQOfficialClient:
                                 content = content.replace(token, '')
                                 message_data['is_at_bot'] = True
                 message_data['content'] = content
-        attachments = d.get('attachments', [])
-        image_attachments = [attachment['url'] for attachment in attachments if await self.is_image(attachment)]
-        image_attachments_type = [
-            attachment['content_type'] for attachment in attachments if await self.is_image(attachment)
-        ]
-        if image_attachments:
-            message_data['image_attachments'] = image_attachments[0]
-            message_data['content_type'] = image_attachments_type[0]
-        else:
-            message_data['image_attachments'] = None
+        attachments = d.get('attachments')
+        message_data['attachments'] = attachments if isinstance(attachments, list) else []
+        # Retain the original scalar fields for plugins reading the native event.
+        message_data['image_attachments'] = None
+        for item in message_data['attachments']:
+            if not isinstance(item, dict) or not isinstance(item.get('url'), str):
+                continue
+            mime = item.get('content_type')
+            if isinstance(mime, str) and mime.lower().startswith('image/') and item['url']:
+                message_data['image_attachments'] = item['url']
+                message_data['content_type'] = mime
+                break
 
         quoted = self._parse_quoted_message(d)
         if quoted:
@@ -417,18 +419,14 @@ class QQOfficialClient:
             return None
         content = original.get('content')
         images = []
-        for attachment in original.get('attachments') or []:
-            if not isinstance(attachment, dict) or not attachment.get('url'):
+        attachments = original.get('attachments')
+        for attachment in attachments if isinstance(attachments, list) else []:
+            if not isinstance(attachment, dict):
                 continue
-            content_type = str(attachment.get('content_type') or '')
-            if content_type.startswith('image/'):
-                url = attachment['url']
-                images.append(
-                    {
-                        'url': url if url.startswith(('https://', 'http://')) else f'https://{url}',
-                        'content_type': content_type,
-                    }
-                )
+            content_type = attachment.get('content_type')
+            if isinstance(content_type, str) and content_type.lower().startswith('image/'):
+                # Use the same URL normalization and validation as the current message.
+                images.append({'url': attachment.get('url'), 'content_type': content_type})
         if not images and not (isinstance(content, str) and content.strip()):
             return None
         return {
@@ -436,11 +434,6 @@ class QQOfficialClient:
             'content': content if isinstance(content, str) else '',
             'images': images,
         }
-
-    async def is_image(self, attachment: dict) -> bool:
-        """判断是否为图片附件"""
-        content_type = attachment.get('content_type', '')
-        return content_type.startswith('image/')
 
     def allocate_msg_seq(self) -> int:
         """Reserve a sequence for a new outgoing message, including a stream."""

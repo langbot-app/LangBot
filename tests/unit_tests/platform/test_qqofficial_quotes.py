@@ -47,9 +47,9 @@ async def convert(monkeypatch, data, event_type='GROUP_AT_MESSAGE_CREATE', downl
         return DATA_URL
 
     monkeypatch.setattr(image, 'get_qq_official_image_base64', download)
+    monkeypatch.setattr('socket.getaddrinfo', lambda *_: [(0, 0, 0, '', ('8.8.8.8', 443))])
     client = SimpleNamespace(
         app_id='fixture-app',
-        is_image=lambda attachment: QQOfficialClient.is_image(None, attachment),
         _parse_quoted_message=QQOfficialClient._parse_quoted_message,
     )
     parsed = await QQOfficialClient.get_message(client, {'t': event_type, 'id': 'event-one', 'd': data})
@@ -77,6 +77,28 @@ async def test_quoted_text_and_images_reach_the_runner_input(monkeypatch, event_
     assert len(rendered.media) == 2
     # Trigger rules and commands only see what the sender wrote.
     assert rendered.plain_text == ' configure this for me'
+
+
+async def test_quoted_images_stay_separate_from_current_attachments(monkeypatch):
+    data = payload(
+        attachments=[
+            {'content_type': 'file', 'filename': 'report.pdf', 'url': 'https://qq.example/report.pdf'},
+            {'content_type': 'image/png', 'url': 'https://qq.example/current.png'},
+        ]
+    )
+    quoted = data['msg_elements'][0]['attachments']
+    quoted[1]['url'] = '//qq.example/two.png'
+    quoted.insert(1, {'content_type': 'image/png', 'url': 42})
+    chain = await convert(monkeypatch, data, 'GROUP_MESSAGE_CREATE')
+    assert '[QQ attachment unavailable]' in str(chain[1].origin)
+    assert [type(item) for item in chain] == [message.Source, message.Quote, message.File, message.Image, message.Plain]
+    assert [item.url for item in chain[1].origin if isinstance(item, message.Image)] == [
+        'https://qq.example/one.png',
+        'https://qq.example/two.png',
+    ]
+    assert chain[2].name == 'report.pdf'
+    assert chain[3].url == 'https://qq.example/current.png'
+    assert chain[4].text == data['content']
 
 
 async def test_quoted_image_without_text_survives_a_failed_download(monkeypatch):
