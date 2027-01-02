@@ -660,10 +660,13 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         await self.logger.info('Telegram adapter running')
 
     async def kill(self) -> bool:
+        # Stop polling on its own condition: the caller may cancel application.stop() while a handler
+        # is still busy, and the next call must not leave the updater running behind it.
+        updater = self.application.updater
+        if updater is not None and updater.running:
+            await updater.stop()
         if self.application.running:
             await self.application.stop()
-            if self.application.updater:
-                await self.application.updater.stop()
             await self.logger.info('Telegram adapter stopped')
         await self.application.shutdown()
         self.msg_stream_id.clear()
