@@ -9,9 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import create_async_engine
+from tests.utils.sqlite_template import create_template_async_engine
 
-from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.utils.execution_lease import OWNER_ID
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
@@ -29,11 +28,10 @@ async def _artifact_store(tmp_path):
 
     async def attach(ap, context):
         nonlocal store_count
-        engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / f"artifacts-{store_count}.db"}')
+        engine = create_template_async_engine(tmp_path / f'artifacts-{store_count}.db')
         store_count += 1
         cleanup.push_async_callback(engine.dispose)
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
             await connection.execute(
                 sa.insert(Workspace).values(
                     uuid=context.workspace_uuid,

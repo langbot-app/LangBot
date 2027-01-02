@@ -29,16 +29,14 @@ from langbot.pkg.core.taskmgr import AsyncTaskManager
 
 @pytest.fixture
 async def clean_agent_state(tmp_path):
-    from sqlalchemy.ext.asyncio import create_async_engine
-    from langbot.pkg.entity.persistence.base import Base
     from langbot.pkg.agent.runner.persistent_state_store import reset_persistent_state_store
 
     registry = get_session_registry()
     reset_persistent_state_store()
+    from tests.utils.sqlite_template import create_template_async_engine
+
     # Recovery reads and the background worker must not share one in-memory connection.
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "lifecycle.sqlite"}')
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    engine = create_template_async_engine(tmp_path / 'lifecycle.sqlite')
     try:
         yield engine
     finally:

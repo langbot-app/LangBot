@@ -8,8 +8,7 @@ import types
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.engine import URL
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.persistent_state_store import reset_persistent_state_store
@@ -276,7 +275,6 @@ def make_query():
 @pytest.fixture(autouse=True)
 async def clean_agent_state(tmp_path):
     """Reset all singleton stores and create a test database engine."""
-    from langbot.pkg.entity.persistence.base import Base
 
     reset_persistent_state_store()
     registry = get_session_registry()
@@ -287,10 +285,9 @@ async def clean_agent_state(tmp_path):
     # When a tight deadline cancels an aiosqlite write mid-flight, SQLAlchemy
     # invalidates the connection; a fresh :memory: connection loses all tables,
     # causing follow-up _finalize_run() writes to fail with "no such table".
-    test_engine = create_async_engine(URL.create('sqlite+aiosqlite', database=str(tmp_path / 'orchestrator_test.db')))
+    from tests.utils.sqlite_template import create_template_async_engine
 
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    test_engine = create_template_async_engine(tmp_path / 'orchestrator_test.db')
 
     yield test_engine
 

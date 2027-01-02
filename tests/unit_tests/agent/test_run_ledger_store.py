@@ -17,7 +17,6 @@ from langbot.pkg.agent.runner.interaction_store import InteractionStore
 from langbot.pkg.agent.runner.run_ledger_store import INTERRUPTED_REASON, RunLedgerStore, _epoch_to_datetime
 from langbot.pkg.agent.runner.transcript_store import TranscriptStore
 from langbot.pkg.entity.persistence.agent_run import AgentRun
-from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.persistence.write_admission import enable_sqlite_write_queue
 
 
@@ -38,13 +37,13 @@ def test_epoch_to_datetime_ignores_invalid_timestamp(value):
 
 @pytest.fixture(params=[False, True], ids=['unqueued', 'queued'])
 async def db_engine(tmp_path, request):
+    from tests.utils.sqlite_template import create_template_async_engine
+
     db_path = tmp_path / 'run_ledger_store.db'
-    engine = create_async_engine(f'sqlite+aiosqlite:///{db_path}', echo=False)
+    engine = create_template_async_engine(db_path, echo=False)
 
     if request.param:
         enable_sqlite_write_queue(engine)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
 
     yield engine
 
