@@ -537,6 +537,31 @@ class AgentRunOrchestrator:
         finalized: dict[str, typing.Any] | None = None
         execution_outcome = 'unknown'
         execution_error = ''
+
+        async def record_auto_reply(chain, succeeded: bool):
+            from ...persistence.session_summary_contract import monitoring_session_id_from_conversation
+
+            service = getattr(self.ap, 'monitoring_service', None)
+            if service is None or event.source != 'platform' or not event.bot_id:
+                return
+            actor_id = event.actor.actor_id if event.actor else None
+            variables = execution_query.variables or {}
+            await service.record_message(
+                execution_context,
+                bot_id=event.bot_id,
+                bot_name=variables.get('_monitoring_bot_name') or event.bot_id,
+                pipeline_id=binding.processor_id or '',
+                pipeline_name=variables.get('_monitoring_pipeline_name') or binding.runner_id,
+                session_id=monitoring_session_id_from_conversation(event.conversation_id, actor_id),
+                message_content=chain.model_dump(mode='json'),
+                role='assistant',
+                status='success' if succeeded else 'error',
+                level='info' if succeeded else 'error',
+                event_id=event.event_id,
+                run_id=run_id,
+                parent_message_id=run_id,
+            )
+
         auto_reply_enabled = (
             binding.processor_type == 'agent'
             and binding.delivery_policy.enable_reply
@@ -819,7 +844,8 @@ class AgentRunOrchestrator:
                                         stream_id=auto_reply_stream_id,
                                         operation='finish',
                                         text=auto_reply_stream_text,
-                                    )
+                                    ),
+                                    on_delivery=record_auto_reply,
                                 )
                             auto_reply_prefix = auto_reply_cumulative_text
                             auto_reply_stream_id = uuid4()
@@ -971,7 +997,8 @@ class AgentRunOrchestrator:
                                                 stream_id=auto_reply_stream_id,
                                                 operation='finish',
                                                 text=reply_text,
-                                            )
+                                            ),
+                                            on_delivery=record_auto_reply,
                                         )
                                 auto_reply_stream_id = uuid4()
                                 auto_reply_stream_text = ''
@@ -986,7 +1013,8 @@ class AgentRunOrchestrator:
                                     stream_id=auto_reply_stream_id,
                                     operation='finish',
                                     text=auto_reply_stream_text,
-                                )
+                                ),
+                                on_delivery=record_auto_reply,
                             )
                             auto_reply_stream_open = False
 

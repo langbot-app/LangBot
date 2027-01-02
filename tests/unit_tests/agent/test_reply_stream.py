@@ -2,6 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -145,6 +146,35 @@ async def test_agent_output_hooks_and_policy_follow_actual_delivery(native):
     assert receipts == [('workspace', 'turn', sorted(actions, key=lambda action: action['kind']))]
 
 
+@pytest.mark.parametrize('suppressed', [True, False])
+async def test_buffered_receipt_follows_plugin_rewrite_or_suppression(suppressed):
+    app = make_app()
+    query = await enqueue(app)
+
+    async def respond(event, selected):
+        ctx = EventContext.from_event(event)
+        if suppressed:
+            ctx.prevent_default()
+        else:
+            ctx.event.reply_message_chain = text_chain('public reply')
+        return ctx
+
+    app.plugin_connector = SimpleNamespace(emit_event=respond)
+    (await app.message_policy_mgr.neutral_runtime()).attach(query)
+    platform = Platform(False)
+    host = session(platform, query.message_event, query=query)
+    record = AsyncMock()
+    await host.apply(request(uuid4(), 'finish', 'draft'), on_delivery=record)
+    await host.close()
+    if suppressed:
+        assert not platform.get_outbound_messages()
+        record.assert_not_awaited()
+    else:
+        [reply] = platform.get_outbound_messages()
+        assert str(reply['message']) == 'public reply'
+        record.assert_awaited_once_with(reply['message'], True)
+
+
 async def test_neutral_agent_reply_preserves_message():
     app = make_app()
     query = await enqueue(app)
@@ -254,12 +284,15 @@ async def test_unavailable_stream_never_reaches_the_host(allowed, advertised):
 async def test_empty_stream_duplicate_finish_and_late_updates():
     platform = Platform(False)
     host = session(platform, incoming())
-    await host.apply(request(uuid4(), 'finish', ''))
+    record = AsyncMock(side_effect=RuntimeError('monitor unavailable'))
+    await host.apply(request(uuid4(), 'finish', ''), on_delivery=record)
     assert not platform.get_outbound_messages()
     key = uuid4()
-    await host.apply(request(key))
-    first = await host.apply(request(key, 'finish'))
-    assert await host.apply(request(key, 'finish')) == first
+    await host.apply(request(key), on_delivery=record)
+    record.assert_not_awaited()
+    first = await host.apply(request(key, 'finish'), on_delivery=record)
+    assert await host.apply(request(key, 'finish'), on_delivery=record) == first
+    record.assert_awaited_once_with(text_chain('hello'), True)
     with pytest.raises(ValueError, match='closed'):
         await host.apply(request(key))
     await host.close()
@@ -277,10 +310,12 @@ async def test_uncertain_final_send_is_not_retried_by_finish_or_cleanup():
     platform = LostAcknowledgement(False)
     host = session(platform, incoming())
     key = uuid4()
+    record = AsyncMock()
     with pytest.raises(TimeoutError):
-        await host.apply(request(key, 'finish'))
+        await host.apply(request(key, 'finish'), on_delivery=record)
     with pytest.raises(ValueError, match='closed'):
-        await host.apply(request(key, 'finish'))
+        await host.apply(request(key, 'finish'), on_delivery=record)
+    record.assert_awaited_once_with(text_chain('hello'), False)
     await host.close()
     assert [str(m['message']) for m in platform.get_outbound_messages()] == ['hello']
 

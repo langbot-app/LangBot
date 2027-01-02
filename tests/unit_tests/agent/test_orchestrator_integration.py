@@ -1827,6 +1827,13 @@ def _direct_reply_frames(tool_name):
 async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_reply(
     clean_agent_state, tool_name, blocks
 ):
+    import json
+
+    import sqlalchemy as sa
+
+    from langbot.pkg.api.http.service.monitoring import MonitoringService
+    from langbot.pkg.entity.persistence.monitoring import MonitoringMessage
+    from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
     from langbot.pkg.agent.runner.host_models import (
         AgentBinding,
         AgentEventEnvelope,
@@ -1847,7 +1854,14 @@ async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_
         ]
     )
     connector = FakePluginConnector(results=results)
-    orchestrator = AgentRunOrchestrator(FakeApplication(connector, clean_agent_state), FakeRegistry(make_descriptor()))
+    app = FakeApplication(connector, clean_agent_state)
+
+    def tenant_write_uow(workspace, **kwargs):
+        return TenantUnitOfWork(clean_agent_state, workspace)
+
+    app.persistence_mgr.tenant_write_uow = tenant_write_uow
+    app.monitoring_service = MonitoringService(app)
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
     adapter = types.SimpleNamespace(
         is_stream_output_supported=AsyncMock(return_value=tool_name is not None),
         create_message_card=AsyncMock(return_value=True),
@@ -1901,6 +1915,16 @@ async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_
             },
         )
     ]
+
+    # Only automatic platform deliveries belong here. The explicit reply tool owns its own record.
+    async with clean_agent_state.connect() as connection:
+        rows = (await connection.execute(sa.select(MonitoringMessage).order_by(MonitoringMessage.timestamp))).all()
+    expected = {'event_reply': [], 'present_interactive_card': ['Before', 'After'], None: ['After']}
+    assert [json.loads(row.message_content)[0]['text'] for row in rows] == expected[tool_name]
+    for row in rows:
+        assert (row.role, row.status, row.session_id) == ('assistant', 'success', event.conversation_id)
+        assert (row.workspace_uuid, row.bot_id) == (TEST_CONTEXT.workspace_uuid, event.bot_id)
+        assert (row.event_id, row.run_id) == (event.event_id, connector.contexts[0]['run_id'])
 
     if tool_name is None:
         from langbot.pkg.agent.runner.transcript_store import TranscriptStore
