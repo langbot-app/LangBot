@@ -16,7 +16,7 @@ The KOOK adapter only needs a bot token; LangBot connects out to KOOK.
 ## 1. Add the DeepSeek model
 1. Create an API key in the DeepSeek console.
 2. In LangBot, open **Models**, add an LLM model with the provider set to DeepSeek and request URL `https://api.deepseek.com`, then paste the API key and the model ID.
-3. Enable **Tool Use** if the model supports function calling; MCP tools, Skills and the sandbox need it.
+3. For MCP, Skills and sandbox tools, choose a model that supports tool calls and grant the Agent access.
 4. Typical model IDs are `deepseek-chat` and `deepseek-reasoner`; check DeepSeek's documentation for the current list.
 
 ## 2. Create a Chat

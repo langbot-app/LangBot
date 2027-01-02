@@ -47,7 +47,7 @@ As a sandbox member, message the bot in a private chat or @mention it in a sandb
 
 ## Troubleshooting
 
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - Saving the request address fails: the domain is not reachable over HTTPS or the path does not end with `/bots/<bot id>`.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.
 

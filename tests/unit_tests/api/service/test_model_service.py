@@ -8,7 +8,8 @@ import sqlalchemy as sa
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.service.model import LLMModelsService, RerankModelsService
-from langbot.pkg.entity.persistence.model import ModelProvider
+from langbot.pkg.entity.persistence.model import CodexCredential, ModelProvider
+from langbot.pkg.provider.modelmgr.requesters.codex import CodexRequester
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 from tests.unit_tests.api.service.model_catalog import CTX, FAMILIES, LocalRequester, model_catalog  # noqa: F401
 
@@ -137,6 +138,7 @@ async def test_chat_edits_preserve_model_identity_and_context_window_in_storage_
     runtime = catalog.model_mgr.get_model_by_uuid
     assert (await runtime(CTX, key)).model_entity.context_length == 128000
     (listed,) = await service.get_llm_models(CTX)
+    assert not {'abilities', 'llm_abilities'} & listed.keys()
     assert (listed['provider']['name'], listed['context_length']) == ('example.invalid', 128000)
     await service.update_llm_model(CTX, key, {'context_length': 64000, 'extra_args': {'temperature': 0.4}})
     # A single-model lookup can repopulate a missing entry from storage and hide a bad publication.
@@ -172,7 +174,7 @@ async def test_reasoning_is_validated_against_the_requester_and_returned_to_the_
         def get_reasoning_capabilities(self, model):
             return {'supported': True, 'levels': ['provider_default', 'high'], 'source': 'litellm'}
 
-    data = {'name': 'Chat', 'abilities': ['reasoning'], 'reasoning_config': {'level': 'high'}}
+    data = {'name': 'Chat', 'reasoning_config': {'level': 'high'}}
     basic = await provider(catalog)
     with pytest.raises(ValueError, match='Available levels: provider_default'):
         await create_chat(catalog, {**data, 'provider_uuid': basic})
@@ -189,6 +191,64 @@ async def test_reasoning_is_validated_against_the_requester_and_returned_to_the_
         'levels': ['provider_default', 'high'],
         'source': 'litellm',
     }
+
+
+async def test_codex_editor_and_runtime_see_scans_from_another_worker(catalog):
+    catalog.model_mgr.requester_components.append(
+        SimpleNamespace(metadata=SimpleNamespace(name='openai-codex'), spec={})
+    )
+    catalog.model_mgr.requester_dict['openai-codex'] = CodexRequester
+    service = LLMModelsService(catalog)
+    key = await catalog.provider_service.create_provider(CTX, {'name': 'Codex', 'requester': 'openai-codex'})
+    other = await catalog.provider_service.create_provider(CTX, {'name': 'Other', 'requester': 'openai-codex'})
+
+    async def publish(levels):
+        await catalog.persistence_mgr.execute_async(
+            sa.update(CodexCredential)
+            .where(CodexCredential.provider_uuid == key)
+            .values(payload={'reasoning_levels': {'example': levels}})
+        )
+
+    await publish(['disabled', 'medium'])
+    fields = {'name': 'example', 'provider_uuid': key}
+    model_id = await create_chat(catalog, {**fields, 'reasoning_config': {'level': 'disabled'}})
+    peer_id = await create_chat(catalog, {**fields, 'provider_uuid': other})
+    assert (await service.get_llm_model(CTX, model_id))['reasoning_capabilities']['levels'] == [
+        'provider_default',
+        'disabled',
+        'medium',
+    ]
+    await publish([])
+    current = await catalog.model_mgr.get_model_by_uuid(CTX, model_id)
+    assert current.provider.requester.get_reasoning_capabilities(current)['supported'] is False
+    listed = {m['uuid']: m['reasoning_capabilities'] for m in await service.get_llm_models(CTX)}
+    assert listed[model_id]['supported'] is False
+    assert listed[peer_id]['supported'] is True
+    with pytest.raises(ValueError, match='not supported'):
+        await service.update_llm_model(CTX, model_id, {'reasoning_config': {'level': 'medium'}})
+
+
+@pytest.mark.parametrize('original,invalid', [(1024, 1024.0), (1, True)])
+async def test_budget_type_is_checked_even_when_the_value_compares_equal(catalog, original, invalid):
+    class BudgetRequester(LocalRequester):
+        def get_reasoning_capabilities(self, model):
+            return {'supported': True, 'budget_tokens': {'min': 1, 'max': 32768}}
+
+    catalog.model_mgr.requester_dict['local'] = BudgetRequester
+    service = LLMModelsService(catalog)
+    config = {'level': 'enabled', 'budget_tokens': original}
+    key = await create_chat(
+        catalog, {'name': 'Chat', 'provider_uuid': await provider(catalog), 'reasoning_config': config}
+    )
+    with pytest.raises(ValueError, match='budget_tokens must be a positive integer'):
+        await service.update_llm_model(CTX, key, {'reasoning_config': {**config, 'budget_tokens': invalid}})
+
+    (listed,) = await service.get_llm_models(CTX)
+    assert listed['reasoning_config'] == config
+    assert type(listed['reasoning_config']['budget_tokens']) is int
+    assert (await service.get_llm_model(CTX, key))['reasoning_config'] == config
+    await service.update_llm_model(CTX, key, {'reasoning_config': {'level': 'provider_default'}})
+    assert (await service.get_llm_model(CTX, key))['reasoning_config'] == {'level': 'provider_default'}
 
 
 async def test_manifest_restricts_new_models_to_supported_families(catalog):

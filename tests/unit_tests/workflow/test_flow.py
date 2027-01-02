@@ -413,7 +413,7 @@ def test_branches_may_merge_and_variables_of_one_branch_may_be_empty():
     'config,answer,expected,level,removes',
     [
         ({}, '<think>a</think>b', '<think>a</think>b', None, False),
-        ({'reasoning': 'provider_default'}, 'b', 'b', None, False),
+        ({'reasoning': 'provider_default'}, 'b', 'b', 'provider_default', False),
         ({'remove_think': True, 'reasoning': 'high'}, '<think>a</think>\nb', 'b', 'high', True),
     ],
 )

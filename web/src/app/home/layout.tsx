@@ -75,6 +75,7 @@ const HOME_TITLE_KEYS: { match: (path: string) => boolean; key: string }[] = [
   { match: (p) => p.startsWith('/home/schedules'), key: 'schedules.title' },
   { match: (p) => p.startsWith('/home/bots'), key: 'bots.title' },
   { match: (p) => p.startsWith('/home/agents'), key: 'agents.title' },
+  { match: (p) => p.startsWith('/home/runtimes'), key: 'runtimeMachines.tab' },
   { match: (p) => p.startsWith('/home/pipelines'), key: 'pipelines.title' },
   { match: (p) => p.startsWith('/home/use-prompt'), key: 'usePrompt.title' },
   {
@@ -118,9 +119,8 @@ export default function HomeLayout({
   // selector and therefore returns the selected Workspace's wizard metadata.
   useEffect(() => {
     let cancelled = false;
-    // A "use this prompt" link from LangBot Space must survive the login
-    // redirect, so remember it until a Workspace is ready (LANG-787).
-    rememberDeepLink(location.pathname, location.search);
+    // Preserve the intended destination through sign-in and Workspace selection.
+    rememberDeepLink(location.pathname, location.search, location.hash);
     // Links in Workspace emails carry ?workspace=<uuid> to open that Workspace.
     const linkParams = new URLSearchParams(location.search);
     const linkedWorkspaceUuid = linkParams.get('workspace')?.trim() || '';
@@ -155,7 +155,17 @@ export default function HomeLayout({
         return true;
       })
       .then((ready) => {
-        if (!cancelled && ready) setIdentityReady(true);
+        if (cancelled || !ready) return;
+        // Resolve a pending destination before the sidebar can choose its
+        // default page. This also covers login followed by Workspace selection.
+        if (systemInfo?.wizard_status !== 'none') {
+          const pending = consumeDeepLink(location.pathname, location.hash);
+          if (pending) {
+            navigate(pending, { replace: true });
+            return;
+          }
+        }
+        setIdentityReady(true);
       })
       .catch(() => {
         if (!cancelled) navigate('/login', { replace: true });
@@ -163,7 +173,7 @@ export default function HomeLayout({
     return () => {
       cancelled = true;
     };
-  }, [location.pathname, location.search, navigate]);
+  }, [location.pathname, location.search, location.hash, navigate]);
 
   // A read-only member may view resources but must not enter mutation-only
   // routes. The backend remains the authoritative authorization boundary.
@@ -191,12 +201,6 @@ export default function HomeLayout({
     location.search,
     navigate,
   ]);
-
-  useEffect(() => {
-    if (!identityReady || systemInfo?.wizard_status === 'none') return;
-    const pending = consumeDeepLink(location.pathname);
-    if (pending) navigate(pending, { replace: true });
-  }, [identityReady, location.pathname, navigate]);
 
   // Auto-redirect only after the Workspace bootstrap above has loaded the
   // selected Workspace's wizard state.

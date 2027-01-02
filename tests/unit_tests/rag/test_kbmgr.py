@@ -1,1089 +1,501 @@
-"""Tests for Workspace-scoped RAG manager and runtime knowledge bases."""
+"""Exercise the knowledge manager against SQLite and a local Knowledge Engine."""
 
 from __future__ import annotations
-from contextlib import asynccontextmanager, nullcontext
 
 import asyncio
-import dataclasses
+from dataclasses import replace
 import random
 import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
 import pytest
+import sqlalchemy as sa
 
-from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.entity.persistence.rag import KnowledgeBase
+from langbot.pkg.core.taskmgr import TaskContext
+from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
+from langbot.pkg.entity.persistence.rag import File, KnowledgeBase
+from langbot.pkg.persistence.mgr import PersistenceMode
 from langbot.pkg.plugin.errors import PluginNotInstalledError
 from langbot.pkg.rag.knowledge import document_images
-from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
+from langbot.pkg.rag.knowledge.kbmgr import RuntimeKnowledgeBase
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+from langbot.pkg.workspace.startup import StartupData
 from langbot.pkg.workspace.entities import WorkspaceExecutionBinding
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
+from tests.utils.knowledge_service import CONTEXT as A, ENGINE, KnowledgeEngines, knowledge_service
+
+B = replace(A, workspace_uuid='00000000-0000-0000-0000-00000000000b')
 
 
-CONTEXT_A = ExecutionContext(
-    instance_uuid='instance-a',
-    workspace_uuid='workspace-a',
-    placement_generation=5,
-)
-CONTEXT_B = ExecutionContext(
-    instance_uuid='instance-a',
-    workspace_uuid='workspace-b',
-    placement_generation=5,
-)
+class Engines(KnowledgeEngines):
+    """The plugin owns collection callbacks and receives the final retrieval request."""
 
+    def __init__(self):
+        super().__init__()
+        self.deleted = []
+        self.removed_files = []
+        self.ingested = []
+        self.requests = []
+        self.delete_error = None
 
-class _Result:
-    def __init__(self, rows=(), *, first=None):
-        self.rows = list(rows)
-        self._first = first
+    async def rag_on_kb_delete(self, plugin, key):
+        self.deleted.append((plugin, key))
+        if self.delete_error:
+            raise self.delete_error
 
-    def all(self):
-        return self.rows
-
-    def first(self):
-        return self._first
-
-
-def _entity(*, kb_uuid='kb-a', workspace_uuid='workspace-a', plugin_id='author/engine'):
-    return KnowledgeBase(
-        uuid=kb_uuid,
-        workspace_uuid=workspace_uuid,
-        name='Test KB',
-        description='description',
-        knowledge_engine_plugin_id=plugin_id,
-        collection_id=kb_uuid,
-        creation_settings={},
-        retrieval_settings={},
-        initialized=True,
-    )
-
-
-@asynccontextmanager
-async def _tenant_uow(workspace_uuid):
-    yield SimpleNamespace(execute=AsyncMock())
-
-
-def _app():
-    return SimpleNamespace(
-        logger=Mock(),
-        persistence_mgr=SimpleNamespace(
-            tenant_uow=_tenant_uow,
-            execute_async=AsyncMock(return_value=_Result()),
-            serialize_model=Mock(
-                side_effect=lambda _model, row: {
-                    'uuid': row.uuid,
-                    'workspace_uuid': row.workspace_uuid,
-                    'name': row.name,
-                    'description': row.description,
-                    'knowledge_engine_plugin_id': row.knowledge_engine_plugin_id,
-                    'collection_id': row.collection_id,
-                    'creation_settings': row.creation_settings,
-                    'retrieval_settings': row.retrieval_settings,
-                    'initialized': row.initialized,
+    async def call_rag_retrieve(self, plugin, request, *, context):
+        self.requests.append((context, plugin, request))
+        return {
+            'results': [
+                {
+                    'id': request['query'],
+                    'content': [{'type': 'text', 'text': 'hello'}],
+                    'metadata': request['retrieval_settings'],
+                    'distance': 0.2,
                 }
-            ),
-        ),
-        plugin_connector=SimpleNamespace(
-            is_enable_plugin=True,
-            require_workspace_context=AsyncMock(side_effect=lambda context: context),
-            list_knowledge_engines=AsyncMock(
-                return_value=[
-                    {
-                        'plugin_id': 'author/engine',
-                        'name': {'en_US': 'Engine'},
-                        'capabilities': ['doc_ingestion'],
-                    }
-                ]
-            ),
-            rag_on_kb_create=AsyncMock(),
-            rag_on_kb_delete=AsyncMock(),
-            call_rag_ingest=AsyncMock(return_value={'status': 'success'}),
-            call_rag_retrieve=AsyncMock(return_value={'results': []}),
-            call_rag_delete_document=AsyncMock(return_value=True),
-        ),
-        workspace_service=SimpleNamespace(
-            get_execution_binding=AsyncMock(
-                side_effect=lambda workspace_uuid, **_kwargs: SimpleNamespace(
-                    instance_uuid='instance-a',
-                    workspace_uuid=workspace_uuid,
-                    placement_generation=5,
-                )
-            )
-        ),
-        storage_mgr=SimpleNamespace(storage_provider=AsyncMock()),
-        task_mgr=SimpleNamespace(create_user_task=Mock(return_value=SimpleNamespace(id='task-a'))),
+            ]
+        }
+
+    async def call_rag_delete_document(self, plugin, document, kb):
+        self.removed_files.append((plugin, document, kb))
+        return True
+
+    async def call_rag_ingest(self, plugin, request):
+        self.ingested.append((plugin, request))
+        return {'status': 'completed', 'document_id': request['file_object']['metadata']['document_id']}
+
+
+@pytest.fixture
+async def app():
+    async with knowledge_service() as service:
+        app = service.ap
+        app.plugin_connector = Engines()
+        app.purged = []
+
+        async def purge(context, key):
+            app.purged.append((context, key))
+
+        async def binding(workspace_uuid, *, expected_generation=A.placement_generation):
+            return replace(A, workspace_uuid=workspace_uuid, placement_generation=expected_generation)
+
+        app.vector_db_mgr.delete_collection = purge
+        app.workspace_service.get_execution_binding = binding
+        yield app
+
+
+async def create(app, context=A, *, engine=ENGINE, config=None, **kwargs):
+    return await app.rag_mgr.create_knowledge_base(context, 'Manual', engine, config or {}, **kwargs)
+
+
+async def add_file(app, key, *, status='completed', **values):
+    await app.persistence_mgr.execute_async(
+        sa.insert(File).values(
+            uuid='doc',
+            workspace_uuid=A.workspace_uuid,
+            kb_id=key,
+            file_name='doc.md',
+            extension='md',
+            status=status,
+            **values,
+        )
     )
 
 
-@pytest.mark.asyncio
-async def test_create_binds_workspace_and_uses_tuple_runtime_key():
-    app = _app()
-    manager = RAGManager(app)
-
-    kb = await manager.create_knowledge_base(
-        CONTEXT_A,
-        name='Created',
-        knowledge_engine_plugin_id='author/engine',
-        creation_settings={'model': 'embedding-a'},
-    )
-
-    assert kb.workspace_uuid == 'workspace-a'
-    assert kb.retrieval_mode == 'legacy'
-    assert ('workspace-a', kb.uuid) in manager.knowledge_bases
-    app.plugin_connector.rag_on_kb_create.assert_awaited_once_with(
-        'author/engine',
-        kb.uuid,
-        {'model': 'embedding-a'},
-    )
+async def file_status(app):
+    async with app.persistence_mgr.get_db_engine().connect() as con:
+        return (await con.execute(sa.select(File.status).where(File.uuid == 'doc'))).scalar_one_or_none()
 
 
-@pytest.mark.asyncio
-async def test_create_draft_persists_without_loading_or_notifying_plugin():
-    app = _app()
-    manager = RAGManager(app)
+async def test_ready_and_draft_lifecycle_across_workspaces_and_restart(app):
+    manager = app.rag_mgr
+    engine = app.plugin_connector
+    first = await create(app, config={'model': 'one'})
+    draft = await create(app, initialize=False)
+    second = await create(app, B)
+    assert first.workspace_uuid == A.workspace_uuid and first.retrieval_mode == 'legacy'
+    assert first.creation_settings == {'model': 'one'} and first.retrieval_settings == {}
+    assert not (await manager.get_knowledge_base_details(A, draft.uuid))['initialized']
+    assert {row['uuid'] for row in await manager.get_all_knowledge_base_details(A)} == {first.uuid, draft.uuid}
+    assert await manager.get_knowledge_base_details(B, first.uuid) is None
+    assert await manager.get_knowledge_base_by_uuid(A, draft.uuid) is None
+    await manager.remove_knowledge_base_from_runtime(B, first.uuid)
+    assert await manager.get_knowledge_base_by_uuid(B, first.uuid) is None
+    assert await manager.get_knowledge_base_by_uuid(A, first.uuid) is not None
 
-    kb = await manager.create_knowledge_base(
-        CONTEXT_A,
-        name='Draft',
-        knowledge_engine_plugin_id='author/engine',
-        creation_settings={},
-        initialize=False,
-    )
+    await manager.initialize()
+    for context, key in [(A, first.uuid), (B, second.uuid)]:
+        runtime = await manager.get_knowledge_base_by_uuid(context, key)
+        assert (runtime.get_uuid(), runtime.get_name(), runtime.get_knowledge_engine_plugin_id()) == (
+            key,
+            'Manual',
+            ENGINE,
+        )
+    assert engine.created == [(ENGINE, first.uuid, {'model': 'one'}), (ENGINE, second.uuid, {})]
+    assert await manager.get_knowledge_base_by_uuid(A, draft.uuid) is None
+    await manager.delete_knowledge_base(A, draft.uuid)
+    with pytest.raises(WorkspaceNotFoundError):
+        await manager.delete_knowledge_base(B, first.uuid)
+    await manager.delete_knowledge_base(A, first.uuid)
+    assert engine.deleted == [(ENGINE, first.uuid)]
+    assert await manager.get_knowledge_base_by_uuid(A, first.uuid) is None
+    assert await manager.get_knowledge_base_by_uuid(B, second.uuid) is not None
 
-    assert kb.initialized is False
-    assert ('workspace-a', kb.uuid) not in manager.knowledge_bases
-    app.plugin_connector.rag_on_kb_create.assert_not_awaited()
 
-
-@pytest.mark.asyncio
-async def test_create_rejects_unknown_engine_and_rolls_back_plugin_failure():
-    app = _app()
-    manager = RAGManager(app)
-    app.plugin_connector.list_knowledge_engines.return_value = []
+async def test_failed_create_removes_database_row_and_runtime_but_keeps_existing_base(app):
+    manager = app.rag_mgr
+    existing = await create(app)
     with pytest.raises(ValueError, match='not found'):
-        await manager.create_knowledge_base(
-            CONTEXT_A,
-            name='Unknown',
-            knowledge_engine_plugin_id='missing/engine',
-            creation_settings={},
-        )
+        await create(app, engine='missing/engine')
+    failed = []
 
-    app.plugin_connector.list_knowledge_engines.return_value = [{'plugin_id': 'author/engine'}]
-    app.plugin_connector.rag_on_kb_create.side_effect = RuntimeError('plugin failed')
-    with pytest.raises(RuntimeError, match='plugin failed'):
-        await manager.create_knowledge_base(
-            CONTEXT_A,
-            name='Rollback',
-            knowledge_engine_plugin_id='author/engine',
-            creation_settings={},
-        )
-    assert manager.knowledge_bases == {}
+    async def reject(plugin, key, config):
+        failed.append(key)
+        raise RuntimeError('unavailable')
+
+    app.plugin_connector.rag_on_kb_create = reject
+    with pytest.raises(RuntimeError, match='unavailable'):
+        await create(app)
+    assert {kb['uuid'] for kb in await manager.get_all_knowledge_base_details(A)} == {existing.uuid}
+    assert await manager.get_knowledge_base_by_uuid(A, failed[0]) is None
+    assert await manager.get_knowledge_base_by_uuid(A, existing.uuid) is not None
 
 
-@pytest.mark.asyncio
-async def test_runtime_retrieve_carries_context_and_merges_settings_without_mutation():
-    app = _app()
-    entity = _entity()
-    entity.retrieval_settings = {'top_k': 10, 'model': 'default'}
-    app.plugin_connector.call_rag_retrieve.return_value = {
-        'results': [
-            {
-                'id': 'entry-a',
-                'content': [{'type': 'text', 'text': 'hello'}],
-                'metadata': {},
-                'distance': 0.2,
-            }
-        ]
-    }
-    runtime = RuntimeKnowledgeBase(app, entity, CONTEXT_A)
-    overrides = {'top_k': 2, 'filters': {'file_id': 'file-a'}}
-
-    results = await runtime.retrieve(CONTEXT_A, 'query', settings=overrides)
-
-    assert results[0].id == 'entry-a'
-    assert overrides == {'top_k': 2, 'filters': {'file_id': 'file-a'}}
-    payload = app.plugin_connector.call_rag_retrieve.await_args.args[1]
-    assert payload['knowledge_base_id'] == 'kb-a'
-    assert payload['collection_id'] == 'kb-a'
-    assert payload['retrieval_settings']['top_k'] == 2
-    assert payload['filters'] == {'file_id': 'file-a'}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['full_text', 'hybrid'])
-async def test_retrieval_uses_a_peer_settings_edit_without_changing_an_admitted_query(mode):
-    app = _app()
-    manager = RAGManager(app)
-    original = _entity(plugin_id=LANGRAG_PLUGIN_ID)
-    original.retrieval_mode = mode
-    original.retrieval_settings = {'top_k': 5}
-    original.config_revision = 'initial'
-    admitted = await manager.load_knowledge_base(CONTEXT_A, original)
-
-    edited = _entity(plugin_id=LANGRAG_PLUGIN_ID)
-    edited.retrieval_mode = mode
-    edited.retrieval_settings = {'top_k': 1}
-    edited.config_revision = 'saved'
-    app.persistence_mgr.execute_async.return_value = _Result(first=edited)
-    current = await manager.get_knowledge_base_by_uuid(CONTEXT_A, 'kb-a')
-    await current.retrieve(CONTEXT_A, 'after')
-    await admitted.retrieve(CONTEXT_A, 'before')
-    calls = app.plugin_connector.call_rag_retrieve.await_args_list
-    assert [call.args[1]['retrieval_settings']['top_k'] for call in calls] == [1, 5]
-    assert await manager.get_knowledge_base_by_uuid(CONTEXT_A, 'kb-a') is current
-
-
-@pytest.mark.asyncio
-async def test_runtime_rejects_cross_workspace_and_stale_contexts():
-    app = _app()
-    runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
-
-    with pytest.raises(WorkspaceNotFoundError):
-        await runtime.retrieve(CONTEXT_B, 'query')
-    stale = CONTEXT_A.__class__(
-        instance_uuid='instance-a',
-        workspace_uuid='workspace-a',
-        placement_generation=4,
+async def test_directory_renders_plugin_names_and_fallbacks_without_storing_computed_fields(app):
+    manager = app.rag_mgr
+    engine = app.plugin_connector
+    engine.engines[0]['name'] = 'Manuals'
+    kb = await create(app)
+    [listed] = await manager.get_all_knowledge_base_details(A)
+    details = await manager.get_knowledge_base_details(A, kb.uuid)
+    assert (
+        listed['knowledge_engine']
+        == details['knowledge_engine']
+        == {
+            'plugin_id': ENGINE,
+            'name': {'en_US': 'Manuals', 'zh_Hans': 'Manuals'},
+            'capabilities': ['doc_ingestion'],
+        }
     )
+    assert {'vector_operation', 'vector_index_state'}.isdisjoint(details)
+    details['config_revision'] = 'saved'
+    runtime = await manager.load_knowledge_base(A, details)
+    assert runtime.knowledge_base_entity.config_revision == 'saved'
     with pytest.raises(WorkspaceNotFoundError):
-        await runtime.retrieve(stale, 'query')
-    app.plugin_connector.call_rag_retrieve.assert_not_awaited()
+        await manager.load_knowledge_base(B, details)
+    engine.is_enable_plugin = False
+    unknown = await create(app, engine='missing', initialize=False)
+    fallback = await manager.get_knowledge_base_details(A, unknown.uuid)
+    assert fallback['knowledge_engine'] == {
+        'plugin_id': 'missing',
+        'name': {'en_US': 'missing', 'zh_Hans': 'missing'},
+        'capabilities': [],
+    }
+    await app.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase).where(KnowledgeBase.uuid == unknown.uuid).values(knowledge_engine_plugin_id=None)
+    )
+    legacy = await manager.get_knowledge_base_details(A, unknown.uuid)
+    assert legacy['knowledge_engine']['name']['en_US'] == 'Internal (Legacy)'
+    assert legacy['knowledge_engine']['capabilities'] == []
 
 
-@pytest.mark.asyncio
-async def test_runtime_retrieve_fails_before_dispatch_on_generation_mismatch():
+async def test_retrieve_separates_filters_and_keeps_per_request_overrides_local(app):
+    kb = await create(app, retrieval_settings={'model': 'saved'})
+    runtime = await app.rag_mgr.get_knowledge_base_by_uuid(A, kb.uuid)
+    overrides = {'top_k': 2, 'filters': {'file_id': 'doc'}, 'model': 'override'}
+    [first] = await runtime.retrieve(A, 'first', settings=overrides)
+    [second] = await runtime.retrieve(A, 'second')
+    assert first.id == 'first' and first.distance == 0.2 and first.content[0].text == 'hello'
+    assert first.metadata == {'top_k': 2, 'model': 'override'}
+    assert second.metadata == {'top_k': 5, 'model': 'saved'}
+    assert overrides == {'top_k': 2, 'filters': {'file_id': 'doc'}, 'model': 'override'}
+    context, plugin, request = app.plugin_connector.requests[0]
+    assert (context, plugin) == (A, ENGINE)
+    assert request['knowledge_base_id'] == request['collection_id'] == kb.uuid
+    assert request['filters'] == {'file_id': 'doc'}
+
+
+@pytest.mark.parametrize('mode', ['full_text', 'hybrid'])
+async def test_retrieval_uses_a_peer_settings_edit_without_changing_an_admitted_query(app, mode):
+    manager = app.rag_mgr
+    config = {'embedding_model_uuid': 'model'} if mode == 'hybrid' else {}
+    kb = await create(app, engine=LANGRAG_PLUGIN_ID, config=config, retrieval_settings={'top_k': 5})
+    assert kb.retrieval_mode == mode
+    admitted = await manager.get_knowledge_base_by_uuid(A, kb.uuid)
+    await app.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase)
+        .where(KnowledgeBase.uuid == kb.uuid)
+        .values(config_revision='saved', retrieval_settings={'top_k': 1})
+    )
+    current = await manager.get_knowledge_base_by_uuid(A, kb.uuid)
+    [new] = await current.retrieve(A, 'after')
+    [old] = await admitted.retrieve(A, 'before')
+    assert (new.metadata['top_k'], old.metadata['top_k']) == (1, 5)
+    assert new.metadata['search_type'] == mode
+
+
+async def test_placement_and_index_share_a_snapshot_released_before_plugin_work(app):
+    db = app.persistence_mgr
+    kb = await create(app, engine=LANGRAG_PLUGIN_ID)
+    await db.execute_async(
+        sa.update(KnowledgeBase)
+        .where(KnowledgeBase.uuid == kb.uuid)
+        .values(retrieval_mode='hybrid', retrieval_settings={}, vector_index_state={'epoch': 2})
+    )
+    sessions = []
+
+    async def binding(workspace_uuid, *, expected_generation):
+        sessions.append(db.current_session())
+        return A
+
+    app.workspace_service.get_execution_binding = binding
+    current = await app.rag_mgr.get_knowledge_base_by_uuid(A, kb.uuid)
+    assert sessions and all(session is not None for session in sessions)
+    assert db.current_session() is None
+    assert current.knowledge_base_entity.vector_index_state['epoch'] == 2
+    [result] = await current.retrieve(A, 'query')
+    assert result.metadata['search_type'] == 'hybrid'
+    await db.execute_async(
+        sa.update(KnowledgeBase).where(KnowledgeBase.uuid == kb.uuid).values(vector_index_state={'epoch': 3})
+    )
+    latest = await app.rag_mgr.get_knowledge_base_by_uuid(A, kb.uuid)
+    assert latest.knowledge_base_entity.vector_index_state['epoch'] == 3
+    assert current.knowledge_base_entity.vector_index_state['epoch'] == 2
+
+
+async def test_invalid_placement_or_connector_does_not_change_the_library(app):
+    manager = app.rag_mgr
+    engine = app.plugin_connector
+    kb = await create(app)
+    runtime = await manager.get_knowledge_base_by_uuid(A, kb.uuid)
+    await add_file(app, kb.uuid)
+    for scope in (B, replace(A, placement_generation=1), replace(A, instance_uuid='other')):
+        with pytest.raises(WorkspaceNotFoundError):
+            await runtime.retrieve(scope, 'query')
+    assert not engine.requests
+
+    engine.available = False
+    with pytest.raises(WorkspaceNotFoundError):
+        await create(app)
+    with pytest.raises(WorkspaceNotFoundError):
+        await runtime._ingest_document(A, {'document_id': 'doc'}, 'upload')
+    with pytest.raises(WorkspaceNotFoundError):
+        await runtime.delete_file(A, 'doc')
+    with pytest.raises(WorkspaceNotFoundError):
+        await manager.delete_knowledge_base(A, kb.uuid)
+    assert engine.created == [(ENGINE, kb.uuid, {})]
+    assert not engine.deleted and not engine.removed_files and not engine.ingested
+    assert await file_status(app) == 'completed'
+    engine.available = True
+    assert [row['uuid'] for row in await manager.get_all_knowledge_base_details(A)] == [kb.uuid]
+
+
+async def test_plugin_revalidates_the_generation_before_retrieval(app):
     from langbot.pkg.plugin.connector import PluginRuntimeConnector
 
-    app = _app()
-    app.instance_config = SimpleNamespace(data={})
-    connector = app.plugin_connector = PluginRuntimeConnector(app, AsyncMock())
-    connector.handler = AsyncMock()
-    connector._validate_execution_context = AsyncMock(side_effect=WorkspaceNotFoundError('Plugin resource not found'))
-    runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
+    kb = await create(app)
+    runtime = await app.rag_mgr.get_knowledge_base_by_uuid(A, kb.uuid)
 
-    with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
-        await runtime.retrieve(CONTEXT_A, 'query')
+    async def moved(*args, **kwargs):
+        raise WorkspaceNotFoundError('Plugin resource not found')
 
-    connector._validate_execution_context.assert_awaited_once_with(CONTEXT_A)
-    connector.handler.retrieve_knowledge.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ('operation', 'connector_method'),
-    [
-        ('create', 'rag_on_kb_create'),
-        ('ingest', 'call_rag_ingest'),
-        ('delete', 'call_rag_delete_document'),
-    ],
-)
-async def test_runtime_plugin_mutations_fail_before_mismatched_connector(operation, connector_method):
-    app = _app()
-    app.plugin_connector.require_workspace_context.side_effect = WorkspaceNotFoundError('Plugin resource not found')
-    runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
-
-    with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
-        if operation == 'create':
-            await runtime._on_kb_create(CONTEXT_A)
-        elif operation == 'ingest':
-            await runtime._ingest_document(CONTEXT_A, {'filename': 'document.pdf'}, 'storage/path')
-        else:
-            await runtime._delete_document(CONTEXT_A, 'file-a')
-
-    getattr(app.plugin_connector, connector_method).assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_create_fails_before_engine_discovery_on_connector_workspace_mismatch():
-    app = _app()
-    app.plugin_connector.require_workspace_context.side_effect = WorkspaceNotFoundError('Plugin resource not found')
-    manager = RAGManager(app)
-
-    with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
-        await manager.create_knowledge_base(
-            CONTEXT_A,
-            name='Other workspace',
-            knowledge_engine_plugin_id='author/engine',
-            creation_settings={},
-        )
-
-    app.plugin_connector.list_knowledge_engines.assert_not_awaited()
-    app.persistence_mgr.execute_async.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_ingestion_payload_uses_host_owned_kb_collection():
-    app = _app()
-    runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
-    metadata = {'filename': 'document.pdf'}
-
-    await runtime._ingest_document(CONTEXT_A, metadata, 'uploads/document.pdf')
-
-    payload = app.plugin_connector.call_rag_ingest.await_args.args[1]
-    assert payload['knowledge_base_id'] == 'kb-a'
-    assert payload['collection_id'] == 'kb-a'
-    assert payload['file_object']['metadata']['knowledge_base_id'] == 'kb-a'
-
-
-@pytest.mark.asyncio
-async def test_delete_file_checks_workspace_and_parent_before_plugin_call():
-    app = _app()
-    runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
-    app.persistence_mgr.execute_async.return_value = _Result(
-        first=SimpleNamespace(uuid='file-a', status='completed', engine_document_id=None, artifact_id=None)
+    # A separate connector observes a newer placement than the admitted query.
+    connector_app = SimpleNamespace(
+        instance_config=app.instance_config,
+        workspace_service=SimpleNamespace(get_execution_binding=moved),
+        logger=app.logger,
     )
+    app.plugin_connector = PluginRuntimeConnector(connector_app, SimpleNamespace())
+    with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
+        await runtime.retrieve(A, 'query')
 
-    await runtime.delete_file(CONTEXT_A, 'file-a')
-    app.plugin_connector.call_rag_delete_document.assert_awaited_once_with(
-        'author/engine',
-        'file-a',
-        'kb-a',
+
+async def test_ingestion_and_removal_keep_the_host_collection_and_parent(app):
+    first = await create(app)
+    second = await create(app)
+    runtime = await app.rag_mgr.get_knowledge_base_by_uuid(A, first.uuid)
+    other = await app.rag_mgr.get_knowledge_base_by_uuid(A, second.uuid)
+    await add_file(app, first.uuid)
+    engine = app.plugin_connector
+    result = await runtime._ingest_document(A, {'document_id': 'doc', 'filename': 'doc.md'}, 'upload')
+    assert result['status'] == 'completed'
+    [(plugin, payload)] = engine.ingested
+    assert plugin == ENGINE
+    assert (
+        payload['file_object']['metadata']['knowledge_base_id']
+        == payload['knowledge_base_id']
+        == payload['collection_id']
+        == first.uuid
     )
-
-    missing_app = _app()
-    missing = RuntimeKnowledgeBase(missing_app, _entity(), CONTEXT_A)
     with pytest.raises(WorkspaceNotFoundError):
-        await missing.delete_file(CONTEXT_A, 'file-other')
-    missing_app.plugin_connector.call_rag_delete_document.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_manager_get_remove_and_delete_are_workspace_scoped():
-    app = _app()
-    manager = RAGManager(app)
-    runtime = await manager.load_knowledge_base(CONTEXT_A, _entity())
-
-    assert await manager.get_knowledge_base_by_uuid(CONTEXT_A, 'kb-a') is runtime
-    assert await manager.get_knowledge_base_by_uuid(CONTEXT_B, 'kb-a') is None
-    await manager.remove_knowledge_base_from_runtime(CONTEXT_B, 'kb-a')
-    assert await manager.get_knowledge_base_by_uuid(CONTEXT_A, 'kb-a') is runtime
-    await manager.delete_knowledge_base(CONTEXT_A, 'kb-a')
-    app.plugin_connector.rag_on_kb_delete.assert_awaited_once()
-    assert await manager.get_knowledge_base_by_uuid(CONTEXT_A, 'kb-a') is None
-
-
-@pytest.mark.asyncio
-async def test_details_queries_require_workspace_and_enrich_engine():
-    app = _app()
-    row_a = _entity()
-    app.persistence_mgr.execute_async.return_value = _Result([row_a], first=row_a)
-    manager = RAGManager(app)
-
-    listed = await manager.get_all_knowledge_base_details(CONTEXT_A)
-    fetched = await manager.get_knowledge_base_details(CONTEXT_A, 'kb-a')
-    assert listed[0]['knowledge_engine']['plugin_id'] == 'author/engine'
-    assert fetched['knowledge_engine']['capabilities'] == ['doc_ingestion']
-
-
-@pytest.mark.asyncio
-async def test_load_dict_filters_computed_fields_and_requires_matching_workspace():
-    app = _app()
-    manager = RAGManager(app)
-    runtime = await manager.load_knowledge_base(
-        CONTEXT_A,
-        {
-            'uuid': 'kb-a',
-            'workspace_uuid': 'workspace-a',
-            'name': 'KB',
-            'description': '',
-            'knowledge_engine_plugin_id': 'author/engine',
-            'collection_id': 'kb-a',
-            'creation_settings': {},
-            'retrieval_settings': {},
-            'config_revision': 'saved',
-            'knowledge_engine': {'computed': True},
-        },
-    )
-    assert runtime.get_uuid() == 'kb-a'
-    assert runtime.knowledge_base_entity.config_revision == 'saved'
-
-    with pytest.raises(WorkspaceNotFoundError):
-        await manager.load_knowledge_base(CONTEXT_B, _entity())
-
-
-# Preserve the complete pre-tenancy RAG manager regression matrix.  Every
-# runtime operation now carries the immutable ExecutionContext, and cache
-# assertions use the Workspace + resource tuple key introduced for isolation.
-class TestRAGManagerCreateKnowledgeBase:
-    @pytest.mark.asyncio
-    async def test_creates_kb_with_valid_engine(self):
-        app = _app()
-        manager = RAGManager(app)
-
-        kb = await manager.create_knowledge_base(
-            CONTEXT_A,
-            name='Test KB',
-            knowledge_engine_plugin_id='author/engine',
-            creation_settings={'model': 'test'},
-        )
-
-        assert kb.name == 'Test KB'
-        assert kb.workspace_uuid == CONTEXT_A.workspace_uuid
-        assert kb.knowledge_engine_plugin_id == 'author/engine'
-
-    @pytest.mark.asyncio
-    async def test_raises_when_engine_not_found(self):
-        app = _app()
-        app.plugin_connector.list_knowledge_engines.return_value = []
-
-        with pytest.raises(ValueError, match='not found'):
-            await RAGManager(app).create_knowledge_base(
-                CONTEXT_A,
-                name='Test KB',
-                knowledge_engine_plugin_id='unknown/engine',
-                creation_settings={},
-            )
-
-    @pytest.mark.asyncio
-    async def test_rollback_on_plugin_create_failure(self):
-        app = _app()
-        app.plugin_connector.rag_on_kb_create.side_effect = RuntimeError('Plugin error')
-        manager = RAGManager(app)
-
-        with pytest.raises(RuntimeError, match='Plugin error'):
-            await manager.create_knowledge_base(
-                CONTEXT_A,
-                name='Test KB',
-                knowledge_engine_plugin_id='author/engine',
-                creation_settings={},
-            )
-
-        assert manager.knowledge_bases == {}
-        # Insert, interrupted-ingestion reconciliation, rollback delete.
-        assert app.persistence_mgr.execute_async.await_count == 3
-
-    @pytest.mark.asyncio
-    async def test_sets_default_retrieval_settings(self):
-        app = _app()
-
-        kb = await RAGManager(app).create_knowledge_base(
-            CONTEXT_A,
-            name='Test KB',
-            knowledge_engine_plugin_id='author/engine',
-            creation_settings={},
-            retrieval_settings=None,
-        )
-
-        assert kb.retrieval_settings == {}
-
-    @pytest.mark.asyncio
-    async def test_skips_validation_when_plugin_disabled(self):
-        app = _app()
-        app.plugin_connector.is_enable_plugin = False
-
-        kb = await RAGManager(app).create_knowledge_base(
-            CONTEXT_A,
-            name='Test KB',
-            knowledge_engine_plugin_id='any/engine',
-            creation_settings={},
-        )
-
-        assert kb.knowledge_engine_plugin_id == 'any/engine'
-        app.plugin_connector.list_knowledge_engines.assert_not_awaited()
-
-
-class TestRuntimeKnowledgeBaseOnKBCreate:
-    @pytest.mark.asyncio
-    async def test_calls_plugin_on_create(self):
-        app = _app()
-        entity = _entity()
-        entity.creation_settings = {'model': 'test'}
-
-        await RuntimeKnowledgeBase(app, entity, CONTEXT_A)._on_kb_create(CONTEXT_A)
-
-        app.plugin_connector.rag_on_kb_create.assert_awaited_once_with(
-            'author/engine',
-            entity.uuid,
-            {'model': 'test'},
-        )
-
-    @pytest.mark.asyncio
-    async def test_skips_when_no_plugin_id(self):
-        app = _app()
-
-        await RuntimeKnowledgeBase(
-            app,
-            _entity(plugin_id=None),
-            CONTEXT_A,
-        )._on_kb_create(CONTEXT_A)
-
-        app.plugin_connector.rag_on_kb_create.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_raises_on_plugin_error(self):
-        app = _app()
-        app.plugin_connector.rag_on_kb_create.side_effect = RuntimeError('Plugin failed')
-
-        with pytest.raises(RuntimeError, match='Plugin failed'):
-            await RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)._on_kb_create(CONTEXT_A)
-
-
-class TestRuntimeKnowledgeBaseDeleteFile:
-    @pytest.mark.asyncio
-    async def test_delete_file_calls_plugin_and_db(self):
-        app = _app()
-        app.persistence_mgr.execute_async.return_value = _Result(
-            first=SimpleNamespace(uuid='file-uuid', status='completed', engine_document_id=None, artifact_id=None)
-        )
-
-        await RuntimeKnowledgeBase(app, _entity(), CONTEXT_A).delete_file(
-            CONTEXT_A,
-            'file-uuid',
-        )
-
-        app.plugin_connector.call_rag_delete_document.assert_awaited_once_with(
-            'author/engine',
-            'file-uuid',
-            'kb-a',
-        )
-        assert app.persistence_mgr.execute_async.await_count == 2
-
-
-class TestRuntimeKnowledgeBaseIngestDocument:
-    @pytest.mark.asyncio
-    async def test_ingest_calls_plugin(self):
-        app = _app()
-
-        result = await RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)._ingest_document(
-            CONTEXT_A,
-            {'filename': 'test.pdf'},
-            'storage/path',
-        )
-
-        assert result == {'status': 'success'}
-        app.plugin_connector.call_rag_ingest.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_ingest_raises_when_no_plugin_id(self):
-        app = _app()
-
-        with pytest.raises(ValueError, match='Plugin ID required'):
-            await RuntimeKnowledgeBase(
-                app,
-                _entity(plugin_id=None),
-                CONTEXT_A,
-            )._ingest_document(CONTEXT_A, {'filename': 'test.pdf'}, 'path')
-
-
-class TestRAGManagerLoadKnowledgeBasesFromDB:
-    @pytest.mark.asyncio
-    async def test_loads_all_kbs_from_db(self):
-        app = _app()
-        kb1 = _entity(kb_uuid='kb-1')
-        kb2 = _entity(kb_uuid='kb-2')
-        app.persistence_mgr.execute_async.return_value = _Result([kb1, kb2])
-        manager = RAGManager(app)
-
-        await manager.load_knowledge_bases_from_db()
-
-        assert set(manager.knowledge_bases) == {
-            ('workspace-a', 'kb-1'),
-            ('workspace-a', 'kb-2'),
-        }
-
-    @pytest.mark.asyncio
-    async def test_cloud_startup_revalidates_binding_before_recovery_write(self):
-        class TenantUow:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *_args):
-                return False
-
-        app = _app()
-        binding = WorkspaceExecutionBinding(
-            instance_uuid='instance-a',
-            workspace_uuid='workspace-a',
-            placement_generation=5,
-            write_fenced=False,
-            state='active',
-        )
-        app.persistence_mgr.mode = SimpleNamespace(value='cloud_runtime')
-        app.persistence_mgr.tenant_uow = lambda _workspace_uuid: TenantUow()
-        app.persistence_mgr.execute_async.return_value = _Result([_entity()])
-        app.workspace_service.list_active_execution_bindings = AsyncMock(return_value=[binding])
-        app.workspace_service.get_execution_binding = AsyncMock(return_value=binding)
-        manager = RAGManager(app)
-
-        await manager.load_knowledge_bases_from_db()
-
-        assert set(manager.knowledge_bases) == {('workspace-a', 'kb-a')}
-        app.workspace_service.get_execution_binding.assert_awaited_once_with('workspace-a', expected_generation=5)
-
-    @pytest.mark.asyncio
-    async def test_handles_load_error_gracefully(self):
-        app = _app()
-        app.persistence_mgr.execute_async.return_value = _Result([_entity()])
-        app.workspace_service.get_execution_binding.side_effect = RuntimeError('binding unavailable')
-        manager = RAGManager(app)
-
-        await manager.load_knowledge_bases_from_db()
-
-        assert manager.knowledge_bases == {}
-        app.logger.error.assert_called_once()
-
-
-class TestRuntimeKnowledgeBaseGetters:
-    def test_get_uuid_returns_entity_uuid(self):
-        entity = _entity()
-
-        assert RuntimeKnowledgeBase(_app(), entity, CONTEXT_A).get_uuid() == entity.uuid
-
-    def test_get_name_returns_entity_name(self):
-        entity = _entity()
-
-        assert RuntimeKnowledgeBase(_app(), entity, CONTEXT_A).get_name() == entity.name
-
-    def test_get_knowledge_engine_plugin_id_returns_plugin_id(self):
-        runtime = RuntimeKnowledgeBase(_app(), _entity(), CONTEXT_A)
-
-        assert runtime.get_knowledge_engine_plugin_id() == 'author/engine'
-
-    def test_get_knowledge_engine_plugin_id_returns_empty_when_none(self):
-        runtime = RuntimeKnowledgeBase(_app(), _entity(plugin_id=None), CONTEXT_A)
-
-        assert runtime.get_knowledge_engine_plugin_id() == ''
-
-
-class TestRuntimeKnowledgeBaseRetrieve:
-    @pytest.mark.asyncio
-    async def test_retrieve_merges_settings(self):
-        app = _app()
-        entity = _entity()
-        entity.retrieval_settings = {'top_k': 10, 'model': 'default'}
-        app.plugin_connector.call_rag_retrieve.return_value = {
-            'results': [
-                {
-                    'id': 'doc1',
-                    'content': [{'type': 'text', 'text': 'test content'}],
-                    'metadata': {},
-                    'distance': 0.1,
-                }
-            ]
-        }
-
-        results = await RuntimeKnowledgeBase(app, entity, CONTEXT_A).retrieve(
-            CONTEXT_A,
-            'query text',
-            settings={'top_k': 20},
-        )
-
-        assert len(results) == 1
-        payload = app.plugin_connector.call_rag_retrieve.await_args.args[1]
-        assert payload['retrieval_settings'] == {'top_k': 20, 'model': 'default'}
-
-    @pytest.mark.asyncio
-    async def test_retrieve_adds_default_top_k(self):
-        app = _app()
-
-        await RuntimeKnowledgeBase(app, _entity(), CONTEXT_A).retrieve(
-            CONTEXT_A,
-            'query text',
-        )
-
-        payload = app.plugin_connector.call_rag_retrieve.await_args.args[1]
-        assert payload['retrieval_settings']['top_k'] == 5
-
-    @pytest.mark.asyncio
-    async def test_retrieve_converts_dict_to_entry(self):
-        app = _app()
-        app.plugin_connector.call_rag_retrieve.return_value = {
-            'results': [
-                {
-                    'id': 'doc1',
-                    'content': [{'type': 'text', 'text': 'test content'}],
-                    'metadata': {'source': 'file.pdf'},
-                    'distance': 0.15,
-                }
-            ]
-        }
-
-        results = await RuntimeKnowledgeBase(app, _entity(), CONTEXT_A).retrieve(
-            CONTEXT_A,
-            'query',
-        )
-
-        assert len(results) == 1
-        assert results[0].id == 'doc1'
-        assert results[0].content[0].text == 'test content'
-        assert results[0].metadata == {'source': 'file.pdf'}
-        assert results[0].distance == 0.15
-
-
-class TestRuntimeKnowledgeBaseDispose:
-    @pytest.mark.asyncio
-    async def test_dispose_calls_on_kb_delete(self):
-        app = _app()
-
-        await RuntimeKnowledgeBase(app, _entity(), CONTEXT_A).dispose(CONTEXT_A)
-
-        app.plugin_connector.rag_on_kb_delete.assert_awaited_once_with(
-            'author/engine',
-            'kb-a',
-        )
-
-    @pytest.mark.asyncio
-    async def test_dispose_skips_when_no_plugin_id(self):
-        app = _app()
-
-        await RuntimeKnowledgeBase(
-            app,
-            _entity(plugin_id=None),
-            CONTEXT_A,
-        ).dispose(CONTEXT_A)
-
-        app.plugin_connector.rag_on_kb_delete.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_dispose_purges_host_vectors_when_engine_uninstalled(self):
-        app = _app()
-        app.vector_db_mgr = SimpleNamespace(delete_collection=AsyncMock())
-        app.plugin_connector.rag_on_kb_delete.side_effect = PluginNotInstalledError(
-            'Plugin author/engine is not installed in this Workspace'
-        )
-
-        await RuntimeKnowledgeBase(app, _entity(), CONTEXT_A).dispose(CONTEXT_A)
-
-        app.vector_db_mgr.delete_collection.assert_awaited_once_with(CONTEXT_A, 'kb-a')
-
-    @pytest.mark.asyncio
-    async def test_dispose_still_fails_on_ambiguous_plugin_error(self):
-        app = _app()
-        app.vector_db_mgr = SimpleNamespace(delete_collection=AsyncMock())
-        app.plugin_connector.rag_on_kb_delete.side_effect = RuntimeError('remote outcome unknown')
-
-        with pytest.raises(RuntimeError, match='remote outcome unknown'):
-            await RuntimeKnowledgeBase(app, _entity(), CONTEXT_A).dispose(CONTEXT_A)
-
-        app.vector_db_mgr.delete_collection.assert_not_awaited()
-
-
-class TestRAGManagerInit:
-    def test_generation_advance_prunes_superseded_runtime_knowledge_bases(self):
-        class NoGlobalItemsScan(dict):
-            def items(self):
-                raise AssertionError('generation advance scanned every knowledge runtime')
-
-        app = _app()
-        manager = RAGManager(app)
-        manager._cache_runtime(
-            RuntimeKnowledgeBase(
-                app,
-                _entity(),
-                CONTEXT_A,
-            )
-        )
-        manager.knowledge_bases = NoGlobalItemsScan(manager.knowledge_bases)
-
-        next_context = dataclasses.replace(CONTEXT_A, placement_generation=6)
-        manager._observe_execution_context(next_context)
-
-        assert manager.knowledge_bases == {}
-        with pytest.raises(WorkspaceInvariantError, match='rolled back'):
-            manager._observe_execution_context(CONTEXT_A)
-
-
-class TestRAGManagerGetKnowledgeBase:
-    @pytest.mark.asyncio
-    async def test_lookup_reads_placement_and_index_epoch_together(self):
-        app = _app()
-        manager = RAGManager(app)
-        old = _entity(plugin_id='langbot-team/LangRAG')
-        old.retrieval_mode = 'full_text'
-        manager._cache_runtime(RuntimeKnowledgeBase(app, old, CONTEXT_A))
-        updated = _entity(plugin_id=old.knowledge_engine_plugin_id)
-        updated.retrieval_mode = 'hybrid'
-        updated.vector_index_state = {'epoch': 2}
-        app.persistence_mgr.execute_async.return_value = _Result(first=updated)
-
-        @asynccontextmanager
-        async def lookup(workspace_uuid):
-            assert workspace_uuid == CONTEXT_A.workspace_uuid
-            yield
-            app.workspace_service.get_execution_binding.assert_awaited_once()
-            app.persistence_mgr.execute_async.assert_awaited_once()
-            app.plugin_connector.require_workspace_context.assert_not_awaited()
-
-        app.persistence_mgr.tenant_uow = Mock(side_effect=lookup)
-        runtime = await manager.get_knowledge_base_by_uuid(CONTEXT_A, old.uuid)
-        app.persistence_mgr.tenant_uow.assert_called_once()
-        await runtime.retrieve(CONTEXT_A, 'query')
-        settings = app.plugin_connector.call_rag_retrieve.await_args.args[1]['retrieval_settings']
-        assert settings['search_type'] == 'hybrid'
-
-    @pytest.mark.asyncio
-    async def test_get_knowledge_base_by_uuid_returns_runtime_kb(self):
-        app = _app()
-        manager = RAGManager(app)
-        runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
-        manager.knowledge_bases[('workspace-a', 'kb-a')] = runtime
-
-        result = await manager.get_knowledge_base_by_uuid(CONTEXT_A, 'kb-a')
-
-        assert result is runtime
-
-    @pytest.mark.asyncio
-    async def test_get_knowledge_base_by_uuid_returns_none_when_not_found(self):
-        assert (
-            await RAGManager(_app()).get_knowledge_base_by_uuid(
-                CONTEXT_A,
-                'nonexistent-uuid',
-            )
-            is None
-        )
-
-    @pytest.mark.asyncio
-    async def test_remove_knowledge_base_from_runtime(self):
-        app = _app()
-        manager = RAGManager(app)
-        manager.knowledge_bases[('workspace-a', 'kb-a')] = RuntimeKnowledgeBase(
-            app,
-            _entity(),
-            CONTEXT_A,
-        )
-
-        await manager.remove_knowledge_base_from_runtime(CONTEXT_A, 'kb-a')
-
-        assert ('workspace-a', 'kb-a') not in manager.knowledge_bases
-
-
-class TestRAGManagerEnrichKB:
-    def test_enrich_adds_engine_info_from_map(self):
-        kb_dict = {'knowledge_engine_plugin_id': 'author/engine'}
-        engine_map = {
-            'author/engine': {
-                'plugin_id': 'author/engine',
-                'name': 'Test Engine',
-                'capabilities': ['doc_ingestion', 'search'],
-            }
-        }
-
-        RAGManager(_app())._enrich_kb_dict(kb_dict, engine_map)
-
-        assert kb_dict['knowledge_engine']['plugin_id'] == 'author/engine'
-        assert kb_dict['knowledge_engine']['capabilities'] == ['doc_ingestion', 'search']
-
-    def test_enrich_uses_fallback_when_engine_not_in_map(self):
-        kb_dict = {'knowledge_engine_plugin_id': 'unknown/engine'}
-
-        RAGManager(_app())._enrich_kb_dict(kb_dict, {})
-
-        assert kb_dict['knowledge_engine']['plugin_id'] == 'unknown/engine'
-        assert kb_dict['knowledge_engine']['capabilities'] == []
-
-    def test_enrich_uses_fallback_when_no_plugin_id(self):
-        kb_dict = {}
-
-        RAGManager(_app())._enrich_kb_dict(kb_dict, {})
-
-        assert kb_dict['knowledge_engine']['plugin_id'] is None
-        assert 'en_US' in kb_dict['knowledge_engine']['name']
-
-    def test_enrich_converts_string_name_to_i18n(self):
-        kb_dict = {'knowledge_engine_plugin_id': 'author/engine'}
-        engine_map = {
-            'author/engine': {
-                'plugin_id': 'author/engine',
-                'name': 'Simple Name',
-                'capabilities': [],
-            }
-        }
-
-        RAGManager(_app())._enrich_kb_dict(kb_dict, engine_map)
-
-        assert kb_dict['knowledge_engine']['name'] == {
-            'en_US': 'Simple Name',
-            'zh_Hans': 'Simple Name',
-        }
-
-
-class TestRAGManagerDeleteKnowledgeBase:
-    @pytest.mark.asyncio
-    async def test_delete_removes_from_runtime_and_disposes(self):
-        app = _app()
-        manager = RAGManager(app)
-        manager.knowledge_bases[('workspace-a', 'kb-a')] = RuntimeKnowledgeBase(
-            app,
-            _entity(),
-            CONTEXT_A,
-        )
-
-        await manager.delete_knowledge_base(CONTEXT_A, 'kb-a')
-
-        assert ('workspace-a', 'kb-a') not in manager.knowledge_bases
-        app.plugin_connector.rag_on_kb_delete.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_delete_missing_kb_does_not_silently_skip_upstream(self):
-        app = _app()
-
-        with pytest.raises(WorkspaceNotFoundError):
-            await RAGManager(app).delete_knowledge_base(CONTEXT_A, 'nonexistent-uuid')
-
-
-class TestRAGManagerGetAllDetails:
-    @pytest.mark.asyncio
-    async def test_returns_empty_list_when_no_kbs(self):
-        assert await RAGManager(_app()).get_all_knowledge_base_details(CONTEXT_A) == []
-
-    @pytest.mark.asyncio
-    async def test_enriches_each_kb_with_engine_info(self):
-        app = _app()
-        app.persistence_mgr.execute_async.return_value = _Result([_entity()])
-
-        result = await RAGManager(app).get_all_knowledge_base_details(CONTEXT_A)
-
-        assert len(result) == 1
-        assert result[0]['knowledge_engine']['plugin_id'] == 'author/engine'
-
-
-class TestRAGManagerGetDetails:
-    @pytest.mark.asyncio
-    async def test_returns_none_when_kb_not_found(self):
-        assert (
-            await RAGManager(_app()).get_knowledge_base_details(
-                CONTEXT_A,
-                'nonexistent',
-            )
-            is None
-        )
-
-    @pytest.mark.asyncio
-    async def test_returns_enriched_kb_dict(self):
-        app = _app()
-        app.persistence_mgr.execute_async.return_value = _Result(first=_entity())
-
-        result = await RAGManager(app).get_knowledge_base_details(CONTEXT_A, 'kb-a')
-
-        assert result is not None
-        assert result['knowledge_engine']['plugin_id'] == 'author/engine'
-
-
-class TestRAGManagerLoadKnowledgeBase:
-    @pytest.mark.asyncio
-    async def test_loads_kb_entity_into_runtime(self):
-        manager = RAGManager(_app())
-
-        result = await manager.load_knowledge_base(CONTEXT_A, _entity())
-
-        assert ('workspace-a', 'kb-a') in manager.knowledge_bases
-        assert result.get_uuid() == 'kb-a'
-
-    @pytest.mark.asyncio
-    async def test_load_handles_dict_entity(self):
-        manager = RAGManager(_app())
-        kb_dict = {
-            'uuid': 'kb-uuid',
-            'workspace_uuid': 'workspace-a',
-            'name': 'Test',
-            'description': '',
-            'knowledge_engine_plugin_id': 'author/engine',
-            'collection_id': 'kb-uuid',
-            'creation_settings': {},
-            'retrieval_settings': {},
-            'knowledge_engine': {'name': 'should_be_filtered'},
-        }
-
-        await manager.load_knowledge_base(CONTEXT_A, kb_dict)
-
-        assert ('workspace-a', 'kb-uuid') in manager.knowledge_bases
-
-
-@pytest.mark.asyncio
-async def test_delete_uncached_draft_skips_upstream_callback():
-    app = _app()
-    entity = _entity()
-    entity.initialized = False
-    app.persistence_mgr.execute_async.return_value = _Result(first=entity)
-    manager = RAGManager(app)
-    await manager.delete_knowledge_base(CONTEXT_A, 'kb-a')
-    app.plugin_connector.rag_on_kb_delete.assert_not_awaited()
-    assert not manager.knowledge_bases
-
-
-@pytest.mark.asyncio
-async def test_delete_uncached_initialized_kb_retries_upstream_after_failure():
-    app = _app()
-    app.persistence_mgr.execute_async.return_value = _Result(first=_entity())
-    app.plugin_connector.rag_on_kb_delete.side_effect = RuntimeError('remote outcome unknown')
-    manager = RAGManager(app)
-    with pytest.raises(RuntimeError, match='remote outcome unknown'):
-        await manager.delete_knowledge_base(CONTEXT_A, 'kb-a')
-    assert ('workspace-a', 'kb-a') in manager.knowledge_bases
-    app.plugin_connector.rag_on_kb_create.assert_not_awaited()
-    app.plugin_connector.rag_on_kb_delete.side_effect = None
-    await manager.delete_knowledge_base(CONTEXT_A, 'kb-a')
-    assert not manager.knowledge_bases
-    assert app.plugin_connector.rag_on_kb_delete.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_only_new_langrag_without_a_model_uses_host_full_text():
-    app = _app()
-    plugin = 'langbot-team/LangRAG'
-    app.plugin_connector.list_knowledge_engines.return_value = [{'plugin_id': plugin}]
-    app.vector_db_mgr = SimpleNamespace(enabled=False, delete_collection=AsyncMock())
-    manager = RAGManager(app)
-    kb = await manager.create_knowledge_base(CONTEXT_A, 'Manuals', plugin, {}, {'search_type': 'hybrid'})
-    assert kb.retrieval_mode == 'full_text'
-    assert kb.retrieval_settings == {'search_type': 'full_text'}
-    runtime = manager.knowledge_bases['workspace-a', kb.uuid]
-    await runtime.retrieve(CONTEXT_A, 'query', {'search_type': 'vector', 'top_k': 3})
-    settings = app.plugin_connector.call_rag_retrieve.await_args.args[1]['retrieval_settings']
-    assert settings['search_type'] == 'full_text' and settings['top_k'] == 3
-    app.plugin_connector.rag_on_kb_delete.side_effect = PluginNotInstalledError(plugin)
-    await runtime.dispose(CONTEXT_A)
-    app.vector_db_mgr.delete_collection.assert_not_awaited()
-
+        await other.delete_file(A, 'doc')
+    assert await file_status(app) == 'completed' and not engine.removed_files
+    await runtime.delete_file(A, 'doc')
+    assert engine.removed_files == [(ENGINE, 'doc', first.uuid)]
+    assert await file_status(app) is None
+
+
+async def test_legacy_library_without_plugin_has_no_remote_callbacks(app):
+    kb = KnowledgeBase(uuid='manual', workspace_uuid=A.workspace_uuid, knowledge_engine_plugin_id=None)
+    runtime = RuntimeKnowledgeBase(app, kb, A)
+    assert runtime.get_knowledge_engine_plugin_id() == ''
+    await runtime._on_kb_create(A)
+    with pytest.raises(ValueError, match='Plugin ID required'):
+        await runtime._ingest_document(A, {'document_id': 'doc'}, 'upload')
+    await runtime.dispose(A)
+    assert not app.plugin_connector.created and not app.plugin_connector.deleted
+
+
+async def test_restart_marks_only_interrupted_files_of_an_active_workspace(app):
+    manager, db = app.rag_mgr, app.persistence_mgr
+    kb = await create(app)
+    await add_file(app, kb.uuid, status='processing')
+    active = WorkspaceExecutionBinding(A.instance_uuid, A.workspace_uuid, A.placement_generation, False, 'active')
+    rows = (await db.execute_async(sa.select(KnowledgeBase))).all()
+    db.mode = PersistenceMode.CLOUD_RUNTIME
+    app.workspace_service.startup_data = StartupData(rows={KnowledgeBase: [(active, rows)]})
+    app.workspace_service.require_active_projection = lambda: None
+
+    async def moved(*args, **kwargs):
+        raise WorkspaceNotFoundError('placement moved')
+
+    binding = app.workspace_service.get_execution_binding
+    app.workspace_service.get_execution_binding = moved
+    await manager.initialize()
+    assert await file_status(app) == 'processing'
+    app.workspace_service.get_execution_binding = binding
+    assert await manager.get_knowledge_base_by_uuid(A, kb.uuid) is None
+    await manager.initialize()
+    assert await file_status(app) == 'interrupted'
+    assert await manager.get_knowledge_base_by_uuid(A, kb.uuid) is not None
+
+
+async def test_new_placement_retires_only_its_own_cached_bases(app):
+    class NoGlobalScan(dict):
+        def items(self):
+            raise AssertionError('generation advance scanned every knowledge runtime')
+
+    manager = app.rag_mgr
+    first = await create(app)
+    second = await create(app, B)
+    manager.knowledge_bases = NoGlobalScan(manager.knowledge_bases)
+    current = replace(A, placement_generation=A.placement_generation + 1)
+    assert await manager.get_knowledge_base_by_uuid(current, first.uuid) is None
+    assert await manager.get_knowledge_base_by_uuid(B, second.uuid) is not None
+    with pytest.raises(WorkspaceInvariantError, match='rolled back'):
+        await manager.get_knowledge_base_by_uuid(A, first.uuid)
+
+
+async def test_uncached_delete_retries_ambiguous_plugin_failure_without_recreating(app):
+    manager = app.rag_mgr
+    engine = app.plugin_connector
+    kb = await create(app)
+    await manager.remove_knowledge_base_from_runtime(A, kb.uuid)
+    assert await manager.get_knowledge_base_by_uuid(A, kb.uuid) is None
+    engine.delete_error = RuntimeError('unknown outcome')
+    with pytest.raises(RuntimeError, match='unknown outcome'):
+        await manager.delete_knowledge_base(A, kb.uuid)
+    assert not app.purged
+    assert await manager.get_knowledge_base_by_uuid(A, kb.uuid) is not None
+    engine.delete_error = None
+    await manager.delete_knowledge_base(A, kb.uuid)
+    assert engine.created == [(ENGINE, kb.uuid, {})]
+    assert engine.deleted == [(ENGINE, kb.uuid)] * 2
+    assert await manager.get_knowledge_base_by_uuid(A, kb.uuid) is None
+
+
+async def test_uninstalled_engine_retires_vectors_only_for_a_vector_backed_base(app):
+    manager = app.rag_mgr
+    legacy = await create(app)
+    app.vector_db_mgr.enabled = False
+    text = await create(app, engine=LANGRAG_PLUGIN_ID, retrieval_settings={'search_type': 'hybrid'})
+    assert text.retrieval_mode == 'full_text' and text.retrieval_settings == {'search_type': 'full_text'}
+    runtime = await manager.get_knowledge_base_by_uuid(A, text.uuid)
+    [hit] = await runtime.retrieve(A, 'query', {'search_type': 'vector', 'top_k': 3})
+    assert hit.metadata == {'search_type': 'full_text', 'top_k': 3}
+
+    app.plugin_connector.delete_error = PluginNotInstalledError(ENGINE)
+    await manager.delete_knowledge_base(A, text.uuid)
+    await manager.delete_knowledge_base(A, legacy.uuid)
+    assert app.purged == [(A, legacy.uuid)]
+
+
+async def test_new_langrag_modes_follow_storage_availability_and_keep_explicit_preferences(app):
+    config = {'embedding_model_uuid': 'model'}
+    app.vector_db_mgr.enabled = False
     with pytest.raises(ValueError, match='Vector storage is disabled'):
-        await manager.create_knowledge_base(CONTEXT_A, 'Vectors', plugin, {'embedding_model_uuid': 'model'})
+        await create(app, engine=LANGRAG_PLUGIN_ID, config=config)
     app.persistence_mgr.knowledge_full_text_available = False
     with pytest.raises(ValueError, match='FTS5'):
-        await manager.create_knowledge_base(CONTEXT_A, 'Text', plugin, {})
+        await create(app, engine=LANGRAG_PLUGIN_ID)
+
     app.vector_db_mgr.enabled = True
-    vector = await manager.create_knowledge_base(CONTEXT_A, 'Vectors', plugin, {'embedding_model_uuid': 'model'})
+    vector = await create(app, engine=LANGRAG_PLUGIN_ID, config=config)
     assert vector.retrieval_mode == 'vector' and vector.retrieval_settings == {}
-    app.plugin_connector.rag_on_kb_delete.side_effect = None
-    await manager.knowledge_bases['workspace-a', vector.uuid].dispose(CONTEXT_A)
-    app.vector_db_mgr.delete_collection.assert_awaited_once_with(CONTEXT_A, vector.uuid)
+    await app.rag_mgr.delete_knowledge_base(A, vector.uuid)
+    assert app.purged == [(A, vector.uuid)]
 
     app.persistence_mgr.knowledge_full_text_available = True
-    dual = await manager.create_knowledge_base(
-        CONTEXT_A, 'Both', plugin, {'embedding_model_uuid': 'model'}, {'search_type': 'vector'}
-    )
-    assert dual.retrieval_mode == 'hybrid'
-    assert dual.retrieval_settings == {'search_type': 'vector'}
+    dual = await create(app, engine=LANGRAG_PLUGIN_ID, config=config, retrieval_settings={'search_type': 'vector'})
+    assert dual.retrieval_mode == 'hybrid' and dual.retrieval_settings == {'search_type': 'vector'}
 
 
-@pytest.mark.asyncio
-async def test_plain_markdown_upload_yields_before_ingestion():
-    app = _app()
-    app.persistence_mgr.tenant_write_uow = Mock(return_value=nullcontext())
-    runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
-    runtime._supports_markdown_index = Mock(return_value=True)
-    runtime._set_file_status = AsyncMock(return_value=True)
-    runtime.publish_markdown_index = AsyncMock()
+async def test_plain_markdown_upload_yields_before_ingestion(app):
+    kb = await create(app, engine=LANGRAG_PLUGIN_ID)
+    runtime = await app.rag_mgr.get_knowledge_base_by_uuid(A, kb.uuid)
+    await add_file(app, kb.uuid, status='pending', artifact_id='artifact')
     file = SimpleNamespace(uuid='doc', file_name='doc.md', extension='md', artifact_id='artifact')
     raw = b'Weekly status: operations.\n' * 50000
     heartbeat = asyncio.Event()
 
-    async def read(*args):
+    async def read(*args, **kwargs):
         asyncio.get_running_loop().call_soon(heartbeat.set)
         return {'content': raw}
 
-    async def ingest(context, metadata, handle, *, parsed_content):
-        assert heartbeat.is_set()
-        assert parsed_content is None
-        return {'status': 'completed', 'document_id': metadata['document_id']}
+    async def ingest(plugin, request):
+        assert heartbeat.is_set() and request['parsed_content'] is None
+        return {'status': 'completed', 'document_id': request['file_object']['metadata']['document_id']}
 
-    runtime._read_artifact_file = read
-    runtime._ingest_document = ingest
-    await runtime._store_file_task(CONTEXT_A, file, Mock(), file_size=len(raw), source_context=CONTEXT_A)
+    async def publish(*args):
+        pass
+
+    app.artifact_service = SimpleNamespace(read_business=read)
+    app.plugin_connector.call_rag_ingest = ingest
+    runtime.publish_markdown_index = publish
+    await runtime._store_file_task(A, file, TaskContext(), file_size=len(raw), source_context=A)
+    assert await file_status(app) == 'completed'
 
 
-@pytest.mark.asyncio
+@pytest.fixture
+async def images(app):
+    db = app.persistence_mgr
+    async with db.get_db_engine().begin() as con:
+        await con.run_sync(Artifact.__table__.create)
+        await con.run_sync(ArtifactReference.__table__.create)
+    image_id = 'art_' + 'a' * 32
+    await db.execute_async(
+        sa.insert(Artifact).values(
+            id=image_id,
+            workspace_uuid=A.workspace_uuid,
+            owner_type='user',
+            owner_id='editor',
+            name='image.png',
+            mime_type='image/png',
+            size=32,
+            digest='a' * 64,
+            content_ref='image',
+        )
+    )
+    await db.execute_async(
+        sa.insert(ArtifactReference).values(
+            workspace_uuid=A.workspace_uuid,
+            artifact_id=image_id,
+            holder_type='knowledge_image',
+            holder_id='doc',
+        )
+    )
+    return app
+
+
 async def test_plain_markdown_save_yields_during_image_scan():
     markdown = 'Weekly status: operations.\n' * 50000
     heartbeat = asyncio.Event()
@@ -1099,7 +511,6 @@ def test_markdown_image_marker_encoding(encoding):
     assert document_images.markdown_with_images(markdown.encode(encoding), None) == markdown
 
 
-@pytest.mark.asyncio
 async def test_markdown_image_marker_across_scan_boundary():
     prefix = 'x' * (65536 - 12) + '\n[id]: '
     markdown = prefix + 'DaTa:ImAgE/png;invalid\n![figure][id]'
@@ -1108,23 +519,18 @@ async def test_markdown_image_marker_across_scan_boundary():
         await document_images.prepare_images(None, None, 'doc', markdown)
 
 
-@pytest.mark.asyncio
-async def test_markdown_reference_style_image():
-    app = _app()
+async def test_markdown_reference_style_image(images):
+    app = images
     image_id = 'art_' + 'a' * 32
     markdown = f'![figure][id]\n\n[id]: kb-image:{image_id}'
-    app.persistence_mgr.execute_async.return_value = _Result([SimpleNamespace(id=image_id, size=32)])
-    assert await document_images.prepare_images(app, CONTEXT_A, 'doc', markdown) == (markdown, set())
-    app.persistence_mgr.execute_async.assert_awaited_once()
+    assert await document_images.prepare_images(app, A, 'doc', markdown) == (markdown, set())
 
 
-@pytest.mark.asyncio
-async def test_markdown_reference_scan_heartbeat():
-    app = _app()
+async def test_markdown_reference_scan_heartbeat(images):
+    app = images
     image_id = 'art_' + 'a' * 32
     line = 'Weekly status: operations.\n'
     markdown = f'![figure][id]\n\n[id]: kb-image:{image_id}\n' + line * (4 * 1024 * 1024 // len(line))
-    app.persistence_mgr.execute_async.return_value = _Result([SimpleNamespace(id=image_id, size=32)])
     loop = asyncio.get_running_loop()
     ticks = []
     done = asyncio.Event()
@@ -1138,7 +544,7 @@ async def test_markdown_reference_scan_heartbeat():
     task = asyncio.create_task(heartbeat())
     await asyncio.sleep(0)
     try:
-        result = await document_images.prepare_images(app, CONTEXT_A, 'doc', markdown)
+        result = await document_images.prepare_images(app, A, 'doc', markdown)
     finally:
         done.set()
         await task  # Include the first tick after prepare_images returns.
@@ -1147,7 +553,6 @@ async def test_markdown_reference_scan_heartbeat():
     assert max(b - a for a, b in zip(ticks, ticks[1:])) < 0.040
 
 
-@pytest.mark.asyncio
 async def test_image_scan_matches_whole_document_regexes():
     step = 64 * 1024
     reference = 'kb-image:art_' + 'a' * 32
@@ -1187,8 +592,7 @@ async def test_image_scan_matches_whole_document_regexes():
         assert document_images._has_marker(markdown, marker) == bool(marker.search(markdown))
 
 
-@pytest.mark.asyncio
-async def test_image_replacements_across_scan_boundaries(monkeypatch):
+async def test_image_replacements_across_scan_boundaries(monkeypatch, images):
     step = 64 * 1024
     path = 'a' * (2 * step) + ' file.png'
     link = f'![figure](<{path}> "title")'
@@ -1196,22 +600,30 @@ async def test_image_replacements_across_scan_boundaries(monkeypatch):
     markdown = 'x' * (step - 1) + link + '\n'
     markdown += 'x' * (step - len(markdown) % step - 3) + data + '\n' + link
     archive = ('doc.md', {path: b'archive'})
-    ids = ['art_' + letter * 32 for letter in 'ab']
-    create = AsyncMock(side_effect=[{'id': image_id} for image_id in ids])
+    ids = ['art_' + letter * 32 for letter in 'bc']
+    saved = []
+
+    async def create(_app, context, content):
+        saved.append(content)
+        return {'id': ids[len(saved) - 1]}
+
     monkeypatch.setattr(document_images, 'create_image', create)
 
     expected = document_images._DESTINATION.sub(lambda m: m[0].replace(m['angle'], 'kb-image:' + ids[0]), markdown)
     expected = document_images._DATA.sub('kb-image:' + ids[1], expected)
-    result = await document_images.prepare_images(_app(), CONTEXT_A, 'doc', markdown, archive=archive)
+    result = await document_images.prepare_images(images, A, 'doc', markdown, archive=archive)
     assert result == (expected, set(document_images._REFERENCE.findall(expected)))
-    assert [call.args[2] for call in create.await_args_list] == [b'archive', bytes(2 * step * 3 // 4)]
+    assert saved == [b'archive', bytes(2 * step * 3 // 4)]
 
 
-@pytest.mark.asyncio
-async def test_invalid_data_after_replacement_across_scan_boundary(monkeypatch):
+async def test_invalid_data_after_replacement_across_scan_boundary(monkeypatch, images):
     image_id = 'art_' + 'b' * 32
-    monkeypatch.setattr(document_images, 'create_image', AsyncMock(return_value={'id': image_id}))
+
+    async def create(_app, context, content):
+        return {'id': image_id}
+
+    monkeypatch.setattr(document_images, 'create_image', create)
     padding = ' ' * (65536 - len('kb-image:' + image_id) - 4)
     markdown = 'data:image/png;base64,YQ==' + padding + 'DaTa:ImAgE/broken'
     with pytest.raises(document_images.InvalidImage, match='Use a valid Base64'):
-        await document_images.prepare_images(_app(), CONTEXT_A, 'doc', markdown)
+        await document_images.prepare_images(images, A, 'doc', markdown)

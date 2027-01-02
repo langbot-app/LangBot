@@ -1,3 +1,11 @@
+import {
+  CodingPluginNotice,
+  distinguishMachines,
+} from '@/app/home/agents/runner-options';
+import {
+  defaultPluginRunner,
+  isRuntimeRunnerId,
+} from '@/app/home/pipelines/pipeline-config-safety';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -48,7 +56,6 @@ import type {
   PromptMessage,
 } from '@/app/infra/entities/space-share';
 import type { PipelineConfigStage } from '@/app/infra/entities/pipeline';
-import type { IDynamicFormItemOption } from '@/app/infra/entities/form/dynamic';
 import {
   pickPromptVersion,
   promptLanguageName,
@@ -162,6 +169,7 @@ export default function UsePromptPage() {
   // Prompt
   useEffect(() => {
     if (!ref) return;
+    setNewRunner('');
     let cancelled = false;
     backendClient
       .getLibraryPrompt(ref.author, ref.name)
@@ -209,31 +217,28 @@ export default function UsePromptPage() {
     stages.find((s) => s.name === runnerId) ?? null;
 
   // Runners that have a prompt field, labelled from the runner selector.
-  const runnerOptions = useMemo(() => {
-    const selector = stages
-      .find((s) => s.name === 'runner')
-      ?.config.find((item) => item.name === 'id');
-    const options: IDynamicFormItemOption[] = selector?.options ?? [];
-    return options.filter(
-      (o) => promptFieldNames(stages.find((s) => s.name === o.name)).length > 0,
-    );
-  }, [stages]);
+  const selector = stages
+    .find((s) => s.name === 'runner')
+    ?.config.find((item) => item.name === 'id');
+  const choices = distinguishMachines(selector?.options ?? []);
+  const runnerOptions = useMemo(
+    () =>
+      (selector?.options ?? []).filter(
+        (option) =>
+          promptFieldNames(stages.find((s) => s.name === option.name)).length >
+          0,
+      ),
+    [selector, stages],
+  );
   const runnerLabel = (runnerId: string) => {
-    const option = (
-      stages
-        .find((s) => s.name === 'runner')
-        ?.config.find((item) => item.name === 'id')?.options ?? []
-    ).find((o) => o.name === runnerId);
+    const option = choices.find((o) => o.name === runnerId);
     return option ? extractI18nObject(option.label) : runnerId;
   };
 
   // Default runner for a new target: LocalAgent when available.
   useEffect(() => {
     if (runnerOptions.some((o) => o.name === newRunner)) return;
-    const preferred =
-      runnerOptions.find((o) => /local-?agent/i.test(o.name)) ??
-      runnerOptions[0];
-    setNewRunner(preferred?.name ?? '');
+    setNewRunner(defaultPluginRunner(runnerOptions));
   }, [runnerOptions, newRunner]);
 
   const candidates = useMemo(
@@ -316,7 +321,8 @@ export default function UsePromptPage() {
     canManage &&
     !applying &&
     (isNew
-      ? !!newName.trim() && !!newRunner
+      ? !!newName.trim() &&
+        runnerOptions.some((option) => option.name === newRunner)
       : !!target && !!target.field && !targetLoading);
 
   async function applyToExisting(t0: LoadedTarget) {
@@ -370,7 +376,7 @@ export default function UsePromptPage() {
       config: {
         runner: { id: newRunner },
         runner_config: { [newRunner]: params },
-        ...(newRunner.startsWith('plugin:')
+        ...(newRunner.startsWith('plugin:') || isRuntimeRunnerId(newRunner)
           ? { allowed_workspace_operations: [] }
           : {}),
       },
@@ -574,7 +580,11 @@ export default function UsePromptPage() {
                   type="single"
                   variant="outline"
                   value={targetKind}
-                  onValueChange={(v) => v && setTargetKind(v as TargetKind)}
+                  onValueChange={(v) => {
+                    if (!v || v === targetKind) return;
+                    if (isRuntimeRunnerId(newRunner)) setNewRunner('');
+                    setTargetKind(v as TargetKind);
+                  }}
                   className="w-full sm:w-auto"
                 >
                   <ToggleGroupItem
@@ -678,12 +688,13 @@ export default function UsePromptPage() {
                         <SelectContent>
                           {runnerOptions.map((o) => (
                             <SelectItem key={o.name} value={o.name}>
-                              {extractI18nObject(o.label)}
+                              {runnerLabel(o.name)}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     )}
+                    <CodingPluginNotice id={newRunner} />
                   </div>
                 </div>
               ) : targetLoading || !schemaLoaded ? (
@@ -709,6 +720,7 @@ export default function UsePromptPage() {
                 </Alert>
               ) : target ? (
                 <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
+                  <CodingPluginNotice id={target.runnerId} />
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="text-sm text-muted-foreground">
                       {t('usePrompt.currentRunner', {

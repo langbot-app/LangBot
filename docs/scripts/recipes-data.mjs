@@ -458,9 +458,9 @@ export const PLATFORMS = [
 ];
 
 const llmPrepare = (provider, url, extra = {}) => ({
-  en: [`Create an API key in the ${provider} console.`, `In LangBot, open **Models**, add an LLM model with the provider set to ${provider}${url ? ` and request URL \`${url}\`` : ""}, then paste the API key and the model ID.`, "Enable **Tool Use** if the model supports function calling; MCP tools, Skills and the sandbox need it.", ...(extra.en ?? [])],
-  zh: [`在 ${provider} 控制台创建 API Key。`, `在 LangBot 的 **模型** 页面新增 LLM 模型，供应商选择 ${provider}${url ? `，请求地址填写 \`${url}\`` : ""}，再填入 API Key 和模型名称。`, "如果模型支持函数调用，请勾选 **工具调用**；MCP 工具、Skills 和沙箱都依赖它。", ...(extra.zh ?? [])],
-  ja: [`${provider} のコンソールで API キーを作成します。`, `LangBot の **モデル** で LLM モデルを追加し、プロバイダーに ${provider}${url ? `、リクエスト URL に \`${url}\`` : ""} を指定して、API キーとモデル ID を入力します。`, "モデルが関数呼び出しに対応していれば **ツール使用** を有効にします。MCP ツール、Skills、サンドボックスに必要です。", ...(extra.ja ?? [])],
+  en: [`Create an API key in the ${provider} console.`, `In LangBot, open **Models**, add an LLM model with the provider set to ${provider}${url ? ` and request URL \`${url}\`` : ""}, then paste the API key and the model ID.`, "For MCP, Skills and sandbox tools, choose a model that supports tool calls and grant the Agent access.", ...(extra.en ?? [])],
+  zh: [`在 ${provider} 控制台创建 API Key。`, `在 LangBot 的 **模型** 页面新增 LLM 模型，供应商选择 ${provider}${url ? `，请求地址填写 \`${url}\`` : ""}，再填入 API Key 和模型名称。`, "使用 MCP、Skills 和沙箱时，请选择支持工具调用的模型并为 Agent 授权。", ...(extra.zh ?? [])],
+  ja: [`${provider} のコンソールで API キーを作成します。`, `LangBot の **モデル** で LLM モデルを追加し、プロバイダーに ${provider}${url ? `、リクエスト URL に \`${url}\`` : ""} を指定して、API キーとモデル ID を入力します。`, "MCP、Skills、サンドボックスを使う場合はツール呼び出し対応モデルを選び、Agent に権限を付与します。", ...(extra.ja ?? [])],
 });
 
 const localAgentFields = {
@@ -636,9 +636,9 @@ export const SOURCES = [
     }),
     fields: localAgentFields,
     trouble: {
-      en: ["The agent never calls tools: enable **Tool Use** on the model."],
-      zh: ["Agent 从不调用工具：请在模型上勾选 **工具调用**。"],
-      ja: ["エージェントがツールを呼ばない場合は、モデルの **ツール使用** を有効にします。"],
+      en: ["If the Agent never calls tools, check its grants and provider support."],
+      zh: ["如果 Agent 不调用工具，请检查授权和模型是否支持工具调用。"],
+      ja: ["ツールを呼び出せない場合は権限とモデルの対応状況を確認してください。"],
     },
   },
   {
@@ -702,9 +702,9 @@ export const SOURCES = [
     },
     fields: localAgentFields,
     trouble: {
-      en: ["Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it."],
-      zh: ["小型本地模型的工具调用能力可能较弱；不支持函数调用的模型请不要勾选 **工具调用**。"],
-      ja: ["小さなローカルモデルはツール呼び出しが苦手な場合があります。関数呼び出しに対応しないモデルでは **ツール使用** をオフにします。"],
+      en: ["For local models without function calling, disable tools in the Agent settings."],
+      zh: ["本地模型不支持函数调用时，请在 Agent 设置中禁用工具。"],
+      ja: ["関数呼び出しに対応しないローカルモデルでは Agent 設定でツールを無効にしてください。"],
     },
   },
 ];

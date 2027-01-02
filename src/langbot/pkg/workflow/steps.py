@@ -11,6 +11,7 @@ import regex
 from langbot_plugin.api.entities.builtin.platform.message import At, Image, MessageChain, Plain, Voice
 
 from ..utils.outbound_url import assert_safe_outbound_url
+from ..utils.web_page import _decode
 from . import access, structured
 from .memory import expiry
 from .values import convert, is_empty, number, same, transform, yes_no
@@ -71,6 +72,16 @@ def matches(rule, diagnostics, location):
     }[op]
 
 
+def body_text(body, response):
+    """The answer as text; one that is not UTF-8 or is no text at all does not fail the step."""
+    is_html = response.content_type in ('text/html', 'application/xhtml+xml')
+    try:
+        return _decode(body, response.charset, is_html)
+    except LookupError:
+        # The header names a charset that does not exist.
+        return _decode(body, None, is_html)
+
+
 async def request(config):
     url = await asyncio.to_thread(assert_safe_outbound_url, config['url'])
     timeout = aiohttp.ClientTimeout(total=min(30, max(1, float(config.get('timeout', 30)))))
@@ -79,7 +90,7 @@ async def request(config):
         async with client.request(
             config.get('method', 'GET'), url, headers=headers, data=config.get('body'), allow_redirects=False
         ) as response:
-            body = await response.text()
+            body = body_text(await response.read(), response)
             try:
                 parsed = json.loads(body)
             except ValueError:
@@ -100,7 +111,7 @@ async def model_text(ap, runtime, config, conversation, *, remove_think=False):
             'llm_model_uuid': config['model_uuid'],
             'messages': conversation,
             'extra_args': {key: config[key] for key in ('temperature', 'max_tokens') if config.get(key) is not None},
-            'reasoning_level': level if level and level != 'provider_default' else None,
+            'reasoning_level': level or None,
             'remove_think': remove_think,
         },
     )

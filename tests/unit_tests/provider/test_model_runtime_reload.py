@@ -56,7 +56,6 @@ def _llm(workspace_uuid: str) -> persistence_model.LLMModel:
         uuid=f'model-{workspace_uuid}',
         name='chat-model',
         provider_uuid=f'provider-{workspace_uuid}',
-        abilities=[],
         extra_args={},
     )
 

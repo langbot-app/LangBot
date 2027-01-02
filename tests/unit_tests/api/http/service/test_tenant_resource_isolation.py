@@ -101,7 +101,6 @@ async def tenant_services(tmp_path):
                     'workspace_uuid': WORKSPACE_A,
                     'name': 'Same Model',
                     'provider_uuid': 'provider-a',
-                    'abilities': [],
                     'extra_args': {},
                     'prefered_ranking': 0,
                 },
@@ -110,7 +109,6 @@ async def tenant_services(tmp_path):
                     'workspace_uuid': WORKSPACE_B,
                     'name': 'Same Model',
                     'provider_uuid': 'provider-b',
-                    'abilities': [],
                     'extra_args': {},
                     'prefered_ranking': 0,
                 },
@@ -309,7 +307,6 @@ async def test_cross_workspace_parent_references_are_rejected(tenant_services):
             {
                 'name': 'Cross reference',
                 'provider_uuid': 'provider-b',
-                'abilities': [],
                 'extra_args': {},
                 'prefered_ranking': 0,
             },
@@ -351,7 +348,6 @@ async def test_created_resources_are_bound_to_callers_workspace(tenant_services)
         {
             'name': 'Created Model',
             'provider_uuid': 'provider-a',
-            'abilities': [],
             'extra_args': {},
             'prefered_ranking': 0,
         },

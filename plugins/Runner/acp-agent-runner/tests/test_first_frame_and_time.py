@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import types
 from datetime import UTC
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from components.commands import session_commands
 from components.commands.session_commands import _format_session_time
 from components.runner import default as runner_module
 from components.runner.default import DefaultRunner
+from langbot_plugin.api.agent_tools.mcp_protocol import DEFAULT_LANGBOT_MCP_INSTRUCTIONS
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import AgentInput, RunnerResult
 
@@ -115,31 +116,31 @@ async def test_run_daemon_emits_no_placeholder_when_daemon_is_offline(monkeypatc
         "location",
         "transport",
         "assets_mode",
-        "sdk_has_instructions",
+        "bridge_has_instructions",
         "agent_version",
         "append_hint",
         "expected_hint",
     ),
     [
-        pytest.param("local", "stdio", "ephemeral", False, "2.4.4", True, True, id="old-sdk"),
+        # The local SDK always supplies instructions. A remote stdio bridge may still use an older SDK.
+        pytest.param("remote-ssh", "stdio", "ephemeral", False, "1.17.10", True, True, id="old-sdk"),
+        pytest.param("local", "stdio", "ephemeral", True, "1.17.10", True, False, id="local-sdk"),
         pytest.param("local", "stdio", "ephemeral", True, "2.4.4", True, False, id="supported-endpoints"),
         pytest.param("local", "stdio", "ephemeral", True, "1.17.9", True, True, id="older-agent"),
-        pytest.param("remote-ssh", "stdio", "ephemeral", True, "2.4.4", True, True, id="remote-stdio"),
+        pytest.param("remote-ssh", "stdio", "ephemeral", False, "2.4.4", True, True, id="remote-stdio"),
         pytest.param("remote-ssh", "http", "ephemeral", True, "2.4.4", True, False, id="remote-http"),
-        pytest.param("local", "http", "gateway", False, "2.4.4", True, False, id="gateway-with-old-sdk"),
+        pytest.param("remote-ssh", "http", "gateway", True, "2.4.4", True, False, id="gateway-with-old-sdk"),
         pytest.param("local", "http", "gateway", True, "1.17.9", True, True, id="gateway-with-older-agent"),
-        pytest.param("local", "stdio", "ephemeral", False, "1.17.9", False, False, id="hint-disabled"),
-        pytest.param("local", None, "ephemeral", False, "1.17.9", True, False, id="assets-disabled"),
+        pytest.param("local", "stdio", "ephemeral", None, "1.17.9", False, False, id="hint-disabled"),
+        pytest.param("local", None, "ephemeral", None, "1.17.9", True, False, id="assets-disabled"),
     ],
 )
 async def test_acp_turn_only_includes_needed_mcp_fallback(
-    monkeypatch, location, transport, assets_mode, sdk_has_instructions, agent_version, append_hint, expected_hint
+    monkeypatch, location, transport, assets_mode, bridge_has_instructions, agent_version, append_hint, expected_hint
 ):
-    capability = "DEFAULT_LANGBOT_MCP_INSTRUCTIONS"
-    if sdk_has_instructions:
-        monkeypatch.setattr(runner_module.mcp_protocol, capability, "Bridge instructions", raising=False)
-    else:
-        monkeypatch.delattr(runner_module.mcp_protocol, capability, raising=False)
+    assert "langbot_list_assets" in DEFAULT_LANGBOT_MCP_INSTRUCTIONS
+    fallback = Mock(wraps=runner_module.with_mcp_instruction_fallback)
+    monkeypatch.setattr(runner_module, "with_mcp_instruction_fallback", fallback)
 
     client = AsyncMock()
     client.initialize.return_value = {"agentInfo": {"name": "OpenCode", "version": agent_version}}
@@ -182,6 +183,12 @@ async def test_acp_turn_only_includes_needed_mcp_fallback(
     ]
 
     assert [r.type for r in results] == ["state.updated", "run.completed"]
+    if bridge_has_instructions is None:
+        fallback.assert_not_called()
+    else:
+        fallback.assert_called_once_with(
+            user_input, client.initialize.return_value, bridge_has_instructions=bridge_has_instructions
+        )
     assert len(captured) == 1
     if expected_hint:
         hint, original = captured[0].split("\n\n", 1)

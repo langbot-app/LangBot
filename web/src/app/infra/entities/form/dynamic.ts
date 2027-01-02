@@ -84,6 +84,7 @@ export enum DynamicFormItemType {
   ASR_MODEL_SELECTOR = 'asr-model-selector',
   TTS_MODEL_SELECTOR = 'tts-model-selector',
   MODEL_FALLBACK_SELECTOR = 'model-fallback-selector',
+  RUNTIME_OPTIONS = 'runtime-options',
   PROMPT_EDITOR = 'prompt-editor',
   UNKNOWN = 'unknown',
   KNOWLEDGE_BASE_SELECTOR = 'knowledge-base-selector',
@@ -112,6 +113,8 @@ export interface IFileConfig {
 }
 
 export interface IDynamicFormItemOption {
+  /** This Runner needs a persisted Agent or Chat identity. */
+  requires_saved_binding?: boolean;
   name: string;
   label: I18nObject;
 }

@@ -208,7 +208,6 @@ def fake_model(
     *,
     uuid: str = 'test-model-uuid',
     name: str = 'test-model',
-    abilities: list[str] = None,
     provider: FakeProvider = None,
 ) -> Mock:
     """Create a mock model with a fake provider."""
@@ -216,7 +215,6 @@ def fake_model(
     model.model_entity = Mock()
     model.model_entity.uuid = uuid
     model.model_entity.name = name
-    model.model_entity.abilities = abilities or ['func_call', 'vision']
     model.model_entity.extra_args = {}
 
     # Attach fake provider

@@ -320,6 +320,21 @@ class TestRegistryMetadataForPipeline:
         assert stages[0]['config'][0]['id'] == 'plugin:alice/my-agent/custom.param1'
 
     @pytest.mark.asyncio
+    async def test_personal_machine_requires_a_saved_processor_in_selector_metadata(self):
+        from langbot.pkg.agent.runner.runtime_catalog import harness_catalog, runtime_descriptor
+
+        registry = RunnerRegistry(FakeApplication())
+        spec = harness_catalog()['codex']
+        registry.list_runners = AsyncMock(
+            return_value=[
+                runtime_descriptor('personal', spec, requires_saved_binding=True),
+                runtime_descriptor('shared', spec),
+            ]
+        )
+        options, _ = await registry.get_runner_metadata_for_pipeline(TEST_CONTEXT)
+        assert {o['name'] for o in options if o.get('requires_saved_binding')} == {'runtime:personal/codex'}
+
+    @pytest.mark.asyncio
     async def test_metadata_refreshes_partial_startup_cache(self):
         """Pipeline metadata should not preserve an early partial discovery."""
         ap = FakeApplication()
@@ -421,3 +436,46 @@ async def test_discovery_rejects_runner_without_usage_declaration():
     ap.plugin_connector.list_runners = missing_usage
     runners = await RunnerRegistry(ap).list_runners(TEST_CONTEXT, use_cache=False)
     assert [runner.id for runner in runners] == ['plugin:alice/my-agent/custom']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('plugin', 'harness'),
+    [('CodexAgent', 'codex'), ('ClaudeCodeAgent', 'claude-code'), ('ACPAgentRunner', 'opencode')],
+)
+async def test_saved_plugin_binding_and_connected_program_do_not_replace_each_other(plugin, harness):
+    from langbot.pkg.agent.runner.runtime_gateway import gateway_for
+
+    ap = FakeApplication()
+    connector = ap.plugin_connector
+    connector.validate_workspace_context = AsyncMock(return_value=TEST_CONTEXT)
+    plugin_id = f'plugin:langbot-team/{plugin}/default'
+    runtime_id = f'runtime:desk/{harness}'
+    entry = (await connector.list_runners())[0]
+    entry['plugin_name'] = plugin
+    entry['manifest'].update(id=plugin_id, label={'en_US': harness})
+    connector.list_runners = AsyncMock(return_value=[entry])
+    registry = RunnerRegistry(ap)
+    saved = await registry.get(TEST_CONTEXT, plugin_id)
+    gateway = gateway_for(ap)
+    peer = await gateway.attach(
+        TEST_CONTEXT,
+        {'type': 'runtime.hello', 'version': 1, 'runtime_id': 'desk', 'harnesses': [harness]},
+        send=AsyncMock(),
+        validate=AsyncMock(return_value=True),
+    )
+
+    assert {r.id for r in await registry.list_runners(TEST_CONTEXT)} == {plugin_id, runtime_id}
+    assert (await registry.get(TEST_CONTEXT, plugin_id)).source == saved.source == 'plugin'
+    assert (await registry.get(TEST_CONTEXT, runtime_id)).source == 'runtime'
+
+    connector.runtime_online = False
+    with pytest.raises(RunnerNotFoundError):
+        await registry.get(TEST_CONTEXT, plugin_id)
+    assert (await registry.get(TEST_CONTEXT, runtime_id)).source == 'runtime'
+
+    connector.runtime_online = True
+    gateway.detach(peer)
+    with pytest.raises(RunnerNotFoundError):
+        await registry.get(TEST_CONTEXT, runtime_id)
+    assert (await registry.get(TEST_CONTEXT, plugin_id)).id == saved.id == plugin_id

@@ -23,6 +23,7 @@ from .config_resolver import RunnerConfigResolver
 from .host_models import AgentBinding, AgentEventEnvelope, BindingScope, DeliveryPolicy, ResourcePolicy, StatePolicy
 from .run_inputs import InputGrant
 from .run_ledger_store import HandoffConflict, RunLedgerStore
+from .runtime_access import require_runtime_access
 
 
 def _digest(value):
@@ -99,6 +100,9 @@ class EventHandoff:
         config, runner_id, settings = RunnerConfigResolver.resolve_agent_config(agent['config'])
         if not runner_id:
             raise ValueError('Agent has no configured Runner')
+        # Recheck the original caller at admission and activation. A stored binding
+        # does not itself let another account dispatch to a private machine.
+        await require_runtime_access(self.ap, caller, runner_id)
         # Neither the submitter nor a serialized event may provide tool, reply, or session grants.
         return AgentBinding(
             binding_id=f'eba:{agent_id}',

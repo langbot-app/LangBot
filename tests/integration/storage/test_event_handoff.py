@@ -334,6 +334,54 @@ async def test_pending_input_released_without_calling_runner(artifact_replicas, 
     assert outcome['status'] == {'cancel': 'cancelled', 'expire': 'timeout'}.get(stop, 'failed')
 
 
+async def test_handoff_rechecks_runtime_access_before_transferring_held_inputs(artifact_replicas):
+    from langbot.pkg.api.authz import PermissionDeniedError
+    from langbot.pkg.entity.persistence.execution_runtime import ExecutionRuntime
+
+    case = artifact_replicas
+    app = case.a.app
+    caller, _, _ = await _key_manager(case, scopes=_SCOPES)
+    source = (await app.artifact_service.create(caller, 'report.txt', b'input'))['id']
+    await app.artifact_service.retain(caller, source)
+    pins = await _pins(case, source)
+    runner = fixtures.FakePluginConnector()
+    bridge = _bridge(case.a, runner)
+    target = 'runtime:desk/codex'
+    app.agent_service.get_agent.return_value['config'] = {'runner': {'id': target}, 'runner_config': {target: {}}}
+    async with app.persistence_mgr.tenant_uow(caller.workspace_uuid) as uow:
+        await uow.execute(
+            sa.insert(ExecutionRuntime).values(
+                workspace_uuid=caller.workspace_uuid,
+                runtime_id='desk',
+                name='desk',
+                paired=True,
+                owner_uuid=case.context.account_uuid,
+                shared=True,
+            )
+        )
+    request = (caller, 'dispatch', 'report', 'Summarize')
+    row = await bridge.submit(*request, source='api', artifact_ids=[source])
+    assert len(await _pins(case, source)) == len(pins) + 1
+    async with app.persistence_mgr.tenant_uow(caller.workspace_uuid) as uow:
+        await uow.execute(
+            sa.update(ExecutionRuntime)
+            .where(
+                ExecutionRuntime.workspace_uuid == caller.workspace_uuid,
+                ExecutionRuntime.runtime_id == 'desk',
+            )
+            .values(shared=False)
+        )
+    with pytest.raises(PermissionDeniedError):
+        await bridge.submit(caller, 'other', 'report', 'Summarize', source='api', artifact_ids=[source])
+    assert await bridge.process_next(case.a.context)
+    assert (await bridge.receipt(caller, 'dispatch')) == {
+        'run_id': row['run_id'],
+        'status': 'failed',
+        'output_artifact_ids': [],
+    }
+    assert not runner.calls and await _pins(case, source) == pins
+
+
 @pytest.mark.parametrize('stop', ['cancel', 'timeout'])
 async def test_interruption_after_publication_keeps_output_without_replaying(artifact_replicas, stop):
     case = artifact_replicas

@@ -36,7 +36,7 @@ Open the bot, select the Chat you created, save and make sure the bot is enabled
 Send the bot a direct message, or mention it in a channel it has joined.
 
 ## Troubleshooting
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - Administrator-related features are not supported; keep the bot role as `Member`.
 - Disable streaming on the bot if your Chat or AI provider does not support it.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.

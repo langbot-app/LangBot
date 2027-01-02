@@ -16,6 +16,7 @@ from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.bot import Bot
 from langbot.pkg.entity.persistence.mcp import MCPServer
 from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
+from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.rag import KnowledgeBase
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.user import User
@@ -703,7 +704,7 @@ async def cloud_directory(workspace_test_context):
     original, sessions = workspace_test_context
     engine = original.ap.persistence_mgr.get_db_engine()
     async with engine.begin() as conn:
-        for entity in (Bot, MCPServer, LegacyPipeline, KnowledgeBase):
+        for entity in (Bot, MCPServer, LegacyPipeline, KnowledgeBase, PluginSetting):
             await conn.run_sync(entity.__table__.create)
 
     async with sessions.begin() as session:
@@ -757,6 +758,7 @@ async def cloud_directory(workspace_test_context):
                 raise RuntimeError('Cloud directory projection is stale')
 
     app = SimpleNamespace(
+        instance_config=SimpleNamespace(data={}),
         deployment=SimpleNamespace(multi_workspace_enabled=True),
         directory_projection_service=Directory(),
         logger=logging.getLogger(__name__),

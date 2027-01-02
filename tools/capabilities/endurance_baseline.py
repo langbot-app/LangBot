@@ -190,12 +190,16 @@ def _limit(metric):
 
 
 # Direction matters. These identify the plugin IDs and expanded resources
-# on either side of the parser migration, not particular run IDs or versions.
+# on either side of a workload migration, not particular run IDs or versions.
 REVIEWED_MIGRATIONS = {
     (
         'f4d3036e1e4ce0d70004c6f072db7db0f2741542200804fe636bc16630bc68f5',
         'f475625a7b2a2d853cc686bffd3a639fd2b62b27579d97c1f2d510c347759ef2',
     ): 'GeneralParsers moved into LangRAG (#3929)',
+    (
+        'f475625a7b2a2d853cc686bffd3a639fd2b62b27579d97c1f2d510c347759ef2',
+        '0b9240230b40596bfee694c22e0ac06fa150acbd6287ea05070df39d52a50d1b',
+    ): 'Removed legacy model capability flags (#4170)',
 }
 
 

@@ -1,5 +1,7 @@
 # ACP Runner
 
+> **Deprecated.** Existing configurations and sessions remain available. The SDK path for launching coding tools will receive no new features. Use [lbctl Runtime](https://langbot.app/en/deploy/lbctl) for new connections.
+
 `acp-agent-runner` runs an Agent Client Protocol compatible agent process as a LangBot Runner.
 
 It is a thin runtime adapter:

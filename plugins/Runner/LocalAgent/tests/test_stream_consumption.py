@@ -15,6 +15,58 @@ from tests.test_runner import make_context
 
 
 @pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("timeout", "runner.timeout"),
+        ("content_policy", "runner.content_policy"),
+        ("unsupported_pdf_input", "runner.unsupported_pdf_input"),
+        ("unsupported_tools", "runner.unsupported_tools"),
+        ("context_length", "runner.llm_error"),
+        ("codex_upstream_failure", "runner.llm_error"),
+    ],
+)
+@pytest.mark.parametrize("models", [["primary"], ["primary", "fallback"]])
+async def test_hidden_provider_output_prevents_replay_and_context_recovery(code, expected, models):
+    ctx = make_context(resources=AgentResources(models=[ModelResource(model_id=m) for m in models]))
+    calls = []
+
+    class Transport:
+        async def call_action(self, action, data, *args, **kwargs):
+            assert action == PluginToRuntimeAction.GET_LANGBOT_VERSION
+            return {"api_features": ["llm.reasoning_level"]}
+
+        async def call_action_generator(self, action, data, timeout):
+            assert action == PluginToRuntimeAction.INVOKE_LLM_STREAM
+            calls.append(data["llm_model_uuid"])
+            error = {"code": code, "message": "provider refused", "details": {"stream_started": True}}
+            raise ActionCallError("refused", {"error": error})
+            yield  # pragma: no cover
+
+    api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=Transport())
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, set()),
+        model_ids=models,
+        messages=[],
+        tools=[],
+        streaming=True,
+        max_tool_iterations=1,
+    )
+
+    async def unexpected_recovery(*args):
+        pytest.fail("A committed model turn cannot be replayed")
+
+    loop.hooks.recover_content_policy = unexpected_recovery
+    loop.hooks.recover_context_overflow = unexpected_recovery
+    events = [event async for event in loop.run()]
+    assert calls == ["primary"]
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == expected
+    assert events[-1].error == "provider refused"
+    assert not events[-1].retryable
+
+
+@pytest.mark.parametrize(
     ("case", "streaming"),
     [(case, mode) for case in ("idle", "expired", "host", "no_fallback") for mode in (True, False)]
     + [("partial", True)],

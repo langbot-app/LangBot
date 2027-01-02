@@ -4,6 +4,14 @@ import { loadTs } from './load-ts.mjs';
 
 const market = loadTs(
   new URL('../../src/app/home/workflows/lib/market.ts', import.meta.url),
+  {
+    '@/app/home/pipelines/pipeline-config-safety': loadTs(
+      new URL(
+        '../../src/app/home/pipelines/pipeline-config-safety.ts',
+        import.meta.url,
+      ),
+    ),
+  },
 );
 
 const RUNNER = 'plugin:langbot/LocalAgent/default';
@@ -165,4 +173,22 @@ test('pickLocale prefers the language, then its family, then English', () => {
   assert.equal(market.pickLocale(value, 'zh_Hant'), '天气');
   assert.equal(market.pickLocale(value, 'ja-JP'), 'Weather');
   assert.equal(market.pickLocale(undefined, 'en-US'), '');
+});
+
+test('importing a workflow never defaults to a connected machine, even with matching IDs', () => {
+  const runtime = 'runtime:LocalAgent/opencode';
+  const metadata = {
+    stages: [
+      {
+        name: 'runner',
+        config: [{ name: 'id', options: [{ name: runtime }] }],
+      },
+      { name: runtime, config: [] },
+    ],
+  };
+  for (const id of [runtime, 'plugin:missing/demo/default']) {
+    const agent = market.bindAgent({ runner: { id } }, metadata);
+    assert.equal(agent.runner.id, '');
+    assert.deepEqual(agent.runner_config, {});
+  }
 });

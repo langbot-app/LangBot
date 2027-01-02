@@ -47,7 +47,7 @@ async def test_managed_provider_guard_is_cloud_only(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ('service_type', 'create_method', 'model_data'),
     [
-        (LLMModelsService, 'create_llm_model', {'provider_uuid': PROVIDER, 'name': 'chat', 'abilities': []}),
+        (LLMModelsService, 'create_llm_model', {'provider_uuid': PROVIDER, 'name': 'chat'}),
         (EmbeddingModelsService, 'create_embedding_model', {'provider_uuid': PROVIDER, 'name': 'embedding'}),
         (RerankModelsService, 'create_rerank_model', {'provider_uuid': PROVIDER, 'name': 'rerank'}),
     ],

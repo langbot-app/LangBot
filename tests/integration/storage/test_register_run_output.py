@@ -91,6 +91,22 @@ async def invoke_output(artifact_replicas, monkeypatch):
     return case, start
 
 
+async def test_binary_and_plugin_uploads_share_receipts(invoke_output):
+    case, start = invoke_output
+    run = await start()
+
+    async def upload(content):
+        return await output_files.register_output_bytes(
+            case.a.app, run.query, run.context.trigger_principal.run_id, 'output.txt', content, 'text/plain', 'one'
+        )
+
+    raw, encoded = await asyncio.gather(upload(b'abc'), run.invoke())
+    assert encoded.code == 0 and raw == encoded.data
+    with pytest.raises(BoxValidationError, match='different output'):
+        await upload(b'different')
+    assert len(await _output_rows(case, run.context)) == 1
+
+
 async def test_run_output_upload_retries_grants_and_expiry(invoke_output):
     case, start = invoke_output
     a, b, denied = await start(), await start(), await start(granted=False)

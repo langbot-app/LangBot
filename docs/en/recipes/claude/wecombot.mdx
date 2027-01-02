@@ -21,7 +21,7 @@ Long connection mode needs no public callback URL. The alternative callback-URL 
 
 1. Create an API key in the Anthropic console.
 2. In LangBot, open **Models**, add an LLM model with the provider set to Anthropic, then paste the API key and the model ID.
-3. Enable **Tool Use** if the model supports function calling; MCP tools, Skills and the sandbox need it.
+3. For MCP, Skills and sandbox tools, choose a model that supports tool calls and grant the Agent access.
 4. Keep the provider's default request URL unless you use a gateway. Use a current Claude model ID from Anthropic's documentation.
 
 ## 2. Create a Chat
@@ -48,7 +48,7 @@ Find the bot in the WeCom client, chat with it directly, then add it to a group 
 
 ## Troubleshooting
 
-- The agent never calls tools: enable **Tool Use** on the model.
+- If the Agent never calls tools, check its grants and provider support.
 - The long-connection Secret differs from the callback Token/EncodingAESKey. Switching the API mode to callback URL invalidates existing long connections.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.
 

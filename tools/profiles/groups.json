@@ -79,9 +79,6 @@
       "body": {
         "name": "mock-chat",
         "provider_uuid": "${mock_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -97,9 +94,6 @@
       "body": {
         "name": "mock-box",
         "provider_uuid": "${box_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {
@@ -115,9 +109,6 @@
       "body": {
         "name": "mock-rag",
         "provider_uuid": "${rag_provider}",
-        "abilities": [
-          "func_call"
-        ],
         "context_length": 8192,
         "extra_args": {
           "request_policy": {

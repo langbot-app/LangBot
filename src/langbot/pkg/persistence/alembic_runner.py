@@ -84,6 +84,10 @@ def install_deferred_pgvector(connection: Connection) -> None:
 def _do_downgrade(connection: Connection, revision: str) -> None:
     """Synchronous downgrade — runs inside run_sync."""
     cfg = _build_config(connection)
+    # Keep a merge split and its parent guards in the same Alembic transaction.
+    # Alembic must own it so older revisions can still use autocommit_block().
+    if connection.dialect.name == 'sqlite':
+        cfg.attributes['transactional_ddl'] = True
     command.downgrade(cfg, revision)
 
 

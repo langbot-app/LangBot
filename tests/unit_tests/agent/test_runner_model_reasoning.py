@@ -45,21 +45,13 @@ def test_real_requester_reasoning_boundary(provider, name, expected, monkeypatch
     assert model.model_entity.reasoning_config == {'level': 'low'}
 
 
-@pytest.mark.parametrize(
-    ('name', 'abilities', 'level'), [('gpt-5', [], 'high'), ('gemini-3-pro', ['reasoning'], 'disabled')]
-)
-def test_real_requester_still_rejects_ability_and_capability_mismatches(name, abilities, level, monkeypatch):
-    request = _requester('gemini' if name.startswith('gemini') else 'openai')
+def test_rejects_unsupported_provider_level(monkeypatch):
+    request = _requester('gemini')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: True)
     monkeypatch.setattr(request, '_safe_model_info', lambda _: {})
-    model = _runtime_model(request, name=name, abilities=abilities)
-    if not abilities:
-        with pytest.raises(ValueError, match='reasoning ability'):
-            reasoning.model_with_reasoning_level(model, level)
-    else:
-        clone = reasoning.model_with_reasoning_level(model, level)
-        with pytest.raises(errors.RequesterError):
-            request._build_reasoning_args(clone)
+    model = _runtime_model(request, name='gemini-3-pro')
+    with pytest.raises(ValueError, match='not supported'):
+        reasoning.model_with_reasoning_level(model, 'disabled')
 
 
 @pytest.mark.asyncio
@@ -124,7 +116,7 @@ async def test_space_detected_reasoning_without_catalog_flag_reaches_completion(
     request = _requester('openai', 'space-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: True)
     monkeypatch.setattr(request, '_safe_model_info', lambda _: {})
-    model = _runtime_model(request, name='gpt-5.6-sol', abilities=['vision', 'func_call'])
+    model = _runtime_model(request, name='gpt-5.6-sol')
     model.provider.token_mgr.get_token = lambda: 'test-only-not-a-secret'
     scoped = reasoning.model_with_reasoning_level(model, 'medium')
     built = await request._build_completion_args(
@@ -132,7 +124,6 @@ async def test_space_detected_reasoning_without_catalog_flag_reaches_completion(
     )
     assert built['reasoning_effort'] == 'medium'
     assert built.get('stream', False) is stream
-    assert model.model_entity.abilities == ['vision', 'func_call']
     assert model.reasoning_config_override is None
 
 
@@ -140,15 +131,15 @@ def test_space_unknown_model_does_not_gain_reasoning(monkeypatch):
     request = _requester('openai', 'space-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
     monkeypatch.setattr(request, '_safe_model_info', lambda _: {})
-    model = _runtime_model(request, name='unknown-model', abilities=[])
-    with pytest.raises(ValueError, match='reasoning ability'):
+    model = _runtime_model(request, name='unknown-model')
+    with pytest.raises(ValueError, match='not supported'):
         reasoning.model_with_reasoning_level(model, 'medium')
 
 
 def test_space_detected_reasoning_still_validates_conflicting_parameters(monkeypatch):
     request = _requester('openai', 'space-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: True)
-    model = _runtime_model(request, name='gpt-5.6-sol', abilities=[])
+    model = _runtime_model(request, name='gpt-5.6-sol')
     model.model_entity.extra_args = {'reasoning_effort': 'low'}
     with pytest.raises(ValueError, match='conflicts with advanced parameters'):
         reasoning.model_with_reasoning_level(model, 'medium')

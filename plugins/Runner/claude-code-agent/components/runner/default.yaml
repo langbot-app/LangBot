@@ -6,8 +6,8 @@ metadata:
     en_US: Claude Code
     zh_Hans: Claude Code
   description:
-    en_US: Run Claude Code CLI as a LangBot Runner.
-    zh_Hans: 将 Claude Code CLI 作为 LangBot 运行器运行。
+    en_US: Deprecated. Existing configurations still work. Use lbctl Runtime for new connections. Run Claude Code CLI as a LangBot Runner.
+    zh_Hans: 已弃用。现有配置仍可使用，新接入请使用 lbctl 运行时。 将 Claude Code CLI 作为 LangBot 运行器运行。
 spec:
   resume: true
   resume_checkpoint: committed_events

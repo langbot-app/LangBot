@@ -209,6 +209,7 @@
   "The PDF could not be read. It may be malformed or password-protected.": "PDF를 읽을 수 없습니다. 파일이 손상되었거나 암호로 보호되어 있을 수 있습니다.",
   "PDF text extraction excludes images and page layout. Use native mode with a supported model for visual content.": "PDF 텍스트 추출에는 이미지와 페이지 레이아웃이 포함되지 않습니다. 시각 콘텐츠가 필요하면 지원 모델에서 네이티브 모드를 사용하세요.",
   "PDF text extraction exceeds the size limit.": "PDF 텍스트 추출이 크기 제한을 초과합니다.",
+  "This model rejected tool calls. Choose a model that supports tools or disable tools for this run.": "이 모델이 도구 호출을 거부했습니다. 도구를 지원하는 모델을 선택하거나 이번 실행에서 도구를 비활성화하세요.",
   "The selected model does not support native PDF input; read the PDF as text instead.": "선택한 모델은 네이티브 PDF 입력을 지원하지 않습니다. 대신 PDF를 텍스트로 읽으세요.",
   "Input attachment content budget for this run is exhausted": "이번 실행의 첨부 파일 콘텐츠 한도를 모두 사용했습니다",
   "Run file content budget is exhausted.": "실행 파일 콘텐츠 한도를 모두 사용했습니다.",

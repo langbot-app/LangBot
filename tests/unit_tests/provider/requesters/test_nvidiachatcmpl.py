@@ -90,7 +90,7 @@ async def test_nvidia_provider_routes_through_litellm(mock_app_for_modelmgr):
             usage={'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2},
         )
 
-    model = _runtime_model(adapter, name=NVIDIA_MODEL, abilities=[])
+    model = _runtime_model(adapter, name=NVIDIA_MODEL)
     model.provider.token_mgr.get_token = Mock(return_value='test')
     with patch.object(litellmchat, 'acompletion', new=AsyncMock(side_effect=fake_acompletion)):
         result, _ = await adapter.invoke_llm(None, model, [Message(role='user', content='hello')])

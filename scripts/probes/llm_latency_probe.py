@@ -227,7 +227,7 @@ async def run(options):
     if options.baseline_no_drain:
         adapter._http_pool.drain_sse = False
     model = SimpleNamespace(
-        model_entity=SimpleNamespace(name=options.model, extra_args={}, reasoning_config=None, abilities=[]),
+        model_entity=SimpleNamespace(name=options.model, extra_args={}, reasoning_config=None),
         reasoning_config_override=None,
         provider=SimpleNamespace(
             token_mgr=SimpleNamespace(get_token=lambda: 'local-benchmark'),

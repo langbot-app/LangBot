@@ -23,7 +23,6 @@ def prepare(client, token, pipeline_id, tmp_path, mock_llm):
                 json={
                     'name': name,
                     'provider_uuid': provider,
-                    'abilities': ['func_call'],
                     'extra_args': {'request_policy': {'retries': 0}},
                 },
             )

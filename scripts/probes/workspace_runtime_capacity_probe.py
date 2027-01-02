@@ -249,7 +249,6 @@ class PopulatedWorkspaceProbe:
                     workspace_uuid=workspace_uuid,
                     name='Capacity LLM',
                     provider_uuid=provider_uuid,
-                    abilities=['func_call'],
                     extra_args={'temperature': 0.1},
                 ),
                 runtime_provider,
