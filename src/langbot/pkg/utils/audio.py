@@ -69,6 +69,24 @@ def is_silk_available() -> bool:
     return importlib.util.find_spec('pilk') is not None
 
 
+_ADTS_SAMPLE_RATES = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+
+
+def _adts_frame(data: bytes, pos: int) -> tuple[int, float] | None:
+    """Return the byte length and duration of an AAC ADTS frame from its header."""
+    if pos + 7 > len(data) or data[pos] != 0xFF or data[pos + 1] & 0xF6 != 0xF0:
+        return None
+    rate_index = (data[pos + 2] >> 2) & 0x0F
+    if rate_index >= len(_ADTS_SAMPLE_RATES):
+        return None
+    length = (data[pos + 3] & 3) << 11 | data[pos + 4] << 3 | data[pos + 5] >> 5
+    header_length = 7 if data[pos + 1] & 1 else 9
+    if length < header_length:
+        return None
+    samples = 1024 * ((data[pos + 6] & 3) + 1)
+    return length, samples / _ADTS_SAMPLE_RATES[rate_index]
+
+
 def detect_audio_format(data: bytes) -> str:
     """Detect audio format from magic bytes."""
     if not data or len(data) < 4:
@@ -90,6 +108,10 @@ def detect_audio_format(data: bytes) -> str:
 
     if data.startswith(b'ID3'):
         return 'mp3'
+
+    # ADTS has a 12-bit sync word and a zero layer field, unlike MPEG audio.
+    if _adts_frame(data, 0) is not None:
+        return 'aac'
 
     if len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
         return 'mp3'
@@ -357,6 +379,18 @@ def estimate_audio_duration(data: bytes, format_hint: str = 'unknown') -> float:
             offset = 10 + size
         if offset < len(data):
             duration = _mp3_frames_duration(data, offset) or (len(data) - offset) * 8 / 128000
+            return max(0.1, round(duration, 2))
+
+    if fmt == 'aac':
+        duration = 0.0
+        pos = 0
+        while (frame := _adts_frame(data, pos)) is not None:
+            length, seconds = frame
+            if pos + length > len(data):
+                break
+            duration += seconds
+            pos += length
+        if duration:
             return max(0.1, round(duration, 2))
 
     if fmt == 'silk':

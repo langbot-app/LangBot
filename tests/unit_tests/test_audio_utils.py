@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import subprocess
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 import wave
@@ -38,9 +39,16 @@ class TestAudioUtils(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(audio_utils.detect_audio_format(b'OggS\x00\x02...'), 'ogg')
         self.assertEqual(audio_utils.detect_audio_format(b'ID3\x03\x00\x00'), 'mp3')
         self.assertEqual(audio_utils.detect_audio_format(b'\xff\xfb\x90\x64'), 'mp3')
+        self.assertEqual(audio_utils.detect_audio_format(bytes.fromhex('fff15840039ffc')), 'aac')
         self.assertEqual(audio_utils.detect_audio_format(b'fLaC\x00\x00'), 'flac')
         self.assertEqual(audio_utils.detect_audio_format(b''), 'unknown')
         self.assertEqual(audio_utils.detect_audio_format(b'12'), 'unknown')
+
+    def test_estimate_adts_aac_duration(self):
+        # One AAC frame at 24 kHz has 1024 samples and a 28-byte ADTS frame length.
+        frame = bytes.fromhex('fff15840039ffc').ljust(28, b'\x00')
+        self.assertEqual(audio_utils.estimate_audio_duration(frame * 25), 1.07)
+        self.assertEqual(audio_utils.estimate_audio_duration(frame * 25 + frame[:-1]), 1.07)
 
     def test_estimate_streamed_wav_duration(self):
         # ffmpeg cannot seek back to fill in either size on a pipe.
@@ -113,6 +121,40 @@ class TestAudioUtils(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(len(ogg_bytes) > 0)
         fmt = audio_utils.detect_audio_format(ogg_bytes)
         self.assertIn(fmt, ('ogg', 'opus'))
+
+    @unittest.skipUnless(audio_utils.is_ffmpeg_available(), 'ffmpeg is not installed')
+    async def test_transcode_detected_adts_aac_to_wav(self):
+        import base64
+
+        result = subprocess.run(
+            [
+                audio_utils.get_ffmpeg_cmd(),
+                '-hide_banner',
+                '-loglevel',
+                'error',
+                '-i',
+                'pipe:0',
+                '-c:a',
+                'aac',
+                '-f',
+                'adts',
+                'pipe:1',
+            ],
+            input=_create_sample_wav(),
+            capture_output=True,
+            check=True,
+        )
+        voice = platform_message.Voice(
+            base64='data:audio/aac;base64,' + base64.b64encode(result.stdout).decode('ascii')
+        )
+        data, fmt = await audio_utils.extract_voice_bytes(voice)
+        self.assertEqual(data, result.stdout)
+        self.assertEqual(fmt, 'aac')
+        self.assertGreater(audio_utils.estimate_audio_duration(data), 0)
+
+        wav_bytes = await audio_utils.transcode_audio(data, 'wav', fmt)
+        with wave.open(io.BytesIO(wav_bytes), 'rb') as wav:
+            self.assertTrue(wav.readframes(100))
 
     async def test_transcode_same_format_returns_input(self):
         sample_wav = _create_sample_wav()

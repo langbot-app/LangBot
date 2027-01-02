@@ -222,6 +222,33 @@ async def test_tts_saves_audio_as_media_and_asr_reads_it_back():
         await operations.asr({'model_uuid': 'm', 'voice': 'https://example.com/a.mp3'}, ap, runtime)
 
 
+async def test_asr_transcodes_adts_aac_before_invoking_provider(monkeypatch):
+    from langbot.pkg.utils import audio as audio_utils
+
+    # One silent 24 kHz mono ADTS frame. test_audio_utils covers actual FFmpeg decoding.
+    audio = bytes.fromhex('fff15840017ffc01182007')
+    transcode = AsyncMock(return_value=b'converted wav')
+    monkeypatch.setattr(audio_utils, 'is_ffmpeg_available', lambda: True)
+    monkeypatch.setattr(audio_utils, 'transcode_audio', transcode)
+    provider = SimpleNamespace(invoke_asr=AsyncMock(return_value=' ok '))
+    model = SimpleNamespace(execution_context=None, provider=provider)
+    ap = SimpleNamespace(
+        model_mgr=SimpleNamespace(get_asr_model_by_uuid=AsyncMock(return_value=model)),
+        storage_mgr=SimpleNamespace(
+            media_cache=SimpleNamespace(get_media=AsyncMock(return_value=(audio, 'audio/aac')))
+        ),
+    )
+    runtime = SimpleNamespace(execution_context=None)
+    result = await operations.asr({'model_uuid': 'm', 'voice': '/api/v1/files/media/example.aac'}, ap, runtime)
+
+    assert result == {'text': 'ok'}
+    provider.invoke_asr.assert_awaited_once()
+    args = provider.invoke_asr.await_args.kwargs
+    assert args['mime'] == 'audio/wav'
+    transcode.assert_awaited_once_with(audio, 'wav', 'aac')
+    assert args['audio'] == transcode.return_value
+
+
 async def test_platform_step_coerces_event_api_parameters():
     adapter = SimpleNamespace(
         get_supported_apis=lambda: ['approve_friend_request', 'edit_message', 'get_group_list', 'send_message'],
