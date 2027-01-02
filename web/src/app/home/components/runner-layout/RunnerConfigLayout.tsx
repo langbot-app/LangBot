@@ -4,6 +4,8 @@ import type { LucideIcon } from 'lucide-react';
 import type { IDynamicFormItemSchema } from '@/app/infra/entities/form/dynamic';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 import { Button } from '@/components/ui/button';
+import { isRuntimeRunnerId } from '@/app/home/pipelines/pipeline-config-safety';
+import RuntimeOptions from '@/app/home/runtimes/RuntimeOptions';
 import { preserveRunnerConfig } from '@/app/home/pipelines/components/pipeline-form/RunnerConfigPreservation';
 
 type Values = Record<string, unknown>;
@@ -14,7 +16,11 @@ type Values = Record<string, unknown>;
 // fold the rest into named rows. Unknown fields fall back to the runner's
 // own settings block, or "other advanced" when the runner marks them as such.
 
-const MODEL_TYPES = new Set(['model-fallback-selector', 'llm-model-selector']);
+const MODEL_TYPES = new Set([
+  'model-fallback-selector',
+  'llm-model-selector',
+  'runtime-options',
+]);
 const PROMPT_TYPES = new Set(['prompt-editor']);
 const KNOWLEDGE_TYPES = new Set([
   'knowledge-base-multi-selector',
@@ -107,7 +113,9 @@ export function SubsetForm({
   write,
   systemContext,
   renderItem,
+  runnerId,
 }: {
+  runnerId?: string;
   items: IDynamicFormItemSchema[];
   read: () => Values;
   write: (next: Values) => void;
@@ -126,7 +134,18 @@ export function SubsetForm({
       // Fields in other subsets (and the retired advanced toggle) still
       // drive show_if conditions here.
       externalDependentValues={{ ...read(), [ADVANCED_TOGGLE]: true }}
-      renderItem={renderItem}
+      renderItem={
+        runnerId && isRuntimeRunnerId(runnerId)
+          ? ({ config, field }) =>
+              config.type === 'runtime-options' ? (
+                <RuntimeOptions
+                  runnerId={runnerId}
+                  value={field.value}
+                  onChange={field.onChange}
+                />
+              ) : undefined
+          : renderItem
+      }
       onSubmit={(emitted) => {
         const values = emitted as Values;
         const current = read();

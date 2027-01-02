@@ -90,7 +90,7 @@ async def _workspace():
         )
         model = SimpleNamespace(
             provider=SimpleNamespace(invoke_llm=AsyncMock()),
-            model_entity=SimpleNamespace(name='fixture', abilities=['func_call'], extra_args={}),
+            model_entity=SimpleNamespace(name='fixture', extra_args={}),
         )
         ap = SimpleNamespace(
             instance_config=SimpleNamespace(data={'system': {'jwt': {'secret': 'local-search-test'}}}),

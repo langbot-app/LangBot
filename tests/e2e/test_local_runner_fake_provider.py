@@ -512,10 +512,12 @@ def test_local_runner_compacts_history_and_persists_checkpoint(local_agent):
 def _assert_tool_schemas_counted(requester):
     # The fixture records both sides of the SDK boundary. A messages-only
     # count must not pass just because the final answer has the sentinel.
-    counted = [
-        [part['name'] for part in payload if 'parameters' in part] for payload in requester._count_tokens_payloads
+    counted = [[part for part in payload if 'parameters' in part] for payload in requester._count_tokens_payloads]
+    issued = [
+        [dict(name=tool.name, description=tool.description, parameters=tool.parameters) for tool in call['funcs']]
+        for call in requester._invoke_payloads
+        if call['funcs']
     ]
-    issued = [[tool.name for tool in call['funcs']] for call in requester._invoke_payloads if call['funcs']]
     assert issued and all(names in counted for names in issued)
 
 
@@ -557,7 +559,7 @@ def test_local_runner_compacts_without_persisting_artifact_bytes(
         from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
         from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
-        fake = await inject_llm_model(ap, abilities=['func_call', 'vision', 'pdf_input'])
+        fake = await inject_llm_model(ap)
         execution = await ap.plugin_connector._current_execution_context()
         request = RequestContext(
             instance_uuid=execution.instance_uuid,
@@ -827,8 +829,8 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(local_age
                 'retrieval-top-k': 1,
                 'max-tool-iterations': 4,
                 'tool-execution-mode': 'serial',
-                # Preserve the original message budget plus the lookup and attachment schemas.
-                'context-window-tokens': 1050 + 310,
+                # Reserve 1,504 JSON characters at four chars/token for the lookup and knowledge schemas.
+                'context-window-tokens': 1050 + 376,
                 'context-reserve-tokens': 300,
                 'context-keep-recent-tokens': 140,
                 'context-summary-tokens': 260,
@@ -1302,5 +1304,347 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                     },
                 )
                 assert cleanup.exit_code == 0, cleanup
+
+    local_agent.run(probe)
+
+
+@pytest.mark.contract('agent_image_selection')
+@pytest.mark.parametrize('with_knowledge', [False, True])
+def test_local_runner_reads_only_selected_image(local_agent, with_knowledge, monkeypatch):
+    import base64
+    from unittest.mock import AsyncMock
+
+    from langbot.pkg.agent.runner.run_inputs import RunInputs
+    from langbot.pkg.box.runner import RunnerBoxService
+
+    reads = []
+    read = RunInputs.read_content
+    bind = AsyncMock(side_effect=AssertionError('Reading an attachment must not start Box'))
+
+    async def observed(self, ap, query, run_id, context, ref, **options):
+        reads.append(ref)
+        return await read(self, ap, query, run_id, context, ref, **options)
+
+    monkeypatch.setattr(RunInputs, 'read_content', observed)
+    monkeypatch.setattr(RunnerBoxService, 'bind', bind)
+
+    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
+    from tests.utils.artifact_media import make_artifact_media
+
+    async def probe(ap):
+        fake = await inject_llm_model(ap)
+        images = [make_artifact_media(f'selected-{i}', seed=i)[0] for i in (1, 2)]
+        event = make_event(
+            event_id='select-image',
+            conversation_id='select-image',
+            text='Read only the second image. [attachment att-1: image] [attachment att-2: image]',
+        )
+        event.input.attachments = [
+            InputAttachment(
+                type='image', name=item.filename, mime_type=item.mime_type, content=base64.b64encode(item.data).decode()
+            )
+            for item in images
+        ]
+        if with_knowledge:
+            inject_knowledge_base(ap, 'plain knowledge')
+
+        def choose(**kwargs):
+            names = {tool.name for tool in kwargs['funcs']}
+            assert 'langbot_read_input_attachment' in names
+            assert ('knowledge' in names) is with_knowledge
+            text = ' '.join(map(message_text, kwargs['messages']))
+            start = text.index('{"type": "langbot_input_attachments"')
+            plan, _ = json.JSONDecoder().raw_decode(text[start:])
+            refs = [item['ref'] for item in plan['attachments']]
+            assert len(refs) == 2
+            assert all(item.content not in str(kwargs['messages']) for item in event.input.attachments if item.content)
+            call = scripted_tool_call('langbot_read_input_attachment', call_id='selected')
+            call.tool_calls[0].function.arguments = json.dumps({'ref': refs[1], 'mode': 'native'})
+            return call
+
+        fake.queue_llm_responses(choose, 'Done.')
+        binding = make_binding(
+            allowed_kb_uuids=[E2E_KB_UUID] if with_knowledge else [],
+            runner_config={
+                'box-enabled': False,
+                'knowledge-bases': [E2E_KB_UUID] if with_knowledge else [],
+                'knowledge-tool-enabled': with_knowledge,
+            },
+        )
+        await run_turn(ap, event, binding)
+        assert reads == ['att-2']
+        bind.assert_not_awaited()
+        _assert_tool_schemas_counted(fake)
+        first, second = fake._invoke_payloads
+        for invocation, expected in ((first, []), (second, [images[1]])):
+            parts = [
+                part.image_base64
+                for msg in invocation['messages']
+                if isinstance(msg.content, list)
+                for part in msg.content
+                if part.type == 'image_base64'
+            ]
+            assert parts == [
+                f'data:{item.mime_type};base64,{base64.b64encode(item.data).decode()}' for item in expected
+            ]
+
+    local_agent.run(probe)
+
+
+@pytest.mark.contract('agent_pdf_fallback')
+@pytest.mark.parametrize('phase', ['count', 'generate'])
+def test_local_runner_retries_native_pdf_as_text(local_agent, phase):
+    import base64
+
+    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
+    from langbot.pkg.provider.modelmgr.errors import RequesterError
+    from tests.utils.artifact_media import text_pdf
+
+    async def probe(ap):
+        fake = await inject_llm_model(ap)
+        count = fake.count_tokens
+        marker = 'pdf-content-917'
+        payload = base64.b64encode(text_pdf(marker)).decode()
+        refused = []
+
+        async def reject_native(**kwargs):
+            if payload in str(kwargs['messages']):
+                refused.append(True)
+                raise RequesterError('PDF not accepted', code='unsupported_pdf_input', status_code=415)
+            return await count(**kwargs)
+
+        if phase == 'count':
+            fake.count_tokens = reject_native
+        event = make_event(event_id='pdf-fallback', conversation_id='pdf-fallback', text='Read the attached PDF.')
+        event.input.attachments = [
+            InputAttachment(type='file', name='note.pdf', mime_type='application/pdf', content=payload)
+        ]
+        call = scripted_tool_call('langbot_read_input_attachment', call_id='pdf-read')
+        call.tool_calls[0].function.arguments = json.dumps({'ref': 'att-1', 'mode': 'native'})
+        if phase == 'count':
+            fake.queue_llm_responses(call, 'Done.')
+        else:
+            fake.queue_llm_responses(call, reject_native, 'Done.')
+        await run_turn(ap, event, make_binding(runner_config={'box-enabled': False}))
+        assert refused == [True]
+        first, *attempts, retry = fake._invoke_payloads
+        assert len(attempts) == int(phase == 'generate')
+        if attempts:
+            assert payload in str(attempts[0]['messages'])
+        assert marker not in str(first['messages'])
+        assert all(payload not in str(req['messages']) for req in (first, retry))
+        results = [m for m in retry['messages'] if m.role == 'tool' and m.tool_call_id == 'pdf-read']
+        assert len(results) == 1 and marker in str(results[0].content) and 'text_only' in str(results[0].content)
+
+    local_agent.run(probe)
+
+
+@pytest.mark.contract('agent_image_selection')
+def test_qq_and_mixed_inputs_only_send_selected_bytes(local_agent, monkeypatch):
+    """Convert QQ events and run the installed LocalAgent with an offline provider."""
+    import base64
+    import io
+    import wave
+    from unittest.mock import AsyncMock
+
+    from langbot.libs.qq_official_api.qqofficialevent import QQOfficialEvent
+    from langbot.pkg.agent.runner.run_inputs import RunInputs
+    from langbot.pkg.box.runner import RunnerBoxService
+    from langbot.pkg.pipeline.speech.speech import SpeechRecognitionStage
+    from langbot.pkg.platform.adapters.qqofficial.event_converter import QQOfficialEventConverter
+    from langbot.pkg.platform.botmgr import RuntimeBot
+    from langbot.pkg.storage.artifacts import ArtifactError
+    from langbot.pkg.utils import image
+    from langbot_plugin.api.entities.builtin.pipeline.query import Query
+    from langbot_plugin.api.entities.builtin.platform.events import MessageEvent
+    from langbot_plugin.api.entities.builtin.platform import message as platform_message
+    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
+    from tests.utils.artifact_media import make_artifact_media
+
+    png, _, pdf, _ = make_artifact_media('qq-selection')
+    encoded = base64.b64encode(png.data).decode()
+    image_uri = f'data:{png.mime_type};base64,{encoded}'
+    download = AsyncMock(return_value=image_uri)
+    monkeypatch.setattr(image, 'get_qq_official_image_base64', download)
+    bind = AsyncMock(side_effect=AssertionError('Unexpected sandbox acquisition'))
+    monkeypatch.setattr(RunnerBoxService, 'bind', bind)
+    reads = []
+    refusals = []
+    read = RunInputs.read_content
+
+    async def observed(self, ap, query, run_id, context, ref, **options):
+        reads.append(ref)
+        try:
+            return await read(self, ap, query, run_id, context, ref, **options)
+        except ArtifactError as exc:
+            refusals.append((ref, exc.error_code))
+            raise
+
+    monkeypatch.setattr(RunInputs, 'read_content', observed)
+
+    async def probe(ap):
+        fake = await inject_llm_model(ap)
+        binding = make_binding(runner_config={'box-enabled': False})
+
+        async def select(event, selected, expected, payloads):
+            reads.clear()
+            refusals.clear()
+            start = len(fake._invoke_payloads)
+
+            def choose(**kwargs):
+                assert 'langbot_read_input_attachment' in {tool.name for tool in kwargs['funcs']}
+                text = '\n'.join(map(message_text, kwargs['messages']))
+                plan, _ = json.JSONDecoder().raw_decode(text[text.index('{"type": "langbot_input_attachments"') :])
+                assert [item['ref'] for item in plan['attachments']] == [f'att-{i + 1}' for i in range(len(payloads))]
+                assert all(payload not in str(kwargs['messages']) for payload in payloads)
+                call = scripted_tool_call('langbot_read_input_attachment', call_id='read')
+                call.tool_calls[0].function.arguments = json.dumps({'ref': selected, 'mode': 'native'})
+                return call
+
+            fake.queue_llm_responses(choose, 'Done.')
+            await run_turn(ap, event, binding)
+            first, second = fake._invoke_payloads[start:]
+            for invocation, wanted in ((first, []), (second, [expected] if expected else [])):
+                media = [
+                    part.image_base64 or part.file_base64
+                    for msg in invocation['messages']
+                    if isinstance(msg.content, list)
+                    for part in msg.content
+                    if part.type in ('image_base64', 'file_base64')
+                ]
+                assert media == wanted
+            assert reads == [selected]
+            # With no transcription service, native WAV reads are refused. No other file can substitute for it.
+            assert refusals == ([] if expected else [(selected, 'artifact_read_unsupported')])
+            assert all(
+                payload not in str(second['messages']) for payload in payloads if payload not in (expected or '')
+            )
+
+        for kind in ('C2C_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'GROUP_AT_MESSAGE_CREATE'):
+            for caption in ('', 'look here'):
+                key = f'{kind}-{int(bool(caption))}'
+                raw = QQOfficialEvent(
+                    t=kind,
+                    d_id=key,
+                    user_openid='user',
+                    member_openid='member',
+                    group_openid='group',
+                    timestamp='2026-01-01T00:00:00+0000',
+                    content=caption,
+                    image_attachments='fixture.invalid/image.png',
+                    content_type=png.mime_type,
+                )
+                converted = await QQOfficialEventConverter().target2yiri(raw)
+                assert bool(converted.group) == kind.startswith('GROUP')
+                assert any(isinstance(item, platform_message.At) for item in converted.message_chain) == raw.is_at_bot
+                event = make_event(event_id=key, conversation_id=key, text='')
+                event.input = RuntimeBot._build_agent_input(converted)
+                assert '[attachment att-1: image]' in event.input.text
+                assert ('look here' in event.input.text) == bool(caption)
+                await select(event, 'att-1', image_uri, [encoded])
+        assert download.await_count == 6
+
+        audio = io.BytesIO()
+        with wave.open(audio, 'wb') as wav:
+            wav.setparams((1, 2, 8000, 0, 'NONE', ''))
+            wav.writeframes(b'\x00\x00' * 160)
+        payloads = [base64.b64encode(data).decode() for data in (pdf.data, png.data, audio.getvalue())]
+        for selected, expected in [
+            ('att-2', image_uri),
+            ('att-1', 'data:application/pdf;base64,' + payloads[0]),
+            ('att-3', None),
+        ]:
+            key = f'mixed-{selected}'
+            event = make_event(event_id=key, conversation_id=key, text='Read one of the three files.')
+            event.input.attachments = [
+                InputAttachment(type='file', name=pdf.filename, mime_type=pdf.mime_type, content=payloads[0]),
+                InputAttachment(type='image', name=png.filename, mime_type=png.mime_type, content=payloads[1]),
+                InputAttachment(type='voice', name='voice.wav', mime_type='audio/wav', content=payloads[2]),
+            ]
+            await select(event, selected, expected, payloads)
+        # With transcription enabled, only the ASR provider receives the WAV.
+        ctx = await ap.plugin_connector._current_execution_context()
+        transcript = 'Inspect just the image, please.'
+        transcribe = AsyncMock(return_value=transcript)
+        model = SimpleNamespace(execution_context=ctx, provider=SimpleNamespace(invoke_asr=transcribe))
+        lookup = AsyncMock(return_value=model)
+        monkeypatch.setattr(ap.model_mgr, 'get_asr_model_by_uuid', lookup)
+        chain = platform_message.MessageChain(
+            [
+                platform_message.File(name=pdf.filename, base64=payloads[0]),
+                platform_message.Voice(base64=payloads[2]),
+                platform_message.Image(base64=payloads[1]),
+            ]
+        )
+        query = Query(
+            query_id=1,
+            launcher_type='person',
+            launcher_id='user',
+            sender_id='user',
+            message_event=MessageEvent(type='FriendMessage', message_chain=chain),
+            message_chain=chain,
+            variables={},
+            pipeline_config={'speech': {'speech-recognition': {'enable': True, 'model': 'asr-fixture'}}},
+        )
+        query._execution_context = ctx
+        stage = SpeechRecognitionStage(ap)
+        await stage.initialize(query.pipeline_config)
+        await stage.process(query, 'SpeechRecognitionStage')
+        lookup.assert_awaited_once_with(ctx, 'asr-fixture')
+        transcribe.assert_awaited_once_with(
+            model=model, audio=audio.getvalue(), mime='audio/wav', execution_context=ctx
+        )
+        event = make_event(event_id='mixed-asr', conversation_id='mixed-asr', text='')
+        event.input = RuntimeBot._build_agent_input(query)
+        assert query.variables['voice_transcript'] == transcript
+        assert [item.type for item in event.input.attachments] == ['file', 'image']
+        await select(event, 'att-2', image_uri, payloads[:2])
+        first, second = fake._invoke_payloads[-2:]
+        assert transcript in ' '.join(map(message_text, first['messages']))
+        assert all(payloads[2] not in str(call['messages']) for call in (first, second))
+        bind.assert_not_awaited()
+        _assert_tool_schemas_counted(fake)
+
+    local_agent.run(probe)
+
+
+def test_local_runner_keeps_authorized_tools_when_primary_rejects_them(local_agent, monkeypatch):
+    """A tool refusal before output allows the configured fallback to complete the same task."""
+    from langbot.pkg.provider.modelmgr.errors import RequesterError
+    from tests.e2e.utils.local_agent import FAKE_PROVIDER_UUID
+
+    async def probe(ap):
+        fake = await inject_llm_model(ap)
+        ctx = await ap.plugin_connector._current_execution_context()
+        fallback = await ap.llm_model_service.create_llm_model(
+            ctx,
+            {'provider_uuid': FAKE_PROVIDER_UUID, 'name': 'backup', 'extra_args': {}, 'context_length': 8192},
+            auto_set_to_default_pipeline=False,
+        )
+        try:
+            mgr = inject_fake_tools(ap, monkeypatch)
+            seen = []
+
+            def respond(model, funcs, **kwargs):
+                seen.append((model.model_entity.uuid, [tool.name for tool in funcs]))
+                if model.model_entity.uuid == FAKE_MODEL_UUID:
+                    raise RequesterError('Tool calls rejected', code='unsupported_tools', status_code=400)
+                return scripted_tool_call() if not mgr.calls else 'Done.'
+
+            fake.queue_llm_responses(respond, respond, respond)
+            event = make_event(event_id='tools-fallback', conversation_id='tools-fallback', text='Look up alpha.')
+            binding = make_binding(
+                allowed_tool_names=[E2E_TOOL_NAME],
+                runner_config={'model': {'primary': FAKE_MODEL_UUID, 'fallbacks': [fallback]}, 'box-enabled': False},
+            )
+            binding.resource_policy.allowed_model_uuids.append(fallback)
+            result = await run_turn(ap, event, binding)
+            assert [uuid for uuid, _ in seen] == [FAKE_MODEL_UUID, fallback, fallback]
+            assert all(E2E_TOOL_NAME in names and 'exec' not in names for _, names in seen)
+            assert mgr.calls == [{'name': E2E_TOOL_NAME, 'parameters': {'query': 'alpha'}}]
+            assert message_text(result[-1]) == 'Done.'
+            _assert_tool_schemas_counted(fake)
+        finally:
+            await ap.llm_model_service.delete_llm_model(ctx, fallback)
 
     local_agent.run(probe)

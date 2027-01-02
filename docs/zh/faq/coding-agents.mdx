@@ -1,13 +1,14 @@
 ---
 title: "能在微信、飞书、Telegram 里用 Claude Code / Codex 吗？"
-description: "可以。通过插件市场的 Claude Code、Codex、ACP 官方运行器插件，你可以把编程助手接入微信、飞书、钉钉、Telegram 等聊天软件远程协作。"
+description: "新接入推荐使用 lbctl 运行时。已安装的 Codex、Claude Code 和 ACP 插件仍能使用原配置。"
 ---
 
-可以。LangBot 插件市场提供了 **Claude Code**、**Codex** 和 **ACP** 等官方运行器（Runner）插件，可以把终端里的编程助手接到聊天软件里使用。
+可以。在新建的 Agent 或聊天流水线里，选择已连接的 [lbctl 运行时](/zh/deploy/lbctl) 和程序。建议先用独立的 Agent 验证多轮会话、文件收发和工具权限。
 
-## 如何在聊天软件里用编程助手
+## 已使用插件的用户
 
-- **安装运行器插件**：在插件市场安装 `Claude Code` 或 `Codex` 运行器，并在聊天的运行器设置中选用它（需在运行插件的环境中已安装并配置好对应的 `claude` / `codex` 命令行工具）。
+**以下插件已弃用。** CodexAgent、ClaudeCodeAgent 和 ACPAgentRunner 仍会读取原有配置。通过 SDK 在本机、SSH 远端或用户侧守护进程启动编程工具的路径不再新增功能。请保留已安装的插件和原连接。升级不会自动选择执行机，也不会将历史会话迁往 lbctl。
+
 - **桌面私聊与会话恢复**：在个人独享的自部署机器上，Codex Agent 运行器支持开启桌面私聊模式，用 `/sessions` 搜索、`/resume 1` 恢复本机项目会话（请务必配合私聊白名单使用）。
 - **文件回传**：在配套版本下，支持将沙箱或工作目录中生成的结果文件直接回传到聊天窗口。
 

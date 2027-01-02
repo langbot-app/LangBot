@@ -45,7 +45,9 @@ The central runtime object is `pkg/core/app.py::Application`. It is a service lo
 
 Directory refresh starts when the initial snapshot commits. The projector reads directory-owned Workspaces, execution states and memberships in chunks of 500 within the existing directory transaction. The 60-second default freshness gate remains active throughout startup.
 
-`WorkspaceService.read_active_workspaces` closes instance discovery before up to four readers open a separate tenant transaction for each Workspace. During `BuildAppStage`, each reader validates placement, then reads startup metadata, enabled Bots, pipelines, knowledge bases and MCP servers. Managers consume those rows under the corresponding tenant scope and periodically yield to the directory task. The build stage releases the snapshot before runtime tasks start. Live reloads read current tenant data. Each shared plugin runtime connection reads fresh placement and desired state together under its reconciliation lock.
+`WorkspaceService.read_active_workspaces` closes instance discovery before up to four readers open a separate tenant transaction for each Workspace. During `BuildAppStage`, each reader validates placement, then reads startup metadata, enabled Bots, pipelines, knowledge bases, MCP servers and plugin settings. Managers consume those rows under the corresponding tenant scope and periodically yield to the directory task. Live reloads read current tenant data.
+
+Only the plugin replay fields and their validated bindings survive the build stage. The first shared Plugin Runtime connection checks current placement under the reconciliation lock. New, moved or locally modified Workspaces get fresh tenant reads. A failed first connection discards the snapshot. Reconnects read all active Workspaces again. See [Cloud startup performance](dev-docs/architecture/startup-performance.md).
 
 Cloud Bot supervisors start progressively. Lifetime listeners share eight launch slots, each held for up to 125 ms. Adapters that return on connection have eight separate launch slots. They release their slot after at most 2 seconds and have a further 30 seconds to connect before normal retry handling takes over. OneBot forward connections and retries share eight slots for pre-connect placement checks and release them before dialing. Idle placement probes share three slots, leaving database capacity for directory refresh and runtime reconciliation. Inbound events and outgoing actions still validate current placement.
 
@@ -179,6 +181,10 @@ Agent orchestration lives under `pkg/agent/`; model providers and tools live und
 - RAG lives across `pkg/rag/`, `pkg/vector/`, model services, and plugin KnowledgeEngine actions.
 
 Do not confuse LangBot's MCP client side with LangBot's own MCP server at `/mcp`; they are different surfaces.
+
+### Connected Coding Agents
+
+Runners named `runtime:<node>/<harness>` use the [lbctl runtime gateway](dev-docs/architecture/lbctl-runtime.md). A live Workspace connection supplies execution capacity. The same orchestrator owns the grants, interaction state, run ledger and result stream. HTTP run callbacks pass through ExecutionAPI. No Python Runner installation is required on this path.
 
 ## Plugin System
 

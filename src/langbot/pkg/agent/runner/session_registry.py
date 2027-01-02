@@ -14,6 +14,9 @@ from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 from .context_builder import AgentResources
 from ...provider.tools.toolmgr import ToolSourceRef
 
+if typing.TYPE_CHECKING:
+    from ...rag.knowledge.vision import FigureOffer
+
 
 MAX_STEERING_QUEUE_ITEMS = 100
 STEERING_LEASE_SECONDS = 30
@@ -90,6 +93,9 @@ class AgentRunSession(typing.TypedDict):
     authorization: RunAuthorizationSnapshot
     status: AgentRunSessionStatus
     reply_streams: typing.Any
+    figure_generation: typing.NotRequired[int]
+    figure_offers: typing.NotRequired[dict[str, FigureOffer]]
+    selected_figures: typing.NotRequired[set[str]]
     steering_queue: list[SteeringQueueItem]
     processor_type: typing.NotRequired[str | None]
     processor_id: typing.NotRequired[str | None]
@@ -97,6 +103,7 @@ class AgentRunSession(typing.TypedDict):
     workspace_id: typing.NotRequired[str | None]
     workspace_operations: typing.NotRequired[list[dict[str, typing.Any]]]
     runtime_context: dict[str, typing.Any] | None
+    runtime_reply_files: typing.NotRequired[list[str]]
     prompt_extensions: typing.NotRequired[list[dict[str, typing.Any]]]
     task: asyncio.Task[typing.Any] | None
 
@@ -486,6 +493,7 @@ class AgentRunSessionRegistry:
         mode: str = 'all',
         limit: int | None = None,
         claim: bool = False,
+        in_flight: frozenset[str] = frozenset(),
     ) -> list[SteeringQueueItem]:
         """Pull pending steering items, optionally claiming them for acknowledgement.
 
@@ -518,6 +526,10 @@ class AgentRunSessionRegistry:
             for index, item in enumerate(queue):
                 if item.get('_steering_pending'):
                     break
+                # A connected peer may be processing a previous turn beyond
+                # the recovery lease. Never issue its pending delivery twice.
+                if item.get('_steering_delivery_id') in in_flight:
+                    continue
                 lease_expires_at = item.get('_steering_lease_expires_at')
                 if isinstance(lease_expires_at, int):
                     if lease_expires_at > now:

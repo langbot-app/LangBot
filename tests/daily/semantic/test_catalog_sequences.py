@@ -5,16 +5,22 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
 from hypothesis import event, settings, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 import pytest
+import sqlalchemy as sa
 
 from langbot.pkg.api.application.capabilities import CapabilityError
+from langbot.pkg.api.http.service.model import EmbeddingModelsService, RerankModelsService
+from langbot.pkg.entity.dto.space_model import SpaceModel
+from langbot.pkg.entity.persistence.model import ModelProvider
 from tests.daily.semantic import semantic_examples
 from tests.daily.semantic.guidance import Step, guided
-from tests.daily.semantic.test_model_dispatch import CTX, _ask, _workflow
+from tests.daily.semantic.test_model_dispatch import CTX, RecordingRequester, _ask, _workflow
 
 pytestmark = pytest.mark.daily_semantic
 PROVIDERS = ('primary', 'backup')
@@ -178,6 +184,7 @@ class Catalog(RuleBasedStateMachine):
     async def _check(self):
         rows = await self.ap.llm_model_service.get_llm_models(CTX)
         assert len(rows) == len(self.saved)
+        assert all('abilities' not in row and 'llm_abilities' not in row for row in rows)
         assert {r['uuid']: (r['provider_uuid'], r['name']) for r in rows} == self.saved
         available = await self.invoke('get_llm_models', {}, {})
         assert sorted(available['llm_models']) == sorted(self.saved)
@@ -242,3 +249,81 @@ def replay(path):
 )
 class TestCatalogHistory(Catalog.TestCase):
     settings = settings(semantic_examples, stateful_step_count=10)
+
+
+@pytest.mark.contract('semantic_workflow_model_history')
+async def test_import_keeps_default_and_dispatches_by_preserved_id_after_restart(tmp_path):
+    path = tmp_path / 'import.db'
+    async with _workflow(path=path) as (ap, _):
+        service = ap.llm_model_service
+        original = await service.create_llm_model(
+            CTX, {'name': 'original', 'provider_uuid': 'primary'}, auto_set_to_default_pipeline=False
+        )
+        await service.set_starred_model(CTX, original)
+        assert await service.get_default_model(CTX) == original
+        imported = await service.create_llm_model(
+            CTX,
+            {
+                'name': 'imported',
+                'uuid': KEYS[0],
+                'provider_uuid': 'backup',
+                'context_length': 32000,
+            },
+            preserve_uuid=True,
+            auto_set_to_default_pipeline=False,
+        )
+        assert imported == KEYS[0]
+        assert await service.get_default_model(CTX) == original
+
+    async with _workflow(path=path) as (ap, invoke):
+        assert await ap.llm_model_service.get_default_model(CTX) == original
+        saved = await ap.llm_model_service.get_llm_model(CTX, KEYS[0])
+        assert saved['context_length'] == 32000 and saved['provider_uuid'] == 'backup'
+        assert not {'abilities', 'llm_abilities'} & saved.keys()
+        await _ask(invoke, original, 'first')
+        await _ask(invoke, KEYS[0], 'second')
+        assert [(url, name) for url, name, _ in ap.calls] == [
+            ('https://primary.invalid', 'original'),
+            ('https://backup.invalid', 'imported'),
+        ]
+
+
+@pytest.mark.contract('semantic_workflow_model_history')
+async def test_space_chat_reopens_without_rewriting_local_settings(tmp_path):
+    path = tmp_path / 'space.db'
+    requester = 'space-chat-completions'
+    key = KEYS[0]
+    settings = {'context_length': 24576, 'extra_args': {'temperature': 0.2}}
+    for index, name in enumerate(('alias', 'alias', 'renamed', 'renamed')):
+        async with _workflow(path=path) as (ap, invoke):
+            ap.workspace_service.get_local_execution_binding = ap.workspace_service.get_execution_binding
+            ap.embedding_models_service = EmbeddingModelsService(ap)
+            ap.rerank_models_service = RerankModelsService(ap)
+            ap.tts_models_service = ap.asr_models_service = None
+            ap.model_mgr.requester_dict[requester] = RecordingRequester
+            if index == 0:
+                await ap.persistence_mgr.execute_async(
+                    sa.update(ModelProvider).where(ModelProvider.uuid == 'primary').values(requester=requester)
+                )
+            await ap.model_mgr.reload_provider(CTX, 'primary')
+            item = dict(uuid=key, model_id=name, category='chat', provider='custom', status='active', featured_order=7)
+            ap.space_service = SimpleNamespace(get_models=AsyncMock(return_value=[SpaceModel.model_validate(item)]))
+            service = ap.llm_model_service
+            with (
+                patch.object(service, 'create_llm_model', wraps=service.create_llm_model) as create,
+                patch.object(service, 'update_llm_model', wraps=service.update_llm_model) as update,
+            ):
+                await ap.model_mgr.sync_new_models_from_space(CTX)
+                await ap.model_mgr.sync_new_models_from_space(CTX)
+                assert create.await_count == int(index == 0)
+                assert update.await_count == int(index == 2)
+            if index == 0:
+                await service.update_llm_model(CTX, key, dict(settings))
+                await service.set_starred_model(CTX, key)
+            (saved,) = await service.get_llm_models(CTX)
+            assert saved['uuid'] == key and saved['name'] == name and saved['provider_uuid'] == 'primary'
+            assert {k: saved[k] for k in settings} == settings
+            assert not {'abilities', 'llm_abilities'} & saved.keys()
+            assert await service.get_default_model(CTX) == key
+            await _ask(invoke, key, 'check')
+            assert [(url, model) for url, model, _ in ap.calls] == [('https://primary.invalid', name)]

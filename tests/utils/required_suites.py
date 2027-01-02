@@ -70,6 +70,8 @@ REQUIRED_CONTRACTS = {
         'monitoring_sessions',
     },
     'local_agent': {
+        'agent_image_selection',
+        'agent_pdf_fallback',
         'agent_platform_tools',
         'agent_ledger',
         'agent_tools',
@@ -189,6 +191,7 @@ REQUIRED_CONTRACTS = {
         'semantic_metamorphic_session_partition',
         'semantic_metamorphic_session_rebuild',
         'semantic_metamorphic_session_replay',
+        'semantic_model_attachments',
         'semantic_model_move',
         'semantic_model_retirement',
         'semantic_model_retrieval',

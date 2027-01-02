@@ -174,6 +174,17 @@ class CodexAuth:
         if result.rowcount != 1:
             raise ValueError(t('ChatGPT authorization was cancelled or replaced. Please retry.'))
 
+    async def save_reasoning_levels(self, workspace: str, provider: str, tokens: dict, levels: dict) -> None:
+        """Commit a completed scan only to the connection that requested it."""
+        async with self._lease(workspace, provider) as owner:
+            row = await self._read(workspace, provider)
+            payload = dict(row['payload']) if row else {}
+            current = payload.get('tokens')
+            if not current or current.get('connection_id') != tokens.get('connection_id'):
+                raise ValueError(t('ChatGPT authorization was cancelled or replaced. Please retry.'))
+            payload['reasoning_levels'] = levels
+            await self._save(workspace, provider, owner, payload)
+
     async def _post(self, path: str, *, data=None, json_body=None) -> httpx.Response:
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
@@ -412,6 +423,7 @@ class CodexAuth:
             ):
                 payload['invalid'] = True
                 payload.pop('tokens', None)
+                payload.pop('reasoning_levels', None)
                 payload.pop('completed', None)
                 await self._save(workspace, provider, owner, payload)
                 raise ValueError(t(LOGIN_REQUIRED))

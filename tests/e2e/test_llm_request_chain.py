@@ -195,7 +195,6 @@ def chain(request, provider_wire):
         {
             'name': 'gpt-4o',
             'provider_uuid': provider,
-            'abilities': ['func_call', 'vision'],
             'extra_args': {
                 'temperature': 0.1,
                 'request_policy': {'retries': 1, 'backoff_base': 0.01, 'backoff_max': 0.01},
@@ -231,7 +230,6 @@ def chain(request, provider_wire):
                 {
                     'name': configuration.get('name', 'gpt-4o'),
                     'provider_uuid': configured_provider,
-                    'abilities': ['func_call', 'vision'],
                     'extra_args': configuration.get('extra_args', {}),
                 },
             )['uuid']

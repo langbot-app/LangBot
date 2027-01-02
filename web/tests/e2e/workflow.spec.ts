@@ -988,3 +988,166 @@ test('schedule targets and the send step pick chats, or keep a variable', async 
   await panel.getByRole('button', { name: 'Pick a chat' }).click();
   await expect(panel.getByTestId('template-field')).toHaveCount(1);
 });
+
+for (const source of ['node', 'model', 'advanced']) {
+  test(`a legacy workflow level from the ${source} can be reset without changing its model`, async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { authenticated: true });
+    await page.route('**/api/v1/provider/models/llm**', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            models: [
+              {
+                uuid: 'alias',
+                name: 'old-alias',
+                provider_uuid: 'custom',
+                provider: { uuid: 'custom', name: 'Custom' },
+                extra_args:
+                  source === 'advanced'
+                    ? { reasoning_config: { level: 'high' } }
+                    : {},
+                reasoning_config: {
+                  level: source === 'model' ? 'high' : 'provider_default',
+                },
+                reasoning_capabilities: {
+                  supported: false,
+                  levels: ['provider_default'],
+                  source: 'unknown',
+                },
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const calls = await mockWorkflow(page, {
+      nodes: [
+        step('msg', 'start', { type: 'message' }),
+        step(
+          'welcome',
+          'llm',
+          {
+            model_uuid: 'alias',
+            reasoning: source === 'node' ? 'high' : undefined,
+            prompt: 'Hi',
+          },
+          0,
+          300,
+        ),
+      ],
+      edges: [{ from: 'msg', to: 'welcome' }],
+    });
+    await openEditor(page);
+    await page
+      .getByTestId('step-welcome')
+      .click({ position: { x: 60, y: 12 } });
+    await page
+      .getByRole('button', { name: /High.*Use provider default/ })
+      .click();
+    await expect(
+      page.getByRole('button', { name: /High.*Use provider default/ }),
+    ).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect
+      .poll(
+        () =>
+          calls.saved?.graph.nodes.find((node) => node.id === 'welcome')
+            ?.config,
+      )
+      .toMatchObject({
+        model_uuid: 'alias',
+        reasoning: 'provider_default',
+        prompt: 'Hi',
+      });
+  });
+}
+
+test('an inline Agent can select a model on a shared runtime', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const id = 'runtime:shared/gemini';
+  const label = { en_US: 'Gemini CLI · Shared' };
+  const field = {
+    name: 'runtime-options',
+    type: 'runtime-options',
+    label: { en_US: 'Runtime model' },
+    default: {},
+  };
+  await page.route('**/api/v1/agents/_/metadata', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          runner_config: {
+            name: 'ai',
+            stages: [
+              {
+                name: 'runner',
+                config: [
+                  {
+                    name: 'id',
+                    type: 'select',
+                    options: [{ name: id, label }],
+                  },
+                ],
+              },
+              { name: id, label, config: [field] },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/runtimes/shared/options', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          current_model: 'demo-model',
+          providers: [],
+          models: [{ id: 'demo-model' }],
+          efforts: [],
+        },
+      },
+    }),
+  );
+  const calls = await mockWorkflow(page, {
+    nodes: [
+      step('start', 'start', { type: 'message' }),
+      step(
+        'agent',
+        'agent',
+        {
+          input: 'Hello',
+          agent: { runner: { id }, runner_config: { [id]: {} } },
+        },
+        300,
+      ),
+    ],
+    edges: [{ from: 'start', to: 'agent' }],
+  });
+  await page.goto('/home/workflows?id=workflow-1');
+  await page.getByTestId('step-agent').click({ position: { x: 100, y: 20 } });
+  const chooser = page.getByTestId('runtime-options');
+  await chooser
+    .getByRole('button', {
+      name: 'demo-model · Unable to read reasoning level',
+    })
+    .click();
+  await chooser.getByRole('combobox', { name: 'Model Name' }).click();
+  await page.getByRole('option', { name: 'demo-model' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        calls.saved?.graph.nodes.find((node) => node.id === 'agent')?.config
+          .agent,
+    )
+    .toMatchObject({
+      runner_config: { [id]: { 'runtime-options': { model: 'demo-model' } } },
+    });
+});

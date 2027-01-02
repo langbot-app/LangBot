@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 import yaml
 
+from langbot.pkg.persistence.alembic_runner import get_alembic_current, get_alembic_head, run_alembic_downgrade
 from langbot.pkg.persistence.postgresql_url import normalize_asyncpg_url
 from langbot.pkg.persistence.retire_agentic_rag import LOCAL, migrate
 from tests.e2e.test_external_runners_protocol_e2e import api, create_route
@@ -118,7 +119,21 @@ def test_installed_upgrade(
     def step(tool, action):
         return {'tool_calls': [{'name': tool, 'arguments': {'action': action, 'query_text': 'depot', 'kb_id': kb}}]}
 
+    async def schema_revision(restore=None, *, expect_flags):
+        engine = create_async_engine(url, hide_parameters=True)
+        try:
+            if restore is not None:
+                await run_alembic_downgrade(engine, restore)
+            async with engine.connect() as conn:
+                columns = await conn.run_sync(lambda sync: sa.inspect(sync).get_columns('llm_models'))
+                assert ('abilities' in {column['name'] for column in columns}) is expect_flags
+            return await get_alembic_current(engine)
+        finally:
+            await engine.dispose()
+
     with start(legacy, 'legacy') as (client, token):
+        legacy_revision = asyncio.run(schema_revision(expect_flags=True))
+        assert legacy_revision
         for path in ('Runner/LocalAgent', 'KnowledgeEngine/LangRAG', 'misc/AgenticRAG'):
             source = legacy / 'plugins' / path
             folder = tmp_path / source.name
@@ -162,8 +177,19 @@ def test_installed_upgrade(
             base_url=backend.base_url,
             api_keys=['fixture'],
         )['uuid']
+        # This is the pre-upgrade API. Back up the original flags before the
+        # candidate drops the column, including the fallback without tool support.
         model = post('provider/models/llm', name='support', provider_uuid=provider, abilities=['func_call'])['uuid']
         backup = post('provider/models/llm', name='backup', provider_uuid=provider, abilities=[])['uuid']
+
+        def model_flags():
+            return {
+                key: json.loads(value) if isinstance(value, str) else value
+                for key, value in rows('SELECT uuid, abilities FROM llm_models WHERE provider_uuid=:p', p=provider)
+            }
+
+        flags = model_flags()
+        assert flags == {model: ['func_call'], backup: []}
         bot = create_route(
             client,
             'upgrade',
@@ -215,6 +241,10 @@ def test_installed_upgrade(
     assert migrated == {**replacement, 'AgenticRAG': (original['AgenticRAG'][0], False, *original['AgenticRAG'][2:])}
     assert original_routes == rows('SELECT event_bindings, message_policy FROM bots')
     with start(find_project_root(), 'candidate') as (client, token):
+        assert asyncio.run(schema_revision(expect_flags=False)) == get_alembic_head()
+        for key in flags:
+            saved = api(client.get(f'/api/v1/provider/models/llm/{key}'))['model']
+            assert saved['uuid'] == key and 'abilities' not in saved and 'llm_abilities' not in saved
         assert LOCAL in wait_for_runner(client, token, runner_id=LOCAL)
         deadline = time.monotonic() + 60
         while not any(
@@ -284,6 +314,23 @@ def test_installed_upgrade(
     assert state() == before
     assert original_chat == rows('SELECT config, extensions_preferences FROM legacy_pipelines')
     assert original_routes == rows('SELECT event_bindings, message_policy FROM bots')
+    # The knowledge migration restores business state. Before starting the
+    # old binary, also undo any schema revisions it cannot recognize.
+    assert asyncio.run(schema_revision(legacy_revision, expect_flags=True)) == legacy_revision
+    assert model_flags() == {model: [], backup: []}
+
+    async def restore_legacy_flags():
+        engine = create_async_engine(url, hide_parameters=True)
+        try:
+            async with engine.begin() as conn:
+                models = sa.table('llm_models', sa.column('uuid'), sa.column('abilities', sa.JSON))
+                for key, value in flags.items():
+                    await conn.execute(models.update().where(models.c.uuid == key).values(abilities=value))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(restore_legacy_flags())
+    assert model_flags() == flags
     with start(legacy, 'rollback') as (client, token):
         install_plugin(client, token, tmp_path / 'LocalAgent.zip', LOCAL)
         assert LOCAL in wait_for_runner(client, token, runner_id=LOCAL)

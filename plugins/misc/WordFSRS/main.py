@@ -12,6 +12,7 @@ import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
 from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.entities.io.errors import ActionCallError
 
 from fsrs import Scheduler, Card, Rating
 
@@ -171,7 +172,11 @@ class WordFSRSPlugin(BasePlugin):
         key = deck_storage_key(self._current_scope(), session_id)
         try:
             raw = await self.get_plugin_storage(key)
-        except Exception:
+        except ActionCallError as e:
+            # Only a missing row is an empty deck. After any other failure the
+            # next save would replace the stored deck with an empty one.
+            if not str(e).endswith(f"Storage with key {key} not found"):
+                raise
             raw = None
         if not raw:
             return {"cards": {}, "new_intro": {}}

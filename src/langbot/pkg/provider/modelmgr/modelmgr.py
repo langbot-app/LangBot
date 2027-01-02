@@ -26,6 +26,7 @@ from ...entity.persistence import model as persistence_model
 from ...workspace.entities import WorkspaceExecutionBinding
 from ...workspace.errors import WorkspaceError, WorkspaceInvariantError, WorkspaceNotFoundError
 from . import requester, token
+from .codex_catalog import refresh_catalogs
 
 
 _CacheKey = tuple[str, str, int, str]
@@ -872,7 +873,6 @@ class ModelManager:
                             'uuid': space_model.uuid,
                             'name': space_model.model_id,
                             'provider_uuid': space_model_provider.uuid,
-                            'abilities': space_model.llm_abilities or [],
                             'extra_args': {},
                             'prefered_ranking': space_model.featured_order,
                         },
@@ -884,15 +884,15 @@ class ModelManager:
                     desired = {
                         'name': space_model.model_id,
                         'provider_uuid': space_model_provider.uuid,
-                        'abilities': space_model.llm_abilities or [],
                         'prefered_ranking': space_model.featured_order,
                     }
                     if (
                         existing.get('name') != desired['name']
-                        or list(existing.get('abilities') or []) != list(desired['abilities'])
                         or existing.get('prefered_ranking') != desired['prefered_ranking']
                     ):
-                        await self.ap.llm_model_service.update_llm_model(context, space_model.uuid, dict(desired))
+                        await self.ap.llm_model_service.update_llm_model(
+                            context, space_model.uuid, dict(desired), catalog_sync=True
+                        )
                         updated += 1
 
             elif space_model.category == 'embedding':
@@ -1023,7 +1023,6 @@ class ModelManager:
             uuid=model_info.get('uuid', ''),
             name=model_info.get('name', ''),
             provider_uuid=runtime_provider.provider_entity.uuid,
-            abilities=model_info.get('abilities', []),
             context_length=model_info.get('context_length'),
             reasoning_config=model_info.get('reasoning_config', {'level': 'provider_default'}),
             extra_args=model_info.get('extra_args', {}),
@@ -1614,6 +1613,7 @@ class ModelManager:
         if model is None:
             raise ValueError(f'LLM model {model_uuid} not found')
         self._ensure_same_scope(execution_context, model.execution_context, resource='LLM model')
+        await refresh_catalogs(self.ap, execution_context.workspace_uuid, [model.provider.requester])
         return model
 
     @_transaction_catalog

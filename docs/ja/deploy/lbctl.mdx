@@ -9,6 +9,74 @@ description: "lbctl で LangBot のインストール、アップグレード、
 lbctl はシステムの言語に合わせて英語または中国語で出力します。`--lang en` / `--lang zh-Hans` で指定できます。スクリプトや AI エージェントでは `lbctl schema --command "bot list"` で引数を確認し、`lbctl bot list -o json` で結果を取得できます。
 </Info>
 
+## ローカルの Coding Agent を接続する
+
+### ネイティブの一体型構成（All-in-One）
+
+Core と Coding Agent が同じマシンにある場合、`lbctl install --driver native` でインストールしたインスタンスが `local` Runtime を自動管理します。対応する ACP プログラムをマシンにインストールしてください。LangBot の Runner プラグインは不要です。対応する Core と lbctl を使い、インスタンスの所有者として次のコマンドを実行します。
+
+```sh
+lbctl runtime local -o json
+lbctl runtime trust opencode
+lbctl runtime trust opencode --yes
+```
+
+最初のコマンドは PATH から対応するプログラムを検索します。起動はしません。Antigravity を使う場合は、`agy acp` に対応した `agy` をインストールし、プログラム ID に `antigravity` を指定します。プレビューで実行ファイルのパスと引数を確認してから承認します。インスタンスは解決済みのパスと起動仕様のダイジェストを保存し、検出したプログラムの状態を通知します。実行できるのは承認済みで利用可能なプログラムだけです。Agent またはチャットパイプラインで `runtime:local/opencode` を選択してください。複数のインスタンスがある場合は `--name` または `--dir` で指定します。
+
+管理プロセスは既存のローカル API キーでループバックポートに接続し、Core とともに起動、停止します。デーモンの個別起動やキー入力は不要です。Agent はサービスアカウントで動作し、インスタンス内の `runtime-home` をホームとして使用します。必要に応じてそこでモデルを設定し、アカウントとディレクトリを保護してください。LangBot が子プロセスに渡すのは短期の実行用認証情報だけです。
+
+承認の取り消しには `lbctl runtime revoke opencode --yes` を使います。承認一覧の変更時は再接続で実行中のタスクが中断されるため、完了を待ってください。CLI の更新後はインスタンスの再起動が必要な場合があります。署名付きカタログとカスタム仕様には明示的なポリシーを使います。
+
+### コンピューターを接続する
+
+左下の「ランタイム」を開き、右上の「ランタイムを追加」を選びます。コマンドをコピーして接続先で実行すると、インストーラーは検証済みの同じバージョンがあれば再利用し、ブラウザーを開きます。SSH の場合は「ブラウザーなし」を展開してコマンドを実行し、表示されたリンクを自分の別の端末で開きます。
+
+`runtime.operate` 権限のあるアカウントで LangBot にログインし、ワークスペースと確認コードを確認してから接続します。CLI は接続後に追加したプログラムも自動検出します。プログラムを選ぶとエージェントを作成できます。Node.js 22 以降と npm がある Linux と macOS では、インストール済みの Codex と Claude Code に必要なアダプターを自動で用意します。
+
+ランタイムカードの緑の点と「オンライン」は、lbctl が Core に接続していることを示します。オフライン中はこのコンピューターからエージェントを新規作成できませんが、再接続すると自動で作成できるようになります。
+
+ランタイムは OS へのログイン時に起動します。端末で実行するには `--foreground` を使います。`lbctl runtime revoke codex --profile default --yes` で Codex を無効にできます。
+
+ランタイムのカード右上にある「···」から「接続の詳細」を選ぶと、CLI のバージョン、最終接続日時、関連するエージェントを確認できます。管理権限のある所有者は「編集」からランタイム名を変更できます。既存の関連付けやアクセス権は変わりません。「接続を解除」を選んで確定すると、接続許可が失効し、実行中のタスクが中断されます。コンピューター上で `lbctl runtime unpair --yes` を実行すると、ローカルの接続設定と自動起動を削除できます。既存のプラグインと手動ペアリングの設定は維持されます。
+
+### Agent のモデルを選ぶ
+
+Agent の設定を開くと、実行マシン上のプログラムが新しいセッションで使うモデルと推論レベルが自動的に表示されます。取得できなかった項目には「取得できません」と表示されます。Agent ごとに指定した値は、再読み込みしても保持されます。「指定を解除」を選ぶと、プログラムの設定に戻ります。プロバイダー、モデル、推論レベルを変更すると、その組み合わせ専用の会話に切り替わります。
+
+Codex のプロバイダーはランタイムの `runtime-home/.codex/config.toml` から取得します。OpenCode はモデルをプロバイダー別に表示します。他のプログラムでは対応する項目だけを表示します。候補がない場合は、接続状態とランタイム用アカウントでのログインを確認し、再読み込みしてください。認証情報は実行マシンに保持されます。
+
+複数プロセスで運用する場合、デバイス認証、制御接続（`/api/v1/runtimes/ws`）、実行時のコールバック（`/api/v1/runtimes/runs/`）、実行を開始・制御するイベントは同じ Core プロセスで処理してください。接続や承認待ちの情報はプロセス間で共有されません。
+
+### 明示的なポリシーを使う場合
+
+Core と Coding Agent は別のマシンでも動作します。たとえば、サーバーで Core を動かし、Agent をインストールしたノート PC で lbctl を起動します。接続はノート PC から開始します。Kimi には `kimi acp` に対応した [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp) を使用してください。アーカイブされた Python パッケージ `kimi-cli` 1.52.0 は移行案内を表示するだけで、ACP を開始できません。
+
+実行マシンに `lbctl runtime` をサポートする CLI と ACP プログラムをインストールします。Core 側もランタイムゲートウェイに対応している必要があります。OpenCode の場合は専用の作業ディレクトリを作成し、その外に `policy.json` を保存します。パスは実在する絶対パスに置き換えてください。最初のコマンドでプログラムと引数を確認してから、次のコマンドで承認します。最後のコマンドは本人だけが読めるファイルから `runtime.operate` 権限を持つワークスペース API キーを読み取ります。
+
+```json
+{"root":"/srv/langbot-projects","executables":{"opencode":"/opt/bin/opencode"}}
+```
+
+```sh
+lbctl runtime trust opencode --policy policy.json -o json
+lbctl runtime trust opencode --policy policy.json --yes
+lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.example --api-key-stdin < /private/workspace.key
+```
+
+プロセスを起動したまま、Agent またはチャットパイプラインで `runtime:desk/opencode` を選択します。実行マシンから Core へ接続します。ループバック以外では HTTPS を使用してください。リバースプロキシで `/api/v1/runtimes/ws` の WebSocket アップグレードと `/api/v1/runtimes/runs/` の HTTP リクエストを許可します。
+
+子プロセスには短期の実行用トークンが渡されます。`lbctl run --help` でコマンドを確認できます。信頼できるマシンと専用の OS アカウントを使用してください。ローカルプログラムはそのアカウントのファイル権限を持ち、設定されたリモート MCP の情報を受け取ります。切断すると実行用トークンは無効になります。既存の Python Runner も引き続き利用できます。
+
+タスク終了後も呼び出し元が成果物を取得する場合は、`lbctl run resources list -o json` で権限を確認します。`output_commit` が有効でタスクが公開を明示的に要求する場合に限り、`lbctl run output upload report.pdf --upload-id report -o json` で登録し、返されたファイル ID を指定して `lbctl run output commit FILE_ID` を実行します。Core はポリシーで指定された受取人と現在の権限を再確認します。アップロードだけでは一時ファイルのままです。`lbctl run reply files FILE_ID` は元のチャットにのみ送信します。
+
+### 既存のプラグイン接続
+
+**非推奨。** CodexAgent、ClaudeCodeAgent、ACPAgentRunner は引き続き利用できます。SDK 経由でコーディングツールを起動する方式には新機能を追加しません。プラグイン、Runner ID、SSH またはデーモンの設定はそのままお使いください。再ペアリングは不要です。lbctl を試すには別の Agent を作成し、`runtime:desk/codex` や `runtime:desk/claude-code` などを選択します。権限、ファイルの送受信、会話の継続を確認してから切り替えてください。既存のスレッドと認証情報は元のプラグインに残ります。
+
+### 署名付きカタログ
+
+署名付きの配布物を管理者が検証し、Core の `LANGBOT_HARNESS_DIR` に読み取り専用でマウントします。実行マシンで発行元の公開鍵を別途確認し、ポリシーの `public_keys` に鍵 ID と Base64 公開鍵の組を設定して、`executables` で実行ファイルを制限します。署名が有効なら未署名テンプレートの承認は不要です。Linux でプライベート CA を使う場合、`SSL_CERT_FILE` または `SSL_CERT_DIR` に公開証明書だけを含む絶対パスを設定します。macOS と Windows ではシステムの証明書ストアを使用してください。
+
 ## lbctl で置き換えられる作業
 
 | 作業 | 従来の方法 | lbctl では |

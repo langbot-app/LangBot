@@ -77,7 +77,7 @@ def _make_conversation() -> Conversation:
 def _make_app(*, skill_service) -> SimpleNamespace:
     session = Session(launcher_type=LauncherTypes.PERSON, launcher_id='launcher-1', sender_id='sender-1')
     conversation = _make_conversation()
-    model = SimpleNamespace(model_entity=SimpleNamespace(uuid='model-1', abilities={'func_call'}))
+    model = SimpleNamespace(model_entity=SimpleNamespace(uuid='model-1'))
     tool_mgr = SimpleNamespace(get_resolved_tool_catalog=AsyncMock(return_value=[]))
     descriptor = RunnerDescriptor(
         usages=['agent'],
@@ -197,11 +197,9 @@ async def test_empty_tool_selection_stays_resolved(selected, fallbacks, lookups)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('abilities', [[], ['func_call']])
-async def test_fallback_keeps_third_party_tools(abilities):
+async def test_fallback_keeps_third_party_tools():
     preproc_module, _ = _import_preproc_modules()
     app = _make_app(skill_service=None)
-    app.model_mgr.get_model_by_uuid.return_value.model_entity.abilities = abilities
     app.tool_mgr.get_resolved_tool_catalog.return_value = [
         {'name': 'lookup_docs', 'source': 'plugin', 'source_id': 'third/Docs'}
     ]

@@ -170,7 +170,7 @@ class DailyBaselineTests(unittest.TestCase):
         (self.phase / 'resources.jsonl').unlink()
         self.assertEqual(automatic()['status'], 'INCOMPLETE')
 
-    def test_reviewed_parser_transition_is_directional_and_strict_by_default(self):
+    def nightly_model_resources(self):
         from tools.capabilities.analysis import workload_contract
         from tools.runners.ci_scenarios import suite_profile
 
@@ -180,6 +180,22 @@ class DailyBaselineTests(unittest.TestCase):
             if resource.get('type') == 'embedding':
                 resource['body']['name'] = 'mock-embedding'
         current = workload_contract(profile, path)['resources']
+        # Reconstruct only the historical fixture shared by #3929 and #4170.
+        legacy = copy.deepcopy(current)
+        for resource in legacy:
+            if resource['id'] in {'chat_model', 'box_model', 'rag_model'}:
+                self.assertNotIn('abilities', resource['body'])
+                resource['body']['abilities'] = ['func_call']
+        return legacy, current
+
+    def test_reviewed_model_transition_is_directional_and_strict_by_default(self):
+        previous, current = self.nightly_model_resources()
+        partial = copy.deepcopy(current)
+        next(r for r in partial if r['id'] == 'chat_model')['body']['abilities'] = ['func_call']
+        self.check_transition(previous, current, ['LocalAgent', 'LangRAG'], '#4170', partial)
+
+    def test_reviewed_parser_transition_is_directional_and_strict_by_default(self):
+        current, _ = self.nightly_model_resources()
         previous = copy.deepcopy(current)
         for resource in previous:
             if resource['kind'] == 'pipeline':
@@ -191,6 +207,9 @@ class DailyBaselineTests(unittest.TestCase):
                 document['parser_plugin_id'] = 'langbot-team/GeneralParsers'
                 document['file']['sha256'] = 'e6b3b2917e725238befea389d6b32d9dbd69abbabef07bc882bda7256da96043'
 
+        self.check_transition(previous, current, ['LocalAgent', 'LangRAG', 'GeneralParsers'], '#3929', previous)
+
+    def check_transition(self, previous, current, previous_plugins, reference, partial):
         def install(root, resources, plugins):
             target = root / 'gate/suite/workload.json'
             write(target, json.loads(target.read_text()) | {'resources': resources})
@@ -200,7 +219,7 @@ class DailyBaselineTests(unittest.TestCase):
             )
 
         plugins = ['LocalAgent', 'LangRAG']
-        install(self.before, previous, [*plugins, 'GeneralParsers'])
+        install(self.before, previous, previous_plugins)
         install(self.after, current, plugins)
 
         def scheduled(before=self.before, after=self.after):
@@ -213,12 +232,13 @@ class DailyBaselineTests(unittest.TestCase):
         self.assertEqual(result['status'], 'BASELINE_ONLY')
         self.assertFalse(result['passed'])
         self.assertEqual(result['metrics'], {})
-        self.assertEqual(result['changed_fields'], ['plugins', 'resources'])
-        self.assertIn('#3929', result['migration'])
+        fields = ['plugins', 'resources'] if plugins != previous_plugins else ['resources']
+        self.assertEqual(result['changed_fields'], fields)
+        self.assertIn(reference, result['migration'])
         self.assertEqual(scheduled(self.after, self.before)['status'], 'INCOMPLETE')
 
         for resources, enabled in (
-            (previous, plugins),
+            (partial, plugins),
             (current, [*plugins, 'Unknown']),
             (current, [*plugins, 'LangRAG']),
             (current[:-1], plugins),

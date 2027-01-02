@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
 from langbot.pkg.agent.runner import run_ledger_store as ledger_module
+from langbot.pkg.agent.runner.event_log_store import EventLogStore
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.entity.persistence.agent_run import AgentRun, AgentRuntime
 from langbot.pkg.entity.persistence.base import Base
@@ -72,6 +73,23 @@ async def test_split_drains_terminal_writes_while_ordinary_events_wait(store, ev
             assert not ordinary.done()
     assert ordinary.result()['type'] == 'message.delta'
     assert await store.get_run('done') == result
+
+
+@pytest.mark.asyncio
+async def test_steering_acknowledgement_does_not_wait_for_ordinary_writes(store):
+    enable_sqlite_write_queue(store.engine, separate_status=True)
+    events = EventLogStore(store.engine)
+    steering = {'status': 'claimed', 'delivery_id': 'delivery', 'delivery_run_id': 'run'}
+    await events.append_event(
+        event_id='follow-up', event_type='message.received', source='platform', metadata={'steering': steering}
+    )
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        async with write_slot(store.engine):
+            acknowledged = await tasks.create_task(events.acknowledge_steering_deliveries(['delivery'], run_id='run'))
+
+    assert acknowledged == ['delivery']
+    assert (await events.get_event('follow-up'))['metadata']['steering']['status'] == 'acknowledged'
 
 
 @pytest.mark.asyncio

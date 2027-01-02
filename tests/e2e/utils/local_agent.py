@@ -262,9 +262,7 @@ def inject_knowledge_base(ap, *chunks: str) -> FakeKnowledgeBase:
     return kb
 
 
-async def inject_llm_model(
-    ap, api_requester=None, *, model_name=FAKE_MODEL_UUID, abilities=None, ephemeral_token=None
-) -> Any:
+async def inject_llm_model(ap, api_requester=None, *, model_name=FAKE_MODEL_UUID, ephemeral_token=None) -> Any:
     """Register a model backed by either the existing fake or an explicit requester."""
     import sqlalchemy
 
@@ -297,7 +295,6 @@ async def inject_llm_model(
         workspace_uuid=execution_context.workspace_uuid,
         name=model_name,
         provider_uuid=provider_entity.uuid,
-        abilities=abilities if abilities is not None else ['func_call'],
         context_length=8192,
         extra_args={},
     )
@@ -322,7 +319,6 @@ async def inject_llm_model(
             workspace_uuid=model_entity.workspace_uuid,
             name=model_entity.name,
             provider_uuid=model_entity.provider_uuid,
-            abilities=model_entity.abilities,
             context_length=model_entity.context_length,
             extra_args=model_entity.extra_args,
         )

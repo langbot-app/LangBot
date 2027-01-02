@@ -1,4 +1,4 @@
-"""Tenant-scoped inputs shared only during the Cloud build stage."""
+"""Tenant-scoped inputs for Cloud startup and the first shared plugin replay."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ import sqlalchemy as sa
 
 from ..entity.persistence.bot import Bot
 from ..entity.persistence.mcp import MCPServer
+from ..entity.persistence.metadata import WorkspaceMetadata
 from ..entity.persistence.pipeline import LegacyPipeline
+from ..entity.persistence.plugin import PluginSetting
 from ..entity.persistence.rag import KnowledgeBase
-from ..persistence.workspace_metadata import get_workspace_metadata_map
+from ..persistence.repositories.plugin_settings import startup_settings, watch_plugin_writes
 from .entities import WorkspaceExecutionBinding
 
 if TYPE_CHECKING:
@@ -28,6 +30,15 @@ _QUERIES = {
 _QUERIES[Bot] = _QUERIES[Bot].where(Bot.enable.is_(True))
 
 
+class StartupPlugins:
+    """Keep coverage for empty Workspaces, but retain rows only for installations."""
+
+    def __init__(self, ap: Application):
+        self.bindings: dict[str, WorkspaceExecutionBinding] = {}
+        self.settings: dict[str, list[PluginSetting]] = {}
+        self.stop_watching = watch_plugin_writes(ap.persistence_mgr, self.bindings)
+
+
 @dataclass(slots=True)
 class StartupData:
     bindings: list[WorkspaceExecutionBinding] = field(default_factory=list)
@@ -37,11 +48,24 @@ class StartupData:
     )
 
     @classmethod
-    async def load(cls, ap: Application, metadata_keys: tuple[str, ...]) -> StartupData:
+    async def load(cls, ap: Application, metadata_keys: tuple[str, ...], plugins: StartupPlugins | None) -> StartupData:
+        metadata_query = sa.select(WorkspaceMetadata).where(
+            WorkspaceMetadata.workspace_uuid == sa.bindparam('workspace'), WorkspaceMetadata.key.in_(metadata_keys)
+        )
+
         async def read(binding: WorkspaceExecutionBinding):
             workspace = binding.workspace_uuid
             manager = ap.persistence_mgr
-            metadata = await get_workspace_metadata_map(manager, workspace, metadata_keys)
+            metadata = {}
+            if metadata_keys:
+                result = await manager.execute_async(metadata_query, {'workspace': workspace})
+                metadata = {row.key: row.value for row in result}
+            if plugins is not None:
+                # Record coverage before awaiting the read so a concurrent write
+                # cannot be overwritten by a late result.
+                plugins.bindings[workspace] = binding
+                if settings := await startup_settings(manager, workspace):
+                    plugins.settings[workspace] = settings
             rows = {}
             for model, query in _QUERIES.items():
                 result = await manager.execute_async(query, {'workspace': workspace})

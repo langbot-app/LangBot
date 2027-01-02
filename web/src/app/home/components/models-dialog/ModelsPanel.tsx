@@ -40,7 +40,8 @@ interface ModelsPanelProps {
   onBlockingChange?: (blocking: boolean) => void;
 }
 
-type ExtraArgValue = string | number | boolean | Record<string, unknown>;
+type ExtraArgValue =
+  string | number | boolean | Record<string, unknown> | unknown[] | null;
 
 function convertExtraArgsToObject(
   args: ExtraArg[],
@@ -52,7 +53,7 @@ function convertExtraArgsToObject(
       obj[arg.key] = Number(arg.value);
     } else if (arg.type === 'boolean') {
       obj[arg.key] = arg.value === 'true';
-    } else if (arg.type === 'object') {
+    } else if (arg.type === 'object' || arg.type === 'json') {
       const raw = arg.value.trim() || '{}';
       let parsed: unknown;
       try {
@@ -61,13 +62,12 @@ function convertExtraArgsToObject(
         throw new Error(`Invalid JSON for extra parameter "${arg.key}"`);
       }
       if (
-        parsed === null ||
-        typeof parsed !== 'object' ||
-        Array.isArray(parsed)
+        arg.type === 'object' &&
+        (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
       ) {
         throw new Error(`Extra parameter "${arg.key}" must be a JSON object`);
       }
-      obj[arg.key] = parsed as Record<string, unknown>;
+      obj[arg.key] = parsed as ExtraArgValue;
     } else {
       obj[arg.key] = arg.value;
     }
@@ -299,7 +299,6 @@ export default function ModelsPanel({
     providerUuid: string,
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -316,7 +315,6 @@ export default function ModelsPanel({
         await backendClient.createProviderLLMModel({
           name,
           provider_uuid: providerUuid,
-          abilities,
           reasoning_config: reasoningConfig,
           context_length: parseContextLength(
             contextLength,
@@ -393,7 +391,6 @@ export default function ModelsPanel({
           await backendClient.createProviderLLMModel({
             name: item.model.name,
             provider_uuid: providerUuid,
-            abilities: item.abilities,
             reasoning_config: DEFAULT_REASONING_CONFIG,
             context_length: item.model.context_length ?? null,
             extra_args: {},
@@ -442,7 +439,6 @@ export default function ModelsPanel({
     modelId: string,
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -459,7 +455,6 @@ export default function ModelsPanel({
         await backendClient.updateProviderLLMModel(modelId, {
           name,
           provider_uuid: providerUuid,
-          abilities,
           reasoning_config: reasoningConfig,
           context_length: parseContextLength(
             contextLength,
@@ -531,7 +526,6 @@ export default function ModelsPanel({
     providerUuid: string,
     name: string,
     modelType: ModelType,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
   ) {
@@ -556,7 +550,6 @@ export default function ModelsPanel({
           name,
           provider_uuid: providerUuid,
           provider: providerData,
-          abilities,
           reasoning_config: reasoningConfig,
           extra_args: extraArgsObj,
         } as never);
@@ -666,7 +659,6 @@ export default function ModelsPanel({
         onAddModel={(
           modelType,
           name,
-          abilities,
           extraArgs,
           reasoningConfig,
           contextLength,
@@ -675,7 +667,6 @@ export default function ModelsPanel({
             provider.uuid,
             modelType,
             name,
-            abilities,
             extraArgs,
             reasoningConfig,
             contextLength,
@@ -691,7 +682,6 @@ export default function ModelsPanel({
           modelId,
           modelType,
           name,
-          abilities,
           extraArgs,
           reasoningConfig,
           contextLength,
@@ -701,7 +691,6 @@ export default function ModelsPanel({
             modelId,
             modelType,
             name,
-            abilities,
             extraArgs,
             reasoningConfig,
             contextLength,
@@ -712,12 +701,11 @@ export default function ModelsPanel({
         onDeleteModel={(modelId, modelType) =>
           handleDeleteModel(provider.uuid, modelId, modelType)
         }
-        onTestModel={(name, modelType, abilities, extraArgs, reasoningConfig) =>
+        onTestModel={(name, modelType, extraArgs, reasoningConfig) =>
           handleTestModel(
             provider.uuid,
             name,
             modelType,
-            abilities,
             extraArgs,
             reasoningConfig,
           )

@@ -1,5 +1,7 @@
 # Claude Code Agent
 
+> **已弃用。** 现有配置和会话仍可使用。通过 SDK 启动本地编程工具的路径不再新增功能。新接入请使用 [lbctl 运行时](https://langbot.app/zh/deploy/lbctl)。
+
 Claude Code Agent 将 Claude Code CLI 以非交互模式接入 LangBot 运行器。它可以在 LangBot 本机、SSH 远端或用户侧 daemon 上运行，并通过 SDK MCP bridge 向 Claude Code 提供本次运行授权的 LangBot 工具和资源。
 
 ## 定时任务

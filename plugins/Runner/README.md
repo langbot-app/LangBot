@@ -44,6 +44,7 @@ LangBot 默认不会内联完整历史。如果运行器需要更多上下文，
 
 从 `langbot_plugin.api.agent_tools` 按需导入。以下组件从 SDK 0.7.35 起提供。
 
+- CodexAgent、ClaudeCodeAgent、ACPAgentRunner 已弃用。旧配置继续生效，SDK 启动本地编程工具的路径不再新增功能。新接入请使用 [lbctl 运行时](../../docs/zh/deploy/lbctl.mdx)。
 - 编码类 Runner 使用 `coding_relay` 对接用户端 daemon，`runtime_support` 管理工作目录和子进程，`steering.run_with_steering` 处理追问和会话续接。示例见 [Codex](codex-agent/pkg/native_cli.py)。
 - 需要让外部工作流回调的 Runner 使用 `async_asset_gateway.register_assets`。监听器归当前组件所有，每次运行结束时释放自己的注册。示例见 [Dify](dify-agent/components/runner/default.py)。
 - 同步厂商 SDK 可由 `vendor_process.vendor_stream` 在子进程执行。插件传入自己的 worker 路径并负责协议转换，`reasoning` 提供流式思考标签过滤和输出限制。示例见 [DashScope](dashscope-agent/pkg/dashscope_client.py)。

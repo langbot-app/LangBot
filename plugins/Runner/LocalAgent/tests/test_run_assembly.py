@@ -83,11 +83,13 @@ async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("granted,enabled", [(False, True), (True, False), (True, True)])
-async def test_run_file_reader_uses_structured_media_only_with_box_grant(granted, enabled):
-    api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")])
+@pytest.mark.parametrize("tool_name", [None, "echo", "exec"])
+async def test_run_file_reader_requires_an_authorized_sandbox_tool(granted, enabled, tool_name):
+    tools = [ToolResource(tool_name=tool_name)] if tool_name else []
+    api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")], tools=tools)
     ctx = make_context(
         config={"model": {"primary": "model-primary"}, "box-enabled": enabled},
-        resources=AgentResources(models=[ModelResource(model_id="model-primary")]),
+        resources=AgentResources(models=api.get_allowed_models(), tools=tools),
     )
     ctx.context.available_apis.box = granted
     payload = "data:image/png;base64,cHJpdmF0ZQ=="
@@ -97,17 +99,19 @@ async def test_run_file_reader_uses_structured_media_only_with_box_grant(granted
     api._results = asyncio.Queue()
     api._run_id = ctx.run_id
     assembly = await AgentRunAssembler(api, ctx).assemble()
-    available = granted and enabled
+    available = granted and enabled and tool_name == "exec"
     assert ("langbot_read_run_file" in {tool.name for tool in assembly.tools}) is available
-    if not available:
-        api.read_run_file.assert_not_awaited()
-        return
+    assert ("langbot_read_run_file" in assembly.tool_executor.allowed_tools) is available
     prepared = assembly.tool_executor.prepare(
         ToolCallRequest.from_raw(
             {"id": "read-output", "function": {"name": "langbot_read_run_file", "arguments": '{"file_id":"file-1"}'}}
         )
     )
     outcome = await assembly.tool_executor.execute(prepared)
+    if not available:
+        assert outcome.error and "not authorized" in outcome.error
+        api.read_run_file.assert_not_awaited()
+        return
     assert outcome.error is None and outcome.model_only_messages[0].content[0].image_base64 == payload
     assert api.read_run_file.await_args.kwargs["file_id"] == "file-1"
     assert payload not in outcome.message.content

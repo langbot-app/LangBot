@@ -551,6 +551,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             raise PluginRuntimeNotConnectedError('Plugin runtime is not connected')
         return runtime_handler
 
+    @property
+    def runtime_online(self) -> bool:
+        """Whether optional discovery can consult the Plugin Runtime without waiting for reconnect."""
+        return self.is_enable_plugin and self._runtime_available()
+
     def _runtime_available(self) -> bool:
         runtime_handler = getattr(self, 'handler', None)
         if runtime_handler is None:
@@ -887,7 +892,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             settings = await self._load_workspace_settings(execution_context)
         desired_states: list[PluginInstallationDesiredState] = []
         for setting in settings:
-            if getattr(setting, 'tombstoned_at', None):
+            if getattr(setting, 'tombstoned_at', None) or persistence_plugin.is_retired_parser(setting):
                 continue
             binding = self._binding_from_setting(execution_context, setting)
             runtime_handler = getattr(self, 'handler', None)
@@ -1203,10 +1208,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
     ) -> dict[str, Any]:
         """Replay a closed control plane's complete projected Workspace set.
 
-        PostgreSQL RLS intentionally prevents Core from globally scanning
-        Workspaces. The caller enumerates authoritative projections; Core then
-        reads each Workspace inside a tenant UoW and performs one instance-wide
-        Runtime reconcile.
+        Plugin rows always originate in a tenant UoW. Only the first connection
+        can reuse startup rows, after checking current placement under the gate.
         """
 
         runtime_handler = self._runtime_handler()
@@ -1216,13 +1219,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             all_states: dict[str, PluginInstallationDesiredState] = {}
             workspace_installations: dict[str, set[str]] = {}
             if contexts is None:
-                # A reconnect needs fresh desired state. Read it under the same
-                # tenant transaction as placement validation, inside the gate.
-                async def load(binding):
-                    context = self._execution_from_binding(binding)
-                    return context, await self._load_workspace_desired_states(context)
 
-                loaded = await self.ap.workspace_service.read_active_workspaces(load)
+                async def load(binding, settings):
+                    context = self._execution_from_binding(binding)
+                    return context, await self._load_workspace_desired_states(context, settings=settings)
+
+                loaded = await self.ap.workspace_service.read_plugin_workspaces(load)
             else:
                 loaded = await self._load_projected_workspaces(list(contexts))
             workspace_count = len(loaded)
@@ -1239,6 +1241,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             reconcile_timeout_seconds = max(
                 300.0, self._runtime_connect_timeout(self.ap.instance_config.data.get('plugin', {}))
             )
+            if contexts is None:
+                self.ap.workspace_service.require_active_projection()
             load_seconds = time.monotonic() - started_at
             result = await runtime_handler.reconcile_plugin_installations(
                 tuple(all_states.values()),
@@ -1430,6 +1434,14 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     failures = 0
 
     async def initialize(self):
+        try:
+            await self._connect_runtime()
+        finally:
+            # A failed transport or handshake may never reach reconciliation.
+            if self.runtime_profile == 'shared':
+                self.ap.workspace_service.discard_startup_plugins()
+
+    async def _connect_runtime(self):
         if not self.is_enable_plugin:
             self.ap.logger.info('Plugin system is disabled.')
             return
@@ -1728,7 +1740,9 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         manager = getattr(self.ap, 'platform_mgr', None)
         sync = getattr(manager, 'sync_workspace_commands', None)
         if callable(sync):
-            await sync(context)
+            # Runtime reconnects and plugin tasks reach this without a request scope.
+            async with self._public_tenant_scope(context.workspace_uuid):
+                await sync(context)
 
     async def ping_plugin_runtime(self):
         return await self._runtime_handler().ping()

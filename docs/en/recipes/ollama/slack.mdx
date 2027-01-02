@@ -47,7 +47,7 @@ Message the app from its **Messages** tab, or mention it in a channel it has bee
 
 ## Troubleshooting
 
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - Do not paste the App Configuration Access/Refresh tokens into the App-Level Token field; it needs the `xapp-` token of the same app.
 - Leave token rotation disabled for the App-Level Token.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.

@@ -42,7 +42,6 @@ class SpaceModel(pydantic.BaseModel):
     provider: str
     category: str  # chat / embedding / rerank / tts / asr
     default_voice: str | None = None
-    llm_abilities: list[str] | None = None
     is_featured: bool = False
     featured_order: int = 0
     status: str

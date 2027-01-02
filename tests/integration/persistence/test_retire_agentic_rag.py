@@ -49,7 +49,7 @@ def receipt():
         'processor_type': 'pipeline',
         'processor_id': 'p',
         'resources': {
-            'models': [{'model_id': 'm', '_context': {'supports_tools': True}}],
+            'models': [{'model_id': 'm'}],
             'knowledge_bases': [{'kb_id': 'kb', 'operations': ['retrieve', 'list']}],
             'tools': [{'tool_name': TOOL, 'source': 'plugin', 'source_id': OLD, 'operations': ['call']}],
         },
@@ -115,18 +115,17 @@ def test_explicit_retrieval_mode_and_third_party_selectors_survive(auto):
     assert opts['tools'] == [TOOL, 'keep']
 
 
-def test_fallback_only_tool_does_not_disable_automatic_retrieval():
+def test_fallback_models_use_the_same_authorized_tools():
     cfg = config()
     opts = cfg['ai']['runner_config'][LOCAL]
     opts['model']['fallbacks'] = ['backup']
     snapshot = receipt()
-    snapshot['resources']['models'][0]['_context']['supports_tools'] = False
     report = {'objects': [], 'manual': []}
-    assert (
-        plan('pipeline', {'uuid': 'p', 'config': cfg}, [], {'kb'}, {'knowledge.read', 'plugin_tools'}, snapshot, report)
-        is None
+    migrated = plan(
+        'pipeline', {'uuid': 'p', 'config': cfg}, [], {'kb'}, {'knowledge.read', 'plugin_tools'}, snapshot, report
     )
-    assert 'fallback-only' in report['manual'][0]
+    assert migrated['ai']['runner_config'][LOCAL]['knowledge-auto-retrieve'] is False
+    assert not report['manual']
     assert 'knowledge-auto-retrieve' not in opts
 
 

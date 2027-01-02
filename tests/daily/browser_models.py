@@ -29,6 +29,7 @@ def _model_gateway(client):
             return reply(
                 {
                     'data': [
+                        {'id': 'catalogue-chat', 'type': 'llm'},
                         {'id': 'catalogue-vector', 'type': 'embedding'},
                         {'id': 'catalogue-score', 'type': 'rerank'},
                         {'id': 'catalogue-voice', 'type': 'tts'},

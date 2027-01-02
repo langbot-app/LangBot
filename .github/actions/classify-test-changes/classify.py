@@ -245,10 +245,37 @@ def classify(paths):
             'scripts/build/stamp_build_revision.py',
         }:
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
+        elif path == 'scripts/build/sign_runtime_harnesses.py':
+            lanes |= {'core', 'permissions', 'persistence', 'frontend', 'box'}
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
             if under(path, 'tests/daily/browser_', 'tests/daily/test_browser_journeys.py', 'src/langbot/pkg/provider/'):
                 lanes.add('frontend')
+
+            # Runtime discovery feeds the WebUI and run grants use the persistent ledger.
+            # The paired lbctl binary is opt-in, independent of the released CLI checks.
+            if under(
+                path,
+                'src/langbot/pkg/agent/runner/runtime_',
+                'src/langbot/pkg/entity/runtime_harness.py',
+                'src/langbot/pkg/api/application/runtime_operations.py',
+                'src/langbot/pkg/api/http/controller/runtime_assets.py',
+                'src/langbot/pkg/api/http/controller/groups/runtimes.py',
+                'src/langbot/pkg/api/http/service/runtime_device.py',
+                'src/langbot/pkg/api/http/service/runtime_pairing.py',
+                'src/langbot/pkg/agent/runner/runtime_access.py',
+                'src/langbot/pkg/entity/persistence/execution_runtime.py',
+                'src/langbot/pkg/persistence/alembic/versions/0082_runtime_pairing.py',
+                'tests/unit_tests/agent/test_runtime_operations.py',
+                'tests/integration/api/test_runtime_gateway.py',
+                'tests/e2e/test_lbctl_runtime.py',
+                'tests/e2e/test_lbctl_knowledge.py',
+                'tests/e2e/test_runtime_file_delivery.py',
+                'tests/e2e/utils/file_acp_peer.py',
+                'tests/e2e/utils/codex_order_app_server.py',
+                'tests/unit_tests/agent/test_harness_release.py',
+            ):
+                lanes |= {'permissions', 'persistence', 'frontend', 'box'}
             if path in {
                 'src/langbot/pkg/command/runner_sessions.py',
                 'src/langbot/pkg/agent/runner/session_controls.py',

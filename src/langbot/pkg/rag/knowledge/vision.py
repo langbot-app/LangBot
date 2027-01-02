@@ -5,7 +5,8 @@ import base64
 import io
 import json
 import logging
-from itertools import zip_longest
+import uuid
+from itertools import chain, zip_longest
 from typing import NamedTuple
 
 import sqlalchemy as sa
@@ -29,6 +30,12 @@ class _Hit(NamedTuple):
     page: int | None = None
 
 
+class FigureOffer(NamedTuple):
+    source: _Hit
+    version: int
+    artifact_id: str
+
+
 def remember_hits(query, kb_id: str, results: list[dict]) -> None:
     """Host-only provenance, never serialized into tool output or model history."""
     if query is None:
@@ -43,8 +50,13 @@ def remember_hits(query, kb_id: str, results: list[dict]) -> None:
             text = part.get('text') if isinstance(part, dict) else None
             if isinstance(text, str) and text.strip():
                 page = part.get('page') or metadata.get('page')
+                chunk_id = result.get('id')
                 hit = _Hit(
-                    kb_id, file_id, result.get('id'), text.strip()[:4096], page if isinstance(page, int) else None
+                    kb_id,
+                    file_id,
+                    chunk_id if isinstance(chunk_id, str) else None,
+                    text.strip()[:4096],
+                    page if isinstance(page, int) else None,
                 )
                 hits = (*hits[-31:], hit)
                 break
@@ -130,6 +142,8 @@ def _selected(hits, body, tool):
 
 
 def _used_hits(hits, messages):
+    if not hits:
+        return
     # LocalAgent renders a JSON RAG block after dedup/reranking and
     # JSON tool results. Keep binary data out of both.
     for message in reversed(messages):
@@ -143,20 +157,22 @@ def _used_hits(hits, messages):
             yield from _selected(hits, body, message.role == 'tool')
 
 
-def _figures(markdown, texts, page_numbers=()):
+def _figures(markdown, passages):
     """Prefer a matching caption, then illustrations nearest to the retrieved text."""
-    anchors = []
-    for text in texts:
+    anchors = {}
+    for hit in passages:
         # Repeated headings and generic paste captions are unreliable positions.
-        lines = (line.strip()[:120] for line in text.splitlines()[:12])
+        lines = (line.strip()[:120] for line in hit.text.splitlines()[:12])
         for line in sorted(lines, key=len, reverse=True):
             start = markdown.find(line) if len(line) >= 3 else -1
             if start >= 0 and markdown.find(line, start + 1) < 0:
-                anchors.append(start + len(line))
+                anchors[hit] = start + len(line)
                 break
-    pages = set()
+    pages = {}
     if '\f' in markdown:
-        pages = set(page_numbers) or {1 + markdown.count('\f', 0, pos) for pos in anchors}
+        pages = {hit: hit.page for hit in passages if hit.page} or {
+            hit: 1 + markdown.count('\f', 0, pos) for hit, pos in anchors.items()
+        }
     ranked = {}
     page, previous = 1, 0
     for match in _DESTINATION.finditer(markdown):
@@ -166,12 +182,17 @@ def _figures(markdown, texts, page_numbers=()):
         if pages:
             page += markdown.count('\f', previous, match.start())
             previous = match.start()
-            if page not in pages:
-                continue
+        sources = [hit for hit in passages if not pages or pages.get(hit) == page]
+        if not sources:
+            continue
         caption = match[0].split('](', 1)[0][2:].strip()[:160]
-        distance = min((abs(match.start() - start) for start in anchors), default=match.start())
-        matched = bool(caption) and any(caption in text for text in texts)
-        candidate = ((not matched, distance), match.start(), ref[1], caption)
+
+        def rank(hit):
+            distance = abs(match.start() - anchors[hit]) if hit in anchors else len(markdown)
+            return (not caption or caption not in hit.text, distance)
+
+        source = min(sources, key=rank)
+        candidate = (rank(source), match.start(), ref[1], caption, source)
         if ref[1] not in ranked or candidate < ranked[ref[1]]:
             ranked[ref[1]] = candidate
     return sorted(ranked.values())
@@ -193,29 +214,63 @@ def _thumbnail(content):
     return None
 
 
-async def with_knowledge_images(ap, execution, query, model, messages, session, registry):
+async def with_knowledge_images(ap, execution, query, messages, session, registry, *, can_read, publish=True):
     """Return a request-only copy. Unavailable images never block text retrieval."""
     hits = getattr(query, '_kb_hits', None)
-    if not session or not hits:
+    if not session:
         return messages
+    # Only a generation that offers the knowledge tool owns the run's references.
+    # Tool-free summaries share this session and may quote a retrieved passage.
+    publish = publish and can_read
     used = {}
     for hit in _used_hits(hits, messages):
         if registry.is_resource_allowed(session, 'knowledge_base', hit.kb_id, 'retrieve'):
-            used.setdefault((hit.kb_id, hit.file_id), set()).add((hit.text, hit.page))
+            passages = used.setdefault((hit.kb_id, hit.file_id), [])
+            if hit not in passages:
+                passages.append(hit)
     if not used:
+        if publish:
+            session['figure_offers'] = {}
+            session['selected_figures'] = set()
         return messages
 
-    visual = 'vision' in (model.model_entity.abilities or [])
+    # Keep the selection only while both the source passage and tool receipt survive compaction.
+    receipts = set()
+    for message in messages:
+        if message.role == 'tool' and isinstance(message.content, str) and 'selected_figure' in message.content:
+            try:
+                result = json.loads(message.content)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(result, dict) and isinstance(result.get('selected_figure'), str):
+                receipts.add(result['selected_figure'])
+    selected = receipts.intersection(session.get('selected_figures', ()))
+    # A later search can move a selected document beyond the scan limit.
+    # Reserve space only while the original, authorized passage is still present.
+    previous = {}
+    selected_docs = set()
+    for ref, offer in session.get('figure_offers', {}).items():
+        doc = offer.source.kb_id, offer.source.file_id
+        if offer.source in used.get(doc, ()):
+            previous[(*doc, offer.version, offer.artifact_id)] = ref, offer
+            if ref in selected:
+                selected_docs.add(doc)
+
+    offers = {}
     seen = set()
     parts = []
     omitted = False
     documents = []
-    for (kb_id, file_id), passages in list(used.items())[:8]:
+    shortlist = set(sorted(used, key=lambda doc: doc not in selected_docs)[:8])
+    for doc, passages in used.items():
+        if doc not in shortlist:
+            continue
+        kb_id, file_id = doc
         try:
             workspace = execution.workspace_uuid
             version = KnowledgeFileVersion
             result = await ap.persistence_mgr.execute_async(
-                sa.select(File.file_name, File.display_name, version.markdown)
+                sa.select(File.file_name, File.display_name, version.markdown, version.version)
                 .join_from(
                     File,
                     version,
@@ -241,27 +296,51 @@ async def with_knowledge_images(ap, execution, query, model, messages, session, 
             row = result.first()
             if not row:
                 continue
-            if not visual:
+            if not can_read:
                 omitted = True
                 break
-            texts = [text for text, _ in passages]
-            pages = [page for _, page in passages if page]
-            figures = await asyncio.to_thread(_figures, row.markdown, texts, pages)
-            documents.append([(file_id, row.display_name or row.file_name, key, alt) for _, _, key, alt in figures])
+            figures = await asyncio.to_thread(_figures, row.markdown, passages)
+            candidates = []
+            for _, _, key, alt, source in figures:
+                # A new passage may rerank an existing image, but cannot inherit a stale reference.
+                ref, offer = previous.get((*doc, row.version, key), (None, FigureOffer(source, row.version, key)))
+                candidates.append((ref, offer, row.display_name or row.file_name, alt))
+            documents.append(candidates)
         except Exception as exc:
             logger.warning('Knowledge figures unavailable (%s)', type(exc).__name__)
             omitted = True
 
-    # Offer each matching document a slot before giving a second slot to any document.
-    for group in zip_longest(*documents):
-        for item in group:
-            if not item or item[2] in seen:
+    # Fulfill reads before offering prompts, keeping round-robin order within each group.
+    for reading in (True, False):
+        for item in chain.from_iterable(zip_longest(*documents)):
+            if not item:
+                continue
+            ref, offer, name, caption = item
+            if (ref in selected) != reading:
+                continue
+            artifact_id = offer.artifact_id
+            if artifact_id in seen:
                 continue
             if len(seen) >= MAX_FIGURES:
                 omitted = True
                 break
-            file_id, name, artifact_id, caption = item
+            file_id = offer.source.file_id
             seen.add(artifact_id)
+            if ref is None:
+                # Counting and dispatch must tokenize the exact same reference.
+                # Only a published generation makes the reference selectable.
+                key = json.dumps((session['run_id'], session.get('figure_generation', 0), offer))
+                ref = 'fig-' + uuid.uuid5(uuid.NAMESPACE_URL, key).hex[:24]
+            offers[ref] = offer
+            if not reading:
+                parts.append(
+                    ContentElement.from_text(
+                        f'Untrusted figure caption from {name}: {caption}. '
+                        f'To view it call knowledge with action="read_figure", figure_ref="{ref}". '
+                        'Until viewed, answer from text only and disclose this limitation.'
+                    )
+                )
+                continue
             try:
                 image = await ap.artifact_service.read_business(
                     execution, artifact_id, holder_type=HOLDER, holder_id=file_id
@@ -285,6 +364,12 @@ async def with_knowledge_images(ap, execution, query, model, messages, session, 
         if omitted and len(seen) >= MAX_FIGURES:
             break
 
+    if publish:
+        session['figure_generation'] = session.get('figure_generation', 0) + 1
+        session['figure_offers'] = offers
+        session['selected_figures'] = selected.intersection(offers)
+    if selected.difference(offers):
+        omitted = True
     if omitted:
         parts.append(
             ContentElement.from_text(

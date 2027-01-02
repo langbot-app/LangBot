@@ -31,9 +31,9 @@ from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.provider.modelmgr.errors import RequesterError
 
 
-def png_attachment_data():
+def png_attachment_data(color='white'):
     image = io.BytesIO()
-    Image.new('RGB', (1, 1), color='white').save(image, format='PNG')
+    Image.new('RGB', (1, 1), color=color).save(image, format='PNG')
     return base64.b64encode(image.getvalue()).decode()
 
 
@@ -151,9 +151,7 @@ async def assistant(tmp_path):
     provider = SimpleNamespace(
         invoke_llm=AsyncMock(side_effect=[proposal(), Message(role='assistant', content='Done')])
     )
-    model = SimpleNamespace(
-        provider=provider, model_entity=SimpleNamespace(name='test-model', abilities=['func_call'], extra_args={})
-    )
+    model = SimpleNamespace(provider=provider, model_entity=SimpleNamespace(name='test-model', extra_args={}))
 
     cached_media = {}
 
@@ -162,7 +160,7 @@ async def assistant(tmp_path):
             return [await externalize(item) for item in value]
         if isinstance(value, dict):
             if value.get('type') == 'image_base64':
-                url = '/api/v1/files/media/test.png'
+                url = f'/api/v1/files/media/test-{len(cached_media)}.png'
                 if isinstance(value.get('image_base64'), str):
                     cached_media[url] = value['image_base64']
                 return {
@@ -205,11 +203,34 @@ async def assistant(tmp_path):
     await engine.dispose()
 
 
+def read_input(call_id, ref):
+    return {
+        'id': call_id,
+        'type': 'function',
+        'function': {'name': 'langbot_read_input_attachment', 'arguments': json.dumps({'ref': ref})},
+    }
+
+
 @pytest.mark.asyncio
-async def test_assistant_accepts_yaml_and_image_attachments(assistant):
-    service, _, provider = assistant
-    provider.invoke_llm.side_effect = None
-    provider.invoke_llm.return_value = Message(role='assistant', content='I can read both attachments.')
+async def test_assistant_reads_only_selected_files_for_one_request(assistant):
+    service, ap, provider = assistant
+    cache = ap.storage_mgr.media_cache
+    cache.internalize_chain_dump = AsyncMock(wraps=cache.internalize_chain_dump)
+    selected = png_attachment_data()
+    ignored = png_attachment_data('black')
+    refs = {}
+
+    async def respond(*, messages, **kwargs):
+        if not refs:
+            metadata = json.loads(messages[-1].content.split('\nAttachments: ')[1])
+            refs.update({item['name']: item['ref'] for item in metadata})
+            calls = [read_input(str(i), refs['diagram.png']) for i in (1, 2)]
+            return Message(role='assistant', tool_calls=calls)
+        if provider.invoke_llm.await_count == 2:
+            return Message(role='assistant', tool_calls=[read_input('3', refs['settings.yaml'])])
+        return Message(role='assistant', content='Done')
+
+    provider.invoke_llm.side_effect = respond
     ctx = context()
     conversation = await service.create(ctx)
     result = await service.turn(
@@ -219,25 +240,110 @@ async def test_assistant_accepts_yaml_and_image_attachments(assistant):
         text='Review these files',
         attachments=[
             {'name': 'settings.yaml', 'mime_type': 'application/yaml', 'data': 'Zm9vOiBiYXI='},
-            {'name': 'diagram.png', 'mime_type': 'image/png', 'data': png_attachment_data()},
+            {'name': 'diagram.png', 'mime_type': 'image/png', 'data': selected},
+            {'name': 'ignored.png', 'mime_type': 'image/png', 'data': ignored},
         ],
     )
 
     assert result['status'] == 'ready'
-    user_message = provider.invoke_llm.await_args.kwargs['messages'][-1]
-    payload = user_message.model_dump(mode='json')
-    assert any('foo: bar' in (item.get('text') or '') for item in payload['content'])
-    # The model must receive the image bytes, never the storage-only reference.
-    assert any(
-        (item.get('image_url') or {}).get('url', '').startswith('data:image/png;base64,') for item in payload['content']
+    first, second, third = [call.kwargs for call in provider.invoke_llm.await_args_list]
+    assert 'langbot_read_input_attachment' in {tool.name for tool in first['funcs']}
+    assert set(refs) == {'settings.yaml', 'diagram.png', 'ignored.png'}
+    cache.internalize_chain_dump.assert_awaited_once()
+    for index, request in enumerate((first, second, third)):
+        payload = json.dumps([msg.model_dump(mode='json') for msg in request['messages']])
+        assert '/api/v1/files/media/' not in payload and ignored not in payload
+        assert payload.count('data:image/png;base64,' + selected) == int(index == 1)
+        assert payload.count('foo: bar') == int(index == 2)
+    stored = await service.get(ctx, result['uuid'])
+    assert selected not in json.dumps(stored['messages'])
+    image = stored['messages'][0]['input_attachments'][refs['diagram.png']]['body']
+    assert image['image_url']['url'] == '/api/v1/files/media/test-0.png'
+    visible = service.public_view(stored)['messages']
+    assert 'settings.yaml' in visible[0]['content'] and 'diagram.png' in visible[0]['content']
+    assert 'foo: bar' not in json.dumps(visible)
+    receipts = [m['tool']['result']['ref'] for m in visible if m['role'] == 'tool']
+    assert receipts == [refs['diagram.png'], refs['diagram.png'], refs['settings.yaml']]
+
+    provider.invoke_llm.side_effect = [
+        Message(role='assistant', tool_calls=[read_input('4', refs['diagram.png'])]),
+        Message(role='assistant', content='No files'),
+    ]
+    followup = await service.turn(ctx, result['uuid'], result['revision'], text='What else?')
+    assert followup['status'] == 'ready'
+    assert 'error' in json.loads(followup['messages'][-2]['content'])
+    cache.internalize_chain_dump.assert_awaited_once()
+    for call in provider.invoke_llm.await_args_list[3:]:
+        assert 'langbot_read_input_attachment' not in {tool.name for tool in call.kwargs['funcs']}
+        assert all(isinstance(msg.content, str) or msg.content is None for msg in call.kwargs['messages'])
+        assert 'foo: bar' not in str(call.kwargs['messages'])
+
+
+@pytest.mark.asyncio
+async def test_resume_restores_only_unanswered_attachment_reads(assistant):
+    service, ap, provider = assistant
+    ctx = context()
+    cid = (await service.create(ctx))['uuid']
+
+    async def respond(*, messages, **kwargs):
+        if provider.invoke_llm.await_count == 1:
+            ref = json.loads(messages[-1].content.split('\nAttachments: ')[1])[0]['ref']
+            return Message(role='assistant', tool_calls=[read_input('read', ref)])
+        raise RequesterError('Connection failed', code='connection', retryable=True)
+
+    provider.invoke_llm.side_effect = respond
+    failed = await service.turn(
+        ctx,
+        cid,
+        0,
+        text='Review the first file',
+        attachments=[
+            {'name': 'notes.txt', 'mime_type': 'text/plain', 'data': 'Zm9vOiBiYXI='},
+            {'name': 'ignored.png', 'mime_type': 'image/png', 'data': png_attachment_data()},
+        ],
     )
-    stored = await service.get(context(), result['uuid'])
-    assert any(
-        (item.get('image_url') or {}).get('url') == '/api/v1/files/media/test.png'
-        for message in stored['messages']
-        if isinstance(message.get('content'), list)
-        for item in message['content']
+    assert failed['error'] == 'model_request_failed'
+    provider.invoke_llm.side_effect = [
+        Message(role='assistant', content='Done'),
+        Message(role='assistant', content='OK'),
+    ]
+    resumed = await AssistantService(ap).turn(ctx, cid, failed['revision'], continue_run=True)
+    assert resumed['status'] == 'ready'
+    messages = provider.invoke_llm.await_args.kwargs['messages']
+    assert str(messages).count('foo: bar') == 1 and 'data:image/' not in str(messages)
+    await service.turn(ctx, cid, resumed['revision'], text='What else?')
+    assert 'foo: bar' not in str(provider.invoke_llm.await_args.kwargs['messages'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('approved', [True, False])
+async def test_attachment_read_follows_batch_approval_after_reload(assistant, approved):
+    service, ap, provider = assistant
+    ctx = context()
+    cid = (await service.create(ctx))['uuid']
+
+    async def propose(*, messages, **kwargs):
+        ref = json.loads(messages[-1].content.split('\nAttachments: ')[1])[0]['ref']
+        calls = [read_input('read', ref), proposal().tool_calls[0]]
+        return Message(role='assistant', tool_calls=calls)
+
+    provider.invoke_llm.side_effect = propose
+    pending = await service.turn(
+        ctx,
+        cid,
+        0,
+        text='Review and create',
+        attachments=[{'name': 'notes.txt', 'mime_type': 'text/plain', 'data': 'Zm9vOiBiYXI='}],
     )
+    assert pending['status'] == 'approval'
+    assert len(service.public_view(pending)['pending']) == 1
+    ap.pipeline_service.create_pipeline.assert_not_awaited()
+    provider.invoke_llm.side_effect = [Message(role='assistant', content='Done')]
+    finished = await AssistantService(ap).turn(ctx, cid, pending['revision'], approved=approved)
+    assert finished['status'] == 'ready'
+    payload = json.dumps([msg.model_dump(mode='json') for msg in provider.invoke_llm.await_args.kwargs['messages']])
+    assert ('foo: bar' in payload) is approved
+    assert ap.pipeline_service.create_pipeline.await_count == int(approved)
 
 
 @pytest.mark.asyncio
@@ -560,7 +666,6 @@ async def test_failed_model_request_can_resume_and_switch_model(assistant):
         model_entity=SimpleNamespace(
             uuid='uuid-backup-model',
             name='backup-model',
-            abilities=['func_call'],
             extra_args={},
         ),
     )
@@ -713,7 +818,7 @@ async def test_model_switch_preserves_history_and_rejects_invalid_selection(assi
     cid = conversation['uuid']
     await service.turn(ctx, cid, 0, text='Create')
     await service.turn(ctx, cid, 1, approved=True)
-    for invalid in (ValueError('not in workspace'), SimpleNamespace(model_entity=SimpleNamespace(abilities=[]))):
+    for invalid in (ValueError('not in workspace'), LookupError('missing')):
         ap.model_mgr.get_model_by_uuid.side_effect = [invalid]
         with pytest.raises(AssistantError, match='model_unavailable'):
             await service.turn(ctx, cid, 2, text='Continue', model_uuid='invalid')
@@ -723,7 +828,7 @@ async def test_model_switch_preserves_history_and_rejects_invalid_selection(assi
     ap.model_mgr.get_model_by_uuid.side_effect = None
     ap.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
         provider=next_provider,
-        model_entity=SimpleNamespace(name='second-model', abilities=['func_call'], extra_args={}),
+        model_entity=SimpleNamespace(name='second-model', extra_args={}),
     )
     switched = await service.turn(ctx, cid, 2, text='Continue', model_uuid='second')
     assert switched['status'] == 'ready'
@@ -743,8 +848,7 @@ async def test_recommendation_resolved_before_any_turn(assistant):
     service, ap, provider = assistant
     assert await service.recommended_model(context()) == {'uuid': 'model', 'name': 'test-model'}
     provider.invoke_llm.assert_not_awaited()
-    model = ap.model_mgr.get_model_by_uuid.return_value
-    model.model_entity.abilities = []
+    ap.model_mgr.get_model_by_uuid.side_effect = LookupError('missing model')
     with pytest.raises(AssistantError, match='model_unavailable'):
         await service.recommended_model(context())
 
@@ -778,7 +882,7 @@ async def test_stream_selected_model_deltas_tools_and_approval(assistant):
 
     chosen = SimpleNamespace(
         provider=SimpleNamespace(invoke_llm_stream=stream),
-        model_entity=SimpleNamespace(name='manual-model', abilities=['func_call'], extra_args={}),
+        model_entity=SimpleNamespace(name='manual-model', extra_args={}),
     )
     ap.model_mgr.get_model_by_uuid.return_value = chosen
 
