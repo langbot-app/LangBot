@@ -65,7 +65,7 @@ class SlackAdapter(SlackAPIMixin, abstract_platform_adapter.AbstractPlatformAdap
             _group_cache={},
             _member_cache={},
         )
-        self.event_converter = SlackEventConverter(config['bot_token'])
+        self.event_converter = SlackEventConverter(config['bot_token'], client=bot.client)
         self._register_native_handlers()
 
     def set_bot_uuid(self, bot_uuid: str):
@@ -209,12 +209,14 @@ class SlackAdapter(SlackAPIMixin, abstract_platform_adapter.AbstractPlatformAdap
                     await self.logger.warning('Slack DM participant lookup failed; using channel ID for this event')
             if event.get('event', {}).get('type') in {'app_uninstalled', 'tokens_revoked'}:
                 await self.logger.warning(f'Slack application lifecycle event: {event["event"]["type"]}')
-            if platform_events.FriendMessage in self.listeners or platform_events.GroupMessage in self.listeners:
-                legacy_event = await self.event_converter.target2legacy(event)
+            eba_event = await self.event_converter.target2yiri(event)
+            if isinstance(eba_event, platform_events.MessageReceivedEvent) and (
+                platform_events.FriendMessage in self.listeners or platform_events.GroupMessage in self.listeners
+            ):
+                legacy_event = self.event_converter.to_legacy(event, eba_event)
                 if legacy_event and type(legacy_event) in self.listeners:
                     await self.listeners[type(legacy_event)](legacy_event, self)
 
-            eba_event = await self.event_converter.target2yiri(event)
             if eba_event:
                 self._cache_event(eba_event)
                 await self._dispatch_eba_event(eba_event)

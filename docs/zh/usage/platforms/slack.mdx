@@ -115,6 +115,8 @@ Webhook 模式可跳过本步。长连接模式中，点击助手的 **打开应
 - 出站消息链加入 `Quote(id=message_id, origin=MessageChain([]))`，文本和文件都会发到该 thread。取第一个 ID 非空的 Quote，优先于 `reply_message` 的来源 thread 或 `quote_origin` 选择，且不发送其 origin 内容。没有显式 Quote ID 时，原有发送和回复行为不变。
 - 入站频道 thread 回复带有 `Quote(id=thread_ts, group_id=channel, target_id=channel, origin=MessageChain([]))`，当前消息 ID 仍在 `Source.id` 中。thread 根消息和非 thread 消息不带此 Quote，插件可直接从消息链读取父消息 ID，无需另查上下文。
 
+如果 Slack Connect 只提供文件引用而没有下载地址（`file_access: check_file_info`），LangBot 会使用当前机器人的 `files:read` 权限，通过 `files.info` 查询文件。如果仍无法读取，保留原文和其他可用附件，并在内容之后附上提示。仅含不可用附件的消息不会触发机器人；编辑消息时不添加该提示。
+
 ## 手动配置（Webhook）
 
 下方截图展示基础对话配置；完整权限、事件订阅和交互配置请使用上方“事件、交互与已有应用升级”中的最新清单。

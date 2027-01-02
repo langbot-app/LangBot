@@ -3,6 +3,8 @@ from __future__ import annotations
 import time
 import typing
 
+from slack_sdk.web.async_client import AsyncWebClient
+
 from langbot.libs.slack_api.slackevent import SlackEvent
 from langbot.pkg.platform.adapters.slack.message_converter import SlackMessageConverter
 from langbot.pkg.platform.adapters.slack.types import ADAPTER_NAME
@@ -12,7 +14,8 @@ from langbot_plugin.api.entities.builtin.platform import events as platform_even
 
 
 class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
-    def __init__(self, bot_token: str = '', bot_user_id: str = ''):
+    def __init__(self, bot_token: str = '', bot_user_id: str = '', *, client: AsyncWebClient | None = None):
+        self.client = client
         self.bot_token = bot_token
         self.bot_user_id = bot_user_id
         self.private_chats: dict[str, str] = {}
@@ -27,12 +30,12 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
     async def yiri2target(event: platform_events.Event) -> typing.Any:
         return getattr(event, 'source_platform_object', None)
 
-    async def target2legacy(
-        self, event: SlackEvent
-    ) -> platform_events.FriendMessage | platform_events.GroupMessage | None:
-        eba_event = await self.target2yiri(event)
-        if not isinstance(eba_event, platform_events.MessageReceivedEvent):
-            return None
+    @staticmethod
+    def to_legacy(
+        event: SlackEvent, eba_event: platform_events.MessageReceivedEvent
+    ) -> platform_events.FriendMessage | platform_events.GroupMessage:
+        # Keep legacy listeners from mutating the chain later dispatched to EBA.
+        chain = eba_event.message_chain.model_copy(deep=True)
         if eba_event.chat_type == platform_entities.ChatType.PRIVATE:
             return platform_events.FriendMessage(
                 sender=platform_entities.Friend(
@@ -40,7 +43,7 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
                     nickname=eba_event.sender.nickname,
                     remark='',
                 ),
-                message_chain=eba_event.message_chain,
+                message_chain=chain,
                 time=eba_event.timestamp,
                 source_platform_object=event,
             )
@@ -56,12 +59,12 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
                 ),
                 special_title='',
             ),
-            message_chain=eba_event.message_chain,
+            message_chain=chain,
             time=eba_event.timestamp,
             source_platform_object=event,
         )
 
-    async def target2yiri(self, event: SlackEvent) -> platform_events.Event:
+    async def target2yiri(self, event: SlackEvent) -> platform_events.Event | None:
         raw = event.get('event', {})
         kind = raw.get('type', '')
         subtype = raw.get('subtype', '')
@@ -92,7 +95,9 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
                 **chat,
                 message_id=message.get('ts', ''),
                 editor=user(message.get('edited', {}).get('user') or message.get('user')) or user('unknown'),
-                new_content=await SlackMessageConverter.target2yiri(updated, self.bot_token),
+                new_content=await SlackMessageConverter.target2yiri(
+                    updated, self.bot_token, client=self.client, edited=True
+                ),
             )
         if kind == 'message' and subtype == 'message_deleted':
             return platform_events.MessageDeletedEvent(**common, **chat, message_id=raw.get('deleted_ts', ''))
@@ -150,7 +155,10 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
             return await self.message_to_eba(event)
         return self.platform_specific(event, f'slack.{subtype or kind or event.get("type") or event.type or "unknown"}')
 
-    async def message_to_eba(self, event: SlackEvent) -> platform_events.MessageReceivedEvent:
+    async def message_to_eba(self, event: SlackEvent) -> platform_events.MessageReceivedEvent | None:
+        chain = await SlackMessageConverter.target2yiri(event, self.bot_token, client=self.client)
+        if not chain.root:
+            return None
         sender_id = event.user_id or ''
         sender = platform_entities.User(
             id=sender_id,
@@ -172,7 +180,7 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
             adapter_name=ADAPTER_NAME,
             message_id=event.message_id or event.get('event', {}).get('event_ts') or '',
             thread_id=str(thread_id) if thread_id not in (None, '') else None,
-            message_chain=await SlackMessageConverter.target2yiri(event, self.bot_token),
+            message_chain=chain,
             sender=sender,
             chat_type=chat_type,
             chat_id=chat_id or '',

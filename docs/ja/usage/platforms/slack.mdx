@@ -115,6 +115,8 @@ Slack でアプリの **Messages** タブを開き、DM を送信します。ボ
 - 送信チェーンに `Quote(id=message_id, origin=MessageChain([]))` を含めると、テキストとファイルをそのスレッドへ送信します。空でない ID を持つ最初の Quote が優先され、`reply_message` の元のスレッドや `quote_origin` の指定よりも優先します。origin の内容は送信しません。明示的な Quote ID がなければ、既存の送信・返信動作を維持します。
 - 受信したチャンネルのスレッド返信には `Quote(id=thread_ts, group_id=channel, target_id=channel, origin=MessageChain([]))` が含まれます。現在のメッセージ ID は `Source.id` に残ります。スレッドの親メッセージとスレッド外のメッセージにはこの Quote は付きません。プラグインは別のコンテキスト照会なしで親メッセージ ID を取得できます。
 
+Slack Connect からダウンロード URL のないファイル参照（`file_access: check_file_info`）が届くと、LangBot はインストール済みボットの `files:read` 権限で `files.info` を呼び出します。それでも取得できない場合は、本文と他の添付ファイルを保持し、内容の後に注記を追加します。取得できない添付ファイルだけのメッセージではボットは起動せず、編集イベントには注記を追加しません。
+
 ## 手動設定（Webhook）
 
 以下の画像は基本的な会話設定です。権限、イベント購読、インタラクションの完全な設定は、上の「イベント、インタラクション、既存アプリの更新」の最新リストを使用してください。
