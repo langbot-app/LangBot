@@ -475,13 +475,13 @@ class DiscordAdapter(DiscordAPIMixin, abstract_platform_adapter.AbstractPlatform
     ):
         self.listeners.pop(event_type, None)
 
-    async def call_platform_api(self, action: str, params: dict = {}) -> dict:
+    async def call_platform_api(self, action: str, params: dict | None = None) -> dict:
         handler = PLATFORM_API_MAP.get(action)
         if handler is None:
             from langbot_plugin.api.entities.builtin.platform.errors import NotSupportedError
 
             raise NotSupportedError(f'call_platform_api:{action}')
-        return await handler(self.bot, params)
+        return await handler(self.bot, {} if params is None else params)
 
     def _prune_streams(self):
         now = time.time()
