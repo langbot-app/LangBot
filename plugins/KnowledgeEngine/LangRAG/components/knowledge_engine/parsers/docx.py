@@ -20,8 +20,29 @@ _DOCX_HEADING_RE = re.compile(r'(?:Heading|标题)\s*(\d+)', re.IGNORECASE)
 _VISION_CONCURRENCY = 5
 _IMAGE_REF = re.compile(r'kb-image:art_[0-9a-f]{32}')
 _VML_IMAGE = '{urn:schemas-microsoft-com:vml}imagedata'
+# Elements around text that belongs to the document: content controls, tracked insertions, links and
+# fields. Deleted text is in w:del and w:moveFrom, which are left out.
+_WRAPPERS = frozenset(
+    qn(f'w:{name}')
+    for name in ('sdt', 'sdtContent', 'ins', 'moveTo', 'hyperlink', 'smartTag', 'fldSimple', 'customXml')
+)
 # NUL cannot occur in the source XML. Resolve all tokens in one pass after OCR.
 _IMAGE_TOKEN = re.compile(r'\x00(\d+)\x00')
+
+
+def _children(parent, *names: str):
+    """The children with these names, also those inside a wrapper, in document order."""
+    tags = {qn(name) for name in names}
+    for child in parent:
+        if child.tag in tags:
+            yield child
+        elif child.tag in _WRAPPERS and not _is_table_of_contents(child):
+            yield from _children(child, *names)
+
+
+def _is_table_of_contents(block) -> bool:
+    gallery = block.find(f'{qn("w:sdtPr")}/{qn("w:docPartObj")}/{qn("w:docPartGallery")}')
+    return gallery is not None and gallery.get(qn('w:val')) == 'Table of Contents'
 
 
 async def parse_docx(
@@ -61,7 +82,7 @@ async def parse_docx(
             # w:r can contain text both before and after a drawing. Iterating
             # paragraph runs and appending all pictures afterwards loses this order.
             values = []
-            for run in block.xpath('./w:r | ./w:hyperlink/w:r'):
+            for run in _children(block, 'w:r'):
                 for child in run:
                     if child.tag == qn('w:t'):
                         values.append(child.text or '')
@@ -87,12 +108,12 @@ async def parse_docx(
                 return '#' * max(1, min(int(heading[1]), 6)) + ' ' + text
             return '* ' + text if 'List' in style else text
 
-        for block in doc.element.body:
+        for block in _children(doc.element.body, 'w:p', 'w:tbl'):
             if block.tag == qn('w:p'):
                 text = paragraph(block)
                 if text:
                     parts.append(text)
-            elif block.tag == qn('w:tbl'):
+            else:
                 has_tables = True
                 table = _docx_table_to_markdown(block, paragraph)
                 if table:
@@ -149,16 +170,16 @@ async def parse_docx(
 
 def _docx_rows(table, paragraph):
     """Walk physical cells to keep merged content once and nested tables in order."""
-    for row in table.iterchildren(qn('w:tr')):
+    for row in _children(table, 'w:tr'):
         cells = []
-        for cell in row.iterchildren(qn('w:tc')):
+        for cell in _children(row, 'w:tc'):
             blocks = []
-            for child in cell.iterchildren():
+            for child in _children(cell, 'w:p', 'w:tbl'):
                 if child.tag == qn('w:p'):
                     text = paragraph(child, in_table=True)
                     if text:
                         blocks.append(text)
-                elif child.tag == qn('w:tbl'):
+                else:
                     blocks.extend(' | '.join(values) for values in _docx_rows(child, paragraph))
             cells.append(' '.join(blocks))
         if cells:
