@@ -449,6 +449,8 @@ class ToolManager:
         source = source_ref['source']
         source_id = source_ref.get('source_id')
         if source in {'builtin', 'native'}:
+            if not await self._workspace_sandbox_available(context):
+                return None
             return await self.native_tool_loader.get_tool(name)
         if source == 'skill':
             sandbox_available = await self._workspace_sandbox_available(context)
@@ -456,6 +458,7 @@ class ToolManager:
         if source == 'plugin':
             if not source_id:
                 return None
+            await self._bind_plugin_workspace(host_context)
             return await self.plugin_tool_loader.get_tool(name, source_id=source_id)
         if source == 'mcp':
             return await self.mcp_tool_loader.get_tool(context, name, source_id=source_id)
