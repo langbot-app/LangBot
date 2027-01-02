@@ -437,7 +437,7 @@ async def test_discord_send_and_reply_omit_empty_files_and_return_message_result
 
 def stream_adapter():
     adapter = make_adapter()
-    sent = SimpleNamespace(content='', edit=AsyncMock())
+    sent = SimpleNamespace(id=100, content='', edit=AsyncMock())
     sent.edit.return_value = sent
     channel = SimpleNamespace(send=AsyncMock(return_value=sent))
     adapter._stream_buffer['stream'] = {
@@ -476,9 +476,13 @@ async def test_discord_stream_delivers_all_text_across_message_limit():
 
 @pytest.mark.asyncio
 async def test_discord_stream_keeps_tool_round_and_delivers_terminal_attachment():
-    adapter, channel, sent = stream_adapter()
-    object.__setattr__(adapter, 'reply_message', AsyncMock())
-    source = platform_events.MessageReceivedEvent(message_id=1)
+    import discord
+
+    adapter, channel, _ = stream_adapter()
+    raw_msg = Mock(spec=discord.Message)
+    raw_msg.channel = channel
+    raw_msg.id = 1
+    source = platform_events.MessageReceivedEvent(message_id=1, source_platform_object=raw_msg)
     attachment = platform_message.File(name='result.txt', base64='T0s=')
     message = platform_message.MessageChain([attachment])
     await adapter.reply_message_chunk(
@@ -488,10 +492,41 @@ async def test_discord_stream_keeps_tool_round_and_delivers_terminal_attachment(
         is_final=True,
     )
     assert 'stream' in adapter._stream_buffer
-    adapter.reply_message.assert_not_awaited()
+    assert channel.send.await_count == 0
+
     await adapter.reply_message_chunk(source, {'resp_message_id': 'stream'}, message, is_final=True)
-    adapter.reply_message.assert_awaited_once_with(source, message, False)
-    channel.send.assert_not_awaited()
+
+    assert channel.send.await_count == 1
+    sent_files = channel.send.await_args.kwargs['files']
+    assert len(sent_files) == 1
+    assert sent_files[0].filename == 'result.txt'
+    assert sent_files[0].fp.read() == b'OK'
+    assert not adapter._stream_buffer
+
+
+@pytest.mark.asyncio
+async def test_discord_stream_recovers_when_preview_message_was_deleted():
+    import discord
+
+    adapter, channel, sent = stream_adapter()
+    sent.edit.side_effect = discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Message')
+    source = platform_events.MessageReceivedEvent(message_id=1)
+
+    await adapter.reply_message_chunk(
+        source,
+        {'resp_message_id': 'stream'},
+        platform_message.MessageChain([platform_message.Plain(text='initial')]),
+    )
+    sent.content = 'initial'
+
+    await adapter.reply_message_chunk(
+        source,
+        {'resp_message_id': 'stream'},
+        platform_message.MessageChain([platform_message.Plain(text='recovered final')]),
+        is_final=True,
+    )
+
+    assert [call.args[0] for call in channel.send.await_args_list] == ['initial', 'recovered final']
     assert not adapter._stream_buffer
 
 
@@ -512,40 +547,92 @@ async def test_discord_stream_final_failure_is_not_reported_as_success():
 @pytest.mark.asyncio
 async def test_discord_gateway_uses_one_raw_path_for_cached_events():
     adapter = make_adapter()
-    object.__setattr__(adapter, '_dispatch_gateway_tuple', AsyncMock())
+    reactions: list[platform_events.MessageReactionEvent] = []
+    deletes: list[platform_events.MessageDeletedEvent] = []
+
+    async def on_reaction(event, _adapter):
+        reactions.append(event)
+
+    async def on_delete(event, _adapter):
+        deletes.append(event)
+
+    adapter.register_listener(platform_events.MessageReactionEvent, on_reaction)
+    adapter.register_listener(platform_events.MessageDeletedEvent, on_delete)
     assert not hasattr(adapter.bot, 'on_reaction_add')
     assert not hasattr(adapter.bot, 'on_reaction_remove')
     assert not hasattr(adapter.bot, 'on_message_delete')
-    payload = SimpleNamespace(user_id=123)
-    await adapter.bot.on_raw_reaction_add(payload)
-    adapter._dispatch_gateway_tuple.assert_awaited_once_with('raw_reaction_add', payload, None)
-    adapter._dispatch_gateway_tuple.reset_mock()
-    cached = fake_message()
+
+    raw_reaction = SimpleNamespace(
+        message_id=11,
+        channel_id=21,
+        guild_id=31,
+        user_id=41,
+        emoji='🔥',
+        member=fake_user(41, 'member'),
+    )
+    await adapter.bot.on_raw_reaction_add(raw_reaction)
+    assert len(reactions) == 1
+    assert reactions[0].reaction == '🔥'
+    assert reactions[0].is_add is True
+    assert reactions[0].user.id == 41
+
+    cached = fake_message(message_id=999)
     await adapter.bot.on_raw_message_delete(SimpleNamespace(cached_message=cached))
-    adapter._dispatch_gateway_tuple.assert_awaited_once_with('message_delete', cached, None)
+    assert len(deletes) == 1
+    assert deletes[0].message_id == 999
+
+    await adapter.bot.on_raw_message_delete(
+        SimpleNamespace(cached_message=None, message_id=10, channel_id=20, guild_id=30)
+    )
+    assert [d.message_id for d in deletes] == [999, 10]
+    assert deletes[1].chat_id == 20
 
 
 @pytest.mark.asyncio
 async def test_discord_does_not_route_its_own_stream_edits():
     adapter = make_adapter()
-    object.__setattr__(adapter, '_dispatch_gateway_tuple', AsyncMock())
-    before = fake_message(author=fake_user(bot=True))
-    await adapter.bot.on_message_edit(before, before)
-    adapter._dispatch_gateway_tuple.assert_not_awaited()
+    edits: list[platform_events.MessageEditedEvent] = []
+
+    async def on_edit(event, _adapter):
+        edits.append(event)
+
+    adapter.register_listener(platform_events.MessageEditedEvent, on_edit)
+
+    bot_msg = fake_message(content='stream chunk', author=fake_user(bot=True))
+    await adapter.bot.on_message_edit(bot_msg, bot_msg)
+    assert edits == []
+
+    before = fake_message(content='before', message_id=88)
+    after = fake_message(content='after edit', message_id=88)
+    await adapter.bot.on_message_edit(before, after)
+    assert len(edits) == 1
+    assert edits[0].message_id == 88
+    assert str(edits[0].new_content) == 'after edit'
 
 
 @pytest.mark.asyncio
 async def test_discord_uncached_edit_fetches_message_without_duplicate_or_preview_events():
+    import discord
+
     adapter = make_adapter()
-    after = fake_message()
+    edits: list[platform_events.MessageEditedEvent] = []
+
+    async def on_edit(event, _adapter):
+        edits.append(event)
+
+    adapter.register_listener(platform_events.MessageEditedEvent, on_edit)
+    after = fake_message(content='edited body', message_id=34)
     channel = SimpleNamespace(fetch_message=AsyncMock(return_value=after))
     object.__setattr__(adapter, '_get_channel', AsyncMock(return_value=channel))
-    object.__setattr__(adapter, '_dispatch_gateway_tuple', AsyncMock())
-    payload = SimpleNamespace(cached_message=None, data={'content': 'edited'}, channel_id=12, message_id=34)
+
+    payload = SimpleNamespace(cached_message=None, data={'content': 'edited body'}, channel_id=12, message_id=34)
     await adapter.bot.on_raw_message_edit(payload)
     channel.fetch_message.assert_awaited_once_with(34)
-    adapter._dispatch_gateway_tuple.assert_awaited_once_with('message_edit', (None, after), None)
-    adapter._dispatch_gateway_tuple.reset_mock()
+    assert len(edits) == 1
+    assert edits[0].message_id == 34
+    assert str(edits[0].new_content) == 'edited body'
+
+    edits.clear()
     channel.fetch_message.reset_mock()
     payload.cached_message = after
     await adapter.bot.on_raw_message_edit(payload)
@@ -555,7 +642,82 @@ async def test_discord_uncached_edit_fetches_message_without_duplicate_or_previe
     payload.data = {'content': 'bot edit', 'author': {'bot': True}}
     await adapter.bot.on_raw_message_edit(payload)
     channel.fetch_message.assert_not_awaited()
-    adapter._dispatch_gateway_tuple.assert_not_awaited()
+    assert edits == []
+
+    payload.data = {'content': 'missing message'}
+    channel.fetch_message.side_effect = discord.HTTPException(SimpleNamespace(status=404, reason='Not Found'), 'gone')
+    await adapter.bot.on_raw_message_edit(payload)
+    assert edits == []
+
+
+@pytest.mark.asyncio
+async def test_discord_interaction_callback_routes_to_listener_and_clears_view():
+    import discord
+
+    adapter = make_adapter()
+    received: list[platform_events.InteractionCallbackEvent] = []
+
+    async def on_interaction_cb(event, _adapter):
+        received.append(event)
+
+    adapter.register_listener(platform_events.InteractionCallbackEvent, on_interaction_cb)
+    adapter._remember(adapter._interaction_targets, '321', ('group', '1558675416288333856'))
+
+    response = SimpleNamespace(is_done=Mock(return_value=False), defer=AsyncMock(), send_message=AsyncMock())
+    message = SimpleNamespace(id=321, edit=AsyncMock())
+    valid_interaction = SimpleNamespace(
+        type=discord.InteractionType.component,
+        data={'custom_id': 'lbi:cb-token:a:1'},
+        response=response,
+        user=SimpleNamespace(id=7),
+        channel=SimpleNamespace(id=555),
+        guild=SimpleNamespace(id=1558675416288333856),
+        message=message,
+    )
+    await adapter.bot.on_interaction(valid_interaction)
+
+    response.defer.assert_awaited_once()
+    message.edit.assert_awaited_once_with(view=None)
+    assert len(received) == 1
+    assert received[0].callback_token == 'cb-token'
+    assert received[0].raw_submission == {'callback_token': 'cb-token', 'action_ref': 1}
+    assert (received[0].target_type, received[0].target_id) == ('group', '1558675416288333856')
+
+    bad_response = SimpleNamespace(is_done=Mock(return_value=False), defer=AsyncMock(), send_message=AsyncMock())
+    bad_interaction = SimpleNamespace(
+        type=discord.InteractionType.component,
+        data={'custom_id': 'lbi:corrupt'},
+        response=bad_response,
+        user=SimpleNamespace(id=7),
+        channel=SimpleNamespace(id=555),
+        guild=None,
+        message=None,
+    )
+    await adapter.bot.on_interaction(bad_interaction)
+    bad_response.send_message.assert_awaited_once_with('Invalid or expired action', ephemeral=True)
+    assert len(received) == 1
+
+
+@pytest.mark.asyncio
+async def test_discord_call_platform_api_dispatches_known_action_and_rejects_unknown(monkeypatch):
+    from langbot_plugin.api.entities.builtin.platform.errors import NotSupportedError
+
+    adapter = make_adapter()
+    seen_params: list[dict] = []
+
+    async def fake_action(bot, params):
+        assert bot is adapter.bot
+        params['mutated'] = True
+        seen_params.append(params)
+        return {'ok': True}
+
+    monkeypatch.setitem(PLATFORM_API_MAP, 'test_action', fake_action)
+    assert await adapter.call_platform_api('test_action') == {'ok': True}
+    assert await adapter.call_platform_api('test_action') == {'ok': True}
+    assert seen_params[0] is not seen_params[1]
+
+    with pytest.raises(NotSupportedError, match='call_platform_api:does_not_exist'):
+        await adapter.call_platform_api('does_not_exist')
 
 
 @pytest.mark.asyncio
