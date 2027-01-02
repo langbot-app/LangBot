@@ -1,0 +1,60 @@
+apiVersion: v1
+kind: Plugin
+metadata:
+  author: JaredStivala
+  name: ModelBudget
+  repository: https://github.com/langbot-app/LangBot/tree/master/plugins/misc/ModelBudget
+  version: 0.1.0
+  description:
+    en_US: Estimate what a model would cost for a number of tokens, from a public price list and without an LLM call.
+    zh_Hans: 根据公开价格表，按 token 数量估算模型费用，不会调用大模型。
+    zh_Hant: 根據公開價格表，按 token 數量估算模型費用，不會呼叫大模型。
+    ja_JP: 公開価格表をもとに、トークン数からモデルの費用を見積もります。LLM は呼び出しません。
+    vi_VN: Ước tính chi phí của mô hình theo số token từ bảng giá công khai, không gọi LLM.
+    th_TH: ประเมินค่าใช้จ่ายของโมเดลตามจำนวนโทเค็นจากรายการราคาสาธารณะ โดยไม่เรียกใช้ LLM
+    es_ES: Calcula cuánto costaría un modelo según el número de tokens, con una lista de precios pública y sin llamar a un LLM.
+    ru_RU: Оценивает стоимость модели по числу токенов на основе открытого прайс-листа, без вызова LLM.
+  label:
+    en_US: Model Budget
+    zh_Hans: 模型费用估算
+    zh_Hant: 模型費用估算
+    ja_JP: モデル費用見積もり
+    vi_VN: Ước tính chi phí mô hình
+    th_TH: ประเมินค่าใช้จ่ายโมเดล
+    es_ES: Presupuesto de modelos
+    ru_RU: Оценка стоимости моделей
+  icon: assets/icon.svg
+spec:
+  permissions:
+    capabilities: []
+    workspace_operations: []
+  config:
+  - name: source
+    type: select
+    label:
+      en_US: Price source
+      zh_Hans: 价格来源
+    description:
+      en_US: Public price list to read. No API key is needed.
+      zh_Hans: 要读取的公开价格表，无需 API Key。
+    options:
+    - name: droprouter
+      label:
+        en_US: DropRouter
+        zh_Hans: DropRouter
+    - name: openrouter
+      label:
+        en_US: OpenRouter
+        zh_Hans: OpenRouter
+    required: false
+    default: droprouter
+  components:
+    Command:
+      fromDirs:
+      - path: components/commands/
+execution:
+  python:
+    path: main.py
+    attr: ModelBudget
+  sharedRuntime: shared-runtime-v1
+  componentModel: stateless-v1

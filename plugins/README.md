@@ -57,6 +57,7 @@ publication. Plugins are not included in Core release artifacts.
 - [KeywordAlert](misc/KeywordAlert/README.md)
 - [LeadCapture](misc/LeadCapture/README.md)
 - [MCBotPlugin](misc/MCBotPlugin/README.md)
+- [ModelBudget](misc/ModelBudget/README.md)
 - [PowerContext](misc/PowerContext/README.md)
 - [QWeather](misc/QWeather/README.md)
 - [ScheNotify](misc/ScheNotify/README.md)
