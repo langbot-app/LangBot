@@ -3,12 +3,11 @@ import { ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import type { WebhookRequestPreview } from '@/app/infra/entities/api/monitoring-executions';
 import { formatRunDuration } from '@/app/home/agents/components/processor-run-timing';
+import { formatBytes as formatByteSize } from '@/lib/format-bytes';
 
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return formatByteSize(bytes, { maxUnit: 2 });
 }
 
 /** Badge of the HTTP status LangBot returned to a webhook caller. */

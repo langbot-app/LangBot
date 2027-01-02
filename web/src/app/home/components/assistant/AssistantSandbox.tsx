@@ -24,11 +24,10 @@ import {
 import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
+import { formatBytes } from '@/lib/format-bytes';
 
 const megabytes = (bytes: number) =>
-  bytes < 1024 * 1024 * 1024
-    ? `${Math.max(0.1, bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+  formatBytes(Math.max(0.1 * 1024 * 1024, bytes), { minUnit: 2, maxUnit: 3 });
 
 /** What the assistant can run things in, and why not when it cannot. */
 export default function AssistantSandbox() {

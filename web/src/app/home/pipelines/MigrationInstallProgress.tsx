@@ -14,6 +14,7 @@ import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
+import { formatBytes } from '@/lib/format-bytes';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   Collapsible,
@@ -51,9 +52,7 @@ function networkDiagnosticKey(kind: string) {
 }
 
 function bytes(value: number) {
-  return value < 1024 * 1024
-    ? `${(value / 1024).toFixed(1)} KB`
-    : `${(value / 1024 / 1024).toFixed(1)} MB`;
+  return formatBytes(value, { minUnit: 1, maxUnit: 2 });
 }
 
 function InstallationPluginIdentity({ item }: { item: MigrationInstallation }) {
