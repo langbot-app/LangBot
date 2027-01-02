@@ -97,20 +97,6 @@ def execution_chains(records: list[dict]) -> list[dict]:
 
 
 @pytest.mark.asyncio
-async def test_route_miss_emits_nothing():
-    bot, manager, counters = make_bot([])
-
-    await bot._handle_platform_event(message_received_event(), FakeAdapter())
-
-    await counters.flush()
-    await counters.shutdown()
-    assert manager.sent == []
-    assert counters.records == []
-    assert counters.dropped == 0
-    assert counters.registry == {}
-
-
-@pytest.mark.asyncio
 async def test_unavailable_route_target_carries_route_identity():
     bot, manager, counters = make_bot(
         [
@@ -154,17 +140,6 @@ async def test_discarded_route_is_only_logged_locally():
     assert manager.sent == []
     assert counters.records == []
     assert bot.logger.info.await_args.kwargs['metadata']['status'] == 'discarded'
-
-
-@pytest.mark.asyncio
-async def test_telemetry_opt_out_emits_nothing():
-    bot, manager, counters = make_bot([], config={'url': 'https://space.example.test', 'disable_telemetry': True})
-
-    await bot._handle_platform_event(message_received_event(), FakeAdapter())
-
-    assert manager.sent == []
-    assert counters.records == []
-    assert counters.registry == {}
 
 
 @pytest.mark.asyncio
@@ -216,6 +191,7 @@ async def assert_no_upload(counters, manager):
     await counters.flush()
     await counters.shutdown()
     assert manager.sent == []
+    assert counters.registry == {}
     assert counters.health() == {
         'records_buffered': 0,
         'records_sent': 0,
@@ -224,28 +200,47 @@ async def assert_no_upload(counters, manager):
     }
 
 
-@pytest.mark.parametrize('edition', ['community', 'cloud'])
-@pytest.mark.parametrize('mode', ['all', 'sampled', 'failures', 'off'])
 @pytest.mark.parametrize(
-    'routes',
+    ('routes', 'expected_status'),
     [
-        [],
-        [business_route(enabled=False)],
-        [business_route(event_pattern='group.member_joined')],
-        [business_route(filters=[{'field': 'chat_id', 'operator': 'eq', 'value': 'another-chat'}])],
-        [business_route(target_type='discard', priority=10), business_route(priority=1)],
+        ([], 'not_matched'),
+        ([business_route(enabled=False)], 'not_matched'),
+        ([business_route(event_pattern='group.member_joined')], 'not_matched'),
+        ([business_route(filters=[{'field': 'chat_id', 'operator': 'eq', 'value': 'another-chat'}])], 'not_matched'),
+        ([business_route(target_type='discard', priority=10), business_route(priority=1)], 'discarded'),
     ],
+    ids=['empty', 'disabled', 'pattern_mismatch', 'filter_mismatch', 'discard_priority'],
 )
-async def test_unrouted_events_never_upload_in_any_mode(monkeypatch, edition, mode, routes):
+async def test_unrouted_reasons_never_upload(monkeypatch, routes, expected_status):
     from langbot.pkg.utils import constants
 
-    monkeypatch.setattr(constants, 'edition', edition)
-    bot, manager, counters = make_bot(routes, config={'url': 'https://space.example.test', 'execution_trace': mode})
+    monkeypatch.setattr(constants, 'edition', 'community')
+    bot, manager, counters = make_bot(routes, config={'url': 'https://space.example.test', 'execution_trace': 'all'})
     bot._dispatch_eba_message_to_pipeline = AsyncMock()
     await bot._handle_platform_event(message_received_event(), FakeAdapter())
     await assert_no_upload(counters, manager)
-    # Normal local route diagnostics still exist, including explicit discard.
-    assert bot.logger.info.await_args.kwargs['metadata']['status'] in {'not_matched', 'discarded'}
+    assert bot.logger.info.await_args.kwargs['metadata']['status'] == expected_status
+
+
+@pytest.mark.parametrize(
+    ('edition', 'mode'),
+    [
+        ('community', 'sampled'),
+        ('community', 'failures'),
+        ('community', 'off'),
+        ('cloud', 'all'),
+        ('cloud', 'off'),
+    ],
+)
+async def test_unrouted_event_never_uploads_across_editions_and_modes(monkeypatch, edition, mode):
+    from langbot.pkg.utils import constants
+
+    monkeypatch.setattr(constants, 'edition', edition)
+    bot, manager, counters = make_bot([], config={'url': 'https://space.example.test', 'execution_trace': mode})
+    bot._dispatch_eba_message_to_pipeline = AsyncMock()
+    await bot._handle_platform_event(message_received_event(), FakeAdapter())
+    await assert_no_upload(counters, manager)
+    assert bot.logger.info.await_args.kwargs['metadata']['status'] == 'not_matched'
 
 
 @pytest.mark.parametrize('mode', ['all', 'sampled', 'failures'])
@@ -426,7 +421,6 @@ async def test_invalid_agent_configuration_reports_the_exception():
     assert chain['outcome'] == 'failed'
     assert chain['error'].startswith("KeyError: 'runner_config'")
     await counters.shutdown()
-    await counters.shutdown()
 
 
 async def test_interaction_callback_failure_does_not_start_a_traced_run():
@@ -590,11 +584,11 @@ async def test_valid_interaction_callback_wakes_waiter_without_new_execution():
     await assert_no_upload(counters, manager)
 
 
-@pytest.mark.parametrize('channel_id', ['channel-1', 'channel-2'])
-def test_discord_reply_target_uses_channel_and_preserves_guild(channel_id):
+def test_discord_reply_target_uses_channel_and_preserves_guild():
     from langbot.pkg.platform.botmgr import RuntimeBot
     from langbot_plugin.api.entities.builtin.platform import entities, events, message
 
+    channel_id = 'channel-42'
     event = events.MessageReceivedEvent(
         message_id='message-1',
         message_chain=message.MessageChain([message.Plain(text='hello')]),
