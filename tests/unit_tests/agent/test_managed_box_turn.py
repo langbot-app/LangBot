@@ -20,7 +20,7 @@ from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.i18n import language_scope
 from tests.unit_tests.agent.test_interaction_manager import Adapter, _callback, _request, _session
-from tests.unit_tests.agent.test_orchestrator_integration import (
+from tests.unit_tests.agent.orchestrator_helpers import (
     FakeApplication,
     FakePluginConnector,
     FakeRegistry,

@@ -23,7 +23,7 @@ from langbot.pkg.box.binding import BoxContext
 from langbot.pkg.box.agent_workspace import AgentWorkspaceTurn
 from langbot.pkg.box.assistant import AssistantSandbox
 from langbot.pkg.box.runner import RunnerBoxService, acquire_run_session
-from tests.unit_tests.agent.test_orchestrator_integration import (
+from tests.unit_tests.agent.orchestrator_helpers import (
     FakeApplication,
     FakePluginConnector,
     FakeRegistry,

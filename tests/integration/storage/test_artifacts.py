@@ -5,10 +5,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-import datetime as dt
 import hashlib
 import io
-from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -16,96 +14,25 @@ import sqlalchemy as sa
 from quart.datastructures import FileStorage
 
 from langbot.pkg.api.application import ApplicationAPIException
-from langbot.pkg.api.authz import permissions_for_role
-from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
-from langbot.pkg.api.http.controller.groups.artifacts import ArtifactsRouterGroup
-from langbot.pkg.api.http.service.apikey import ApiKeyService
+from langbot.pkg.api.context import PrincipalContext, PrincipalType
 from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
 from langbot.pkg.entity.persistence.content import ContentAlias, ContentObject
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
-from langbot.pkg.storage.artifacts import ArtifactService, MAX_ARTIFACT_BYTES
-from langbot.pkg.storage.artifact_publication import ArtifactPublicationService
-from tests.integration.skill.test_persistent_skill_replicas import (
-    _auth,
+from langbot.pkg.storage.artifacts import MAX_ARTIFACT_BYTES
+from tests.integration.storage.artifact_helpers import (
+    _BODY,
     _close_replica,
+    _content_ref,
     _data,
-    _select_backend,
-    persistence_case,  # noqa: F401 -- fixture dependency of replicas
-    replicas,  # noqa: F401 -- shared disposable database/MinIO fixture
+    _expire,
+    _upload,
+    artifact_replicas,  # noqa: F401
+    persistence_case,  # noqa: F401
+    replicas,  # noqa: F401
 )
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-_BODY = b'Artifact persistence: exact bytes \x00\xff\n'
-
-
-@pytest.fixture
-async def artifact_replicas(replicas):
-    async def attach(replica):
-        if replica.engine.dialect.name == 'sqlite':
-
-            @sa.event.listens_for(replica.engine.sync_engine, 'connect')
-            def enable_foreign_keys(connection, _record):
-                cursor = connection.cursor()
-                cursor.execute('PRAGMA foreign_keys=ON')
-                cursor.close()
-
-            async with replica.engine.connect() as connection:
-                await connection.execute(sa.text('PRAGMA foreign_keys=ON'))
-        replica.app.artifact_service = ArtifactService(replica.app)
-        replica.app.artifact_publication_service = ArtifactPublicationService(replica.app)
-        replica.app.apikey_service = ApiKeyService(replica.app)
-        await ArtifactsRouterGroup(replica.app, replica.client.app).initialize()
-        if replicas.minio:
-            _select_backend(replica, 'archive')
-        return replica
-
-    async def create(name):
-        return await attach(await replicas.create(name))
-
-    a = await attach(replicas.b)
-    b = await create('artifact-core-b')
-    account = await a.app.user_service.get_authenticated_account(replicas.token)
-    context = RequestContext(
-        instance_uuid=a.context.instance_uuid,
-        placement_generation=a.context.placement_generation,
-        request_id='artifact-test',
-        auth_type='user_token',
-        principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid=account.uuid),
-        workspace=WorkspaceContext(
-            workspace_uuid=a.context.workspace_uuid,
-            membership_uuid=None,
-            role='owner',
-            permissions=permissions_for_role('owner'),
-        ),
-    )
-    return SimpleNamespace(
-        a=a,
-        b=b,
-        context=context,
-        headers=_auth(replicas.token, a.context.workspace_uuid),
-        create=create,
-        minio=replicas.minio,
-    )
-
-
-async def _upload(case, name='report.bin', body=_BODY):
-    return await _data(
-        await case.a.client.post(
-            '/api/v1/artifacts',
-            headers=case.headers,
-            files={'file': FileStorage(io.BytesIO(body), filename=name, content_type='application/octet-stream')},
-        )
-    )
-
-
-async def _expire(replica, context, artifact_id):
-    async with replica.app.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-        await uow.execute(
-            sa.update(Artifact)
-            .where(Artifact.workspace_uuid == context.workspace_uuid, Artifact.id == artifact_id)
-            .values(expires_at=dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(seconds=1))
-        )
 
 
 async def test_multipart_upload_byte_limit(artifact_replicas):
@@ -160,17 +87,6 @@ async def test_chunked_oversize_file_returns_artifact_error(artifact_replicas):
     response = await conn.as_response()
     assert response.status_code == 413
     assert (await response.get_json())['code'] == 'artifact_too_large'
-
-
-async def _content_ref(replica, context, artifact_id):
-    async with replica.app.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-        return (
-            await uow.execute(
-                sa.select(Artifact.content_ref).where(
-                    Artifact.workspace_uuid == context.workspace_uuid, Artifact.id == artifact_id
-                )
-            )
-        ).scalar_one()
 
 
 async def test_upload_download_survives_core_replacement(artifact_replicas):

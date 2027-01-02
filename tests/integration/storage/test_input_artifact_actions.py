@@ -23,7 +23,7 @@ from langbot.pkg.api.context import PrincipalContext, PrincipalType
 from langbot.pkg.entity.persistence.artifact import Artifact
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.plugin import agent_run_support, input_attachment_actions
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401

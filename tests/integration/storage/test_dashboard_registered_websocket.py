@@ -24,7 +24,7 @@ from langbot.pkg.discover.engine import Component
 from langbot.pkg.platform.botmgr import PlatformManager
 from tests.integration.storage.test_artifact_management import _pins, _system
 from tests.integration.storage.test_artifact_run_outputs import _start_run, _end_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     _expire,
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401

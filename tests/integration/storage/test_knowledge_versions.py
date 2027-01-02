@@ -26,7 +26,7 @@ from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeFil
 from langbot.pkg.rag.knowledge.kbmgr import RAGManager
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.rag.service.runtime import RAGRuntimeService
-from tests.integration.storage.test_artifacts import artifact_replicas, persistence_case, replicas  # noqa: F401
+from tests.integration.storage.artifact_helpers import artifact_replicas, persistence_case, replicas  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 

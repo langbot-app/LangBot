@@ -20,7 +20,7 @@ from langbot_plugin.api.entities.builtin.runner import SessionControls
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_controls import busy_text
 from langbot.pkg.agent.runner.persistent_state_store import reset_persistent_state_store
-from tests.unit_tests.agent import test_orchestrator_integration as harness
+from tests.unit_tests.agent import orchestrator_helpers as harness
 from tests.unit_tests.platform.test_bot_command_routing import make_message_event, session_bot
 
 

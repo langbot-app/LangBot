@@ -14,7 +14,7 @@ from langbot.pkg.entity.persistence.workspace import Workspace
 from langbot.pkg.workflow import access
 from langbot.pkg.workflow.flow import execute_flow
 from langbot.pkg.workflow.runtime import WorkflowRuntime
-from tests.unit_tests.agent import test_orchestrator_integration as fixtures
+from tests.unit_tests.agent import orchestrator_helpers as fixtures
 from tests.unit_tests.workflow.test_agents import START, line, node, run
 
 clean_agent_state = fixtures.clean_agent_state

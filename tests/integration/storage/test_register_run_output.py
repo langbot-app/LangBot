@@ -21,7 +21,7 @@ from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.plugin import agent_run_support, input_attachment_actions, output_file_actions
 from tests.integration.storage.test_artifact_publication_policy import _producer
 from tests.integration.storage.test_artifact_run_outputs import _end_run, _output_rows, _start_run
-from tests.integration.storage.test_artifacts import artifact_replicas, persistence_case, replicas  # noqa: F401
+from tests.integration.storage.artifact_helpers import artifact_replicas, persistence_case, replicas  # noqa: F401
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]

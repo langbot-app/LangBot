@@ -8,7 +8,7 @@ import pytest
 
 from langbot.pkg.api.context import PrincipalContext, PrincipalType
 from langbot.pkg.storage.artifacts import ArtifactError
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     _expire,
     artifact_replicas,  # noqa: F401 -- pytest fixture
     persistence_case,  # noqa: F401 -- fixture dependency

@@ -9,7 +9,7 @@ from langbot.pkg.agent.runner.transcript_store import TranscriptStore
 from langbot.pkg.command.builtin import execute_builtin
 from langbot.pkg.message_policy.manager import MessagePolicyManager
 from langbot.pkg.pipeline.pool import QueryPool
-from tests.unit_tests.agent.test_orchestrator_integration import TEST_CONTEXT, FakeRegistry, make_descriptor, make_query
+from tests.unit_tests.agent.orchestrator_helpers import TEST_CONTEXT, FakeRegistry, make_descriptor, make_query
 
 
 class Chat:
