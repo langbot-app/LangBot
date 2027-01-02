@@ -22,9 +22,8 @@ _MAX_FENCE_INFO = 20
 def _is_joiner(char: str) -> bool:
     """Characters that must stay attached to the preceding character."""
     return (
-        unicodedata.combining(char) != 0
-        or char in ('‍', '⃣')
-        or '︀' <= char <= '️'
+        unicodedata.category(char).startswith('M')
+        or char == '‍'
         or '\U0001f3fb' <= char <= '\U0001f3ff'  # skin tone modifiers
         or '\U000e0020' <= char <= '\U000e007f'  # emoji tag sequences
     )
