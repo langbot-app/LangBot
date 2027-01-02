@@ -606,6 +606,9 @@ async def test_read_passages_returns_ordered_scoped_source_text(text_runtime, da
             {'chunk_id': 'child0', 'position': 20, 'text': 'parent passage'},
         ],
     }
+    start = await runtime.read_passages(CONTEXT, chunk_id='first', window=1)
+    assert [item['position'] for item in start['items']] == [0, 8]
+    assert start['next_offset'] == 2
     parent = await runtime.read_passages(CONTEXT, chunk_id='child1', window=0)
     assert parent['items'] == [{'chunk_id': 'child1', 'position': 20, 'text': 'parent passage'}]
     first = await runtime.read_passages(CONTEXT, document_id='doc', limit=2)
@@ -1029,6 +1032,52 @@ async def hybrid_file(runtime, database):
         sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(retrieval_mode='hybrid')
     )
     return service, file, draft_document_id(file.uuid)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('retained', [False, True])
+async def test_read_passages_across_publication(runtime, hybrid_file, monkeypatch, retained):
+    from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
+    from langbot.pkg.rag.knowledge.incremental import Revision
+
+    service, file, draft = hybrid_file
+    db = runtime.ap.persistence_mgr
+    for doc, ids, texts in (
+        (file.uuid, ['hit', 'next'], ['A' * 4096 + 'Friday', 'old neighbor']),
+        (draft, ['replacement', 'new'], ['B' * 4096 + 'Thursday', 'new neighbor']),
+    ):
+        await service.text_store.upsert(
+            CONTEXT, 'kb-a', ids, texts, [{'file_id': doc, 'chunk_index': i} for i in range(2)]
+        )
+    await db.execute_async(sa.update(File).values(status='completed'))
+    first = (await runtime.read_passages(CONTEXT, chunk_id='hit', window=0))['items'][0]
+
+    async def publish():
+        revision = Revision(draft, None, retained={'hit': 2}, total=3) if retained else draft
+        async with db.tenant_write_uow(CONTEXT.workspace_uuid, operation='knowledge'):
+            await runtime.publish_markdown_index(CONTEXT, file, revision)
+
+    execute = TenantUnitOfWork.execute
+
+    async def publish_after_first_read(uow, statement):
+        monkeypatch.setattr(TenantUnitOfWork, 'execute', execute)
+        result = await execute(uow, statement)
+        # A separate task owns its own transaction and commits before the reader resumes.
+        await asyncio.create_task(publish())
+        return result
+
+    monkeypatch.setattr(TenantUnitOfWork, 'execute', publish_after_first_read)
+    tail = await runtime.read_passages(CONTEXT, chunk_id='hit', window=0, text_offset=first['next_text_offset'])
+    assert tail['items'] == [{'chunk_id': 'hit', 'position': 0, 'text': 'Friday'}]
+    assert tail['next_offset'] == 1
+    if retained:
+        moved = await runtime.read_passages(CONTEXT, chunk_id='hit', window=1)
+        assert [item['chunk_id'] for item in moved['items']] == ['new', 'hit']
+        assert moved['items'][1]['position'] == 2
+        assert moved['next_offset'] is None
+    else:
+        with pytest.raises(WorkspaceNotFoundError):
+            await runtime.read_passages(CONTEXT, chunk_id='hit')
 
 
 @pytest.mark.asyncio

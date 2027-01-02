@@ -63,6 +63,8 @@ See [Message Lifecycle Events](/en/plugin/dev/apis/pipeline-events) for event fi
 
 Use exactly one of `chunk_id` (the hit’s `id`) and `document_id` (from the hit metadata). For a chunk, `window=1` requests one preceding and one following source passage. For a document, pass `offset` and `limit`, then continue with the returned `next_offset` until it is null. A long passage can be continued by passing its `chunk_id`, `window=0` and the returned `next_text_offset` as `text_offset`. The indexed passages are scoped to the same request and knowledge base.
 
+Each chunk read resolves the hit and its neighbors in one published version. If an edit moves the same chunk, the next read follows it to its new position. If the chunk is gone, search again before reading more text.
+
 With passage support in Core, Runtime and the SDK, Runners can call `await ctx.api.read_knowledge_base(kb_id, chunk_id=hit["id"], window=1)`. Only fully indexed documents in LangRAG full-text bases granted for retrieval to this run are readable. Request up to three passages on each side or up to ten per document page. The response includes `document_id`, `items` and `next_offset`. Continue using search for vector and legacy bases.
 
 `prevent_default()` only affects events whose default flow can be stopped. See [Message Lifecycle Events](/en/plugin/dev/apis/pipeline-events#prevent-default-behavior).
