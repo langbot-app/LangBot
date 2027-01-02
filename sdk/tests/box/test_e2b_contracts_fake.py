@@ -11,6 +11,7 @@ from langbot_plugin.box.errors import (
     BoxBackendUnavailableError,
     BoxError,
     BoxExecutionOutcomeUnknownError,
+    BoxQueueTimeoutError,
     BoxSessionNotFoundError,
     BoxValidationError,
 )
@@ -593,7 +594,10 @@ async def test_lost_ack_restart_rechecks_paginated_listing(
         monkeypatch.setattr(first._managed_recovery, "retry", lambda: None)
         fake.lost_ack[operation] = 500
         if operation == "create":
-            with pytest.raises(BoxError):
+            # Bound the retry deadline so the test exercises uncertain-start tracking
+            # and retry gating without sleeping for the 60s production queue window.
+            monkeypatch.setattr(first, "queue_timeout", 0.35)
+            with pytest.raises(BoxQueueTimeoutError):
                 await first.create_session(spec, _CTX)
             (vm,) = fake.rows.values()
             assert vm.state == "running"
