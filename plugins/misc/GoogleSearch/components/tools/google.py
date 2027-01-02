@@ -14,6 +14,12 @@ REQUEST_TIMEOUT = 5.0
 class Google(Tool):
 
     def _parse_response(self, response: dict) -> dict:
+        # SerpApi also sets "error" on successful searches with no results.
+        # https://serpapi.com/api-status-and-error-codes
+        metadata = response.get("search_metadata") or {}
+        status = metadata.get("status")
+        if status == "Error" or (response.get("error") and status != "Success"):
+            raise RuntimeError("SerpApi reported a search failure")
         result = {}
         if "knowledge_graph" in response:
             result["title"] = response["knowledge_graph"].get("title", "")
