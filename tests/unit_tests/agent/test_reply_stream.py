@@ -1,126 +1,65 @@
-"""Explicit streaming delivery across SDK, Host lifecycle, and adapter boundaries."""
+"""Stream replies through the SDK, real output policy and a recording platform."""
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from langbot_plugin.api.entities.builtin.platform import events, entities, message
 from langbot_plugin.api.entities.builtin.runner.context_access import ContextAPICapabilities
+from langbot_plugin.api.entities.context import EventContext
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
 from langbot.pkg.agent.runner.reply_stream import ReplyStreamRequest, ReplyStreamSession
+from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+from tests.factories import FakePlatform, text_chain
+from unit_tests.pipeline.scheduling import enqueue, make_app
 
 
-def make_session(*, native=True, source=True, mock=False):
-    event = SimpleNamespace(
-        delivery=SimpleNamespace(
-            surface='webui' if mock else 'platform',
-            platform_capabilities={'debug_mock': mock},
-            reply_target={'target_type': 'person', 'target_id': 'user-1'},
-        )
+class Platform(FakePlatform):
+    def __init__(self, native=True):
+        super().__init__(stream_output_supported=native)
+        self.cards = {}
+
+    async def create_message_card(self, message_id, event):
+        assert message_id not in self.cards
+        self.cards[message_id] = event
+        return True
+
+    @property
+    def frames(self):
+        return [(chunk['bot_message'].all_content, chunk['is_final']) for chunk in self.get_outbound_chunks()]
+
+
+def session(platform, source=None, *, simulated=False, query=None):
+    delivery = SimpleNamespace(
+        surface='webui' if simulated else 'platform',
+        platform_capabilities={'debug_mock': simulated},
+        reply_target={'target_type': 'person', 'target_id': 'user-1', 'message_id': 'original'},
     )
-    incoming = (
-        events.MessageReceivedEvent(
-            message_id='source-1',
-            sender=entities.User(id='user-1'),
-            chat_id='user-1',
-            chat_type=entities.ChatType.PRIVATE,
-            message_chain=message.MessageChain([message.Plain(text='hello')]),
-            source_platform_object=object(),
-        )
-        if source
-        else None
+    return ReplyStreamSession(
+        SimpleNamespace(delivery=delivery), platform, source, policy_query=query, agent_hooks=query is not None
     )
-    adapter = SimpleNamespace(
-        is_stream_output_supported=AsyncMock(return_value=native),
-        create_message_card=AsyncMock(return_value=True),
-        reply_message_chunk=AsyncMock(),
-        send_message=AsyncMock(),
-        reply_message=AsyncMock(),
+
+
+def incoming():
+    return events.MessageReceivedEvent(
+        message_id='source-1',
+        sender=entities.User(id='user-1'),
+        chat_id='user-1',
+        chat_type=entities.ChatType.PRIVATE,
+        message_chain=text_chain(),
+        source_platform_object=object(),
     )
-    return ReplyStreamSession(event, adapter, incoming), adapter, incoming
 
 
 def request(key, operation='update', text='hello'):
     return ReplyStreamRequest(stream_id=key, operation=operation, text=text)
 
 
-@pytest.mark.parametrize('native', [True, False])
-async def test_agent_output_hooks_and_policy_follow_actual_delivery(native):
-    from unittest.mock import Mock
-    from tests.factories import group_text_query
-    from langbot.pkg.message_policy.runtime import MessagePolicyRuntime, FilterVerdict
-    from langbot_plugin.api.entities.context import EventContext
-
-    session, adapter, _ = make_session(native=native)
-    query = group_text_query()
-    session.source = query.message_event
-    observed = []
-
-    async def respond(event, selected):
-        observed.append((event.response_text, selected))
-        ctx = EventContext.from_event(event)
-        ctx.event.reply_message_chain = session._message('replacement')
-        return ctx
-
-    app = SimpleNamespace(plugin_connector=SimpleNamespace(emit_event=respond), logger=Mock())
-    policy = MessagePolicyRuntime(app, {'output': {'misc': {'at-sender': True, 'quote-origin': True}}})
-    policy.attach(query)
-    policy.filter_outbound = AsyncMock(return_value=FilterVerdict(True))
-    policy.process_long_text = AsyncMock(side_effect=lambda query, chain: chain)
-    policy.wait_force_delay = AsyncMock(return_value=0.125)
-    policy.record_output = AsyncMock()
-    session.policy_query, session.agent_hooks = query, True
-    key = uuid4()
-    await session.apply(request(key, 'update', 'partial'))
-    await session.apply(request(key, 'finish', 'complete'))
-    assert observed == [('complete', None)]
-    policy.wait_force_delay.assert_awaited_once()
-    if native:
-        call = adapter.reply_message_chunk.await_args.kwargs
-        policy.filter_outbound.assert_not_awaited()
-        policy.process_long_text.assert_not_awaited()
-        assert call['message'][-1].text == 'complete'
-    else:
-        call = adapter.reply_message.await_args.kwargs
-        policy.filter_outbound.assert_awaited_once_with(query, 'replacement')
-        policy.process_long_text.assert_awaited_once()
-        assert call['message'][-1].text == 'replacement'
-    assert isinstance(call['message'][0], message.At)
-    assert call['quote_origin'] is True
-    policy.record_output.assert_awaited_once_with(
-        query, [{'kind': 'delay', 'ms': 125}, {'kind': 'at'}, {'kind': 'quote'}]
-    )
-
-
-async def test_neutral_agent_reply_preserves_message():
-    from unittest.mock import Mock
-    from tests.factories import text_query
-    from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
-    from langbot.pkg.message_policy.schema import neutral_policy
-    from langbot_plugin.api.entities.context import EventContext
-
-    session, adapter, _ = make_session(native=False)
-    query = text_query()
-    connector = SimpleNamespace(
-        emit_event=AsyncMock(side_effect=lambda event, selected: EventContext.from_event(event))
-    )
-    runtime = MessagePolicyRuntime(SimpleNamespace(plugin_connector=connector, logger=Mock()), neutral_policy())
-    runtime.attach(query)
-    session.policy_query, session.agent_hooks = query, True
-    await session.apply(request(uuid4(), 'finish', 'hello'))
-    assert adapter.reply_message.await_args.kwargs == {
-        'message_source': session.source,
-        'message': session._message('hello'),
-        'quote_origin': False,
-    }
-
-
-def proxy_for(session, *, allowed=True, advertised=True):
+def proxy_for(host, *, allowed=True, advertised=True):
     if not hasattr(RunnerAPIProxy, 'reply_stream'):
         pytest.skip('SDK does not provide the optional streaming reply API')
     context = SimpleNamespace(
@@ -133,240 +72,290 @@ def proxy_for(session, *, allowed=True, advertised=True):
             tools=[SimpleNamespace(tool_name='event_reply', operations=['call'])] if allowed else [],
         ),
     )
+    requests = []
+    return RunnerAPIProxy(context, bridge(host, requests)), requests
 
+
+def bridge(host, requests):
     async def action(action, data, timeout, *, cancel_peer_on_cancel=False):
-        # The 0.7.19 SDK adapter always forwards cancel_peer_on_cancel to the
-        # runtime handler; this double stands in for that handler.
-        assert cancel_peer_on_cancel is False
-        assert action == PluginToRuntimeAction.REPLY_STREAM
+        requests.append(data)
+        assert not cancel_peer_on_cancel and action == PluginToRuntimeAction.REPLY_STREAM
         assert data['run_id'] == 'run-1'
-        return {
-            'result': await session.apply(
-                ReplyStreamRequest.model_validate({k: v for k, v in data.items() if k != 'run_id'})
-            )
-        }
+        frame = ReplyStreamRequest.model_validate({k: v for k, v in data.items() if k != 'run_id'})
+        return {'result': await host.apply(frame)}
 
-    transport = SimpleNamespace(call_action=AsyncMock(side_effect=action))
-    return RunnerAPIProxy(context, transport), transport
+    return SimpleNamespace(call_action=action)
 
 
-@pytest.mark.parametrize(
-    'native,source,mock',
-    [
-        (True, True, False),
-        (False, True, False),
-        (True, False, False),
-        (True, True, True),
-    ],
-)
-async def test_sdk_stream_reuses_adapter_or_sends_one_final_message(native, source, mock):
-    session, adapter, incoming = make_session(native=native, source=source, mock=mock)
-    api, transport = proxy_for(session)
+@pytest.mark.parametrize('native', [True, False])
+async def test_agent_output_hooks_and_policy_follow_actual_delivery(native):
+    app = make_app()
+    query = await enqueue(app, group=True)
+    events_seen, receipts = [], []
+
+    async def respond(event, selected):
+        events_seen.append(event.response_text)
+        ctx = EventContext.from_event(event)
+        ctx.event.reply_message_chain = text_chain('revised draft')
+        return ctx
+
+    async def record(context, ingress, event):
+        receipts.append((context.workspace_uuid, ingress, sorted(event['actions'], key=lambda action: action['kind'])))
+
+    app.plugin_connector = SimpleNamespace(emit_event=respond)
+    app.monitoring_service = SimpleNamespace(record_policy_event=record)
+    app.sensitive_meta = SimpleNamespace(data={'words': ['draft'], 'mask': '*', 'mask_word': 'answer'})
+    policy = MessagePolicyRuntime(
+        app,
+        {
+            'safety': {'content-filter': {'scope': 'all', 'check-sensitive-words': True}},
+            'output': {
+                'misc': {'at-sender': True, 'quote-origin': True},
+                'force-delay': {'min': 0.005, 'max': 0.005},
+                'message-conversion': {'strategy': 'forward', 'threshold': 4},
+            },
+        },
+    )
+    await policy.initialize()
+    policy.attach(query)
+    object.__setattr__(query, '_policy_ingress_id', 'turn')
+    platform = Platform(native)
+    host = session(platform, query.message_event, query=query)
+    api, _ = proxy_for(host)
+    async with api.reply_stream() as stream:
+        await stream.update('partial')
+        await stream.update('complete')
+    await host.close()
+    assert events_seen == ['complete']
+    actions = [{'kind': 'delay', 'ms': 5}, {'kind': 'at'}, {'kind': 'quote'}]
+    if native:
+        # A visible card keeps its snapshots, even when the completed hook supplies a new reply.
+        assert platform.frames == [('partial', False), ('complete', False), ('complete', True)]
+        assert not platform.get_outbound_messages()
+        final = platform.last_chunk()
+        assert final['message'][-1].text == 'complete'
+    else:
+        assert not platform.frames
+        [final] = platform.get_outbound_messages()
+        forwarded = final['message'][-1]
+        assert isinstance(forwarded, message.Forward)
+        assert str(forwarded.node_list[0].message_chain) == 'revised answer'
+        actions.insert(0, {'kind': 'long_text', 'strategy': 'forward'})
+    assert isinstance(final['message'][0], message.At) and final['quote_origin']
+    assert receipts == [('workspace', 'turn', sorted(actions, key=lambda action: action['kind']))]
+
+
+async def test_neutral_agent_reply_preserves_message():
+    app = make_app()
+    query = await enqueue(app)
+
+    async def pass_through(event, selected):
+        return EventContext.from_event(event)
+
+    app.plugin_connector = SimpleNamespace(emit_event=pass_through)
+    (await app.message_policy_mgr.neutral_runtime()).attach(query)
+    platform = Platform(False)
+    host = session(platform, query.message_event, query=query)
+    await host.apply(request(uuid4(), 'finish'))
+    await host.close()
+    [reply] = platform.get_outbound_messages()
+    assert reply['source'] is query.message_event and not reply['quote_origin']
+    assert str(reply['message']) == 'hello'
+
+
+@pytest.mark.parametrize('mode', ['streaming', 'buffered', 'target', 'non-message', 'simulated'])
+async def test_sdk_turn_reaches_only_its_delivery_surface(mode):
+    source = incoming()
+    if mode == 'target':
+        source = None
+    if mode == 'non-message':
+        source = events.PlatformSpecificEvent(
+            type='platform.specific', adapter_name='wecombot-omni', action='test.event', data={}
+        )
+    platform = Platform(mode != 'buffered')
+    host = session(platform, source, simulated=mode == 'simulated')
+    api, _ = proxy_for(host)
     async with api.reply_stream() as stream:
         await stream.update('hello')
         await stream.update('hello world')
-        adapter.send_message.assert_not_awaited()
-        adapter.reply_message.assert_not_awaited()
-    assert stream.result['status'] == 'completed'
-    assert stream.result['text'] == 'hello world'
-    assert transport.call_action.await_count == 3
-    if mock:
-        adapter.create_message_card.assert_not_awaited()
-        adapter.reply_message_chunk.assert_not_awaited()
-        adapter.send_message.assert_not_awaited()
-        assert stream.result['mock'] is True
-    elif native and source:
-        adapter.create_message_card.assert_awaited_once()
-        delivered_source = adapter.create_message_card.await_args.args[1]
-        assert delivered_source.source_platform_object is incoming.source_platform_object
-        chunks = adapter.reply_message_chunk.await_args_list
-        assert [c.kwargs['bot_message'].all_content for c in chunks] == ['hello', 'hello world', 'hello world']
-        assert [c.kwargs['is_final'] for c in chunks] == [False, False, True]
-        assert chunks[-1].kwargs['bot_message'].tool_calls is None
+        assert not platform.get_outbound_messages()
+    await host.close()
+    assert stream.result['status'] == 'completed' and stream.result['text'] == 'hello world'
+    if mode == 'streaming':
+        assert platform.frames == [('hello', False), ('hello world', False), ('hello world', True)]
+        [card] = platform.cards
+        assert platform.cards[card].source_platform_object is source.source_platform_object
+        assert not platform.get_outbound_messages()
+        for sequence, chunk in enumerate(platform.get_outbound_chunks(), 1):
+            reply = chunk['bot_message']
+            assert reply.resp_message_id == card and reply.msg_sequence == sequence
+            assert reply.tool_calls is None and reply.is_final == chunk['is_final']
+        return
+    assert not platform.frames and not platform.cards
+    if mode == 'simulated':
+        assert stream.result['mock'] and not platform.get_outbound_messages()
+        return
+    [delivered] = platform.get_outbound_messages()
+    assert str(delivered['message']) == 'hello world'
+    if mode == 'buffered':
+        assert (
+            delivered['type'] == 'reply' and delivered['source'].source_platform_object is source.source_platform_object
+        )
     else:
-        adapter.reply_message_chunk.assert_not_awaited()
-        if source:
-            adapter.reply_message.assert_awaited_once()
-            assert adapter.reply_message.await_args.kwargs['message'][0].text == 'hello world'
-        else:
-            adapter.send_message.assert_awaited_once()
-            assert adapter.send_message.await_args.args[2][0].text == 'hello world'
-    await session.close()
+        assert (delivered['type'], delivered['target_type'], delivered['target_id']) == ('send', 'person', 'user-1')
 
 
-async def test_target_streaming_adapter_updates_card_without_source_message():
-    session, adapter, _ = make_session(source=False)
-    adapter.create_message_card_for_target = AsyncMock(return_value=True)
-    adapter.reply_message_chunk_for_target = AsyncMock()
+async def test_target_streaming_card_reuses_the_same_destination():
+    class TargetPlatform(Platform):
+        async def create_message_card_for_target(self, message_id, target_type, target_id):
+            self.cards[message_id] = (target_type, target_id)
+            return True
+
+        async def reply_message_chunk_for_target(self, *, message_id, content, is_final):
+            updates.append((self.cards[message_id], content, is_final))
+
+    updates = []
+    platform = TargetPlatform()
+    host = session(platform)
     key = uuid4()
-
-    await session.apply(request(key, text='hello'))
-    result = await session.apply(request(key, 'finish', 'hello world'))
-
-    assert result['delivery'] == 'streaming'
-    adapter.create_message_card_for_target.assert_awaited_once_with(
-        adapter.reply_message_chunk_for_target.await_args.kwargs['message_id'], 'person', 'user-1'
-    )
-    assert [call.kwargs['content'] for call in adapter.reply_message_chunk_for_target.await_args_list] == [
-        'hello',
-        'hello world',
-    ]
-    assert [call.kwargs['is_final'] for call in adapter.reply_message_chunk_for_target.await_args_list] == [False, True]
-    adapter.send_message.assert_not_awaited()
-    await session.close()
-
-
-async def test_non_message_event_buffers_one_final_reply():
-    event = SimpleNamespace(
-        event_type='platform.specific',
-        delivery=SimpleNamespace(
-            surface='platform',
-            platform_capabilities={},
-            reply_target={'target_type': 'person', 'target_id': 'user-1'},
-        ),
-    )
-    source = events.PlatformSpecificEvent(
-        type='platform.specific',
-        adapter_name='wecombot-omni',
-        action='test.event',
-        data={'callback_req_id': 'callback-1'},
-    )
-    adapter = SimpleNamespace(
-        is_stream_output_supported=AsyncMock(return_value=True),
-        send_message=AsyncMock(),
-    )
-    session = ReplyStreamSession(event, adapter, source)
-    key = uuid4()
-    await session.apply(request(key, text='partial'))
-    result = await session.apply(request(key, 'finish', 'complete'))
-
-    assert result['delivery'] == 'buffered'
-    adapter.send_message.assert_awaited_once()
-    assert adapter.send_message.await_args.args[2][0].text == 'complete'
-    await session.close()
-
-
-async def test_target_reply_is_sent_as_new_message():
-    event = SimpleNamespace(
-        event_type='message.received',
-        delivery=SimpleNamespace(
-            surface='platform',
-            platform_capabilities={},
-            reply_target={'target_type': 'person', 'target_id': 'user-1', 'message_id': 'original-1'},
-        ),
-    )
-    adapter = SimpleNamespace(
-        is_stream_output_supported=AsyncMock(return_value=True),
-        send_message=AsyncMock(),
-    )
-    session = ReplyStreamSession(event, adapter, source=None)
-    key = uuid4()
-    await session.apply(request(key, text='partial'))
-    result = await session.apply(request(key, 'finish', 'complete'))
-
-    assert result['delivery'] == 'buffered'
-    adapter.send_message.assert_awaited_once()
-    assert adapter.send_message.await_args.args[2][0].text == 'complete'
-    await session.close()
+    await host.apply(request(key))
+    result = await host.apply(request(key, 'finish', 'hello world'))
+    await host.close()
+    assert result['delivery'] == 'streaming' and len(platform.cards) == 1
+    assert updates == [(('person', 'user-1'), 'hello', False), (('person', 'user-1'), 'hello world', True)]
+    assert not platform.get_outbound_messages()
 
 
 @pytest.mark.parametrize('native', [True, False])
 @pytest.mark.parametrize('error', [RuntimeError, asyncio.CancelledError])
-async def test_exception_finalizes_visible_card_without_sending_buffered_partial(native, error):
-    session, adapter, _ = make_session(native=native)
-    api, _ = proxy_for(session)
+async def test_exception_only_finalizes_an_already_visible_card(native, error):
+    platform = Platform(native)
+    host = session(platform, incoming())
+    api, _ = proxy_for(host)
     with pytest.raises(error):
         async with api.reply_stream() as stream:
             await stream.update('partial')
             raise error()
-    if native:
-        assert adapter.reply_message_chunk.await_args.kwargs['is_final'] is True
-    adapter.reply_message.assert_not_awaited()
-    adapter.send_message.assert_not_awaited()
-    count = adapter.reply_message_chunk.await_count
-    await session.close()
-    assert adapter.reply_message_chunk.await_count == count
+    expected = [('partial', False), ('partial', True)] if native else []
+    assert platform.frames == expected
+    await host.close()
+    assert platform.frames == expected and not platform.get_outbound_messages()
 
 
 @pytest.mark.parametrize('allowed,advertised', [(False, True), (True, False)])
-async def test_missing_permission_or_old_host_fails_before_delivery(allowed, advertised):
-    session, _, _ = make_session()
-    api, transport = proxy_for(session, allowed=allowed, advertised=advertised)
+async def test_unavailable_stream_never_reaches_the_host(allowed, advertised):
+    api, requests = proxy_for(session(Platform(), incoming()), allowed=allowed, advertised=advertised)
     with pytest.raises(PermissionDeniedError):
         async with api.reply_stream():
-            pytest.fail('Not authorized')
-    transport.call_action.assert_not_awaited()
+            pytest.fail('unexpected stream')
+    assert not requests
 
 
-async def test_empty_stream_and_duplicate_finish_do_not_send_twice():
-    session, adapter, _ = make_session(native=False)
-    empty = uuid4()
-    await session.apply(request(empty, 'finish', ''))
-    adapter.reply_message.assert_not_awaited()
+async def test_empty_stream_duplicate_finish_and_late_updates():
+    platform = Platform(False)
+    host = session(platform, incoming())
+    await host.apply(request(uuid4(), 'finish', ''))
+    assert not platform.get_outbound_messages()
     key = uuid4()
-    await session.apply(request(key))
-    first = await session.apply(request(key, 'finish'))
-    assert await session.apply(request(key, 'finish')) == first
-    adapter.reply_message.assert_awaited_once()
+    await host.apply(request(key))
+    first = await host.apply(request(key, 'finish'))
+    assert await host.apply(request(key, 'finish')) == first
     with pytest.raises(ValueError, match='closed'):
-        await session.apply(request(key))
-    await session.close()
+        await host.apply(request(key))
+    await host.close()
     with pytest.raises(ValueError, match='ended'):
-        await session.apply(request(uuid4()))
-
-
-async def test_host_cleanup_closes_stream_when_plugin_disappears():
-    session, adapter, _ = make_session()
-    await session.apply(request(uuid4()))
-    await session.close()
-    assert adapter.reply_message_chunk.await_args.kwargs['is_final'] is True
+        await host.apply(request(uuid4()))
+    assert [str(m['message']) for m in platform.get_outbound_messages()] == ['hello']
 
 
 async def test_uncertain_final_send_is_not_retried_by_finish_or_cleanup():
-    session, adapter, _ = make_session(native=False)
-    adapter.reply_message.side_effect = TimeoutError('Response lost')
+    class LostAcknowledgement(Platform):
+        async def reply_message(self, *args, **kwargs):
+            await super().reply_message(*args, **kwargs)
+            raise TimeoutError('Response lost')
+
+    platform = LostAcknowledgement(False)
+    host = session(platform, incoming())
     key = uuid4()
     with pytest.raises(TimeoutError):
-        await session.apply(request(key, 'finish'))
+        await host.apply(request(key, 'finish'))
     with pytest.raises(ValueError, match='closed'):
-        await session.apply(request(key, 'finish'))
-    await session.close()
-    adapter.reply_message.assert_awaited_once()
+        await host.apply(request(key, 'finish'))
+    await host.close()
+    assert [str(m['message']) for m in platform.get_outbound_messages()] == ['hello']
 
 
-async def test_failed_update_closes_existing_card_during_run_cleanup():
-    session, adapter, _ = make_session()
-    adapter.reply_message_chunk.side_effect = [RuntimeError('update failed'), None]
-    with pytest.raises(RuntimeError):
-        await session.apply(request(uuid4()))
-    await session.close()
-    assert adapter.reply_message_chunk.await_args.kwargs['is_final'] is True
+@pytest.mark.parametrize('failure', ['failed', 'inflight'])
+async def test_cleanup_settles_an_interrupted_card_exactly_once(failure):
+    started = asyncio.Event()
+
+    class Interrupted(Platform):
+        async def reply_message_chunk(self, **kwargs):
+            if kwargs['is_final']:
+                return await super().reply_message_chunk(**kwargs)
+            started.set()
+            if failure == 'failed':
+                raise RuntimeError('update failed')
+            await asyncio.Event().wait()
+
+    platform = Interrupted()
+    host = session(platform, incoming())
+    async with asyncio.timeout(3):
+        task = asyncio.create_task(host.apply(request(uuid4())))
+        try:
+            await started.wait()
+            if failure == 'failed':
+                with pytest.raises(RuntimeError, match='update failed'):
+                    await task
+            else:
+                await host.close()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+        finally:
+            await host.close()
+    assert platform.frames == [('hello', True)]
+    assert not platform.get_outbound_messages()
 
 
-async def test_streams_are_isolated_by_run_and_bounded():
-    first, a, _ = make_session(native=False)
-    second, b, _ = make_session(native=False)
+async def test_stream_budget_and_buffered_replies_are_local_to_one_run():
+    platform = Platform(False)
+    first = session(platform, incoming())
+    second = session(platform, incoming())
     key = uuid4()
-    await first.apply(request(key, 'update', 'first'))
-    await second.apply(request(key, 'finish', 'second'))
-    assert b.reply_message.await_args.kwargs['message'][0].text == 'second'
-    a.reply_message.assert_not_awaited()
+    await first.apply(request(key, text='unpublished'))
     for _ in range(15):
         await first.apply(request(uuid4(), 'finish', ''))
     with pytest.raises(ValueError, match='at most'):
         await first.apply(request(uuid4()))
+    await second.apply(request(key, 'finish', 'second'))
+    await second.close()
     await first.close()
-    a.reply_message.assert_not_awaited()
+    assert [str(m['message']) for m in platform.get_outbound_messages()] == ['second']
 
 
-async def test_event_processor_uses_shared_sdk_api_and_emits_one_trace_for_the_stream():
-    from unittest.mock import Mock
+async def test_shared_adapter_keeps_independent_cards_when_two_runs_reuse_a_plugin_id():
+    platform = Platform()
+    first, second = session(platform, incoming()), session(platform, incoming())
+    key = uuid4()
+    await first.apply(request(key, text='first'))
+    await second.apply(request(key, text='second'))
+    await first.close()
+    await second.close()
+    assert len(platform.cards) == 2 and str(key) not in platform.cards
+    histories = {card: [] for card in platform.cards}
+    for frame in platform.get_outbound_chunks():
+        histories[frame['bot_message'].resp_message_id].append((str(frame['message']), frame['is_final']))
+    assert sorted(histories.values()) == [[(word, False), (word, True)] for word in ('first', 'second')]
+
+
+async def test_event_processor_emits_one_trace_for_the_stream():
     from langbot_plugin.api.definition.components.runner import Runner, RunnerContext
 
-    session, adapter, incoming = make_session()
-    api, _ = proxy_for(session)
+    source = incoming()
+    platform = Platform()
+    host = session(platform, source)
     processor = Runner()
-    processor.get_run_api = Mock(return_value=api)
+    processor.bind_runtime(plugin_runtime_handler=bridge(host, []))
 
     @processor.handler(events.MessageReceivedEvent)
     async def handle(ctx):
@@ -377,53 +366,22 @@ async def test_event_processor_uses_shared_sdk_api_and_emits_one_trace_for_the_s
     context = RunnerContext.model_validate(
         {
             'run_id': 'run-1',
-            'trigger': {'type': incoming.type},
+            'trigger': {'type': source.type},
             'event': {
                 'event_id': 'one',
-                'event_type': incoming.type,
+                'event_type': source.type,
                 'source': 'test',
-                'data': incoming.model_dump(mode='json', exclude={'source_platform_object', 'legacy_event'}),
+                'data': source.model_dump(mode='json', exclude={'source_platform_object', 'legacy_event'}),
             },
             'input': {},
             'delivery': {'surface': 'test'},
-            'resources': {},
+            'context': {'available_apis': {'reply_stream': True}},
+            'resources': {'tools': [{'tool_name': 'event_reply', 'tool_type': 'platform', 'operations': ['call']}]},
             'runtime': {},
         }
     )
     results = [result async for result in processor.invoke(context)]
+    await host.close()
     assert [r.type for r in results] == ['tool.call.started', 'tool.call.completed', 'run.completed']
     assert results[1].data['result']['text'] == 'one two'
-    assert adapter.reply_message_chunk.await_count == 3
-    await session.close()
-
-
-async def test_shared_adapter_uses_host_ids_to_isolate_identical_plugin_stream_ids():
-    first, adapter, _ = make_session()
-    second, _, _ = make_session()
-    second.adapter = adapter
-    key = uuid4()
-    await first.apply(request(key, text='first'))
-    await second.apply(request(key, text='second'))
-    ids = [c.args[0] for c in adapter.create_message_card.await_args_list]
-    assert len(set(ids)) == 2
-    assert str(key) not in ids
-    await first.close()
-    await second.close()
-
-
-async def test_run_cleanup_cancels_inflight_update_and_finalizes_card():
-    session, adapter, _ = make_session()
-    started = asyncio.Event()
-
-    async def update(**kwargs):
-        if not kwargs['is_final']:
-            started.set()
-            await asyncio.Event().wait()
-
-    adapter.reply_message_chunk.side_effect = update
-    task = asyncio.create_task(session.apply(request(uuid4())))
-    await asyncio.wait_for(started.wait(), 1)
-    await asyncio.wait_for(session.close(), 1)
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert adapter.reply_message_chunk.await_args.kwargs['is_final'] is True
+    assert platform.frames == [('one', False), ('one two', False), ('one two', True)]
