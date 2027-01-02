@@ -293,6 +293,17 @@ async def test_staff_reply_normalizes_slack_without_interpreting_commands(mentio
 
 
 @pytest.mark.asyncio
+async def test_staff_reply_keeps_other_mentions_when_core_removed_the_bot_mention():
+    _plugin, host, handlers = await graph()
+    with bind_invocation(host, config=CONFIG, binding=binding()):
+        await receive(handlers, context())
+        reply = context("<@U456|Alice> is looking into it", bot="slack-1", thread="1234.000001")
+        reply.event.message_chain = message.MessageChain([message.At(target="B123"), *reply.event.message_chain])
+        await receive(handlers, reply, group=True)
+    assert text(host.sent[1]) == "@Alice is looking into it"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("code,reason", [(45015, "48-hour"), (45047, "limit"), (43004, "following"), (48001, "permission"), (99999, "rejected")])
 async def test_provider_errcode_is_readable_without_raw_secrets(code, reason):
     _plugin, host, handlers = await graph()

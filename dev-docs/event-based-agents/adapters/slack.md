@@ -55,6 +55,7 @@ Cache-backed APIs are only available after the relevant inbound event has been o
 - An outbound chain containing `Quote(id=ts, origin=MessageChain([]))` sends into that thread using the standard message API. No Slack-specific action is needed.
 - Inbound channel thread replies end with `Quote(id=thread_ts, origin=MessageChain([]))`, referencing the thread root rather than the individual reply.
 - Replies in threads started by the bot are dispatched even without an @mention. They do not receive a synthetic `At`, so pipeline mention rules still distinguish mentions from ordinary thread replies.
+- A mention of the bot in a channel becomes `At(target=<bot user ID>)`. The target equals `bot_account_id`, which the `at` group rule and `is_at_bot` route filters compare it with. The `<@...>` token of the bot is removed from the text; mentions of other users stay in it.
 - Subscribe to `message.channels` for public-channel messages and `message.groups` for private-channel messages, in addition to `app_mention` and the DM events used by the app. Without the channel message subscriptions, unmentioned replies will not reach the adapter.
 - `reply_message` stays in the source thread; `quote_origin=True` starts a thread from an unthreaded source message.
 

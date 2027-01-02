@@ -9,16 +9,21 @@ import pytest
 import yaml
 
 from langbot.libs.slack_api.slackevent import SlackEvent
+from langbot.pkg.api.http.service.bot import BotService
+from langbot.pkg.message_policy import schema as policy_schema
+from langbot.pkg.message_policy.manager import MessagePolicyManager
 from langbot.pkg.platform.adapters.slack.adapter import SlackAdapter
 from langbot.pkg.platform.adapters.slack.errors import NotSupportedError
 from langbot.pkg.platform.adapters.slack.event_converter import SlackEventConverter
 from langbot.pkg.platform.adapters.slack.message_converter import SlackMessageConverter
 from langbot.pkg.platform.adapters.slack.platform_api import PLATFORM_API_MAP
 from langbot.pkg.platform.botmgr import RuntimeBot
+from langbot.pkg.platform.sources.slack import SlackAdapter as LegacySlackAdapter
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
+from tests.factories import FakeApp
 
 
 class DummyLogger(AbstractEventLogger):
@@ -90,6 +95,10 @@ def make_adapter() -> SlackAdapter:
         return SlackAdapter(config, DummyLogger())
 
 
+def mention_targets(event) -> list[str]:
+    return [part.target for part in event.message_chain if isinstance(part, platform_message.At)]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('channel_type', ['channel', 'group'])
 @pytest.mark.parametrize(
@@ -125,11 +134,61 @@ async def test_channel_dispatch_preserves_actual_bot_mention(channel_type, kinds
     for listener in (received, legacy_received):
         listener.assert_awaited_once()
         event = listener.await_args.args[0]
-        assert any(isinstance(part, platform_message.At) for part in event.message_chain) is mentioned
-        assert any(isinstance(part, platform_message.Plain) and part.text == text for part in event.message_chain)
+        assert mention_targets(event) == (['B-1'] if mentioned else [])
+        assert any(
+            isinstance(part, platform_message.Plain) and part.text == text.removeprefix('<@B-1> ')
+            for part in event.message_chain
+        )
         quotes = [part for part in event.message_chain if isinstance(part, platform_message.Quote)]
         assert [quote.id for quote in quotes] == (['1710003600.000001'] if is_thread else [])
     assert received.await_args.args[0].message_id == '1710003600.000100'
+    assert adapter.bot_account_id == 'B-1'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'text,expected',
+    [
+        ('<@B-1> is it everything a river should be?', 'is it everything a river should be?'),
+        ('What is the hour of the pearl, <@B-1>?', 'What is the hour of the pearl, ?'),
+        ('<@B-1> /help', '/help'),
+        ('<@B-1> <@U-2> is looking into it', '<@U-2> is looking into it'),
+        ('<@B-1>', ''),
+    ],
+)
+async def test_channel_mention_passes_default_route_and_message_policy(text, expected):
+    adapter = make_adapter()
+    received = AsyncMock()
+    adapter.register_listener(platform_events.MessageReceivedEvent, received)
+    native = slack_event('channel')
+    native['event']['text'] = text
+    await adapter._handle_native_event(native)
+    event = received.await_args.args[0]
+    assert mention_targets(event) == [adapter.bot_account_id]
+    assert RuntimeBot._command_text_from_event(event) == expected
+
+    chats = SimpleNamespace(get_pipelines=AsyncMock(return_value=[{'uuid': 'chat-1'}]))
+    routes = await BotService(SimpleNamespace(pipeline_service=chats))._build_default_event_bindings(None)
+    route, _ = RuntimeBot._evaluate_eba_event_bindings(routes, event, event.type, bot_account_id=adapter.bot_account_id)
+    assert route is routes[1]  # group chat: respond only when the bot is mentioned
+
+    policy = await MessagePolicyManager(FakeApp()).compile(policy_schema.default_policy(), bot_uuid='bot-1')
+    query = SimpleNamespace(message_chain=event.message_chain, adapter=adapter, variables={})
+    assert await policy.match_group_rules(query)
+    assert str(query.message_chain) == expected
+
+
+@pytest.mark.asyncio
+async def test_legacy_adapter_still_recognizes_its_mention():
+    adapter = LegacySlackAdapter({'bot_token': 'test', 'signing_secret': 'test'}, DummyLogger())
+    received = AsyncMock()
+    adapter.register_listener(platform_events.GroupMessage, received)
+    native = slack_event('channel')
+    native['event']['text'] = '<@B-1> hello'
+    await adapter.bot.handle_payload(native)
+    event = received.await_args.args[0]
+    assert mention_targets(event) == [adapter.bot_account_id]
+    assert str(event.message_chain).endswith('<@B-1> hello')
 
 
 @pytest.mark.asyncio

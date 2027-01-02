@@ -66,7 +66,8 @@ class StaffReplyProcessor(Runner):
             return
         text = plain_text(event.message_chain)
         slack = is_slack(session.get("staff_adapter", ""))
-        if slack and any(isinstance(part, message.At) for part in event.message_chain):
+        # "SlackBot" marks a bot mention that is still in the text. Newer Cores remove it and name the bot's user ID.
+        if slack and any(isinstance(part, message.At) and part.target == "SlackBot" for part in event.message_chain):
             text = re.sub(r"^<@[^>]+>\s*", "", text).strip()
         now = time.time()
         if text in ("/close", "!close"):
