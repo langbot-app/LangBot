@@ -31,7 +31,10 @@ class Translator(EventListener):
             config = plugin.get_config()
 
             # Check if private chat translation is enabled
-            if not is_group and not config.get("enable_private", False):
+            private = config.get("enable_private", False)
+            if isinstance(private, str):
+                private = private.strip().lower() in {"true", "1", "yes", "on"}
+            if not is_group and not private:
                 return
 
             event = event_context.event
@@ -48,6 +51,13 @@ class Translator(EventListener):
 
             # Skip short messages
             min_len = config.get("min_text_length", 4)
+            if isinstance(min_len, str):
+                try:
+                    min_len = int(min_len)
+                except ValueError:
+                    min_len = 4
+            if type(min_len) is not int or min_len < 0:
+                min_len = 4
             if len(text) < min_len:
                 return
 

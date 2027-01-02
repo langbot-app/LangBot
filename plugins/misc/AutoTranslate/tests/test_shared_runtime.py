@@ -96,6 +96,28 @@ def test_config_and_model_are_resolved_per_event(monkeypatch):
     assert plugin._legacy_config == {}
 
 
+def test_string_settings_gate_private_messages_and_minimum_length(monkeypatch):
+    plugin, handler, listener = _wire()
+    calls = []
+
+    async def translate(text, model_uuid, target_lang):
+        calls.append(text)
+        return "translated"
+
+    monkeypatch.setattr(plugin, "translate", translate)
+
+    async def dispatch(text, enabled, minimum):
+        config = {"model": "test", "enable_private": enabled, "min_text_length": minimum}
+        with bind_invocation(handler, config=config, binding=_binding("installation-a")):
+            await listener._handle_message(_make_context(text), is_group=False)
+
+    asyncio.run(dispatch("disabled", "false", 4))
+    asyncio.run(dispatch("tiny", "true", "5"))
+    asyncio.run(dispatch("hello", "true", "5"))
+    asyncio.run(dispatch("fallback", True, "invalid"))
+    assert calls == ["hello", "fallback"]
+
+
 def test_private_gating_and_model_fallback_are_per_invocation(monkeypatch):
     plugin, handler, listener = _wire()
     calls: list[tuple[str, str, str]] = []
