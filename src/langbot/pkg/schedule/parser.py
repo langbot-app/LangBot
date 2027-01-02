@@ -131,11 +131,10 @@ class CronExpression:
     def _matches_day(self, value: dt.date) -> bool:
         dom = value.day in self.day_of_month
         dow = (value.weekday() + 1) % 7 in self.day_of_week
-        return (
-            (dom or dow)
-            if self.day_of_month != frozenset(range(1, 32)) and self.day_of_week != frozenset(range(7))
-            else dom and dow
-        )
+        # Match workflow.triggers.cron_matches: only a literal * makes a day
+        # field unrestricted, not an explicit expression covering every value.
+        dom_field, _, dow_field = self.expression.split()[2:]
+        return dom and dow if '*' in (dom_field, dow_field) else dom or dow
 
     def matches(self, value: dt.datetime) -> bool:
         return (

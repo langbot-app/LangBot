@@ -20,6 +20,54 @@ def test_cron_supports_names_and_posix_day_or_semantics():
 
 
 @pytest.mark.parametrize(
+    ('expression', 'expected_dates'),
+    [
+        ('0 9 1-31 * 1', ['2026-12-29', '2026-12-30', '2026-12-31']),
+        ('0 9 1 * 0-6', ['2026-12-29', '2026-12-30', '2026-12-31']),
+        ('0 9 1 * 0-7', ['2026-12-29', '2026-12-30', '2026-12-31']),
+        ('0 9 * * 1', ['2027-01-04', '2027-01-11', '2027-01-18']),
+        ('0 9 1 * *', ['2027-01-01', '2027-02-01', '2027-03-01']),
+        ('0 9 1 * 7', ['2027-01-01', '2027-01-03', '2027-01-10']),
+        ('0 9 */1 * 1', ['2026-12-29', '2026-12-30', '2026-12-31']),
+        ('0 9 1 * */1', ['2026-12-29', '2026-12-30', '2026-12-31']),
+        ('0 9 *,1 * 1', ['2026-12-29', '2026-12-30', '2026-12-31']),
+        ('0 9 1 * *,0', ['2026-12-29', '2026-12-30', '2026-12-31']),
+        ('0 9 */2 * 1', ['2026-12-29', '2026-12-31', '2027-01-01']),
+    ],
+)
+def test_cron_day_matching_preserves_workflow_field_syntax(expression, expected_dates):
+    from langbot.pkg.workflow.triggers import cron_matches
+
+    now = dt.datetime(2026, 12, 29)
+    expected = [dt.datetime.fromisoformat(date).replace(hour=9) for date in expected_dates]
+    # The workflow matcher distinguishes a literal * from explicit ranges, steps and lists.
+    matching = [
+        now.replace(hour=9) + dt.timedelta(days=day)
+        for day in range((expected[-1] - now).days + 1)
+        if cron_matches(expression, now.replace(hour=9) + dt.timedelta(days=day))
+    ]
+    assert matching == expected
+    spec = parse_schedule('cron', cron_expression=expression)
+    assert spec.preview_next_runs(3, now=now) == expected
+
+
+def test_cron_full_named_weekday_range_is_not_a_literal_wildcard():
+    now = dt.datetime(2026, 12, 29)
+    spec = parse_schedule('cron', cron_expression='0 9 1 * SUN-SAT')
+    assert spec.preview_next_runs(3, now=now) == [now.replace(hour=9) + dt.timedelta(days=i) for i in range(3)]
+
+
+def test_scheduler_reschedules_a_full_day_range_without_skipping_to_monday():
+    from langbot.pkg.schedule.engine import SchedulerEngine
+
+    due = dt.datetime(2026, 12, 29, 9)
+    now = due + dt.timedelta(seconds=1)
+    scheduler = SchedulerEngine(object(), clock=FakeClock(now))
+    task = {'schedule_type': 'cron', 'cron_expression': '0 9 1-31 * 1'}
+    assert scheduler._next_run_at(task, due, now) == dt.datetime(2026, 12, 30, 9)
+
+
+@pytest.mark.parametrize(
     ('weekdays', 'dates'),
     [
         ('SUN-SAT', range(13, 21)),
