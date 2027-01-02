@@ -11,7 +11,7 @@ import datetime
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import sessionmaker
 
 from langbot.pkg.api.http.service.monitoring import MonitoringService
@@ -19,7 +19,6 @@ from langbot.pkg.entity.persistence import agent_interaction as persistence_inte
 from langbot.pkg.entity.persistence import agent_run as persistence_agent_run
 from langbot.pkg.entity.persistence import monitoring as persistence_monitoring
 from langbot.pkg.entity.persistence import workspace as persistence_workspace  # noqa: F401
-from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 
 WORKSPACE = 'workspace-1'
@@ -313,9 +312,9 @@ class FakePersistenceManager:
 
 @pytest.fixture
 async def engine(tmp_path):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "monitoring_executions.db"}')
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    from tests.utils.sqlite_template import create_template_async_engine
+
+    engine = create_template_async_engine(tmp_path / 'monitoring_executions.db')
     yield engine
     await engine.dispose()
 

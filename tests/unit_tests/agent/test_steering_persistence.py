@@ -4,14 +4,12 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.agent.runner.event_log_store import EventLogStore
 from langbot.pkg.agent.runner.host_models import AgentEventEnvelope
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.agent.runner.session_registry import get_session_registry
-from langbot.pkg.entity.persistence.base import Base
 from tests.unit_tests.agent.conftest import make_resources
 from tests.unit_tests.agent.orchestrator_helpers import (
     FakeApplication,
@@ -26,9 +24,9 @@ from tests.unit_tests.agent.test_run_recovery import secured_host
 
 @pytest.fixture
 async def ingress(tmp_path):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "steering.sqlite"}')
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    from tests.utils.sqlite_template import create_template_async_engine
+
+    engine = create_template_async_engine(tmp_path / 'steering.sqlite')
     descriptor = make_descriptor()
     descriptor.capabilities.steering = True
     ap = FakeApplication(FakePluginConnector(), engine)

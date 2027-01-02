@@ -5,10 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.monitoring import MonitoringLLMCall, MonitoringMessage
 from langbot.pkg.entity.persistence.workspace import Workspace
 
@@ -20,10 +18,11 @@ START = datetime.datetime(2026, 1, 1)
 
 
 @pytest.fixture
-async def traffic_app():
-    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+async def traffic_app(tmp_path):
+    from tests.utils.sqlite_template import create_template_async_engine
+
+    engine = create_template_async_engine(tmp_path / 'monitoring_traffic.db')
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
         await connection.execute(
             sqlalchemy.insert(Workspace),
             [

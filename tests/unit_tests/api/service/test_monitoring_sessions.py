@@ -243,10 +243,13 @@ async def rebuild_summaries(service, *, batch_size=100):
 
 
 @pytest.fixture
-async def service():
-    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+async def service(tmp_path):
+    from tests.utils.sqlite_template import create_template_async_engine
+
+    engine = create_template_async_engine(
+        tmp_path / 'monitoring_sessions.db',
+        init_pragmas=('PRAGMA auto_vacuum=INCREMENTAL',),
+    )
 
     class Persistence:
         reclaim_storage = PersistenceManager.reclaim_storage

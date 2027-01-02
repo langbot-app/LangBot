@@ -5,7 +5,6 @@ import datetime
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.agent.runner import persistent_state_store, run_ledger_store
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
@@ -13,7 +12,6 @@ from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.reply_stream import ReplyStreamSession
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore, TerminalRunTransitionError
 from langbot.pkg.entity.persistence.agent_run import AgentRun, AgentRunEvent
-from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.persistence import write_admission
 from langbot.pkg.utils import execution_lease
 from langbot.pkg.persistence.write_admission import PersistenceWriteTimeoutError, persistence_write_deadline
@@ -33,10 +31,10 @@ NOW = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
 async def store(tmp_path, monkeypatch):
     monkeypatch.setattr(run_ledger_store, '_utc_now', lambda: NOW)
     monkeypatch.setattr(persistent_state_store, '_persistent_state_store', None)
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path}/runs.db')
+    from tests.utils.sqlite_template import create_template_async_engine
+
+    engine = create_template_async_engine(tmp_path / 'runs.db')
     try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
         yield RunLedgerStore(engine)
     finally:
         await engine.dispose()

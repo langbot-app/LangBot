@@ -74,10 +74,13 @@ class _PersistenceManager:
 
 @pytest.fixture
 async def service(tmp_path):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "monitoring.db"}')
+    from tests.utils.sqlite_template import create_template_async_engine
+
+    engine = create_template_async_engine(
+        tmp_path / 'monitoring.db',
+        init_pragmas=('PRAGMA auto_vacuum=INCREMENTAL',),
+    )
     async with engine.begin() as connection:
-        await connection.exec_driver_sql('PRAGMA auto_vacuum=INCREMENTAL')
-        await connection.run_sync(Base.metadata.create_all)
         await connection.execute(
             sqlalchemy.insert(Workspace),
             [
