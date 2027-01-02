@@ -50,8 +50,15 @@ def _text_components(text: str, mention: typing.Any, bot_account_id: str) -> lis
     if not mention or not mention.mentionees:
         return [platform_message.Plain(text=text)] if text else []
     components: list[platform_message.MessageComponent] = []
+    offsets = {0: 0}
+    units = 0
+    for index, character in enumerate(text, start=1):
+        units += 2 if ord(character) > 0xFFFF else 1
+        offsets[units] = index
     segments = sorted(
-        (mentionee.index, mentionee.index + mentionee.length, mentionee) for mentionee in mention.mentionees
+        (offsets[item.index], offsets[item.index + item.length], item)
+        for item in mention.mentionees
+        if item.index in offsets and item.index + item.length in offsets
     )
     cursor = 0
     for start, end, mentionee in segments:
