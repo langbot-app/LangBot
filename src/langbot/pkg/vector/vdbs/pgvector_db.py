@@ -12,7 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import declarative_base
 
 from langbot.pkg.core import app
-from langbot.pkg.vector.filter_utils import normalize_filter, strip_unsupported_fields
+from langbot.pkg.vector.filter_utils import (
+    normalize_filter,
+    strip_unsupported_fields,
+    validate_in_operands,
+    validate_range_operand,
+)
 from langbot.pkg.vector.vdb import VectorDatabase
 
 
@@ -91,17 +96,17 @@ def _build_pg_conditions(filter_dict: dict[str, Any]) -> list:
         elif op == '$ne':
             conditions.append(col != value)
         elif op == '$gt':
-            conditions.append(col > value)
+            conditions.append(col > validate_range_operand(field, op, value))
         elif op == '$gte':
-            conditions.append(col >= value)
+            conditions.append(col >= validate_range_operand(field, op, value))
         elif op == '$lt':
-            conditions.append(col < value)
+            conditions.append(col < validate_range_operand(field, op, value))
         elif op == '$lte':
-            conditions.append(col <= value)
+            conditions.append(col <= validate_range_operand(field, op, value))
         elif op == '$in':
-            conditions.append(col.in_(value))
+            conditions.append(col.in_(validate_in_operands(field, op, value)))
         elif op == '$nin':
-            conditions.append(col.notin_(value))
+            conditions.append(col.notin_(validate_in_operands(field, op, value)))
     return conditions
 
 

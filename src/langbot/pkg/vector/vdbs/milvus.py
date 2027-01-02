@@ -1,8 +1,14 @@
 from __future__ import annotations
 import asyncio
+import math
 from typing import Any, Dict
 from langbot.pkg.vector.vdb import VectorDatabase, remember_bounded_set, runtime_cache_limit
-from langbot.pkg.vector.filter_utils import normalize_filter, strip_unsupported_fields
+from langbot.pkg.vector.filter_utils import (
+    normalize_filter,
+    strip_unsupported_fields,
+    validate_in_operands,
+    validate_range_operand,
+)
 from langbot.pkg.core import app
 from langbot.pkg.utils import bounded_executor
 
@@ -35,27 +41,26 @@ def _build_milvus_expr(filter_dict: dict[str, Any]) -> str:
             parts.append(f'{field} == {_milvus_literal(value)}')
         elif op == '$ne':
             parts.append(f'{field} != {_milvus_literal(value)}')
-        elif op == '$gt':
-            parts.append(f'{field} > {_milvus_literal(value)}')
-        elif op == '$gte':
-            parts.append(f'{field} >= {_milvus_literal(value)}')
-        elif op == '$lt':
-            parts.append(f'{field} < {_milvus_literal(value)}')
-        elif op == '$lte':
-            parts.append(f'{field} <= {_milvus_literal(value)}')
-        elif op == '$in':
-            items = ', '.join(_milvus_literal(v) for v in value)
-            parts.append(f'{field} in [{items}]')
-        elif op == '$nin':
-            items = ', '.join(_milvus_literal(v) for v in value)
-            parts.append(f'{field} not in [{items}]')
+        elif op in ('$gt', '$gte', '$lt', '$lte'):
+            bound = validate_range_operand(field, op, value)
+            sym = {'$gt': '>', '$gte': '>=', '$lt': '<', '$lte': '<='}[op]
+            parts.append(f'{field} {sym} {_milvus_literal(bound)}')
+        elif op in ('$in', '$nin'):
+            items_list = validate_in_operands(field, op, value)
+            items = ', '.join(_milvus_literal(v) for v in items_list)
+            keyword = 'in' if op == '$in' else 'not in'
+            parts.append(f'{field} {keyword} [{items}]')
     return ' and '.join(parts)
 
 
 def _milvus_literal(value: Any) -> str:
     """Format a Python value as a Milvus expression literal."""
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError('Milvus filter literal requires finite float values')
     if isinstance(value, str):
-        escaped = value.replace('\\', '\\\\').replace('"', '\\"')
+        escaped = value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\r', '\\r')
         return f'"{escaped}"'
     return str(value)
 

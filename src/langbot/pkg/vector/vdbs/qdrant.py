@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 from qdrant_client import AsyncQdrantClient, models
 from langbot.pkg.core import app
 from langbot.pkg.vector.vdb import VectorDatabase, remember_bounded_set, runtime_cache_limit
-from langbot.pkg.vector.filter_utils import normalize_filter
+from langbot.pkg.vector.filter_utils import normalize_filter, validate_in_operands, validate_range_operand
 
 
 def _qdrant_equality(field: str, value: Any) -> models.FieldCondition:
@@ -22,29 +22,30 @@ def _build_qdrant_filter(filter_dict: dict[str, Any]) -> models.Filter:
     must_not: list[models.Condition] = []
 
     for field, op, value in triples:
-        operands = value if op in ('$in', '$nin') else (value,)
-        if any(isinstance(item, float) and not math.isfinite(item) for item in operands):
-            raise ValueError(f'Qdrant filter {field} {op} requires finite float values')
-        if op in ('$eq', '$ne'):
-            (must if op == '$eq' else must_not).append(_qdrant_equality(field, value))
-        elif op in ('$in', '$nin'):
+        if op in ('$in', '$nin'):
+            items = validate_in_operands(field, op, value)
             # MatchAny accepts string or integer lists. Use a nested OR when
             # any member needs a range or the list has incompatible types.
-            if all(type(item) is str for item in value) or all(type(item) is int for item in value):
-                condition = models.FieldCondition(key=field, match=models.MatchAny(any=value))
+            if all(type(item) is str for item in items) or all(type(item) is int for item in items):
+                condition = models.FieldCondition(key=field, match=models.MatchAny(any=items))
             else:
-                condition = models.Filter(should=[_qdrant_equality(field, item) for item in value])
+                condition = models.Filter(should=[_qdrant_equality(field, item) for item in items])
             (must if op == '$in' else must_not).append(condition)
+        elif op in ('$eq', '$ne'):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError(f'Qdrant filter {field} {op} requires finite float values')
+            (must if op == '$eq' else must_not).append(_qdrant_equality(field, value))
         elif op in ('$gt', '$gte', '$lt', '$lte'):
+            bound = validate_range_operand(field, op, value, numeric_only=True)
             range_kwargs: dict[str, Any] = {}
             if op == '$gt':
-                range_kwargs['gt'] = value
+                range_kwargs['gt'] = bound
             elif op == '$gte':
-                range_kwargs['gte'] = value
+                range_kwargs['gte'] = bound
             elif op == '$lt':
-                range_kwargs['lt'] = value
+                range_kwargs['lt'] = bound
             elif op == '$lte':
-                range_kwargs['lte'] = value
+                range_kwargs['lte'] = bound
             must.append(models.FieldCondition(key=field, range=models.Range(**range_kwargs)))
 
     return models.Filter(must=must or None, must_not=must_not or None)
