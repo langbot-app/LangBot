@@ -24,6 +24,21 @@ LocalAgent receives attachment references first and reads only selected images o
 - **PDFs and earlier images**. If native PDF support is unknown, use text mode or extract the text first in pipelines and plugins. Only LocalAgent retries once with text when the provider explicitly rejects a single identifiable native PDF before output starts. Text extraction loses images and layout. For host-managed models, images in earlier messages are removed from history sent to the model. Reattach images you need for follow-up questions.
 Check tool permissions, stop old processes and back up the database before upgrading Core, WebUI and LocalAgent together. Startup removes `llm_models.abilities`. Downgrading restores empty lists. Restore the backup to recover previous values.
 
+### Nebius Token Factory
+Select **Nebius Token Factory** as the model provider. The preset uses the
+OpenAI-compatible endpoint `https://api.tokenfactory.nebius.com/v1`; enter your
+own Token Factory API key in the provider form. See the
+Token Factory quickstart (https://docs.tokenfactory.nebius.com/quickstart) for
+account and key setup.
+Use **Scan models** or copy an exact model ID from your Token Factory account.
+Choose a chat model for a Chat and an embedding model for a knowledge base;
+these are separate model configurations. Enable **Tool Use** or **Vision** only
+when the selected model supports that capability. Catalog visibility alone does
+not guarantee that a model is currently available to your account.
+The base URL remains editable for an endpoint assigned to your deployment.
+Enter the API root ending in `/v1`, without `/chat/completions` or `/embeddings`.
+Do not put API keys in shared configuration files or screenshots.
+
 ### Embedding Model
 Embedding models are used to compute vector representations of messages. If you need to use knowledge bases, please configure this model.
 Enter these four parameters: `Model Name`, `Model Provider`, `Request URL`, and `API Key`, then submit. After that, please configure the knowledge base to use this model.
