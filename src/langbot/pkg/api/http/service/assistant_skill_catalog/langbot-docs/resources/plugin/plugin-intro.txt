@@ -27,7 +27,7 @@ A plugin contains one or more components:
 ## Install an extension
 
 ### From the market
-Open **Extensions → Add Extension** in the sidebar, search or filter by type, then click an extension to install it.
+Open **Extensions → Add Extension** in the sidebar and search or filter by type. Open a plugin card to review its description, publisher, version and source. Choose **Install**, then **Confirm** to start installation.
 The market only lists plugins that work with your LangBot version, and installs the latest compatible release. You can also browse it on LangBot Space (https://space.langbot.app/market).
 
 ### Add one manually

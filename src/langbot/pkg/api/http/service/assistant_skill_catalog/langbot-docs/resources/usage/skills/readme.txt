@@ -17,7 +17,7 @@ See Runtimes and Extensions for the full picture.
 Core provides Skill management, activation and read-only resource access without Box. Running scripts, editing sandbox drafts and `register_skill` require an available Box. See Sandbox Configuration.
 
 ### From LangBot Space (Preferred)
-LangBot Space (https://space.langbot.app) is the official LangBot marketplace, with a curated list of ready-to-use skills. In the WebUI Skills page, browse and install them with one click — no need to write a `SKILL.md` or prepare any resource files.
+LangBot Space (https://space.langbot.app) is the official LangBot marketplace, with a curated list of ready-to-use skills. In **Add Extension**, open a skill card to review its description, publisher, version and source. Choose **Install**, then **Confirm**. You do not need to write a `SKILL.md` or prepare any resource files.
 This covers most cases. For custom workflows, use the option below.
 
 ### Create Your Own

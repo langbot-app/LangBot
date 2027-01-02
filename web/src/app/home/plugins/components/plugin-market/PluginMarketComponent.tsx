@@ -7,6 +7,14 @@ import {
   Suspense,
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -16,6 +24,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  ExternalLink,
   Search,
   Puzzle,
   Server,
@@ -112,6 +121,8 @@ function MarketPageContent({
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const previewTrigger = useRef<HTMLElement | null>(null);
+  const [preview, setPreview] = useState<PluginMarketCardVO | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [componentFilter, setComponentFilter] = useState<string>(
     () =>
@@ -836,6 +847,59 @@ function MarketPageContent({
         </div>
       </div>
 
+      {preview && (
+        <Dialog defaultOpen onOpenChange={(open) => !open && setPreview(null)}>
+          <DialogContent
+            className="max-h-[80vh] overflow-y-auto [overflow-wrap:anywhere]"
+            onOpenAutoFocus={() => {
+              const trigger = document.activeElement;
+              previewTrigger.current =
+                trigger instanceof HTMLElement ? trigger : null;
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              previewTrigger.current?.focus();
+            }}
+          >
+            <DialogHeader className="pr-6">
+              <DialogTitle>{preview.label}</DialogTitle>
+              <DialogDescription>
+                {preview.author}/{preview.pluginName}
+                {preview.version && ` · v${preview.version}`}
+                {installDisabled && installDisabledTooltip && (
+                  <span className="mt-2 block">{installDisabledTooltip}</span>
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <p className="whitespace-pre-wrap text-sm">{preview.description}</p>
+            <a
+              href={preview.detailUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-fit items-center gap-1 text-sm text-blue-600 underline-offset-4 hover:underline dark:text-blue-400"
+            >
+              LangBot Space
+              <ExternalLink className="size-4" />
+            </a>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setPreview(null)}>
+                {t('common.close')}
+              </Button>
+              <Button
+                disabled={installDisabled}
+                onClick={() => {
+                  setPreview(null);
+                  previewTrigger.current = null;
+                  void handleInstallPlugin(preview);
+                }}
+              >
+                {t('market.install')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
       {/* Scrollable extension list section */}
       <div
         ref={scrollContainerRef}
@@ -848,10 +912,9 @@ function MarketPageContent({
           selectedTags.length === 0 && (
             <RecommendationLists
               lists={recommendationLists}
+              previewOpen={preview !== null}
               tagNames={tagNames}
-              onInstall={handleInstallPlugin}
-              installDisabled={installDisabled}
-              installDisabledTooltip={installDisabledTooltip}
+              onPreview={setPreview}
               installedIndex={installedIndex}
             />
           )}
@@ -886,10 +949,8 @@ function MarketPageContent({
                 <PluginMarketCardComponent
                   key={plugin.pluginId}
                   cardVO={plugin}
-                  onInstall={handleInstallPlugin}
+                  onPreview={setPreview}
                   tagNames={tagNames}
-                  installDisabled={installDisabled}
-                  installDisabledTooltip={installDisabledTooltip}
                 />
               ))}
             </div>
