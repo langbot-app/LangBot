@@ -53,9 +53,7 @@ async def assistant(tmp_path):
             return await connection.execute(statement)
 
     provider = SimpleNamespace()
-    model = SimpleNamespace(
-        provider=provider, model_entity=SimpleNamespace(name='test-model', abilities=['func_call'], extra_args={})
-    )
+    model = SimpleNamespace(provider=provider, model_entity=SimpleNamespace(name='test-model', extra_args={}))
     ap = SimpleNamespace(
         persistence_mgr=SimpleNamespace(execute_async=execute, tenant_scope=tenant_scope),
         logger=logging.getLogger('assistant-test'),

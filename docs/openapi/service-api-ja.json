@@ -3021,18 +3021,6 @@
             "format": "uuid",
             "description": "关联的供应商 UUID"
           },
-          "abilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "模型能力标签",
-            "example": [
-              "chat",
-              "vision",
-              "tool-use"
-            ]
-          },
           "extra_args": {
             "type": "object",
             "description": "额外参数（如 temperature、max_tokens 等）"
@@ -3069,16 +3057,6 @@
             "format": "uuid",
             "description": "关联的供应商 UUID"
           },
-          "abilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "example": [
-              "chat",
-              "vision"
-            ]
-          },
           "extra_args": {
             "type": "object"
           },
@@ -3097,12 +3075,6 @@
           "provider_uuid": {
             "type": "string",
             "format": "uuid"
-          },
-          "abilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           },
           "extra_args": {
             "type": "object"

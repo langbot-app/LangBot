@@ -24,7 +24,7 @@ from ..cloud.box_policy import cloud_box_policy
 from .compat import negotiated
 from .config import get_box_config
 from .artifacts import BoxArtifactCoordinator
-from .binding import BoxRunGuard, execution_context_for, run_context
+from .binding import BoxRunGuard, execution_context_for
 from .binding_recovery import BoxBindingRecoveryCoordinator
 from .connection import BoxConnectionCoordinator
 from .connector import BoxRuntimeConnector
@@ -451,9 +451,9 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected is not None and selected.credential_source == 'workspace',
-            managed_assistant=guard.run.managed_assistant,
+            managed_assistant=guard.box.managed_assistant,
         )
-        limits_selection = guard.run.limits or {}
+        limits_selection = guard.box.limits or {}
         if selected is not None:
             await self._require_validated_workspace_sandbox(
                 execution_context, selected, may_create=binding.session_generation is None
@@ -972,6 +972,9 @@ class BoxService:
         query=None,
     ) -> dict:
         execution_context = await self._validated_execution_context(context)
+        from ..agent.runner.run_context import run_context
+
+        box = run_context(query).box if query is not None else None
         artifact_mounts = await self.prepare_execution_artifacts(query, execution_context)
         selected = await self._execution_selection(
             execution_context, selected_backend, selected_e2b_config, selected_limits
@@ -981,10 +984,10 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected.credential_source == 'workspace',
-            managed_assistant=run_context(query).managed_assistant,
+            managed_assistant=bool(box and box.managed_assistant),
         )
         grant = await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
-        if run_context(query).shared is not None and self._cloud_managed and not (grant and grant.custom_scope):
+        if box is not None and box.shared is not None and self._cloud_managed and not (grant and grant.custom_scope):
             raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
         spec_payload = self.workspace_backend_payload(spec_payload, selected)
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')

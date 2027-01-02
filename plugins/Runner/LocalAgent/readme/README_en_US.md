@@ -318,6 +318,10 @@ migration decisions; token compaction does not import old transcripts or shared 
 
 ## Box
 
-`box-enabled` enables sandbox execution and file tools. `box-session-id-template` defaults to `{launcher_type}_{launcher_id}` for per-chat reuse. `{global}` shares within the Workspace. Templates also support `{sender_id}`, `{bot_id}`, `{run_id}`, and public request variables.
+With Box disabled, the model can still read authorized inputs by ref with `langbot_read_input_attachment`. When the attachment list spans multiple pages, pass `next_offset` to `list_input_attachments` for the next page. Paging only returns metadata and never downloads files or opens a sandbox.
 
-Direct answers and input attachment reads do not open a Box. Use the exact `sandbox_path` and run outbox supplied by the Host in the first command. The Host stages only referenced inputs and creates the output directory on demand. With an older Host, call `prepare_box_attachments` to get the paths first. Call `export_box_files` to deliver selected outputs.
+`box-enabled` enables sandbox execution and sandbox file operations. `box-session-id-template` defaults to `{launcher_type}_{launcher_id}` for per-chat reuse. `{global}` shares within the Workspace. Templates also support `{sender_id}`, `{bot_id}`, `{run_id}`, and public request variables.
+
+Direct answers and input attachment reads do not open a Box. Use the exact `sandbox_path` and run outbox supplied by the Host in the first command. The Host stages only referenced inputs and creates the output directory on demand. With an older Host, call `prepare_box_attachments` to get the paths first. When chat replies are enabled, call `export_box_files` to deliver selected outputs.
+
+With a matching Host and SDK, `langbot_read_run_file` and explicit `langbot_reply_files` can operate on registered files without a Box. In private runs without a chat target, sandbox export only registers temporary files. Use `langbot_commit_run_files` to publish selected IDs only if authorized and requested. The Host chooses the recipient. Check the receipt before retrying an unconfirmed operation.

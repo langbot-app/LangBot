@@ -20,7 +20,6 @@ async def test_fake_requester_counts_messages_and_tools(runtime_provider):
             name='fake-count-model',
             provider_uuid=runtime_provider.provider_entity.uuid,
             workspace_uuid=TEST_EXECUTION_CONTEXT.workspace_uuid,
-            abilities=['func_call'],
             extra_args={},
         ),
         provider=runtime_provider,

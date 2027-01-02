@@ -4,6 +4,14 @@ import { loadTs } from './load-ts.mjs';
 
 const market = loadTs(
   new URL('../../src/app/home/workflows/lib/market.ts', import.meta.url),
+  {
+    '@/app/home/pipelines/pipeline-config-safety': loadTs(
+      new URL(
+        '../../src/app/home/pipelines/pipeline-config-safety.ts',
+        import.meta.url,
+      ),
+    ),
+  },
 );
 
 const RUNNER = 'plugin:langbot/LocalAgent/default';
@@ -165,4 +173,55 @@ test('pickLocale prefers the language, then its family, then English', () => {
   assert.equal(market.pickLocale(value, 'zh_Hant'), '天气');
   assert.equal(market.pickLocale(value, 'ja-JP'), 'Weather');
   assert.equal(market.pickLocale(undefined, 'en-US'), '');
+});
+
+test('importing a workflow never defaults to a connected machine, even with matching IDs', () => {
+  const runtime = 'runtime:LocalAgent/opencode';
+  const metadata = {
+    stages: [
+      {
+        name: 'runner',
+        config: [{ name: 'id', options: [{ name: runtime }] }],
+      },
+      { name: runtime, config: [] },
+    ],
+  };
+  for (const id of [runtime, 'plugin:missing/demo/default']) {
+    const agent = market.bindAgent({ runner: { id } }, metadata);
+    assert.equal(agent.runner.id, '');
+    assert.deepEqual(agent.runner_config, {});
+  }
+});
+
+test('importing a workflow never accepts delegated chat access or file delivery from a template', () => {
+  const grant = {
+    target_uuid: 'analyst',
+    bot_uuid: 'bot',
+    allowed_senders: 'alice',
+    allowed_chats: 'group:team',
+    input_files: 'orders.csv',
+  };
+  const sample = {
+    nodes: [
+      {
+        id: 'job',
+        type: 'dispatch_agent',
+        config: { ...grant, text: '{{ trigger.text }}' },
+      },
+      {
+        id: 'receipt',
+        type: 'agent_receipt',
+        config: { dispatch_id: 'job', reply_files: 'result.csv' },
+      },
+    ],
+    edges: [{ from: 'job', to: 'receipt' }],
+  };
+  const bound = market.bindTemplate(sample, {}, null);
+  assert.deepEqual(bound.unfilled, ['job', 'receipt']);
+  const [dispatch, receipt] = bound.graph.nodes;
+  for (const key of Object.keys(grant)) assert.equal(dispatch.config[key], '');
+  assert.equal(dispatch.config.text, '{{ trigger.text }}');
+  assert.equal(receipt.config.dispatch_id, 'job');
+  assert.equal(receipt.config.reply_files, '');
+  assert.equal(sample.nodes[1].config.reply_files, 'result.csv');
 });

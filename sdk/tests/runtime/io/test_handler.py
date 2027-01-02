@@ -605,6 +605,7 @@ async def test_peer_cancellation_survives_repeated_cancel_and_revocation(
 async def test_repeated_cancellation_keeps_cleanup_send_bounded():
     conn = ProtocolConnection()
     caller = Handler(conn)
+    caller.CANCEL_ACTION_TIMEOUT = 0.05
     sending_cancel, send_closed = asyncio.Event(), asyncio.Event()
     send = conn.send
 
@@ -629,7 +630,7 @@ async def test_repeated_cancellation_keeps_cleanup_send_bounded():
         await asyncio.wait_for(sending_cancel.wait(), 1)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, 6)
+            await asyncio.wait_for(task, 1)
         assert send_closed.is_set()
         assert caller.resp_waiters == {}
     finally:
@@ -840,6 +841,7 @@ async def test_call_action_generator_yields_chunks_until_end():
 async def test_call_action_generator_cancel_propagates_and_cleans_queue():
     conn = QueueConnection()
     handler = Handler(conn)
+    handler.CANCEL_ACTION_TIMEOUT = 0.05
 
     async def consume():
         async for _chunk in handler.call_action_generator(
@@ -854,6 +856,9 @@ async def test_call_action_generator_cancel_propagates_and_cleans_queue():
     with pytest.raises(asyncio.CancelledError):
         await task
 
+    sent = await _wait_for_sent(conn, count=2)
+    assert sent[1]["action"] == CommonAction.CANCEL_ACTION.value
+    assert sent[1]["data"] == {"seq_id": request["seq_id"]}
     assert request["seq_id"] not in handler.resp_queues
 
 
@@ -1264,6 +1269,7 @@ async def test_call_action_wraps_unexpected_future_error():
 async def test_call_action_generator_raises_on_error_chunk():
     conn = ProtocolConnection()
     handler = Handler(conn)
+    handler.CANCEL_ACTION_TIMEOUT = 0.05
 
     captured: dict[str, str] = {}
 
@@ -1285,6 +1291,9 @@ async def test_call_action_generator_raises_on_error_chunk():
 
     await task
     assert captured["error"] == "stream boom"
+    sent = await conn.sent_messages(2)
+    assert sent[1]["action"] == CommonAction.CANCEL_ACTION.value
+    assert sent[1]["data"] == {"seq_id": request["seq_id"]}
     assert handler.resp_queues == {}
 
 
@@ -1292,6 +1301,7 @@ async def test_call_action_generator_raises_on_error_chunk():
 async def test_call_action_generator_times_out_without_response():
     conn = ProtocolConnection()
     handler = Handler(conn)
+    handler.CANCEL_ACTION_TIMEOUT = 0.05
 
     async def consume():
         async for _ in handler.call_action_generator(
@@ -1302,6 +1312,9 @@ async def test_call_action_generator_times_out_without_response():
     with pytest.raises(ActionCallTimeoutError, match="Action stream call timed out"):
         await consume()
 
+    sent = await conn.sent_messages(2)
+    assert sent[1]["action"] == CommonAction.CANCEL_ACTION.value
+    assert sent[1]["data"] == {"seq_id": sent[0]["seq_id"]}
     assert handler.resp_queues == {}
 
 
@@ -1309,6 +1322,7 @@ async def test_call_action_generator_times_out_without_response():
 async def test_call_action_generator_stops_on_cancellation():
     conn = ProtocolConnection()
     handler = Handler(conn)
+    handler.CANCEL_ACTION_TIMEOUT = 0.05
 
     async def consume():
         async for _ in handler.call_action_generator(
@@ -1324,7 +1338,63 @@ async def test_call_action_generator_stops_on_cancellation():
     with contextlib.suppress(asyncio.CancelledError):
         await task
 
+    sent = await conn.sent_messages(2)
+    assert sent[1]["action"] == CommonAction.CANCEL_ACTION.value
+    assert sent[1]["data"] == {"seq_id": request["seq_id"]}
     # The generator's finally clause clears its queue regardless of how it exits.
+    assert handler.resp_queues == {}
+
+
+@pytest.mark.asyncio
+async def test_call_action_generator_cancel_finishes_immediately_when_peer_acks():
+    conn = ProtocolConnection()
+    handler = Handler(conn)
+    # Keep the default production timeout; peer ack must bypass the timeout wait.
+    assert handler.CANCEL_ACTION_TIMEOUT == 5.0
+
+    async def consume():
+        async for _ in handler.call_action_generator(
+            SampleAction.STREAM, {}, timeout=5
+        ):
+            pass
+
+    task = asyncio.create_task(consume())
+    [request] = await conn.sent_messages(1)
+    task.cancel()
+    sent = await conn.sent_messages(2)
+    cancel_req = sent[1]
+    assert cancel_req["action"] == CommonAction.CANCEL_ACTION.value
+    assert cancel_req["data"] == {"seq_id": request["seq_id"]}
+    handler.resp_waiters[cancel_req["seq_id"]].set_result(
+        ActionResponse(seq_id=cancel_req["seq_id"], code=0, message="ok", data={})
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 1.0)
+    assert handler.resp_queues == {}
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_error_cleanup_reraises_cancelled_error():
+    conn = ProtocolConnection()
+    handler = Handler(conn)
+    handler.CANCEL_ACTION_TIMEOUT = 0.05
+
+    async def consume():
+        async for _ in handler.call_action_generator(
+            SampleAction.STREAM, {}, timeout=1
+        ):
+            pass
+
+    task = asyncio.create_task(consume())
+    [request] = await conn.sent_messages(1)
+    await handler.resp_queues[request["seq_id"]].put(
+        ActionResponse(seq_id=request["seq_id"], code=1, message="boom", data={})
+    )
+    # Wait until the generator enters _cancel_peer_action after the error chunk, then cancel.
+    await conn.sent_messages(2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 1.0)
     assert handler.resp_queues == {}
 
 
@@ -3390,6 +3460,7 @@ async def test_send_file_rejects_extension_with_path_syntax(monkeypatch):
 async def test_call_action_generator_wraps_unexpected_error():
     conn = ProtocolConnection()
     handler = Handler(conn)
+    handler.CANCEL_ACTION_TIMEOUT = 0.05
 
     captured: dict[str, str] = {}
 
@@ -3410,6 +3481,9 @@ async def test_call_action_generator_wraps_unexpected_error():
 
     await task
     assert "AttributeError" in captured["error"]
+    sent = await conn.sent_messages(2)
+    assert sent[1]["action"] == CommonAction.CANCEL_ACTION.value
+    assert sent[1]["data"] == {"seq_id": request["seq_id"]}
     assert handler.resp_queues == {}
 
 

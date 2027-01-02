@@ -139,8 +139,10 @@ def lookup_tool(config, bases, operations):
     if listable:
         actions.append('list')
         description += ' Use list to discover searchable bases.'
-    actions.append('read')
+    actions.extend(('read', 'read_figure'))
+    properties['figure_ref'] = {'type': 'string'}
     description += (
+        ' Use read_figure with a figure_ref offered in this turn to request that image.'
         ' For full-text hits, read with kb_id and chunk_id for nearby passages (window defaults to 1),'
         ' or document_id to page in order with offset and limit. Continue a long passage'
         ' with its chunk_id, window=0 and text_offset set to next_text_offset.'
@@ -189,7 +191,7 @@ def summarize_event(actions, result_type, data):
 def receipt(action, result):
     records = result.get('results') or result.get('items') or result.get('bases') or []
     return {
-        'action': action if action in ('list', 'search', 'read') else 'invalid',
+        'action': action if action in ('list', 'search', 'read', 'read_figure') else 'invalid',
         'count': len(records),
         'failed': 'error' in result or bool(result.get('failed_kb_ids')),
     }
@@ -310,10 +312,26 @@ async def lookup(config, bases, properties, parameters, *, retrieve, read, reran
         return {'error': 'Cannot read this passage. Use search or a completed full-text document.'}
 
 
+def select_figure(session, registry, ref):
+    """Accept only the current run's opaque offer. Recheck the passage before fetching bytes."""
+    offers = session.get('figure_offers', {})
+    if isinstance(ref, str) and ref in offers:
+        kb_id = offers[ref].source.kb_id
+        if registry.is_resource_allowed(session, 'knowledge_base', kb_id, 'retrieve'):
+            session.setdefault('selected_figures', set()).add(ref)
+            return {'selected_figure': ref}
+    return {'error': 'Unknown or expired figure reference. Search again.'}
+
+
 async def execute_lookup(ap, execution, session, query, tool, parameters):
     auth = session['authorization']
     config = auth['knowledge_config']
     registry = get_session_registry()
+
+    if parameters.get('action') == 'read_figure':
+        if set(parameters) != {'action', 'figure_ref'}:
+            return {'error': 'Provide only the offered figure_ref.'}
+        return select_figure(session, registry, parameters['figure_ref'])
 
     async def retrieve(kb_id, query_text, top_k):
         kb = await capabilities.knowledge_base(ap, execution, kb_id)

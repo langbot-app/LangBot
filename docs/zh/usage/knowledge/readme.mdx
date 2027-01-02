@@ -137,6 +137,8 @@ LocalAgent 0.2.24 绑定知识库后，默认开启主动检索（`knowledge-too
 
 模型可用 `knowledge` 的 `list`、`search`、`read` 列库、搜索和阅读原文。搜索范围限于已选且获授权的库。指定单库用 `kb_id`，指定多库用非空且不重复的 `kb_ids` 数组。结果为空时先看 `failed_kb_ids`，区分未命中与检索失败。
 
+检索到带图文档时，模型先收到图注和临时引用。需要查看某张图时，模型可在 `knowledge` 工具中指定 `action=read_figure` 和对应的 `figure_ref` 获取预览。片段移出上下文、文档更新或本次运行结束后，该引用失效。
+
 迁移仅对确认使用官方旧工具的聊天关闭未显式设置的自动检索。独立 Agent 保留原检索模式。若用户禁用了替代工具、共享路由的权限不一致或工具来源不明，请按预览提示处理后重试。
 
 仍在使用 AgenticRAG 0.1.8 时，先备份数据库和插件包，暂停新请求，等待运行结束，再升级到 LocalAgent 0.2.24。管理员停服后，将 `LANGBOT_MIGRATION_URL` 指向原数据库，执行 `python -m langbot.pkg.persistence.retire_agentic_rag WORKSPACE_UUID preview`。处理所有提示后，将 `preview` 换成 `apply`，再重启并验证原会话。回滚需在停服后执行 `rollback` 并恢复旧版本组合。验证完成前保留旧安装。

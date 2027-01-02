@@ -130,6 +130,54 @@ def _launcher():
 
 
 @pytest.mark.asyncio
+async def test_dedicated_worker_ready_event_publishes_running_state_atomically(
+    tmp_path, monkeypatch
+):
+    """Waiters on ready_event must observe state='running' immediately without
+    racing against the supervisor task waking up from asyncio.wait."""
+    binding, _ = _binding_and_spec(tmp_path)
+    launcher = _launcher()
+    context = RuntimeContext()
+    context.bind_runtime(
+        RuntimeIdentity(instance_uuid=binding.instance_uuid, runtime_id="test"),
+        launcher.policy,
+    )
+    context.control_handler = AsyncMock()
+    context.control_handler.call_action.return_value = dict(
+        enabled=True, priority=1, plugin_config={}
+    )
+    manager = context.plugin_mgr = PluginManager(context)
+    manager.worker_launcher = launcher
+    manager.artifact_store = PluginArtifactStore(tmp_path / "plugin-runtime")
+
+    observed_states: list[str] = []
+    ready_seen = asyncio.Event()
+
+    async def watch_ready(runtime):
+        await runtime.ready_event.wait()
+        # No extra yield: inspect state on the exact first wakeup after ready_event.set().
+        observed_states.append(runtime.state)
+        ready_seen.set()
+
+    watcher = None
+    try:
+        await manager.apply_plugin_installation(binding)
+        runtime = manager.installation_runtimes[binding]
+        watcher = asyncio.create_task(watch_ready(runtime))
+        await asyncio.wait_for(ready_seen.wait(), 15)
+        assert observed_states == ["running"]
+        assert runtime.error_code is None
+        assert runtime.error_message is None
+        result = await manager.apply_plugin_installation(binding)
+        assert result["state"] == "running"
+    finally:
+        if watcher is not None:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+        await manager.shutdown_all_plugins()
+
+
+@pytest.mark.asyncio
 async def test_offline_replay_preserves_running_worker_across_host_updates(
     tmp_path, monkeypatch
 ):

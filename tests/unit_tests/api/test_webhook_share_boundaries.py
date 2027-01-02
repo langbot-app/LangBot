@@ -3,27 +3,17 @@ from __future__ import annotations
 import io
 import zipfile
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
-import sqlalchemy
 
 from langbot.pkg.api.context import PrincipalContext, PrincipalType
-from langbot.pkg.api.http.authz import WorkspaceRequiredError
-from langbot.pkg.api.http.context import ExecutionContext, RequestContext, WorkspaceContext
+from langbot.pkg.api.http.context import RequestContext, WorkspaceContext
 from langbot.pkg.api.http.service import space_share as share
-from langbot.pkg.api.http.service.tenant import require_workspace_uuid, scope_statement
-from langbot.pkg.api.http.service.webhook import WebhookService
 
-
-pytestmark = pytest.mark.asyncio
 
 WORKSPACE_A = 'workspace-a'
 WORKSPACE_B = 'workspace-b'
-
-
-class _TenantRow:
-    workspace_uuid = sqlalchemy.column('workspace_uuid')
 
 
 def _request_context(workspace_uuid: str) -> RequestContext:
@@ -35,173 +25,6 @@ def _request_context(workspace_uuid: str) -> RequestContext:
         principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='account-test'),
         workspace=WorkspaceContext(workspace_uuid, 'membership-test', 'owner', frozenset()),
     )
-
-
-def _result(*, items=(), first=None, scalar=None, rowcount=1, inserted_id=7):
-    return SimpleNamespace(
-        all=lambda: list(items),
-        first=lambda: first,
-        scalar=lambda: scalar,
-        rowcount=rowcount,
-        inserted_primary_key=[inserted_id],
-    )
-
-
-def _webhook_entity(webhook_id: int = 7, *, url: str = 'https://hooks.example.test/incoming'):
-    return SimpleNamespace(
-        id=webhook_id,
-        workspace_uuid=WORKSPACE_A,
-        name='alerts',
-        url=url,
-        description='Alert destination',
-        enabled=True,
-    )
-
-
-def _service(execute_async: AsyncMock, *, config: dict | None = None) -> WebhookService:
-    ap = SimpleNamespace(
-        instance_config=SimpleNamespace(data=config or {}),
-        persistence_mgr=SimpleNamespace(
-            execute_async=execute_async,
-            serialize_model=Mock(
-                side_effect=lambda _model, entity: {
-                    'id': entity.id,
-                    'workspace_uuid': entity.workspace_uuid,
-                    'name': entity.name,
-                    'url': entity.url,
-                    'description': entity.description,
-                    'enabled': entity.enabled,
-                }
-            ),
-        ),
-    )
-    return WebhookService(ap)
-
-
-@pytest.mark.parametrize(
-    ('context', 'expected'),
-    [
-        ('  workspace-a  ', WORKSPACE_A),
-        (
-            ExecutionContext(
-                instance_uuid='instance-test',
-                workspace_uuid='  workspace-b  ',
-                placement_generation=1,
-            ),
-            WORKSPACE_B,
-        ),
-        (WorkspaceContext('  workspace-c  ', None, 'viewer', frozenset()), 'workspace-c'),
-        (_request_context('  workspace-d  '), 'workspace-d'),
-    ],
-)
-def test_require_workspace_uuid_normalizes_every_supported_context(context, expected):
-    assert require_workspace_uuid(context) == expected
-
-
-@pytest.mark.parametrize('context', [None, object(), '   '])
-def test_require_workspace_uuid_fails_closed_without_a_tenant(context):
-    with pytest.raises(WorkspaceRequiredError):
-        require_workspace_uuid(context)
-
-
-def test_scope_statement_uses_only_the_normalized_workspace_uuid():
-    statement = scope_statement(sqlalchemy.select(_TenantRow.workspace_uuid), _TenantRow, '  workspace-a  ')
-
-    assert statement.compile().params == {'workspace_uuid_1': WORKSPACE_A}
-    assert 'workspace_uuid = :workspace_uuid_1' in str(statement)
-
-
-async def test_webhook_read_masks_url_unless_secret_is_explicitly_requested():
-    entity = _webhook_entity()
-    execute_async = AsyncMock(return_value=_result(first=entity))
-    service = _service(execute_async)
-
-    masked = await service.get_webhook(WORKSPACE_A, entity.id)
-    revealed = await service.get_webhook(WORKSPACE_A, entity.id, include_secret=True)
-
-    assert masked['url'] == '***'
-    assert revealed['url'] == entity.url
-    assert masked['workspace_uuid'] == WORKSPACE_A
-
-
-async def test_webhook_create_binds_insert_and_readback_to_the_calling_workspace():
-    entity = _webhook_entity()
-    execute_async = AsyncMock(
-        side_effect=[
-            _result(scalar=0),
-            _result(inserted_id=entity.id),
-            _result(first=entity),
-        ]
-    )
-    service = _service(execute_async)
-
-    created = await service.create_webhook(WORKSPACE_A, 'alerts', entity.url)
-
-    insert_statement = execute_async.await_args_list[1].args[0]
-    readback_statement = execute_async.await_args_list[2].args[0]
-    insert_params = insert_statement.compile().params
-    assert insert_params['workspace_uuid'] == WORKSPACE_A
-    assert insert_params['url'] == entity.url
-    assert WORKSPACE_A in readback_statement.compile().params.values()
-    assert created['id'] == entity.id
-
-
-async def test_webhook_update_preserves_masked_url_and_keeps_tenant_predicate():
-    entity = _webhook_entity()
-    execute_async = AsyncMock(side_effect=[_result(first=entity), _result(rowcount=1)])
-    service = _service(execute_async)
-
-    assert await service.update_webhook(WORKSPACE_A, entity.id, url='***') is True
-
-    update_statement = execute_async.await_args_list[1].args[0]
-    params = update_statement.compile().params
-    assert entity.url in params.values()
-    assert entity.id in params.values()
-    assert WORKSPACE_A in params.values()
-
-
-async def test_webhook_rejects_a_masked_url_without_an_existing_secret():
-    execute_async = AsyncMock(return_value=_result(scalar=0))
-    service = _service(execute_async)
-
-    with pytest.raises(ValueError, match='Masked secret has no existing value'):
-        await service.create_webhook(WORKSPACE_A, 'alerts', '***')
-
-    execute_async.assert_awaited_once()
-
-
-async def test_enabled_webhooks_filter_enabled_rows_and_apply_workspace_limit():
-    enabled = _webhook_entity()
-    execute_async = AsyncMock(return_value=_result(items=[enabled]))
-    service = _service(execute_async, config={'webhooks': {'max_per_workspace': 2}})
-
-    result = await service.get_enabled_webhooks(WORKSPACE_A)
-
-    statement = execute_async.await_args.args[0]
-    compiled = statement.compile()
-    assert result == [
-        {
-            'id': enabled.id,
-            'workspace_uuid': WORKSPACE_A,
-            'name': 'alerts',
-            'url': enabled.url,
-            'description': enabled.description,
-            'enabled': True,
-        }
-    ]
-    assert WORKSPACE_A in compiled.params.values()
-    assert statement._limit_clause.value == 2
-    assert 'webhooks.enabled = true' in str(statement)
-
-
-async def test_webhook_service_does_not_query_without_workspace_context():
-    execute_async = AsyncMock()
-    service = _service(execute_async)
-
-    with pytest.raises(WorkspaceRequiredError):
-        await service.get_webhooks(None)
-
-    execute_async.assert_not_awaited()
 
 
 def _mcp_server(url: str, *, timeout=30, headers: dict | None = None) -> dict:

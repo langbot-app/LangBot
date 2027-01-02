@@ -11,7 +11,7 @@ from quart.datastructures import FileStorage
 
 from langbot.pkg.api.mcp.context import bind_request_context, reset_request_context
 from langbot.pkg.api.mcp.server import LangBotMCPServer
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401 -- pytest fixture
     persistence_case,  # noqa: F401 -- fixture dependency
     replicas,  # noqa: F401

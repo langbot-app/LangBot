@@ -56,7 +56,6 @@ def test_live_model_understands_artifact_body_after_tool_transport(
             ap,
             requester,
             model_name=model,
-            abilities=['func_call', 'vision', 'pdf_input'],
             ephemeral_token=key,
         )
         execution = await ap.plugin_connector._current_execution_context()

@@ -338,6 +338,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     )
                 except (WorkspaceRequiredError, WorkspaceNotFoundError):
                     self.ap.logger.warning(f'Skipping stale RAG upload cleanup for file {file.uuid}')
+                except Exception as exc:
+                    # Retention can retry cleanup. Preserve the already committed ingestion outcome.
+                    self.ap.logger.warning('RAG upload cleanup failed for file %s (%s)', file.uuid, type(exc).__name__)
 
     async def _set_file_status(
         self,
@@ -1773,10 +1776,10 @@ class RAGManager:
         async with self.ap.persistence_mgr.tenant_uow(workspace_uuid):
             execution_context = await self._to_execution_context(context)
             runtime = self.knowledge_bases.get((execution_context.workspace_uuid, kb_uuid))
-            if not runtime or not runtime._supports_markdown_index():
-                return runtime
-            # Other Core processes may have saved settings or completed an index
-            # transition. Keep the captured runtime intact for in-flight work.
+            if runtime is None:
+                return None
+            # A peer Core can edit, delete, or restore a draft with any engine.
+            # Keep the captured runtime intact for searches already admitted.
             kb = persistence_rag.KnowledgeBase
             row = (
                 await self.ap.persistence_mgr.execute_async(
@@ -1785,7 +1788,7 @@ class RAGManager:
                     )
                 )
             ).first()
-        if row is None:
+        if row is None or row.initialized is False:
             return None
         prior = runtime.knowledge_base_entity
         if (

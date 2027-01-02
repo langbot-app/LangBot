@@ -17,7 +17,7 @@ from tests.daily.semantic import semantic_examples
 from tests.daily.semantic.guidance import Step, guided
 from tests.daily.semantic.retry_session import Chat
 from tests.daily.semantic.storage import storage
-from tests.unit_tests.agent.test_orchestrator_integration import TEST_CONTEXT, make_query
+from tests.unit_tests.agent.orchestrator_helpers import TEST_CONTEXT, make_query
 
 pytestmark = pytest.mark.daily_semantic
 USERS = ('alice', 'alice_2')

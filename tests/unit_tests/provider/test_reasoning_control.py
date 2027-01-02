@@ -17,7 +17,6 @@ def _runtime_model(
     request: LiteLLMRequester,
     level: str = 'provider_default',
     name: str = 'reasoning-model',
-    abilities: list[str] | None = None,
     requester_name: str | None = None,
 ) -> requester.RuntimeLLMModel:
     execution_context = ExecutionContext(
@@ -30,7 +29,6 @@ def _runtime_model(
         uuid='reasoning-model',
         name=name,
         provider_uuid='provider-test',
-        abilities=abilities if abilities is not None else ['reasoning'],
         reasoning_config={'level': level},
         extra_args={},
     )
@@ -65,18 +63,14 @@ def test_reasoning_config_normalization_and_conflicts():
     assert reasoning.normalize_reasoning_config({}) == {'level': 'provider_default'}
     assert reasoning.validate_reasoning_config(
         {'level': 'high'},
-        ['reasoning'],
         {},
     ) == {'level': 'high'}
 
     with pytest.raises(ValueError, match='Unsupported reasoning level'):
         reasoning.normalize_reasoning_config({'level': 'turbo'})
-    with pytest.raises(ValueError, match='reasoning ability'):
-        reasoning.validate_reasoning_config({'level': 'low'}, [], {})
     with pytest.raises(ValueError, match='extra_body.thinking_budget'):
         reasoning.validate_reasoning_config(
             {'level': 'low'},
-            ['reasoning'],
             {'extra_body': {'thinking_budget': 1024}},
         )
     assert reasoning.find_reasoning_arg_conflicts(
@@ -87,16 +81,16 @@ def test_reasoning_config_normalization_and_conflicts():
     ) == ['enable_thinking', 'extra_body.reasoning_effort']
 
 
-def test_manual_reasoning_model_without_known_protocol_stays_conservative(monkeypatch):
+def test_reasoning_model_without_known_protocol_stays_conservative(monkeypatch):
     request = _requester()
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
     capabilities = request.get_reasoning_capabilities(_runtime_model(request))
 
     assert capabilities == {
-        'supported': True,
+        'supported': False,
         'levels': ['provider_default'],
-        'source': 'manual',
+        'source': 'unknown',
     }
 
 
@@ -104,9 +98,7 @@ def test_openai_protocol_does_not_mark_unknown_models_as_reasoning(monkeypatch):
     request = _requester('openai', 'openai-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    capabilities = request.get_reasoning_capabilities(
-        _runtime_model(request, name='future-reasoning-model', abilities=[])
-    )
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name='future-reasoning-model'))
 
     assert capabilities == {
         'supported': False,
@@ -119,7 +111,7 @@ def test_unknown_unmarked_model_without_provider_stays_safe(monkeypatch):
     request = _requester()
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name='unknown-model', abilities=[]))
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name='unknown-model'))
 
     assert capabilities == {
         'supported': False,
@@ -132,7 +124,7 @@ def test_mimo_exposes_off_on_without_fake_effort_levels(monkeypatch):
     request = _requester('openai', 'mimo-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name='mimo-v2.5', abilities=[]))
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name='mimo-v2.5'))
 
     assert capabilities == {
         'supported': True,
@@ -191,7 +183,7 @@ def test_anthropic_adaptive_and_always_on_profiles(monkeypatch):
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
     monkeypatch.setattr(request, '_safe_model_info', lambda _: {})
 
-    adaptive = request.get_reasoning_capabilities(_runtime_model(request, name='claude-sonnet-4-6', abilities=[]))
+    adaptive = request.get_reasoning_capabilities(_runtime_model(request, name='claude-sonnet-4-6'))
     assert adaptive['levels'] == [
         'provider_default',
         'disabled',
@@ -202,10 +194,10 @@ def test_anthropic_adaptive_and_always_on_profiles(monkeypatch):
         'max',
     ]
 
-    always_on = request.get_reasoning_capabilities(_runtime_model(request, name='claude-fable-5', abilities=[]))
+    always_on = request.get_reasoning_capabilities(_runtime_model(request, name='claude-fable-5'))
     assert 'disabled' not in always_on['levels']
 
-    legacy = request.get_reasoning_capabilities(_runtime_model(request, name='claude-3-5-sonnet', abilities=[]))
+    legacy = request.get_reasoning_capabilities(_runtime_model(request, name='claude-3-5-sonnet'))
     assert legacy['levels'] == ['provider_default', 'low', 'medium', 'high']
 
 
@@ -235,13 +227,20 @@ def test_deepseek_profiles_match_model_generation(monkeypatch):
     request = _requester('deepseek', 'deepseek-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    assert request.get_reasoning_capabilities(_runtime_model(request, name='deepseek-v4-flash', abilities=[]))[
-        'levels'
-    ] == ['provider_default', 'disabled', 'low', 'high', 'xhigh', 'max']
-    assert request.get_reasoning_capabilities(_runtime_model(request, name='deepseek-chat', abilities=[]))[
-        'levels'
-    ] == ['provider_default', 'disabled', 'enabled']
-    assert request.get_reasoning_capabilities(_runtime_model(request, name='deepseek-r1', abilities=[]))['levels'] == [
+    assert request.get_reasoning_capabilities(_runtime_model(request, name='deepseek-v4-flash'))['levels'] == [
+        'provider_default',
+        'disabled',
+        'low',
+        'high',
+        'xhigh',
+        'max',
+    ]
+    assert request.get_reasoning_capabilities(_runtime_model(request, name='deepseek-chat'))['levels'] == [
+        'provider_default',
+        'disabled',
+        'enabled',
+    ]
+    assert request.get_reasoning_capabilities(_runtime_model(request, name='deepseek-r1'))['levels'] == [
         'provider_default'
     ]
 
@@ -259,7 +258,7 @@ def test_kimi_profiles(model_name, expected_levels, monkeypatch):
     request = _requester('openai', 'moonshot-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name=model_name, abilities=[]))
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name=model_name))
 
     assert capabilities['levels'] == expected_levels
 
@@ -268,10 +267,8 @@ def test_qwen_mixed_and_dedicated_thinking_profiles(monkeypatch):
     request = _requester('openai', 'bailian-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    mixed = request.get_reasoning_capabilities(_runtime_model(request, name='qwen-plus', abilities=[]))
-    dedicated = request.get_reasoning_capabilities(
-        _runtime_model(request, name='qwen3-235b-a22b-thinking-2507', abilities=[])
-    )
+    mixed = request.get_reasoning_capabilities(_runtime_model(request, name='qwen-plus'))
+    dedicated = request.get_reasoning_capabilities(_runtime_model(request, name='qwen3-235b-a22b-thinking-2507'))
 
     assert mixed['levels'] == ['provider_default', 'disabled', 'enabled']
     assert dedicated['levels'] == ['provider_default', 'low', 'medium', 'high']
@@ -281,8 +278,8 @@ def test_qwen3_exposes_budget_based_reasoning_levels(monkeypatch):
     request = _requester('openai', 'bailian-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    mixed = request.get_reasoning_capabilities(_runtime_model(request, name='qwen3.8-max', abilities=[]))
-    dedicated = request.get_reasoning_capabilities(_runtime_model(request, name='qwen3.7-max-preview', abilities=[]))
+    mixed = request.get_reasoning_capabilities(_runtime_model(request, name='qwen3.8-max'))
+    dedicated = request.get_reasoning_capabilities(_runtime_model(request, name='qwen3.7-max-preview'))
 
     assert mixed['levels'] == ['provider_default', 'disabled', 'low', 'medium', 'high']
     assert mixed['legacy_levels'] == ['enabled']
@@ -319,7 +316,7 @@ def test_qwen_dedicated_thinking_release_models_are_not_toggleable(model_name, m
     request = _requester('openai', 'bailian-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name=model_name, abilities=[]))
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name=model_name))
 
     assert capabilities['levels'] == ['provider_default', 'low', 'medium', 'high']
 
@@ -337,7 +334,7 @@ def test_bailian_kimi_profiles_use_kimi_model_rules(model_name, expected_levels,
     request = _requester('openai', 'bailian-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name=model_name, abilities=[]))
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name=model_name))
 
     assert capabilities['levels'] == expected_levels
 
@@ -355,9 +352,7 @@ def test_doubao_exposes_documented_effort_range(monkeypatch):
     request = _requester('openai', 'doubao-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    capabilities = request.get_reasoning_capabilities(
-        _runtime_model(request, name='doubao-seed-2-1-pro-260628', abilities=[])
-    )
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name='doubao-seed-2-1-pro-260628'))
 
     assert capabilities['levels'] == ['provider_default', 'disabled', 'low', 'medium', 'high']
 
@@ -382,7 +377,7 @@ def test_new_api_infers_upstream_protocol_from_model_name(model_name, expected_l
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
     monkeypatch.setattr(request, '_safe_model_info', lambda _: {})
 
-    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name=model_name, abilities=[]))
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name=model_name))
 
     assert capabilities['levels'] == expected_levels
 
@@ -400,31 +395,81 @@ def test_new_api_infers_upstream_protocol_from_model_name(model_name, expected_l
         ('openai', 'new-api-chat-completions', 'deepseek-v4-flash'),
     ],
 )
-def test_scanned_known_models_gain_reasoning_ability(provider, requester_name, model_name, monkeypatch):
+def test_scanned_known_models_omit_model_flags(provider, requester_name, model_name, monkeypatch):
     request = _requester(provider, requester_name)
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
-    monkeypatch.setattr(request, '_supports_function_calling', lambda _: False)
-    monkeypatch.setattr(request, '_supports_vision', lambda _: False)
     monkeypatch.setattr(request, '_safe_context_length', lambda _: None)
 
     scanned = request._enrich_scanned_model(model_name)
 
-    assert scanned['abilities'] == ['reasoning']
+    assert 'abilities' not in scanned
 
 
 def test_new_api_unknown_alias_stays_conservative(monkeypatch):
     request = _requester('openai', 'new-api-chat-completions')
     monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
 
-    capabilities = request.get_reasoning_capabilities(
-        _runtime_model(request, name='company-internal-alias', abilities=[])
-    )
+    capabilities = request.get_reasoning_capabilities(_runtime_model(request, name='company-internal-alias'))
 
     assert capabilities == {
         'supported': False,
         'levels': ['provider_default'],
         'source': 'unknown',
     }
+
+
+@pytest.mark.asyncio
+async def test_retry_uses_one_reasoning_policy_and_next_call_rechecks_the_provider(monkeypatch):
+    request = _requester('openai')
+    model = _runtime_model(request, name='gpt-5')
+    model.provider = requester.RuntimeProvider(
+        model.execution_context, model.provider.provider_entity, model.provider.token_mgr, request
+    )
+    model.provider.token_mgr.get_token = lambda: 'fixture'
+    levels = ['provider_default', 'high']
+    monkeypatch.setattr(request, 'get_reasoning_capabilities', lambda _: {'supported': True, 'levels': levels})
+    sent = []
+
+    async def send(*, model, messages, extra_args, **kwargs):
+        args = await request._build_completion_args(model, messages, extra_args=extra_args)
+        sent.append(args['reasoning_effort'])
+        if len(sent) == 1:
+            levels.remove('high')
+            raise errors.RequesterError('transient', retryable=True)
+        return provider_message.Message(role='assistant', content='ok')
+
+    monkeypatch.setattr(request, 'invoke_llm', send)
+    extra = {'reasoning_config': {'level': 'high'}, 'request_policy': {'retries': 1, 'backoff_base': 0.001}}
+    result = await model.provider.invoke_llm(
+        None, model, [], extra_args=extra, execution_context=model.execution_context
+    )
+    assert result.content == 'ok'
+    with pytest.raises(reasoning.ReasoningConfigError, match='not supported'):
+        await model.provider.invoke_llm(None, model, [], extra_args=extra, execution_context=model.execution_context)
+    assert sent == ['high', 'high']
+    assert model.model_entity.reasoning_config == {'level': 'provider_default'}
+
+
+@pytest.mark.asyncio
+async def test_preserved_legacy_alias_level_has_an_explicit_recovery_path(monkeypatch):
+    request = _requester('openai', 'new-api-chat-completions')
+    monkeypatch.setattr(request, '_supports_reasoning', lambda _: False)
+    model = _runtime_model(request, 'high', name='company-internal-alias')
+    model.provider = requester.RuntimeProvider(
+        model.execution_context, model.provider.provider_entity, model.provider.token_mgr, request
+    )
+
+    with pytest.raises(ValueError, match='company-internal-alias.*set.*provider_default'):
+        await model.provider.invoke_llm(None, model, [], execution_context=model.execution_context)
+    with pytest.raises(ValueError, match='company-internal-alias.*set.*provider_default'):
+        reasoning.model_with_reasoning_level(model, 'high')
+
+    recovered = reasoning.model_with_reasoning_level(model, 'provider_default')
+    request.invoke_llm = AsyncMock(return_value=provider_message.Message(role='assistant', content='ok'))
+    result = await model.provider.invoke_llm(None, recovered, [], execution_context=model.execution_context)
+    assert result.content == 'ok'
+    assert request._build_reasoning_args(recovered) == {}
+    assert model.model_entity.reasoning_config == {'level': 'high'}
 
 
 def test_reasoning_argument_translation(monkeypatch):
@@ -540,7 +585,7 @@ def test_explicit_unsupported_level_raises(monkeypatch):
     monkeypatch.setattr(request, '_safe_model_info', lambda _: {})
 
     with pytest.raises(errors.RequesterError, match='Available levels: provider_default'):
-        request._build_reasoning_args(_runtime_model(request, 'high', abilities=[]))
+        request._build_reasoning_args(_runtime_model(request, 'high'))
 
 
 def test_provider_inference_rejects_levels_outside_conservative_profile(monkeypatch):
@@ -549,7 +594,7 @@ def test_provider_inference_rejects_levels_outside_conservative_profile(monkeypa
     monkeypatch.setattr(request, '_safe_model_info', lambda _: {})
 
     with pytest.raises(errors.RequesterError, match='Available levels: provider_default, low, medium, high'):
-        request._build_reasoning_args(_runtime_model(request, 'xhigh', name='gpt-5', abilities=[]))
+        request._build_reasoning_args(_runtime_model(request, 'xhigh', name='gpt-5'))
 
 
 @pytest.mark.asyncio

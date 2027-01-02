@@ -468,14 +468,18 @@ async def test_box_export_preserves_structured_failure(host, monkeypatch):
     'action,code,status,message',
     [
         ('export_box_files', 'invalid_output', 500, 'Invalid execution error details'),
+        ('register_run_output', 'invalid_output', 500, 'Invalid execution error details'),
         ('steering_pull', 'application_error', 400, 'failed'),
     ],
 )
-async def test_only_box_export_validates_structured_errors(host, monkeypatch, action, code, status, message):
+async def test_file_actions_validate_structured_errors(host, monkeypatch, action, code, status, message):
     stub_run(monkeypatch, run_session(host))
     install_action(host, action, AsyncMock(return_value=ActionResponse.error('failed', data={'error': 'invalid'})))
+    payload = {}
+    if action == 'register_run_output':
+        payload = {'filename': 'result.txt', 'content_base64': 'YQ==', 'upload_id': 'report'}
     with pytest.raises(ApplicationAPIException) as exc:
-        await host.api.invoke(f'execution.{action}', ExecutionAPIContext(host.binding, 'run-a'), {})
+        await host.api.invoke(f'execution.{action}', ExecutionAPIContext(host.binding, 'run-a'), payload)
     error = exc.value.error
     assert (error.code, error.status_code, error.message, error.details) == (code, status, message, None)
 
@@ -817,7 +821,7 @@ async def test_call_tool_serializes_mcp_content_elements(host, monkeypatch, run_
 
 @pytest.mark.asyncio
 async def test_register_run_output_execution_requires_frozen_capability(host, monkeypatch):
-    from langbot.pkg.plugin import box_actions
+    from langbot.pkg.plugin import output_file_actions
 
     query = SimpleNamespace()
     authorization = {'workspace_id': host.binding.workspace_uuid, 'available_apis': {'run_outputs': False}}
@@ -825,7 +829,7 @@ async def test_register_run_output_execution_requires_frozen_capability(host, mo
     stub_run(monkeypatch, session)
     payload = {'filename': 'result.txt', 'mime_type': 'text/plain', 'content_base64': 'YWJj', 'upload_id': 'report'}
     write = AsyncMock(return_value={'file': {'id': 'local-handle'}})
-    monkeypatch.setattr(box_actions, 'register_run_output', write)
+    monkeypatch.setattr(output_file_actions, 'register_run_output', write)
     run = ExecutionAPIContext(host.binding, run_id='owned-run')
     for context in (ExecutionAPIContext(host.binding), run):
         with pytest.raises(ApplicationAPIException):
@@ -835,6 +839,35 @@ async def test_register_run_output_execution_requires_frozen_capability(host, mo
     result = await host.api.invoke('execution.register_run_output', run, payload)
     assert result['file']['id'] == 'local-handle'
     write.assert_awaited_once_with(host.ap, query, 'owned-run', 'result.txt', 'YWJj', 'text/plain', 'report')
+
+
+@pytest.mark.asyncio
+async def test_run_output_action_preserves_structured_limit_error(host, monkeypatch):
+    from langbot.pkg.box.export_errors import export_error
+    from langbot.pkg.plugin import output_file_actions
+
+    session = run_session(host, execution_query=SimpleNamespace())
+    session['authorization']['available_apis'] = {'run_outputs': True}
+    stub_run(monkeypatch, session)
+    monkeypatch.setattr(
+        host.handler, '_require_plugin_action_context', AsyncMock(return_value=(host.binding, host.setting))
+    )
+    failure = export_error('run_bytes', limit=100, actual=101, path='result.txt')
+    monkeypatch.setattr(output_file_actions, 'register_run_output', AsyncMock(side_effect=failure))
+    response = await host.handler._raw_actions['register_run_output'](
+        {'run_id': 'run-a', 'caller_plugin_identity': 'author-a/plugin-a', 'filename': 'result.txt'}
+    )
+    assert response.code != 0 and response.message == str(failure)
+    assert response.data == {'error': failure.error.model_dump(mode='json')}
+    assert response.message.startswith('LANGBOT_EXPORT_V1:')
+    with pytest.raises(ApplicationAPIException) as exc:
+        await host.api.invoke(
+            'execution.register_run_output',
+            ExecutionAPIContext(host.binding, 'run-a'),
+            {'filename': 'result.txt', 'content_base64': 'YQ==', 'upload_id': 'report'},
+        )
+    assert exc.value.error.message == response.message
+    assert exc.value.error.details == response.data
 
 
 @pytest.mark.asyncio

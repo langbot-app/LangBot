@@ -83,6 +83,7 @@ Core supplies the read-only `knowledge` tool to Runners. Document editing requir
 
 With a knowledge base selected, LocalAgent 0.2.24 defaults both **Agent knowledge lookup** (`knowledge-tool-enabled`) and **Automatic knowledge retrieval** (`knowledge-auto-retrieve`) to on. Saved settings take precedence, including an explicit `false`. For on-demand search only, turn off automatic retrieval and leave lookup on. If the model does not search, there are zero searches. Turn both off to disable both paths. Other plugins may recall memories independently.
 Use `knowledge` with `list`, `search` or `read`. Search only selected, authorized bases. Pass one `kb_id` or a non-empty array of distinct `kb_ids`. Check `failed_kb_ids` before treating an empty result as a miss.
+For illustrations, the model first receives captions and temporary references. It can request a preview with `knowledge` using `action=read_figure` and the offered `figure_ref`. The reference expires when the passage leaves the context, the document changes, or the run ends.
 If a `knowledge` search exceeds `max-tool-result-chars`, Core shortens snippets and marks the result as `truncated`. It can omit document names and then lower-ranked hits to make room for source IDs and the list of knowledge bases that failed. Reduce `top_k` or raise the character limit to see more of each hit. If even one source cannot fit, the tool reports a budget error. Below 19 characters, only a generic preview of the error fits the configured preview limit.
 
 ### Configure Reranking (Optional)

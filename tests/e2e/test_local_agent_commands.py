@@ -83,7 +83,7 @@ def test_session_model_and_retry(runner_client, local_agent_api, mock_llm):
         },
     )['uuid']
     primary, _ = [
-        api('POST', 'provider/models/llm', json={'name': name, 'provider_uuid': provider, 'abilities': []})['uuid']
+        api('POST', 'provider/models/llm', json={'name': name, 'provider_uuid': provider})['uuid']
         for name in ('mock-a', 'mock-b')
     ]
     pipeline = api('POST', 'pipelines', json={'name': 'LocalAgent QA'})['uuid']

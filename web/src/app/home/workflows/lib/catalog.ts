@@ -1,6 +1,8 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   AudioLines,
+  ClipboardCheck,
+  SendHorizontal,
   Bot,
   BookOpen,
   Code,
@@ -104,6 +106,37 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
       text: '',
       deliver: 'reply',
     }),
+  },
+  dispatch_agent: {
+    type: 'dispatch_agent',
+    category: 'ai',
+    icon: SendHorizontal,
+    tone: AI,
+    outputs: ['request_id', 'run_id', 'status'],
+    defaults: () => ({
+      target_uuid: '',
+      bot_uuid: '',
+      allowed_chats: '',
+      allowed_senders: '',
+      text: '{{ trigger.text }}',
+      input_files: '',
+      ttl_seconds: 300,
+    }),
+  },
+  agent_receipt: {
+    type: 'agent_receipt',
+    category: 'ai',
+    icon: ClipboardCheck,
+    tone: AI,
+    outputs: [
+      'request_id',
+      'run_id',
+      'status',
+      'output_artifact_ids',
+      'delivery',
+      'message_id',
+    ],
+    defaults: () => ({ dispatch_id: '', action: 'wait', reply_files: '' }),
   },
   tool: {
     type: 'tool',
@@ -367,6 +400,8 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
 export const EDITABLE_TYPES = new Set<WorkflowStepType>([
   'agent',
   'call',
+  'dispatch_agent',
+  'agent_receipt',
   'tool',
   'operation',
   'llm',
@@ -398,6 +433,8 @@ export const EDITABLE_TYPES = new Set<WorkflowStepType>([
 export const PICKER_ORDER: WorkflowStepType[] = [
   'agent',
   'call',
+  'dispatch_agent',
+  'agent_receipt',
   'llm',
   'classify',
   'extract',

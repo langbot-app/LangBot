@@ -86,7 +86,11 @@ async def test_quoted_images_stay_separate_from_current_attachments(monkeypatch)
             {'content_type': 'image/png', 'url': 'https://qq.example/current.png'},
         ]
     )
+    quoted = data['msg_elements'][0]['attachments']
+    quoted[1]['url'] = '//qq.example/two.png'
+    quoted.insert(1, {'content_type': 'image/png', 'url': 42})
     chain = await convert(monkeypatch, data, 'GROUP_MESSAGE_CREATE')
+    assert '[QQ attachment unavailable]' in str(chain[1].origin)
     assert [type(item) for item in chain] == [message.Source, message.Quote, message.File, message.Image, message.Plain]
     assert [item.url for item in chain[1].origin if isinstance(item, message.Image)] == [
         'https://qq.example/one.png',

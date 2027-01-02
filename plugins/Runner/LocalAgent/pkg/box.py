@@ -1,14 +1,12 @@
 """LocalAgent's sandbox policy and explicit file preparation/delivery."""
 
 import asyncio
-import json
 import logging
 from string import Formatter
 
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 
 from .agent_core.types import NonRetryableToolError
-from .messages import render_attachment_references
 from .model_calling import is_deadline_exceeded_error
 
 logger = logging.getLogger(__name__)
@@ -52,11 +50,14 @@ class LocalAgentBox:
     def __init__(self, ctx, api):
         self.ctx = ctx
         self.api = api
+        caps = getattr(getattr(ctx, "context", None), "available_apis", None)
+        # Chat returns Box handles on message.completed even without a platform
+        # reply target. Only private, non-automatic runs stop at registration.
+        self._register_only = getattr(caps, "output_reply", None) is False and not ctx.delivery.automatic_reply
+        self._can_publish = getattr(caps, "output_commit", False) is True
         # Older SDKs and Hosts expose only explicit attachment import.
         planner = getattr(ctx, "planned_box_files", None)
         self.files = planner() if planner else None
-        self.references = render_attachment_references(ctx.input.attachments, self.files) if self.files else None
-        self._has_more = self.references and "next_offset" in json.loads(self.references)
         self.binding = None
         self.file_ids = []
         self._delivered = set()
@@ -70,8 +71,6 @@ class LocalAgentBox:
         names = {"export_box_files"}
         if self.ctx.input.attachments and self.files is None:
             names.add("prepare_box_attachments")
-        if self._has_more:
-            names.add("list_input_attachments")
         return names
 
     def install_tool(self, tools, executor):
@@ -95,6 +94,12 @@ class LocalAgentBox:
             "Export selected absolute sandbox file paths. Validates all files, accepts attachments, "
             "then cleans up selected files. Required for file delivery."
         )
+        if self._register_only:
+            description = (
+                "Register selected absolute sandbox file paths as temporary run files. Does not reply or publish."
+            )
+            if self._can_publish:
+                description += " To publish requested outputs, call langbot_commit_run_files with their returned IDs."
         if self.files is not None and not self.ctx.input.attachments:
             description += f" Write generated files under {self.files.outbox}/ in the first command."
         add(
@@ -112,23 +117,6 @@ class LocalAgentBox:
                 {"type": "object", "properties": {}},
                 self.prepare_attachments,
             )
-        if "list_input_attachments" in self.tool_names:
-            add(
-                "list_input_attachments",
-                "List the next page of input references and sandbox paths without opening a Box.",
-                {
-                    "type": "object",
-                    "properties": {"next_offset": {"type": "integer", "minimum": 0}},
-                    "required": ["next_offset"],
-                },
-                self.list_input_attachments,
-            )
-
-    async def list_input_attachments(self, next_offset):
-        attachments = self.ctx.input.attachments
-        if type(next_offset) is not int or not 0 <= next_offset < len(attachments):
-            raise ValueError("Invalid input attachment offset")
-        return json.loads(render_attachment_references(attachments, self.files, offset=next_offset))
 
     async def export_files(self, paths):
         # Parallel tool calls share this run's delivery state.
@@ -144,6 +132,11 @@ class LocalAgentBox:
                 if exc.error.code == "box.export.invalid_response":
                     raise NonRetryableToolError(exc.error.message) from exc
                 raise
+            if self._register_only:
+                return {
+                    "status": "registered",
+                    "items": [{"id": item.id, "name": item.name, "warning": item.warning} for item in files],
+                }
             ids = [item.id for item in files if item.id not in self._delivered]
             if self.ctx.delivery.automatic_reply:
                 self.file_ids = list(dict.fromkeys(self.file_ids + ids))
@@ -234,6 +227,11 @@ class LocalAgentBox:
         return self._sandbox_result(result, receipt)
 
     def _instructions(self):
+        if self._register_only:
+            text = "Use export_box_files to register selected paths for this run. There is no chat delivery."
+            if self._can_publish:
+                text += " Only when asked to publish, pass selected file IDs to langbot_commit_run_files."
+            return text
         if self.files is not None:
             return "Deliver selected outputs with export_box_files. An input path is not an exported file ID."
         return (

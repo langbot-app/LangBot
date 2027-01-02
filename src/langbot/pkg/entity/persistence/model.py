@@ -69,7 +69,6 @@ class LLMModel(Base):
     )
     name = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
     provider_uuid = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
-    abilities = sqlalchemy.Column(sqlalchemy.JSON, nullable=False, default=[])
     context_length = sqlalchemy.Column(sqlalchemy.Integer, nullable=True)
     reasoning_config = sqlalchemy.Column(
         sqlalchemy.JSON,

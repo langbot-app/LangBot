@@ -22,7 +22,7 @@ from langbot.pkg.workflow.agents import run_agent
 from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
 from langbot_plugin.api.entities.builtin.runner.input import AgentInput
 
-from .test_orchestrator_integration import (
+from .orchestrator_helpers import (
     FakeApplication,
     FakePluginConnector,
     FakeRegistry,

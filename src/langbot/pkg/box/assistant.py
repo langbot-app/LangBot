@@ -23,7 +23,7 @@ from langbot_plugin.entities.io.context import ActionContext
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .backend_policy import workspace_storage
 from .checkpoints import LAST_USED_KEY, WorkspaceCheckpoints
-from .binding import BoxRunContext, BoxScope, SessionHandle
+from .binding import BoxContext, BoxScope, SessionHandle
 from .config import get_assistant_retention_days, get_box_config
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
 from .managed_turn import TurnRenewals
@@ -495,14 +495,18 @@ class AssistantSandbox:
         payload, selection = await self._payload(context)
         execution = ExecutionContext.from_request(context)
         run_id = uuid.uuid4().hex
-        query = BoxRunContext(
+        from ..agent.runner.run_context import RunContext
+
+        query = RunContext(
             run_id=run_id,
             execution_context=execution,
-            assistant=True,
-            backend=selection['backend'],
-            managed_assistant=state.get('ephemeral') is True and selection['backend'] == 'opensandbox',
-            e2b_config=selection['e2b'],
-            limits=selection.get('limits', {}),
+            box=BoxContext(
+                assistant=True,
+                backend=selection['backend'],
+                managed_assistant=state.get('ephemeral') is True and selection['backend'] == 'opensandbox',
+                e2b_config=selection['e2b'],
+                limits=selection.get('limits', {}),
+            ),
         )
         mark_pending = None
         if state.get('managed_workspace_checkpoints') or (
@@ -536,10 +540,10 @@ class AssistantSandbox:
         receipt = SessionHandle.from_session(BoxScope.for_run(execution, query, None), item)
         if mark_pending:
             await mark_pending(receipt.generation)
-        query.receipts[receipt.session_id] = receipt
+        query.box.receipts[receipt.session_id] = receipt
         await service.bind(execution, query, run_id, item['session_id'], durable=durable)
         if durable:
-            query.binding.spec.update(durable_workspace=durable, workspace_quota_mb=item['workspace_quota_mb'])
+            query.box.binding.spec.update(durable_workspace=durable, workspace_quota_mb=item['workspace_quota_mb'])
         return query
 
 

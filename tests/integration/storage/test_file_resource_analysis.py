@@ -7,7 +7,7 @@ from langbot.pkg.api.http.service.maintenance import MaintenanceService
 from tests.integration.skill.test_persistent_skill_replicas import _data
 from tests.integration.storage.test_artifact_input_costs import _statements
 from tests.integration.storage.test_artifact_run_outputs import _start_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401

@@ -56,7 +56,7 @@ Authentication, invalid-request and exhausted-quota failures are not retried. Re
 
 ## Reasoning budgets
 
-For LiteLLM-backed models, `count_tokens` counts input messages and tools independently of generation reasoning capability checks. A supported reasoning level and the reasoning ability are still required when generating a response. A successful count does not validate generation settings.
+LiteLLM counts messages and tools with `count_tokens`. Generation separately validates the requested reasoning level against provider support.
 
 The Runner-only method `ctx.api.count_tokens_with_suffix` checks whether new messages fit a token budget. It requires the model’s existing `count_tokens` permission.
 

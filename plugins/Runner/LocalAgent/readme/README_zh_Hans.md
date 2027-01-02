@@ -74,6 +74,10 @@ Local Agent 不按固定对话轮数截断历史，而是按最终 provider 消�
 
 ## 工具与大结果
 
+关闭 Box 后仍可用 `langbot_read_input_attachment` 按引用读取本轮获准的附件。附件列表一页放不下时，模型可将 `next_offset` 传给 `list_input_attachments` 继续查看。翻页只列出附件信息，不下载文件，也不启动沙箱。
+
+支持分项授权的 Core 和 SDK 可在没有 Box 时提供 `langbot_read_run_file`。若本轮允许显式回复，使用 `langbot_reply_files` 发送已登记文件。私有委派没有会话回复目标时，`export_box_files` 仅登记文件。获得发布权限且任务明确要求时，用 `langbot_commit_run_files` 选择要交给调用方的文件 ID。接收方由 Core 确定，结果不明时请先核对回执。
+
 工具调用通过 Host 授权列表执行。过大的工具结果只向模型提供有界预览；工具明确返回的路径、URL 或其他外部引用会被保留。工具可返回顶层 `terminate: true`，当同批所有工具结果都请求终止时，Local Agent 会跳过额外模型调用并结束当前运行。
 
 ## 技能支持
@@ -134,4 +138,4 @@ SDK 支持的结构化提示词内容与消息元数据会保留；无效内容�
 
 ## Box 沙箱
 
-`box-enabled` 控制是否使用沙箱。`box-session-id-template` 默认 `{launcher_type}_{launcher_id}` 按聊天复用，使用 `{global}` 可在工作区共享，也支持 `{sender_id}`、`{bot_id}`、`{run_id}` 和请求变量。只读附件不会打开 Box。执行命令时直接使用 Host 提供的完整路径，按需导入引用的附件并创建本轮 outbox。调用 `export_box_files` 交付选中的文件。
+`box-enabled` 控制是否使用沙箱。`box-session-id-template` 默认 `{launcher_type}_{launcher_id}` 按聊天复用，使用 `{global}` 可在工作区共享，也支持 `{sender_id}`、`{bot_id}`、`{run_id}` 和请求变量。只读附件不会打开 Box。执行命令时直接使用 Host 提供的完整路径，按需导入引用的附件并创建本轮 outbox。在有会话回复权限时调用 `export_box_files` 交付选中的文件。

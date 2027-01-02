@@ -56,13 +56,10 @@ class PluginRuntime:
 @pytest.fixture
 def stage():
     async def lookup(context, model_uuid):
-        abilities = {'test-model-uuid': ['func_call'], 'vision': ['vision'], 'text': []}
-        if model_uuid not in abilities:
+        if model_uuid not in {'test-model-uuid', 'vision', 'text'}:
             raise ValueError('Unknown model')
         provider = ModelProvider(uuid='offline', workspace_uuid='test-workspace')
-        model = LLMModel(
-            uuid=model_uuid, workspace_uuid='test-workspace', provider_uuid='offline', abilities=abilities[model_uuid]
-        )
+        model = LLMModel(uuid=model_uuid, workspace_uuid='test-workspace', provider_uuid='offline')
         return RuntimeLLMModel(context, model, RuntimeProvider(context, provider, token_mgr=None, requester=None))
 
     async def tools(context, bound_plugins, bound_mcp_servers, **kwargs):
@@ -220,7 +217,19 @@ async def test_runner_grants_only_available_models_in_fallback_order(stage):
     assert policy.allowed_model_uuids == ['test-model-uuid', 'vision', 'text']
 
 
-async def test_tool_capable_primary_grants_only_the_selected_implementation(stage):
+async def test_history_projection_preserves_text_and_does_not_mutate_the_original(stage):
+    first = await process(stage, text_query('hello'))
+    text = ContentElement.from_text('question')
+    image = ContentElement.from_image_base64('data:image/png;base64,AAAA')
+    original = Message(role='user', content=[text, image])
+    first.session.using_conversation.messages.append(original)
+
+    follow_up = await process(stage, text_query('again'))
+    assert follow_up.messages[0].content == [text]
+    assert original.content == [text, image]
+
+
+async def test_primary_grants_only_the_selected_implementation(stage):
     query = text_query('hello')
     config = query.pipeline_config['ai']['runner_config'][RUNNER_ID]
     config['enable-all-tools'] = False

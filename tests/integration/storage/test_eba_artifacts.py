@@ -20,7 +20,7 @@ from langbot.pkg.utils.execution_lease import host_execution_lease
 from tests.integration.storage.test_artifact_management import _key_manager, _pins
 from tests.integration.storage.test_artifact_run_inputs import _run_context
 from tests.integration.storage.test_artifact_run_outputs import _create, _end_run, _start_run
-from tests.integration.storage.test_artifacts import artifact_replicas, persistence_case, replicas  # noqa: F401
+from tests.integration.storage.artifact_helpers import artifact_replicas, persistence_case, replicas  # noqa: F401
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]

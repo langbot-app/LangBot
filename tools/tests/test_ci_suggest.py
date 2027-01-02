@@ -69,6 +69,8 @@ class SuggestTests(unittest.TestCase):
             ('handoff.py', 'test_event_handoff.py'),
             ('run_ledger_store.py', 'test_handoff_ledger.py'),
             ('output_files.py', 'test_register_run_output.py'),
+            ('run_context.py', 'test_register_run_output.py'),
+            ('run_context.py', 'test_run_input_snapshot.py'),
         ):
             checks = suggest(['src/langbot/pkg/agent/runner/' + source])
             self.assertTrue({'box', 'persistence', 'permissions'}.issubset(checks['lanes']))
@@ -76,6 +78,14 @@ class SuggestTests(unittest.TestCase):
         checks = suggest(['sdk/src/langbot_plugin/box/file_batches.py'])
         for target in ('test_file_batches.py', 'test_network_file_plugin_runtime.py'):
             self.assertTrue(any(target in item['command'] for item in checks['commands']))
+
+    def test_run_file_actions_select_storage_contracts(self):
+        for source in (
+            'src/langbot/pkg/plugin/output_file_actions.py',
+            'sdk/src/langbot_plugin/api/proxies/runner/outputs.py',
+        ):
+            checks = suggest([source])
+            self.assertTrue(any('test_register_run_output.py' in item['command'] for item in checks['commands']))
 
     def test_plugin_delegation_runs_without_an_official_consumer(self):
         for source in ('assignment.py', 'delegation.py'):
@@ -92,6 +102,23 @@ class SuggestTests(unittest.TestCase):
             self.assertIn('tests/e2e/test_agent_team_delegation.py', commands)
             self.assertIn('agent_team_journey', commands)
 
+    def test_public_files_exercise_an_installed_runner_without_sandbox_or_cli(self):
+        target = 'tests/e2e/test_runner_public_files.py'
+        for source in (
+            target,
+            'tests/e2e/utils/public_file_runner.py',
+            'sdk/src/langbot_plugin/api/agent_tools/run_files.py',
+            'sdk/src/langbot_plugin/api/definition/components/runner/runner.py',
+            'src/langbot/pkg/agent/runner/output_files.py',
+            'src/langbot/pkg/agent/runner/platform_tools.py',
+            'src/langbot/pkg/agent/runner/runtime_files.py',
+            'src/langbot/pkg/plugin/handler.py',
+        ):
+            with self.subTest(path=source):
+                checks = suggest([source])
+                commands = [shlex.split(item['command']) for item in checks['commands'] if target in item['command']]
+                self.assertEqual([args[-3:] for args in commands], [[target, '--required-suite', 'runner_files']])
+
     def test_checkpoint_paths_select_storage_and_runtime(self):
         for source in (
             'src/langbot/pkg/api/application/assistant_operations.py',
@@ -106,6 +133,53 @@ class SuggestTests(unittest.TestCase):
             self.assertIn('tests/box/test_managed_workspace_checkpoint.py', commands)
             self.assertIn('--extra opensandbox', ' '.join(plan['notes']))
             self.assertIn('LANGBOT_TEST_WORKSPACE_CHECKPOINT=1', ' '.join(plan['notes']))
+
+    def test_edge_runtime_crosses_api_and_runner_without_a_paired_binary_in_the_fast_suite(self):
+        from tools.ci_core_tests import select_core_tests
+
+        gateway = 'tests/integration/api/test_runtime_gateway.py'
+        operations = 'tests/unit_tests/agent/test_runtime_operations.py'
+        paired = 'tests/e2e/test_lbctl_runtime.py'
+        knowledge = 'tests/e2e/test_lbctl_knowledge.py'
+        files = 'tests/e2e/test_runtime_file_delivery.py'
+        release = 'tests/unit_tests/agent/test_harness_release.py'
+        for path in (
+            'src/langbot/pkg/agent/runner/runtime_gateway.py',
+            'src/langbot/pkg/api/http/controller/groups/runtimes.py',
+            'src/langbot/pkg/api/application/runtime_operations.py',
+            gateway,
+            operations,
+            paired,
+            knowledge,
+            files,
+            'tests/e2e/utils/file_acp_peer.py',
+            'tests/e2e/utils/codex_order_app_server.py',
+            release,
+            'scripts/build/sign_runtime_harnesses.py',
+            'src/langbot/pkg/entity/runtime_harness.py',
+        ):
+            with self.subTest(path=path):
+                result = suggest([path])
+                self.assertTrue({'core', 'permissions', 'frontend', 'persistence', 'box'} <= set(result['lanes']))
+                unit, integration = select_core_tests([path], False, ROOT)
+                self.assertTrue(any(Path(operations).is_relative_to(root) for root in unit))
+                self.assertTrue(any(Path(gateway).is_relative_to(root) for root in integration))
+                self.assertNotIn(paired, unit + integration)
+                self.assertNotIn(knowledge, unit + integration)
+                self.assertNotIn(files, unit + integration)
+                self.assertTrue(any(Path(release).is_relative_to(root) for root in unit))
+                self.assertTrue(
+                    any(
+                        knowledge in c['command'] and files in c['command'] and 'WHEELHOUSE' in c['reason']
+                        for c in result['commands']
+                    )
+                )
+                commands = [c for c in result['commands'] if paired in c['command']]
+                self.assertEqual(len(commands), 1)
+                self.assertIn('LANGBOT_TEST_LBCTL', commands[0]['reason'])
+        mixed = suggest([gateway, paired, operations, 'tests/unit_tests/agent/test_id.py'])
+        focused = next(c for c in mixed['commands'] if c['reason'] == 'Changed tests and same-name unit tests.')
+        self.assertEqual(shlex.split(focused['command'])[6:], ['tests/unit_tests/agent/test_id.py'])
 
     def test_removed_test_broadens_selection_without_suggesting_a_missing_file(self):
         removed = 'tests/unit_tests/agent/test_removed.py'

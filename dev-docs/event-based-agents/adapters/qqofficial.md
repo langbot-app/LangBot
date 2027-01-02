@@ -90,7 +90,8 @@ regression coverage, not a claim of a fresh live QQ probe of the whole upstream 
 | `Voice`, `File`, mixed chain | unit | Audio and QQ `voice` become Voice. Documents, QQ `file` and videos become File. Unsupported or invalid entries produce a visible placeholder. |
 | `Unknown` | unit | Empty native payloads become `Unknown`. |
 | `Face` | unit | Recognized QQ face tags remain structured in the message chain. |
-| `Quote`, `Forward` | blocked | Live endpoint behavior still needs verification. |
+| `Quote` | unit | Quoted text and images stay in the quote, separate from the current message's attachments. |
+| `Forward` | blocked | Live endpoint behavior still needs verification. |
 
 The [QQ message schema](https://github.com/tencent-connect/bot-docs/blob/645787a45937e5d9c4f0f61afefdffde0f38696e/docs/develop/api-v2/server-inter/message/send-receive/event.md#L42-L61) defines an attachment array. The [official SDK](https://github.com/tencent-connect/qqbot-nodejs/blob/5763781b09a1b85fd688d6e7cb9ec5d6fcaadae5/src/protocol/gateway/event-dispatcher.ts#L281-L305) forwards it for both group events.
 `test_mixed_attachments_reach_runner_in_order` replays C2C, full-group and group-mention messages over both transports and reads each Runner reference out of order with simulated media. Which combinations and counts real QQ clients deliver still need live verification.

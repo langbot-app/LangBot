@@ -133,13 +133,6 @@ def plan(kind, row, bots, bases, grants, snapshot, report):
         if not all(hooks.values()):
             issues.append(path + ': split conflicting routes before cutover')
             return
-        # With fallback models a tool can be present even if the primary never used tools.
-        model = options.get('model')
-        if isinstance(model, dict) and model.get('fallbacks'):
-            hints = {m['model_id']: m.get('_context', {}) for m in resources.get('models', [])}
-            if hints.get(model.get('primary'), {}).get('supports_tools') is not True:
-                issues.append(path + ': verify fallback-only tool availability')
-                return
         options['knowledge-auto-retrieve'] = False
     info['target'] = 'mixed' if options.get('knowledge-auto-retrieve', True) else 'on-demand'
     for owner, key in ((config, 'allowed_tools'), (options, 'tools')):

@@ -17,7 +17,7 @@ from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.persistence import write_admission
 from langbot.pkg.utils import execution_lease
 from langbot.pkg.persistence.write_admission import PersistenceWriteTimeoutError, persistence_write_deadline
-from tests.unit_tests.agent.test_orchestrator_integration import (
+from tests.unit_tests.agent.orchestrator_helpers import (
     FakeApplication,
     FakePluginConnector,
     FakeRegistry,

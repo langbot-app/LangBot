@@ -24,9 +24,9 @@ from langbot_plugin.box.start_recovery import StartProbeResult
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.box.binding import BoxScope, SessionHandle, run_context
+from langbot.pkg.agent.runner.run_context import run_context
+from langbot.pkg.box.binding import BoxScope, RunBoxBinding, SessionHandle
 from langbot.pkg.box.service import BoxService
-from langbot.pkg.box.binding import RunBoxBinding
 
 _UTC = dt.timezone.utc
 BOX_CONTEXT = ExecutionContext(
@@ -292,7 +292,7 @@ def bind_run(state, binding):
     from langbot.pkg.agent.runner.output_files import outputs_for
 
     outputs_for(state, run_id=binding.run_id, create=True)
-    state.binding = binding
+    state.ensure_box().binding = binding
     return state
 
 

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import base64
+import logging
 import os
-import tempfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -11,21 +10,14 @@ import pytest
 
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 
-from langbot.pkg.box.binding import BoxRunContext, run_context
-from tests.utils.box import bind_run, make_binding
+from langbot.pkg.agent.runner.run_context import run_context
+from tests.utils.box import BOX_CONTEXT as _CONTEXT, bind_run, make_binding, make_query as _make_query
 from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
 from langbot_plugin.box import file_operations
 from langbot_plugin.box.file_rpc import operation_result
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus
 from langbot.pkg.provider.tools.toolmgr import ToolManager
-from langbot.pkg.api.http.context import ExecutionContext
-
-
-_CONTEXT = ExecutionContext(
-    instance_uuid='instance-a',
-    workspace_uuid='workspace-a',
-    placement_generation=1,
-)
+from tests.unit_tests.provider.box_files import mounted_loader
 
 
 class StubLoader:
@@ -272,155 +264,74 @@ async def test_native_tool_loader_rechecks_admission_at_the_final_invoke_boundar
 # ── read/write/edit file tool tests ─────────────────────────────
 
 
-def _make_loader_with_workspace(tmpdir: str) -> tuple[NativeToolLoader, Mock]:
-    logger = Mock()
-    assert '/workspace' not in tmpdir
+async def test_write_read_and_list_keep_logical_paths_under_a_nested_mount(tmp_path):
+    root = tmp_path / 'workspace' / 'sample files'
+    root.mkdir(parents=True)
+    loader = mounted_loader(root)
+    turn = _make_query()
+    for relative, content in [
+        ('hello.txt', 'first version'),
+        ('hello.txt', 'saved at /workspace/hello.txt'),
+        ('sub/deep/file.txt', 'nested file'),
+    ]:
+        location = f'/workspace/{relative}'
+        result = await loader.invoke_tool('write', {'path': location, 'content': content}, turn)
+        assert result['ok'] is True
+        assert (root / relative).read_text(encoding='utf-8') == content
+        read = await loader.invoke_tool('read', {'path': location}, turn)
+        assert read['ok'] is True and read['content'] == content
 
-    async def execute_file_operation(request, query):
-        command = file_operations.build_command(request).replace('/workspace', tmpdir)
-        process = await asyncio.create_subprocess_exec(
-            '/bin/sh', '-c', command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-        )
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=10)
-        assert process.returncode == 0, stderr
-        result = BoxExecutionResult(
-            session_id='box',
-            backend_name='test',
-            status=BoxExecutionStatus.COMPLETED,
-            exit_code=process.returncode,
-            stdout=stdout.decode(),
-            stderr=stderr.decode(),
-            duration_ms=1,
-        )
-        return operation_result(request, result).file_result
-
-    box_service = SimpleNamespace(available=True, execute_file_operation=execute_file_operation)
-    ap = SimpleNamespace(box_service=box_service, logger=logger)
-    return NativeToolLoader(ap), logger
+    listing = await loader.invoke_tool('read', {'path': '/workspace'}, turn)
+    assert listing['ok'] is True and listing['is_directory'] is True
+    assert 'hello.txt' in listing['content'] and 'sub' in listing['content']
+    missing = await loader.invoke_tool('read', {'path': '/workspace/no_such.txt'}, turn)
+    assert missing['ok'] is False and 'not found' in missing['error'].lower()
 
 
-def _make_query() -> SimpleNamespace:
-    return SimpleNamespace(
-        query_id='test-query-1',
-        query_uuid='test-query-1',
-        instance_uuid=_CONTEXT.instance_uuid,
-        workspace_uuid=_CONTEXT.workspace_uuid,
-        placement_generation=_CONTEXT.placement_generation,
-        bot_uuid=None,
-        pipeline_uuid=None,
-        variables={},
-        _box_run=bind_run(BoxRunContext(), make_binding('run', 'box', {}, 'run')),
+@pytest.mark.asyncio
+async def test_read_binary_file_as_base64_chunk(tmp_path):
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'blob.bin'), 'wb') as f:
+        f.write(b'\x00\x01\x02\x03\x04')
+
+    result = await loader.invoke_tool(
+        'read',
+        {
+            'path': '/workspace/blob.bin',
+            'encoding': 'base64',
+            'byte_offset': 1,
+            'max_bytes': 2,
+        },
+        _make_query(),
     )
 
-
-@pytest.mark.asyncio
-async def test_read_file():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'hello.txt'), 'w') as f:
-            f.write('hello world')
-
-        result = await loader.invoke_tool('read', {'path': '/workspace/hello.txt'}, _make_query())
-
-        assert result['ok'] is True
-        assert result['content'] == 'hello world'
+    assert result['ok'] is True
+    assert result['content'] == base64.b64encode(b'\x01\x02').decode('ascii')
+    assert result['encoding'] == 'base64'
+    assert result['byte_offset'] == 1
+    assert result['length'] == 2
+    assert result['size_bytes'] == 5
+    assert result['has_more'] is True
+    assert result['next_byte_offset'] == 3
 
 
-@pytest.mark.asyncio
-async def test_read_nonexistent_file():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
+async def test_write_schema_scopes_encoding_and_mode_to_non_skill_paths(tmp_path):
+    loader = mounted_loader(tmp_path)
+    tools = {tool.name: tool for tool in await loader.get_tools()}
+    properties = tools['write'].parameters['properties']
 
-        result = await loader.invoke_tool('read', {'path': '/workspace/no_such.txt'}, _make_query())
-
-        assert result['ok'] is False
-        assert 'not found' in result['error'].lower()
-
-
-@pytest.mark.asyncio
-async def test_read_directory():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        os.makedirs(os.path.join(tmpdir, 'subdir'))
-        with open(os.path.join(tmpdir, 'a.txt'), 'w') as f:
-            f.write('a')
-
-        result = await loader.invoke_tool('read', {'path': '/workspace'}, _make_query())
-
-        assert result['ok'] is True
-        assert result['is_directory'] is True
-        assert 'a.txt' in result['content']
-
-
-@pytest.mark.asyncio
-async def test_write_creates_file():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-
-        result = await loader.invoke_tool(
-            'write', {'path': '/workspace/new.txt', 'content': 'new content'}, _make_query()
-        )
-
-        assert result['ok'] is True
-        with open(os.path.join(tmpdir, 'new.txt')) as f:
-            assert f.read() == 'new content'
-
-
-@pytest.mark.asyncio
-async def test_write_creates_subdirectories():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-
-        result = await loader.invoke_tool(
-            'write', {'path': '/workspace/sub/deep/file.txt', 'content': 'nested'}, _make_query()
-        )
-
-        assert result['ok'] is True
-        with open(os.path.join(tmpdir, 'sub', 'deep', 'file.txt')) as f:
-            assert f.read() == 'nested'
-
-
-@pytest.mark.asyncio
-async def test_read_binary_file_as_base64_chunk():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'blob.bin'), 'wb') as f:
-            f.write(b'\x00\x01\x02\x03\x04')
-
-        result = await loader.invoke_tool(
-            'read',
-            {
-                'path': '/workspace/blob.bin',
-                'encoding': 'base64',
-                'byte_offset': 1,
-                'max_bytes': 2,
-            },
-            _make_query(),
-        )
-
-        assert result['ok'] is True
-        assert result['content'] == base64.b64encode(b'\x01\x02').decode('ascii')
-        assert result['encoding'] == 'base64'
-        assert result['byte_offset'] == 1
-        assert result['length'] == 2
-        assert result['size_bytes'] == 5
-        assert result['has_more'] is True
-        assert result['next_byte_offset'] == 3
-
-
-def test_write_schema_scopes_encoding_and_mode_to_non_skill_paths(tmp_path):
-    loader, _ = _make_loader_with_workspace(str(tmp_path))
-    properties = loader._build_write_tool().parameters['properties']
-
-    for option in ('encoding', 'mode'):
-        assert 'Only applies outside /workspace/.skills/<skill-name>/...' in properties[option]['description']
+    for key, default, alternative in [('encoding', 'text', 'base64'), ('mode', 'overwrite', 'append')]:
+        option = properties[key]
+        assert option['default'] == default
+        assert {default, alternative} <= set(option['enum'])
+        assert 'outside /workspace/.skills/' in option['description']
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('encoding', ['text', 'base64'])
 @pytest.mark.parametrize('mode', ['overwrite', 'append'])
 async def test_write_non_skill_path_honors_encoding_and_mode(tmp_path, encoding, mode):
-    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    loader = mounted_loader(tmp_path)
     target = tmp_path / 'blob.bin'
     original = b'existing:'
     target.write_bytes(original)
@@ -438,98 +349,92 @@ async def test_write_non_skill_path_honors_encoding_and_mode(tmp_path, encoding,
 
 
 @pytest.mark.asyncio
-async def test_write_base64_rejects_invalid_content():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
+async def test_write_base64_rejects_invalid_content(tmp_path):
+    loader = mounted_loader(tmp_path)
 
-        result = await loader.invoke_tool(
-            'write',
-            {'path': '/workspace/blob.bin', 'content': 'not base64!', 'encoding': 'base64'},
-            _make_query(),
-        )
+    result = await loader.invoke_tool(
+        'write',
+        {'path': '/workspace/blob.bin', 'content': 'not base64!', 'encoding': 'base64'},
+        _make_query(),
+    )
 
-        assert result['ok'] is False
-        assert 'invalid base64' in result['error']
-        assert not os.path.exists(os.path.join(tmpdir, 'blob.bin'))
-
-
-@pytest.mark.asyncio
-async def test_edit_replaces_unique_string():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'code.py'), 'w') as f:
-            f.write('def foo():\n    return 1\n')
-
-        result = await loader.invoke_tool(
-            'edit',
-            {'path': '/workspace/code.py', 'old_string': 'return 1', 'new_string': 'return 42'},
-            _make_query(),
-        )
-
-        assert result['ok'] is True
-        with open(os.path.join(tmpdir, 'code.py')) as f:
-            assert f.read() == 'def foo():\n    return 42\n'
+    assert result['ok'] is False
+    assert 'invalid base64' in result['error']
+    assert not os.path.exists(os.path.join(tmp_path, 'blob.bin'))
 
 
 @pytest.mark.asyncio
-async def test_edit_rejects_ambiguous_match():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'dup.txt'), 'w') as f:
-            f.write('aaa\naaa\n')
+async def test_edit_replaces_unique_string(tmp_path):
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'code.py'), 'w') as f:
+        f.write('def foo():\n    return 1\n')
 
-        result = await loader.invoke_tool(
-            'edit',
-            {'path': '/workspace/dup.txt', 'old_string': 'aaa', 'new_string': 'bbb'},
-            _make_query(),
-        )
+    result = await loader.invoke_tool(
+        'edit',
+        {'path': '/workspace/code.py', 'old_string': 'return 1', 'new_string': 'return 42'},
+        _make_query(),
+    )
 
-        assert result['ok'] is False
-        assert '2' in result['error']
-
-
-@pytest.mark.asyncio
-async def test_edit_rejects_missing_string():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'x.txt'), 'w') as f:
-            f.write('hello')
-
-        result = await loader.invoke_tool(
-            'edit',
-            {'path': '/workspace/x.txt', 'old_string': 'nope', 'new_string': 'yes'},
-            _make_query(),
-        )
-
-        assert result['ok'] is False
-        assert 'not found' in result['error'].lower()
+    assert result['ok'] is True
+    with open(os.path.join(tmp_path, 'code.py')) as f:
+        assert f.read() == 'def foo():\n    return 42\n'
 
 
 @pytest.mark.asyncio
-async def test_edit_rejects_oversized_host_file(monkeypatch):
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'large.txt'), 'wb') as f:
-            f.write(b'12345')
-        monkeypatch.setattr(file_operations, 'EDIT_MAX_BYTES', 4)
+async def test_edit_rejects_ambiguous_match(tmp_path):
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'dup.txt'), 'w') as f:
+        f.write('aaa\naaa\n')
 
-        result = await loader.invoke_tool(
-            'edit',
-            {'path': '/workspace/large.txt', 'old_string': '1', 'new_string': 'x'},
-            _make_query(),
-        )
+    result = await loader.invoke_tool(
+        'edit',
+        {'path': '/workspace/dup.txt', 'old_string': 'aaa', 'new_string': 'bbb'},
+        _make_query(),
+    )
 
-        assert result['ok'] is False
-        assert 'edit limit' in result['error']
+    assert result['ok'] is False
+    assert '2' in result['error']
 
 
 @pytest.mark.asyncio
-async def test_path_escape_blocked():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
+async def test_edit_rejects_missing_string(tmp_path):
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'x.txt'), 'w') as f:
+        f.write('hello')
 
-        with pytest.raises(ValueError, match='escapes'):
-            await loader.invoke_tool('read', {'path': '/workspace/../../etc/passwd'}, _make_query())
+    result = await loader.invoke_tool(
+        'edit',
+        {'path': '/workspace/x.txt', 'old_string': 'nope', 'new_string': 'yes'},
+        _make_query(),
+    )
+
+    assert result['ok'] is False
+    assert 'not found' in result['error'].lower()
+
+
+@pytest.mark.asyncio
+async def test_edit_rejects_oversized_host_file(tmp_path, monkeypatch):
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'large.txt'), 'wb') as f:
+        f.write(b'12345')
+    monkeypatch.setattr(file_operations, 'EDIT_MAX_BYTES', 4)
+
+    result = await loader.invoke_tool(
+        'edit',
+        {'path': '/workspace/large.txt', 'old_string': '1', 'new_string': 'x'},
+        _make_query(),
+    )
+
+    assert result['ok'] is False
+    assert 'edit limit' in result['error']
+
+
+@pytest.mark.asyncio
+async def test_path_escape_blocked(tmp_path):
+    loader = mounted_loader(tmp_path)
+
+    with pytest.raises(ValueError, match='escapes'):
+        await loader.invoke_tool('read', {'path': '/workspace/../../etc/passwd'}, _make_query())
 
 
 @pytest.mark.asyncio
@@ -549,30 +454,15 @@ async def test_workspace_file_tools_keep_box_failure_details(status, code):
             duration_ms=1,
         )
     )
-    loader = NativeToolLoader(SimpleNamespace(box_service=box, logger=Mock()))
-    result = await loader._read_workspace_via_box('/workspace/file.txt', {}, _make_query())
+    transport = SimpleNamespace(execute_file_operation=box.execute_file_operation)
+    loader = NativeToolLoader(SimpleNamespace(box_service=transport, logger=logging.getLogger(__name__)))
+    result = await loader.invoke_tool('read', {'path': '/workspace/file.txt'}, _make_query())
     assert result == {'ok': False, 'error': 'diagnostic', 'status': status, 'exit_code': code}
 
 
 @pytest.mark.asyncio
-async def test_workspace_file_operations_always_execute_via_box():
-    box_service = SimpleNamespace(
-        available=True,
-        execute_file_operation=AsyncMock(return_value={'ok': True, 'content': 'box-owned', 'truncated': False}),
-        execute_tool=AsyncMock(),
-    )
-    loader = NativeToolLoader(SimpleNamespace(box_service=box_service, logger=Mock()))
-    result = await loader.invoke_tool('read', {'path': '/workspace/file.txt'}, _make_query())
-    assert result['ok'] is True and result['content'] == 'box-owned'
-    request = box_service.execute_file_operation.await_args.args[0]
-    assert request.op == 'read' and request.path == '/workspace/file.txt'
-    assert 'cmd' not in request.model_dump()
-    box_service.execute_tool.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_box_workspace_edit_bounds_replacement_before_overwriting(tmp_path, monkeypatch):
-    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    loader = mounted_loader(tmp_path)
     (tmp_path / 'file.txt').write_text('old')
     monkeypatch.setattr(file_operations, 'EDIT_MAX_BYTES', 4)
     result = await loader.invoke_tool(
@@ -609,151 +499,144 @@ async def test_box_availability_helper_handles_unavailable_and_errors():
 
 
 @pytest.mark.asyncio
-async def test_read_file_supports_offset_limit_and_truncation_metadata():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'lines.txt'), 'w', encoding='utf-8') as f:
-            f.write('one\ntwo\nthree\nfour\n')
+async def test_read_file_supports_offset_limit_and_truncation_metadata(tmp_path):
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'lines.txt'), 'w', encoding='utf-8') as f:
+        f.write('one\ntwo\nthree\nfour\n')
 
-        result = await loader.invoke_tool(
-            'read',
-            {'path': '/workspace/lines.txt', 'offset': 2, 'limit': 2},
-            _make_query(),
-        )
+    result = await loader.invoke_tool(
+        'read',
+        {'path': '/workspace/lines.txt', 'offset': 2, 'limit': 2},
+        _make_query(),
+    )
 
-        assert result == {
-            'ok': True,
-            'content': 'two\nthree',
-            'truncated': True,
-            'truncated_by': 'lines',
-            'start_line': 2,
-            'end_line': 3,
-            'next_offset': 4,
-            'max_lines': 2,
-            'max_bytes': file_operations.READ_MAX_BYTES,
-        }
-
-
-@pytest.mark.asyncio
-async def test_read_file_handles_line_larger_than_byte_limit():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'long-line.txt'), 'w', encoding='utf-8') as f:
-            f.write('abcdef\n')
-
-        result = await loader.invoke_tool(
-            'read',
-            {'path': '/workspace/long-line.txt', 'max_bytes': 3},
-            _make_query(),
-        )
-
-        assert result['ok'] is True
-        assert result['truncated'] is True
-        assert result['truncated_by'] == 'bytes'
-        assert result['next_offset'] == 1
-        assert 'exceeds the 3B read limit' in result['content']
+    assert result == {
+        'ok': True,
+        'content': 'two\nthree',
+        'truncated': True,
+        'truncated_by': 'lines',
+        'start_line': 2,
+        'end_line': 3,
+        'next_offset': 4,
+        'max_lines': 2,
+        'max_bytes': file_operations.READ_MAX_BYTES,
+    }
 
 
 @pytest.mark.asyncio
-async def test_exec_result_is_capped_and_exposes_preview_metadata():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        box_service = SimpleNamespace(
-            available=True,
-            default_workspace=tmpdir,
-            execute_tool=AsyncMock(
-                return_value={
-                    'ok': True,
-                    'stdout': 'a' * 60000,
-                    'stderr': 'b' * 60000,
-                    'exit_code': 0,
-                }
-            ),
-        )
-        loader = NativeToolLoader(SimpleNamespace(box_service=box_service, logger=Mock()))
+async def test_read_file_handles_line_larger_than_byte_limit(tmp_path):
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'long-line.txt'), 'w', encoding='utf-8') as f:
+        f.write('abcdef\n')
 
-        result = await loader.invoke_tool('exec', {'command': 'python -V'}, _make_query())
+    result = await loader.invoke_tool(
+        'read',
+        {'path': '/workspace/long-line.txt', 'max_bytes': 3},
+        _make_query(),
+    )
 
-        assert result['ok'] is True
-        assert len(result['stdout'].encode('utf-8')) == 50 * 1024
-        assert len(result['stderr'].encode('utf-8')) == 50 * 1024
-        assert len(result['preview'].encode('utf-8')) == 50 * 1024
-        assert result['stdout_truncated'] is True
-        assert result['stderr_truncated'] is True
-        assert result['truncated'] is True
-        assert result['truncated_by'] == 'bytes'
+    assert result['ok'] is True
+    assert result['truncated'] is True
+    assert result['truncated_by'] == 'bytes'
+    assert result['next_offset'] == 1
+    assert 'exceeds the 3B read limit' in result['content']
 
 
 @pytest.mark.asyncio
-async def test_glob_caps_match_count_and_returns_preview():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        for index in range(105):
-            with open(os.path.join(tmpdir, f'file-{index:03d}.txt'), 'w', encoding='utf-8') as f:
-                f.write(str(index))
+async def test_exec_result_is_capped_and_exposes_preview_metadata(tmp_path):
+    box_service = SimpleNamespace(
+        available=True,
+        default_workspace=str(tmp_path),
+        execute_tool=AsyncMock(
+            return_value={
+                'ok': True,
+                'stdout': 'a' * 60000,
+                'stderr': 'b' * 60000,
+                'exit_code': 0,
+            }
+        ),
+    )
+    loader = NativeToolLoader(SimpleNamespace(box_service=box_service, logger=Mock()))
 
-        result = await loader.invoke_tool('glob', {'path': '/workspace', 'pattern': '*.txt'}, _make_query())
+    result = await loader.invoke_tool('exec', {'command': 'python -V'}, _make_query())
 
-        assert result['ok'] is True
-        assert result['total'] == 105
-        assert len(result['matches']) == 100
-        assert result['preview'] == '\n'.join(result['matches'])
-        assert result['truncated'] is True
-        assert result['truncated_by'] == 'matches'
+    assert result['ok'] is True
+    assert len(result['stdout'].encode('utf-8')) == 50 * 1024
+    assert len(result['stderr'].encode('utf-8')) == 50 * 1024
+    assert len(result['preview'].encode('utf-8')) == 50 * 1024
+    assert result['stdout_truncated'] is True
+    assert result['stderr_truncated'] is True
+    assert result['truncated'] is True
+    assert result['truncated_by'] == 'bytes'
 
 
 @pytest.mark.asyncio
-async def test_glob_caps_directory_walk_in_box(monkeypatch):
+async def test_glob_caps_match_count_and_returns_preview(tmp_path):
+    loader = mounted_loader(tmp_path)
+    for index in range(105):
+        with open(os.path.join(tmp_path, f'file-{index:03d}.txt'), 'w', encoding='utf-8') as f:
+            f.write(str(index))
+
+    result = await loader.invoke_tool('glob', {'path': '/workspace', 'pattern': '*.txt'}, _make_query())
+
+    assert result['ok'] is True
+    assert result['total'] == 105
+    assert len(result['matches']) == 100
+    assert result['preview'] == '\n'.join(result['matches'])
+    assert result['truncated'] is True
+    assert result['truncated_by'] == 'matches'
+
+
+@pytest.mark.asyncio
+async def test_glob_caps_directory_walk_in_box(tmp_path, monkeypatch):
     monkeypatch.setattr(file_operations, 'FILE_WALK_MAX_ENTRIES', 10)
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        for index in range(12):
-            with open(os.path.join(tmpdir, f'file-{index:03d}.txt'), 'w', encoding='utf-8') as f:
-                f.write(str(index))
+    loader = mounted_loader(tmp_path)
+    for index in range(12):
+        with open(os.path.join(tmp_path, f'file-{index:03d}.txt'), 'w', encoding='utf-8') as f:
+            f.write(str(index))
 
-        result = await loader.invoke_tool('glob', {'path': '/workspace', 'pattern': '*.txt'}, _make_query())
+    result = await loader.invoke_tool('glob', {'path': '/workspace', 'pattern': '*.txt'}, _make_query())
 
-        assert result['ok'] is True
-        assert result['total'] == 10
-        assert result['truncated'] is True
-        assert result['truncated_by'] == 'scan'
-
-
-@pytest.mark.asyncio
-async def test_grep_reports_invalid_regex_and_truncates_long_matching_lines():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'data.txt'), 'w', encoding='utf-8') as f:
-            f.write('needle ' + ('x' * 600) + '\n')
-
-        invalid = await loader.invoke_tool('grep', {'path': '/workspace', 'pattern': '['}, _make_query())
-        result = await loader.invoke_tool('grep', {'path': '/workspace', 'pattern': 'needle'}, _make_query())
-
-        assert invalid['ok'] is False
-        assert 'Invalid regex' in invalid['error']
-        assert result['ok'] is True
-        assert result['truncated'] is True
-        assert result['truncated_by'] == 'line'
-        assert result['matches'][0]['file'] == '/workspace/data.txt'
-        assert result['matches'][0]['content'].endswith('... [truncated]')
+    assert result['ok'] is True
+    assert result['total'] == 10
+    assert result['truncated'] is True
+    assert result['truncated_by'] == 'scan'
 
 
 @pytest.mark.asyncio
-async def test_grep_interrupts_catastrophic_regex(monkeypatch):
+async def test_grep_reports_invalid_regex_and_truncates_long_matching_lines(tmp_path):
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'data.txt'), 'w', encoding='utf-8') as f:
+        f.write('needle ' + ('x' * 600) + '\n')
+
+    invalid = await loader.invoke_tool('grep', {'path': '/workspace', 'pattern': '['}, _make_query())
+    result = await loader.invoke_tool('grep', {'path': '/workspace', 'pattern': 'needle'}, _make_query())
+
+    assert invalid['ok'] is False
+    assert 'Invalid regex' in invalid['error']
+    assert result['ok'] is True
+    assert result['truncated'] is True
+    assert result['truncated_by'] == 'line'
+    assert result['matches'][0]['file'] == '/workspace/data.txt'
+    assert result['matches'][0]['content'].endswith('... [truncated]')
+
+
+@pytest.mark.asyncio
+async def test_grep_interrupts_catastrophic_regex(tmp_path, monkeypatch):
     monkeypatch.setattr(file_operations, 'GREP_REGEX_TIMEOUT_SECONDS', 0.001)
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        loader, _ = _make_loader_with_workspace(tmpdir)
-        with open(os.path.join(tmpdir, 'data.txt'), 'w', encoding='utf-8') as f:
-            f.write(('a' * 100_000) + '!')
+    loader = mounted_loader(tmp_path)
+    with open(os.path.join(tmp_path, 'data.txt'), 'w', encoding='utf-8') as f:
+        f.write(('a' * 100_000) + '!')
 
-        result = await loader.invoke_tool(
-            'grep',
-            {'path': '/workspace', 'pattern': r'(a+)+$'},
-            _make_query(),
-        )
+    result = await loader.invoke_tool(
+        'grep',
+        {'path': '/workspace', 'pattern': r'(a+)+$'},
+        _make_query(),
+    )
 
-        assert result == {'ok': False, 'error': 'Regex search timed out'}
+    assert result == {'ok': False, 'error': 'Regex search timed out'}
 
 
 @pytest.mark.asyncio
@@ -767,16 +650,19 @@ async def test_grep_interrupts_catastrophic_regex(monkeypatch):
         ('grep', {'path': '/workspace', 'pattern': 'ok'}),
     ],
 )
-async def test_standalone_box_files_do_not_require_core_host_workspace(monkeypatch, tool, parameters):
-    box = SimpleNamespace(
-        available=True,
-        execute_tool=AsyncMock(),
-    )
-    loader = NativeToolLoader(SimpleNamespace(box_service=box, logger=Mock()))
-    remote = AsyncMock(return_value={'ok': True, 'sentinel': tool})
-    monkeypatch.setattr(loader, f'_{tool}_workspace_via_box', remote)
+async def test_standalone_box_files_do_not_require_core_host_workspace(tool, parameters):
+    received = []
+
+    async def remote(request, query):
+        received.append(request)
+        return {'ok': True, 'sentinel': request.op}
+
+    box = SimpleNamespace(available=True, execute_file_operation=remote)
+    loader = NativeToolLoader(SimpleNamespace(box_service=box, logger=logging.getLogger(__name__)))
     assert await loader.invoke_tool(tool, parameters, _make_query()) == {'ok': True, 'sentinel': tool}
-    remote.assert_awaited_once()
+    [request] = received
+    assert request.path == parameters['path']
+    assert 'cmd' not in request.model_dump()
     with pytest.raises(ValueError, match='workspace boundary'):
         await loader.invoke_tool(tool, {**parameters, 'path': '/workspace/../outside'}, _make_query())
 
@@ -787,7 +673,7 @@ async def test_box_grep_preserves_optional_include(include):
     captured = AsyncMock(return_value={'ok': True})
     box = SimpleNamespace(execute_file_operation=captured)
     loader = NativeToolLoader(SimpleNamespace(logger=Mock(), box_service=box))
-    await loader._grep_workspace_via_box('/workspace', 'probe', include, _make_query())
+    await loader.invoke_tool('grep', {'path': '/workspace', 'pattern': 'probe', 'include': include}, _make_query())
     request = captured.await_args.args[0]
     assert request.include == include
     assert request.path == '/workspace'
@@ -797,7 +683,6 @@ async def test_box_grep_preserves_optional_include(include):
 @pytest.mark.asyncio
 async def test_host_executes_box_grep(tmp_path, monkeypatch):
     import json
-    import logging
 
     from langbot_plugin.box.host_backend import HostProcessBackend
     from langbot_plugin.box.models import BoxSpec
@@ -815,7 +700,9 @@ async def test_host_executes_box_grep(tmp_path, monkeypatch):
 
     loader.ap.box_service = SimpleNamespace(execute_file_operation=execute)
     try:
-        result = await loader._grep_workspace_via_box('/workspace', 'this', '*.txt', _make_query())
+        result = await loader.invoke_tool(
+            'grep', {'path': '/workspace', 'pattern': 'this', 'include': '*.txt'}, _make_query()
+        )
         assert result['ok'], json.dumps(result)
         assert [entry['content'] for entry in result['matches']] == ['find this line']
     finally:
@@ -872,10 +759,10 @@ async def test_native_read_not_truncated_by_exec_preview(tmp_path, content):
     from tests.utils.box import make_app
 
     (tmp_path / 'text.txt').write_text(content, encoding='utf-8')
-    loader, logger = _make_loader_with_workspace(str(tmp_path))
+    loader = mounted_loader(tmp_path)
     perform = loader.ap.box_service.execute_file_operation
-    service = BoxService(make_app(logger))
-    loader.ap.box_service = service
+    service = BoxService(make_app(loader.ap.logger))
+    loader.ap.box_service.execute_file_operation = service.execute_file_operation
 
     async def execute(payload, query, *, file_request):
         from langbot_plugin.box.models import BoxFileOperationResult
@@ -891,7 +778,7 @@ async def test_native_read_not_truncated_by_exec_preview(tmp_path, content):
         )
 
     service._execute_spec_payload_result = execute
-    data = await loader._read_workspace_via_box('/workspace/text.txt', {}, _make_query())
+    data = await loader.invoke_tool('read', {'path': '/workspace/text.txt'}, _make_query())
     assert data['ok'] and data['content'] == content
     assert not data['truncated']
     # The end-user exec tool must still limit previews.
@@ -905,7 +792,7 @@ async def test_workspace_admission_cannot_forward_tool_to_reused_query():
     query = _make_query()
 
     async def change_run(context):
-        object.__setattr__(query, '_box_run', run_context(_make_query()))
+        object.__setattr__(query, '_run_context', run_context(_make_query()))
 
     service = SimpleNamespace(require_workspace_sandbox=change_run, execute_file_operation=AsyncMock())
     loader = NativeToolLoader(SimpleNamespace(box_service=service, logger=Mock()))
@@ -924,7 +811,7 @@ async def test_workspace_admission_cannot_forward_tool_to_reused_query():
     ],
 )
 async def test_file_mutation_never_reinterprets_directory_path_as_a_file(tmp_path, op, params):
-    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    loader = mounted_loader(tmp_path)
     original = tmp_path / 'note.txt'
     original.write_bytes(b'old')
     result = await loader.invoke_tool(op, {'path': '/workspace/note.txt/', **params}, _make_query())
@@ -937,7 +824,7 @@ async def test_file_mutation_never_reinterprets_directory_path_as_a_file(tmp_pat
 async def test_invalid_file_write_options_never_replace_existing_data(tmp_path, invalid_option):
     from langbot_plugin.box.errors import BoxValidationError
 
-    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    loader = mounted_loader(tmp_path)
     original = tmp_path / 'note.txt'
     original.write_bytes(b'old')
     with pytest.raises(BoxValidationError, match='Invalid Box file request'):

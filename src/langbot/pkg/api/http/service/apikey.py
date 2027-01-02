@@ -10,8 +10,9 @@ import uuid
 import sqlalchemy
 
 from ....entity.persistence import apikey
+from ....entity.persistence.workspace import MembershipStatus, WorkspaceMembership
 from ....workspace.errors import WorkspaceNotFoundError
-from ..authz import Permission, PermissionDeniedError
+from ..authz import Permission, PermissionDeniedError, permissions_for_role
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 if typing.TYPE_CHECKING:
@@ -27,6 +28,7 @@ class ApiKeyIdentity:
     placement_generation: int
     api_key_uuid: str
     permissions: frozenset[str]
+    runtime_id: str | None = None
 
 
 class ApiKeyService:
@@ -65,6 +67,7 @@ class ApiKeyService:
     def _serialize(self, row: typing.Any) -> dict[str, typing.Any]:
         value = self.ap.persistence_mgr.serialize_model(apikey.ApiKey, row)
         value.pop('key_hash', None)
+        value.pop('runtime_id', None)
         # The secret is deliberately unrecoverable after creation.
         value['secret_available'] = False
         return value
@@ -72,7 +75,9 @@ class ApiKeyService:
     async def get_api_keys(self, context: TenantContext) -> list[dict[str, typing.Any]]:
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.select(apikey.ApiKey).order_by(apikey.ApiKey.created_at, apikey.ApiKey.id),
+                sqlalchemy.select(apikey.ApiKey)
+                .where(apikey.ApiKey.runtime_id.is_(None))
+                .order_by(apikey.ApiKey.created_at, apikey.ApiKey.id),
                 apikey.ApiKey,
                 context,
             )
@@ -139,7 +144,7 @@ class ApiKeyService:
     async def get_api_key(self, context: TenantContext, key_id: int) -> dict[str, typing.Any] | None:
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.select(apikey.ApiKey).where(apikey.ApiKey.id == key_id),
+                sqlalchemy.select(apikey.ApiKey).where(apikey.ApiKey.id == key_id, apikey.ApiKey.runtime_id.is_(None)),
                 apikey.ApiKey,
                 context,
             )
@@ -173,7 +178,10 @@ class ApiKeyService:
 
         if not secret.startswith('lbk_'):
             return None
-        secret_hash = self._hash_secret(secret)
+        return await self._authenticate_stored_key(secret, paired=False)
+
+    async def discover_key(self, secret_hash: str):
+        """Resolve only the row matching this fingerprint before tenant binding."""
         current_session = getattr(self.ap.persistence_mgr, 'current_session', lambda: None)
         discovery_uow = getattr(self.ap.persistence_mgr, 'api_key_discovery_uow', None)
         if current_session() is None and callable(discovery_uow):
@@ -186,6 +194,12 @@ class ApiKeyService:
                 sqlalchemy.select(apikey.ApiKey).where(apikey.ApiKey.key_hash == secret_hash)
             )
             key = result.first()
+        return key
+
+    async def _authenticate_stored_key(self, secret: str, *, paired: bool) -> ApiKeyIdentity | None:
+        secret_hash = self._hash_secret(secret)
+        current_session = getattr(self.ap.persistence_mgr, 'current_session', lambda: None)
+        key = await self.discover_key(secret_hash)
         if key is None:
             return None
         discovered_workspace_uuid = key.workspace_uuid
@@ -213,6 +227,10 @@ class ApiKeyService:
                 )
                 scoped_key = scoped_result.first()
             if scoped_key is None or scoped_key.status != apikey.ApiKeyStatus.ACTIVE.value:
+                return None
+            if paired != (getattr(scoped_key, 'runtime_id', None) is not None) or (
+                paired and scoped_key.expires_at is not None
+            ):
                 return None
             if scoped_key.expires_at is not None and scoped_key.expires_at <= self._utcnow():
                 return None
@@ -260,7 +278,72 @@ class ApiKeyService:
             placement_generation=binding.placement_generation,
             api_key_uuid=scoped_key.uuid,
             permissions=permissions,
+            runtime_id=getattr(scoped_key, 'runtime_id', None),
         )
+
+    @staticmethod
+    async def runtime_owner_active(uow, workspace, owner):
+        if not owner:
+            return False
+        role = await uow.session.scalar(
+            sqlalchemy.select(WorkspaceMembership.role).where(
+                WorkspaceMembership.workspace_uuid == workspace,
+                WorkspaceMembership.account_uuid == owner,
+                WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
+            )
+        )
+        return bool(role and Permission.RUNTIME_OPERATE.value in permissions_for_role(role))
+
+    async def authenticate_runtime(self, secret: str):
+        """Return a Workspace binding and a read-only revocation check for a long-lived socket."""
+        if secret.startswith('lbd_'):
+            identity = await self._authenticate_stored_key(secret, paired=True)
+        else:
+            identity = await self.authenticate_api_key(secret)
+        if identity is None or Permission.RUNTIME_OPERATE.value not in identity.permissions:
+            raise PermissionError('Runtime access denied')
+        fingerprint = self._hash_secret(secret)
+
+        async def validate() -> bool:
+            # Retain only the fingerprint. Rechecking must not update last_used_at on every frame.
+            workspace = identity.workspace_uuid
+            if identity.api_key_uuid == 'global-oss-api-key':
+                current = self.ap.instance_config.data.get('api', {}).get('global_api_key', '')
+                if self.ap.workspace_service.policy.multi_workspace_enabled or not current:
+                    return False
+                if not secrets.compare_digest(self._hash_secret(current), fingerprint):
+                    return False
+            else:
+                async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+                    key = apikey.ApiKey
+                    row = (
+                        await uow.execute(
+                            sqlalchemy.select(key.expires_at, key.scopes, key.created_by_account_uuid).where(
+                                key.workspace_uuid == workspace,
+                                key.uuid == identity.api_key_uuid,
+                                key.key_hash == fingerprint,
+                                key.status == apikey.ApiKeyStatus.ACTIVE.value,
+                            )
+                        )
+                    ).first()
+                    if identity.runtime_id and (
+                        not row or not await self.runtime_owner_active(uow, workspace, row.created_by_account_uuid)
+                    ):
+                        return False
+                if row is None or (row.expires_at is not None and row.expires_at <= self._utcnow()):
+                    return False
+                if '*' not in row.scopes and Permission.RUNTIME_OPERATE.value not in row.scopes:
+                    return False
+            binding = await self.ap.workspace_service.get_execution_binding(
+                workspace, expected_generation=identity.placement_generation
+            )
+            return (
+                binding.instance_uuid == identity.instance_uuid
+                and binding.workspace_uuid == workspace
+                and binding.placement_generation == identity.placement_generation
+            )
+
+        return identity, validate
 
     async def verify_api_key(self, secret: str) -> bool:
         try:
@@ -272,7 +355,7 @@ class ApiKeyService:
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
                 sqlalchemy.update(apikey.ApiKey)
-                .where(apikey.ApiKey.id == key_id)
+                .where(apikey.ApiKey.id == key_id, apikey.ApiKey.runtime_id.is_(None))
                 .values(status=apikey.ApiKeyStatus.REVOKED.value),
                 apikey.ApiKey,
                 context,
@@ -301,7 +384,9 @@ class ApiKeyService:
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.update(apikey.ApiKey).where(apikey.ApiKey.id == key_id).values(**update_data),
+                sqlalchemy.update(apikey.ApiKey)
+                .where(apikey.ApiKey.id == key_id, apikey.ApiKey.runtime_id.is_(None))
+                .values(**update_data),
                 apikey.ApiKey,
                 context,
             )

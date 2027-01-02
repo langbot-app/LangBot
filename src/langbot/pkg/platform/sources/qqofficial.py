@@ -20,7 +20,7 @@ from langbot.libs.qq_official_api.api import (
 )
 from langbot.libs.qq_official_api.qqofficialevent import QQOfficialEvent
 from langbot.pkg.platform.qqofficial_faces import parse_qqofficial_face_components
-from langbot.pkg.platform.qqofficial_attachments import qqofficial_attachments
+from ...utils import image
 from ..logger import EventLogger
 
 _QQ_BASE64_PATTERN = re.compile(r'[A-Za-z0-9+/=\s]{20,}')
@@ -100,20 +100,16 @@ class QQOfficialMessageConverter(abstract_platform_adapter.AbstractMessageConver
         return content_list
 
     @staticmethod
-    async def target2yiri(
-        message: str,
-        message_id: str,
-        pic_url: str | None = None,
-        content_type: str | None = None,
-        *,
-        attachments: list | None = None,
-    ):
-        yiri_msg_list = [platform_message.Source(id=message_id, time=datetime.datetime.now())]
-        if attachments is None and pic_url:
-            attachments = [{'url': pic_url, 'content_type': content_type or 'image'}]
-        yiri_msg_list.extend(await qqofficial_attachments(attachments or []))
+    async def target2yiri(message: str, message_id: str, pic_url: str, content_type):
+        yiri_msg_list = []
+        yiri_msg_list.append(platform_message.Source(id=message_id, time=datetime.datetime.now()))
+        if pic_url is not None:
+            base64_url = await image.get_qq_official_image_base64(pic_url=pic_url, content_type=content_type)
+            yiri_msg_list.append(platform_message.Image(url=pic_url, base64=base64_url))
+
         yiri_msg_list.extend(parse_qqofficial_face_components(message))
-        return platform_message.MessageChain(yiri_msg_list)
+        chain = platform_message.MessageChain(yiri_msg_list)
+        return chain
 
 
 class QQOfficialEventConverter(abstract_platform_adapter.AbstractEventConverter):
@@ -129,7 +125,8 @@ class QQOfficialEventConverter(abstract_platform_adapter.AbstractEventConverter)
         yiri_chain = await QQOfficialMessageConverter.target2yiri(
             message=event.content,
             message_id=event.d_id,
-            attachments=event.attachment_items,
+            pic_url=event.attachments,
+            content_type=event.content_type,
         )
 
         if event.t == 'C2C_MESSAGE_CREATE':

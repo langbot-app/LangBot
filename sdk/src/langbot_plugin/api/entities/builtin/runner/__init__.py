@@ -8,6 +8,7 @@ from langbot_plugin.api.entities.builtin.runner.manifest import (
     I18nObject,
 )
 from langbot_plugin.api.entities.builtin.runner.trigger import AgentTrigger
+from langbot_plugin.api.entities.builtin.runner.files import RunFile
 from langbot_plugin.api.entities.builtin.runner.turn_input import ProviderInput
 from langbot_plugin.api.entities.builtin.runner.input import (
     AgentInput,
@@ -129,6 +130,7 @@ __all__ = [
     "AgentTrigger",
     "AgentInput",
     "InputAttachment",
+    "RunFile",
     "AgentResources",
     "ModelResource",
     "ToolResource",

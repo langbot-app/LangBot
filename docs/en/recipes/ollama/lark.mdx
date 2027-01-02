@@ -47,7 +47,7 @@ Search for the bot in Feishu/Lark, send it a direct message, then add it to a gr
 
 ## Troubleshooting
 
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - No messages arrive: confirm the app version is published and the event subscription uses the same mode (long connection or webhook) as LangBot.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.
 

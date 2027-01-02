@@ -16,7 +16,7 @@ from langbot.pkg.pipeline.entities import ResultType
 from langbot.pkg.pipeline.process.command_settings import get_bot_command_settings
 from langbot.pkg.pipeline.process.handlers.command import CommandHandler
 from tests.factories import command_query
-from tests.unit_tests.agent.test_orchestrator_integration import make_descriptor
+from tests.unit_tests.agent.orchestrator_helpers import make_descriptor
 from tests.unit_tests.agent.test_run_recovery import _make_recovery_event_snapshot
 
 

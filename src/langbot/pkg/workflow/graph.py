@@ -11,6 +11,7 @@ from fnmatch import fnmatchcase
 import regex
 from jinja2 import TemplateError
 
+from .delegation_config import DelegationConfigError, parse_dispatch, parse_receipt
 from .templates import references, render as render
 from .triggers import start_conflicts, start_error
 from .values import is_empty, number, yes_no
@@ -37,6 +38,14 @@ CATALOG = {
     'tool': _step('action', 'text result', 'tool source source_id params on_error retry'),
     'operation': _step('action', 'text result', 'operation params on_error'),
     'call': _step('ai', 'text', 'target_type target_uuid text deliver on_error'),
+    'dispatch_agent': _step(
+        'ai',
+        'request_id run_id status',
+        'target_uuid bot_uuid allowed_chats allowed_senders text input_files ttl_seconds',
+    ),
+    'agent_receipt': _step(
+        'ai', 'request_id run_id status output_artifact_ids delivery message_id', 'dispatch_id action reply_files'
+    ),
     'llm': _step(
         'ai',
         'text error',
@@ -218,13 +227,23 @@ def validate(graph, *, models=None, targets=None):
         model = config.get('model_uuid')
         if models is not None and isinstance(model, str) and model and '{{' not in model and model not in models:
             issue('model_not_found', ident, 'model_uuid')
+        if kind in ('dispatch_agent', 'agent_receipt'):
+            try:
+                (parse_dispatch if kind == 'dispatch_agent' else parse_receipt)(config)
+            except DelegationConfigError as exc:
+                issue(exc.code, ident, exc.field)
+        target_type = 'agent' if kind == 'dispatch_agent' else config.get('target_type')
         target = config.get('target_uuid')
         if (
             targets is not None
             and isinstance(target, str)
             and target
             and '{{' not in target
-            and (config.get('target_type'), target) not in targets
+            and (
+                not isinstance(target_type, str)
+                or (target_type, target) not in targets
+                or (kind == 'dispatch_agent' and ('event_processor', target) in targets)
+            )
         ):
             issue('target_not_found', ident, 'target_uuid')
         if kind == 'delay':
@@ -329,6 +348,10 @@ def validate(graph, *, models=None, targets=None):
         if ident not in runnable:
             issue('unreachable', ident, severity='warning')
     for ident, node in nodes.items():
+        if node['type'] == 'dispatch_agent' and not any(
+            start in ancestors[ident] and nodes[start]['config'].get('type', 'message') == 'message' for start in starts
+        ):
+            issue('dispatch_message_only', ident)
         patterns = event_action_patterns(node) if node['type'] == 'platform' else None
         events = [event for start in starts if start in ancestors[ident] for event in start_events(nodes[start])]
         if patterns and not any(fnmatchcase(e, p) or fnmatchcase(p, e) for e in events for p in patterns):
@@ -370,6 +393,18 @@ def validate(graph, *, models=None, targets=None):
     for ident, node in nodes.items():
         if node['type'] == 'start':
             continue
+        if node['type'] == 'agent_receipt':
+            source = node['config'].get('dispatch_id')
+            if (
+                isinstance(source, str)
+                and source
+                and (
+                    source not in ancestors[ident]
+                    or nodes[source]['type'] != 'dispatch_agent'
+                    or may_be_empty(source, ident)
+                )
+            ):
+                issue('invalid_dispatch_source', ident, 'dispatch_id')
         for path, text in _strings(node['config']):
             if (node['type'], path) in {('code', 'config.code'), ('convert', 'config.template')}:
                 continue

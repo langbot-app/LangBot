@@ -42,6 +42,7 @@ import { PlatformForm } from './PlatformForm';
 import { DelayForm, LoopForm, TableForm } from './forms-flow';
 import { AgentForm, CallForm, ToolForm } from './forms-agent';
 import AskForm from './AskForm';
+import { DispatchForm, ReceiptForm } from './forms-delegation';
 import EventActions from './EventActions';
 import OperationForm from './OperationForm';
 import { SetForm, TransformForm } from './forms-values';
@@ -54,6 +55,8 @@ import { branchValue, useOutputLabel } from './variables';
 const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   agent: AgentForm,
   call: CallForm,
+  dispatch_agent: DispatchForm,
+  agent_receipt: ReceiptForm,
   tool: ToolForm,
   operation: OperationForm,
   ask: AskForm,

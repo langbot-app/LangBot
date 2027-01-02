@@ -1,34 +1,37 @@
 import pytest
-import sqlalchemy
 
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
-from langbot.pkg.api.http.context import ExecutionContext, PrincipalContext, PrincipalType
-from langbot.pkg.api.http.service.tenant import require_workspace_uuid, scope_statement
+from langbot.pkg.api.http.context import (
+    ExecutionContext,
+    PrincipalContext,
+    PrincipalType,
+    RequestContext,
+    WorkspaceContext,
+)
+from langbot.pkg.api.http.service.tenant import require_workspace_uuid
 
 
-class _TenantRow:
-    workspace_uuid = sqlalchemy.column('workspace_uuid')
+@pytest.mark.parametrize(
+    'context',
+    [
+        '  studio  ',
+        ExecutionContext('instance', ' studio ', 1, trigger_principal=PrincipalContext(PrincipalType.SYSTEM)),
+        WorkspaceContext(' studio ', None, 'owner', frozenset()),
+        RequestContext(
+            instance_uuid='instance',
+            placement_generation=1,
+            request_id='request',
+            auth_type='account',
+            principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='owner'),
+            workspace=WorkspaceContext(' studio ', 'member', 'owner', frozenset()),
+        ),
+    ],
+)
+def test_workspace_selection_normalizes_each_supported_context(context):
+    assert require_workspace_uuid(context) == 'studio'
 
 
-def test_require_workspace_uuid_accepts_execution_context():
-    context = ExecutionContext(
-        instance_uuid='instance-test',
-        workspace_uuid='workspace-test',
-        placement_generation=1,
-        trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
-    )
-
-    assert require_workspace_uuid(context) == 'workspace-test'
-
-
-@pytest.mark.parametrize('context', [None, '', '   '])
-def test_require_workspace_uuid_rejects_missing_context(context):
+@pytest.mark.parametrize('context', [None, object(), '', '  '])
+def test_workspace_selection_requires_an_explicit_workspace(context):
     with pytest.raises(WorkspaceRequiredError):
         require_workspace_uuid(context)
-
-
-def test_scope_statement_adds_workspace_predicate():
-    statement = scope_statement(sqlalchemy.select(_TenantRow.workspace_uuid), _TenantRow, 'workspace-test')
-
-    assert 'workspace_uuid = :workspace_uuid_1' in str(statement)
-    assert statement.compile().params == {'workspace_uuid_1': 'workspace-test'}

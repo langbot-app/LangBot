@@ -1462,6 +1462,74 @@ const esES = {
       page: 'Ir a',
     },
   },
+  runtimeMachines: {
+    unreadable: 'No se pudo obtener',
+    modelUnreadable: 'No se pudo obtener el modelo',
+    effortUnreadable: 'No se pudo obtener el nivel de razonamiento',
+    bothUnreadable:
+      'No se pudieron obtener el modelo ni el nivel de razonamiento',
+    clearOverride: 'Quitar selección',
+    noProvider: 'Sin especificar',
+    optionsFailed:
+      'Comprueba la conexión y el inicio de sesión y vuelve a cargar.',
+    selectionMissing: 'Una opción guardada no está disponible.',
+    connect: 'Conectar equipo',
+    platform: 'Sistema operativo',
+    headless: 'Sin navegador',
+    foreground: 'Solo en primer plano',
+    manual: 'Usar código de un solo uso',
+    confirm: 'Conectar y activar programas locales',
+    deny: 'Rechazar',
+    approvedHint: 'Conexión aprobada',
+    denied: 'Conexión rechazada',
+    invalid: 'Enlace no disponible',
+    forbidden: 'Sin permiso para conectar a este espacio de trabajo',
+    open: 'Ver entornos',
+    tab: 'Entornos de ejecución',
+    add: 'Añadir entorno',
+    empty: 'Aún no hay entornos',
+    pair: 'Vincular equipo',
+    details: 'Detalles de conexión',
+    id: 'ID del entorno',
+    version: 'Versión de lbctl',
+    status: 'Estado',
+    actions: 'Acciones para {{name}}',
+    revoke: 'Desvincular',
+    revokeTitle: '¿Desvincular {{id}}?',
+    revokeHint:
+      'Se revocará el acceso y se interrumpirán las tareas en curso. Vuelve a conectar el equipo para usarlo de nuevo.',
+    online: 'En línea',
+    offline: 'Sin conexión',
+    paired: 'Vinculado',
+    lastSeen: 'Última conexión',
+    unapproved: 'Instalado sin autorización',
+    copy: 'Copiar comando',
+    remaining: 'El comando de un solo uso caduca en {{time}}',
+    cancelPair: 'Cancelar vinculación',
+    url: 'URL de Core',
+    urlHint:
+      'Usa una URL HTTPS de confianza accesible desde el equipo. HTTP solo se permite en direcciones de bucle local.',
+    generate: 'Generar comando',
+    expired: 'El código ha caducado. Genera otro comando.',
+    loadFailed:
+      'No se pudo actualizar la lista de equipos. Inténtalo de nuevo.',
+    pairFailed:
+      'No se pudo generar el código. Comprueba el nombre y los permisos.',
+    cancelFailed:
+      'No se ha confirmado la cancelación. No compartas el comando hasta que caduque.',
+    revokeFailed:
+      'No se pudo desvincular el equipo. Actualiza la lista e inténtalo de nuevo.',
+    nameHint: 'Usa entre 1 y 64 caracteres, sin caracteres de control.',
+    local: 'En el equipo de Core',
+    pending: 'Esperando vinculación',
+    revoked: 'Desvinculado',
+    expiredStatus: 'Vinculación caducada',
+    adapter: 'Falta el adaptador',
+    impact: 'Agentes {{agents}} · Flujos {{pipelines}} · En curso {{runs}}',
+    create: 'Crear agente',
+    cancelPairHint:
+      'Al cancelar se invalida el comando de vinculación sin usar.',
+  },
   common: {
     settingsChanged:
       'La configuración cambió en otro lugar. No se guardó tu cambio. Revisa la última versión antes de volver a intentarlo.',
@@ -1739,7 +1807,6 @@ const esES = {
     modelName: 'Nombre del modelo',
     modelProvider: 'Proveedor del modelo',
     modelBaseURL: 'URL base',
-    modelAbilities: 'Capacidades del modelo',
     saveSuccess: 'Guardado correctamente',
     saveError: 'Error al guardar: ',
     createSuccess: 'Creado correctamente',
@@ -1760,10 +1827,6 @@ const esES = {
     scanURLDescription:
       'Ingresa el endpoint real de la lista de modelos cuando el escaneo de modelos no utiliza la misma dirección que la invocación del modelo.',
     apiKey: 'Clave API',
-    abilities: 'Capacidades',
-    selectModelAbilities: 'Seleccionar capacidades del modelo',
-    visionAbility: 'Capacidad de visión',
-    functionCallAbility: 'Llamada a funciones',
     reasoningAbility: 'Razonamiento',
     reasoningLevel: 'Nivel de razonamiento',
     reasoningLevels: {
@@ -3329,6 +3392,8 @@ const esES = {
     installingRunner: 'Instalando {{runner}}...',
     runnerInstallSuccess:
       '{{runner}} está instalado y listo para seleccionarse',
+    deprecatedCodingRunner:
+      'Este complemento de programación está en desuso. La configuración actual sigue funcionando. Usa lbctl Runtime para nuevas conexiones.',
     selectedRunnerUnavailable: 'El ejecutor seleccionado no está disponible',
     selectedRunnerUnavailableDescription:
       '{{runner}} no está registrado actualmente. Elige otro ejecutor o restaura su extensión.',
@@ -6304,6 +6369,8 @@ const esES = {
     issueCountHint:
       'Los pasos con problemas aparecen en rojo. Corrígelos para poder ejecutar el flujo.',
     steps: {
+      dispatch_agent: 'Asignar a un Agent',
+      agent_receipt: 'Recibo del Agent',
       start: 'Inicio',
       llm: 'Llamada única al modelo',
       classify: 'Clasificar',
@@ -6334,6 +6401,8 @@ const esES = {
       convert: 'Conversión de mensajes',
     },
     stepDesc: {
+      dispatch_agent: 'Asignar una tarea a un Agent guardado y continuar',
+      agent_receipt: 'Consultar, esperar o cancelar una tarea asignada',
       start: 'Cuándo se ejecuta este flujo',
       llm: 'Un prompt, una respuesta, sin herramientas',
       classify: 'Ramifica según lo que quiere el usuario',
@@ -6406,6 +6475,10 @@ const esES = {
       noTarget: 'Sin procesador',
     },
     outputs: {
+      request_id: 'ID de solicitud',
+      run_id: 'ID de ejecución del Agent',
+      output_artifact_ids: 'ID de archivos publicados',
+      delivery: 'Entrega de archivos',
       text: 'Texto',
       sender_name: 'Nombre del remitente',
       sender_id: 'ID del remitente',
@@ -6449,6 +6522,12 @@ const esES = {
       id: 'ID de fila',
     },
     issues: {
+      dispatch_message_only:
+        'Solo se pueden asignar tareas desde mensajes dirigidos a este flujo.',
+      invalid_delegation:
+        'Usa ID fijos y nombres de archivo exactos. Evita plantillas, rutas, comodines y duplicados.',
+      invalid_dispatch_source:
+        'Elige un paso de asignación que se ejecute en todas las rutas hasta aquí.',
       start_missing: 'Falta el inicio',
       not_tree: 'Los pasos forman un bucle o se repiten',
       branch_unknown: 'Conectado a una rama que ya no existe',
@@ -7184,6 +7263,41 @@ const esES = {
       fields: 'Responder con campos',
       fieldsHint: 'Opcional. Cada campo queda disponible y no se envía nada.',
       more: 'Más ajustes del Agente',
+    },
+    delegation: {
+      recentChats: 'Elegir chats recientes',
+      choosePeople: 'Elegir usuarios',
+      manualIds: 'Introducir ID',
+      recent: 'Usar chats recientes',
+      chooseBot: 'Elige un bot para ver sus chats recientes.',
+      privateOnly:
+        'Solo este usuario puede iniciar la tarea en el chat privado elegido.',
+      membersHint:
+        'Solo los usuarios elegidos pueden iniciar tareas en estos chats. Si un miembro del grupo no tiene un chat privado reciente, introduce su ID de plataforma.',
+      emptyHint:
+        'Sin coincidencias. Cierra la lista e introduce los ID manualmente.',
+      chatHint:
+        'Usa el ID de grupo de la plataforma o el ID de usuario para chats privados.',
+      senderHint:
+        'Un ID de remitente por línea tal como lo recibe el bot. Evita nombres visibles.',
+      batch: 'Pegar lista',
+      rows: 'Editar filas',
+      publication:
+        'Para responder con archivos, configura el Agent para que los publique en tu cuenta.',
+      approval:
+        'Al guardar, los remitentes indicados podrán ejecutar este Agent con este bot en los chats permitidos. Las pruebas simulan la asignación.',
+      allowed_chats: 'Chats permitidos',
+      allowed_senders: 'ID de remitentes permitidos',
+      input_files: 'Archivos para el Agent',
+      reply_files: 'Archivos publicados para responder al chat original',
+      filesHint:
+        'Escribe un nombre exacto por línea. Deja el campo vacío para no elegir archivos.',
+      ttl: 'Límite en segundos (1–3600)',
+      source: 'Elegir asignación anterior',
+      action: 'Acción',
+      wait: 'Esperar a que termine',
+      check: 'Consultar estado',
+      cancel: 'Solicitar cancelación',
     },
     call: {
       target: 'Cuál',

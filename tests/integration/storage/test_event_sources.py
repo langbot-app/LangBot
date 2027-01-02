@@ -14,13 +14,13 @@ from langbot.pkg.api.http.service.agent import AgentService
 from langbot.pkg.entity.persistence.agent import Agent
 from langbot.pkg.workflow.agents import submit_agent
 from langbot.pkg.workflow.runtime import WorkflowRuntime
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401
 )
 from tests.integration.storage.test_event_handoff import isolated_state  # noqa: F401
-from tests.unit_tests.agent import test_orchestrator_integration as fixtures
+from tests.unit_tests.agent import orchestrator_helpers as fixtures
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio, pytest.mark.usefixtures('isolated_state')]

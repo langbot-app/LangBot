@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from pydantic import ValidationError
 
+from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import BoxRuntimeClient, ActionRPCBoxClient
 from langbot_plugin.box.errors import (
     BoxAdmissionError,
@@ -43,7 +44,8 @@ from langbot_plugin.box.security import (
     BOX_WORKSPACE_HEADER,
 )
 from langbot_plugin.box.tenancy import namespace_session_id
-from langbot.pkg.box.binding import BoxRunContext, BoxRunPhase, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, RunPhase, run_context
+from langbot.pkg.box.binding import BoxContext
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.box.transfers import BoxTransferCoordinator
 from langbot.pkg.box.runner import RunnerBoxService
@@ -111,76 +113,122 @@ async def test_docker_fixture_surfaces_cleanup_errors_and_restores_app(tmp_path,
     assert config == original
 
 
-@pytest.mark.asyncio
-async def test_box_service_without_explicit_client_initializes_internal_connector(monkeypatch: pytest.MonkeyPatch):
-    connector = Mock()
-    connector.client = Mock()
-    connector.initialize = AsyncMock()
+class RuntimeLink:
+    """An offline Box transport. Keep the SDK client and Core connection lifecycle real."""
 
-    monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
+    def __init__(self):
+        self.client = ActionRPCBoxClient(logger=LOGGER)
+        self.runtime_disconnect_callback = None
+        self.connected = False
+        self.opened = 0
+        self.closed = asyncio.Event()
+        self.start_error = None
+        self.backend = {'name': 'nsjail', 'available': True, 'readiness': {'mode': 'grant_enforced'}}
+        self.managed_processes = True
 
-    service = BoxService(make_app(LOGGER))
-    await service.initialize()
+    async def initialize(self):
+        self.opened += 1
+        if self.start_error:
+            raise self.start_error
+        self.connected = True
+        self.client.set_handler(self)
 
-    assert service.client is connector.client
-    connector.initialize.assert_awaited_once()
+    async def disconnect(self):
+        self.connected = False
+        self.client.set_handler(None)
+        await self.runtime_disconnect_callback(self)
+
+    async def reconnect(self):
+        await self.initialize()
+
+    async def call_action(self, action, data, **kwargs):
+        if action == LangBotToBoxAction.GET_BACKEND_INFO:
+            return self.backend
+        if action == LangBotToBoxAction.GET_BACKENDS:
+            return {'backends': [{'name': 'docker', 'managed_processes': self.managed_processes}]}
+        if action == LangBotToBoxAction.STATUS:
+            return {'backend': self.backend, 'active_sessions': 0}
+        if action == LangBotToBoxAction.GET_SESSIONS:
+            return {'sessions': []}
+        if action == LangBotToBoxAction.SHUTDOWN:
+            return {}
+        raise AssertionError(action)
+
+    async def aclose(self):
+        self.connected = False
+        self.client.set_handler(None)
+        self.closed.set()
+
+    def dispose(self):
+        self.closed.set()
+
+
+@pytest.fixture
+def link(monkeypatch):
+    transport = RuntimeLink()
+
+    def connect(app, runtime_disconnect_callback):
+        transport.runtime_disconnect_callback = runtime_disconnect_callback
+        return transport
+
+    monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', connect)
+    return transport
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure', ['offline', 'incompatible', 'wrapped-incompatible'])
-async def test_network_startup_distinguishes_offline_and_incompatible_runtime(failure):
-    from langbot_plugin.box import errors
+async def test_network_startup_distinguishes_offline_and_incompatible_runtime(link, failure):
+    from langbot_plugin.box.errors import BoxRuntimeCompatibilityError
 
-    compatibility = getattr(errors, 'BoxRuntimeCompatibilityError', None)
-    if compatibility is None:
-        pytest.skip('typed network compatibility requires the coordinated SDK')
     app = make_app(LOGGER)
     app.instance_config.data['box']['file_transfer_mode'] = 'network'
-    error = errors.BoxRuntimeUnavailableError('offline')
+    link.start_error = BoxRuntimeUnavailableError('offline')
     if failure == 'incompatible':
-        error = compatibility('unsupported protocol')
+        link.start_error = BoxRuntimeCompatibilityError('unsupported protocol')
     elif failure == 'wrapped-incompatible':
-        error.__cause__ = compatibility('unsupported protocol')
-    client = Mock(spec=BoxRuntimeClient)
-    client.initialize = AsyncMock(side_effect=error)
-    service = BoxService(app, client=client)
-    if failure == 'offline':
-        await service.initialize()
-        assert service.available is False
-    else:
-        with pytest.raises(errors.BoxRuntimeUnavailableError):
+        link.start_error.__cause__ = BoxRuntimeCompatibilityError('unsupported protocol')
+
+    service = BoxService(app)
+    try:
+        if failure != 'offline':
+            with pytest.raises(BoxRuntimeUnavailableError) as error:
+                await service.initialize()
+            assert error.value is link.start_error
+        else:
             await service.initialize()
+            status = await service.get_status(_CONTEXT)
+            assert status['enabled'] and not status['available']
+            assert 'offline' in status['connector_error']
+            with pytest.raises(BoxRuntimeUnavailableError):
+                await service.get_sessions(_CONTEXT)
+    finally:
+        await service.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_cloud_initialize_validation_failure_closes_connector_and_cancels_reconnect(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    app = cloud_app()
-    connector = Mock()
-    connector.client = Mock(spec=BoxRuntimeClient)
-    connector.initialize = AsyncMock()
-    connector.aclose = AsyncMock()
-    connector.runtime_disconnect_callback = Mock()
-    monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
-    service = BoxService(app)
-    readiness_error = BoxValidationError('Cloud Box nsjail isolation readiness failed')
-    service._verify_cloud_runtime = AsyncMock(side_effect=readiness_error)
-    reconnect_task = asyncio.create_task(asyncio.Event().wait())
-    service._reconnect_task = reconnect_task
-    service._reconnecting = True
+async def test_cloud_initialize_rejects_unready_backend_and_closes_transport(link, clock):
+    retry_started, retry_stopped = asyncio.Event(), asyncio.Event()
 
-    with pytest.raises(BoxValidationError) as exc_info:
+    async def retry():
+        retry_started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            retry_stopped.set()
+
+    async def unready():
+        await link.disconnect()
+        await asyncio.wait_for(retry_started.wait(), timeout=2)
+        return {**link.backend, 'available': False}
+
+    link.reconnect = retry
+    link.client.get_backend_info = unready
+    service = BoxService(cloud_app())
+    with pytest.raises(BoxValidationError, match='readiness'):
         await service.initialize()
-
-    assert exc_info.value is readiness_error
-    assert service.available is False
-    assert service._closing is True
-    assert service._reconnecting is False
-    assert service._reconnect_task is None
-    assert reconnect_task.cancelled()
-    assert connector.runtime_disconnect_callback is None
-    connector.aclose.assert_awaited_once()
+    assert retry_stopped.is_set() and not service.available
+    assert link.closed.is_set() and not link.connected
+    assert link.runtime_disconnect_callback is None
 
 
 def test_box_service_never_assumes_shared_filesystem_or_emits_host_path(tmp_path):
@@ -258,130 +306,105 @@ async def test_box_service_relay_connection_uses_current_placement(monkeypatch):
         await service.get_managed_process_websocket_connection(_CONTEXT, 'mcp-shared', 'server-a')
 
 
-def test_box_service_dispose_delegates_to_internal_connector(monkeypatch: pytest.MonkeyPatch):
-    connector = Mock()
-    connector.client = Mock()
-
-    monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
-
+def test_dispose_outside_event_loop_closes_transport(link):
     service = BoxService(make_app(LOGGER))
     service.dispose()
-
-    connector.dispose.assert_called_once()
+    assert link.closed.is_set()
 
 
 @pytest.mark.asyncio
-async def test_box_service_dispose_schedules_shutdown_on_event_loop(monkeypatch: pytest.MonkeyPatch):
-    connector = Mock()
-    connector.client = Mock()
-    connector.dispose = Mock()
-
-    monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
-
+@pytest.mark.parametrize('method', ['shutdown', 'dispose'])
+async def test_shutdown_releases_transport_even_if_the_rpc_fails(link, method):
     app = make_app(LOGGER)
-    loop = asyncio.get_running_loop()
-    app.event_loop = loop
-
+    app.event_loop = asyncio.get_running_loop()
     service = BoxService(app)
-    service.shutdown = AsyncMock()
+    await service.initialize()
+    assert service.available and link.connected
+    shutdown_sent = asyncio.Event()
 
-    service.dispose()
-    await asyncio.sleep(0)
+    async def offline():
+        shutdown_sent.set()
+        raise RuntimeError('offline')
 
-    connector.dispose.assert_not_called()
-    service.shutdown.assert_awaited_once()
+    link.client.shutdown = offline
+    if method == 'dispose':
+        service.dispose()
+    else:
+        await service.shutdown()
+    await asyncio.wait_for(link.closed.wait(), timeout=2)
+    assert shutdown_sent.is_set()
+    assert not service.available and not link.connected
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    pause = asyncio.sleep
+    delays = []
+
+    async def advance(delay):
+        delays.append(delay)
+        await pause(0)
+
+    monkeypatch.setattr(asyncio, 'sleep', advance)
+    return delays
 
 
 @pytest.mark.asyncio
-async def test_box_service_shutdown_reaps_connector_when_runtime_rpc_is_offline(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    connector = Mock()
-    connector.client = Mock()
-    connector.client.shutdown = AsyncMock(side_effect=RuntimeError('offline'))
-    connector.aclose = AsyncMock()
-
-    monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
-
+async def test_reconnect_backs_off_then_refreshes_runtime_capabilities(link, clock):
     service = BoxService(make_app(LOGGER))
-    await service.shutdown()
+    await service.initialize()
+    try:
+        assert await service.backend_supports_managed_processes('docker')
+        link.managed_processes = False
+        reconnected = asyncio.Event()
+        outages = iter([True] * 6)
 
-    connector.client.shutdown.assert_awaited_once()
-    connector.aclose.assert_awaited_once()
+        async def flaky_reconnect():
+            if next(outages, False):
+                await link.disconnect()
+                raise ConnectionError('offline')
+            await link.initialize()
+            reconnected.set()
 
+        link.reconnect = flaky_reconnect
+        await link.disconnect()
+        assert not service.available
+        status = await service.get_status(_CONTEXT)
+        assert not status['available'] and 'disconnect' in status['connector_error'].lower()
+        with pytest.raises(BoxRuntimeUnavailableError):
+            await service.get_sessions(_CONTEXT)
 
-@pytest.mark.asyncio
-async def test_box_service_reconnect_restores_availability(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    app = make_app(LOGGER)
-    service = BoxService(app, client=Mock(spec=BoxRuntimeClient))
-    connector = Mock()
-    connector.reconnect = AsyncMock()
-    monkeypatch.setattr('langbot.pkg.box.service.asyncio.sleep', AsyncMock())
-
-    await service._reconnect_loop(connector)
-
-    connector.reconnect.assert_awaited_once()
-    assert service.available is True
-
-
-@pytest.mark.asyncio
-async def test_reconnect_backs_off_after_disconnect_callback_and_failure(monkeypatch):
-    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
-    service._reconnect_task = asyncio.current_task()
-    connector = Mock()
-    delays = []
-    monkeypatch.setattr('langbot.pkg.box.service.asyncio.sleep', AsyncMock(side_effect=delays.append))
-
-    async def reconnect():
-        if connector.reconnect.await_count <= 3:
-            await service._on_runtime_disconnect(connector)
-            raise ConnectionError('refused')
-
-    connector.reconnect = AsyncMock(side_effect=reconnect)
-    await service._reconnect_loop(connector)
-
-    assert delays == [3, 6, 12, 24]
-    assert service.available is True
+        await asyncio.wait_for(reconnected.wait(), timeout=2)
+        assert service.available and (await service.get_status(_CONTEXT))['available']
+        assert await service.get_sessions(_CONTEXT) == []
+        assert not await service.backend_supports_managed_processes('docker')
+        assert clock == [3, 6, 12, 24, 48, 60, 60]
+    finally:
+        await service.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_reconnect_limits_immediate_retries_after_verification_disconnect(monkeypatch):
-    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
-    service._reconnect_task = asyncio.current_task()
-    connector = Mock(reconnect=AsyncMock())
-    delays = []
-    monkeypatch.setattr('langbot.pkg.box.service.asyncio.sleep', AsyncMock(side_effect=delays.append))
+async def test_cloud_reconnect_requires_current_readiness_and_limits_immediate_retries(link, clock):
+    service = BoxService(cloud_app())
+    await service.initialize()
+    ready = asyncio.Event()
+    lost_responses = iter([True, True])
+    try:
 
-    async def verify():
-        if connector.reconnect.await_count <= 2:
-            await service._on_runtime_disconnect(connector)
+        async def readiness():
+            if next(lost_responses, False):
+                await link.disconnect()
+            else:
+                ready.set()
+            return link.backend
 
-    service._verify_cloud_runtime = verify
-    await service._reconnect_loop(connector)
-
-    assert delays == [3, 0, 3]
-    assert service.available is True
-
-
-@pytest.mark.asyncio
-async def test_cloud_box_service_reconnect_restores_runtime_only(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    app = make_app(LOGGER)
-    service = BoxService(app, client=Mock(spec=BoxRuntimeClient))
-    service._cloud_managed = True
-    connector = Mock()
-    connector.reconnect = AsyncMock()
-    service._verify_cloud_runtime = AsyncMock()
-    monkeypatch.setattr('langbot.pkg.box.service.asyncio.sleep', AsyncMock())
-
-    await service._reconnect_loop(connector)
-
-    connector.reconnect.assert_awaited_once()
-    service._verify_cloud_runtime.assert_awaited_once()
-    assert service.available is True
+        link.client.get_backend_info = readiness
+        await link.disconnect()
+        await asyncio.wait_for(ready.wait(), timeout=2)
+        assert clock == [3, 0, 3]
+        assert service.available and link.connected
+    finally:
+        await service.shutdown()
 
 
 @pytest.mark.asyncio
@@ -810,104 +833,51 @@ def test_unmounted_workspace_accepts_custom_workdir():
 
 
 @pytest.mark.asyncio
-async def test_disabled_service_reports_reason_without_opening_connection():
-    client = Mock(spec=BoxRuntimeClient)
-    service = BoxService(make_app(LOGGER, enabled=False), client=client)
+async def test_disabled_service_ignores_disconnect_without_starting_transport(link):
+    service = BoxService(make_app(LOGGER, enabled=False))
     await service.initialize()
+    await link.disconnect()
     status = await service.get_status(_CONTEXT)
-    assert status['enabled'] is service.enabled is False
-    assert status['available'] is service.available is False
+    assert not status['enabled'] and not status['available']
     assert 'disabled' in status['connector_error'].lower()
     assert await service.get_sessions(_CONTEXT) == []
-    client.initialize.assert_not_awaited()
-    client.get_sessions.assert_not_awaited()
+    assert link.opened == 0
 
 
 @pytest.mark.asyncio
-async def test_failed_connection_reports_unavailable_and_refuses_requests():
-    client = Mock(spec=BoxRuntimeClient)
-    client.initialize.side_effect = RuntimeError('docker daemon not running')
-    service = BoxService(make_app(LOGGER), client=client)
-    await service.initialize()
-    status = await service.get_status(_CONTEXT)
-    assert status['enabled'] is True and status['available'] is False
-    assert 'docker daemon' in status['connector_error']
-    with pytest.raises(BoxRuntimeUnavailableError):
-        await service.get_sessions(_CONTEXT)
-    client.get_sessions.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_connected_runtime_with_unusable_backend_reports_unavailable():
-    client = Mock(spec=BoxRuntimeClient)
-    client.get_status.return_value = {'backend': {'name': 'nsjail', 'available': False}, 'active_sessions': 0}
-    service = BoxService(make_app(LOGGER), client=client)
+async def test_connected_runtime_with_unusable_backend_reports_unavailable(link):
+    link.backend = {'name': 'nsjail', 'available': False}
+    service = BoxService(make_app(LOGGER))
     await service.initialize()
     try:
         status = await service.get_status(_CONTEXT)
-        assert status['enabled'] is True and status['available'] is False
-        assert status['backend'] == {'name': 'nsjail', 'available': False}
+        assert status['enabled'] and not status['available']
+        assert status['backend'] == link.backend
         assert 'nsjail' in status['connector_error']
     finally:
         await service.shutdown()
 
 
-@pytest.mark.asyncio
-async def test_disconnect_callback_is_no_op_when_disabled():
-    service = BoxService(make_app(LOGGER, enabled=False), client=Mock(spec=BoxRuntimeClient))
-    await service._on_runtime_disconnect(connector=Mock())
-    assert service._reconnecting is False
+@pytest.mark.parametrize('closing', ['no-loop', 'closed', 'closing-during-schedule'])
+def test_disconnect_does_not_leak_coroutines_as_the_loop_closes(link, monkeypatch, closing):
+    service = BoxService(make_app(LOGGER))
+    scheduled = []
 
+    def reject(coroutine):
+        scheduled.append(coroutine)
+        raise RuntimeError('event loop is closed')
 
-@pytest.mark.asyncio
-async def test_disconnect_callback_does_not_schedule_on_closing_event_loop(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
-    closed_loop = Mock()
-    closed_loop.is_closed.return_value = True
-    monkeypatch.setattr('langbot.pkg.box.service.asyncio.get_running_loop', Mock(return_value=closed_loop))
-
-    await service._on_runtime_disconnect(connector=Mock())
-
-    closed_loop.create_task.assert_not_called()
-    assert service._reconnect_task is None
-    assert service._reconnecting is False
-
-
-@pytest.mark.asyncio
-async def test_disconnect_callback_closes_reconnect_coroutine_when_task_creation_races_with_loop_close(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
-    loop = Mock()
-    loop.is_closed.return_value = False
-    loop.create_task.side_effect = RuntimeError('event loop is closed')
-    monkeypatch.setattr('langbot.pkg.box.service.asyncio.get_running_loop', Mock(return_value=loop))
-
-    async def reconnect():
-        await asyncio.Event().wait()
-
-    reconnect_coroutine = reconnect()
-    service._reconnect_loop = Mock(return_value=reconnect_coroutine)
-
-    await service._on_runtime_disconnect(connector=Mock())
-
-    loop.create_task.assert_called_once_with(reconnect_coroutine)
-    assert reconnect_coroutine.cr_frame is None
-    assert service._reconnect_task is None
-    assert service._reconnecting is False
-
-
-def test_disconnect_callback_does_not_schedule_without_running_event_loop():
-    service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
-    callback = service._on_runtime_disconnect(connector=Mock())
+    if closing != 'no-loop':
+        loop = SimpleNamespace(is_closed=lambda: closing == 'closed', create_task=reject)
+        monkeypatch.setattr(asyncio, 'get_running_loop', lambda: loop)
 
     with pytest.raises(StopIteration):
-        callback.send(None)
-
-    assert service._reconnect_task is None
-    assert service._reconnecting is False
+        link.disconnect().send(None)
+    if closing == 'closing-during-schedule':
+        assert len(scheduled) == 1 and scheduled[0].cr_frame is None
+    else:
+        assert not scheduled
+    assert not service.available
 
 
 # ── Attachment passthrough (inbound) ───────────────────────────────────────
@@ -995,7 +965,7 @@ class TestAttachmentHelpers:
         box._execute_spec_payload_result.assert_awaited_once()
         request = box._execute_spec_payload_result.await_args.kwargs['file_request']
         assert request.digests == {'/workspace/inbox/query-42/a': hashlib.sha256(b'a').hexdigest()}
-        assert request.io_scope == run_context(query).binding.io_scope
+        assert request.io_scope == run_context(query).box.binding.io_scope
         logger.warning.assert_called_with('Failed to clean network incomplete attachment')
 
     @pytest.mark.asyncio
@@ -1063,7 +1033,7 @@ class TestInboundAttachmentNetworkTransfer:
         assert len(descriptors) == 1
         d = descriptors[0]
         assert d['type'] == 'Image'
-        scope = run_context(query).binding.input_scope('att-1')
+        scope = run_context(query).box.binding.input_scope('att-1')
         assert d['path'] == f'/workspace/inbox/{scope}/image_1.png'
         assert d['size'] == len(img_bytes)
         assert len(uploaded) == 1
@@ -1235,20 +1205,20 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
         box_info = await runner.acquire(_CONTEXT, {'reuse_key': 'timeout-recovery'})
         query = make_query(1, bound=False)
         await runner.bind(_CONTEXT, query, 'run-timeout', box_info['id'])
-        first_gen = run_context(query).binding.session_generation
+        first_gen = run_context(query).box.binding.session_generation
         assert first_gen
 
         timed_out = await service.execute_tool({'command': 'sleep 3', 'timeout_sec': 1}, query)
         assert timed_out['status'] == 'timed_out'
-        assert run_context(query).binding.timed_out_reset is True
-        assert run_context(query).binding.session_generation == first_gen
+        assert run_context(query).box.binding.timed_out_reset is True
+        assert run_context(query).box.binding.session_generation == first_gen
         # Runtime dropped the timed-out session; cleanup on the retired generation stays a safe no-op.
         assert runtime.get_sessions() == []
 
         recovered = await service.execute_tool({'command': 'echo RECOVERED'}, query)
         assert recovered['ok'] is True
-        assert run_context(query).binding.timed_out_reset is False
-        second_gen = run_context(query).binding.session_generation
+        assert run_context(query).box.binding.timed_out_reset is False
+        second_gen = run_context(query).box.binding.session_generation
         assert second_gen and second_gen != first_gen
 
         # External deletion without timeout must still be fenced by generation.
@@ -1317,7 +1287,7 @@ async def test_delayed_retirement_on_same_binding(tmp_path, after_recovery):
         for current in (sibling, query):
             box = await runner.acquire(_CONTEXT, {'reuse_key': 'shared'})
             await runner.bind(_CONTEXT, current, str(current.query_id), box['id'])
-        binding = run_context(query).binding
+        binding = run_context(query).box.binding
         first = binding.session_generation
         assert (await service.execute_tool({'command': 'slow'}, sibling))['status'] == 'timed_out'
         starts = len(backend.start_calls)
@@ -1428,27 +1398,29 @@ async def test_workflow_cleanup_finishes_before_propagating_cancellation():
 async def test_private_workspace_is_per_run_and_never_adopts_a_shared_workflow():
     query = SimpleNamespace()
     service = AsyncMock()
-    first = BoxRunContext.start(query, None, _CONTEXT, {})
+    first = RunContext.start(query, None, _CONTEXT)
     first.activate('eba_one', private_workspace=True)
-    owned = first.shared
+    assert first.box is None
+    owned = first.ensure_box().shared
     assert owned.owner == 'run'
     owned.pin({'session_id': owned.scope, 'session_generation': 'first'})
     await first.finish(service)
     service.release_ephemeral_sandbox.assert_awaited_once_with(_CONTEXT, owned)
-    second = BoxRunContext.start(query, None, _CONTEXT, {})
+    second = RunContext.start(query, None, _CONTEXT)
     second.activate('eba_two', private_workspace=True)
-    assert second.shared.scope != owned.scope
+    assert first.box is None and second.box is None
+    assert second.ensure_box().shared.scope != owned.scope
     await second.finish(service)
 
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'workflow')
     shared.pin({'session_id': shared.scope, 'session_generation': 'group'})
-    third = BoxRunContext.start(query, None, _CONTEXT, {'_sandbox_scope': shared})
+    third = RunContext.start(query, None, _CONTEXT, box=BoxContext(shared=shared))
     with pytest.raises(BoxValidationError, match='cannot share'):
         third.activate('eba_three', private_workspace=True)
     await third.finish(service)
-    normal = BoxRunContext.start(query, None, _CONTEXT, {})
+    normal = RunContext.start(query, None, _CONTEXT)
     normal.activate('eba_external_event')
-    assert normal.shared is None
+    assert normal.box is None
     await normal.finish(service)
     service.release_ephemeral_sandbox.assert_awaited_once()
 
@@ -1461,7 +1433,7 @@ async def test_run_cleanup_defers_second_cancel_during_placement_check(stale):
     service = BoxService(make_app(Mock()), client=client)
     shared = SharedSandbox.for_run(_CONTEXT.workspace_uuid, 'run')
     shared.pin({'session_id': shared.scope, 'session_generation': 'original'})
-    run = BoxRunContext(run_id='run', execution_context=_CONTEXT, shared=shared)
+    run = RunContext(run_id='run', execution_context=_CONTEXT, box=BoxContext(shared=shared))
     started, checking, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def lookup(workspace, *, expected_generation):
@@ -1486,7 +1458,7 @@ async def test_run_cleanup_defers_second_cancel_during_placement_check(stale):
     resume.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert run.phase is BoxRunPhase.CLOSED
+    assert run.phase is RunPhase.CLOSED
     client.delete_session.assert_not_awaited()
     if stale:
         client.delete_session_generation.assert_not_awaited()
@@ -1523,9 +1495,9 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
     service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
-    run_context(query).shared = shared
-    run_context(query).binding.timed_out_reset = True
-    run_context(query).binding.handle = replace(run_context(query).binding.handle, generation='expired')
+    run_context(query).box.shared = shared
+    run_context(query).box.binding.timed_out_reset = True
+    run_context(query).box.binding.handle = replace(run_context(query).box.binding.handle, generation='expired')
     with pytest.raises(BoxSessionNotFoundError, match='expired'):
         await service.execute_tool({'command': 'true'}, query)
     service.client.create_session.assert_not_called()
@@ -1536,7 +1508,7 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
 async def test_timeout_recovery_rejects_unrelated_generation():
     service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     binding.handle = replace(binding.handle, generation='unrelated')
     binding.recovered_generations.update({'g1': 'g2', 'g2': 'g1'})
     with pytest.raises(BoxValidationError, match='does not match'):
@@ -1548,17 +1520,17 @@ async def test_timeout_recovery_rejects_unrelated_generation():
 async def test_timeout_recovery_rechecks_waiting_caller(change):
     service = BoxService(make_app(LOGGER), client=Mock(spec=BoxRuntimeClient))
     query = make_query()
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     binding.handle = replace(binding.handle, generation='g2')
     binding.recovered_generations['g1'] = 'g2'
     turn = SimpleNamespace(run_id=binding.run_id, closed=False)
-    run_context(query).agent_turn = turn
+    run_context(query).box.agent_turn = turn
     async with binding.recovery_lock:
         pending = asyncio.create_task(service._recover_timed_out_binding(query, binding, retired_generation='g1'))
         await asyncio.sleep(0)
         assert not pending.done()
         if change == 'binding':
-            run_context(query).binding = None
+            run_context(query).box.binding = None
         elif change == 'outputs':
             run_context(query).outputs.closed = True
         elif change == 'turn':

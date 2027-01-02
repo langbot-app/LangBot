@@ -6,7 +6,7 @@ import re
 
 from langbot.libs.qq_official_api.qqofficialevent import QQOfficialEvent
 from langbot.pkg.platform.qqofficial_faces import parse_qqofficial_face_components
-from langbot.pkg.platform.qqofficial_attachments import qqofficial_attachments
+from langbot.pkg.platform.adapters.qqofficial.attachments import qqofficial_attachments
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 

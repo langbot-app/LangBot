@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import time
+from contextlib import AsyncExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -18,6 +19,7 @@ from langbot.pkg.api.http.context import PrincipalContext, PrincipalType, Reques
 from langbot.pkg.entity.persistence.model import CodexCredential
 from langbot.pkg.persistence.alembic_runner import run_alembic_stamp, run_alembic_upgrade
 from langbot.pkg.provider.modelmgr.codex_auth import CodexAuth, _tokens, validate_config
+from langbot.pkg.provider.modelmgr.requesters.codex import CodexRequester
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
 
@@ -86,6 +88,47 @@ async def auth(tmp_path):
 
 async def seed(auth, payload):
     await auth.ap.persistence_mgr.execute_async(sa.update(CodexCredential).values(payload=payload))
+
+
+@pytest.mark.asyncio
+async def test_scan_survives_cold_start_and_rejects_stale_connection(auth, monkeypatch):
+    from tests.unit_tests.provider.test_codex_reasoning_override import build, runtime_model
+
+    await seed(auth, {'tokens': _tokens(token_response())})
+    models = [
+        {'slug': 'optional', 'supported_reasoning_levels': ['none', 'medium']},
+        {'slug': 'plain', 'supported_reasoning_levels': []},
+    ]
+    replace_login = False
+
+    async def respond(request):
+        assert request.url.path.endswith('/models')
+        if replace_login:
+            await seed(auth, {'tokens': _tokens(token_response())})
+        return httpx.Response(200, json={'models': models})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=httpx.MockTransport(respond), **kw))
+
+    async def new_requester():
+        app = SimpleNamespace(persistence_mgr=auth.ap.persistence_mgr)
+        codex = CodexRequester(app, {'workspace_uuid': 'w', 'provider_uuid': 'p'})
+        await codex.initialize()
+        stack.push_async_callback(codex.aclose)
+        return codex
+
+    async with AsyncExitStack() as stack:
+        scanner = await new_requester()
+        await scanner.scan_models()
+        cold = await new_requester()
+        assert build(cold, runtime_model(cold, 'optional', 'disabled'))['reasoning']['effort'] == 'none'
+        with pytest.raises(ValueError, match='not supported'):
+            build(cold, runtime_model(cold, 'plain', 'high'))
+        replace_login = True
+        with pytest.raises(ValueError, match='replaced'):
+            await scanner.scan_models()
+        fresh = await new_requester()
+        assert build(fresh, runtime_model(fresh, 'plain', 'high'))['reasoning']['effort'] == 'high'
 
 
 @pytest.mark.asyncio
@@ -165,7 +208,8 @@ async def test_auth_tenant_principal_permission_guards(auth, ctx, provider, erro
 async def test_refresh_cross_instance_single_flight_and_rotation(auth):
     old = _tokens(token_response())
     old['expires_at'] = 0
-    await seed(auth, {'tokens': old})
+    levels = {'optional': ['disabled'], 'plain': []}
+    await seed(auth, {'tokens': old, 'reasoning_levels': levels})
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def refresh(*args, **kwargs):
@@ -184,7 +228,7 @@ async def test_refresh_cross_instance_single_flight_and_rotation(auth):
     assert a == b
     assert a['refresh_token'] == 'rotated-secret'
     assert auth._post.await_count == 1
-    assert (await auth._read('w', 'p'))['payload']['tokens'] == a
+    assert (await auth._read('w', 'p'))['payload'] == {'tokens': a, 'reasoning_levels': levels}
 
 
 @pytest.mark.asyncio

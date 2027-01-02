@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from langbot.pkg.entity.persistence.artifact import Artifact
 from langbot.pkg.entity.persistence.content import ContentAlias, ContentObject
 from langbot.pkg.storage.artifacts import ArtifactError, MAX_ARTIFACT_BYTES
-from tests.integration.storage.test_artifacts import artifact_replicas, persistence_case, replicas  # noqa: F401
+from tests.integration.storage.artifact_helpers import artifact_replicas, persistence_case, replicas  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 

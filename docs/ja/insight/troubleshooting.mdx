@@ -389,6 +389,24 @@ Agent runner plugin:langbot-team/LocalAgent/default execution failed: Action inv
 - 組み込み Agent（LocalAgent）では、次のメッセージを、返信のない履歴メッセージを除いて一度だけ再試行します。それでもブロックされる場合は、現在のメッセージだけで再試行します。現在のメッセージ自体がブロックされる場合は、言い換えてください。
 - ほかの Runner を使っている場合や問題が続く場合は、`/new` で新しい会話を始めてください。
 
+### メッセージがモデルのコンテキスト上限に収まりません（Model input exceeds the budget for the current turn）
+
+**エラー**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: Model input exceeds the budget for the current turn
+```
+
+**原因**
+
+内蔵 Agent は、まず履歴とナレッジベースの内容を短くします。それでもシステムプロンプト、ツールの説明、現在のメッセージが収まらない場合は、リクエストを中止します。モデルのコンテキストウィンドウが小さい、または小さく設定されている場合や、システムプロンプト、有効なツール、1 件のメッセージが長すぎる場合によく起こります。
+
+**解決方法**
+
+- 「モデル」ページでモデルの「コンテキストウィンドウ」を確認し、実際に対応している値を入力するか、より大きいモデルに切り替えます。
+- チャットの AI 設定で「Advanced Settings」をオンにし、「Context Window Tokens」が小さすぎないか、「Reserved Output Tokens」が大きすぎないか確認します。
+- システムプロンプトを短くする、使わないツールや MCP をオフにする、長い文章を複数のメッセージに分けるなどの方法も有効です。
+
 ## Runner
 
 ### Runner が選択されていません（no runner selected）
@@ -532,6 +550,24 @@ Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid"
 
 - LangBot から到達できるベース URL を指定します。同じマシン上の Docker ならホストの LAN IP か `http://host.docker.internal`（Linux では compose に `extra_hosts` を追加）を使うか、両方のサービスを同じ Docker ネットワークに入れてサービス名で指定します。LangBot Cloud からは公開アドレスにしか接続できません。
 - Dify アプリの「API アクセス」ページで API キーを再発行し、Runner 設定に入力します。詳しくは [Dify](/ja/usage/pipelines/dify) を参照してください。
+
+### Dify の実行がタイムアウトしました（Runner timed out）
+
+**エラー**
+
+```text
+Agent runner plugin:langbot-team/DifyAgent/default execution failed: Runner timed out
+```
+
+**原因**
+
+Runner 設定の「Timeout」の時間内に Dify の回答が終わりませんでした。初期値は 30 秒です。ワークフロー、ナレッジ検索、ツール呼び出しには、それ以上かかることがよくあります。
+
+**解決方法**
+
+- チャットの AI 設定で「Advanced Settings」をオンにし、「Timeout」を 120 秒などに増やします。長いワークフローでは、Dify での実際の所要時間に余裕を加えた値にします。
+- Dify アプリのログで実行時間を確認し、最も遅いノードを改善します。
+- Dify のログにその実行がない場合は、LangBot と Dify の間のネットワークとプロキシを確認します。詳しくは [Dify](/ja/usage/pipelines/dify) を参照してください。
 
 ## ボットプラットフォーム
 

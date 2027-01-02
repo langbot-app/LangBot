@@ -273,7 +273,19 @@ def package(runner_e2e_tmpdir):
     return Path(shutil.make_archive(str(runner_e2e_tmpdir / 'codex-agent'), 'zip', root_dir=staged))
 
 
-def _create_runner_bot(client, headers, runner_config, feishu, adapter, target, name, *, runner_id=RUNNER_ID):
+def _create_runner_bot(
+    client,
+    headers,
+    runner_config,
+    feishu,
+    adapter,
+    target,
+    name,
+    *,
+    runner_id=RUNNER_ID,
+    agent_config=None,
+    return_processor=False,
+):
     if target == 'pipeline':
         uuid = _data(client.post('/api/v1/pipelines', headers=headers, json={'name': f'{name} {adapter}'}))['uuid']
         config = _data(client.get(f'/api/v1/pipelines/{uuid}', headers=headers))['pipeline']['config']
@@ -289,7 +301,11 @@ def _create_runner_bot(client, headers, runner_config, feishu, adapter, target, 
                     'kind': 'agent',
                     'name': name,
                     'supported_event_patterns': ['message.*'],
-                    'config': {'runner': {'id': runner_id}, 'runner_config': {runner_id: runner_config}},
+                    'config': {
+                        **(agent_config or {}),
+                        'runner': {'id': runner_id},
+                        'runner_config': {runner_id: runner_config},
+                    },
                 },
             )
         )['uuid']
@@ -324,7 +340,7 @@ def _create_runner_bot(client, headers, runner_config, feishu, adapter, target, 
         )
     )['uuid']
 
-    return bot
+    return (bot, uuid) if return_processor else bot
 
 
 def _webhook_payload(identity, chat_id, chat_type, message_type, content, parent=None):

@@ -209,6 +209,7 @@
   "The PDF could not be read. It may be malformed or password-protected.": "Não foi possível ler o PDF. Ele pode estar malformado ou protegido por senha.",
   "PDF text extraction excludes images and page layout. Use native mode with a supported model for visual content.": "A extração de texto do PDF exclui imagens e o layout das páginas. Use o modo nativo com um modelo compatível para conteúdo visual.",
   "PDF text extraction exceeds the size limit.": "A extração de texto do PDF excede o limite de tamanho.",
+  "This model rejected tool calls. Choose a model that supports tools or disable tools for this run.": "Este modelo recusou as chamadas de ferramentas. Escolha um modelo compatível ou desative as ferramentas nesta execução.",
   "The selected model does not support native PDF input; read the PDF as text instead.": "O modelo selecionado não aceita PDF nativamente; leia o PDF como texto.",
   "Input attachment content budget for this run is exhausted": "O orçamento de conteúdo de anexos de entrada desta execução se esgotou",
   "Run file content budget is exhausted.": "O orçamento de conteúdo de arquivos da execução se esgotou.",

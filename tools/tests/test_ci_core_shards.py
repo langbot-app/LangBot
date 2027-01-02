@@ -33,7 +33,9 @@ class CoreShardTests(unittest.TestCase):
         self.assertIn(steps['Verify SDK provenance'], shards['steps'])
 
     def test_partition_routes_entire_modules_with_a_catch_all(self):
-        for module in ('agent', 'box', 'schedule'):
+        for module in ('api', 'box'):
+            self.assertEqual(shard_for(f'tests/unit_tests/{module}/test_one.py::test_me'), 'api')
+        for module in ('agent', 'schedule'):
             self.assertEqual(shard_for(f'tests/unit_tests/{module}/test_one.py::test_me'), 'runner')
         for path in (TOMBSTONE, 'tests/smoke/test_one.py', 'tests/unit_tests/new/test_one.py'):
             self.assertEqual(shard_for(f'{path}::test_case[tests/unit_tests/api/]'), 'rest')

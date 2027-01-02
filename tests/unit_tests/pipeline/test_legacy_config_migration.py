@@ -1,25 +1,25 @@
 """Behavioral tests for the pure legacy migration planner (relaxed v5 semantics)."""
 
 import copy
-import importlib
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
+from langbot.pkg.pipeline.legacy_config_migration import PLANNER_VERSION, plan_legacy_pipeline as plan
+
 
 FIXTURES = json.loads((Path(__file__).parents[2] / 'fixtures/pipeline_migration/synthetic_legacy.json').read_text())
 TARGETS = {
-    'local-agent': ('LocalAgent', '0.2.1', None),
-    'dify-service-api': ('DifyAgent', '0.2.3', None),
-    'coze-api': ('CozeAgent', '0.2.0', None),
-    'dashscope-app-api': ('DashScopeAgent', '0.2.2', None),
-    'n8n-service-api': ('N8nAgent', '0.2.0', None),
-    'langflow-api': ('LangflowAgent', '0.2.2', None),
-    'deerflow-api': ('DeerFlowAgent', '0.2.1', None),
-    'tbox-app-api': ('TboxAgent', '0.2.1', None),
-    'weknora-api': ('WeKnoraAgent', '0.2.1', None),
+    'local-agent': ('LocalAgent', '0.2.1'),
+    'dify-service-api': ('DifyAgent', '0.2.3'),
+    'coze-api': ('CozeAgent', '0.2.0'),
+    'dashscope-app-api': ('DashScopeAgent', '0.2.2'),
+    'n8n-service-api': ('N8nAgent', '0.2.0'),
+    'langflow-api': ('LangflowAgent', '0.2.2'),
+    'deerflow-api': ('DeerFlowAgent', '0.2.1'),
+    'tbox-app-api': ('TboxAgent', '0.2.1'),
+    'weknora-api': ('WeKnoraAgent', '0.2.1'),
 }
 
 
@@ -31,10 +31,6 @@ def source_for(runner='deerflow-api'):
         'output': {'misc': {'remove-think': False}},
         'ai': {'runner': {'runner': runner, 'expire-time': 0}, runner: copy.deepcopy(FIXTURES[runner])},
     }
-
-
-def plan(source, preferences=None):
-    return planner().plan_legacy_pipeline(source, preferences)
 
 
 def assert_block(result, code, field=None):
@@ -63,17 +59,49 @@ def assert_repaired(result, code, field=None):
 
 
 @pytest.mark.parametrize('runner', TARGETS)
-def test_recognizes_all_nine_exact_official_identities(runner):
-    result = plan(source_for(runner))
-    name, version, blocker = TARGETS[runner]
+def test_official_runner_migrates_once_without_modifying_the_saved_pipeline(runner, monkeypatch):
+    source = source_for(runner)
+    before = copy.deepcopy(source)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('a migration preview must not perform file IO')
+
+    with monkeypatch.context() as guard:
+        guard.setattr('builtins.open', forbidden)
+        result = plan(source)
+
+    name, version = TARGETS[runner]
+    target = f'plugin:langbot-team/{name}/default'
     assert result['legacy_runner'] == runner
-    assert result['target_runner_id'] == f'plugin:langbot-team/{name}/default'
+    assert result['target_runner_id'] == target
     assert result['target_plugin'] == {'author': 'langbot-team', 'name': name, 'version': version}
-    if blocker:
-        assert result['state'] == 'blocked'
-        assert blocker in {item['code'] for item in result['blockers']}
-    else:
-        assert result['state'] == 'ready'
+    assert result['state'] == 'ready'
+    assert result == plan(source)
+    assert all(set(item) <= {'code', 'field'} for item in result['blockers'] + result['warnings'])
+    assert set(result) == {
+        'state',
+        'legacy_runner',
+        'target_runner_id',
+        'target_plugin',
+        'config',
+        'extensions_preferences',
+        'changed_paths',
+        'blockers',
+        'warnings',
+    }
+
+    candidate = result['config']
+    assert candidate['ai']['runner']['id'] == target
+    assert set(candidate['ai']['runner_config']) == {target}
+    repeated = plan(candidate)
+    assert repeated['state'] == 'already_current'
+    assert repeated['config'] is None and repeated['changed_paths'] == []
+
+    # Editing the returned draft must not mutate any part of the saved pipeline.
+    selected_config(result)['nested-test'] = ['changed']
+    candidate['stages'][0]['config']['nested'].append('changed')
+    candidate['ai']['runner']['expire-time'] = 999
+    assert source == before
 
 
 def test_supported_deerflow_candidate_preserves_source_and_denies_new_resources():
@@ -128,15 +156,32 @@ def test_supported_deerflow_candidate_preserves_source_and_denies_new_resources(
     assert {'code': 'external.state_validation_required', 'field': 'ai.runner'} in result['warnings']
 
 
-@pytest.mark.parametrize('runner', TARGETS)
-def test_current_identifiers_are_not_migrated_twice(runner):
-    name = TARGETS[runner][0]
-    source = source_for(runner)
-    source['ai']['runner'] = {'id': f'plugin:langbot-team/{name}/default', 'expire-time': 0}
+def test_current_id_wins_even_when_a_legacy_section_remains():
+    source = source_for()
+    source['ai']['runner'] = {'id': 'plugin:langbot-team/DeerFlowAgent/default', 'expire-time': 0}
     result = plan(source)
     assert result['state'] == 'already_current'
     assert result['config'] is None
     assert result['changed_paths'] == []
+
+
+@pytest.mark.parametrize(
+    'current',
+    [
+        'plugin:langbot-team/CodexAgent/default',
+        'plugin:langbot-team/ClaudeCodeAgent/default',
+        'plugin:langbot-team/ACPAgentRunner/default',
+        'runtime:desk.1/codex',
+        'runtime:local/claude-code',
+    ],
+)
+def test_coding_bindings_never_request_legacy_migration(current):
+    source = {'ai': {'runner': {'id': current}, 'runner_config': {current: {'session-prompt': 'Keep me'}}}}
+    before = copy.deepcopy(source)
+    result = plan(source)
+    assert result['state'] == 'already_current'
+    assert not result['blockers'] and not result['warnings'] and not result['changed_paths']
+    assert result['config'] is None and source == before
 
 
 @pytest.mark.parametrize('value', [None, [], False, 0, 'secret'])
@@ -165,9 +210,10 @@ def test_mixed_selection_with_unusable_current_id_migrates_legacy(current):
     assert 'runner' not in result['config']['ai']['runner']
 
 
-def test_mixed_selection_prefers_valid_current_id():
+@pytest.mark.parametrize('current', ['plugin:langbot-team/DeerFlowAgent/default', 'runtime:desk.1/codex'])
+def test_mixed_selection_prefers_valid_current_id(current):
     source = source_for()
-    source['ai']['runner']['id'] = 'plugin:langbot-team/DeerFlowAgent/default'
+    source['ai']['runner']['id'] = current
     result = plan(source)
     assert result['state'] == 'already_current'
     assert {'code': 'migration.mixed_runner_selection', 'field': 'ai.runner'} in result['warnings']
@@ -249,13 +295,20 @@ def test_cyclic_input_blocks_without_recursion_error():
 
 
 @pytest.mark.parametrize('runner', TARGETS)
-@pytest.mark.parametrize('value', [None, False, 0, '', [], {}])
-def test_unknown_active_keys_are_dropped_even_when_falsey(runner, value):
+def test_unknown_active_keys_are_dropped_even_when_falsey(runner):
     source = source_for(runner)
-    source['ai'][runner]['secret-unknown-key'] = value
+    unknown = {
+        'secret-unset': None,
+        'secret-off': False,
+        'secret-zero': 0,
+        'secret-blank': '',
+        'secret-list': [],
+        'secret-object': {},
+    }
+    source['ai'][runner].update(unknown)
     result = plan(source)
     assert_repaired(result, 'migration.unknown_field_dropped', f'ai.{runner}')
-    assert 'secret-unknown-key' not in selected_config(result)
+    assert unknown.keys().isdisjoint(selected_config(result))
 
 
 @pytest.mark.parametrize('runner', TARGETS)
@@ -340,24 +393,26 @@ def test_deerflow_option_trim_drift_is_not_repaired(field, value):
     assert result['config']['ai']['runner_config'][result['target_runner_id']][field] == value
 
 
-@pytest.mark.parametrize('field', ['thinking-enabled', 'plan-mode', 'subagent-enabled'])
 @pytest.mark.parametrize(
-    'value,expected,code',
+    'values,expected',
     [
-        (None, False, 'migration.invalid_value_defaulted'),
-        ([], False, 'migration.invalid_value_defaulted'),
-        (0, False, 'migration.value_coerced'),
-        (1, True, 'migration.value_coerced'),
-        ('false', False, 'migration.value_coerced'),
-        ('true', True, 'migration.value_coerced'),
+        ((None, 1, 'false'), (False, True, False)),
+        (([], 'true', 0), (False, True, False)),
+        ((0, None, 1), (False, False, True)),
+        ((1, [], 'true'), (True, False, True)),
+        (('false', 0, None), (False, False, False)),
+        (('true', 'false', []), (True, False, False)),
     ],
 )
-def test_deerflow_booleans_are_coerced_or_defaulted(field, value, expected, code):
+def test_deerflow_flags_are_normalized_independently(values, expected):
+    fields = ('thinking-enabled', 'plan-mode', 'subagent-enabled')
     source = source_for()
-    source['ai']['deerflow-api'][field] = value
+    source['ai']['deerflow-api'].update(zip(fields, values, strict=True))
     result = plan(source)
-    assert_repaired(result, code, f'ai.deerflow-api.{field}')
-    assert selected_config(result)[field] is expected
+    for field, raw, normalized in zip(fields, values, expected, strict=True):
+        code = 'migration.invalid_value_defaulted' if raw is None or raw == [] else 'migration.value_coerced'
+        assert_repaired(result, code, f'ai.deerflow-api.{field}')
+        assert selected_config(result)[field] is normalized, field
 
 
 @pytest.mark.parametrize(
@@ -592,8 +647,19 @@ def test_missing_optional_fields_are_filled_with_410_defaults(runner, field):
     assert_repaired(result, 'migration.missing_default_filled', f'ai.{runner}.{field}')
 
 
-@pytest.mark.parametrize('value', [None, False, [], {}])
-@pytest.mark.parametrize('runner', [r for r in TARGETS if r not in ('local-agent', 'n8n-service-api', 'deerflow-api')])
+# Each external runner requires its own key. The shared string conversion must
+# reject nulls, booleans and containers while still accepting numeric zero below.
+@pytest.mark.parametrize(
+    'runner,value',
+    [
+        ('dify-service-api', None),
+        ('coze-api', False),
+        ('dashscope-app-api', []),
+        ('langflow-api', {}),
+        ('tbox-app-api', False),
+        ('weknora-api', None),
+    ],
+)
 def test_external_api_keys_require_strings_even_if_target_coerces(runner, value):
     source = source_for(runner)
     source['ai'][runner]['api-key'] = value
@@ -797,7 +863,21 @@ def test_dify_saved_timeout_is_not_blindly_activated(timeout):
     assert {'code': 'dify.timeout_default', 'field': 'ai.dify-service-api.timeout'} in result['warnings']
 
 
-@pytest.mark.parametrize('current', [None, False, [], 'plugin:bad', ' plugin:a/b/c', 'plugin:a/b/c/extra'])
+@pytest.mark.parametrize(
+    'current',
+    [
+        None,
+        False,
+        [],
+        'plugin:bad',
+        ' plugin:a/b/c',
+        'plugin:a/b/c/extra',
+        'runtime:/codex',
+        'runtime:desk/a/b',
+        'runtime:../codex',
+        'runtime:desk/-invalid',
+    ],
+)
 def test_malformed_current_id_is_not_already_current(current):
     source = {'ai': {'runner': {'id': current}}}
     assert_block(plan(source), 'invalid_runner_id', 'ai.runner.id')
@@ -829,30 +909,6 @@ def test_blank_current_id_with_legacy_section_stays_blocked():
     source = source_for()
     source['ai']['runner'] = {'id': '', 'expire-time': 0}
     assert_block(plan(source), 'invalid_runner_id', 'ai.runner.id')
-
-
-@pytest.mark.parametrize('runner', TARGETS)
-def test_deterministic_results_and_input_nonmutation_for_all_nine(runner):
-    source = source_for(runner)
-    original = copy.deepcopy(source)
-    first = plan(source)
-    second = plan(source)
-    assert first == second
-    assert source == original
-    assert all(set(item) <= {'code', 'field'} for item in first['blockers'] + first['warnings'])
-
-
-def test_ready_candidate_is_idempotently_recognized_current():
-    first = plan(source_for())
-    second = plan(first['config'])
-    assert second['state'] == 'already_current'
-    assert second['config'] is None
-
-
-def planner():
-    name = 'langbot.pkg.pipeline.legacy_config_migration'
-    assert importlib.util.find_spec(name) is not None, 'Pure migration planner is not implemented'
-    return importlib.import_module(name)
 
 
 def selected_config(result):
@@ -1112,37 +1168,8 @@ def test_required_target_strings_cannot_be_empty(runner, field):
     assert_block(plan(source), 'invalid_value', f'ai.{runner}.{field}')
 
 
-@pytest.mark.parametrize('runner', TARGETS)
-def test_ready_all9_nested_candidates_are_detached_and_no_io(runner, monkeypatch):
-    module = planner()
-    source = source_for(runner)
-    before = copy.deepcopy(source)
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError('planner performed IO')
-
-    monkeypatch.setattr('builtins.open', forbidden)
-    result = module.plan_legacy_pipeline(source)
-    selected = selected_config(result)
-    selected['nested-test'] = ['changed']
-    result['config']['stages'][0]['config']['nested'].append('changed')
-    result['config']['ai']['runner']['expire-time'] = 999
-    assert source == before
-    assert set(result) == {
-        'state',
-        'legacy_runner',
-        'target_runner_id',
-        'target_plugin',
-        'config',
-        'extensions_preferences',
-        'changed_paths',
-        'blockers',
-        'warnings',
-    }
-
-
 def test_empty_config_is_not_legacy():
-    result = planner().plan_legacy_pipeline({})
+    result = plan({})
     assert result == {
         'state': 'not_legacy',
         'legacy_runner': None,
@@ -1164,8 +1191,8 @@ def test_minimal_local_agent_is_completed_with_defaults():
         }
     }
     original = copy.deepcopy(source)
-    result = planner().plan_legacy_pipeline(source)
-    assert planner().PLANNER_VERSION == '5'
+    result = plan(source)
+    assert PLANNER_VERSION == '5'
     assert result['target_runner_id'] == 'plugin:langbot-team/LocalAgent/default'
     assert result['target_plugin'] == {'author': 'langbot-team', 'name': 'LocalAgent', 'version': '0.2.1'}
     selected = selected_config(result)

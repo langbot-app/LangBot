@@ -2260,6 +2260,22 @@ class MCPLoader(loader.ToolLoader):
             if (session := self._sessions.get(key)) is not None
         ]
 
+    def needs_task_sandbox(self, context: TenantContext, tool_names: list[str] | None) -> bool:
+        """Only a selected stdio session running inside Box needs a backend at ingress."""
+        return any(
+            session._uses_box_stdio() and self._selected_for_task(session, tool_names)
+            for session in self._sessions_for_context(context)
+        )
+
+    @staticmethod
+    def _selected_for_task(session, tool_names):
+        if tool_names is None:
+            return True
+        if not tool_names:
+            return False
+        known = session.get_tools()
+        return not known or any(tool.name in tool_names for tool in known)
+
     @asynccontextmanager
     async def task_sandbox_scope(
         self,
@@ -2281,12 +2297,7 @@ class MCPLoader(loader.ToolLoader):
                     or (getattr(session, 'sandbox_limits', None) or {}) != (limits_selection or {})
                     or (backend == 'e2b' and (session.sandbox_e2b_config or {}) != (e2b_selection or {}))
                 ):
-                    known_tools = session.get_tools()
-                    if tool_names == [] or (
-                        tool_names is not None
-                        and known_tools
-                        and not any(tool.name in tool_names for tool in known_tools)
-                    ):
+                    if not self._selected_for_task(session, tool_names):
                         continue
                     if backend is not None and not await self.ap.box_service.backend_supports_managed_processes(
                         backend
@@ -2731,7 +2742,7 @@ class MCPLoader(loader.ToolLoader):
         query: pipeline_query.Query,
         source_id: str | None = None,
     ) -> typing.Any:
-        from ....box.binding import run_context
+        from ....agent.runner.run_context import run_context
 
         sessions = run_context(query).mcp_sessions
         token = None

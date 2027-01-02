@@ -139,7 +139,6 @@ def _snapshot(
             'uuid': 'upstream-chat',
             'model_id': model_id,
             'category': 'chat',
-            'llm_abilities': ['chat', 'vision'],
             'is_featured': True,
             'featured_order': 7,
         }
@@ -176,13 +175,12 @@ def _snapshot(
     )
 
 
-async def test_catalog_snapshot_treats_null_model_abilities_as_empty() -> None:
+async def test_catalog_only_accepts_declared_fields() -> None:
     payload = _snapshot().model_dump(mode='json')
-    payload['models'][0]['llm_abilities'] = None
-
-    snapshot = CloudModelCatalogSnapshot.model_validate(payload)
-
-    assert snapshot.models[0].llm_abilities == ()
+    assert not {'abilities', 'llm_abilities'}.intersection(payload['models'][0])
+    payload['models'][0]['unrelated_unknown_field'] = True
+    with pytest.raises(ValueError, match='unrelated_unknown_field'):
+        CloudModelCatalogSnapshot.model_validate(payload)
 
 
 async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_and_downlisting(tmp_path) -> None:
@@ -243,7 +241,6 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
                     workspace_uuid=WORKSPACE_A,
                     name='custom-model',
                     provider_uuid='custom-provider',
-                    abilities=['chat'],
                     extra_args={},
                     prefered_ranking=0,
                 )
@@ -277,6 +274,10 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
             assert await connection.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(LLMModel)) == 3
             assert await connection.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(EmbeddingModel)) == 2
 
+        managed = LLMModel.provider_uuid == system_provider_uuid(WORKSPACE_A)
+        custom = dict(context_length=16384, extra_args={'temperature': 0.5}, reasoning_config={'level': 'high'})
+        async with engine.begin() as connection:
+            await connection.execute(sqlalchemy.update(LLMModel).where(managed).values(**custom))
         second = await service.sync_once()
         assert second == {'workspaces': 2, 'created': 0, 'updated': 0, 'deleted': 0}
         assert reload_counter.workspaces == [WORKSPACE_A, WORKSPACE_B]
@@ -295,6 +296,9 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
                 sqlalchemy.select(ModelProvider.api_keys).where(ModelProvider.uuid == system_provider_uuid(WORKSPACE_A))
             )
             assert provider_a_keys == ['new-owner-key']
+            row = (await connection.execute(sqlalchemy.select(LLMModel.__table__).where(managed))).mappings().one()
+            assert all(row[key] == value for key, value in custom.items())
+            assert 'abilities' not in row
             system_model_names = (
                 (
                     await connection.execute(
@@ -696,6 +700,33 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
         first_boot = new_process()
         await first_boot.initialize()
         assert await chat_model_names() == ['gpt-test']
+
+        # Restarting with an unchanged catalog must preserve local settings.
+        settings = dict(context_length=24576, extra_args={'temperature': 0.2}, reasoning_config={'level': 'high'})
+        async with engine.begin() as connection:
+            await connection.execute(
+                sqlalchemy.update(LLMModel).where(LLMModel.uuid == chat_model_a).values(**settings)
+            )
+        for _ in range(2):
+            await engine.dispose()
+            restarted = new_process()
+            await restarted.initialize()
+            assert restarted._applied_digests == first_boot._applied_digests
+            assert await restarted.sync_once() == {'workspaces': 2, 'created': 0, 'updated': 0, 'deleted': 0}
+            async with engine.connect() as connection:
+                saved = (
+                    (
+                        await connection.execute(
+                            sqlalchemy.select(LLMModel.__table__).where(LLMModel.uuid == chat_model_a)
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                assert {k: saved[k] for k in settings} == settings
+                assert saved['provider_uuid'] == system_provider_uuid(WORKSPACE_A)
+                assert 'abilities' not in saved
+                assert await connection.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(LLMModel)) == 2
 
         # Drift that only a full pass may repair: boot must trust the marker
         # and therefore not even read this Workspace's model rows.

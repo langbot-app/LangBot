@@ -63,6 +63,8 @@ async def default_agent(ap, context) -> dict:
         runners = await ap.runner_registry.list_runners(context, bound_plugins=None)
     except Exception:
         runners = []
+    # A draft without an explicit target must never send work to a user's machine.
+    runners = [item for item in runners if not item.id.startswith('runtime:')]
     runner = next((item for item in runners if item.id == LOCAL_AGENT), runners[0] if runners else None)
     if runner is None:
         raise DraftError('No Agent runner is installed. Install langbot-team/LocalAgent first.')
@@ -91,8 +93,7 @@ async def default_model(ap, context) -> str | None:
     chosen = await ap.llm_model_service.get_default_model(context)
     if chosen and any(model.get('uuid') == chosen for model in models):
         return chosen
-    capable = [model for model in models if 'func_call' in (model.get('abilities') or [])]
-    return (capable or models or [{}])[0].get('uuid')
+    return (models or [{}])[0].get('uuid')
 
 
 async def _expand_agent(ap, context, config, stored, model_uuid) -> dict:
@@ -356,7 +357,15 @@ def _sample(samples, replies):
         given = samples.get(node['id'])
         given = given if isinstance(given, dict) else {}
         branch = None
-        if kind in ('agent', 'call', 'llm'):
+        if kind in ('dispatch_agent', 'agent_receipt'):
+            outputs = {
+                'request_id': '',
+                'run_id': '',
+                'status': 'simulated',
+                'delivery': 'none',
+                'output_artifact_ids': [],
+            }
+        elif kind in ('agent', 'call', 'llm'):
             outputs = {'text': f'({node["name"] or kind})', **_sample_fields(config.get('fields'))}
             if config.get('fields'):
                 outputs['ok'] = True

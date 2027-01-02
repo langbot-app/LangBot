@@ -129,6 +129,51 @@ RECEIVER_INPUTS = (
     'tools/ci_startup.py',
     '.github/workflows/run-tests.yml',
 )
+RUNTIME_OPERATION_TEST = 'tests/unit_tests/agent/test_runtime_operations.py'
+RUNTIME_GATEWAY_TEST = 'tests/integration/api/test_runtime_gateway.py'
+RUNTIME_E2E_TEST = 'tests/e2e/test_lbctl_runtime.py'
+HARNESS_RELEASE_TEST = 'tests/unit_tests/agent/test_harness_release.py'
+RUNTIME_KNOWLEDGE_TEST = 'tests/e2e/test_lbctl_knowledge.py'
+RUNTIME_FILE_TEST = 'tests/e2e/test_runtime_file_delivery.py'
+PUBLIC_RUNNER_FILES = 'tests/e2e/test_runner_public_files.py'
+WORKFLOW_RECOVERY_TEST = 'tests/e2e/test_workflow_agent_recovery.py'
+RUNTIME_TURN_TEST = 'tests/e2e/test_runtime_turn_projection.py'
+RUNTIME_JOURNEY_TEST = 'tests/e2e/test_agent_file_journey.py'
+LBCTL_RUNTIME_PATHS = (
+    WORKFLOW_RECOVERY_TEST,
+    'tests/e2e/utils/workflow_acp_peer.py',
+    'tests/e2e/utils/workflow_recovery_crash.py',
+    'tests/e2e/utils/journey_storage.py',
+    'tools/verify_agent_journeys.py',
+    'src/langbot/pkg/workflow/delegation',
+    'src/langbot/pkg/workflow/checkpoint.py',
+    'src/langbot/pkg/persistence/alembic/versions/0083_workflow_delegation.py',
+    'src/langbot/pkg/api/application/workflow_operations.py',
+    RUNTIME_TURN_TEST,
+    RUNTIME_JOURNEY_TEST,
+    'tests/e2e/utils/commission_acp_peer.py',
+    'src/langbot/pkg/agent/runner/file_handoff.py',
+    'scripts/build/sign_runtime_harnesses.py',
+    'src/langbot/pkg/entity/runtime_harness.py',
+    HARNESS_RELEASE_TEST,
+    RUNTIME_KNOWLEDGE_TEST,
+    RUNTIME_FILE_TEST,
+    'tests/e2e/utils/file_acp_peer.py',
+    'tests/e2e/utils/codex_order_app_server.py',
+    'src/langbot/pkg/agent/runner/runtime_',
+    'src/langbot/pkg/api/application/runtime_operations.py',
+    'src/langbot/pkg/api/http/controller/runtime_assets.py',
+    'src/langbot/pkg/api/http/controller/groups/runtimes.py',
+    'src/langbot/pkg/api/http/service/runtime_device.py',
+    'src/langbot/pkg/api/http/service/runtime_pairing.py',
+    'src/langbot/pkg/agent/runner/runtime_access.py',
+    'src/langbot/pkg/entity/persistence/execution_runtime.py',
+    'src/langbot/pkg/persistence/alembic/versions/0082_runtime_pairing.py',
+    'src/langbot/pkg/api/http/service/apikey.py',
+    RUNTIME_OPERATION_TEST,
+    RUNTIME_GATEWAY_TEST,
+    RUNTIME_E2E_TEST,
+)
 SCHEDULED_TASK_PATHS = (
     'src/langbot/pkg/schedule/',
     'src/langbot/pkg/persistence/repositories/schedule.py',
@@ -180,6 +225,10 @@ def select_core_tests(paths, full, root):
         if path.is_absolute() or '..' in path.parts:
             return FULL
         name = path.as_posix()
+        if name.startswith(LBCTL_RUNTIME_PATHS):
+            # The control connection and its HTTP operations share one run grant.
+            unit.update((RUNTIME_OPERATION_TEST, HARNESS_RELEASE_TEST))
+            integration.add(RUNTIME_GATEWAY_TEST)
         if name in {'tools/base/observations.py', 'scripts/probes/cloud_runtime_soak.py'}:
             unit.add('tests/unit_tests/utils/test_cloud_runtime_soak.py')
         elif name.startswith('src/langbot/'):
@@ -227,6 +276,72 @@ def _enabled(key):
     if value not in ('true', 'false'):
         raise ValueError(f'Missing or invalid CI selection: {key}')
     return value == 'true'
+
+
+# A unit module can also supply mandatory service-backed cases. A normal unit
+# run can skip them; only the dedicated jobs enforce completion without skips.
+SERVICE_TEST = re.compile(
+    r'\b(?:pytestmark(?!\s*=\s*pytest\.mark\.asyncio\b)|tests\.integration|TEST_POSTGRES_URL|pytest\.importorskip|pytest\.skip|'
+    r'from\s+pytest\s+import\s+mark|mark\.(?!(?:asyncio|parametrize|unit|usefixtures)\b)\w+)\b'
+)
+
+
+def removed_service_marker(paths, root):
+    # The PR checkout includes history. Inspect deleted lines too: removing the
+    # last marker must not switch off the very gate which detects its absence.
+    base = os.environ.get('UNIT_DIFF_BASE')
+    if base is None:  # Local planner without a PR event.
+        return False
+    if not re.fullmatch('[0-9a-f]{40}', base):
+        return True
+    delta = subprocess.run(
+        ['git', 'diff', '--no-renames', '--unified=0', base, 'HEAD', '--', *paths],
+        cwd=root,
+        text=True,
+        capture_output=True,
+    )
+    return delta.returncode != 0 or any(
+        line.startswith('-') and SERVICE_TEST.search(line) for line in delta.stdout.splitlines()
+    )
+
+
+def focused_unit_targets(paths, root):
+    """Only ordinary, present unit modules qualify. Moves include their deleted source."""
+    selected = set(paths)
+    for name in paths:
+        path = PurePosixPath(name)
+        if (
+            len(path.parts) < 3
+            or path.parts[:2] != ('tests', 'unit_tests')
+            or (len(path.parts) > 3 and path.parts[2] not in {'api', 'pipeline', 'platform', 'workflow'})
+            or '..' in path.parts
+            or not re.fullmatch(r'test_\w+\.py', path.name)
+            or not (root / path).is_file()
+            or (root / path).is_symlink()
+        ):
+            return []
+
+    if removed_service_marker(paths, root):
+        return []
+    # Tests sometimes import helpers from other test modules. Follow literal
+    # module references across directories (including relative imports).
+    consumers = {}
+    for source in (root / 'tests').rglob('*.py'):
+        if source.is_symlink():
+            return []
+        for stem in set(re.findall(r'\btest_\w+\b', source.read_text(encoding='utf-8'))):
+            consumers.setdefault(stem, set()).add(source.relative_to(root).as_posix())
+    pending = list(selected)
+    while pending:
+        module = pending.pop()
+        if SERVICE_TEST.search((root / module).read_text(encoding='utf-8')):
+            return []
+        for name in consumers.get(PurePosixPath(module).stem, set()) - selected:
+            if not name.startswith('tests/unit_tests/') or not PurePosixPath(name).match('test_*.py'):
+                return []  # Shared helpers or integration consumers retain the normal plan.
+            selected.add(name)
+            pending.append(name)
+    return sorted(selected)
 
 
 def build_plan():
@@ -292,13 +407,38 @@ def build_plan():
     if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' and os.environ.get('NIGHTLY_MATRIX') == 'true':
         # Every Daily owns the full cross-version regression moved out of PRs.
         versions = ['3.14', '3.11', '3.12', '3.13']
+    runtime_contracts = full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence'))
+    pr = os.environ.get('GITHUB_EVENT_NAME') == 'pull_request' and bool(paths)
+    focused = focused_unit_targets(paths, Path.cwd()) if pr and unit and not full_unit else []
+    draft = pr and unit and os.environ.get('PR_DRAFT') == 'true'
+    if focused:
+        targets = ['tests/smoke', *focused]
+    # Root modules can supply shared helpers. Expand their consumers without
+    # dropping any contracts from their normal ready-for-review plan.
+    if draft or (focused and all(len(PurePosixPath(p).parts) > 3 for p in paths)):
+        # Job conditions and the coverage gate must consume the same selection.
+        # Independent contracts and Core Smoke still use the original classifier.
+        if full_unit:
+            targets = ['tests/smoke'] + sorted(
+                p
+                for p in paths
+                if p.startswith('tests/unit_tests/')
+                and PurePosixPath(p).match('test_*.py')
+                and (Path.cwd() / p).is_file()
+            )
+        plan = {job: job == 'test' for job in plan}
+        full_unit = full_e2e = runtime_contracts = False
+        startup_lanes = []
+        versions = ['3.12']
     return {
+        'collect_unit': draft
+        or (pr and unit and not full_unit and any(p.startswith('tests/unit_tests/') for p in paths)),
         'selection': plan,
         'python_versions': versions,
         # Preserve full matrix fallback on missing diffs or a changed Python environment.
         'secondary_smoke': plan['unit-shards'] and bool(paths) and PYTHON_INPUTS.isdisjoint(paths),
         'full_unit': full_unit,
-        'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
+        'runtime_contracts': runtime_contracts,
         'full_e2e': full_e2e,
         'startup_lanes': startup_lanes,
         'browser_groups': browser_groups if 'browser' in startup_lanes else [],
@@ -411,6 +551,56 @@ def suggest(paths):
         if (ROOT / target).is_file():
             focused.add(target)
     services = {path for path in focused if path.startswith(('tests/e2e/', 'tests/integration/'))}
+    if touches(*LBCTL_RUNTIME_PATHS):
+        focused.difference_update(
+            (
+                RUNTIME_OPERATION_TEST,
+                RUNTIME_GATEWAY_TEST,
+                HARNESS_RELEASE_TEST,
+                RUNTIME_E2E_TEST,
+                RUNTIME_KNOWLEDGE_TEST,
+                RUNTIME_FILE_TEST,
+                RUNTIME_JOURNEY_TEST,
+                WORKFLOW_RECOVERY_TEST,
+                RUNTIME_TURN_TEST,
+            )
+        )
+        pytest(
+            'Check Workspace registration, control events, run grants and binary callbacks.',
+            HARNESS_RELEASE_TEST,
+            RUNTIME_OPERATION_TEST,
+            RUNTIME_GATEWAY_TEST,
+        )
+        pytest(
+            'Opt in by setting LANGBOT_TEST_LBCTL to the absolute path of a paired runtime-capable lbctl binary.',
+            RUNTIME_E2E_TEST,
+            RUNTIME_TURN_TEST,
+        )
+        pytest(
+            'Use LANGBOT_TEST_LBCTL and Docker with python:3.12-alpine for the IM to EBA file handoff.',
+            RUNTIME_JOURNEY_TEST,
+        )
+        pytest(
+            'Set LANGBOT_TEST_LBCTL for real restarts. Use LANGBOT_JOURNEY_BACKEND=postgres-minio and disposable '
+            'PostgreSQL/MinIO services to exercise external persistence.',
+            WORKFLOW_RECOVERY_TEST,
+        )
+        pytest(
+            'Use LANGBOT_TEST_LBCTL and a prefetched LANGBOT_PLUGIN_WHEELHOUSE for LangRAG, HTTP Bot and Feishu files.',
+            RUNTIME_KNOWLEDGE_TEST,
+            RUNTIME_FILE_TEST,
+        )
+        services.difference_update(
+            (
+                RUNTIME_GATEWAY_TEST,
+                RUNTIME_E2E_TEST,
+                RUNTIME_KNOWLEDGE_TEST,
+                RUNTIME_FILE_TEST,
+                RUNTIME_JOURNEY_TEST,
+                WORKFLOW_RECOVERY_TEST,
+                RUNTIME_TURN_TEST,
+            )
+        )
     if focused - services:
         pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
     if touches(
@@ -501,6 +691,8 @@ def suggest(paths):
         'src/langbot/pkg/agent/runner/input_',
         'src/langbot/pkg/agent/runner/dashboard_inputs.py',
         'src/langbot/pkg/plugin/input_attachment_actions.py',
+        'src/langbot/pkg/agent/runner/run_context.py',
+        'src/langbot/pkg/agent/runner/query_entry_adapter.py',
         'src/langbot/pkg/platform/adapters/websocket/',
         'src/langbot/pkg/plugin/dashboard_media.py',
     ):
@@ -571,8 +763,46 @@ def suggest(paths):
             'tests/integration/storage/test_task_lifecycle.py',
             'tests/integration/storage/test_task_receipts.py',
         )
+    if touches(
+        PUBLIC_RUNNER_FILES,
+        'tests/e2e/utils/public_file_runner.py',
+        'tests/e2e/utils/runner_runtime.py',
+        'tests/e2e/utils/qa_runner_plugin.py',
+        'src/langbot/pkg/agent/runner/errors.py',
+        'src/langbot/pkg/agent/runner/file_',
+        'src/langbot/pkg/agent/runner/output_',
+        'src/langbot/pkg/agent/runner/run_file',
+        'src/langbot/pkg/agent/runner/run_context.py',
+        'src/langbot/pkg/agent/runner/run_inputs.py',
+        'src/langbot/pkg/agent/runner/runtime_files.py',
+        'src/langbot/pkg/agent/runner/orchestrator.py',
+        'src/langbot/pkg/agent/runner/platform_tools.py',
+        'src/langbot/pkg/agent/schedule_executor.py',
+        'src/langbot/pkg/plugin/input_attachment_actions.py',
+        'src/langbot/pkg/plugin/output_file_actions.py',
+        'src/langbot/pkg/plugin/handler.py',
+        'src/langbot/pkg/message_policy/',
+        'sdk/src/langbot_plugin/api/definition/components/runner/',
+        'sdk/src/langbot_plugin/api/entities/builtin/runner/',
+        'sdk/src/langbot_plugin/api/agent_tools/',
+        'sdk/src/langbot_plugin/api/proxies/runner/',
+        'sdk/src/langbot_plugin/api/proxies/langbot_api.py',
+        'sdk/tests/api/test_runner_files.py',
+    ):
+        services.discard(PUBLIC_RUNNER_FILES)
+        pytest(
+            'Verify the installed third-party file API in chat, direct and private runs without Box.',
+            PUBLIC_RUNNER_FILES,
+            '--required-suite',
+            'runner_files',
+        )
     box_files = touches(
-        'src/langbot/pkg/box/', 'src/langbot/pkg/agent/runner/output_files.py', 'sdk/src/langbot_plugin/box/'
+        'src/langbot/pkg/box/',
+        'src/langbot/pkg/agent/runner/run_context.py',
+        'src/langbot/pkg/agent/runner/output_files.py',
+        'src/langbot/pkg/plugin/output_file_actions.py',
+        'sdk/src/langbot_plugin/api/proxies/runner/outputs.py',
+        'sdk/src/langbot_plugin/box/',
     )
     if box_files:
         pytest(

@@ -18,14 +18,14 @@ metadata:
     es_ES: Codex Agent
     ru_RU: Codex Agent
   description:
-    en_US: Run Codex CLI as a LangBot Runner.
-    zh_Hans: 将 Codex CLI 作为 LangBot 运行器运行。
-    zh_Hant: 將 Codex CLI 作為 LangBot 運行器執行。
-    ja_JP: Codex CLI を LangBot Runner として実行します。
-    th_TH: เรียกใช้ Codex CLI เป็น LangBot Runner
-    vi_VN: Chạy Codex CLI dưới dạng LangBot Runner.
-    es_ES: Ejecuta Codex CLI como LangBot Runner.
-    ru_RU: Запускает Codex CLI как LangBot Runner.
+    en_US: Deprecated. Existing configurations still work. Use lbctl Runtime for new connections. Run Codex CLI as a LangBot Runner.
+    zh_Hans: 已弃用。现有配置仍可使用，新接入请使用 lbctl 运行时。 将 Codex CLI 作为 LangBot 运行器运行。
+    zh_Hant: 已棄用。現有設定仍可使用，新連線請使用 lbctl 執行環境。 將 Codex CLI 作為 LangBot 運行器執行。
+    ja_JP: 非推奨です。既存の設定は引き続き使えます。新規接続には lbctl ランタイムを使用してください。 Codex CLI を LangBot Runner として実行します。
+    th_TH: เลิกแนะนำแล้ว การตั้งค่าเดิมยังใช้ได้ สำหรับการเชื่อมต่อใหม่ให้ใช้ lbctl Runtime เรียกใช้ Codex CLI เป็น LangBot Runner
+    vi_VN: Đã ngừng khuyến nghị. Cấu hình cũ vẫn hoạt động. Hãy dùng lbctl Runtime cho kết nối mới. Chạy Codex CLI dưới dạng LangBot Runner.
+    es_ES: En desuso. Las configuraciones actuales siguen funcionando. Para nuevas conexiones, usa lbctl Runtime. Ejecuta Codex CLI como LangBot Runner.
+    ru_RU: Устарело. Текущие настройки продолжают работать. Для новых подключений используйте lbctl Runtime. Запускает Codex CLI как LangBot Runner.
   icon: assets/icon.svg
 spec:
   permissions:

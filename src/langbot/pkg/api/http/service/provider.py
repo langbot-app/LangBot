@@ -594,7 +594,6 @@ class ModelProviderService:
                     'id': model.get('id', model_name),
                     'name': model_name,
                     'type': scanned_type,
-                    'abilities': model.get('abilities', []),
                     'display_name': model.get('display_name'),
                     'description': model.get('description'),
                     'context_length': model.get('context_length'),

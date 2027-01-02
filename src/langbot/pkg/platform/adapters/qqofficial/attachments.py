@@ -1,4 +1,4 @@
-"""Inbound QQ media shared by the event-based and legacy adapters."""
+"""Convert inbound QQ attachments and quoted images in delivery order."""
 
 import asyncio
 import mimetypes

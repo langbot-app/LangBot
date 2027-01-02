@@ -20,7 +20,7 @@ LANGBOT_MODELS_PROVIDER_REQUESTER = 'space-chat-completions'
 LANGBOT_MODELS_PROVIDER_NAME = 'LangBot Models'
 # WorkspaceMetadata key recording the catalog last committed to a Workspace.
 APPLIED_CATALOG_MARKER_KEY = 'cloud_model_catalog.applied'
-_APPLIED_CATALOG_MARKER_VERSION = 'v1'
+_APPLIED_CATALOG_MARKER_VERSION = 'v2'
 # First wait before retrying Workspaces a pass had to skip; doubles per retry.
 _UNAVAILABLE_RETRY_SECONDS = 15.0
 _MODEL_RESOURCE_NAMESPACE = uuid.UUID('94c703ca-1df5-4e91-bcd3-74ac65cb7921')
@@ -42,23 +42,8 @@ class CloudModelCatalogItem(BaseModel):
     model_id: str = Field(min_length=1, max_length=255)
     category: Literal['chat', 'embedding', 'rerank', 'tts', 'asr']
     default_voice: str | None = None
-    llm_abilities: tuple[str, ...] = ()
     is_featured: bool = False
     featured_order: int = 0
-
-    @field_validator('llm_abilities', mode='before')
-    @classmethod
-    def normalize_missing_abilities(cls, value: Any) -> Any:
-        return () if value is None else value
-
-    @field_validator('llm_abilities')
-    @classmethod
-    def validate_abilities(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        if any(not item.strip() or len(item) > 64 for item in value):
-            raise ValueError('Model abilities must be non-empty strings of at most 64 characters')
-        if len(set(value)) != len(value):
-            raise ValueError('Model abilities must be unique')
-        return value
 
 
 class CloudWorkspaceModelBilling(BaseModel):
@@ -590,11 +575,9 @@ class CloudModelCatalogSyncService:
             'prefered_ranking': ranking,
         }
         if item.category == 'chat':
-            return persistence_model.LLMModel, {
-                **common,
-                'abilities': list(item.llm_abilities),
-                'context_length': None,
-            }
+            # ORM defaults initialize new rows. Never replace Workspace settings on reconciliation.
+            common.pop('extra_args')
+            return persistence_model.LLMModel, common
         if item.category == 'embedding':
             return persistence_model.EmbeddingModel, common
         if item.category == 'rerank':

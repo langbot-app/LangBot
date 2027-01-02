@@ -3,7 +3,6 @@
 import asyncio
 from collections import Counter, defaultdict
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from hypothesis import example, given, strategies as st
@@ -12,13 +11,7 @@ from tests.utils.hypothesis_profiles import scaled_settings
 from langbot.pkg.pipeline.aggregator import MAX_BUFFER_MESSAGES, MessageAggregator
 from langbot.pkg.pipeline.controller import Controller
 from langbot.pkg.pipeline.pool import QueryPool
-from unit_tests.pipeline.test_aggregator import (
-    enable_aggregation,
-    execution_context,
-    make_aggregator_app,
-    scoped_message_kwargs,
-)
-from unit_tests.pipeline.test_controller import make_app
+from unit_tests.pipeline.scheduling import make_app, message
 
 
 @pytest.mark.asyncio
@@ -29,16 +22,13 @@ from unit_tests.pipeline.test_controller import make_app
     choices=st.lists(st.integers(0, 8), min_size=1, max_size=10),
 )
 async def test_controller_saturates_and_recovers_slots(global_cap, session_cap, choices):
-    app = make_app()
-    app.instance_config.data['concurrency']['pipeline'] = global_cap
-    app.query_pool = QueryPool()
-    app.persistence_mgr = None
+    app = make_app(pipeline=global_cap, session=session_cap)
     controller = Controller(app)
-    context = execution_context(pipeline_uuid='pipe')
-    controller._assert_query_execution_active = AsyncMock(return_value=context)
-    controller._try_claim_steering_before_session_slot = AsyncMock(return_value=False)
-    sessions = defaultdict(lambda: SimpleNamespace(_semaphore=asyncio.Semaphore(session_cap)))
-    app.sess_mgr.get_scheduling_session = lambda query: sessions[query.launcher_id]
+
+    async def keep_queued(query):
+        return False
+
+    app.agent_run_orchestrator = SimpleNamespace(try_claim_steering_from_query=keep_queued)
 
     gates = {}
     starts = []
@@ -65,12 +55,12 @@ async def test_controller_saturates_and_recovers_slots(global_cap, session_cap, 
             active.pop(key)
 
     app.task_mgr = SimpleNamespace(create_task=create_task)
-    app.pipeline_mgr.get_pipeline_by_uuid.return_value = SimpleNamespace(run=run)
+    app.pipeline.run = run
     lanes = {}
+    sessions = {}
     for lane in [0, 0, 0, 1, 2, *[choice % 3 for choice in choices]]:
-        message = scoped_message_kwargs(context, launcher_id=lane)
-        message['adapter'] = None
-        query = await app.query_pool.add_query(**message)
+        query = await app.query_pool.add_query(**message(sender=lane))
+        sessions[lane] = app.sess_mgr.get_scheduling_session(query)
         lanes[query.query_id] = query.launcher_id
         gates[query.query_id] = asyncio.get_running_loop().create_future()
 
@@ -118,10 +108,11 @@ async def test_controller_saturates_and_recovers_slots(global_cap, session_cap, 
 @example(bursts=[(0, 11), (1, 3), (0, 10)])
 @given(bursts=st.lists(st.tuples(st.integers(0, 2), st.integers(1, 5)), min_size=1, max_size=5))
 async def test_burst_batches_match_session_input(bursts):
-    app = make_aggregator_app()
-    enable_aggregation(app)
+    app = make_app()
+    policy = {'trigger': {'message-aggregation': {'enabled': True, 'delay': 10}}}
+    bot = SimpleNamespace(bot_entity=SimpleNamespace(message_policy=policy, event_bindings=[]))
+    app.platform_mgr = SimpleNamespace(find_runtime_bot=lambda *_: bot)
     aggregator = MessageAggregator(app)
-    context = execution_context(pipeline_uuid='pipe')
     pending = defaultdict(list)
     expected = defaultdict(list)
     baseline = asyncio.all_tasks()
@@ -130,7 +121,7 @@ async def test_burst_batches_match_session_input(bursts):
         for _ in range(count):
             sequence += 1
             token = f'{lane}/{sequence}'
-            await aggregator.add_message(**scoped_message_kwargs(context, launcher_id=lane, text=token))
+            await aggregator.add_message(**message(token, sender=lane))
             pending[lane].append(token)
             if len(pending[lane]) == MAX_BUFFER_MESSAGES:
                 expected[lane].append(pending.pop(lane))
@@ -141,23 +132,42 @@ async def test_burst_batches_match_session_input(bursts):
     for lane, messages in pending.items():
         expected[lane].append(messages)
     actual = defaultdict(list)
-    for call in app.query_pool.add_query.await_args_list:
-        actual[call.kwargs['launcher_id']].append(str(call.kwargs['message_chain']).splitlines())
+    for query in app.query_pool.queries:
+        actual[query.launcher_id].append(str(query.message_chain).splitlines())
     assert actual == expected
-    assert not aggregator.buffers and not aggregator._buffer_counts_by_scope
     assert asyncio.all_tasks() == baseline
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('cancel_drain', [True, False], ids=['cancel-drain', 'timer-wins'])
 async def test_drain_and_second_session_expiry(monkeypatch, cancel_drain):
-    app = make_aggregator_app()
-    enable_aggregation(app)
-    aggregator = MessageAggregator(app)
-    context = execution_context(pipeline_uuid='pipe')
+    app = make_app()
     expire = asyncio.Event()
+    entered, release = asyncio.Event(), asyncio.Event()
+    second_entered, second_release = asyncio.Event(), asyncio.Event()
+    delivered = asyncio.Event()
 
-    aggregator._get_aggregation_config = AsyncMock(return_value=(True, 0))
+    class PausedDelivery(QueryPool):
+        async def add_query(self, **kwargs):
+            if kwargs['launcher_id'] == 1:
+                entered.set()
+                await release.wait()
+            else:
+                second_entered.set()
+                await second_release.wait()
+            query = await super().add_query(**kwargs)
+            if query.launcher_id == 2:
+                delivered.set()
+            return query
+
+    app.query_pool = PausedDelivery()
+    aggregator = MessageAggregator(app)
+
+    # Let the test release timers without wall-clock sleeps.
+    async def immediate(*args, **kwargs):
+        return True, 0
+
+    monkeypatch.setattr(aggregator, '_get_aggregation_config', immediate)
 
     async def wait_for_expiry(_app, _workspace, flush):
         await expire.wait()
@@ -165,23 +175,8 @@ async def test_drain_and_second_session_expiry(monkeypatch, cancel_drain):
 
     monkeypatch.setattr('langbot.pkg.pipeline.aggregator.run_in_workspace_uow', wait_for_expiry)
     for lane in [1, 2]:
-        await aggregator.add_message(**scoped_message_kwargs(context, launcher_id=lane))
+        await aggregator.add_message(**message(sender=lane))
     await asyncio.sleep(0)
-    first, second = aggregator.buffers.values()
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    second_entered = asyncio.Event()
-    second_release = asyncio.Event()
-
-    async def enqueue(**kwargs):
-        if kwargs['launcher_id'] == 1:
-            entered.set()
-            await release.wait()
-        else:
-            second_entered.set()
-            await second_release.wait()
-
-    app.query_pool.add_query.side_effect = enqueue
     drain = asyncio.create_task(aggregator.flush_all())
     try:
         await asyncio.wait_for(entered.wait(), timeout=2)
@@ -194,21 +189,21 @@ async def test_drain_and_second_session_expiry(monkeypatch, cancel_drain):
         if not cancel_drain:
             # A new batch at the same key belongs to the next drain.
             expire.clear()
-            await aggregator.add_message(**scoped_message_kwargs(context, launcher_id=2, text='later'))
+            await aggregator.add_message(**message('later', sender=2))
             release.set()
             await asyncio.sleep(0)
             assert not drain.done()
         second_release.set()
-        await asyncio.wait_for(second.timer_task, timeout=2)
-        assert [call.kwargs['launcher_id'] for call in app.query_pool.add_query.await_args_list] == [1, 2]
+        await asyncio.wait_for(delivered.wait(), timeout=2)
         if not cancel_drain:
             await asyncio.wait_for(drain, timeout=2)
-            assert len(aggregator.buffers) == 1
+        assert [q.launcher_id for q in app.query_pool.queries] == ([2] if cancel_drain else [1, 2])
+        if not cancel_drain:
             await aggregator.flush_all()
-            assert str(app.query_pool.add_query.await_args.kwargs['message_chain']) == 'later'
-        assert not aggregator.buffers and not aggregator._buffer_counts_by_scope
+            assert [str(q.message_chain) for q in app.query_pool.queries] == ['hello', 'hello', 'later']
     finally:
         release.set()
         second_release.set()
+        expire.set()
         await aggregator.flush_all()
-        await asyncio.gather(drain, first.timer_task, second.timer_task, return_exceptions=True)
+        await asyncio.gather(drain, return_exceptions=True)

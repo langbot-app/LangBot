@@ -47,6 +47,12 @@ def build_ap() -> SimpleNamespace:
 
     ap.apikey_service = SimpleNamespace(authenticate_api_key=authenticate_api_key)
 
+    async def get_execution_binding(workspace_uuid: str, *, expected_generation: int):
+        assert (workspace_uuid, expected_generation) == ('workspace-1', 1)
+        return SimpleNamespace(instance_uuid='inst-1', workspace_uuid=workspace_uuid, placement_generation=1)
+
+    ap.workspace_service = SimpleNamespace(get_execution_binding=get_execution_binding)
+
     @contextlib.asynccontextmanager
     async def tenant_scope(workspace_uuid: str):
         assert workspace_uuid == 'workspace-1'

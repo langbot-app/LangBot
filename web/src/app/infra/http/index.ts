@@ -1,3 +1,4 @@
+import { runtimeActivationLink } from '../pending-deep-link';
 import { BackendClient } from './BackendClient';
 import { CloudServiceClient } from './CloudServiceClient';
 import { ApiRespSystemInfo } from '@/app/infra/entities/api';
@@ -375,7 +376,10 @@ export function switchWorkspaceAndReload(workspaceUuid: string): void {
   clearWorkspaceSelection();
   clearWorkspaceBootstrapSnapshot();
   setActiveWorkspaceUuid(workspaceUuid);
-  window.location.replace('/home/monitoring');
+  const { pathname, hash } = window.location;
+  window.location.replace(
+    runtimeActivationLink(pathname, hash) ?? '/home/monitoring',
+  );
 }
 
 /**

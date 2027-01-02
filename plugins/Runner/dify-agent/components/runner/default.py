@@ -16,7 +16,7 @@ import typing
 import uuid
 
 from langbot_plugin.api.agent_tools.async_asset_gateway import register_assets
-from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs
+from langbot_plugin.api.agent_tools.run_files import remote_outputs
 from langbot_plugin.api.agent_tools.upload_inputs import UploadInputError, upload_inputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
@@ -949,15 +949,15 @@ class DefaultRunner(Runner):
             )
             return
 
-        outputs = RemoteOutputs.for_run(ctx, enabled=_to_bool(ctx.config.get("output-files-enabled"), True))
-        events = self._run_dify(ctx, config, outputs)
-        async with contextlib.aclosing(events):
-            outgoing = outputs.finish(ctx, events, error_prefix="dify") if outputs is not None else events
-            async with contextlib.aclosing(outgoing):
-                async for result in outgoing:
-                    yield result
-
-    async def _run_dify(self, ctx, config, outputs):
+        names = ctx.config.get("publication-filenames")
+        outputs = remote_outputs(
+            ctx,
+            enabled=_to_bool(ctx.config.get("output-files-enabled"), True),
+            publication_names={line.strip() for line in names.splitlines() if line.strip()}
+            if isinstance(names, str)
+            else (),
+            error_prefix="dify",
+        )
         client = AsyncDifyClient(
             api_key=config["api_key"],
             base_url=config["base_url"],
@@ -965,8 +965,7 @@ class DefaultRunner(Runner):
             max_stream_bytes=config["stream_budget_bytes"],
         )
 
-        client.legacy_image_outputs = RemoteOutputs is None and _to_bool(ctx.config.get("output-files-enabled"), True)
-        collector = None if client.legacy_image_outputs else DifyOutputs(config["base_url"], config["timeout"], outputs)
+        collector = DifyOutputs(config["base_url"], config["timeout"], outputs)
         client.file_outputs = collector
         client.response_mode = config["response_mode"]
         user = self._get_user_tag(ctx)
@@ -998,7 +997,7 @@ class DefaultRunner(Runner):
                 )
             async with contextlib.aclosing(events):
                 async for result in events:
-                    if collector is not None and result.type == "run.completed":
+                    if result.type == "run.completed":
                         await collector.finish_files()
                     yield result
         except DifyAPIError as e:
@@ -1179,29 +1178,6 @@ class DefaultRunner(Runner):
                             ],
                         ),
                     )
-
-            elif event_type == "message_file":
-                if collector is not None or not getattr(client, "legacy_image_outputs", True):
-                    continue
-                # Older SDKs can still render their existing inline image reply.
-                if event.get("type") == "image" and event.get("belongs_to") == "assistant":
-                    image_url = event.get("url", "")
-                    if image_url:
-                        # Handle relative URLs
-                        if not image_url.startswith("http"):
-                            base_url = client.base_url
-                            if base_url.endswith("/v1"):
-                                base_url = base_url[:-3]
-                            image_url = base_url + image_url
-
-                        has_response = True
-                        yield RunnerResult.message_delta(
-                            ctx.run_id,
-                            MessageChunk(
-                                role="assistant",
-                                content=[{"type": "image_url", "image_url": {"url": image_url}}],
-                            ),
-                        )
 
             elif event_type == "workflow_finished":
                 mode = "workflow"

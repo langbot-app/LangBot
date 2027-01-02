@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from langbot.pkg.box.binding import BoxRunGuard, run_context
+from langbot.pkg.agent.runner.run_context import run_context
+from langbot.pkg.box.binding import BoxRunGuard
 from langbot.pkg.box.export_errors import BoxExportError, script_export_error
 from langbot.pkg.box.binding import binding_for
 from langbot.pkg.box.runner import RunnerBoxService
@@ -291,7 +292,7 @@ async def test_transfer_rejects_query_rebound_during_placement(operation):
     query = make_query()
 
     async def rebind(context):
-        run_context(query).binding = run_context(make_query(43)).binding
+        run_context(query).box.binding = run_context(make_query(43)).box.binding
         return context
 
     box.require_workspace_sandbox = rebind
@@ -346,13 +347,13 @@ async def test_runner_import_stops_if_target_changes_during_media_read(change, m
     box._available = True
     query = make_query()
     state = run_context(query)
-    binding = state.binding
+    binding = state.box.binding
     state.inputs.register(query, {'ref': File(name='before.txt')})
     original_chain = query.message_chain = []
 
     async def switch_target(*_, **kwargs):
         if change == 'binding':
-            state.binding = run_context(make_query(43)).binding
+            state.box.binding = run_context(make_query(43)).box.binding
         else:
             binding.handle = replace(binding.handle, generation='unexpected')
         return b'old content', 'text/plain'

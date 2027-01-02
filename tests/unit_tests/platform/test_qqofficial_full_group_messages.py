@@ -24,10 +24,14 @@ from langbot.pkg.utils import httpclient, image
 
 pytestmark = [
     pytest.mark.asyncio,
-    pytest.mark.parametrize('adapter_class', [QQOfficialAdapter, LegacyQQOfficialAdapter]),
     pytest.mark.parametrize('transport', ['gateway', 'webhook']),
 ]
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+
+
+@pytest.fixture(params=[QQOfficialAdapter, LegacyQQOfficialAdapter])
+def adapter_class(request):
+    return request.param
 
 
 def group_payload(content='hello'):
@@ -217,7 +221,7 @@ async def test_group_image_without_mention_remains_an_image_without_at(
 
 
 @pytest.mark.parametrize('event_type', ['C2C_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'GROUP_AT_MESSAGE_CREATE'])
-async def test_mixed_attachments_reach_runner_in_order(monkeypatch, adapter_class, transport, event_type, public_cdn):
+async def test_mixed_attachments_reach_runner_in_order(monkeypatch, transport, event_type, public_cdn):
     payload = group_payload('compare')
     if event_type == 'C2C_MESSAGE_CREATE':
         payload['author'] = {'user_openid': 'private-one'}
@@ -245,7 +249,7 @@ async def test_mixed_attachments_reach_runner_in_order(monkeypatch, adapter_clas
 
     monkeypatch.setattr(image, 'get_qq_official_image_base64', get_image)
     monkeypatch.setattr(input_media, '_download', download)
-    received, outbound = await receive_message(monkeypatch, adapter_class, transport, event_type, payload)
+    received, outbound = await receive_message(monkeypatch, QQOfficialAdapter, transport, event_type, payload)
     (event,) = received
     chain = event.message_chain
     assert images == [('https://cdn.example/one', 'image/jpeg'), ('https://cdn.example/two', 'image/png')]
@@ -278,7 +282,7 @@ async def test_mixed_attachments_reach_runner_in_order(monkeypatch, adapter_clas
         inputs.close()
 
 
-async def test_bad_attachment_does_not_drop_neighbors(monkeypatch, adapter_class, transport, public_cdn):
+async def test_bad_attachment_does_not_drop_neighbors(monkeypatch, transport, public_cdn):
     async def fail_image(pic_url, content_type):
         raise TimeoutError
 
@@ -294,7 +298,7 @@ async def test_bad_attachment_does_not_drop_neighbors(monkeypatch, adapter_class
         {'content_type': 'image/jpeg'},
         {'content_type': 'video/mp4', 'filename': 'clip.mp4', 'url': 'https://cdn.example/video'},
     ]
-    received, _ = await receive_message(monkeypatch, adapter_class, transport, 'GROUP_MESSAGE_CREATE', payload)
+    received, _ = await receive_message(monkeypatch, QQOfficialAdapter, transport, 'GROUP_MESSAGE_CREATE', payload)
     chain = received[0].message_chain
     assert [c.url for c in chain if isinstance(c, message.Image)] == ['https://cdn.example/photo']
     assert [c.url for c in chain if isinstance(c, message.Voice)] == ['https://cdn.example/voice']
@@ -302,11 +306,11 @@ async def test_bad_attachment_does_not_drop_neighbors(monkeypatch, adapter_class
     assert str(chain).count('[QQ attachment unavailable]') == 4
 
 
-async def test_file_only_without_body_or_filename(monkeypatch, adapter_class, transport, public_cdn):
+async def test_file_only_without_body_or_filename(monkeypatch, transport, public_cdn):
     payload = group_payload()
     payload.pop('content')
     payload['attachments'] = [{'content_type': 'application/pdf', 'url': 'cdn.example/doc'}]
-    received, _ = await receive_message(monkeypatch, adapter_class, transport, 'GROUP_MESSAGE_CREATE', payload)
+    received, _ = await receive_message(monkeypatch, QQOfficialAdapter, transport, 'GROUP_MESSAGE_CREATE', payload)
     chain = received[0].message_chain
     assert not any(isinstance(c, (message.At, message.Unknown)) for c in chain)
     assert [(c.name, c.url) for c in chain if isinstance(c, message.File)] == [

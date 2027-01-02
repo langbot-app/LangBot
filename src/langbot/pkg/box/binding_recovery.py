@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 
 from ..i18n import t
-from .binding import BoxRunGuard, run_context
+from .binding import BoxRunGuard
 
 if TYPE_CHECKING:
     import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
@@ -26,10 +26,13 @@ class BoxBindingRecoveryCoordinator:
 
         session_id = binding.session_id
         initial = binding.session_generation
+        if retired_generation is None and not binding.needs_recovery:
+            return
+        guard = BoxRunGuard(query)
+        if guard.binding is not binding:
+            raise BoxValidationError(t('The Box binding changed during timeout recovery'))
         if retired_generation is None:
-            if not binding.needs_recovery:
-                return
-            if run_context(query).shared is not None:
+            if guard.box.shared is not None:
                 raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')
             if not binding.timeout_recovery_supported:
                 raise BoxSessionNotFoundError(
@@ -41,14 +44,11 @@ class BoxBindingRecoveryCoordinator:
             if not initial or (source != initial and not binding.is_timeout_recovery_ancestor(source, initial)):
                 raise BoxValidationError(t('Box retirement does not match the bound generation'))
 
-        guard = BoxRunGuard(query)
-        if guard.binding is not binding:
-            raise BoxValidationError(t('The Box binding changed during timeout recovery'))
         context = guard.context
 
         async with binding.recovery_lock:
             guard.check()
-            if run_context(query).shared is not None:
+            if guard.box.shared is not None:
                 raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')
             execution_context = await box._validated_execution_context(context)
             guard.check()
@@ -96,7 +96,7 @@ class BoxBindingRecoveryCoordinator:
             binding.recovered_generations[old_generation] = generation
             binding.handle = replace(binding.handle, generation=generation)
             binding.retains_workspace_on_timeout = recreated.get('retains_workspace_on_timeout')
-            guard.run.receipts[session_id] = binding.handle
+            guard.box.receipts[session_id] = binding.handle
             binding.pending_inputs.update(binding.imported)
             binding.imported.clear()
             binding.imported_generation = generation

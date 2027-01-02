@@ -110,8 +110,8 @@ class QQOfficialEvent(dict):
         附件url
         """
         url = self.get('image_attachments', '')
-        if url and not url.startswith(('https://', 'http://')):
-            url = 'https://' + url.removeprefix('//')
+        if url and not url.startswith('https://'):
+            url = 'https://' + url
         return url
 
     @property

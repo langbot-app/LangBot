@@ -168,7 +168,6 @@ def mock_model():
     model = Mock()
     model.model_entity = Mock()
     model.model_entity.uuid = 'test-model-uuid'
-    model.model_entity.abilities = ['func_call', 'vision']
     return model
 
 

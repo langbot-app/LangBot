@@ -454,7 +454,7 @@ class TestSQLiteMigrationUpgrade:
                     INSERT INTO llm_models (
                         uuid, name, provider_uuid, abilities, extra_args, prefered_ranking
                     ) VALUES (
-                        'existing-model', 'Existing Model', 'provider', '[]', '{}', 0
+                        'existing-model', 'Existing Model', 'provider', '["vision","func_call"]', '{}', 0
                     )
                     """
                 )
@@ -477,9 +477,9 @@ class TestSQLiteMigrationUpgrade:
                 text(
                     """
                     INSERT INTO llm_models (
-                        uuid, name, provider_uuid, abilities, extra_args, prefered_ranking
+                        uuid, name, provider_uuid, extra_args, prefered_ranking
                     ) VALUES (
-                        'new-model', 'New Model', 'provider', '[]', '{}', 0
+                        'new-model', 'New Model', 'provider', '{}', 0
                     )
                     """
                 )
@@ -488,6 +488,13 @@ class TestSQLiteMigrationUpgrade:
                 await conn.execute(text("SELECT reasoning_config FROM llm_models WHERE uuid = 'new-model'"))
             ).scalar_one()
             assert json.loads(new_value) == {'level': 'provider_default'}
+            assert 'abilities' not in {column['name'] for column in columns}
+
+        await run_alembic_downgrade(sqlite_engine, '0081_editor_revisions')
+        async with sqlite_engine.connect() as conn:
+            restored = (await conn.execute(text('SELECT abilities FROM llm_models'))).scalars().all()
+            assert [json.loads(value) for value in restored] == [[], []]
+        await run_alembic_upgrade(sqlite_engine, 'head')
 
 
 class TestSQLiteMigrationFreshDatabase:

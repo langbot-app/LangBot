@@ -542,7 +542,7 @@ def test_runtime_llm_model_initialization(runtime_llm_model, fake_persistence_da
 
     assert model.model_entity.uuid == model_entity.uuid
     assert model.model_entity.name == model_entity.name
-    assert model.model_entity.abilities == model_entity.abilities
+    assert not hasattr(model.model_entity, 'abilities')
     assert model.model_entity.extra_args == model_entity.extra_args
     assert model.provider is not None
     assert model.reasoning_config_override is None
@@ -713,7 +713,6 @@ async def test_runtime_provider_invoke_llm_propagates_error(mock_app_for_modelmg
         uuid='error-model',
         name='Error Model',
         provider_uuid='error-provider',
-        abilities=[],
         extra_args={},
     )
     model = requester.RuntimeLLMModel(

@@ -471,15 +471,13 @@ class QueryEntryAdapter:
                 text = str(content)
                 contents.append({'type': 'text', 'text': text})
 
-        media = input_media.remembered_media(query)
-        if media is None or not contents:
-            # Queries that skipped preprocessing render the message chain here.
-            rendered = input_media.render_input(getattr(query, 'message_chain', None), include_quotes=True)
+        rendered = input_media.query_input(query)
+        if user_message is None:
+            contents = [item.model_dump(mode='json') for item in rendered.contents]
+            text = rendered.text or None
+        elif rendered.contents:
+            # A rewritten prompt supersedes the fallback, even when a later hook clears it.
             input_media.remember_media(query, rendered.media)
-            media = rendered.media
-            if not contents:
-                contents = [item.model_dump(mode='json') for item in rendered.contents]
-                text_parts = [rendered.text] if rendered.text else []
 
         if text_parts:
             text = ''.join(text_parts)
@@ -487,7 +485,7 @@ class QueryEntryAdapter:
         input_data: dict[str, typing.Any] = {
             'text': text,
             'contents': contents,
-            'attachments': [item.to_attachment() for item in media],
+            'attachments': [item.to_attachment() for item in rendered.media],
         }
         return AgentInput.model_validate(input_data)
 

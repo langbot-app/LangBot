@@ -45,7 +45,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `prompt` | `prompt-editor` | 是 | `You are a helpful assistant.` | 默认系统提示词；Host 提供有效提示词 API 时优先使用预处理后的结果 |
 | `remove-think` | `boolean` | 否 | `false` | 请求模型适配器移除思考内容 |
 | `knowledge-bases` | `knowledge-base-multi-selector` | 否 | `[]` | 用于 RAG 的知识库 |
-| `box-enabled` | `boolean` | 否 | `true` | 启用沙箱执行和文件工具 |
+| `box-enabled` | `boolean` | 否 | `true` | 启用沙箱执行和沙箱文件操作 |
 | `box-session-id-template` | `string` | 是 | `{launcher_type}_{launcher_id}` | 预设下拉选择共享范围，支持自定义插值模板 |
 | `advanced-settings` | `boolean` | 否 | `false` | 展开检索、工具、超时和上下文管理的高级参数；仅影响表单显示 |
 | `date-grounding` | `boolean` | 否 | `true` | 注入当前 UTC 日期，并提醒核实时效信息 |
@@ -75,6 +75,10 @@ Local Agent 不按固定对话轮数截断历史，而是按最终 provider 消�
 如果 provider 在尚未输出内容前返回上下文溢出错误，Local Agent 会使用更激进的预算再压缩一次，并重试当前模型调用一次。Host 不提供 token 计数能力时，运行会失败关闭，不使用不可靠的字符估算替代。
 
 ## 工具与大结果
+
+关闭 Box 后仍可用 `langbot_read_input_attachment` 按引用读取本轮获准的附件。附件列表一页放不下时，模型可将 `next_offset` 传给 `list_input_attachments` 继续查看。翻页只列出附件信息，不下载文件，也不启动沙箱。
+
+支持分项授权的 Core 和 SDK 可在没有 Box 时提供 `langbot_read_run_file`。若本轮允许显式回复，使用 `langbot_reply_files` 发送已登记文件。私有委派没有会话回复目标时，`export_box_files` 仅登记文件。获得发布权限且任务明确要求时，用 `langbot_commit_run_files` 选择要交给调用方的文件 ID。接收方由 Core 确定，结果不明时请先核对回执。
 
 工具调用通过 Host 授权列表执行。过大的工具结果只向模型提供有界预览；工具明确返回的路径、URL 或其他外部引用会被保留。工具可返回顶层 `terminate: true`，当同批所有工具结果都请求终止时，Local Agent 会跳过额外模型调用并结束当前运行。
 
@@ -152,7 +156,7 @@ SDK 支持的结构化提示词内容与消息元数据会保留；无效内容�
 LocalAgent 直接回答或仅读取输入附件时不会申请 Box。Host 在首轮提供附件的 `sandbox_path` 和本轮 outbox。
 第一次使用沙箱工具时才绑定 Box。命令直接使用完整路径，Host 按需导入引用的附件并创建输出目录。
 旧版 Host 未提供路径时，通过 `prepare_box_attachments` 获取路径。
-生成文件后调用 `export_box_files` 选择要交付的文件。流水线把导出的文件作为回复附件发送，Agent 通过
+生成文件后调用 `export_box_files` 选择要交付的文件。在允许回复原会话时，流水线把导出的文件作为回复附件发送，Agent 通过
 当前事件的回复 API 发送，仍遵守该事件允许调用的工具范围。关闭沙箱后不提供原生文件和执行工具。
 
 Box 复用不等于文件发送范围复用：每次运行的收件与发件目录独立。Box 空闲回收后会重新创建，

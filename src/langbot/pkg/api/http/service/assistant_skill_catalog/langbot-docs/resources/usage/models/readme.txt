@@ -15,11 +15,14 @@ With the default URL for **Moonshot** (China or international), **Bailian**, **M
 Models will be used by Chats to process messages. The first model you configure will be set as the model for the default Chat.
 You can add multiple models, and then select which model to use in the Chat.
 Enter these four parameters: `Model Name`, `Model Provider`, `Request URL`, and `API Key`, then submit.
-For model capabilities, enable the ones the underlying model actually supports:
-- **Vision**: enable to recognize images
-- **Tool Use** (function calling / tool use): enable so the LLM can call tools during a conversation
-**Tool Use must be enabled on the model whenever you want to use tools from MCP servers, sandbox built-ins (`exec`/`read`/`write`/`edit`/`glob`/`grep`), or Skills.** Without it, even if the Chat binds those extensions, the Agent won't call any tools.
-The underlying model has to actually support function calling for this checkbox to take effect — check the model provider's docs if unsure.
+The Runner protocol, run permissions and tool selection determine which tools the model receives. For MCP, Skills or sandbox tools, check the grants and use a model that accepts tool calls. You can still set the context length and a supported reasoning level. For unknown aliases, use the provider default. Unsupported explicit levels produce an error.
+LocalAgent receives attachment references first and reads only selected images or files. It can request a referenced knowledge base figure through the authorized `knowledge` tool. Reattach an earlier image if its reference has expired.
+
+#### Upgrading from manual model capability settings
+- **Reasoning levels**. Upgrading preserves saved levels. If you manually enabled reasoning for a custom alias and provider metadata cannot confirm a level such as `high`, the first call after upgrading can fail. Check the model and any overrides in pipelines, agents and workflow nodes before upgrading. Set unsupported levels to `provider_default` or use a recognized model name that supports the level. The same steps resolve the error after upgrading.
+- **Tool calls**. Some OpenAI-compatible services and older Ollama models reject requests containing `tools`. Review tool and knowledge base grants for the run. Remove unused grants or choose a model that accepts tool calls.
+- **PDFs and earlier images**. If native PDF support is unknown, use text mode or extract the text first in pipelines and plugins. Only LocalAgent retries once with text when the provider explicitly rejects a single identifiable native PDF before output starts. Text extraction loses images and layout. For host-managed models, images in earlier messages are removed from history sent to the model. Reattach images you need for follow-up questions.
+Check tool permissions, stop old processes and back up the database before upgrading Core, WebUI and LocalAgent together. Startup removes `llm_models.abilities`. Downgrading restores empty lists. Restore the backup to recover previous values.
 
 ### Embedding Model
 Embedding models are used to compute vector representations of messages. If you need to use knowledge bases, please configure this model.

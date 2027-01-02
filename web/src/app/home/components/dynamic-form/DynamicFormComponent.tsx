@@ -135,6 +135,12 @@ function getValueSchema(spec: DynamicFormValueSpec) {
       return z.string();
     case DynamicFormItemType.SESSION_MULTI_SELECTOR:
       return z.array(z.string());
+    case DynamicFormItemType.RUNTIME_OPTIONS:
+      return z.object({
+        provider: z.string().optional(),
+        model: z.string().optional(),
+        effort: z.string().optional(),
+      });
     case DynamicFormItemType.MODEL_FALLBACK_SELECTOR:
       return z.object({
         primary: z.string(),
@@ -1185,7 +1191,7 @@ function DynamicFormFieldList({
                       {extractI18nObject(config.description)}
                     </p>
                   )}
-                  <FormMessage />
+                  <FormMessage role="alert" />
                 </FormItem>
               );
             }}

@@ -10,6 +10,7 @@ from quart.testing.connections import WebsocketResponseError
 from aiocqhttp.exceptions import ActionFailed, ApiNotAvailable
 from websockets.asyncio.server import serve
 
+from langbot.pkg.platform.adapters.aiocqhttp.adapter import AiocqhttpAdapter
 from langbot.pkg.platform.adapters.aiocqhttp.transport import OneBotConnection
 from langbot.pkg.api.http.controller.groups.webhooks import WebhookRouterGroup
 from tests.unit_tests.platform.test_aiocqhttp_eba_adapter import make_adapter
@@ -145,7 +146,8 @@ async def test_forward_ws_round_trip_and_shutdown():
         assert adapter.bot.connection is None
 
 
-async def test_idle_placement_revocation_closes_connection():
+async def test_idle_placement_revocation_closes_connection(monkeypatch):
+    monkeypatch.setattr(OneBotConnection, 'PLACEMENT_POLL_INTERVAL', 0.02)
     adapter = make_adapter()
     _, ap = bind(adapter)
     closed = asyncio.Event()
@@ -162,13 +164,17 @@ async def test_idle_placement_revocation_closes_connection():
     with pytest.raises(RuntimeError, match='active connection'):
         await adapter.serve_connection(AsyncMock(), incoming.get, close, '42')
     ap.platform_mgr.resolve_public_bot.return_value = None
-    await asyncio.wait_for(closed.wait(), 7)
+    try:
+        await asyncio.wait_for(closed.wait(), 1.0)
+    except TimeoutError as exc:
+        raise AssertionError('idle OneBot connection stayed open after placement revocation') from exc
     with pytest.raises(RuntimeError, match='placement'):
         await task
     assert adapter.bot.connection is None
 
 
-async def test_forward_reconnects_after_endpoint_disconnect():
+async def test_forward_reconnects_after_endpoint_disconnect(monkeypatch):
+    monkeypatch.setattr(AiocqhttpAdapter, 'FORWARD_RECONNECT_INITIAL_DELAY', 0.02)
     count = 0
     reconnected = asyncio.Event()
 
@@ -381,7 +387,8 @@ async def test_forward_placement_slot_is_released_while_socket_is_live():
             await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_stalled_forward_retry_does_not_block_a_healthy_reconnect():
+async def test_stalled_forward_retry_does_not_block_a_healthy_reconnect(monkeypatch):
+    monkeypatch.setattr(AiocqhttpAdapter, 'FORWARD_RECONNECT_INITIAL_DELAY', 0.02)
     slots = asyncio.Semaphore(1)
     stalled = asyncio.Event()
     reconnected = asyncio.Event()

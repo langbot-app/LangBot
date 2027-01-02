@@ -18,9 +18,10 @@ from langbot_plugin.api.agent_tools.coding_relay import (
 )
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.local_inputs import local_attachment_entries
-from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs, LocalOutputTools
+from langbot_plugin.api.agent_tools.local_outputs import LocalOutputTools
 from langbot_plugin.api.agent_tools.mcp_access import AgentRunMCPAccess
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
+from langbot_plugin.api.agent_tools.run_files import local_outputs
 from langbot_plugin.api.agent_tools.runtime_support import local_workspace
 from langbot_plugin.api.agent_tools.steering import run_with_steering
 from langbot_plugin.api.definition.components.runner.runner import Runner
@@ -937,12 +938,9 @@ class DefaultRunner(Runner):
 
         prompt_text = self._prompt_text(input_text, config)
 
-        output_scope = (
-            LocalOutputs.for_run(ctx, config["workspace"])
-            if local_files and config["mcp_bridge_enabled"]
-            else contextlib.nullcontext(None)
-        )
-        async with output_scope as outputs:
+        async with local_outputs(
+            ctx, config["workspace"], enabled=local_files and config["mcp_bridge_enabled"], error_prefix="acp"
+        ) as outputs:
             if outputs is not None:
                 config["_local_outputs"] = outputs
             # The first turn carries the original multimodal input. The Host queues
@@ -971,10 +969,8 @@ class DefaultRunner(Runner):
                 session_state_key=ACP_SESSION_STATE_KEY,
             )
             async with contextlib.aclosing(events):
-                outgoing = outputs.finish(ctx, events, error_prefix="acp") if outputs is not None else events
-                async with contextlib.aclosing(outgoing):
-                    async for result in outgoing:
-                        yield result
+                async for result in events:
+                    yield result
 
     async def _run_acp_turn(
         self,

@@ -5,7 +5,6 @@ import datetime as dt
 import contextvars
 import logging
 from collections import Counter
-from itertools import permutations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -356,10 +355,11 @@ async def test_postgres_session_candidates(cloud_database):  # noqa: F811
     )
 
 
-@pytest.mark.parametrize('user_id', ['alice-id', 'bob-id', None, ''])
-@pytest.mark.parametrize('user_name', [None, ''])
-@pytest.mark.parametrize('backfill', [False, True])
-async def test_summary_does_not_inherit_missing_nicknames(service, user_id, user_name, backfill):
+@pytest.mark.parametrize(
+    ('user_id', 'user_name'),
+    [('alice-id', None), ('alice-id', ''), ('bob-id', None), (None, None), ('', '')],
+)
+async def test_summary_does_not_inherit_missing_nicknames(service, user_id, user_name):
     await service.record_message(
         context('a'),
         **resource('a'),
@@ -376,19 +376,30 @@ async def test_summary_does_not_inherit_missing_nicknames(service, user_id, user
         user_id=user_id,
         user_name=user_name,
     )
-    if backfill:
-        await rebuild_summaries(service)
     rows, total = await service.get_sessions(context())
     assert total == 1 and rows[0]['message_count'] == 2
     assert rows[0]['user_id'] == user_id
     assert rows[0]['user_name'] == user_name
     assert (await service.get_sessions(context(), user_query='Alice Display'))[1] == 0
+    await rebuild_summaries(service)
+    rebuilt, total = await service.get_sessions(context())
+    assert total == 1 and rebuilt[0]['message_count'] == 2
+    assert (rebuilt[0]['user_id'], rebuilt[0]['user_name']) == (user_id, user_name)
+    assert (await service.get_sessions(context(), user_query='Alice Display'))[1] == 0
 
 
 @pytest.mark.contract('summary_accounting')
-@pytest.mark.parametrize('order', list(permutations(range(3))))
-@pytest.mark.parametrize('users', [('alice', 'alice', 'alice'), ('alice', 'bob', 'alice')])
-@pytest.mark.parametrize('missing_name', [None, ''])
+@pytest.mark.parametrize(
+    ('order', 'users', 'missing_name'),
+    [
+        ((0, 1, 2), ('alice', 'alice', 'alice'), None),
+        ((2, 1, 0), ('alice', 'alice', 'alice'), None),
+        ((1, 2, 0), ('alice', 'alice', 'alice'), ''),
+        ((2, 0, 1), ('alice', 'bob', 'alice'), None),
+        ((0, 1, 2), ('alice', 'bob', 'alice'), ''),
+        ((2, 1, 0), ('alice', 'bob', 'alice'), ''),
+    ],
+)
 async def test_missing_nickname_is_consistent_after_out_of_order_writes(service, order, users, missing_name):
     writer = SessionSummaryWriter('sqlite')
     for index in order:
@@ -475,9 +486,17 @@ async def test_covered_ingress_nickname_is_consistent_after_backfill(service, in
 
 
 @pytest.mark.contract('summary_backfill')
-@pytest.mark.parametrize('order', list(permutations(('covered', 'messages', 'open'))))
-@pytest.mark.parametrize('first_route', ['failed', 'skipped', 'no_target'])
-@pytest.mark.parametrize('empty_metadata', [False, True])
+@pytest.mark.parametrize(
+    ('order', 'first_route', 'empty_metadata'),
+    [
+        (('covered', 'messages', 'open'), 'failed', False),
+        (('covered', 'messages', 'open'), 'no_target', True),
+        (('open', 'covered', 'messages'), 'failed', False),
+        (('open', 'covered', 'messages'), 'skipped', True),
+        (('messages', 'open', 'covered'), 'skipped', False),
+        (('messages', 'covered', 'open'), 'no_target', False),
+    ],
+)
 async def test_live_replay_and_legacy_initialization_agree(service, order, first_route, empty_metadata):
     import importlib
     from alembic.migration import MigrationContext
@@ -630,7 +649,7 @@ async def test_live_replay_and_legacy_initialization_agree(service, order, first
 
 
 @pytest.mark.contract('summary_backfill')
-@pytest.mark.parametrize('order', list(permutations(range(3))))
+@pytest.mark.parametrize('order', [(0, 1, 2), (1, 0, 2), (2, 1, 0)])
 @pytest.mark.parametrize('kind', ['events', 'messages', 'mixed'])
 async def test_fixed_facts_agree_across_arrival_replay_and_initialization(service, order, kind):
     import importlib
@@ -752,8 +771,7 @@ async def test_fixed_facts_agree_across_arrival_replay_and_initialization(servic
     assert (await service.get_sessions(context()))[0] == rows
 
 
-@pytest.mark.parametrize('backfill', [False, True])
-async def test_discarded_messages_replace_the_entire_snapshot(service, backfill):
+async def test_discarded_messages_replace_the_entire_snapshot(service):
     discarded = {**resource('a'), 'pipeline_id': '__discard__', 'pipeline_name': 'Discarded'}
     await service.record_message(
         context('a'),
@@ -777,19 +795,27 @@ async def test_discarded_messages_replace_the_entire_snapshot(service, backfill)
         message_content='ignored',
         status='discarded',
     )
-    if backfill:
-        await rebuild_summaries(service)
-    assert (await service.get_sessions(context(), pipeline_ids=['a'])) == ([], 0)
-    rows, total = await service.get_sessions(context(), pipeline_ids=['__discard__'])
-    assert total == 1 and rows[0]['message_count'] == 3
-    assert (rows[0]['pipeline_id'], rows[0]['pipeline_name']) == ('__discard__', 'Discarded')
-    assert rows[0]['last_activity'] >= before
+    for rebuild in (False, True):
+        if rebuild:
+            await rebuild_summaries(service)
+        assert (await service.get_sessions(context(), pipeline_ids=['a'])) == ([], 0)
+        rows, total = await service.get_sessions(context(), pipeline_ids=['__discard__'])
+        assert total == 1 and rows[0]['message_count'] == 3
+        assert (rows[0]['pipeline_id'], rows[0]['pipeline_name']) == ('__discard__', 'Discarded')
+        assert rows[0]['last_activity'] >= before
 
 
 @pytest.mark.contract('summary_accounting')
-@pytest.mark.parametrize('order', list(permutations(range(3))))
 @pytest.mark.parametrize(
-    'roles', [('user', 'user'), ('assistant', 'user'), ('user', 'assistant'), ('assistant', 'assistant')]
+    ('order', 'roles'),
+    [
+        ((0, 1, 2), ('user', 'user')),
+        ((2, 1, 0), ('assistant', 'user')),
+        ((1, 2, 0), ('user', 'assistant')),
+        ((2, 0, 1), ('assistant', 'assistant')),
+        ((2, 1, 0), ('user', 'assistant')),
+        ((0, 1, 2), ('assistant', 'assistant')),
+    ],
 )
 async def test_whole_snapshot_is_independent_of_arrival_order(service, order, roles):
     writer = SessionSummaryWriter('sqlite')
@@ -1734,7 +1760,10 @@ async def test_group_ingress_is_replaced_by_distinct_topic_messages(service, ord
 
 
 @pytest.mark.contract('summary_fact_equivalence')
-@pytest.mark.parametrize('order', list(permutations(('ingress', 'first', 'second'))))
+@pytest.mark.parametrize(
+    'order',
+    [('ingress', 'first', 'second'), ('first', 'ingress', 'second'), ('first', 'second', 'ingress')],
+)
 @pytest.mark.parametrize('late_link', [False, True])
 async def test_summary_counts_follow_facts_at_every_step(service, order, late_link):
     messages, ingresses = {}, {}

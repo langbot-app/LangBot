@@ -13,7 +13,7 @@ from langbot_plugin.box.errors import (
 from langbot_plugin.box.models import BoxExecutionStatus
 from langbot_plugin.box.runtime import BoxRuntime
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.i18n import language_scope
@@ -60,11 +60,29 @@ async def test_sibling_timeout_recovery(siblings):
             asyncio.gather(*(service.execute_tool({'command': 'next'}, query) for query in (a, b, b))), 2
         )
     assert all(r['ok'] for r in results)
-    assert run_context(a).binding.session_generation == run_context(b).binding.session_generation
+    assert run_context(a).box.binding.session_generation == run_context(b).box.binding.session_generation
     assert len(backend.start_calls) == 2 and len(backend.exec_calls) == 4
-    await runtime.delete_session(run_context(b).binding.session_id)
+    await runtime.delete_session(run_context(b).box.binding.session_id)
     with pytest.raises(BoxSessionNotFoundError):
         await service.execute_tool({'command': 'deleted'}, b)
+
+
+def _attach_file_plan(query, refs):
+    state = run_context(query)
+    sandbox = state.ensure_box()
+    sandbox.file_plan = RunnerBoxService.plan_files(query, sandbox.binding.run_id, refs)
+    return sandbox.file_plan
+
+
+def test_planning_destinations_does_not_attach_a_box_or_fetch_inputs():
+    query = make_query(bound=False)
+    state = run_context(query)
+    state.inputs.register(query, {'source': File(name='report.txt', base64='YQ==')})
+    plan = RunnerBoxService.plan_files(query, 'planned-run', ['source'])
+    assert plan.inputs['source'].endswith('/report.txt')
+    assert plan.outbox == '/workspace/outbox/planned-run'
+    assert state.box is None and state.inputs.spool is None
+    assert state.outputs is None
 
 
 async def test_planned_inputs_and_outbox_follow_the_verified_generation(siblings):
@@ -72,12 +90,12 @@ async def test_planned_inputs_and_outbox_follow_the_verified_generation(siblings
     state = run_context(query)
     runner = RunnerBoxService(service)
     state.inputs.register(query, {'a': File(name='../same file.txt', base64='YQ=='), 'b': File(name='same file.txt')})
-    run_id = state.binding.run_id
-    plan = runner.plan_files(query, run_id, ['a', 'b'])
+    run_id = state.box.binding.run_id
+    plan = _attach_file_plan(query, ['a', 'b'])
     await runner.open(BOX_CONTEXT, query, run_id, {'reuse_key': 'shared', 'options': {'run_files': True}})
-    source = plan['inputs']['a']
-    assert source.endswith('/same_file.txt') and plan['inputs']['b'] != source
-    assert not state.binding.imported and state.inputs.spool is None
+    source = plan.inputs['a']
+    assert source.endswith('/same_file.txt') and plan.inputs['b'] != source
+    assert not state.box.binding.imported and state.inputs.spool is None
 
     upload = service.client.upload_file = AsyncMock()
     setup = service.client.execute_file_operation = AsyncMock(
@@ -85,21 +103,21 @@ async def test_planned_inputs_and_outbox_follow_the_verified_generation(siblings
     )
     await service.execute_tool({'command': 'echo unrelated'}, query)
     await service.execute_tool({'command': f'echo {source}.bak'}, query)
-    await service.execute_tool({'command': f'echo /copy{source} {plan["outbox"]}-other'}, query)
+    await service.execute_tool({'command': f'echo /copy{source} {plan.outbox}-other'}, query)
     upload.assert_not_awaited()
     setup.assert_not_awaited()
 
-    command = f'cp "{source}" "{plan["outbox"]}/copy.txt"'
-    first = state.binding.session_generation
+    command = f'cp "{source}" "{plan.outbox}/copy.txt"'
+    first = state.box.binding.session_generation
     await asyncio.gather(*(service.execute_tool({'command': command}, query) for _ in range(3)))
-    assert list(state.binding.imported) == ['a']
+    assert list(state.box.binding.imported) == ['a']
     upload.assert_awaited_once()
     setup.assert_awaited_once()
     assert setup.await_args.args[0].cmd == '' and not setup.await_args.args[0].env
     assert setup.await_args.args[1].io_scope == run_id
     assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
     await service.execute_tool({'command': command}, query)
-    second = state.binding.session_generation
+    second = state.box.binding.session_generation
     assert first != second
     assert [call.args[0].expected_session_generation for call in setup.await_args_list] == [first, second]
     assert [call.kwargs['expected_session_generation'] for call in upload.await_args_list] == [first, second]
@@ -110,9 +128,9 @@ async def test_planned_input_copy_failure_can_retry_but_unknown_command_is_not_r
     service, backend, _, query, _ = siblings
     state = run_context(query)
     state.inputs.register(query, {'a': File(name='source.txt', base64='YQ==')})
-    plan = RunnerBoxService.plan_files(query, state.binding.run_id, ['a'])
-    state.binding.use_planned_files = True
-    source = plan['inputs']['a']
+    plan = _attach_file_plan(query, ['a'])
+    state.box.binding.use_planned_files = True
+    source = plan.inputs['a']
     upload = service.materialize_inbound_attachment = AsyncMock(side_effect=[None, {'path': source}])
     command = {'command': 'cat "$INPUT"', 'env': {'INPUT': source}}
     with pytest.raises(BoxValidationError, match='Failed to import'):
@@ -132,11 +150,11 @@ async def test_unsafe_display_name_cannot_block_read_only_planning_or_change_the
     service, _, _, query, _ = siblings
     state = run_context(query)
     state.inputs.register(query, {'a': File(name=name, base64='YQ==')})
-    plan = RunnerBoxService.plan_files(query, state.binding.run_id, ['a'])
-    target = plan['inputs']['a']
+    plan = _attach_file_plan(query, ['a'])
+    target = plan.inputs['a']
     assert target.endswith('/file_1.bin') and state.inputs.spool is None
     upload = service.client.upload_file = AsyncMock()
-    state.binding.use_planned_files = True
+    state.box.binding.use_planned_files = True
     assert (await service.execute_tool({'command': f'cat {target}'}, query))['ok']
     assert upload.await_args.args[1] == target
 
@@ -144,15 +162,15 @@ async def test_unsafe_display_name_cannot_block_read_only_planning_or_change_the
 async def test_invalid_outbox_receipt_stops_before_dispatch_and_can_retry_without_inputs(siblings):
     service, backend, _, query, _ = siblings
     state = run_context(query)
-    plan = RunnerBoxService.plan_files(query, state.binding.run_id, [])
-    state.binding.use_planned_files = True
+    plan = _attach_file_plan(query, [])
+    state.box.binding.use_planned_files = True
     setup = service.client.execute_file_operation = AsyncMock(
         side_effect=[
             Mock(ok=True, file_result={'ok': True, 'op': 'snapshot', 'files': []}),
             Mock(ok=True, file_result={'ok': True, 'op': 'ensure_outbox', 'files': []}),
         ]
     )
-    params = {'command': 'echo ready > output.txt', 'workdir': plan['outbox']}
+    params = {'command': 'echo ready > output.txt', 'workdir': plan.outbox}
     with pytest.raises(BoxValidationError, match='directory receipt'):
         await service.execute_tool(params, query)
     assert not backend.exec_calls
@@ -164,9 +182,9 @@ async def test_outbox_timeout_retires_generation_before_next_first_upload(siblin
     service, backend, _, query, _ = siblings
     state = run_context(query)
     state.inputs.register(query, {'a': File(name='next.txt', base64='YQ==')})
-    plan = RunnerBoxService.plan_files(query, state.binding.run_id, ['a'])
-    state.binding.use_planned_files = True
-    first = state.binding.session_generation
+    plan = _attach_file_plan(query, ['a'])
+    state.box.binding.use_planned_files = True
+    first = state.box.binding.session_generation
 
     async def timeout_setup(spec, request, *, action_context):
         assert request.op == 'ensure_outbox'
@@ -175,15 +193,15 @@ async def test_outbox_timeout_retires_generation_before_next_first_upload(siblin
     service.client.execute_file_operation = timeout_setup
     upload = service.client.upload_file = AsyncMock()
     with pytest.raises(BoxValidationError, match='prepare the run output'):
-        await service.execute_tool({'command': f'echo ready > {plan["outbox"]}/result'}, query)
-    assert state.binding.timed_out_reset
+        await service.execute_tool({'command': f'echo ready > {plan.outbox}/result'}, query)
+    assert state.box.binding.timed_out_reset
     assert [cmd for _, cmd in backend.exec_calls] == ['slow']
     upload.assert_not_awaited()
-    command = f'cat {plan["inputs"]["a"]}'
+    command = f'cat {plan.inputs["a"]}'
     assert (await service.execute_tool({'command': command}, query))['ok']
-    assert state.binding.session_generation != first
+    assert state.box.binding.session_generation != first
     upload.assert_awaited_once()
-    assert upload.await_args.kwargs['expected_session_generation'] == state.binding.session_generation
+    assert upload.await_args.kwargs['expected_session_generation'] == state.box.binding.session_generation
     assert [cmd for _, cmd in backend.exec_calls] == ['slow', command]
 
 
@@ -193,8 +211,8 @@ async def test_older_sdk_without_scoped_outbox_keeps_explicit_imports(siblings, 
     _, _, _, query, _ = siblings
     monkeypatch.delattr(client, 'EnsureOutbox')
     state = run_context(query)
-    assert RunnerBoxService.plan_files(query, state.binding.run_id, []) is None
-    assert state.file_plan is None
+    assert RunnerBoxService.plan_files(query, state.box.binding.run_id, []) is None
+    assert state.box.file_plan is None
 
 
 async def test_unplanned_run_cannot_request_implicit_import(siblings):
@@ -202,14 +220,14 @@ async def test_unplanned_run_cannot_request_implicit_import(siblings):
     state = run_context(query)
     with pytest.raises(BoxValidationError, match='No file plan'):
         await RunnerBoxService(service).open(
-            BOX_CONTEXT, query, state.binding.run_id, {'reuse_key': 'shared', 'options': {'run_files': True}}
+            BOX_CONTEXT, query, state.box.binding.run_id, {'reuse_key': 'shared', 'options': {'run_files': True}}
         )
-    assert not state.binding.use_planned_files
+    assert not state.box.binding.use_planned_files
 
 
 async def test_timeout_recovery_propagates_localized_errors(siblings):
     service, _, _, query, _ = siblings
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     with language_scope('zh_Hans'):
         with pytest.raises(BoxValidationError, match='已失效的沙箱会话与当前绑定的会话不一致'):
             await service._recover_timed_out_binding(query, binding, retired_generation='unrelated')
@@ -221,7 +239,7 @@ async def test_timeout_recovery_propagates_localized_errors(siblings):
 
 async def test_legacy_timeout_does_not_reacquire_for_commands_or_attachments(siblings):
     service, backend, _, query, _ = siblings
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     original = binding.session_generation
     binding.timeout_recovery_supported = False
     assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
@@ -251,7 +269,7 @@ async def test_legacy_timeout_does_not_reacquire_for_commands_or_attachments(sib
 async def test_timeout_recovery_restores_imported_attachments_before_next_tool(siblings, immediate):
     service, _, _, query, _ = siblings
     runner = RunnerBoxService(service)
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     original = binding.session_generation
     run_context(query).inputs.register(query, {'a': File(name='a.txt', base64='YQ==')})
     upload = service.client.upload_file = AsyncMock()
@@ -278,7 +296,7 @@ async def test_sibling_restores_only_its_selected_input_once_before_retry(siblin
     upload = service.client.upload_file = AsyncMock()
     runner = RunnerBoxService(service)
     result = await runner.import_attachments(b, ['a'])
-    first = run_context(b).binding.handle
+    first = run_context(b).box.binding.handle
     assert (await service.execute_tool({'command': 'slow'}, a))['status'] == 'timed_out'
     started, proceed = asyncio.Event(), asyncio.Event()
 
@@ -297,9 +315,9 @@ async def test_sibling_restores_only_its_selected_input_once_before_retry(siblin
         assert all(item['ok'] for item in await asyncio.wait_for(calls, 3))
     assert upload.await_count == 2
     assert all(call.args[1:] == (result['items'][0]['path'], b'a') for call in upload.await_args_list)
-    assert upload.await_args.kwargs['expected_session_generation'] == run_context(b).binding.handle.generation
-    assert run_context(b).binding.handle != first
-    assert run_context(b).binding.handle.scope == first.scope
+    assert upload.await_args.kwargs['expected_session_generation'] == run_context(b).box.binding.handle.generation
+    assert run_context(b).box.binding.handle != first
+    assert run_context(b).box.binding.handle.scope == first.scope
     assert [cmd for _, cmd in backend.exec_calls] == ['slow', 'next', 'next']
 
 
@@ -317,7 +335,7 @@ async def test_incomplete_input_restore_retries_only_missing_ref_on_existing_gen
     await service.execute_tool({'command': 'slow'}, query)
     with pytest.raises(failure):
         await service.execute_tool({'command': 'must-not-run'}, query)
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     recovered = binding.handle
     assert not binding.timed_out_reset and set(binding.pending_inputs) == {'b'}
     assert list(binding.imported) == ['a']
@@ -337,7 +355,7 @@ async def test_input_restore_rejects_snapshot_digest_mismatch_before_upload_or_e
     upload = service.client.upload_file = AsyncMock()
     await RunnerBoxService(service).import_attachments(query, ['a'])
     await service.execute_tool({'command': 'slow'}, query)
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     binding.input_digests[binding.input_scope('a')] = '0' * 64
     with pytest.raises(BoxValidationError, match='could not be restored'):
         await service.execute_tool({'command': 'must-not-run'}, query)
@@ -349,7 +367,7 @@ async def test_input_restore_rejects_snapshot_digest_mismatch_before_upload_or_e
 async def test_retained_input_restore_rechecks_target_after_authorization(siblings, change):
     service, _, _, query, _ = siblings
     state = run_context(query)
-    binding = state.binding
+    binding = state.box.binding
     state.inputs.register(query, {'a': File(name='a.txt', base64='YQ==')})
     service.client.upload_file = AsyncMock()
     download = service.client.download_file = AsyncMock(return_value=b'a')
@@ -378,7 +396,7 @@ async def test_retained_input_restore_rechecks_target_after_authorization(siblin
 
 async def test_retained_workspace_verifies_input_and_never_overwrites_an_edit(siblings):
     service, _, _, query, _ = siblings
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     run_context(query).inputs.register(query, {'a': File(name='a.txt', base64='YQ==')})
     upload = service.client.upload_file = AsyncMock()
     service.client.download_file = AsyncMock(side_effect=[b'edited', b'a'])
@@ -399,7 +417,7 @@ async def test_retained_workspace_verifies_input_and_never_overwrites_an_edit(si
 @pytest.mark.parametrize('retained', [True, False, None])
 async def test_managed_opensandbox_uses_runtime_retention_receipt_for_restore(siblings, retained, monkeypatch):
     service, _, _, query, _ = siblings
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     run_context(query).inputs.register(query, {'a': File(name='a.txt', base64='YQ==')})
     upload = service.client.upload_file = AsyncMock()
     download = service.client.download_file = AsyncMock(return_value=b'a')
@@ -425,7 +443,7 @@ async def test_managed_opensandbox_uses_runtime_retention_receipt_for_restore(si
 @pytest.mark.parametrize('change_again', [False, True])
 async def test_inflight_import_discards_stale_upload_and_retries_once(siblings, change_again):
     service, _, _, query, _ = siblings
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     original = binding.session_generation
     run_context(query).inputs.register(query, {'a': File(name='a.txt', base64='YQ==')})
     started, release = asyncio.Event(), asyncio.Event()
@@ -433,7 +451,7 @@ async def test_inflight_import_discards_stale_upload_and_retries_once(siblings, 
 
     async def upload(transfer, ref, component):
         assert transfer is query and ref == 'a'
-        generation = run_context(transfer).binding.session_generation
+        generation = run_context(transfer).box.binding.session_generation
         generations.append(generation)
         if generation == original:
             started.set()
@@ -464,14 +482,14 @@ async def test_inflight_import_discards_stale_upload_and_retries_once(siblings, 
 @pytest.mark.parametrize('migrated', [False, True])
 async def test_missing_session_during_upload_requires_timeout_successor(siblings, migrated):
     service, _, _, query, _ = siblings
-    binding = run_context(query).binding
+    binding = run_context(query).box.binding
     original = binding.session_generation
     run_context(query).inputs.register(query, {'a': File(name='a.txt', base64='YQ==')})
     generations = []
 
     async def upload(transfer, ref, component):
         assert transfer is query and ref == 'a'
-        generation = run_context(transfer).binding.session_generation
+        generation = run_context(transfer).box.binding.session_generation
         generations.append(generation)
         if generation == original:
             if migrated:
@@ -496,7 +514,7 @@ async def test_missing_session_during_upload_requires_timeout_successor(siblings
 async def test_close_during_recovery(siblings):
     service, backend, _, a, _ = siblings
     await service.execute_tool({'command': 'slow'}, a)
-    old = run_context(a).binding.session_generation
+    old = run_context(a).box.binding.session_generation
     create = service.create_session
 
     async def close(*args, **kwargs):
@@ -507,7 +525,7 @@ async def test_close_during_recovery(siblings):
     service.create_session = close
     with pytest.raises(BoxValidationError):
         await service.execute_tool({'command': 'closed'}, a)
-    assert run_context(a).binding.session_generation == old and len(backend.exec_calls) == 1
+    assert run_context(a).box.binding.session_generation == old and len(backend.exec_calls) == 1
 
 
 async def test_cleanup_defers_cancellation(siblings):
@@ -633,4 +651,4 @@ async def test_reacquire_after_timeout_preserves_the_conditional_recovery_path(s
     assert (await service.execute_tool({'command': 'next'}, query))['ok']
     assert len(backend.start_calls) == starts + 1
     assert (await runner.acquire(BOX_CONTEXT, request, query))['id'] == item['id']
-    assert run_context(query).binding.session_generation == runtime.get_session(item['id'])['session_generation']
+    assert run_context(query).box.binding.session_generation == runtime.get_session(item['id'])['session_generation']

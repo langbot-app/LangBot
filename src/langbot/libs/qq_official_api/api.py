@@ -419,18 +419,14 @@ class QQOfficialClient:
             return None
         content = original.get('content')
         images = []
-        for attachment in original.get('attachments') or []:
-            if not isinstance(attachment, dict) or not attachment.get('url'):
+        attachments = original.get('attachments')
+        for attachment in attachments if isinstance(attachments, list) else []:
+            if not isinstance(attachment, dict):
                 continue
-            content_type = str(attachment.get('content_type') or '')
-            if content_type.startswith('image/'):
-                url = attachment['url']
-                images.append(
-                    {
-                        'url': url if url.startswith(('https://', 'http://')) else f'https://{url}',
-                        'content_type': content_type,
-                    }
-                )
+            content_type = attachment.get('content_type')
+            if isinstance(content_type, str) and content_type.lower().startswith('image/'):
+                # Use the same URL normalization and validation as the current message.
+                images.append({'url': attachment.get('url'), 'content_type': content_type})
         if not images and not (isinstance(content, str) and content.strip()):
             return None
         return {

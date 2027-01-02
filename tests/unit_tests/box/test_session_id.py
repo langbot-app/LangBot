@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock
 import pytest
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 
-from langbot.pkg.box.binding import BoxRunContext, BoxScope, SessionHandle
+from langbot.pkg.agent.runner.run_context import RunContext
+from langbot.pkg.box.binding import BoxContext, BoxScope, SessionHandle
 from langbot.pkg.box.policy import BoxPolicyManager, WorkspaceSandboxSelection
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
@@ -57,7 +58,7 @@ async def test_bind_requires_the_complete_limit_revision(session_id):
         action_context=lambda context: context,
         apply_workspace_limits=BoxPolicyManager.apply_workspace_limits,
     )
-    run = BoxRunContext(run_id='run', backend='docker', e2b_config={}, limits=_LIMITS)
+    run = RunContext(run_id='run', box=BoxContext(backend='docker', e2b_config={}, limits=_LIMITS))
     with pytest.raises(BoxValidationError, match='workspace limits'):
         await RunnerBoxService(box).bind('workspace', run, 'run', session_id)
-    assert run.binding is None
+    assert run.box.binding is None

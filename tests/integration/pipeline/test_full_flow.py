@@ -147,7 +147,6 @@ def pipeline_app():
     mock_model.model_entity = Mock()
     mock_model.model_entity.uuid = 'test-model-uuid'
     mock_model.model_entity.name = 'test-model'
-    mock_model.model_entity.abilities = ['func_call', 'vision']
     app.model_mgr.get_model_by_uuid = AsyncMock(return_value=mock_model)
 
     # Tool manager mock
@@ -899,6 +898,72 @@ class TestStageChainIntegration:
         assert not query.variables.get('_monitoring_has_error'), pipeline_app.logger.error.call_args_list
         pipeline_app.logger.error.assert_not_called()
         pipeline_app.query_pool.remove_query.assert_awaited_once_with(query)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ('content', 'decision', 'expected'),
+        [
+            ('Working', 'allow', ['Working', 'Calling lookup...']),
+            ('Working', 'replace', ['Working', 'Checking catalog']),
+            ('Working', 'block', ['Working']),
+            (None, 'allow', ['Calling lookup...']),
+            (None, 'block', []),
+            (None, 'disabled', []),
+            ('Working', 'disabled', ['Working']),
+            ('Private', 'suppress', []),
+        ],
+    )
+    async def test_tool_notice_history_matches_delivery(
+        self,
+        pipeline_app,
+        fake_platform_adapter,
+        set_fake_runner,
+        runtime_pipeline_factory,
+        passthrough_plugin,
+        content,
+        decision,
+        expected,
+    ):
+        from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, Message, ToolCall
+        from tests.factories.message import text_chain
+
+        class Runner(FakeRunner):
+            async def run(self, query):
+                call = ToolCall(id='call-1', type='function', function=FunctionCall(name='lookup', arguments='{}'))
+                calls = None if decision == 'suppress' else [call]
+                yield Message(role='assistant', content=content, tool_calls=calls)
+
+        def filter_notice(event, bound_plugins):
+            ctx = passthrough_plugin(event, bound_plugins)
+            if event.event_name != 'NormalMessageResponded':
+                return ctx
+            if decision == 'suppress' or (decision == 'block' and event.response_text == 'Calling lookup...'):
+                ctx.prevent_default()
+            elif decision == 'replace' and event.response_text == 'Calling lookup...':
+                ctx.event.reply_message_chain = text_chain('Checking catalog')
+            return ctx
+
+        recorded = []
+
+        async def record(context, **entry):
+            if entry.get('role') == 'assistant':
+                recorded.append(entry['message_content'])
+            return 'message'
+
+        adapter, platform = fake_platform_adapter
+        set_fake_runner(Runner)
+        query = text_query('lookup', pipeline_config=create_minimal_pipeline_config())
+        query.pipeline_config['output']['misc']['track-function-calls'] = decision != 'disabled'
+        query.adapter = adapter
+        runtime = await runtime_pipeline_factory(query)
+        pipeline_app.plugin_connector.emit_event.side_effect = filter_notice
+        pipeline_app.monitoring_service.record_message.side_effect = record
+        await runtime.run(query)
+
+        assert not query.variables.get('_monitoring_has_error')
+        assert [str(item['message']) for item in platform.get_outbound_messages()] == expected
+        assert recorded == ([text_chain(expected[-1]).model_dump()] if expected else [])
+        assert [str(chain) for chain in query.resp_message_chain] == expected
 
     @pytest.mark.asyncio
     async def test_wrapper_plugin_reply_reaches_adapter(

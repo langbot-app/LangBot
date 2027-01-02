@@ -65,7 +65,10 @@ export function bindAgent(
   model?: string,
 ): Values {
   const id = String((agent.runner as { id?: string })?.id ?? '');
-  const stage = runners?.stages.find((item) => item.name === id);
+  // An imported template is not approval to send data to a local machine.
+  const stage = id.startsWith('runtime:')
+    ? undefined
+    : runners?.stages.find((item) => item.name === id);
   if (!stage) {
     // The runner is not installed here: start from the usual one, keep the instructions.
     const fresh = defaultAgent(runners, model);
@@ -116,6 +119,21 @@ export function bindTemplate(
   const unfilled: string[] = [];
   const nodes = graph.nodes.map((node): WorkflowStep => {
     const config = { ...(node.config as Values) };
+    // A template cannot authorize delegation or select a Workspace's files.
+    if (node.type === 'dispatch_agent') {
+      Object.assign(config, {
+        target_uuid: '',
+        bot_uuid: '',
+        allowed_chats: '',
+        allowed_senders: '',
+        input_files: '',
+      });
+      unfilled.push(node.id);
+    }
+    if (node.type === 'agent_receipt' && config.reply_files) {
+      config.reply_files = '';
+      unfilled.push(node.id);
+    }
     const kind = MODEL_STEPS[node.type];
     if (kind && !config.model_uuid) {
       if (models[kind]) config.model_uuid = models[kind];

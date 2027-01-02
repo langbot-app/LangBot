@@ -19,7 +19,7 @@ from langbot.pkg.storage.artifacts import ArtifactError
 from langbot.pkg.utils.execution_lease import host_execution_lease
 from tests.integration.skill.test_persistent_skill_replicas import _close_replica
 from tests.integration.storage.test_artifact_run_inputs import _run_context
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     _expire,
     artifact_replicas,  # noqa: F401 -- pytest fixture
     persistence_case,  # noqa: F401 -- fixture dependency
