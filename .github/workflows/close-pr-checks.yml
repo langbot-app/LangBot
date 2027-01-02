@@ -1,0 +1,66 @@
+name: Cancel obsolete PR checks
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Base-branch code only. Never check out the PR or execute its contents.
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const pr = context.payload.pull_request;
+            const workflows = new Set([
+              'run-tests.yml', 'frontend-tests.yml', 'workflow-e2e.yml',
+              'core-smoke.yml', 'optional-contracts.yml',
+            ].map(name => '.github/workflows/' + name));
+            const active = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
+            function candidate(run) {
+              return run.event === 'pull_request' && workflows.has(run.path) &&
+                run.head_sha === pr.head.sha && run.run_attempt === 1 &&
+                run.head_repository?.id === pr.head.repo?.id && run.head_branch === pr.head.ref &&
+                active.has(run.status) && Date.parse(run.created_at) >= Date.parse(pr.created_at) &&
+                Date.parse(run.created_at) <= Date.parse(pr.closed_at);
+            }
+            const {actions, pulls} = github.rest;
+            // A run can have a single surviving link after another PR closes.
+            // Require unique branch history even when a link appears conclusive.
+            if (pr.head.repo?.id !== context.payload.repository.id) return;
+            function belongs(run) {
+              const links = run.pull_requests;
+              return candidate(run) && (links?.length === 0 ||
+                (links?.length === 1 && links[0].number === pr.number &&
+                 links[0].base?.repo?.id === context.payload.repository.id));
+            }
+            const runs = await github.paginate(actions.listWorkflowRunsForRepo, {
+              owner, repo, event: 'pull_request', head_sha: pr.head.sha, per_page: 100,
+            });
+            for (const run of runs.filter(belongs)) {
+              const args = {owner, repo, run_id: run.id};
+              const {data: history} = await pulls.list({
+                owner, repo, state: 'all', head: owner + ':' + pr.head.ref, per_page: 2,
+              });
+              if (history.length !== 1 || history[0].number !== pr.number) return;
+              const {data: current} = await pulls.get({owner, repo, pull_number: pr.number});
+              if (current.state !== 'closed' || current.closed_at !== pr.closed_at ||
+                  current.head.sha !== pr.head.sha || current.head.ref !== pr.head.ref ||
+                  current.head.repo?.id !== pr.head.repo.id) return;
+              const {data: latest} = await actions.getWorkflowRun(args);
+              if (!belongs(latest)) continue;
+              try {
+                await actions.cancelWorkflowRun(args);
+                core.info('Requested cancellation of PR check ' + run.id);
+              } catch (error) {
+                // A check may finish between the read and cancellation.
+                if (error.status !== 409 || (await actions.getWorkflowRun(args)).data.status !== 'completed') throw error;
+              }
+            }
