@@ -1,144 +1,38 @@
-"""Tests for MCP Box integration: config model, payloads, and network-only stdio lifecycle.
-
-Uses importlib.util.spec_from_file_location to load mcp.py directly without
-triggering the circular import chain through the app module.
-"""
+"""Tests for MCP Box integration: config model, payloads, and network-only stdio lifecycle."""
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
-import os
+import subprocess
 import sys
-import types
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-
-# ---------------------------------------------------------------------------
-# Load mcp.py directly from file path, with stub dependencies
-# ---------------------------------------------------------------------------
+from langbot.pkg.provider.tools.loaders import mcp as _mcp_module
+from langbot.pkg.provider.tools.loaders import mcp_stdio as _mcp_stdio_module
 
 
-def _stub_module(fqn: str, attrs: dict | None = None, is_package: bool = False):
-    """Create or return a stub module and register it in sys.modules."""
-    if fqn in sys.modules:
-        mod = sys.modules[fqn]
-    else:
-        mod = types.ModuleType(fqn)
-        mod.__spec__ = importlib.machinery.ModuleSpec(fqn, None, is_package=is_package)
-        if is_package:
-            mod.__path__ = []
-        sys.modules[fqn] = mod
-    parts = fqn.rsplit('.', 1)
-    if len(parts) == 2 and parts[0] in sys.modules:
-        setattr(sys.modules[parts[0]], parts[1], mod)
-    if attrs:
-        for k, v in attrs.items():
-            setattr(mod, k, v)
-    return mod
-
-
-@pytest.fixture(scope='module', autouse=True)
+@pytest.fixture(scope='module')
 def mcp_module():
-    """Load mcp.py with minimal stubs to avoid circular imports."""
-    saved = {}
+    """Return the directly imported MCP loader module without sys.modules stubs."""
+    return _mcp_module
 
-    def _save_and_stub(name, attrs=None, is_package=False):
-        saved[name] = sys.modules.get(name)
-        # Don't overwrite modules that already exist (from other test modules)
-        if name in sys.modules:
-            return
-        _stub_module(name, attrs, is_package)
 
-    # Stub entire dependency chains as packages / modules
-    _save_and_stub('langbot_plugin', is_package=True)
-    _save_and_stub('langbot_plugin.api', is_package=True)
-    _save_and_stub('langbot_plugin.api.entities', is_package=True)
-    _save_and_stub('langbot_plugin.api.entities.events', is_package=True)
-    _save_and_stub('langbot_plugin.api.entities.events.pipeline_query', {})
-    _save_and_stub('langbot_plugin.api.entities.builtin', is_package=True)
-    _save_and_stub('langbot_plugin.api.entities.builtin.resource', is_package=True)
-    _save_and_stub(
-        'langbot_plugin.api.entities.builtin.resource.tool',
-        {
-            'LLMTool': type('LLMTool', (), {}),
-        },
+def test_mcp_loader_imports_directly_in_fresh_process():
+    """Regression guard: importing loaders.mcp must not trigger a circular import."""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            '-c',
+            'import langbot.pkg.provider.tools.loaders.mcp as m; assert hasattr(m, "RuntimeMCPSession")',
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    _save_and_stub('langbot_plugin.api.entities.builtin.provider', is_package=True)
-    _save_and_stub('langbot_plugin.api.entities.builtin.provider.message', {})
-    _save_and_stub('sqlalchemy', {'select': Mock()})
-    _save_and_stub('mcp', {'ClientSession': Mock}, is_package=True)
-    _save_and_stub('mcp.client', is_package=True)
-    _save_and_stub('mcp.client.sse', {'sse_client': Mock()})
-    _save_and_stub('mcp.client.streamable_http', {'streamable_http_client': Mock()})
-    _save_and_stub('mcp.client.websocket', {'websocket_client': Mock()})
-
-    # Stub the provider.tools.loader (source of circular import)
-    _save_and_stub('langbot', is_package=True)
-    _save_and_stub('langbot.pkg', is_package=True)
-    _save_and_stub('langbot.pkg.provider', is_package=True)
-    _save_and_stub('langbot.pkg.provider.tools', is_package=True)
-    _save_and_stub(
-        'langbot.pkg.provider.tools.loader',
-        {
-            'ToolLoader': type('ToolLoader', (), {'__init__': lambda self, ap: None}),
-        },
-    )
-    _save_and_stub('langbot.pkg.provider.tools.loaders', is_package=True)
-    _save_and_stub('langbot.pkg.core', is_package=True)
-    _save_and_stub('langbot.pkg.core.app', {'Application': type('Application', (), {})})
-    _save_and_stub('langbot.pkg.entity', is_package=True)
-    _save_and_stub('langbot.pkg.entity.persistence', is_package=True)
-    _save_and_stub('langbot.pkg.entity.persistence.mcp', {})
-
-    # box models
-    import enum as _enum
-
-    class _BPS(str, _enum.Enum):
-        RUNNING = 'running'
-        EXITED = 'exited'
-
-    _save_and_stub('langbot_plugin.box', is_package=True)
-    _save_and_stub('langbot_plugin.box.models', {'BoxManagedProcessStatus': _BPS})
-
-    # Now load mcp.py via spec_from_file_location
-    mod_fqn = 'langbot.pkg.provider.tools.loaders.mcp'
-    # Keep the enum and class identities already imported by the real MCP service.
-    for name in (mod_fqn, 'langbot.pkg.provider.tools.loaders.mcp_stdio', 'langbot.pkg.box.workspace'):
-        saved[name] = sys.modules.get(name)
-    mcp_path = os.path.join(
-        os.path.dirname(__file__),
-        '..',
-        '..',
-        '..',
-        'src',
-        'langbot',
-        'pkg',
-        'provider',
-        'tools',
-        'loaders',
-        'mcp.py',
-    )
-    mcp_path = os.path.normpath(mcp_path)
-    pkg_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(mcp_path))))
-    sys.modules['langbot.pkg'].__path__ = [pkg_root]
-    sys.modules['langbot.pkg.provider.tools.loaders'].__path__ = [os.path.dirname(mcp_path)]
-    spec = importlib.util.spec_from_file_location(mod_fqn, mcp_path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mod_fqn] = mod
-    spec.loader.exec_module(mod)
-
-    yield mod
-
-    for name in reversed(list(saved)):
-        if saved[name] is None:
-            sys.modules.pop(name, None)
-        else:
-            sys.modules[name] = saved[name]
+    assert proc.returncode == 0, f'Direct import failed:\nstdout={proc.stdout}\nstderr={proc.stderr}'
 
 
 # ---------------------------------------------------------------------------
@@ -540,7 +434,7 @@ class TestGetRuntimeInfoDict:
 
     @pytest.mark.asyncio
     async def test_stdio_session_waits_until_box_reconnects(self, mcp_module, monkeypatch):
-        mcp_stdio_module = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
+        mcp_stdio_module = _mcp_stdio_module
         ap = _make_ap()
         ap.box_service.available = False
         ap.box_service.enabled = True
@@ -730,7 +624,7 @@ async def test_init_box_stdio_server_rejects_legacy_host_path_as_config_error(mc
 
 @pytest.mark.asyncio
 async def test_init_box_stdio_server_connects_package_stdio_server_over_authenticated_ws(mcp_module):
-    mcp_stdio_module = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
+    mcp_stdio_module = _mcp_stdio_module
 
     class FakeClientSession:
         def __init__(self, *_args):
@@ -819,7 +713,7 @@ async def test_stdio_handshake_raises_coldstart_retry_while_process_alive(mcp_mo
     or consuming the fatal budget), NOT a fatal error."""
     from contextlib import asynccontextmanager
 
-    mcp_stdio_module = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
+    mcp_stdio_module = _mcp_stdio_module
 
     class ColdClientSession:
         def __init__(self, *_args):
@@ -886,7 +780,7 @@ async def test_stdio_handshake_raises_fatal_when_process_exited(mcp_module, tmp_
     real failure — initialize() must NOT swallow it as a cold-start retry."""
     from contextlib import asynccontextmanager
 
-    mcp_stdio_module = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
+    mcp_stdio_module = _mcp_stdio_module
 
     class DeadClientSession:
         def __init__(self, *_args):
@@ -971,7 +865,7 @@ def test_mcp_workspace_helpers_share_pinned_limit_revision_and_session_id(mcp_mo
 @pytest.mark.asyncio
 @pytest.mark.parametrize('receipts', [False, True])
 async def test_stdio_reconnect_and_cleanup_keep_authoritative_session_receipt(mcp_module, monkeypatch, receipts):
-    mcp_stdio = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
+    mcp_stdio = _mcp_stdio_module
 
     @asynccontextmanager
     async def transport(_url):

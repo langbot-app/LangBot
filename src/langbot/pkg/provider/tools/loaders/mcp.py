@@ -34,8 +34,10 @@ from pydantic import AnyUrl
 
 from .. import loader
 from ..errors import ToolExecutionDeniedError
-from ....core import app
 from ....core.task_boundary import create_detached_task, run_in_workspace_uow
+
+if typing.TYPE_CHECKING:
+    from ....core import app
 from ....api.http.context import ExecutionContext
 from ....api.http.service.tenant import TenantContext, require_workspace_uuid
 from ....workspace.startup import load_cloud_rows
