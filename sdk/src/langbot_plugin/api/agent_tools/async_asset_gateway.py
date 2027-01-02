@@ -63,6 +63,7 @@ class Registration:
         self.context = context
         self.authority = authority
         self.gateway = gateway
+        self.outputs = outputs
         self.token = secrets.token_urlsafe(32)
         self.tools = (
             RemoteOutputTools(api, ctx, outputs)
@@ -274,10 +275,17 @@ class Gateway:
 
 
 async def register_assets(
-    owner, api, ctx, config, *, workflow_outputs: bool = False
+    owner,
+    api,
+    ctx,
+    config,
+    *,
+    workflow_outputs: bool = False,
+    error_prefix: str | None = None,
 ) -> Registration:
     """Register a run on its component's listener. Await registration.stop() on completion.
 
+    A workflow gateway can opt into Runner.invoke delivery with its provider error prefix.
     Workflow output gateways require matching header and argument tokens, even
     when output delivery is unavailable for this particular run.
     """
@@ -316,7 +324,15 @@ async def register_assets(
                 host = f"[{host}]" if ":" in host else host
                 gateway.endpoint = f"http://{host}:{port}"
             authority.require_active()
-            outputs = config.get("_outputs") if workflow_outputs else None
+            outputs = (
+                output_delivery(ctx, config)
+                if workflow_outputs and error_prefix is not None
+                else None
+            )
+            if outputs is not None:
+                ctx.files._bind(outputs, error_prefix)
+            elif workflow_outputs and error_prefix is None:
+                outputs = config.get("_outputs")
             registration = Registration(
                 gateway, api, ctx, ttl, authority, contextvars.copy_context(), outputs
             )

@@ -12,7 +12,7 @@ from langbot.pkg.agent import delegation, schedule_executor
 from langbot.pkg.agent.runner.context_extensions import prepare_run_context
 from langbot.pkg.agent.runner.execution_context import build_execution_query
 from langbot.pkg.api.context import ExecutionContext, PrincipalContext, PrincipalType
-from langbot.pkg.box.binding import BoxRunContext
+from langbot.pkg.agent.runner.run_context import RunContext
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
 from tests.unit_tests.agent.test_handoff_ledger import TARGET, accept, ledger  # noqa: F401
 
@@ -123,9 +123,12 @@ async def test_file_assignment_uses_only_its_own_run_workspace(host):
     assert adapter['_sandbox_scope'] is None
     assert 'read' in binding.resource_policy.allowed_tool_names
     query = build_execution_query(event, [], EXECUTION)
-    box = BoxRunContext.start(query, None, EXECUTION, adapter)
+    run = RunContext.start(query, None, EXECUTION)
     reusable = delegation.reusable_delegation_scope(adapter, EXECUTION, 'eba_1', event, None)
-    box.activate('eba_1', private_workspace=not reusable)
+    run.activate('eba_1', private_workspace=not reusable)
+    assert run.box is None
+    box = run.ensure_box()
+    assert run.ensure_box() is box
     assert box.shared == SharedSandbox.for_run('workspace', 'eba_1')
     assert box.shared.scope != SharedSandbox.for_run('workspace', 'eba_2').scope
     host.grants['capabilities'].clear()

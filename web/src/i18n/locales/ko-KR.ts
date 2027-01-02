@@ -6215,6 +6215,8 @@ const koKR = {
     issueCountHint:
       '문제가 있는 단계는 캔버스에 빨간색으로 표시됩니다. 해결해야 워크플로를 실행할 수 있습니다.',
     steps: {
+      dispatch_agent: 'Agent 작업 위임',
+      agent_receipt: 'Agent 작업 결과',
       start: '시작',
       llm: '단일 모델 호출',
       classify: '분류',
@@ -6245,6 +6247,8 @@ const koKR = {
       convert: '메시지 변환',
     },
     stepDesc: {
+      dispatch_agent: '저장된 Agent에게 작업을 맡기고 계속 진행',
+      agent_receipt: '위임한 작업을 조회하거나 완료를 기다리거나 취소',
       start: '이 흐름이 실행되는 시점',
       llm: '프롬프트 하나에 답변 하나, 도구 없음',
       classify: '사용자가 원하는 바에 따라 분기',
@@ -6316,6 +6320,10 @@ const koKR = {
       noTarget: '선택한 프로세서 없음',
     },
     outputs: {
+      request_id: '요청 ID',
+      run_id: 'Agent 실행 ID',
+      output_artifact_ids: '게시된 파일 ID',
+      delivery: '파일 전송 결과',
       text: '텍스트',
       sender_name: '보낸 사람 이름',
       sender_id: '보낸 사람 ID',
@@ -6359,6 +6367,12 @@ const koKR = {
       id: '행 ID',
     },
     issues: {
+      dispatch_message_only:
+        '이 워크플로로 직접 라우팅된 메시지에서만 작업을 위임할 수 있습니다.',
+      invalid_delegation:
+        '미리 지정한 ID와 정확한 파일 이름을 사용하세요. 템플릿, 경로, 와일드카드, 중복 항목은 사용할 수 없습니다.',
+      invalid_dispatch_source:
+        '여기까지 이어지는 모든 경로에서 실행되는 위임 단계를 선택하세요.',
       start_missing: '워크플로에 시작 단계가 없습니다',
       not_tree: '단계가 순환하거나 중복 연결되어 있습니다',
       branch_unknown: '더 이상 존재하지 않는 분기에 연결되어 있습니다',
@@ -7102,6 +7116,40 @@ const koKR = {
       fieldsHint:
         '선택 사항입니다. 입력하면 이후 단계에서 각 필드를 받으며, 답변은 전송되지 않습니다.',
       more: 'Agent 추가 설정',
+    },
+    delegation: {
+      recentChats: '최근 채팅 선택',
+      choosePeople: '사용자 선택',
+      manualIds: 'ID 직접 입력',
+      recent: '최근 채팅에서 선택',
+      chooseBot: '봇을 선택하면 최근 채팅이 표시됩니다.',
+      privateOnly:
+        '선택한 개인 채팅에서 이 사용자만 작업을 시작할 수 있습니다.',
+      membersHint:
+        '선택한 사용자만 이 채팅에서 작업을 시작할 수 있습니다. 그룹 구성원과 최근 개인 채팅이 없다면 플랫폼 사용자 ID를 입력하세요.',
+      emptyHint: '일치하는 항목이 없습니다. 목록을 닫고 ID를 직접 입력하세요.',
+      chatHint:
+        '그룹 채팅에는 플랫폼 그룹 ID를, 개인 채팅에는 상대방의 사용자 ID를 입력하세요.',
+      senderHint:
+        '선택한 봇이 받은 발신자 ID를 한 줄에 하나씩 입력하세요. 표시 이름은 사용할 수 없습니다.',
+      batch: '목록 붙여넣기',
+      rows: '행 편집',
+      publication:
+        '파일로 회신하려면 선택한 Agent의 파일 게시 대상을 현재 계정으로 설정하세요.',
+      approval:
+        '저장하면 지정한 발신자가 허용된 채팅에서 이 봇으로 Agent를 실행할 수 있습니다. 테스트에서는 위임을 시뮬레이션합니다.',
+      allowed_chats: '허용된 채팅',
+      allowed_senders: '허용된 발신자 ID',
+      input_files: 'Agent에게 보낼 파일 이름',
+      reply_files: '원래 채팅에 회신할 게시된 파일 이름',
+      filesHint:
+        '한 줄에 하나씩 정확한 파일 이름을 입력하세요. 비워 두면 파일을 선택하지 않습니다.',
+      ttl: '제한 시간(1~3600초)',
+      source: '이전 위임 단계 선택',
+      action: '작업',
+      wait: '완료 대기',
+      check: '상태 확인',
+      cancel: '취소 요청',
     },
     call: {
       target: '대상 선택',

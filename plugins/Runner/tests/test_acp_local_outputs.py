@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from langbot_plugin.api.entities.builtin.runner import InputAttachment, RunnerResult
+from langbot_plugin.api.entities.builtin.runner import InputAttachment, RunnerResult, ToolResource
 
 from tests.test_native_parity_external import ctx, kind, load_runner
 
@@ -110,24 +110,27 @@ async def test_selected_file_only_turn_honors_acp_stop_reason(stop_reason, expec
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("automatic,fail", [(True, False), (False, False), (True, True)])
-async def test_local_native_output_at_run_completion(tmp_path, monkeypatch, automatic, fail):
+@pytest.mark.parametrize("channel", ["chat", "reply", "private"])
+@pytest.mark.parametrize("fail", [False, True])
+async def test_local_native_output_at_run_completion(tmp_path, monkeypatch, channel, fail):
     with load_runner("acp-agent-runner") as (module, runner):
         context = ctx({"location": "local", "workspace": str(tmp_path), "provider": "custom", "acp-command": "agent"})
-        capabilities = context.context.available_apis.model_copy(update={"run_outputs": True, "steering_pull": False})
-        context = context.model_copy(
-            update={
-                "context": context.context.model_copy(update={"available_apis": capabilities}),
-                "delivery": SimpleNamespace(
-                    automatic_reply=automatic, reply_target={"target_type": "group", "target_id": "here"}
-                ),
-                "resources": SimpleNamespace(tools=[SimpleNamespace(tool_name="event_reply", operations=["call"])]),
-            }
+        capabilities = context.context.available_apis
+        capabilities.run_outputs = True
+        capabilities.output_reply = channel != "private"
+        capabilities.output_commit = channel == "private"
+        capabilities.steering_pull = False
+        context.delivery.automatic_reply = channel == "chat"
+        if channel != "private":
+            context.delivery.reply_target = {"target_type": "group", "target_id": "here"}
+            context.resources.tools = [ToolResource(tool_name="event_reply", tool_type="platform", operations=["call"])]
+        receipt = SimpleNamespace(id="this-file")
+        api = SimpleNamespace(
+            register_run_output=AsyncMock(return_value=receipt),
+            reply_files=AsyncMock(),
+            commit_run_files=AsyncMock(return_value=[receipt]),
         )
-        reply = AsyncMock()
-        monkeypatch.setattr(type(context), "reply_files", reply)
-        api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="this-file")))
-        monkeypatch.setattr(runner, "get_plugin_config", lambda: {})
+        runner.bind_runtime(plugin_runtime_handler=None)
         monkeypatch.setattr(runner, "get_run_api", lambda _: api)
         monkeypatch.setattr(runner, "_managed_session_id", AsyncMock(return_value=""))
         selected_paths = []
@@ -158,24 +161,27 @@ async def test_local_native_output_at_run_completion(tmp_path, monkeypatch, auto
                 bridge, _ = runner._mcp_servers(ctx_, config)
                 await bridge.tools.deliver_output_file(SimpleNamespace(filename="result.txt"))
                 await bridge.tools.deliver_output_file(SimpleNamespace(filename="result.txt"))
-                reply.assert_not_awaited()
+                api.reply_files.assert_not_awaited()
+                api.commit_run_files.assert_not_awaited()
             if fail:
                 yield RunnerResult.run_failed(ctx_.run_id, error="ACP cancelled", code="acp.incomplete_output_turn")
             else:
                 yield RunnerResult.run_completed(ctx_.run_id, finish_reason="stop")
 
         monkeypatch.setattr(runner, "_run_acp_turn", turn)
-        result = [e async for e in runner.run(context)]
+        result = [e async for e in runner.invoke(context)]
         assert len(selected_paths) == 1 and not selected_paths[0].exists()
         api.register_run_output.assert_awaited_once()
         assert api.register_run_output.await_args.args == ("result.txt", b"authorized final")
         if fail:
             assert [kind(e) for e in result] == ["run.failed"]
-            reply.assert_not_awaited()
-        elif automatic:
+        elif channel == "chat":
             assert [kind(e) for e in result] == ["message.completed", "run.completed"]
             assert result[0].data["file_ids"] == ["this-file"]
-            reply.assert_not_awaited()
         else:
             assert [kind(e) for e in result] == ["run.completed"]
-            reply.assert_awaited_once_with(["this-file"])
+        for destination, method in (("reply", api.reply_files), ("private", api.commit_run_files)):
+            if channel == destination and not fail:
+                method.assert_awaited_once_with(["this-file"])
+            else:
+                method.assert_not_awaited()

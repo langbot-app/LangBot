@@ -82,16 +82,126 @@ async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("granted,enabled", [(False, True), (True, False), (True, True)])
+@pytest.mark.parametrize(
+    "enabled,entitled,granted,count,planned",
+    [
+        (False, False, True, 45, False),
+        (False, True, True, 20, True),
+        (True, True, True, 20, False),
+        (True, True, True, 20, True),
+        (False, False, False, 45, False),
+        (False, False, True, 1, False),
+    ],
+)
+async def test_attachment_pages_are_independent_of_box(enabled, entitled, granted, count, planned):
+    from pkg.messages import MAX_ATTACHMENT_REFERENCE_CHARS
+
+    items = [InputAttachment(ref=f"att-{i}", name="x" * 480) for i in range(count)]
+    if count > 1:
+        items[0].ref = "r" * 512 + "a"
+        items[1].ref = "r" * 512 + "b"
+        items[2].name = "\x01" * 512
+        items[2].id = "\x02" * 512
+        items[2].mime_type = "\x03" * 512
+    paths = {item.ref: f"/workspace/inbox/{i}/source.txt" for i, item in enumerate(items)}
+    plan = {"run_id": "test-run-id", "outbox": "/workspace/outbox/run", "inputs": paths}
+    tools = [ToolResource(tool_name="exec")]
+    api = FakeRunnerAPIProxy(models=[ModelResource(model_id="primary")], tools=tools)
+    ctx = make_context(
+        config={"model": {"primary": "primary"}, "box-enabled": enabled},
+        resources=AgentResources(models=api.get_allowed_models(), tools=tools),
+        input_attachments=items,
+        runtime_metadata={"box_files": plan} if planned else {},
+    )
+    ctx.context.available_apis.box = entitled
+    ctx.context.available_apis.input_attachments = granted
+    ctx._api = api
+    api.get_box_status = AsyncMock()
+    api.import_box_attachments = AsyncMock()
+    api.read_input_attachment_content = AsyncMock()
+    api.open_box = AsyncMock()
+    api._results = asyncio.Queue()
+    api._run_id = ctx.run_id
+    assembly = await AgentRunAssembler(api, ctx).assemble()
+    messages = await assembly.hooks.prepare_model_turn([])
+    page = json.loads(messages[-1].content[-1].text)
+    names = [tool.name for tool in assembly.tools]
+    paged = granted and count > 1
+    assert names.count("list_input_attachments") == int(paged)
+    assert ("next_offset" in page) is paged
+    assert ("langbot_read_input_attachment" in names) is granted
+    assert ("export_box_files" in names) is (enabled and entitled)
+    if not paged:
+        assert "more" not in page
+        return
+    executor = assembly.tool_executor
+    seen = []
+    while True:
+        assert ("outbox" in page) is (enabled and planned)
+        for item in page["attachments"]:
+            seen.append(item["ref"])
+            assert item.get("sandbox_path") == (paths[item["ref"]] if enabled and planned else None)
+        if "next_offset" not in page:
+            break
+        assert page["next_offset"] == len(seen) < count
+        request = ToolCallRequest.from_raw(
+            {
+                "id": str(len(seen)),
+                "function": {
+                    "name": "list_input_attachments",
+                    "arguments": json.dumps({"next_offset": page["next_offset"]}),
+                },
+            }
+        )
+        outcome = await executor.execute(executor.prepare(request))
+        assert not outcome.error and len(outcome.message.content) <= MAX_ATTACHMENT_REFERENCE_CHARS
+        page = json.loads(outcome.message.content)
+        assert outcome.event_result["count"] == len(page["attachments"]) > 0
+    assert seen == [item.ref for item in items]
+    for invalid in (-1, True, count, "1"):
+        with pytest.raises(ValueError, match="offset"):
+            await executor.local_tools["list_input_attachments"](invalid)
+    api.get_box_status.assert_not_awaited()
+    api.open_box.assert_not_awaited()
+    api.import_box_attachments.assert_not_awaited()
+    api.read_input_attachment_content.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_oversized_ref_does_not_corrupt_offset_or_turn_into_a_partial_ref():
+    from pkg.messages import MAX_ATTACHMENT_REFERENCE_CHARS
+    from pkg.run_assembly import _attachment_pages
+
+    items = [InputAttachment(ref="\x01" * 7000), InputAttachment(ref="att-2")]
+    ctx = make_context(input_attachments=items)
+    ctx.context.available_apis.input_attachments = True
+    first, pager = _attachment_pages(ctx, None)
+    assert len(first) <= MAX_ATTACHMENT_REFERENCE_CHARS
+    page = json.loads(first)
+    assert page["attachments"] == [{"ref_omitted": True}]
+    assert page["next_offset"] == 1
+    last = await pager.func(page["next_offset"])
+    assert last["attachments"][0]["ref"] == "att-2"
+    assert "next_offset" not in last
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "granted,enabled,uploads",
+    [(False, True, False), (True, False, False), (True, True, False), (True, False, True), (True, True, True)],
+)
 @pytest.mark.parametrize("tool_name", [None, "echo", "exec"])
-async def test_run_file_reader_requires_an_authorized_sandbox_tool(granted, enabled, tool_name):
+async def test_run_file_reader_requires_a_useful_authorized_source(granted, enabled, uploads, tool_name):
     tools = [ToolResource(tool_name=tool_name)] if tool_name else []
     api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")], tools=tools)
     ctx = make_context(
         config={"model": {"primary": "model-primary"}, "box-enabled": enabled},
         resources=AgentResources(models=api.get_allowed_models(), tools=tools),
     )
-    ctx.context.available_apis.box = granted
+    caps = ctx.context.available_apis
+    caps.box = enabled
+    caps.run_outputs = uploads
+    caps.output_read = granted
     payload = "data:image/png;base64,cHJpdmF0ZQ=="
     api.read_run_file = AsyncMock(
         return_value=[{"type": "text", "text": "output"}, {"type": "image_base64", "image_base64": payload}]
@@ -99,7 +209,8 @@ async def test_run_file_reader_requires_an_authorized_sandbox_tool(granted, enab
     api._results = asyncio.Queue()
     api._run_id = ctx.run_id
     assembly = await AgentRunAssembler(api, ctx).assemble()
-    available = granted and enabled and tool_name == "exec"
+    # Keep explicit reads and uploads without Box. A Box-only export requires an executable sandbox tool.
+    available = granted and (uploads or not enabled or tool_name == "exec")
     assert ("langbot_read_run_file" in {tool.name for tool in assembly.tools}) is available
     assert ("langbot_read_run_file" in assembly.tool_executor.allowed_tools) is available
     prepared = assembly.tool_executor.prepare(
@@ -374,3 +485,80 @@ async def test_event_data_reaches_model_context(event_type):
     assert '"probe": "E2E-42"' in facts.content
     assert '"member_id": "member-1"' in facts.content
     assert messages[-1].content == "Read probe"
+
+
+@pytest.mark.asyncio
+async def test_private_box_export_registers_then_explicitly_publishes_selected_file():
+    from langbot_plugin.api.entities.builtin.runner.box import BoxFile
+
+    from pkg.box import LocalAgentBox
+    from tests.test_box import context
+
+    ctx = context()
+    ctx.delivery.automatic_reply = False
+    ctx.context.available_apis.output_commit = True
+    ctx.context.available_apis.output_reply = False
+    files = [BoxFile(id=name, name=name, type="File", size=3) for name in ("draft", "report")]
+    ctx.export_selected_box_files.return_value = files
+    box = LocalAgentBox(ctx, None)
+    box.prepare = AsyncMock()
+    receipt = await box.export_files(["/out/draft", "/out/report"])
+    assert receipt["status"] == "registered" and not box.file_ids
+    assert "langbot_commit_run_files" in box._instructions()
+    ctx.reply_files.assert_not_awaited()
+
+    api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")])
+    ctx = make_context(
+        config={"model": {"primary": "model-primary"}, "box-enabled": False},
+        resources=AgentResources(models=[ModelResource(model_id="model-primary")]),
+    )
+    ctx.context.available_apis.run_outputs = True
+    ctx.context.available_apis.box = False
+    api.commit_run_files = AsyncMock(return_value=[files[1]])
+    caps = ctx.context.available_apis
+    if "output_commit" not in type(caps).model_fields:
+        # A released SDK without the new grants must never offer publication.
+        loop = await AgentRunAssembler(api, ctx).assemble()
+        assert "langbot_commit_run_files" not in {tool.name for tool in loop.tools}
+        return
+    caps.output_commit = True
+    caps.output_reply = False
+    loop = await AgentRunAssembler(api, ctx).assemble()
+    assert {"langbot_read_run_file", "langbot_commit_run_files"} <= {tool.name for tool in loop.tools}
+    request = ToolCallRequest("publish", "langbot_commit_run_files", '{"file_ids":["report"]}')
+    result = await loop.tool_executor.execute(loop.tool_executor.prepare(request))
+    assert json.loads(result.message.content) == {"status": "published", "file_ids": ["report"]}
+    api.commit_run_files.assert_awaited_once_with(["report"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply,automatic", [(True, False), (False, False), (True, True)])
+async def test_without_box_only_explicit_chat_can_send_registered_files(reply, automatic):
+    api = FakeRunnerAPIProxy(
+        models=[ModelResource(model_id="primary")],
+        tools=[ToolResource(tool_name="event_reply", tool_type="platform", operations=["call"])],
+    )
+    ctx = make_context(
+        config={"model": {"primary": "primary"}, "box-enabled": False},
+        resources=AgentResources(models=api.get_allowed_models(), tools=api.get_allowed_tools()),
+    )
+    ctx.delivery.automatic_reply = automatic
+    caps = ctx.context.available_apis
+    caps.run_outputs = True
+    caps.box = False
+    supported = "output_reply" in type(caps).model_fields
+    if supported:
+        caps.output_reply = reply
+        caps.output_commit = not reply
+    api.reply_files = AsyncMock(return_value={"status": "delivered"})
+    loop = await AgentRunAssembler(api, ctx).assemble()
+    names = {tool.name for tool in loop.tools}
+    assert ("langbot_reply_files" in names) == (supported and reply and not automatic)
+    assert ("langbot_commit_run_files" in names) == (supported and not reply)
+    if "langbot_reply_files" in names:
+        request = ToolCallRequest("send", "langbot_reply_files", '{"file_ids":["report"]}')
+        result = await loop.tool_executor.execute(loop.tool_executor.prepare(request))
+        assert result.error is None
+        api.reply_files.assert_awaited_once_with(["report"])
+    else:
+        api.reply_files.assert_not_awaited()

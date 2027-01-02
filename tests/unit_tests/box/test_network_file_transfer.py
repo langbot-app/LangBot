@@ -35,7 +35,7 @@ from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.runtime.io.handler import Handler
 from langbot_plugin.runtime.security import PLUGIN_FILE_STORAGE_DIR_ENV
 from langbot.pkg.agent.runner.run_inputs import InputGrant
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner.output_files import exported_message, run_artifact_context
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
@@ -218,14 +218,15 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
             query = make_query(bound=False)
             object.__setattr__(query, 'instance_uuid', instance_uuid)
             object.__setattr__(query, '_execution_context', context)
-            run_context(query).backend = backend_name
-            run_context(query).e2b_config = (
+            sandbox = run_context(query).ensure_box()
+            sandbox.backend = backend_name
+            sandbox.e2b_config = (
                 {'revision': 'fixture', 'config': e2b_connection.model_dump()} if e2b_connection is not None else {}
             )
             limits = {'timeout_sec': 5, 'max_sessions': 1, 'idle_ttl_sec': 60}
             if backend_name in {'docker', 'nsjail'}:
                 limits.update(cpus=0.25, memory_mb=128, pids_limit=32)
-            run_context(query).limits = {'revision': 'fixture', 'config': limits}
+            sandbox.limits = {'revision': 'fixture', 'config': limits}
             image = 'python:3.12-alpine' if backend_name == 'docker' else 'rockchin/langbot-sandbox:latest'
             if e2b_connection is not None:
                 image = e2b_connection.template
@@ -257,13 +258,13 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                 if backend_name == 'nsjail':
                     Path(session.info.host_path).chmod(0o777)
                 await box.runner.bind(context, query, 'run-' + uuid.uuid4().hex, acquired_session)
-                await seed_run(ap, context, run_context(query).binding.run_id)
-                assert run_context(query).binding.session_id == acquired_session
+                await seed_run(ap, context, run_context(query).box.binding.run_id)
+                assert run_context(query).box.binding.session_id == acquired_session
                 assert len(runtime._sessions) == 1
                 await _command(box, 'mkdir -p -- ' + shlex.quote(output_root))
                 if backend_name == 'e2b':
                     session = runtime._sessions[
-                        namespace_session_id(action_context, run_context(query).binding.session_id)
+                        namespace_session_id(action_context, run_context(query).box.binding.session_id)
                     ]
                     # INIT invalidates the default cache. A scoped connection must
                     # leave default resolution and the shared E2B provider intact.
@@ -325,16 +326,16 @@ async def test_network_import_preserves_same_name_files_from_separate_refs(netwo
     assert first['path'] != last['path']
     assert first['size'] == len(_CONTENT)
     assert (
-        await box.client.download_file(run_context(query).binding.session_id, first['path'], box.action_context)
+        await box.client.download_file(run_context(query).box.binding.session_id, first['path'], box.action_context)
         == _CONTENT
     )
     assert (
-        await box.client.download_file(run_context(query).binding.session_id, last['path'], box.action_context)
+        await box.client.download_file(run_context(query).box.binding.session_id, last['path'], box.action_context)
         == second
     )
     assert await box.runner.import_attachments(query, ['att-a']) == first_import
     assert (
-        await box.client.download_file(run_context(query).binding.session_id, first['path'], box.action_context)
+        await box.client.download_file(run_context(query).box.binding.session_id, first['path'], box.action_context)
         == _CONTENT
     )
 
@@ -345,7 +346,7 @@ async def test_network_selected_export_preserves_large_private_output_and_unsele
     network_files, monkeypatch, typed
 ):
     box = network_files
-    session = run_context(box.query).binding.session_id
+    session = run_context(box.query).box.binding.session_id
     selected = box.output_root + '/private-output.bin'
     unselected = box.output_root + '/unselected.bin'
     await box.client.upload_file(session, '/workspace/input.bin', _CONTENT, box.action_context)
@@ -446,17 +447,19 @@ async def test_real_rpc_cache_recovery_executes_once_and_never_replays_backend_e
     assert await _command(box, command) == body.decode() + 'END'
     assert reads == [False]
     assert (
-        await box.client.download_file(run_context(box.query).binding.session_id, counter, box.action_context)
+        await box.client.download_file(run_context(box.query).box.binding.session_id, counter, box.action_context)
         == b'run\n'
     )
     assert await _command(box, command) == body.decode() + 'END'
     assert reads == [False], 'Warm execution must not read publication metadata or bytes'
     assert (
-        await box.client.download_file(run_context(box.query).binding.session_id, counter, box.action_context)
+        await box.client.download_file(run_context(box.query).box.binding.session_id, counter, box.action_context)
         == b'run\nrun\n'
     )
 
-    session = box.runtime._sessions[namespace_session_id(box.action_context, run_context(box.query).binding.session_id)]
+    session = box.runtime._sessions[
+        namespace_session_id(box.action_context, run_context(box.query).box.binding.session_id)
+    ]
     original_exec = session.backend.exec
     executed = []
 
@@ -476,7 +479,7 @@ async def test_real_rpc_cache_recovery_executes_once_and_never_replays_backend_e
 @pytest.mark.parametrize('failed_import', [False, True])
 async def test_run_cleanup_removes_exact_import_scopes_and_keeps_other_runs(network_files, monkeypatch, failed_import):
     box = network_files
-    binding = run_context(box.query).binding
+    binding = run_context(box.query).box.binding
     source = File(name='cleanup.bin', base64=base64.b64encode(b'current input').decode())
     reference = '../' + 'x' * 600
     run_context(box.query).inputs.register(box.query, {reference: source})
@@ -578,7 +581,7 @@ async def test_network_import_cancelled_after_publication_removes_unconfirmed_fi
     with pytest.raises(asyncio.CancelledError):
         await box.runner.import_attachments(box.query, ['att-cancelled'])
     assert len(published_paths) == 1
-    assert not run_context(box.query).binding.imported
+    assert not run_context(box.query).box.binding.imported
     assert run_context(box.query).inputs.files(box.query)['att-cancelled'] is source
     assert await _command(box, 'test ! -e ' + shlex.quote(published_paths[0])) == ''
     monkeypatch.setattr(box.client, 'upload_file', upload_file)
@@ -587,7 +590,7 @@ async def test_network_import_cancelled_after_publication_removes_unconfirmed_fi
     assert result['items'][0]['path'] == published_paths[0]
     assert (
         await box.client.download_file(
-            run_context(box.query).binding.session_id, published_paths[0], box.action_context
+            run_context(box.query).box.binding.session_id, published_paths[0], box.action_context
         )
         == content
     )

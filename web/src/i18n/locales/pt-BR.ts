@@ -6375,6 +6375,8 @@ const ptBR = {
     issueCountHint:
       'Etapas com problemas ficam marcadas em vermelho no canvas. Corrija-as para que o fluxo de trabalho possa ser executado.',
     steps: {
+      dispatch_agent: 'Delegar ao Agent',
+      agent_receipt: 'Recibo do Agent',
       start: 'Início',
       llm: 'Chamada única ao modelo',
       classify: 'Classificar',
@@ -6405,6 +6407,8 @@ const ptBR = {
       convert: 'Conversão de mensagens',
     },
     stepDesc: {
+      dispatch_agent: 'Delegar a um Agent salvo e continuar',
+      agent_receipt: 'Consultar, aguardar ou cancelar uma tarefa delegada',
       start: 'Quando este fluxo é executado',
       llm: 'Um prompt, uma resposta, sem ferramentas',
       classify: 'Roteia conforme o que o usuário quer',
@@ -6481,6 +6485,10 @@ const ptBR = {
       noTarget: 'Nenhum processador selecionado',
     },
     outputs: {
+      request_id: 'ID da solicitação',
+      run_id: 'ID da execução do Agent',
+      output_artifact_ids: 'IDs dos arquivos publicados',
+      delivery: 'Entrega de arquivos',
       text: 'Texto',
       sender_name: 'Nome do remetente',
       sender_id: 'ID do remetente',
@@ -6524,6 +6532,12 @@ const ptBR = {
       id: 'ID da linha',
     },
     issues: {
+      dispatch_message_only:
+        'A delegação exige uma mensagem encaminhada diretamente a este fluxo.',
+      invalid_delegation:
+        'Use IDs fixos e nomes de arquivos exatos. Evite modelos, caminhos, curingas e duplicatas.',
+      invalid_dispatch_source:
+        'Escolha uma etapa de delegação executada em todos os caminhos até aqui.',
       start_missing: 'O fluxo de trabalho não tem início',
       not_tree: 'As etapas estão conectadas em ciclo ou duas vezes',
       branch_unknown: 'Conectada a uma ramificação que não existe mais',
@@ -7288,6 +7302,40 @@ const ptBR = {
       fieldsHint:
         'Opcional. As etapas seguintes recebem cada campo, e nada é enviado.',
       more: 'Mais configurações do Agente',
+    },
+    delegation: {
+      recentChats: 'Escolher conversas recentes',
+      choosePeople: 'Escolher usuários',
+      manualIds: 'Digitar IDs',
+      recent: 'Usar conversas recentes',
+      chooseBot: 'Selecione um bot para ver suas conversas recentes.',
+      privateOnly:
+        'Somente este usuário pode iniciar a tarefa na conversa privada selecionada.',
+      membersHint:
+        'Somente os usuários selecionados podem iniciar tarefas nessas conversas. Para um membro sem conversa privada recente, digite o ID da plataforma.',
+      emptyHint: 'Nenhum resultado. Feche a lista e digite os IDs.',
+      chatHint:
+        'Use o ID do grupo ou o ID do usuário para conversas privadas na plataforma.',
+      senderHint:
+        'Um ID de remetente por linha, conforme recebido pelo bot. Evite nomes de exibição.',
+      batch: 'Colar lista',
+      rows: 'Editar linhas',
+      publication:
+        'Para responder com arquivos, configure o Agent para publicá-los na sua conta.',
+      approval:
+        'Ao salvar, os remetentes indicados poderão executar este Agent neste bot nas conversas permitidas. O teste simula a delegação.',
+      allowed_chats: 'Conversas permitidas',
+      allowed_senders: 'IDs de remetentes permitidos',
+      input_files: 'Arquivos para o Agent',
+      reply_files: 'Arquivos publicados para responder na conversa original',
+      filesHint:
+        'Insira um nome exato por linha. Deixe em branco para não selecionar arquivos.',
+      ttl: 'Limite em segundos (1–3600)',
+      source: 'Escolha uma delegação anterior',
+      action: 'Ação',
+      wait: 'Aguardar conclusão',
+      check: 'Consultar status',
+      cancel: 'Solicitar cancelamento',
     },
     call: {
       target: 'Qual',

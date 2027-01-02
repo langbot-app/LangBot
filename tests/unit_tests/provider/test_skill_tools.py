@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from tests.utils.box import bind_run, make_binding
 from langbot.pkg.api.http.context import ExecutionContext
 

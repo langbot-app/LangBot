@@ -28,9 +28,10 @@ from langbot_plugin.api.agent_tools.coding_relay import (
 )
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
-from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs, LocalOutputTools
+from langbot_plugin.api.agent_tools.local_outputs import LocalOutputTools
 from langbot_plugin.api.agent_tools.mcp_access import AgentRunMCPAccess
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
+from langbot_plugin.api.agent_tools.run_files import local_outputs
 from langbot_plugin.api.agent_tools.runtime_support import local_workspace, session_guard, terminate_process_group
 from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
 from langbot_plugin.api.definition.components.runner.runner import Runner
@@ -1000,7 +1001,6 @@ class NativeCodexRunner(Runner):
                                 yield notice
                         yield result
                 return
-            caps = ctx.context.available_apis
             if (
                 config["location"] == "local"
                 and config["local_output_files"]
@@ -1008,9 +1008,10 @@ class NativeCodexRunner(Runner):
                 and not any(
                     isinstance(item, dict) and item.get("name") == "langbot_agent" for item in config["mcp_servers"]
                 )
-                and caps.run_outputs
             ):
-                outputs = await cleanup.enter_async_context(LocalOutputs.for_run(ctx, config["workspace"]))
+                outputs = await cleanup.enter_async_context(
+                    local_outputs(ctx, config["workspace"], error_prefix="codex")
+                )
                 if outputs is not None:
                     config["_local_outputs"] = outputs
 
@@ -1034,10 +1035,8 @@ class NativeCodexRunner(Runner):
                 ),
             )
             async with contextlib.aclosing(events):
-                outgoing = outputs.finish(ctx, events, error_prefix="codex") if outputs is not None else events
-                async with contextlib.aclosing(outgoing):
-                    async for result in outgoing:
-                        yield result
+                async for result in events:
+                    yield result
         except desktop.DesktopError as exc:
             yield RunnerResult.run_failed(ctx.run_id, error=str(exc), code="codex.desktop")
         except NativeCliError as exc:
@@ -1123,7 +1122,7 @@ class NativeCodexRunner(Runner):
                     session_prompt=config["session_prompt"],
                     model=config["model"],
                     reasoning_effort=config["reasoning_effort"],
-                    has_registered_outputs=(lambda: bool(outputs.registered)) if outputs is not None else None,
+                    has_registered_outputs=(lambda: bool(outputs.file_ids)) if outputs is not None else None,
                 )
             ) as event_stream:
                 async for result in event_stream:

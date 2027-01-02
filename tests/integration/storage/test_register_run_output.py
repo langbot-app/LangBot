@@ -9,16 +9,17 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.runner.resources import AgentResources
-from langbot_plugin.box.errors import BoxValidationError
+from langbot.pkg.agent.runner.errors import RunValidationError
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 
 from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import output_files
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner.output_files import exported_message
 from langbot.pkg.entity.persistence.agent_run import AgentRun
-from langbot.pkg.plugin import agent_run_support, box_actions, input_attachment_actions
+from langbot.pkg.plugin import agent_run_support, input_attachment_actions, output_file_actions
+from tests.integration.storage.test_artifact_publication_policy import _producer
 from tests.integration.storage.test_artifact_run_outputs import _end_run, _output_rows, _start_run
 from tests.integration.storage.test_artifacts import artifact_replicas, persistence_case, replicas  # noqa: F401
 
@@ -40,10 +41,6 @@ async def invoke_output(artifact_replicas, monkeypatch):
             return case.a.context, None
 
         @staticmethod
-        def _execution_context(context):
-            return context
-
-        @staticmethod
         def action(name):
             def add(function):
                 actions[name] = function
@@ -51,19 +48,23 @@ async def invoke_output(artifact_replicas, monkeypatch):
 
             return add
 
-    box_actions.register(Handler())
+    output_file_actions.register(Handler())
     input_attachment_actions.register(Handler())
 
-    async def start(*, granted=True, with_inputs=False):
+    async def start(*, granted=True, with_inputs=False, box=False, output_read=False, output_commit=None):
         context = await _start_run(case)
         run_id = context.trigger_principal.run_id
         query = SimpleNamespace(_execution_context=case.a.context)
         grants = {
             'run_outputs': granted,
-            'box': False,
+            'output_read': output_read,
+            'output_reply': granted and not output_commit,
+            'box': box,
             'input_attachments': with_inputs,
             'input_attachment_chunks': with_inputs,
         }
+        if output_commit is not None:
+            grants['output_commit'] = output_commit
         await registry.register(
             run_id=run_id,
             runner_id='plugin:test/runner/default',
@@ -102,7 +103,7 @@ async def test_binary_and_plugin_uploads_share_receipts(invoke_output):
 
     raw, encoded = await asyncio.gather(upload(b'abc'), run.invoke())
     assert encoded.code == 0 and raw == encoded.data
-    with pytest.raises(BoxValidationError, match='different output'):
+    with pytest.raises(RunValidationError, match='different output'):
         await upload(b'different')
     assert len(await _output_rows(case, run.context)) == 1
 
@@ -132,7 +133,7 @@ async def test_run_output_upload_retries_grants_and_expiry(invoke_output):
     assert (await a.invoke(Action.COMMIT_RUN_FILES, file_ids=[file['id']])).code != 0
     chain = await exported_message(case.a.app, a.query, [file['id']], consume=True)
     assert chain[0].name == 'output.txt' and base64.b64decode(chain[0].base64) == b'abc'
-    with pytest.raises(BoxValidationError, match='already been submitted'):
+    with pytest.raises(RunValidationError, match='already been submitted'):
         await exported_message(case.a.app, a.query, [file['id']])
     async with case.a.app.persistence_mgr.tenant_uow(a.context.workspace_uuid) as uow:
         await uow.execute(
@@ -147,6 +148,34 @@ async def test_run_output_upload_retries_grants_and_expiry(invoke_output):
     await _end_run(case, a.context)
     assert (await a.invoke()).code != 0
     assert (await a.invoke(upload_id='two')).code != 0
+
+
+async def test_boxless_publication_requires_the_frozen_permission_and_live_grant(invoke_output):
+    case, start = invoke_output
+    producer = await _producer(case)
+    policy = await case.a.app.artifact_publication_service.set(case.context, 'agent', producer, True)
+    denied = await start(output_commit=False)
+    denied.query._output_publication = policy
+    draft = (await denied.invoke()).data['file']
+    assert (await denied.invoke(Action.READ_RUN_FILE, file_id=draft['id'])).code == 0
+    assert (await denied.invoke(Action.COMMIT_RUN_FILES, file_ids=[draft['id']])).code != 0
+
+    run = await start(output_commit=True)
+    run.query._output_publication = policy
+    first = (await run.invoke()).data['file']
+    second = (await run.invoke(upload_id='next')).data['file']
+    published = await run.invoke(Action.COMMIT_RUN_FILES, file_ids=[first['id']])
+    assert published.code == 0
+    assert published.data['items'][0]['id'] == first['id']
+    await case.b.app.artifact_publication_service.disable(case.context, 'agent', producer)
+    assert (await run.invoke(Action.COMMIT_RUN_FILES, file_ids=[second['id']])).code != 0
+
+    # A second replica only sees what was actually published before revocation.
+    files = case.b.app.artifact_service
+    assert (await files.read(case.context, first['artifact_id']))['content'] == b'abc'
+    for item in (draft, second):
+        with pytest.raises(FileNotFoundError):
+            await files.read(case.context, item['artifact_id'])
 
 
 async def test_upload_limits_and_run_finalization(invoke_output, monkeypatch):
@@ -207,6 +236,114 @@ async def test_cancelled_upload_response_can_retry_without_duplicate_asset(invok
     assert recovered.code == 0
     rows = await _output_rows(case, run.context)
     assert [row['id'] for row in rows] == [recovered.data['file']['artifact_id']]
+
+
+@pytest.mark.parametrize('policy', ['suppress', 'rewrite', 'replace', 'lost_ack', 'accepted', 'private'])
+async def test_direct_file_reply_requires_the_selected_files_and_adapter_confirmation(
+    invoke_output, monkeypatch, policy
+):
+    from unittest.mock import AsyncMock, Mock
+    from langbot_plugin.api.entities.builtin.platform import message as pm
+    from langbot.pkg.agent.runner import runtime_files
+    from langbot.pkg.plugin import handler as handler_module
+
+    case, start = invoke_output
+    run = await start(output_commit=policy == 'private')
+    run_id = run.context.trigger_principal.run_id
+    file_id = (await run.invoke()).data['file']['id']
+    registry = output_files.outputs_for(run.query)
+    app = case.a.app
+    session = await agent_run_support.get_session_registry().get(run_id)
+    session['authorization'].update(
+        bot_id='bot',
+        processor_type='agent',
+        platform_context={'delivery': {'reply_target': {'target_type': 'group', 'target_id': 'original'}}},
+        resources={
+            'tools': [
+                {'tool_name': 'event_reply', 'source': 'platform', 'source_id': 'event_reply', 'operations': ['call']}
+            ]
+        },
+    )
+    adapter = SimpleNamespace(get_supported_apis=lambda: ['send_message'], reply_message=AsyncMock(return_value=None))
+    if policy == 'lost_ack':
+        adapter.reply_message.side_effect = TimeoutError('internal adapter detail')
+
+    async def prepare(chain):
+        if policy == 'suppress':
+            return None
+        if policy == 'rewrite':
+            return pm.MessageChain([pm.Plain(text='filtered')])
+        if policy == 'replace':
+            chain.root[0].base64 = 'ZGVm'
+        chain.insert(0, pm.At(target='someone'))
+        return chain
+
+    session['reply_streams'] = SimpleNamespace(
+        adapter=adapter,
+        source=object(),
+        prepare_reply=prepare,
+        policy_query=SimpleNamespace(_message_policy=SimpleNamespace(quote_origin=False)),
+    )
+    monkeypatch.setattr(
+        app,
+        'platform_mgr',
+        SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=SimpleNamespace(adapter=adapter))),
+        raising=False,
+    )
+    monkeypatch.setattr(handler_module, '_validate_run_authorization', AsyncMock(return_value=(session, None)))
+    handler = handler_module.RuntimeConnectionHandler(Mock(), AsyncMock(return_value=True), app)
+    monkeypatch.setattr(handler, '_require_plugin_action_context', AsyncMock(return_value=(case.a.context, None)))
+    call = handler._raw_actions[Action.CALL_PLATFORM_API.value]
+    request = dict(
+        run_id=run_id,
+        caller_plugin_identity='test/runner',
+        action='send_message',
+        context_tool='event_reply',
+        params={'message': []},
+        file_ids=[file_id],
+    )
+    if policy == 'accepted':
+
+        async def check_denied(**changes):
+            denied = await call({**request, **changes})
+            assert denied.code != 0 and denied.data['error']['code'] == 'file_delivery_denied'
+            assert denied.data['error']['retryable'] is False
+            adapter.reply_message.assert_not_awaited()
+            assert not registry.submitted and not registry.unconfirmed
+
+        await check_denied(caller_plugin_identity='other/plugin')
+        await check_denied(params={'target_id': 'other'})
+        await check_denied(bot_uuid='other')
+        await check_denied(context_tool=None)
+        with monkeypatch.context() as patch:
+            patch.setitem(session['authorization']['resources']['tools'][0], 'source_id', 'other')
+            await check_denied()
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                handler_module,
+                '_validate_run_authorization',
+                AsyncMock(return_value=(None, handler_module.handler.ActionResponse.error(message='tool denied'))),
+            )
+            await check_denied()
+    result = await call(request)
+    assert (result.code == 0) is (policy == 'accepted')
+    assert registry.submitted == ({file_id} if policy == 'accepted' else set())
+    assert registry.unconfirmed == ({file_id} if policy == 'lost_ack' else set())
+    if policy == 'lost_ack':
+        assert result.data['error']['code'] == 'file_delivery_unconfirmed' and 'internal' not in result.message
+    elif policy != 'accepted':
+        assert result.data['error']['code'] == 'file_delivery_denied' and not result.data['error']['retryable']
+    if policy in ('accepted', 'lost_ack'):
+        assert (await call(request)).code != 0
+        adapter.reply_message.assert_awaited_once()
+        assert adapter.reply_message.await_args.kwargs['message'].root[-1].base64 == 'YWJj'
+    else:
+        if policy != 'private':
+            with pytest.raises(PermissionError):
+                await runtime_files.reply(app, case.a.context, session, [file_id])
+        adapter.reply_message.assert_not_awaited()
+        assert not registry.submitted and not registry.unconfirmed
+    assert run_context(run.query).box is None
 
 
 @pytest.mark.parametrize(
@@ -323,15 +460,14 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
             previous = run_context(run.query)
             original_outputs = previous.outputs
             previous.release()
-            run.query._box_run = run_context(other.query)
+            run.query._run_context = run_context(other.query)
             resume.set()
             if delivery == 'sent_reuse':
                 assert (await asyncio.wait_for(outgoing, 5)).code == 0
                 adapter.send_message.assert_awaited_once()
                 assert original_outputs.submitted == {file_id}
             else:
-                with pytest.raises(BoxValidationError):
-                    await asyncio.wait_for(outgoing, 5)
+                assert (await asyncio.wait_for(outgoing, 5)).code != 0
                 adapter.send_message.assert_not_awaited()
                 assert not original_outputs.submitted
             adapter.reply_message.assert_not_awaited()
@@ -356,13 +492,16 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
 
 @pytest.fixture
 async def box_output(invoke_output):
+    case, start = invoke_output
+    return _box_output(case, await start(box=True))
+
+
+def _box_output(case, run):
     from unittest.mock import AsyncMock
 
     from langbot.pkg.box.runner import RunnerBoxService
     from tests.utils.box import bind_run, make_binding, make_selected_file
 
-    case, start = invoke_output
-    run = await start()
     run_id = run.context.trigger_principal.run_id
     state = run_context(run.query)
     bind_run(state, make_binding(run_id, 'box', {}, run_id))
@@ -377,6 +516,22 @@ async def box_output(invoke_output):
         clear_selected_files=AsyncMock(side_effect=OSError('unavailable')),
     )
     return case, run, box, paths, RunnerBoxService(box)
+
+
+@pytest.mark.parametrize('allowed', [False, True])
+async def test_read_grant_is_independent_of_box_upload_and_publication(invoke_output, allowed):
+    case, start = invoke_output
+    run = await start(granted=False, box=True, output_read=allowed)
+    _, _, _, paths, api = _box_output(case, run)
+    exported = await api.export_files(run.query, paths)
+    file_id = exported['selected_ids'][0]
+    read = await run.invoke(Action.READ_RUN_FILE, file_id=file_id)
+    assert (read.code == 0) is allowed
+    if allowed:
+        assert 'abc' in str(read.data['contents'])
+    assert (await run.invoke()).code != 0
+    assert (await run.invoke(Action.COMMIT_RUN_FILES, file_ids=[file_id])).code != 0
+    assert len(await _output_rows(case, run.context)) == len(paths)
 
 
 async def test_cancelled_box_write_rolls_back_before_commit(box_output, monkeypatch):
@@ -444,6 +599,8 @@ async def test_batch_retry_preserves_selected_order_and_rechecks_lease(box_outpu
     state = run_context(run.query)
     first, second = box.collect_selected_files.return_value
     box.collect_selected_files.return_value = [first, {**second, 'digest': '0' * 64}]
+    from langbot_plugin.box.errors import BoxValidationError
+
     with pytest.raises(BoxValidationError, match='does not match'):
         await api.export_files(run.query, paths)
     assert not await _output_rows(case, run.context)
@@ -528,7 +685,7 @@ async def test_boxless_reconciliation_job_uses_existing_input_and_output_apis(in
         assert not query.adapter.requests
         file = await reconcile(api, *(item.ref for item in request.attachments))
         assert file.name == 'delta.txt' and query.adapter.requests == ['sales']
-        assert state.binding is None and len(await _output_rows(case, job.context)) == 1
+        assert state.box is None and len(await _output_rows(case, job.context)) == 1
         result = await exported_message(case.a.app, query, [file.id], consume=True)
         assert base64.b64decode(result[0].base64, validate=True) == b'2'
         assert (await job.invoke(Action.COMMIT_RUN_FILES, file_ids=[file.id])).code != 0

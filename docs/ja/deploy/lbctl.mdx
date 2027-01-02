@@ -67,7 +67,34 @@ lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.exa
 
 子プロセスには短期の実行用トークンが渡されます。`lbctl run --help` でコマンドを確認できます。信頼できるマシンと専用の OS アカウントを使用してください。ローカルプログラムはそのアカウントのファイル権限を持ち、設定されたリモート MCP の情報を受け取ります。切断すると実行用トークンは無効になります。既存の Python Runner も引き続き利用できます。
 
-タスク終了後も呼び出し元が成果物を取得する場合は、`lbctl run resources list -o json` で権限を確認します。`output_commit` が有効でタスクが公開を明示的に要求する場合に限り、`lbctl run output upload report.pdf --upload-id report -o json` で登録し、返されたファイル ID を指定して `lbctl run output commit FILE_ID` を実行します。Core はポリシーで指定された受取人と現在の権限を再確認します。アップロードだけでは一時ファイルのままです。`lbctl run reply files FILE_ID` は元のチャットにのみ送信します。
+### 実行中にリソースを利用する
+
+実行マシンで `lbctl schema --command run -o json` を実行すると、利用可能なコマンドを確認できます。旧版の lbctl でも既定の添付ファイルの事前ダウンロードを利用できます。`run.tool.describe`、`run.workspace.describe`、`run.result.read` のいずれかがない場合は、Core と lbctl を一緒に更新し、ランタイムに再接続してください。定期タスクや委任されたタスクでは、Core が確認済みの指示と今回の参照情報を渡します。ユーザーメッセージを別途作成する必要はありません。
+
+以下のコマンドは実行中の Agent が使用します。まず `lbctl run resources list -o json` で今回の権限を確認し、例の名前や参照を実際に返された値に置き換えます。
+
+```sh
+lbctl run tool describe --json '{"name":"TOOL"}'
+lbctl run workspace describe --json '{"operation_id":"OPERATION"}'
+lbctl run knowledge search --json '{"kb_id":"KB","query":"手数料の規定","top_k":5}'
+```
+
+最初の 2 つは操作を実行せずに入力スキーマを取得します。ツールは `data.parameters`、ワークスペースの操作は `data.input_schema` を参照します。直接検索には `knowledge search`、本文の取得には `knowledge read` を使います。読み取り専用の `knowledge` ツールを使うには、Runner でナレッジベースを選択し、`knowledge-tool-enabled`（既定はオフ）を有効にします。一覧にツールが表示されたら `lbctl run tool call --json '{"name":"knowledge","arguments":{"action":"search","query_text":"手数料の規定"}}'` を実行できます。検索はどちらか一方の方法で行います。文書の編集には別の権限と一致する文書バージョンが必要です。
+
+**必要な添付ファイルだけをダウンロードする**。Agent またはチャットパイプラインの `on-demand-inputs` は既定でオフです。有効にすると、プログラムには参照、メタデータ、一時ディレクトリ内の保存先候補が渡されます。必要なファイルの `ref` と `dest` を別々の引数として `lbctl run input read REF --dest DEST` に渡します。実行マシンが `input_on_demand` に対応していない場合、Core はファイルを事前に取得せず、実行を拒否します。一時ディレクトリは実行終了時に削除されます。プロジェクト内に保存したコピーは実行マシン側で管理してください。
+
+**大きな結果を分割して読む**。`tool call` または `workspace call` の応答に `data.truncated` と `data.result_ref` がある場合、同じ実行中に `lbctl run result read --json '{"result_ref":"REF","offset":0,"limit":8192}'` を使います。`data.next_offset` が `null` になるまで各ページの `data.text` を順に連結し、最後に JSON を解析します。位置と長さは文字単位で、1 ページの既定値は 8192、上限は 16384 です。参照がない場合は `data.reason` とプレビューを確認してください。続きを取得するために元の操作を繰り返さないでください。
+
+### チャットへの返信と呼び出し元への公開
+
+タスクでファイルの受け渡しが必要なら、宛先の権限を確認してから `lbctl run output upload report.pdf --upload-id report -o json` で一時ファイルを登録します。以下の `FILE_ID` には応答の `data.file.id` を使います。`result_ref` はファイルの受け渡しには使えません。
+
+| 権限 | 操作と結果 |
+| --- | --- |
+| `output_reply` が true | `lbctl run reply files FILE_ID` は元の会話に返信します。チャットパイプラインの `queued` は最終メッセージへの添付待ちを表します。 |
+| `output_commit` が true | 公開を明示的に依頼された場合のみ、`lbctl run output commit FILE_ID` で Core が指定した相手に公開します。返信先のない非公開の委任でも、この権限だけが付与される場合があります。チャットへの送信は行いません。 |
+
+返信と公開の権限は独立しており、Core がその都度確認します。どちらも許可されていなければテキストだけを返します。同じ ID でアップロードを再試行する際は、ファイル名、MIME タイプ、内容を同一にしてください。送信結果が不明な場合は、再送前に元の会話を確認してください。
 
 ### 既存のプラグイン接続
 

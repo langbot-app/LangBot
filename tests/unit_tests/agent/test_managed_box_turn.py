@@ -12,7 +12,8 @@ from langbot_plugin.box.errors import BoxValidationError
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
-from langbot.pkg.box.binding import BoxRunContext, BoxRunGuard, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, run_context
+from langbot.pkg.box.binding import BoxContext, BoxRunGuard
 from langbot.pkg.box.transfers import BoxTransferCoordinator
 from tests.utils.box import bind_run, make_binding
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
@@ -78,7 +79,7 @@ class ManagedRuntime:
 
     async def clean_files(self, query):
         assert run_context(query).closing and run_context(query).outputs.closed
-        self.calls.append(('clean', run_context(query).binding.run_id))
+        self.calls.append(('clean', run_context(query).box.binding.run_id))
 
 
 def application_with_box(connector, db, runtime):
@@ -109,12 +110,19 @@ async def test_managed_hold_follows_the_actual_runner_and_terminal_cleanup(clean
             run = kwargs['context']['run_id']
             session = await get_session_registry().get(run)
             assert session['execution_query'] is query
+            invocation = run_context(query)
+            assert invocation.box is None
             service = RunnerBoxService(app.box_service)
             if mode not in ('existing', 'text'):
                 await service.acquire(query._execution_context, {'reuse_key': 'global'}, query)
             if mode not in ('text', 'acquire_only'):
                 for _ in range(2):
                     await service.bind(query._execution_context, query, run, 'global')
+            if mode == 'text':
+                assert invocation.box is None
+            else:
+                assert invocation.box is not None
+                assert invocation.box.managed_turn.run_id == run
             if mode == 'error':
                 raise RuntimeError('failed during tool call')
             if mode == 'cancel':
@@ -135,9 +143,12 @@ async def test_managed_hold_follows_the_actual_runner_and_terminal_cleanup(clean
             await consume()
     else:
         await consume()
-    assert run_context(query).managed_turn is None and not runtime.holders
+    if mode != 'text':
+        app.box_service.resolve_workspace_selection.assert_awaited_once()
+    assert run_context(query).box is None and not runtime.holders
     actions = [name for name, _ in runtime.calls]
     if mode == 'text':
+        app.box_service.resolve_workspace_selection.assert_not_awaited()
         assert not actions
     elif mode == 'legacy':
         assert actions == ['acquire', 'clean']
@@ -207,7 +218,7 @@ async def test_unmanaged_caller_never_registers_a_holder(mode):
         create_session=runtime.acquire,
         action_context=lambda ctx: ctx,
     )
-    query = None if mode == 'without_query' else SimpleNamespace(_box_run=BoxRunContext(backend='e2b'))
+    query = None if mode == 'without_query' else SimpleNamespace(_run_context=RunContext(box=BoxContext(backend='e2b')))
     if mode == 'old_client':
         box.client = SimpleNamespace()
         assert ManagedBoxTurn.for_run(box, query, 'run-id', 'ctx') is None
@@ -221,7 +232,12 @@ def test_turn_requires_both_e2b_and_explicit_managed_admission(backend, required
     box = SimpleNamespace(client=ManagedRuntime(), action_context=lambda ctx: ctx)
     if required is not None:
         box.managed_admission_required = required
-    assert ManagedBoxTurn.for_run(box, SimpleNamespace(_box_run=BoxRunContext(backend=backend)), 'run', 'ctx') is None
+    assert (
+        ManagedBoxTurn.for_run(
+            box, SimpleNamespace(_run_context=RunContext(box=BoxContext(backend=backend))), 'run', 'ctx'
+        )
+        is None
+    )
 
 
 async def test_wrong_run_and_finished_turn_cannot_take_holds():
@@ -350,7 +366,7 @@ async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the
         timed_out_reset=True,
         timeout_recovery_supported=True,
     )
-    query = SimpleNamespace(_box_run=bind_run(BoxRunContext(managed_turn=turn), binding))
+    query = SimpleNamespace(_run_context=bind_run(RunContext(box=BoxContext(managed_turn=turn)), binding))
     acquired = {'session_id': 'global', 'session_generation': 'g2', 'managed_turn_tracked': True}
     box = SimpleNamespace(
         _query_execution_context=lambda q: 'ctx',
@@ -380,7 +396,9 @@ async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
     turns = [ManagedBoxTurn(run, 'ctx') for run in ('first', 'second')]
 
     async def open_session(turn):
-        q = SimpleNamespace(_box_run=BoxRunContext(backend='e2b', run_id=turn.run_id, managed_turn=turn))
+        q = SimpleNamespace(
+            _run_context=RunContext(run_id=turn.run_id, box=BoxContext(backend='e2b', managed_turn=turn))
+        )
         await api.acquire('ctx', {'reuse_key': 'global'}, q)
         await api.bind('ctx', q, turn.run_id, 'global')
 
@@ -505,7 +523,7 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
         _execute_spec_payload_result=AsyncMock(return_value=SimpleNamespace(ok=True)),
     )
     turn = ManagedBoxTurn('run', 'ctx')
-    query = SimpleNamespace(_box_run=BoxRunContext(backend='e2b', run_id='run', managed_turn=turn))
+    query = SimpleNamespace(_run_context=RunContext(run_id='run', box=BoxContext(backend='e2b', managed_turn=turn)))
     await RunnerBoxService(box).bind('ctx', query, 'run', 'global')
     if activity == 'upload_timeout':
         with pytest.raises(asyncio.TimeoutError):
@@ -513,7 +531,7 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
                 BoxRunGuard(query), '/workspace/inbox/run', 'in.txt', b'x', hashlib.sha256(b'x').hexdigest()
             )
     if activity == 'import':
-        run_context(query).binding.import_scopes.add('run-import')
+        run_context(query).box.binding.import_scopes.add('run-import')
     await BoxService.cleanup_run_files(box, query)
     assert [call.args[1] for call in runtime.cleanup_run_files.await_args_list] == {
         'bind_only': [],
@@ -540,7 +558,7 @@ async def test_managed_late_receipt(cancel, finish_first):
         return result
 
     box = SimpleNamespace(client=client, create_session=create)
-    query = SimpleNamespace(_box_run=BoxRunContext(managed_turn=turn))
+    query = SimpleNamespace(_run_context=RunContext(box=BoxContext(managed_turn=turn)))
     task = asyncio.create_task(acquire_run_session(box, None, query, {}, 'e2b'))
     await registered.wait()
     if cancel:

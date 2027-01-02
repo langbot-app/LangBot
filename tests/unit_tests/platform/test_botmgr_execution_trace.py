@@ -644,6 +644,105 @@ def test_agent_event_keeps_image_file_and_voice_attachments():
     assert agent_input.attachments[2].content == 'dGVzdA=='
 
 
+@pytest.mark.parametrize('include_quotes', [False, True])
+@pytest.mark.parametrize('rewrite', ['none', 'text', 'parts'])
+async def test_agent_admission_pins_media_before_steering_without_changing_subscriptions(
+    monkeypatch, include_quotes, rewrite
+):
+    from langbot_plugin.api.entities.builtin.platform import message
+    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+
+    from langbot.pkg.agent.runner import input_media
+    from langbot.pkg.agent.runner.run_inputs import RunInputs
+
+    event = message_received_event()
+    quote = message.Quote(
+        sender_id='alice',
+        origin=message.MessageChain([message.Plain(text='quoted'), message.File(name='previous.txt', id='old')]),
+    )
+    event.message_chain = message.MessageChain(
+        [quote, message.Plain(text='read'), message.File(name='current.txt', id='new', base64='YQ==')]
+    )
+    query = SimpleNamespace(
+        message_chain=event.message_chain,
+        pipeline_config={'trigger': {'misc': {'combine-quote-message': include_quotes}}},
+    )
+    object.__setattr__(event, '_entry_query', query)
+    bot, _, counters = make_bot([])
+    delivered = []
+
+    async def run(envelope, binding, adapter_context):
+        delivered.append((envelope, adapter_context))
+        if False:
+            yield
+
+    steering = AsyncMock(return_value=False)
+    bot.ap.agent_run_orchestrator = SimpleNamespace(run=run, try_claim_steering_from_event=steering)
+    render = Mock(wraps=input_media.render_input)
+    monkeypatch.setattr(input_media, 'render_input', render)
+    altered = {'none': None, 'text': 'rewrite', 'parts': [ContentElement.from_text('rewrite')]}[rewrite]
+    await bot._deliver_runner_event(event, bot.adapter, None, business_route(), None, altered)
+    [(envelope, adapter_context)] = delivered
+    assert adapter_context['_entry_query'] is query
+    assert steering.await_args.args[0] is envelope
+    quote_data, plain_data, media_data = envelope.data['message_chain']
+    assert bool(quote_data['origin']) is include_quotes
+    assert plain_data == {'type': 'Plain', 'text': 'read'}
+    assert media_data['name'] == 'current.txt' and not media_data.get('base64')
+    expected = [('att-1', 'current.txt')]
+    if include_quotes:
+        expected = [('att-1', 'previous.txt'), ('att-2', 'current.txt')]
+    assert [(a.ref, a.name) for a in envelope.input.attachments] == expected
+    if altered is None:
+        assert ('quoted' in envelope.input.text) is include_quotes
+        assert envelope.input.text.endswith(f'read[attachment {expected[-1][0]}: file current.txt]')
+    else:
+        assert envelope.input.text == 'rewrite'
+        assert [p.text for p in envelope.input.contents] == ['rewrite']
+
+    # Registration must reuse exactly the media exposed to steering, including
+    # the original components required for platform-specific reads.
+    inputs = RunInputs(lambda *_: True)
+    inputs.prepare(query, envelope.input)
+    assert [(ref, entry.component.name) for ref, entry in inputs.entries.items()] == expected
+    assert inputs.entries[expected[-1][0]].component.id == 'new'
+    assert all(a.content is None and a.url is None for a in envelope.input.attachments)
+    render.assert_called_once()
+
+    await bot._deliver_runner_event(event, bot.adapter, None, business_route(target_type='event_processor'), None, None)
+    subscription, context = delivered[1]
+    assert '_entry_query' not in context
+    assert subscription.data['message_chain'] == event.message_chain.model_dump()
+    assert [a.name for a in subscription.input.attachments] == ['previous.txt', 'current.txt']
+    assert subscription.input.attachments[1].content == 'YQ=='
+    assert [(m.ref, m.name) for m in input_media.remembered_media(query)] == expected
+    await counters.shutdown()
+
+
+def test_inline_rewrite_reuses_only_the_matching_admitted_file():
+    from langbot_plugin.api.entities.builtin.platform import message
+    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+
+    from langbot.pkg.agent.runner.run_inputs import RunInputs
+    from langbot.pkg.platform.botmgr import RuntimeBot
+
+    event = message_received_event()
+    event.message_chain = message.MessageChain([message.File(name='report.txt', id='original', base64='YQ==')])
+    query = SimpleNamespace(message_chain=event.message_chain)
+    incoming = RuntimeBot._build_agent_input(event, entry_query=query)
+    assert incoming.attachments[0].content is None
+    incoming.contents = [ContentElement.from_file_base64(data, 'report.txt') for data in ('YQ==', 'Yg==')]
+    inputs = RunInputs(lambda *_: True)
+    inputs.prepare(query, incoming)
+    assert [(a.ref, a.content) for a in incoming.attachments] == [('att-1', None), ('att-2', None)]
+    assert inputs.entries['att-1'].component.id == 'original'
+    assert inputs.entries['att-2'].component.base64 == 'Yg=='
+    assert [part.text for part in incoming.contents] == [
+        '[attachment att-1: file report.txt]',
+        '[attachment att-2: file report.txt]',
+    ]
+
+
 async def test_binding_to_deleted_pipeline_fails_visibly_instead_of_queueing():
     bot, manager, counters = make_bot(
         [business_route(target_type='pipeline', target_uuid='deleted-pipeline', event_pattern='message.received')],

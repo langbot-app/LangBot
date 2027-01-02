@@ -357,7 +357,15 @@ def _sample(samples, replies):
         given = samples.get(node['id'])
         given = given if isinstance(given, dict) else {}
         branch = None
-        if kind in ('agent', 'call', 'llm'):
+        if kind in ('dispatch_agent', 'agent_receipt'):
+            outputs = {
+                'request_id': '',
+                'run_id': '',
+                'status': 'simulated',
+                'delivery': 'none',
+                'output_artifact_ids': [],
+            }
+        elif kind in ('agent', 'call', 'llm'):
             outputs = {'text': f'({node["name"] or kind})', **_sample_fields(config.get('fields'))}
             if config.get('fields'):
                 outputs['ok'] = True

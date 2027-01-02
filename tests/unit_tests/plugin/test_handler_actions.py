@@ -14,7 +14,7 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction, RuntimeToLangBotAction
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from tests.utils.box import bind_run, make_binding
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence.bstorage import BinaryStorage

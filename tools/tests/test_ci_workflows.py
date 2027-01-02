@@ -414,6 +414,15 @@ class CoverageWorkflowTests(unittest.TestCase):
         paired_step = next(s for s in steps if 'LANGBOT_TEST_LBCTL' in s.get('env', {}))
         self.assertIn('tests/e2e/test_lbctl_{runtime,knowledge}.py', paired_step['run'])
         self.assertIn('tests/e2e/test_runtime_file_delivery.py', paired_step['run'])
+        journey = next(s for s in steps if 'test_agent_file_journey.py' in s.get('run', ''))
+        self.assertIn('LANGBOT_TEST_LBCTL', journey['env'])
+        self.assertIn('verify_junit.py', journey['run'])
+        self.assertIn('log_scan', journey['run'])
+        self.assertIn('test_runtime_turn_projection.py', journey['run'])
+        restart = next(s for s in steps if 'test_workflow_agent_recovery.py' in s.get('run', ''))
+        self.assertIn('LANGBOT_TEST_LBCTL', restart['env'])
+        for token in ('LANGBOT_WORKFLOW_RECOVERY_LOGS', 'verify_junit.py', 'log_scan'):
+            self.assertIn(token, restart['run'])
         self.assertIn('verify_junit.py', paired_step['run'])
         self.assertIn('log_scan', paired_step['run'])
         for module in (
@@ -421,6 +430,10 @@ class CoverageWorkflowTests(unittest.TestCase):
             'test_lbctl_runtime.py',
             'test_lbctl_knowledge.py',
             'test_runtime_file_delivery.py',
+            'test_runner_public_files.py',
+            'test_agent_file_journey.py',
+            'test_workflow_agent_recovery.py',
+            'test_runtime_turn_projection.py',
             'test_artifact_mixed_acceptance.py',
             'test_artifact_lifecycle_soak.py',
             'test_artifact_persistence.py',
@@ -428,6 +441,41 @@ class CoverageWorkflowTests(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertIn(f'--ignore=tests/e2e/{module}', command)
         self.assertIn('python tools/verify_junit.py e2e-results.xml', startup)
+
+    def test_public_runner_files_are_mandatory_in_the_daily_file_workflow(self):
+        daily = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())['jobs']
+        self.assertIn('remote-runner-files', daily['verdict']['needs'])
+        workflow = yaml.safe_load((ROOT / daily['remote-runner-files']['uses']).read_text())
+        case = 'tests/e2e/test_runner_public_files.py'
+        for dependency in (case, 'tests/e2e/utils/public_file_runner.py', 'sdk/**', 'src/langbot/pkg/agent/runner/**'):
+            self.assertIn(dependency, workflow[True]['pull_request']['paths'])
+        step = next(s for s in workflow['jobs']['file-exchange']['steps'] if case in s.get('run', ''))
+        self.assertNotIn('continue-on-error', step)
+        self.assertNotIn('if', step)
+        for token in ('--required-suite runner_files', '--junitxml=', 'verify_junit.py', 'log_scan'):
+            self.assertIn(token, step['run'])
+
+    def test_daily_file_exchange_checks_official_runner_sources(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/remote-runner-files.yml').read_text())
+        steps = workflow['jobs']['file-exchange']['steps']
+        step = next(s for s in steps if 'tests/test_dify_n8n_run_files.py' in s.get('run', ''))
+        self.assertNotIn('continue-on-error', step)
+        self.assertNotIn('if', step)
+        tests, verification = step['run'].split('/tools/verify_junit.py')
+        for path in (
+            'tests/test_self_hosted_file_exchange.py',
+            'tests/test_vendor_gateway_outputs.py',
+            'tbox-agent/tests/test_file_exchange.py',
+            'tests/test_acp_local_outputs.py',
+            'tests/test_codex_local_outputs.py',
+            'tests/test_claude_local_outputs.py',
+            'dify-agent/tests/test_scheduled_input.py',
+            'coze-agent/tests/test_error_responses.py',
+        ):
+            self.assertIn(path, tests)
+        for report in ('services', 'coding', 'private', 'cleanup', 'tbox', 'dashscope'):
+            self.assertIn(f'--junitxml="$out/{report}.xml"', tests)
+            self.assertIn(f'"$out/{report}.xml"', verification)
 
     def test_installed_runner_protocols_are_daily_only(self):
         self.assertNotIn('scheduled-runner-delivery', JOBS)

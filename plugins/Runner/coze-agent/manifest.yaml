@@ -6,7 +6,7 @@ metadata:
   version: 0.2.8
   compatibility:
     langbot:
-      min: "4.12.3"
+      min: "4.12.4"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/coze-agent
   label:
     en_US: Coze Agent

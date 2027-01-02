@@ -56,6 +56,7 @@ class RuntimePeer:
     missing_adapters: tuple[str, ...] = ()
     lbctl_version: str = ''
     paired: bool = False
+    capabilities: frozenset[str] = frozenset()
     close: Callable[[int], Awaitable[None]] | None = field(default=None, repr=False)
     runtime_options: bool = False
     probe_key: str | None = field(default=None, repr=False)
@@ -186,6 +187,7 @@ class RuntimeGateway:
         detected = hello.get('detected', [])
         missing = hello.get('missing_adapters', [])
         version = hello.get('lbctl_version', '')
+        capabilities = hello.get('capabilities', [])
         paired = getattr(identity, 'runtime_id', None)
         if paired is not None and paired != node:
             raise PermissionError('Runtime binding mismatch')
@@ -208,6 +210,9 @@ class RuntimeGateway:
             or len(set(detected)) != len(detected)
             or type(hello.get('runtime_options', False)) is not bool
             or type(hello.get('runtime_probe', False)) is not bool
+            or not isinstance(capabilities, list)
+            or len(capabilities) > 64
+            or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in capabilities)
             or not isinstance(version, str)
             or not re.fullmatch(r'[a-zA-Z0-9._+-]{0,96}', version)
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in harnesses)
@@ -235,6 +240,7 @@ class RuntimeGateway:
             runtime_options=hello.get('runtime_options', False),
             probe_key=key_id if hello.get('runtime_probe') else None,
             paired=paired is not None,
+            capabilities=frozenset(capabilities),
             close=close,
         )
         self._peers[key] = peer
@@ -408,6 +414,8 @@ class RuntimeGateway:
             raise RunnerExecutionError(runner_id, 'Runtime not connected', retryable=True)
         if start.get('runtime_options') and not peer.runtime_options:
             raise RunnerExecutionError(runner_id, 'The connected runtime does not support model selection')
+        if start.get('input_mode') == 'on-demand' and 'input_on_demand' not in peer.capabilities:
+            raise RunnerExecutionError(runner_id, 'Runtime does not support on-demand input files')
         await self.revalidate(peer)
         session = await get_session_registry().get(run_id)
         if (

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import web
@@ -130,3 +132,45 @@ async def test_chat_failed_event_fails_run_with_coze_error(monkeypatch):
     data = failed[-1].data
     assert data["code"] == "coze.chat_failed"
     assert "4011" in data["error"] and "balance is insufficient" in data["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
+async def test_coze_close_failure_always_revokes_gateway_without_returning_files(monkeypatch, failure):
+    ctx = runner_module.RunnerContext(
+        run_id="run-1",
+        trigger={"type": "message.received"},
+        event={"event_id": "test", "event_type": "message.received", "source": "test"},
+        actor={"actor_type": "user", "actor_id": "fixture"},
+        config={"bot-id": "bot", "api-key": "fixture", "langbot-assets-enabled": True},
+        context={"available_apis": {"run_outputs": True, "output_reply": True}},
+        input={"text": "report"},
+        delivery={"surface": "test", "automatic_reply": True},
+        resources={},
+        runtime={},
+    )
+    runner = runner_module.DefaultRunner()
+    gateway = SimpleNamespace(token="fixture", stop=AsyncMock())
+    api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="selected")))
+
+    async def register(ctx, config):
+        from langbot_plugin.api.agent_tools.run_files import remote_outputs
+
+        gateway.outputs = remote_outputs(ctx, error_prefix="coze")
+        await gateway.outputs.add("sales.csv", b"42", mime_type="text/csv", source_id="gateway:sales")
+        return gateway
+
+    async def chat(**kwargs):
+        yield {"event": "conversation.chat.completed", "data": {}}
+
+    client = SimpleNamespace(chat_messages=chat, close=AsyncMock(side_effect=failure("closing")))
+    monkeypatch.setattr(runner_module, "AsyncCozeClient", lambda **kwargs: client)
+    monkeypatch.setattr(runner, "get_run_api", lambda ctx: api)
+    monkeypatch.setattr(runner, "_create_asset_gateway_registration", register)
+    frames = []
+    with pytest.raises(failure, match="closing"):
+        async for event in runner.invoke(ctx):
+            frames.append(event)
+    api.register_run_output.assert_awaited_once()
+    gateway.stop.assert_awaited_once()
+    assert not any(frame.data.get("file_ids") or frame.type == "run.completed" for frame in frames)

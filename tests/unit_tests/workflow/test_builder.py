@@ -103,6 +103,10 @@ def test_every_step_is_explained_by_a_valid_example():
             'nodes': [{'id': 'start', 'type': 'start', 'config': {'type': 'message'}}, node('x', kind, **config)],
             'edges': [{'from': 'start', 'to': 'x'}],
         }
+        if kind == 'agent_receipt':
+            dispatch = config['dispatch_id']
+            graph['nodes'].insert(1, node(dispatch, 'dispatch_agent', **guide.STEPS['dispatch_agent'][3]))
+            graph['edges'] = [{'from': 'start', 'to': dispatch}, {'from': dispatch, 'to': 'x'}]
         assert [i for i in validate(graph) if i['severity'] == 'error'] == [], kind
         for key in CATALOG[kind]['outputs']:
             assert key == 'error' or kind in ('remember', 'code') or key in outputs, (kind, key)

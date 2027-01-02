@@ -217,6 +217,10 @@ async def test_external_box_tools_use_authorized_run_api(
         await tools.call_tool(name, args)
     operation.assert_not_called()
     ctx.context.available_apis.box = True
+    if method == "reply_files":
+        assert name not in {tool["name"] for tool in tools.mcp_tools()}
+        ctx.context.available_apis.run_outputs = True
+        ctx.context.available_apis.output_reply = True
     assert name in {tool["name"] for tool in tools.mcp_tools()}
     assert await tools.call_tool(name, args) == {"ok": True}
     operation.assert_awaited_once_with(*forwarded, **kwargs)
@@ -304,7 +308,7 @@ async def test_external_input_attachment_tool_reads_by_ref():
 
 
 @pytest.mark.asyncio
-async def test_external_run_file_reader_requires_box_and_preserves_mcp_media():
+async def test_external_run_file_reader_requires_file_grant_and_preserves_mcp_media():
     ctx = _authorized_ctx()
     api = MagicMock()
     contents = [
@@ -321,9 +325,13 @@ async def test_external_run_file_reader_requires_box_and_preserves_mcp_media():
         await tools.call_tool("langbot_read_run_file", {"file_id": "file-1"})
     api.read_run_file.assert_not_called()
     ctx.context.available_apis.box = True
+    assert "langbot_read_run_file" not in {tool["name"] for tool in tools.mcp_tools()}
+    ctx.context.available_apis.box = False
+    ctx.context.available_apis.output_read = True
     names = {tool["name"] for tool in tools.mcp_tools()}
     assert "langbot_read_run_file" in names
     assert "langbot_commit_run_files" not in names
+    assert "langbot_reply_files" not in names
     result = await tools.call_mcp_tool(
         "langbot_read_run_file", {"file_id": "file-1", "mode": "native"}
     )
@@ -2047,3 +2055,70 @@ def test_mcp_bridge_and_gateway_propagate_and_isolate_contextvars() -> None:
             bridge.stop()
 
     asyncio.run(run_probe())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply,commit", [(False, False), (True, False), (False, True), (True, True)]
+)
+async def test_run_output_permissions_are_independent_of_box(reply, commit):
+    from types import SimpleNamespace
+
+    ctx = _authorized_ctx()
+    caps = ContextAPICapabilities(
+        run_outputs=True, output_reply=reply, output_commit=commit
+    )
+    ctx.context.available_apis = caps
+    api = MagicMock()
+    api.commit_run_files = AsyncMock(
+        return_value=[SimpleNamespace(id="r", artifact_id="private")]
+    )
+    api.reply_files = AsyncMock(return_value={"status": "delivered"})
+    api.read_run_file = AsyncMock(return_value=[{"type": "text", "text": "ok"}])
+    tools = AgentRunExternalTools(api, ctx)
+    names = {item["name"] for item in tools.mcp_tools()}
+    assert "langbot_acquire_box" not in names
+    assert "langbot_read_run_file" in names
+    assert ("langbot_commit_run_files" in names) is commit
+    assert ("langbot_reply_files" in names) is reply
+    await tools.call_tool("langbot_read_run_file", {"file_id": "r"})
+    api.read_run_file.assert_awaited_once()
+    if commit:
+        with pytest.raises(ValueError):
+            await tools.call_tool("langbot_commit_run_files", {"file_ids": ["r", "r"]})
+        with pytest.raises(ValueError):
+            await tools.call_tool(
+                "langbot_commit_run_files", {"file_ids": ["r"], "recipient": "other"}
+            )
+        receipt = await tools.call_tool("langbot_commit_run_files", {"file_ids": ["r"]})
+        assert receipt == {"status": "published", "file_ids": ["r"]}
+        api.commit_run_files.assert_awaited_once_with(["r"])
+        caps.output_commit = False
+    with pytest.raises(ValueError, match="Unknown"):
+        await tools.call_tool("langbot_commit_run_files", {"file_ids": ["r"]})
+    if not commit:
+        api.commit_run_files.assert_not_awaited()
+    api.reply_files.assert_not_awaited()
+    if reply:
+        await tools.call_tool("langbot_reply_files", {"file_ids": ["r"]})
+        api.reply_files.assert_awaited_once_with(["r"])
+    caps.output_reply = False
+    caps.box = True
+    with pytest.raises(ValueError, match="Unknown"):
+        await tools.call_tool("langbot_reply_files", {"file_ids": ["r"]})
+
+
+@pytest.mark.asyncio
+async def test_uncertain_mcp_file_reply_is_not_retried():
+    ctx = _authorized_ctx()
+    ctx.context.available_apis = ContextAPICapabilities(
+        run_outputs=True, output_reply=True
+    )
+    api = MagicMock()
+    api.reply_files = AsyncMock(side_effect=TimeoutError())
+    tools = AgentRunExternalTools(api, ctx)
+    with pytest.raises(TimeoutError):
+        await tools.call_tool("langbot_reply_files", {"file_ids": ["one"]})
+    with pytest.raises(ValueError, match="already attempted"):
+        await tools.call_tool("langbot_reply_files", {"file_ids": ["one", "two"]})
+    api.reply_files.assert_awaited_once_with(["one"])

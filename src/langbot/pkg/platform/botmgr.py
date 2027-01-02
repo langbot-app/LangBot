@@ -938,11 +938,19 @@ class RuntimeBot:
         )
 
     @classmethod
-    def _build_agent_input(cls, event: platform_events.EBAEvent) -> AgentInput:
+    def _build_agent_input(cls, event: platform_events.EBAEvent, *, entry_query=None) -> AgentInput:
         rendered = None
         message_chain = getattr(event, 'message_chain', None)
-        if message_chain:
-            rendered = input_media.render_input(message_chain, include_quotes=True, include_other_text=True)
+        if message_chain or entry_query is not None:
+            rendered = input_media.render_input(
+                message_chain,
+                include_quotes=input_media.include_quoted_messages(entry_query),
+                include_other_text=True,
+            )
+            if entry_query is not None:
+                # Pin exactly the admitted components before steering or any later
+                # hook can alter the chain. Subscriptions own an independent input.
+                input_media.remember_media(entry_query, rendered.media)
 
         text = (rendered.text if rendered else '') or platform_events.event_summary(event)
         if rendered and rendered.contents:
@@ -953,16 +961,34 @@ class RuntimeBot:
         return AgentInput(
             text=text,
             contents=contents,
-            # The envelope is Host-internal: inline payloads ride along until
-            # prepare_input_files registers them and clears the descriptors.
-            attachments=rendered.attachments(include_content=True) if rendered else [],
+            # Only event-only Runs need the inline payload to register their refs.
+            attachments=rendered.attachments(include_content=entry_query is None) if rendered else [],
         )
+
+    @staticmethod
+    def _filter_agent_chain(chain, *, include_quotes):
+        """Keep the compact event view consistent with the authorized input."""
+        for part in chain or ():
+            kind = part.get('type')
+            if kind in ('Image', 'Voice', 'File'):
+                for key in ('base64', 'url', 'path'):
+                    part.pop(key, None)
+            elif kind == 'Quote':
+                if include_quotes:
+                    RuntimeBot._filter_agent_chain(part.get('origin'), include_quotes=False)
+                else:
+                    part['origin'] = []
+            elif kind == 'Forward':
+                for node in part.get('node_list', ()):
+                    RuntimeBot._filter_agent_chain(node.get('message_chain'), include_quotes=include_quotes)
 
     def _eba_event_to_agent_envelope(
         self,
         event: platform_events.EBAEvent,
         adapter: abstract_platform_adapter.AbstractMessagePlatformAdapter,
         execution_id: str | None = None,
+        *,
+        entry_query=None,
     ) -> AgentEventEnvelope:
         event_type = getattr(event, 'type', None) or event.__class__.__name__
         event_time = getattr(event, 'timestamp', None) or time.time()
@@ -1005,6 +1031,11 @@ class RuntimeBot:
         if interaction_capabilities is not None:
             delivery_data['interactions'] = interaction_capabilities
 
+        data = self._compact_event_data(event)
+        if entry_query is not None:
+            self._filter_agent_chain(
+                data.get('message_chain'), include_quotes=input_media.include_quoted_messages(entry_query)
+            )
         return AgentEventEnvelope(
             event_id=envelope_event_id,
             event_type=event_type,
@@ -1017,10 +1048,10 @@ class RuntimeBot:
             thread_id=None,
             actor=self._infer_actor_context(event),
             subject=self._infer_subject_context(event),
-            input=self._build_agent_input(event),
+            input=self._build_agent_input(event, entry_query=entry_query),
             delivery=DeliveryContext.model_validate(delivery_data),
             raw_ref=RawEventRef(ref_id=str(event_id), storage_key=None),
-            data=self._compact_event_data(event),
+            data=data,
         )
 
     @staticmethod
@@ -1788,7 +1819,7 @@ class RuntimeBot:
             run_id=run_recorder.run_id,
         )
 
-    async def _begin_message(self, event, adapter):
+    async def _begin_message(self, event, adapter, *, resuming=False):
         route = self._resolve_eba_event_binding(event, event.type)
         object.__setattr__(event, '_selected_route', route)
         legacy = event.to_legacy_event()
@@ -1815,6 +1846,9 @@ class RuntimeBot:
             object.__setattr__(query, '_policy_ingress_id', getattr(event, '_policy_ingress_id', None))
             object.__setattr__(query, '_policy_route', route)
             await self.ap.message_policy_mgr.bind_query(query)
+            if resuming:
+                # This message has already passed ingress. Do not repeat listeners or commands.
+                return query, False
             await self._notify_platform_listeners(event, query=query)
             ctx = await self.ap.plugin_connector.emit_event(message_received_event(query), query._listener_plugins)
             object.__setattr__(query, '_message_received_dispatched', True)
@@ -2364,13 +2398,16 @@ class RuntimeBot:
         target_type = event_binding['target_type']
         target_uuid = event_binding.get('target_uuid')
         event_type = event.type
-        envelope = self._eba_event_to_agent_envelope(event, adapter, execution_id)
+        entry_query = getattr(event, '_entry_query', None) if target_type == 'agent' else None
+        envelope = self._eba_event_to_agent_envelope(event, adapter, execution_id, entry_query=entry_query)
         if altered is not None:
+            # NormalMessageReceived edits model content, not the admitted files.
             if isinstance(altered, str):
-                envelope.input = AgentInput(text=altered, contents=[{'type': 'text', 'text': altered}])
+                text, parts = altered, [{'type': 'text', 'text': altered}]
             else:
                 parts = altered if isinstance(altered, list) else [altered]
-                envelope.input = AgentInput(text=''.join(part.text or '' for part in parts), contents=parts)
+                text = ''.join(part.text or '' for part in parts)
+            envelope.input = AgentInput(text=text, contents=parts, attachments=envelope.input.attachments)
         if target_type == 'agent' and isinstance(event, platform_events.MessageReceivedEvent):
             envelope.delivery.supports_streaming = True
         if target_type == 'event_processor':
@@ -2417,11 +2454,7 @@ class RuntimeBot:
                                 '_platform_event': event,
                                 '_execution_context': self.execution_context,
                                 **({'_sandbox_scope': shared_sandbox} if shared_sandbox is not None else {}),
-                                **(
-                                    {'_entry_query': event._entry_query}
-                                    if target_type == 'agent' and hasattr(event, '_entry_query')
-                                    else {}
-                                ),
+                                **({'_entry_query': entry_query} if entry_query is not None else {}),
                             },
                         ):
                             # Results are journaled by the orchestrator; platform sends require explicit actions.
@@ -2874,6 +2907,51 @@ class RuntimeBot:
             listening=True,
         )
 
+    async def resume_workflow(self, row):
+        """Rebuild the original delivery surface only on the currently selected bot and route."""
+        await self.assert_execution_active()
+        state = row['continuation']
+        if (
+            state['execution'] != row['uuid']
+            or state['bot'] != self.bot_entity.uuid
+            or state['generation'] != self.execution_context.placement_generation
+            or state['instance'] != self.execution_context.instance_uuid
+            or state['bot_revision'] != getattr(self.bot_entity, 'config_revision', None)
+        ):
+            raise PermissionError('Original workflow destination changed')
+        event = platform_events.MessageReceivedEvent.model_validate(state['event'])
+        event.bot_uuid = self.bot_entity.uuid
+        event.message_chain = platform_message.MessageChain([platform_message.Plain(text=row['input_text'])])
+        if event.adapter_name == 'lark-omni':
+            from types import SimpleNamespace
+
+            event.source_platform_object = SimpleNamespace(
+                header=SimpleNamespace(tenant_key=state['tenant']),
+                event=SimpleNamespace(message=SimpleNamespace(message_id=event.message_id)),
+            )
+        binding = self._resolve_eba_event_binding(event, event.type)
+        if (
+            not binding
+            or binding.get('target_type') != 'workflow'
+            or binding.get('target_uuid') != row['workflow_uuid']
+            or str(binding.get('id') or '') != state['route']
+        ):
+            raise PermissionError('Message no longer targets the saved workflow')
+        query, _ = await self._begin_message(event, self.adapter, resuming=True)
+        try:
+            result = await self._dispatch_eba_workflow(
+                event,
+                self.adapter,
+                binding,
+                query,
+                row['input_text'],
+                resume=(row['lease_token'], state),
+            )
+            if result.get('status') == 'failed':
+                raise RuntimeError('Workflow resume failed')
+        finally:
+            await self.ap.query_pool.remove_query(query)
+
     async def _dispatch_eba_workflow(
         self,
         event,
@@ -2886,6 +2964,7 @@ class RuntimeBot:
         listening=False,
         *,
         workflow_parent=None,
+        resume=None,
     ):
         from ..api.http.service.workflow import WorkflowExecutionFailedError
         from ..telemetry import trace as trace_mod
@@ -2931,11 +3010,20 @@ class RuntimeBot:
                 chain = await policy.prepare_reply_chain(query, chain)
                 if chain is None:
                     return 'outbound_block'
-                await adapter.reply_message(
+                response = await adapter.reply_message(
                     message_source=query.message_event, message=chain, quote_origin=quote or policy.quote_origin
                 )
+                if runtime.checkpoint and runtime.checkpoint.data.get('phase') == 'sending':
+                    message_id = getattr(response, 'message_id', None)
+                    if message_id:
+                        runtime.checkpoint.data['delivery']['message_id'] = str(message_id)[:255]
 
             runtime = WorkflowRuntime(self.execution_context, reply_sender, adapter.send_message)
+            if not listening and workflow_parent is None and is_message and command is None and query is not None:
+                runtime.source_bot = self
+                runtime.resume = resume
+            if resume and not runtime.resume:
+                raise PermissionError('No trusted message to resume')
             if workflow_parent is not None:
                 runtime.depth = workflow_parent.depth + 1
                 runtime.sandbox_scope = workflow_parent.sandbox_scope
@@ -3052,7 +3140,7 @@ class RuntimeBot:
                         )
             except WorkflowExecutionFailedError as exc:
                 failure_code, reason = 'runner_failed', str(exc)
-            if is_message and not listening and not runtime.depth:
+            if is_message and not listening and not runtime.depth and not runtime.duplicate:
                 await self._record_workflow_conversation(
                     event, workflow, message_context, reply_type, reply_id, runtime, failed=failure_code is not None
                 )

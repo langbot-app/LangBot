@@ -277,6 +277,41 @@ if data is None:
 
 読み取れない添付ファイルを個別にスキップできる場合は、SDK 0.7.38 の `langbot_plugin.api.agent_tools.upload_inputs` から `upload_inputs` をインポートします。`await upload_inputs(ctx)` を呼び出し、各項目の `item.decode()` でアップロードするデータを取得します。Host の読み取りに失敗してもインラインのコピーは使用しません。プロバイダーが旧形式のファイル URL 要素を扱える場合に限り、`include_file_urls=True` を指定します。SDK は URL をダウンロードしません。
 
+### 実行中のファイル
+
+`ctx.files.inputs()` は `ref`、`name`、`mime_type`、`content`（バイト列）を順に返します。読み取れない参照がある場合はエラーになります。最大 20 件の異なる参照を扱い、1 件 10 MiB、合計 50 MiB が上限です。大きい入力には上記の分割読み取り API を使用してください。
+
+`await ctx.files.add(filename, content, mime_type=..., source_id=...)` で返す結果を指定します。既定ではファイル名で再試行を判別します。同名の別ファイルには異なる固定の `source_id` を指定してください。出力は 1 件 10 MiB、実行全体で 100 件、合計 50 MiB までです。失敗時やキャンセル時には選んだファイルを送りません。直接返信時の `runner.output_delivery_denied` は送信前の拒否です。`runner.output_delivery_unconfirmed` は送信結果が不明なため、再送前に元の会話を確認してください。
+
+送信時点を制御するには以下の API を使います。同じ結果に複数の送信方法を併用しないでください。読み取りには `output_read` または `run_outputs` が必要です。登録には `run_outputs`、返信にはさらに `output_reply`、公開にはさらに `output_commit` が必要です。
+
+| メソッド | 戻り値 | 説明 |
+| --- | --- | --- |
+| `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `RunFile` | 選択したファイルの内容を現在の実行の一時出力として登録する |
+| `await ctx.read_run_file(file_id, **options)` | `list[dict]` | 出力ファイルを制限付きテキストまたは構造化画像・PDF として読み取る |
+| `await ctx.commit_run_files(file_ids)` | `list[RunFile]` | 実行対象のポリシーで許可された受取人へ出力を公開する |
+| `await ctx.reply_files(file_ids)` | `Any` | エクスポートした ID で返信。返信ツールの権限制限が適用される |
+
+Runner は自身の実行ディレクトリで生成したファイルを、Box を取得せずに返せます。呼び出す前に `ctx.context.available_apis.run_outputs` を確認してください。再試行には同じ `upload_id`、ファイル名、メディアタイプ、内容を使用します。返された `id` は既存のファイル返信 API で使用できます。登録後の送信と永続化にはそれぞれの権限が必要です。上限は 1 ファイルあたり 10 MiB です。
+
+`RunFile` は `id`、`name`、`type`、`size`、任意の `path` を含みます。出力ファイルには `artifact_id`、`mime_type`、`digest`、`lifecycle`、`expires_at` も含まれます。`id` は従来どおり run 内の UUID ハンドルで、読み取り、commit、返信にはこの値を使います。`artifact_id` はアカウントの Artifact API の権限を与えません。出力ハンドルは今回の run に属し、重複送信できません。
+
+`read_run_file` は [Artifact の読み取り](/ja/develop/artifacts) と同じモード、文字範囲、ページ範囲を使用し、実行中は送信後も読み取れます。commit には明示的な公開ポリシーが必要で、開始時に固定し、提出時に再確認します。受取人は終了後もアカウント Artifact API で管理できますが、ほかのアカウント、キー、run に権限は付与されません。初回公開では `lifecycle="persistent"`、`expires_at=None` となり、再試行は後からの release を維持します。エクスポート、読み取り、返信は自動 commit しません。未公開出力には時間制限付きクリーンアップを行い、失敗時は元の 24 時間の期限が適用されます。設定は [公開と解放](/ja/develop/artifacts#runner-の出力ファイル) を参照してください。
+
+#### 手動での受け渡し
+
+チャットでは `ctx.delivery.automatic_reply` が `True` になり、`RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])` で添付を返せます。Agent とプラグインプロセッサーは `ctx.reply_files()` で明示的に送信します。
+
+自動返信では、`RunnerResult.message_completed` はそれぞれ独立したメッセージとして送信されるため、Runner は回答の前に進捗メッセージを送れます。`RunnerResult.message_delta` はストリーミング対応プラットフォームでは 1 つのストリーミングメッセージを更新します。それ以外では完了したメッセージだけが送信され、delta だけで終わる実行は最後の結果を 1 回送信します。完了メッセージの内容がコンテンツブロックのリストの場合は、テキストブロックを順に連結して 1 件のメッセージとして送信します。
+
+#### 外部サービスとローカルプログラム
+
+リモート Runner は接続先サービスのファイル API を利用します。Dify、n8n、Multica、DeerFlow、Langflow、WeKnora は今回の応答に含まれる成果物を返信できます。Langflow が添付ファイルを受け取るには入力用のコンポーネントを指定します。Coze と DashScope のワークフローでは、設定済みの LangBot Asset Gateway の `deliver_output_bytes` で 512 KiB 以下のファイルを明示的に返せます。TBox は対応する画像の返信を扱えます。入力と設定の条件は各プラグインの README を参照してください。`output-files-enabled` を `false` にするとリモートファイルの返信を無効にできます。
+
+**従来のコーディング Runner**
+
+対応する SDK と Core では、Codex、Claude Code、ACP のローカルモードで、実行に権限があればファイルの返信が既定で有効になります。`local-output-files-enabled` を `false` にすると返信を無効にできます。ローカルモードでは Runner とエージェントのプロセスが同じ作業ディレクトリを使用します。
+
 ### Box と添付ファイル
 
 Box の有効化、取得、再利用方針は Runner が決めます。リソースの取得には [LangBot API](/ja/plugin/dev/apis/common#box-サンドボックス)、実行中の操作には以下を使います。
@@ -289,32 +324,14 @@ Box の有効化、取得、再利用方針は Runner が決めます。リソ�
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | 入力の `ref` を指定してインポート。省略時は全件。サンドボックスの `path` を返す |
 | `await ctx.export_selected_box_files(paths)` | `list[BoxFile]` | 今回指定した未送信ファイルだけをパス順に返す |
 | `await ctx.export_box_files(paths)` | `list[BoxFile]` | 指定したサンドボックスの絶対パスを登録し、以前の分も含めて今回の実行の未送信ファイルをすべて返す |
-| `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `BoxFile` | 選択したファイルの内容を現在の実行の一時出力として登録する |
-| `await ctx.read_run_file(file_id, **options)` | `list[dict]` | 出力ファイルを制限付きテキストまたは構造化画像・PDF として読み取る |
-| `await ctx.commit_run_files(file_ids)` | `list[BoxFile]` | 実行対象のポリシーで許可された受取人へ出力を公開する |
-| `await ctx.reply_files(file_ids)` | `Any` | エクスポートした ID で返信。返信ツールの権限制限が適用される |
-
-Runner は自身の実行ディレクトリで生成したファイルを、Box を取得せずに返せます。呼び出す前に `ctx.context.available_apis.run_outputs` を確認してください。再試行には同じ `upload_id`、ファイル名、メディアタイプ、内容を使用します。返された `id` は既存のファイル返信 API で使用できます。登録後の送信と永続化にはそれぞれの権限が必要です。上限は 1 ファイルあたり 10 MiB です。
-
-対応する SDK と Core では、Codex、Claude Code、ACP のローカルモードで、実行に権限があればファイルの返信が既定で有効になります。`local-output-files-enabled` を `false` にすると返信を無効にできます。ローカルモードでは Runner とエージェントのプロセスが同じ作業ディレクトリを使用します。
-
-リモート Runner は接続先サービスのファイル API を利用します。Dify、n8n、Multica、DeerFlow、Langflow、WeKnora は今回の応答に含まれる成果物を返信できます。Langflow が添付ファイルを受け取るには入力用のコンポーネントを指定します。Coze と DashScope のワークフローでは、設定済みの LangBot Asset Gateway の `deliver_output_bytes` で 512 KiB 以下のファイルを明示的に返せます。TBox は対応する画像の返信を扱えます。入力と設定の条件は各プラグインの README を参照してください。`output-files-enabled` を `false` にするとリモートファイルの返信を無効にできます。
 
 実行ごとに一つのプランを共有し、サンドボックスの初回利用時に `await plan.open(ctx, lambda: reuse_key)` を呼びます。コマンドやファイル操作では `plan.inputs[ref]` の完全なパスを使い、出力先は `plan.outbox` とします。Host は参照された入力と出力先を初回利用時に準備します。プログラム内でパスを組み立てる場合は明示的なインポートが必要です。プランがない場合は従来のバインドとインポートの API を使います。入力メタデータは変わりません。
 
-`BoxFile` は `id`、`name`、`type`、`size`、任意の `path` を含みます。出力ファイルには `artifact_id`、`mime_type`、`digest`、`lifecycle`、`expires_at` も含まれます。`id` は従来どおり run 内の UUID ハンドルで、読み取り、commit、返信にはこの値を使います。`artifact_id` はアカウントの Artifact API の権限を与えません。出力ハンドルは今回の run に属し、重複送信できません。
-
-`read_run_file` は [Artifact の読み取り](/ja/develop/artifacts) と同じモード、文字範囲、ページ範囲を使用し、実行中は送信後も読み取れます。commit には明示的な公開ポリシーが必要で、開始時に固定し、提出時に再確認します。受取人は終了後もアカウント Artifact API で管理できますが、ほかのアカウント、キー、run に権限は付与されません。初回公開では `lifecycle="persistent"`、`expires_at=None` となり、再試行は後からの release を維持します。エクスポート、読み取り、返信は自動 commit しません。未公開出力には時間制限付きクリーンアップを行い、失敗時は元の 24 時間の期限が適用されます。設定は [公開と解放](/ja/develop/artifacts#runner-の出力ファイル) を参照してください。
+まず `await ctx.api.get_box_status()` で状態を確認します。Host が `required_reuse_key` を指定した場合は、その値を `ctx.open_box()` に渡してください。指定がなければ `ctx.variables` から再利用キーを計算できます。Box を共有しても添付ディレクトリは実行ごとに分かれます。
 
 元ファイルの削除は一括登録が完了してから行います。登録失敗時はサンドボックスの元ファイルを保持します。登録後の削除失敗では、返された ID は受理済みのままで warning が付きます。その ID を保持し、重複送信しないでください。プラットフォームへのファイル返信は登録済み Artifact のバイト列を読み取ります。汎用の run ファイル用 HTTP API はありません。
 
-まず `await ctx.api.get_box_status()` で状態を確認します。Host が `required_reuse_key` を指定した場合は、その値を `ctx.open_box()` に渡してください。指定がなければ `ctx.variables` から再利用キーを計算できます。Box を共有しても添付ディレクトリは実行ごとに分かれます。
-
 どちらの方法もメッセージを送信しません。今回の対象だけを取得する場合は `export_selected_box_files`、実行中の未送信ファイルすべてを取得する場合は `export_box_files` を使います。空のリストは今回の対象に未送信ファイルがないことを示します。タイムアウトや不正な応答の後は自動で再試行しないでください。
-
-チャットでは `ctx.delivery.automatic_reply` が `True` になり、`RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])` で添付を返せます。Agent とプラグインプロセッサーは `ctx.reply_files()` で明示的に送信します。
-
-自動返信では、`RunnerResult.message_completed` はそれぞれ独立したメッセージとして送信されるため、Runner は回答の前に進捗メッセージを送れます。`RunnerResult.message_delta` はストリーミング対応プラットフォームでは 1 つのストリーミングメッセージを更新します。それ以外では完了したメッセージだけが送信され、delta だけで終わる実行は最後の結果を 1 回送信します。完了メッセージの内容がコンテンツブロックのリストの場合は、テキストブロックを順に連結して 1 件のメッセージとして送信します。
 
 外部ランナーも `AgentRunExternalTools` で同じ手順を使用できます：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files`、`langbot_read_run_file`。入力添付ファイルを読み取れる場合は `langbot_read_input_attachment` も利用できます。イベントへの返信権限がある場合は `langbot_reply_files` も利用できます。`reuse_key` を省略した場合は、status の必須キー、会話 ID、実行 ID の順に使用します。すべての呼び出しに現在の実行の権限が適用されます。commit は明示的な Runner API 呼び出しであり、既定のモデルツールには含まれません。
 

@@ -19,7 +19,7 @@ from ....entity.persistence.agent import Agent
 from ....entity.persistence.pipeline import LegacyPipeline
 from ...graph_secrets import masked_leftovers, restore_graph
 from ....workflow.receipts import SECRET_MASK, WorkflowExecutionFailedError, hide, plain_text, secret_settings
-from ....workflow.graph import CATALOG, validate
+from ....workflow.graph import CATALOG, reachable, validate
 from ....workflow.flow import blocking_issue, execute_flow
 from ....workflow.triggers import (
     every_as_cron,
@@ -32,7 +32,7 @@ from ....workflow.triggers import (
     upgrade_graph,
     validate_triggers,
 )
-from ....workflow import access
+from ....workflow import access, checkpoint
 from ....workflow.memory import RunMemory
 from ...application.workflow_catalog import step_operations
 from ...application.contracts import ApplicationAPIError, ApplicationAPIException
@@ -46,7 +46,6 @@ from ....telemetry.execution import record as record_execution
 from ....telemetry.trace import stage_scope
 from ....i18n.workspace import get_workspace_language
 from ....entity.persistence.model import ASRModel, LLMModel, TTSModel
-from ....storage.media import MediaCache
 from ...context import ExecutionContext, PrincipalContext, PrincipalType
 from . import workflow_usage
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
@@ -161,10 +160,6 @@ def keep_secrets(graph, stored):
     return graph
 
 
-def payload(value, secrets=()):
-    return json.dumps(hide(MediaCache.redact_inline_images(value), secrets), ensure_ascii=False)
-
-
 class WorkflowService:
     """Workflow processors owned by a Workspace."""
 
@@ -224,6 +219,7 @@ class WorkflowService:
         workflow = self.ap.persistence_mgr.serialize_model(
             persistence_workflow.Workflow, row, masked_columns=['workspace_uuid']
         )
+        workflow.pop('delegation_approval', None)
         graph = upgrade_graph(workflow['graph'], workflow.get('triggers'))
         if graph is not workflow['graph']:
             # Saved before starts carried their trigger.
@@ -246,12 +242,15 @@ class WorkflowService:
         self.check_masked(values.get('graph'))
         self.check_grants(context, None, values.get('graph'))
         _check_once_times(values)
+        from ....workflow.delegation import approve
+
+        approval = await approve(self.ap, context, values['graph'])
         values.setdefault('name', 'New Workflow')
         values.setdefault('emoji', '🔄')
         async with self.ap.persistence_mgr.tenant_write_uow(workspace_uuid, operation='workflow.version'):
             await self.ap.persistence_mgr.execute_async(
                 sqlalchemy.insert(persistence_workflow.Workflow).values(
-                    **values, uuid=workflow_uuid, workspace_uuid=workspace_uuid
+                    **values, uuid=workflow_uuid, workspace_uuid=workspace_uuid, delegation_approval=approval
                 )
             )
             await self._save_version(context, workflow_uuid)
@@ -333,6 +332,9 @@ class WorkflowService:
         if 'graph' in values:
             self.check_masked(values['graph'])
             self.check_grants(context, stored['graph'], values['graph'])
+            from ....workflow.delegation import approve
+
+            values['delegation_approval'] = await approve(self.ap, context, values['graph'])
         retired = _check_once_times(values, stored)
         if values:
             if {'graph', 'name', 'timezone'} & set(values):
@@ -664,6 +666,11 @@ class WorkflowService:
             'copy',
         )
 
+    async def authorize_assignment(self, execution, policy):
+        from ....workflow.delegation import authorize
+
+        return await authorize(self.ap, execution, policy)
+
     async def validate_graph(self, context, graph):
         nodes = graph.get('nodes', []) if isinstance(graph, dict) else []
         nodes = [node for node in nodes if isinstance(node, dict)] if isinstance(nodes, list) else []
@@ -683,7 +690,7 @@ class WorkflowService:
                     ).scalars()
                 )
         targets = set()
-        if any(node.get('type') in ('handoff', 'call') for node in nodes):
+        if any(node.get('type') in ('handoff', 'call', 'dispatch_agent') for node in nodes):
             for kind, model in (
                 ('agent', Agent),
                 ('chat', LegacyPipeline),
@@ -822,6 +829,9 @@ class WorkflowService:
         else:
             origin = 'api' if trigger == 'webhook' else 'platform'
         execution_uuid = str(uuid.uuid4())
+        runtime = kwargs.get('runtime')
+        if getattr(runtime, 'resume', None):
+            execution_uuid = runtime.resume[1]['execution']
         failure = None
         with execution_ingress(
             self.ap,
@@ -926,11 +936,29 @@ class WorkflowService:
         workflow = await self.get_workflow(execution_context, workflow_uuid)
         if workflow is None:
             raise ValueError('Workflow not found')
-        graph = workflow['graph'] if graph is None else upgrade_graph(graph)
+        saved = graph is None
+        graph = workflow['graph'] if saved else upgrade_graph(graph)
         triggers = derive_triggers(graph)
         # Long enough not to blank out ordinary words.
         secrets = [value for value in secret_settings(graph).values() if len(value) >= 4]
         runtime = runtime or WorkflowRuntime(execution_context)
+        durable = (
+            saved
+            and trigger_type == 'message'
+            and not runtime.test
+            and not runtime.simulate
+            and not runtime.depth
+            and runtime.source_bot is not None
+            and any(node.get('type') == 'dispatch_agent' for node in graph['nodes'])
+        )
+        if durable:
+            start = start or self._start_of(graph, triggers, trigger_type, 'message.received')
+            path = reachable(graph, [start])
+            durable = any(n['type'] == 'dispatch_agent' and n['id'] in path for n in graph['nodes'])
+            if durable and not runtime.resume:
+                execution_uuid = checkpoint.identity(runtime, workflow_uuid)
+        if not durable and runtime.resume:
+            raise PermissionError('Workflow is no longer resumable')
         owned = runtime.prepare_sandbox(workspace, execution_uuid, share=graph.get('share_sandbox') is True)
         runtime.session_id = session_id
         runtime.user_id = str(user_id or '')
@@ -993,19 +1021,27 @@ class WorkflowService:
             )
         model = persistence_workflow.WorkflowExecution
         db = self.ap.persistence_mgr.execute_async
-        await db(
-            sqlalchemy.insert(model).values(
-                uuid=execution_uuid,
-                workflow_uuid=workflow_uuid,
-                workspace_uuid=workspace,
-                trigger=trigger_type,
-                bot_uuid=execution_context.bot_uuid,
-                session_id=session_id,
-                input_text=message['text'],
-                status='running',
-                started_at=_utcnow(),
-            )
+        values = dict(
+            uuid=execution_uuid,
+            workflow_uuid=workflow_uuid,
+            workspace_uuid=workspace,
+            trigger=trigger_type,
+            bot_uuid=execution_context.bot_uuid,
+            session_id=session_id,
+            input_text=message['text'],
+            status='running',
+            started_at=_utcnow(),
         )
+        keeper = None
+        if durable:
+            record = runtime.checkpoint = checkpoint.Checkpoint(self.ap, runtime, workflow, secrets)
+            if not await record.start(values):
+                runtime.duplicate = True
+                return execution_uuid, runtime
+            keeper = asyncio.create_task(record.heartbeat(), name='workflow-lease')
+        else:
+            await db(sqlalchemy.insert(model).values(**values))
+        records = []
         started = time.monotonic()
         _notify_inflight(workspace)
         cancellation = None
@@ -1076,18 +1112,11 @@ class WorkflowService:
                     words=YES_NO[await get_workspace_language(self.ap, workspace)],
                 )
                 for step in steps:
-                    await db(
-                        sqlalchemy.insert(persistence_workflow.WorkflowExecutionStep).values(
-                            **{
-                                **step,
-                                'inputs': payload(step['inputs'], secrets),
-                                'outputs': payload(step['outputs'], secrets),
-                                'error': hide(step['error'], secrets),
-                            },
-                            execution_uuid=execution_uuid,
-                            workspace_uuid=workspace,
-                        )
-                    )
+                    row = checkpoint.step_record(step, workspace, execution_uuid, secrets)
+                    if durable:
+                        records.append(row)
+                    else:
+                        await db(sqlalchemy.insert(persistence_workflow.WorkflowExecutionStep).values(**row))
                 if runtime.handoff and runtime.depth >= 8:
                     raise ValueError('Workflow handoff depth exceeds 8')
                 if runtime.handoff:
@@ -1140,16 +1169,23 @@ class WorkflowService:
                 except asyncio.CancelledError as exc:
                     cancellation = exc
                     error = 'Workflow cancelled'
-        await db(
-            scope_statement(
-                sqlalchemy.update(model).where(model.uuid == execution_uuid), model, execution_context
-            ).values(
-                status='failed' if error else 'completed',
-                error=hide(error, secrets),
-                handoff=runtime.handoff,
-                finished_at=_utcnow(),
-            )
+        final = dict(
+            status='failed' if error else 'completed',
+            error=hide(error, secrets),
+            handoff=runtime.handoff,
+            finished_at=_utcnow(),
         )
+        if keeper is not None:
+            keeper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await keeper
+            await record.finish(final, records)
+        else:
+            await db(
+                scope_statement(
+                    sqlalchemy.update(model).where(model.uuid == execution_uuid), model, execution_context
+                ).values(**final)
+            )
         _notify_inflight(workspace)
         self._observe_run(
             execution_context,
@@ -1186,8 +1222,16 @@ class WorkflowService:
                     model.workspace_uuid == workspace,
                     model.status == 'running',
                     sqlalchemy.func.coalesce(model.last_wait_at, model.started_at) < cutoff,
+                    sqlalchemy.or_(model.lease_until.is_(None), model.lease_until <= _utcnow()),
                 )
-                .values(status='failed', error='The run stopped with its LangBot process', finished_at=_utcnow())
+                .values(
+                    status='failed',
+                    error='The run stopped with its LangBot process',
+                    finished_at=_utcnow(),
+                    continuation=None,
+                    lease_token=None,
+                    lease_until=None,
+                )
             )
         return int(getattr(result, 'rowcount', 0) or 0)
 
@@ -1266,6 +1310,8 @@ class WorkflowService:
 
     def _serialize_execution(self, row, model=persistence_workflow.WorkflowExecution):
         data = self.ap.persistence_mgr.serialize_model(model, row, masked_columns=['workspace_uuid'])
+        for key in ('continuation', 'lease_token', 'lease_until'):
+            data.pop(key, None)
         data['duration_ms'] = (
             round((row.finished_at - row.started_at).total_seconds() * 1000) if row.finished_at else None
         )

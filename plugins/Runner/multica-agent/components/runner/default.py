@@ -28,6 +28,8 @@ import logging
 import time
 import typing
 
+from langbot_plugin.api.agent_tools.remote_outputs import iter_remote_inputs
+from langbot_plugin.api.agent_tools.run_files import remote_outputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.runner import RunnerContext, RunnerResult
@@ -148,24 +150,6 @@ class DefaultRunner(Runner):
     # --------------------------------------------------------------------- run
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
-        from contextlib import aclosing
-
-        try:
-            from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
-        except ModuleNotFoundError as exc:
-            if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
-                raise
-            outputs = None
-            iter_remote_inputs = None
-        else:
-            outputs = RemoteOutputs.for_run(ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True)
-        events = self._run(ctx, outputs, iter_remote_inputs)
-        outgoing = outputs.finish(ctx, events, error_prefix="multica") if outputs is not None else events
-        async with aclosing(events), aclosing(outgoing):
-            async for result in outgoing:
-                yield result
-
-    async def _run(self, ctx: RunnerContext, outputs, iter_remote_inputs) -> typing.AsyncGenerator[RunnerResult, None]:
         lang = self._language()
         try:
             config = self._validate_config(ctx, lang)
@@ -173,6 +157,9 @@ class DefaultRunner(Runner):
             yield RunnerResult.run_failed(ctx.run_id, error=e.message, code=e.code)
             return
 
+        outputs = remote_outputs(
+            ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True, error_prefix="multica"
+        )
         client = self._make_client(config)
         turn = ctx.get_provider_input()
         text = turn.text.strip() if turn.allow_commands else turn.text
@@ -188,8 +175,7 @@ class DefaultRunner(Runner):
                 return
 
             has_inputs = bool(
-                iter_remote_inputs
-                and ctx.input.attachments
+                ctx.input.attachments
                 and (
                     getattr(ctx.context.available_apis, "input_attachment_chunks", False)
                     or getattr(ctx.context.available_apis, "input_attachments", False)

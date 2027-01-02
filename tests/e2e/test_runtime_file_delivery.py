@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -54,6 +55,12 @@ def _expected_failures(directory, case, started, reason, *patterns):
 
 @pytest.fixture
 def runtime_node(runner_client, runner_e2e_tmpdir, request):
+    with connected_node(runner_client, runner_e2e_tmpdir, request.param) as node:
+        yield node
+
+
+@contextmanager
+def connected_node(runner_client, runner_e2e_tmpdir, program, *, peer_script='file_acp_peer.py'):
     binary = os.environ.get('LANGBOT_TEST_LBCTL')
     root = runner_e2e_tmpdir / uuid.uuid4().hex
     workspace = root / 'workspace'
@@ -64,10 +71,10 @@ def runtime_node(runner_client, runner_e2e_tmpdir, request):
     key = _data(
         client.post('/api/v1/apikeys', headers=headers, json={'name': root.name, 'scopes': ['runtime.operate']})
     )['key']['key']
-    harness, command = request.param
+    harness, command = program
     peer = root / command
     source = Path(__file__).parent / 'utils'
-    peer.write_text(f'#!{sys.executable}\n' + (source / 'file_acp_peer.py').read_text())
+    peer.write_text(f'#!{sys.executable}\n' + (source / peer_script).read_text())
     peer.chmod(0o700)
     shutil.copyfile(source / 'codex_order_app_server.py', root / 'codex_order_app_server.py')
     policy = root / 'policy.json'
@@ -251,6 +258,8 @@ def test_feishu_video_reaches_the_runtime_workspace(
         (('codex', 'codex-acp'), 'agent'),
         (('opencode', 'opencode'), 'pipeline'),
         (('claude-code', 'claude-agent-acp'), 'agent'),
+        (('gemini', 'gemini'), 'pipeline'),
+        (('kimi', 'kimi'), 'agent'),
     ],
     indirect=['runtime_node'],
 )

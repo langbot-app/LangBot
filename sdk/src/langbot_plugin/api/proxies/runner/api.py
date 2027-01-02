@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from langbot_plugin.api.proxies.runner.box import RunnerBoxAPIMixin
+from langbot_plugin.api.proxies.runner.outputs import RunnerOutputAPIMixin
 
 from langbot_plugin.api.proxies.runner.common import AgentRunProxyBase
 from langbot_plugin.api.proxies.runner.context import RunnerContextAPIMixin
@@ -22,6 +23,7 @@ from langbot_plugin.api.proxies.runner.platform import RunnerPlatformAPIMixin
 
 class RunnerAPIProxy(
     RunnerBoxAPIMixin,
+    RunnerOutputAPIMixin,
     RunnerPlatformAPIMixin,
     RunnerInstallationAPIMixin,
     AgentRunReplyStreamAPIMixin,

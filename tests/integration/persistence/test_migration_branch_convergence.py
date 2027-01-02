@@ -809,6 +809,13 @@ async def test_runtime_and_model_branches_restore_each_pre_merge_release(converg
             assert (await conn.execute(sa.select(keys.c.runtime_id, keys.c.status))).one() == ('desk', 'active')
 
     await run_alembic_downgrade(engine, '0082_drop_model_abilities@0081_editor_revisions')
+    # Removing the model branch keeps the Workflow revision above runtime pairing.
+    assert await get_alembic_current(engine) == '0083_workflow_delegation'
+    async with engine.connect() as conn:
+        columns = await conn.run_sync(lambda sync: sa.inspect(sync).get_columns('workflow_executions'))
+        assert 'continuation' in {column['name'] for column in columns}
+        assert await conn.scalar(sa.select(devices.c.owner_uuid)) == ACCOUNT
+    await run_alembic_downgrade(engine, '0082_runtime_pairing')
     assert await get_alembic_current(engine) == '0082_runtime_pairing'
     async with engine.connect() as conn:
         assert await conn.scalar(sa.text('SELECT count(abilities) FROM llm_models')) == 1

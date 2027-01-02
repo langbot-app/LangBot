@@ -8,10 +8,9 @@ from __future__ import annotations
 import json
 import logging
 import typing
-from contextlib import aclosing
 from urllib.parse import urlsplit
 
-from langbot_plugin.api.agent_tools.async_asset_gateway import output_delivery, register_assets
+from langbot_plugin.api.agent_tools.async_asset_gateway import register_assets
 from langbot_plugin.api.agent_tools.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
 from langbot_plugin.api.agent_tools.upload_inputs import UploadInputError, upload_inputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
@@ -222,7 +221,9 @@ class DefaultRunner(Runner):
         ``run_token`` argument on LangBot Asset Gateway MCP tool calls. The
         registration must be stopped when the run ends.
         """
-        return await register_assets(self, self.get_run_api(ctx), ctx, config, workflow_outputs=True)
+        return await register_assets(
+            self, self.get_run_api(ctx), ctx, config, workflow_outputs=True, error_prefix="coze"
+        )
 
     def _get_user_id(self, ctx: RunnerContext) -> str:
         """Get user identifier for Coze API."""
@@ -341,16 +342,6 @@ class DefaultRunner(Runner):
             )
             return
 
-        outputs = output_delivery(ctx, config)
-        if outputs is not None:
-            config["_outputs"] = outputs
-        async with aclosing(self._run(ctx, config, outputs)) as results:
-            outgoing = outputs.finish(ctx, results, error_prefix="coze") if outputs is not None else results
-            async with aclosing(outgoing):
-                async for result in outgoing:
-                    yield result
-
-    async def _run(self, ctx, config, outputs):
         client = AsyncCozeClient(
             api_key=config["api_key"],
             api_base=config["api_base"],
@@ -388,9 +379,11 @@ class DefaultRunner(Runner):
         # {{langbot_asset_run_token}} and passes it as the run_token argument on
         # LangBot Asset Gateway MCP tool calls. Stopped in finally when run ends.
         asset_registration = None
+        outputs = None
         custom_variables: dict[str, typing.Any] = {}
         if config["langbot_assets_enabled"]:
             asset_registration = await self._create_asset_gateway_registration(ctx, config)
+            outputs = asset_registration.outputs
             custom_variables[config["asset_gateway_input_name"]] = asset_registration.token
 
         try:
@@ -482,9 +475,7 @@ class DefaultRunner(Runner):
             if full_reasoning:
                 final_content = f"🤔\n{full_reasoning}\n💬\n{final_content}".strip()
 
-            if outputs is not None:
-                await outputs.seal()
-            if outputs is not None and outputs.file_ids:
+            if outputs is not None and await outputs.seal():
                 if not provider_completed:
                     raise CozeAPIError(
                         "Coze did not confirm completion of the file-producing run", code="coze.incomplete"
@@ -522,9 +513,11 @@ class DefaultRunner(Runner):
             )
             return
         finally:
-            await client.close()
-            if asset_registration is not None:
-                await asset_registration.stop()
+            try:
+                await client.close()
+            finally:
+                if asset_registration is not None:
+                    await asset_registration.stop()
 
         # Update state with conversation_id for next run (scoped state)
         if final_conversation_id:

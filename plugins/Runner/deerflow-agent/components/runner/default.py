@@ -12,6 +12,8 @@ import logging
 import typing
 from collections import deque
 
+from langbot_plugin.api.agent_tools.remote_outputs import iter_remote_inputs
+from langbot_plugin.api.agent_tools.run_files import remote_outputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -372,24 +374,6 @@ class DefaultRunner(Runner):
         return "DeerFlow returned an empty response"
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
-        from contextlib import aclosing
-
-        try:
-            from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
-        except ModuleNotFoundError as exc:
-            if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
-                raise
-            outputs = None
-            iter_remote_inputs = None
-        else:
-            outputs = RemoteOutputs.for_run(ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True)
-        events = self._run(ctx, outputs, iter_remote_inputs)
-        outgoing = outputs.finish(ctx, events, error_prefix="deerflow") if outputs is not None else events
-        async with aclosing(events), aclosing(outgoing):
-            async for result in outgoing:
-                yield result
-
-    async def _run(self, ctx: RunnerContext, outputs, iter_remote_inputs) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run the DeerFlow LangGraph agent."""
         try:
             config = self._validate_config(ctx)
@@ -402,6 +386,9 @@ class DefaultRunner(Runner):
             )
             return
 
+        outputs = remote_outputs(
+            ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True, error_prefix="deerflow"
+        )
         client = AsyncDeerFlowClient(
             api_base=config["api_base"],
             api_key=config["api_key"],
@@ -411,7 +398,7 @@ class DefaultRunner(Runner):
         try:
             thread_id, _created = await self._ensure_thread_id(ctx, client, config["timeout"])
             prompt = ctx.get_provider_input().text or "continue"
-            if iter_remote_inputs is not None and ctx.input.attachments:
+            if ctx.input.attachments:
                 files = [
                     {"ref": item.ref, "path": await client.upload_input(thread_id, item, config["timeout"])}
                     async for item in iter_remote_inputs(ctx)

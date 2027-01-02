@@ -1311,6 +1311,8 @@ export type WorkflowStepType =
   | 'send'
   | 'http'
   | 'handoff'
+  | 'dispatch_agent'
+  | 'agent_receipt'
   | 'knowledge'
   | 'tts'
   | 'asr'

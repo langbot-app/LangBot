@@ -35,7 +35,34 @@ The existing file upload and Runner `file_id` APIs retain their contracts. No ex
 
 `artifact.read_content` accepts `mode`, `offset`, `max_chars`, `page_start` and `page_end` and returns structured content elements. MCP `read_artifact_content` maps them to native text/image/embedded-PDF blocks without placing encoded bytes into a text result. Both use the same authorized reader as execution attachment reads.
 
+## Runner file exchange
+
+`RunInputs` and `RunOutputs` belong to a single invocation. A transfer adapter supplies
+a current-source check when its lifetime is shorter than the invocation. Only the Box
+adapter interprets session generations, paths and sandbox quota diagnostics. A file
+read requires `run_outputs` or `output_read`, which the Host can issue separately for
+inspection. Read permission alone grants no upload, reply or publication.
+
+For a new Runner, use `ctx.files.inputs()` to read authorized files and
+`await ctx.files.add(name, content, mime_type=...)` to select a final result.
+The SDK handles successful termination, including coroutine completion, through the
+same delivery helper as service adapters. Failed or cancelled runs discard buffered
+file completions. Explicit APIs remain available for Runners that own delivery timing.
+Do not select a file for both paths. No directory is scanned.
+
+Core validates a direct reply against the original target and checks the active
+run lease at adapter handoff. Policy suppression or replacement of selected media
+returns a denial without consuming handles. A confirmed call records submission
+on the original registry even if the Query has advanced. An exception after handoff
+marks the selection unconfirmed and blocks a repeat send of those handles in this
+invocation. This registry does not survive process loss. Chat queues files for its
+message path and private publication checks the producer policy at commit.
+
 ## Agent attachment reads
+
+For both primary bot routes and pipeline Queries, the Host pins the admitted media list after applying the message policy. An empty selection is authoritative. A text edit preserves those file references. File or image content supplied by a hook must also enter file admission. Regular steering cannot append that content to an old run. A waiting interaction still has its own delivery path. Event-only consumers create an independent input registry.
+
+The Runner's `RunContext` owns the files and closes access before teardown. Neither file access nor planning a destination requires a `BoxContext`. A sandbox can import the same snapshot and register selected outputs while its binding is current. See [Box lifecycle](box-lifecycle.md). Plugin reads use `input_attachment_actions`. Registration, output reads and publication use `output_file_actions`. Box binding and the transfer of selected inputs or outputs use `box_actions`. The execution machine and SDK see the same grants. The Host checks live publication and delivery permissions separately.
 
 Inbound platform inputs render text markers and attachment metadata only, independently of model vision support. `RunInputs.prepare` registers the original components. The media conversion in `input_media.prepare_input_files` also registers attachments found only in event contents before replacing those contents with markers. Runner descriptors contain no inline bytes, Host paths or source URLs. No eager download is introduced. The existing raw `read_input_attachment` API and new structured `read_input_attachment_content` operation share the frozen `input_attachments` run grant, plugin installation identity and live run checks.
 

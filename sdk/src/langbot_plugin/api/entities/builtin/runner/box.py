@@ -8,6 +8,7 @@ from typing import Any
 import pydantic
 
 from .errors import AgentAPIError, AgentAPIException
+from .files import RunFile
 
 
 EXPORT_ERROR_PREFIX = "LANGBOT_EXPORT_V1:"
@@ -101,18 +102,8 @@ class RunBoxFiles(pydantic.BaseModel):
             return self._binding
 
 
-class BoxFile(pydantic.BaseModel):
-    id: str
-    name: str
-    type: str
-    size: int
-    path: str | None = None
-    warning: str | None = None
-    artifact_id: str | None = None
-    mime_type: str | None = None
-    digest: str | None = None
-    lifecycle: str | None = None
-    expires_at: str | None = None
+# Preserve the public import used by plugins that handle sandbox transfers.
+BoxFile = RunFile
 
 
 class BoxAcquireRequest(pydantic.BaseModel):

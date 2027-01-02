@@ -177,7 +177,7 @@ def build_user_message(
 
 
 def render_attachment_references(
-    input_attachments: list[typing.Any] | None, box_files: typing.Any = None, *, offset: int = 0
+    input_attachments: list[typing.Any] | None, box_files: typing.Any = None, *, offset: int = 0, paged: bool = False
 ) -> str:
     """Render current-event attachments as bounded model-facing references."""
     if not input_attachments:
@@ -213,7 +213,7 @@ def render_attachment_references(
         omitted = len(input_attachments) - offset - len(rendered_attachments)
         if omitted:
             payload["omitted_count"] = omitted
-            if box_files is not None:
+            if paged or box_files is not None:
                 payload["next_offset"] = offset + len(rendered_attachments)
                 payload["more"] = "Call list_input_attachments with next_offset to see the next page."
         text = json.dumps(payload, ensure_ascii=False, default=str)
@@ -221,16 +221,20 @@ def render_attachment_references(
             return text
         payload["truncated"] = True
         if len(rendered_attachments) == 1:
-            # Escaped metadata can exceed a whole page. Keep one complete destination
-            # so that next_offset always advances, even for an oversized opaque ref.
+            # Never shorten an opaque key, drop the continuation or stall on one
+            # oversized entry. Prefer the full ref if only one identifier fits.
             item = rendered_attachments[0]
-            compact = {key: item[key] for key in ("ref", "sandbox_path", "ref_omitted") if key in item}
-            rendered_attachments[0] = compact
-            text = json.dumps(payload, ensure_ascii=False, default=str)
-            if len(text) <= MAX_ATTACHMENT_REFERENCE_CHARS:
-                return text
-            compact.pop("ref", None)
-            compact["ref_omitted"] = True
+            for keys in (("ref", "sandbox_path"), ("ref",), ("sandbox_path",)):
+                compact = {key: item[key] for key in keys if key in item}
+                if not compact:
+                    continue
+                if "ref" not in compact:
+                    compact["ref_omitted"] = True
+                rendered_attachments[0] = compact
+                text = json.dumps(payload, ensure_ascii=False, default=str)
+                if len(text) <= MAX_ATTACHMENT_REFERENCE_CHARS:
+                    return text
+            rendered_attachments[0] = {"ref_omitted": True}
             return json.dumps(payload, ensure_ascii=False, default=str)
         rendered_attachments.pop()
 
@@ -293,9 +297,9 @@ def _safe_attachment_reference(attachment: typing.Any, box_files: typing.Any = N
         value = data[source_key]
         if value is None:
             continue
-        if source_key == "ref" and box_files is not None and isinstance(value, str):
+        if source_key == "ref" and isinstance(value, str):
             # An opaque lookup key must never be shortened like display metadata.
-            if path := box_files.inputs.get(value):
+            if box_files is not None and (path := box_files.inputs.get(value)):
                 safe["sandbox_path"] = path
             if len(value) <= MAX_ATTACHMENT_REFERENCE_CHARS:
                 safe["ref"] = value

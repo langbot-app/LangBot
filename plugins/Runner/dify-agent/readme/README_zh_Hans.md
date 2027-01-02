@@ -10,6 +10,8 @@ Dify Agent 将 Dify 的 Chat、Agent、Chatflow 或 Workflow 应用接入 LangBo
 
 Dify 聊天或 Agent 应用可通过助手的文件事件把文档、图片发回原会话，工作流可在成功的结束输出中返回 Dify 文件对象。Runner 在服务成功完成后，使用本次运行的权限登记和投递文件。聊天文本里的链接和用户上传的输入文件不会因此被当成结果。下载支持配置的 Dify 端点同源的签名路径 `/files/tools/<id>.<ext>`、`/files/<id>/file-preview` 和 `image-preview`，不附带 Dify API key，也不跟随重定向。设置 `output-files-enabled=false` 可关闭回传。默认的 `response-mode=streaming` 使用 SSE；需要服务直接返回最终 JSON（含明确的输出文件记录）时可选 `blocking`。若最终 JSON 只给出消息 ID，Runner 会从该用户和会话最近 20 条消息中核对同一 ID 的文件记录。
 
+私有任务没有聊天回复目标时，只有本次运行获准发布，且配置了 `publication-filenames`，才会向 Host 指定的调用方发布文件。每行填写一个完整文件名，例如 `summary.xlsx`。仅匹配 Dify 结构化结果中明确返回的文件名，成功结束后发布。留空不发布。普通聊天回传保持原有行为。请配套升级 Core 和 SDK。
+
 ## 运行器 ID
 
 `plugin:langbot-team/DifyAgent/default`
@@ -29,6 +31,8 @@ Dify 聊天或 Agent 应用可通过助手的文件事件把文档、图片发�
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
+| `output-files-enabled` | `boolean` | 否 | `true` | 允许本运行器输出文件 |
+| `publication-filenames` | `text` | 否 | 空 | 每行一个私有任务要发布的 Dify 输出文件名 |
 | `base-url` | `string` | 是 | `https://api.dify.ai/v1` | Dify Service API 地址，通常保留 `/v1` |
 | `advanced-settings` | `boolean` | 否 | `false` | 展开提示词和超时调优选项 |
 | `base-prompt` | `text` | 是 | 文件处理提示词 | 加在 LangBot 输入前的指令 |

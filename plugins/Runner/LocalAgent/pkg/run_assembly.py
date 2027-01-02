@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
@@ -11,6 +12,7 @@ from langbot_plugin.api.entities.builtin.runner import RunnerContext
 from pkg.agent_core import AgentLoop, LangBotContextHooks, LangBotModelAdapter, LangBotToolExecutor
 from pkg.agent_core.langbot import LangBotSteeringPuller
 from pkg.agent_core.loop import RunUsage
+from pkg.agent_core.types import NonRetryableToolError
 from pkg.box import SANDBOX_TOOLS, LocalAgentBox
 from pkg.config import (
     get_max_tool_iterations,
@@ -27,6 +29,7 @@ from pkg.context_pipeline import (
     HostContextTokenCounter,
     LLMContextSummarizer,
 )
+from pkg.messages import render_attachment_references
 from pkg.model_calling import build_llm_tools
 from pkg.workspace_tools import WorkspaceToolsManager
 
@@ -38,6 +41,35 @@ NO_AUTHORIZED_MODEL_MESSAGE = (
 
 class NoAuthorizedModelError(Exception):
     """Raised when no configured model is available for this run."""
+
+
+def _attachment_pages(ctx: RunnerContext, box_files) -> tuple[str | None, LLMTool | None]:
+    """Page current-turn metadata locally. A file plan only adds optional destinations."""
+    attachments = ctx.input.attachments
+    if not attachments or (box_files is None and not ctx.context.available_apis.input_attachments):
+        return None, None
+    first = render_attachment_references(attachments, box_files, paged=True)
+    if "next_offset" not in json.loads(first):
+        return first, None
+
+    async def list_input_attachments(next_offset):
+        if type(next_offset) is not int or not 0 <= next_offset < len(attachments):
+            raise ValueError("Invalid input attachment offset")
+        return json.loads(render_attachment_references(attachments, box_files, offset=next_offset, paged=True))
+
+    description = "List the next page of current input references without reading file contents or opening a Box."
+    return first, LLMTool(
+        name="list_input_attachments",
+        human_desc=description,
+        description=description,
+        parameters={
+            "type": "object",
+            "properties": {"next_offset": {"type": "integer", "minimum": 0}},
+            "required": ["next_offset"],
+            "additionalProperties": False,
+        },
+        func=list_input_attachments,
+    )
 
 
 class AgentRunAssembler:
@@ -59,14 +91,22 @@ class AgentRunAssembler:
             allowed_tools -= SANDBOX_TOOLS
         box_tools = box.tool_names if box else set()
         allowed_tools.difference_update(box_tools)
+        references, pager = _attachment_pages(self.ctx, box.files if box else None)
+        if pager:
+            allowed_tools.discard(pager.name)
         input_tools = AgentRunExternalTools(self.api, self.ctx)
-        readers = [
+        # A sandbox installation grants the SDK read access for possible exports.
+        # Without a selected sandbox tool it cannot produce a handle in this loop.
+        caps = self.ctx.context.available_apis
+        sandbox_only = caps.box and not caps.run_outputs
+        file_tools = [
             tool
             for tool in input_tools.mcp_tools()
-            if tool["name"] == "langbot_read_input_attachment"
-            or (tool["name"] == "langbot_read_run_file" and box is not None)
+            if tool["name"] in {"langbot_read_input_attachment", "langbot_commit_run_files"}
+            or (tool["name"] == "langbot_read_run_file" and (box is not None or not sandbox_only))
+            or (tool["name"] == "langbot_reply_files" and not self.ctx.delivery.automatic_reply)
         ]
-        allowed_tools.difference_update(tool["name"] for tool in readers)
+        allowed_tools.difference_update(tool["name"] for tool in file_tools)
 
         max_tool_iterations = get_max_tool_iterations(self.ctx.config)
         max_tool_result_chars = get_max_tool_result_chars(self.ctx.config)
@@ -79,26 +119,37 @@ class AgentRunAssembler:
         tools.extend(workspace_manager.tools)
         all_allowed_tools = allowed_tools | workspace_manager._tool_names
         local_tools = {}
+        if pager:
+            tools.append(pager)
+            all_allowed_tools.add(pager.name)
+            local_tools[pager.name] = pager.func
 
-        def reader(name):
-            async def read(**arguments):
-                return await input_tools.call_tool(name, arguments)
+        def file_handler(name):
+            async def invoke(**arguments):
+                try:
+                    return await input_tools.call_tool(name, arguments)
+                except Exception as exc:
+                    if name in {"langbot_reply_files", "langbot_commit_run_files"}:
+                        raise NonRetryableToolError(
+                            "File delivery or publication was not confirmed. Check the run receipt before retrying."
+                        ) from exc
+                    raise
 
-            return read
+            return invoke
 
-        for spec in readers:
-            read = reader(spec["name"])
+        for spec in file_tools:
+            invoke = file_handler(spec["name"])
             tools.append(
                 LLMTool(
                     name=spec["name"],
                     human_desc=spec["description"],
                     description=spec["description"],
                     parameters=spec["inputSchema"],
-                    func=read,
+                    func=invoke,
                 )
             )
             all_allowed_tools.add(spec["name"])
-            local_tools[spec["name"]] = read
+            local_tools[spec["name"]] = invoke
 
         tool_executor = LangBotToolExecutor(
             self.api,
@@ -133,7 +184,7 @@ class AgentRunAssembler:
             self.ctx,
             budget=primary.budget,
             workspace_manager=workspace_manager,
-            attachment_references=box.references if box else None,
+            attachment_references=references,
         )
         initial_frame = await source.load_frame()
 

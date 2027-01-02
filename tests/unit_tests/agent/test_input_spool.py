@@ -13,12 +13,38 @@ from unittest.mock import AsyncMock
 import pytest
 
 from langbot.pkg.agent.runner.run_inputs import InputGrant
-from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, run_context
 from langbot.pkg.api.context import ExecutionContext
 from langbot.pkg.agent.runner import input_spool, run_inputs
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.runtime.io.handler import ActionResponse
+
+
+def test_run_file_services_do_not_import_a_sandbox():
+    """All execution backends share these modules, even without a sandbox."""
+    import ast
+    import inspect
+
+    from langbot.pkg.agent.runner import errors, input_media, output_files, runtime_files, runtime_results
+    from langbot.pkg.plugin import input_attachment_actions, output_file_actions
+
+    for module in (
+        errors,
+        input_media,
+        input_spool,
+        run_inputs,
+        output_files,
+        runtime_files,
+        runtime_results,
+        input_attachment_actions,
+        output_file_actions,
+    ):
+        for node in ast.walk(ast.parse(inspect.getsource(module))):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                prefix = node.module or '' if isinstance(node, ast.ImportFrom) else ''
+                for alias in node.names:
+                    assert 'box' not in f'{prefix}.{alias.name}'.split('.'), (module.__name__, ast.unparse(node))
 
 
 class _Adapter:
@@ -313,7 +339,7 @@ async def test_reused_query_starts_each_run_with_an_open_spool(make):
     adapter = _Adapter(5)
     read, query = make(adapter)
     for run_id in ('first', 'second'):
-        run = BoxRunContext.start(query, None, _CONTEXT, {})
+        run = RunContext.start(query, None, _CONTEXT)
         run.activate(run_id)
         result = await read(run_id=run_id, offset=0)
         assert result.code == 0, result.message
@@ -332,7 +358,7 @@ async def test_reused_query_starts_each_run_with_a_fresh_budget(make, monkeypatc
     monkeypatch.setattr(input_media, 'MAX_RUN_READ_BYTES', 5)
     read, query = make(component=platform_message.File(name='a.txt', base64='aGVsbG8='))
     for run_id in ('first', 'second'):
-        run = BoxRunContext.start(query, run_id, _CONTEXT, {})
+        run = RunContext.start(query, run_id, _CONTEXT)
         assert (await read(run_id=run_id)).code == 0
         assert 'budget' in (await read(run_id=run_id)).message
         run.release()
@@ -347,7 +373,7 @@ async def test_reused_query_ref_never_reads_the_previous_run_artifact(make, monk
     )
     render, query = make(component=platform_message.File(name='a.txt', base64='aGVsbG8='), render=True, service=service)
     for run_id in ('first', 'second'):
-        run = BoxRunContext.start(query, run_id, _CONTEXT, {})
+        run = RunContext.start(query, run_id, _CONTEXT)
         assert (await render(run_id=run_id)).code == 0
         run.release()
     assert [call.args[0].trigger_principal.run_id for call in create.await_args_list] == ['first', 'second']
@@ -368,11 +394,11 @@ async def test_late_read_does_not_charge_a_new_run_or_return_old_content(make, m
     monkeypatch.setattr(input_media, 'read_component_bytes', delayed)
     monkeypatch.setattr(input_media, 'MAX_RUN_READ_BYTES', 5)
     read, query = make()
-    first = BoxRunContext.start(query, 'first', _CONTEXT, {})
+    first = RunContext.start(query, 'first', _CONTEXT)
     pending = asyncio.create_task(read(run_id='first'))
     await asyncio.wait_for(arrived.wait(), 3)
     first.release()
-    second = BoxRunContext.start(query, None, _CONTEXT, {})
+    second = RunContext.start(query, None, _CONTEXT)
     resume.set()
     assert 'expired' in (await pending).message
     assert 'expired' in (await read(run_id='first')).message
@@ -387,13 +413,14 @@ async def test_reused_query_prepare_does_not_inherit_an_old_envelope_ref(make):
 
     read, query = make()
     for run_id, payload in [('first', b'old'), ('second', b'new')]:
-        state = BoxRunContext.start(query, None, _CONTEXT, {})
+        state = RunContext.start(query, None, _CONTEXT)
         attachment = InputAttachment(ref='doc', type='file', content=base64.b64encode(payload).decode())
         run_context(query).inputs.prepare(query, AgentInput(text='read', attachments=[attachment]))
         assert 'expired' in (await read(run_id=run_id, ref='doc')).message
         state.activate(run_id)
         result = await read(run_id=run_id, ref='doc')
         assert base64.b64decode(result.data['content']) == payload
+        assert state.box is None
         state.release()
 
 
@@ -413,11 +440,11 @@ async def test_late_asset_receipt_cannot_populate_the_next_run(make, monkeypatch
         render=True,
         service=SimpleNamespace(create_run_input=create),
     )
-    first = BoxRunContext.start(query, 'first', _CONTEXT, {})
+    first = RunContext.start(query, 'first', _CONTEXT)
     task = asyncio.create_task(render(run_id='first'))
     await asyncio.wait_for(arrived.wait(), 3)
     first.release()
-    second = BoxRunContext.start(query, 'second', _CONTEXT, {})
+    second = RunContext.start(query, 'second', _CONTEXT)
     resume.set()
     assert 'expired' in (await task).message
     assert not first.inputs.entries and not second.inputs.entries
@@ -556,11 +583,11 @@ async def test_same_query_cannot_reuse_snapshot_after_context_changes(make):
     read, query = make(_Adapter(5))
     query._execution_context = _CONTEXT
     assert (await read()).code == 0
-    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.agent.runner.errors import RunValidationError
 
     try:
         query._execution_context = ExecutionContext('instance', 'other', 1)
-        with pytest.raises(BoxValidationError, match='active execution context'):
+        with pytest.raises(RunValidationError, match='active execution context'):
             await read()
     finally:
         query._execution_context = _CONTEXT
@@ -625,7 +652,7 @@ async def test_standalone_inputs_need_only_an_owner_and_a_source():
         assert data == b'x'
         with pytest.raises(input_spool.SpoolError, match='expired'):
             await current.read(None, query, 'stale', None, 'doc')
-        assert not hasattr(query, '_box_run')
+        assert not hasattr(query, '_run_context')
     finally:
         current.close()
     assert current.drained.is_set()
@@ -638,7 +665,7 @@ async def test_batch_drains_without_claiming_first_ref_or_charging_successor(mon
     service = SimpleNamespace()
     entered, resume = asyncio.Event(), asyncio.Event()
     query = SimpleNamespace(message_chain=platform_message.MessageChain([]))
-    run = BoxRunContext.start(query, 'old', _CONTEXT, {})
+    run = RunContext.start(query, 'old', _CONTEXT)
     run.inputs.grant = InputGrant(None, frozenset({'a', 'b'}))
     session = {'authorization': {'available_apis': {'input_attachments': True, 'input_attachment_batches': True}}}
     monkeypatch.setattr(
@@ -663,7 +690,7 @@ async def test_batch_drains_without_claiming_first_ref_or_charging_successor(mon
     assert not set(run.inputs._readers).intersection({'a', 'b'})
     run.release()
     assert not run.inputs.drained.is_set()
-    successor = BoxRunContext.start(query, 'new', _CONTEXT, {})
+    successor = RunContext.start(query, 'new', _CONTEXT)
     try:
         resume.set()
         result = await asyncio.wait_for(task, 3)
@@ -719,7 +746,7 @@ async def test_standalone_input_can_render_without_an_action_or_box():
     try:
         result = await inputs.read_content(ap, query, 'live', _CONTEXT, 'doc')
         assert result[0]['type'] == 'text' and json.loads(result[0]['text'])['text'] == 'x'
-        assert not hasattr(query, '_box_run')
+        assert not hasattr(query, '_run_context')
         assert inputs.read_bytes == 1 and inputs.content_read_bytes == len(result[0]['text'].encode())
         assert inputs.entries['doc'].materialized == 'temp'
         assert service.create_run_input.await_args.args[0] == _CONTEXT.for_run('live')

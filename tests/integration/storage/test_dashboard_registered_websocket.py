@@ -16,7 +16,7 @@ from quart.datastructures import FileStorage
 import yaml
 from langbot_plugin.api.entities.builtin.platform import events, message
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.api.http.controller.groups.pipelines.websocket_chat import WebSocketChatRouterGroup
 from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.core.app import Application

@@ -207,6 +207,20 @@ In `sdk/`:
 
 The Plugin Runtime supports stdio and WebSocket control transports. Direct local LangBot runs spawn the runtime over stdio on every OS, Windows included. Containerized/standalone deployments connect over WebSocket using `plugin.runtime_ws_url` and `--standalone-runtime`.
 
+## Runner files
+
+A third-party Runner can iterate `ctx.files.inputs()` and select final bytes with
+`await ctx.files.add(...)`. The SDK completes that selection on success. See the
+[working example](tests/e2e/utils/public_file_runner.py) and [file contract](dev-docs/architecture/artifacts.md).
+The Host binds the run and destination. Chat files travel with the completed message.
+Direct replies from plugins and lbctl share `agent/runner/runtime_files.reply_to_event`.
+Publication requires its own grant and a policy-selected recipient.
+
+Working directories stay with the executor. A Box can mount its durable workspace,
+an execution machine can reuse its session directory, and a remote service can
+operate without exposing a filesystem. Only selected inputs and outputs cross this
+boundary. The tenant Workspace remains the authorization scope.
+
 ## Box Runtime and Skills
 
 For lifecycle ownership, deployment and rollback, see [Box lifecycle](dev-docs/architecture/box-lifecycle.md).
@@ -219,17 +233,22 @@ during INIT and enforces physical capacity, process limits and filesystem bounda
 Runner plugins choose sandbox enablement, reuse-key interpolation, acquisition,
 binding, and explicit file import/export. The Host exposes authenticated resource
 APIs (`get_box_status`, `list_boxes`, `acquire_box`) and run-bound operations
-(`bind_box`, `import_box_attachments`, `export_box_files`, `reply_files`). Box Runtime
+(`bind_box`, `import_box_attachments`, `export_box_files`). Box Runtime
 owns backend lifecycle and atomically enforces capacity on acquisition. Reusing an existing
 Box is allowed when no additional capacity remains.
 
-One `BoxRunContext` holds the execution identity, Workspace selection, Box
-receipts, binding, turns, MCP sessions, attachment spools and output ownership. Runner, Agent and
-workflow invocations attach it to the current Query. Assistant passes the same
-context directly. Preparation claims the Query before the first asynchronous
-resource lookup. Each invocation owns its input references and read budgets.
-Closing rejects new work before cleanup locks are acquired.
-Release clears the references and allows another invocation to use that Query.
+The Host attaches one `agent.runner.run_context.RunContext` to the current Query.
+It owns the admitted sources, input snapshots, read budgets and output registry.
+The SDK and runtime gateway resolve the same invocation through
+`Query._run_context`. The assistant can pass the context directly. File reads,
+registration, delivery and path planning leave `RunContext.box` unset.
+The first sandbox request attaches a `box.binding.BoxContext`. Concurrent
+requests share initialization. The Host captures the private workspace owner
+at admission and pins the backend on first use, or earlier for selected MCP
+stdio sessions that require it. Imports and exports check the binding,
+session generation and directory quotas. Closing rejects new work before
+cleanup locks are acquired. Release detaches the Box and its credentials.
+A later invocation on the same Query receives fresh file handles and budgets.
 
 `BoxScope` identifies an owner. A binding stores one immutable `SessionHandle`
 for a specific incarnation. `ctx.open_box()` sends one run-scoped action to

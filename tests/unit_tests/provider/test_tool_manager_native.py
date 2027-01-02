@@ -11,7 +11,7 @@ import pytest
 
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 
-from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.agent.runner.run_context import RunContext, run_context
 from tests.utils.box import bind_run, make_binding
 from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
 from langbot_plugin.box import file_operations
@@ -309,7 +309,7 @@ def _make_query() -> SimpleNamespace:
         bot_uuid=None,
         pipeline_uuid=None,
         variables={},
-        _box_run=bind_run(BoxRunContext(), make_binding('run', 'box', {}, 'run')),
+        _run_context=bind_run(RunContext(), make_binding('run', 'box', {}, 'run')),
     )
 
 
@@ -905,7 +905,7 @@ async def test_workspace_admission_cannot_forward_tool_to_reused_query():
     query = _make_query()
 
     async def change_run(context):
-        object.__setattr__(query, '_box_run', run_context(_make_query()))
+        object.__setattr__(query, '_run_context', run_context(_make_query()))
 
     service = SimpleNamespace(require_workspace_sandbox=change_run, execute_file_operation=AsyncMock())
     loader = NativeToolLoader(SimpleNamespace(box_service=service, logger=Mock()))

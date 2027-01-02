@@ -11,6 +11,8 @@ import json
 import logging
 import typing
 
+from langbot_plugin.api.agent_tools.remote_outputs import iter_remote_inputs
+from langbot_plugin.api.agent_tools.run_files import remote_outputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, Message, MessageChunk, ToolCall
 from langbot_plugin.api.entities.builtin.runner import (
@@ -114,24 +116,6 @@ class DefaultRunner(Runner):
         return session_id, True
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
-        from contextlib import aclosing
-
-        try:
-            from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
-        except ModuleNotFoundError as exc:
-            if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
-                raise
-            outputs = None
-            iter_remote_inputs = None
-        else:
-            outputs = RemoteOutputs.for_run(ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True)
-        events = self._run(ctx, outputs, iter_remote_inputs)
-        outgoing = outputs.finish(ctx, events, error_prefix="weknora") if outputs is not None else events
-        async with aclosing(events), aclosing(outgoing):
-            async for result in outgoing:
-                yield result
-
-    async def _run(self, ctx: RunnerContext, outputs, iter_remote_inputs) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run the WeKnora app."""
         try:
             user_tag = self._get_user_tag(ctx)  # Validate identity before constructing any upstream client.
@@ -140,6 +124,9 @@ class DefaultRunner(Runner):
             yield RunnerResult.run_failed(ctx.run_id, error=e.message, code=e.code)
             return
 
+        outputs = remote_outputs(
+            ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True, error_prefix="weknora"
+        )
         client = AsyncWeKnoraClient(
             api_key=config["api_key"],
             base_url=config["base_url"],
@@ -149,7 +136,7 @@ class DefaultRunner(Runner):
             session_id, _created = await self._ensure_session_id(ctx, client, config["timeout"], user_tag)
             input_text = self._get_input_text(ctx, config["base_prompt"])
 
-            if iter_remote_inputs is not None and ctx.input.attachments:
+            if ctx.input.attachments:
                 files = {}
                 async for item in iter_remote_inputs(ctx):
                     encoded = base64.b64encode(item.content).decode("ascii")

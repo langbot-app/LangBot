@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from tests.e2e.utils.local_agent import (
     E2E_KB_UUID,
     E2E_TOOL_NAME,
@@ -787,6 +787,7 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(local_age
                 return scripted_tool_call(call_id='call-combo-alpha', query='alpha')
             if 'tool-result:beta' not in text:
                 return scripted_tool_call(call_id='call-combo-beta', query='beta')
+            assert 'langbot_read_run_file' not in {tool.name for tool in kwargs['funcs']}
             assert 'RAG_SENTINEL Local Agent retrieved this deterministic chunk.' in text
             assert 'SUMMARY_COMBO compacted older history' in text
             assert 'tool-result:alpha' in text
@@ -980,7 +981,7 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                 assert result['ok'] and result['stdout'] == 'unrelated'
                 assert not binding.imported and not binding.import_scopes
                 return result
-            source = run_context(query).file_plan.inputs['att-1']
+            source = run_context(query).ensure_box().file_plan.inputs['att-1']
             outbox = f'/workspace/outbox/{binding.io_scope}'
             self.outboxes.append(outbox)
             self.calls_by_run[binding.run_id] = self.calls_by_run.get(binding.run_id, 0) + 1
@@ -1026,12 +1027,13 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
         export_calls = []
 
         async def observed_collect(query, paths):
-            export_calls.append(run_context(query).binding.run_id)
-            if scenario == 'cancelled' and export_calls.count(run_context(query).binding.run_id) == 2:
+            run_id = binding_for(query).run_id
+            export_calls.append(run_id)
+            if scenario == 'cancelled' and export_calls.count(run_id) == 2:
                 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 
                 row = await RunLedgerStore(ap.persistence_mgr.get_db_engine()).request_cancel(
-                    run_id=run_context(query).binding.run_id,
+                    run_id=run_id,
                     status_reason='cancel during export recovery',
                 )
                 assert row is not None

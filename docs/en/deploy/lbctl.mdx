@@ -67,7 +67,34 @@ Keep the daemon running and select `runtime:desk/opencode` in the Agent or Chat 
 
 The child gets a short-lived run credential and can discover its commands with `lbctl run --help`. Choose a trusted machine and a dedicated OS account. The local program retains that account's filesystem access and receives any configured remote MCP settings. Disconnecting revokes the current run credentials. Existing Python Runners remain available.
 
-For tasks that need a durable result, check `lbctl run resources list -o json`. If `output_commit` is true and the task asks for publication, register the file with `lbctl run output upload report.pdf --upload-id report -o json`, then run `lbctl run output commit FILE_ID` with the returned file ID. Core checks the configured recipient and current authorization again. Uploading creates a temporary file. Sending it with `lbctl run reply files FILE_ID` only delivers it to the original chat.
+### Using resources during a run
+
+On the execution machine, check the installed commands with `lbctl schema --command run -o json`. Older lbctl builds can still preload attachments by default. If `run.tool.describe`, `run.workspace.describe` or `run.result.read` is missing, upgrade Core and lbctl together and reconnect the runtime. Core supplies verified instructions for scheduled or delegated tasks together with the current turn's references. You do not need to create a user message for these tasks.
+
+The Agent runs the following commands inside the active run. Check `lbctl run resources list -o json` for the actual grants. Replace the example names and references with those returned for this run.
+
+```sh
+lbctl run tool describe --json '{"name":"TOOL"}'
+lbctl run workspace describe --json '{"operation_id":"OPERATION"}'
+lbctl run knowledge search --json '{"kb_id":"KB","query":"commission rules","top_k":5}'
+```
+
+The first two commands inspect input schemas without invoking the operation. Read `data.parameters` for tools and `data.input_schema` for Workspace operations. Use `knowledge search` to search directly and `knowledge read` for passages. To expose the read-only `knowledge` tool, select knowledge bases and turn on `knowledge-tool-enabled` in the Runner settings (off by default). If the tool is listed, try `lbctl run tool call --json '{"name":"knowledge","arguments":{"action":"search","query_text":"commission rules"}}'`. Use one path per search. Document edits require a separate grant and a matching document version.
+
+**Download attachments on demand.** The Agent or Chat pipeline setting `on-demand-inputs` defaults to off. When enabled, the program receives references, metadata and suggested destinations in a temporary inbox. For a selected attachment, pass `ref` and `dest` as separate arguments to `lbctl run input read REF --dest DEST`. If the machine does not advertise `input_on_demand`, Core rejects the run without preloading files. The runtime removes the inbox when the run ends. Copies saved in the project remain under local control.
+
+**Read a large result.** If `tool call` or `workspace call` returns `data.truncated` and `data.result_ref`, run `lbctl run result read --json '{"result_ref":"REF","offset":0,"limit":8192}'` within the same run. Append each page's `data.text`, following `data.next_offset` until it is `null`, then parse the complete JSON. Offsets and limits count characters. The default page size is 8192 and the maximum is 16384. If there is no reference, inspect `data.reason` and any preview. Never repeat an operation to retrieve the rest of its response.
+
+### Replying to a chat or publishing to the caller
+
+Check the run grants first. If the task requires file delivery and the destination is authorized, use `lbctl run output upload report.pdf --upload-id report -o json` to register a temporary file. Use `data.file.id` from the receipt as `FILE_ID` below. A `result_ref` cannot be used for delivery.
+
+| Grant | Action and receipt |
+| --- | --- |
+| `output_reply` is true | `lbctl run reply files FILE_ID` replies to the original conversation. A Chat pipeline reports `queued` until the file is attached to the completed message. |
+| `output_commit` is true | Only when explicitly asked to publish, use `lbctl run output commit FILE_ID` for the recipient selected by Core. A private assignment without a chat destination can have this grant alone. Publication sends no chat message. |
+
+Reply and publication are independent. Core rechecks authorization. If neither is granted, return text only. Retry uploads with the same ID only for identical names, MIME types and bytes. Check the original conversation before retrying an uncertain delivery.
 
 ### Existing plugin connections
 

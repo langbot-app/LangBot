@@ -719,6 +719,7 @@ EXECUTION_OPERATIONS = (
         _output('ExecutionRegisterRunOutputOutput', file=(Object, ...)),
         'run',
         True,
+        error_details=_agent_api_error,
     ),
     ExecutionOperation(
         'read_run_file',

@@ -5873,6 +5873,8 @@ const zhHant = {
     issueCount: '{{count}} 個問題',
     issueCountHint: '有問題的步驟在畫布上標紅了，修正後工作流才能執行。',
     steps: {
+      dispatch_agent: '派發 Agent 任務',
+      agent_receipt: 'Agent 任務回執',
       start: '起點',
       llm: '單次模型呼叫',
       classify: '問題分類',
@@ -5903,6 +5905,8 @@ const zhHant = {
       convert: '訊息轉換',
     },
     stepDesc: {
+      dispatch_agent: '將任務交給已儲存的 Agent，繼續執行後續步驟',
+      agent_receipt: '查詢、等待或取消已派發的任務',
       start: '這條流程什麼時候執行',
       llm: '一段提示詞，一個回答，不用工具',
       classify: '依使用者意圖走不同分支',
@@ -5973,6 +5977,10 @@ const zhHant = {
       noTarget: '未選擇處理器',
     },
     outputs: {
+      request_id: '請求 ID',
+      run_id: 'Agent 執行 ID',
+      output_artifact_ids: '已發佈檔案 ID',
+      delivery: '檔案傳送結果',
       text: '文字',
       sender_name: '傳送者暱稱',
       sender_id: '傳送者 ID',
@@ -6016,6 +6024,11 @@ const zhHant = {
       id: '列 ID',
     },
     issues: {
+      dispatch_message_only: '只有直接路由到此工作流的訊息可派發任務。',
+      invalid_delegation:
+        '請填寫固定 ID 和完整檔名，不可使用範本、路徑、萬用字元或重複項目。',
+      invalid_dispatch_source:
+        '請選擇在所有到達這裡的路徑上都會執行的派發步驟。',
       start_missing: '缺少開始步驟',
       not_tree: '步驟之間的連接有循環或重複',
       branch_unknown: '連到了已不存在的分支',
@@ -6745,6 +6758,36 @@ const zhHant = {
       fieldsHint:
         '選填。填了之後，後面的步驟能分別拿到每一項，回答不會發給使用者',
       more: 'Agent 的更多設定',
+    },
+    delegation: {
+      recentChats: '選擇最近對話',
+      choosePeople: '選擇使用者',
+      manualIds: '手動填寫 ID',
+      recent: '從最近對話選擇',
+      chooseBot: '請先選擇機器人，查看它的最近對話。',
+      privateOnly: '只有這位使用者可在選定的私人對話中發起任務。',
+      membersHint:
+        '只有選定的使用者可在這些對話中發起任務。群組成員沒有近期私訊紀錄時，可手動填寫平台使用者 ID。',
+      emptyHint: '沒有符合的項目。關閉清單後可手動填寫 ID。',
+      chatHint: '群組對話填寫平台群組 ID，私人對話填寫對方的平台使用者 ID。',
+      senderHint:
+        '填寫所選機器人收到訊息時的傳送者 ID，每行一個。請勿填寫暱稱。',
+      batch: '批次貼上',
+      rows: '逐筆編輯',
+      publication: '如需回覆檔案，請將目標 Agent 的檔案發佈對象設為目前帳號。',
+      approval:
+        '儲存後，指定傳送者可在允許的對話中透過該機器人呼叫此 Agent。測試執行僅模擬派發。',
+      allowed_chats: '允許的對話',
+      allowed_senders: '允許的傳送者 ID',
+      input_files: '傳給 Agent 的檔名',
+      reply_files: '回覆原對話的已發佈檔名',
+      filesHint: '每行填寫一個完整檔名。留空則不選擇檔案。',
+      ttl: '時限（1–3600 秒）',
+      source: '選擇先前的派發步驟',
+      action: '操作',
+      wait: '等待任務完成',
+      check: '查詢目前狀態',
+      cancel: '要求取消任務',
     },
     call: {
       target: '用哪一個',
