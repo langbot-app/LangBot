@@ -14,6 +14,8 @@ from .image_urls import OneBotImageURLs
 
 
 class OneBotConnection:
+    PLACEMENT_POLL_INTERVAL: float = 5.0
+
     def __init__(self, send, receive, close, on_event, validate, *, self_id='', timeout=30, placement_probe_slots=None):
         self.send = send
         self.receive = receive
@@ -82,7 +84,7 @@ class OneBotConnection:
 
     async def _watch_placement(self):
         while True:
-            await asyncio.sleep(5)
+            await asyncio.sleep(self.PLACEMENT_POLL_INTERVAL)
             async with self.placement_probe_slots or contextlib.nullcontext():
                 await self.validate()
 
