@@ -14,6 +14,8 @@ from langbot_plugin.api.entities.builtin.platform import message as pm
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
 _MAX_REDIRECT_HOPS = 5
 MEDIA_TYPES = (pm.Image, pm.File, pm.Voice)
+# Slack truncates longer text: https://docs.slack.dev/reference/methods/chat.postMessage/#truncating-content
+MAX_TEXT_LENGTH = 40_000
 
 
 async def download_media(url: str, token: str = '') -> tuple[bytes, str]:
@@ -92,6 +94,24 @@ def _image_mime(data: bytes) -> str:
         return Image.MIME.get(picture.format, 'application/octet-stream')
 
 
+def _split_text(text: str) -> list[str]:
+    """Split text that Slack would truncate, after a line break or a space if there is one nearby."""
+    chunks = []
+    while len(text) > MAX_TEXT_LENGTH:
+        cut = MAX_TEXT_LENGTH
+        for separator in '\n ':
+            found = text.rfind(separator, MAX_TEXT_LENGTH // 2, MAX_TEXT_LENGTH)
+            if found != -1:
+                cut = found + 1
+                break
+        chunks.append(text[:cut])
+        text = text[cut:]
+    # Slack refuses a blank message, so do not send only the line breaks that are left.
+    if text.strip() or not chunks:
+        chunks.append(text)
+    return chunks
+
+
 async def send_chain(
     bot, target_type: str, target_id: str, chain: pm.MessageChain, thread_ts: str | None = None
 ) -> dict:
@@ -121,15 +141,15 @@ async def send_chain(
             return
         text = await SlackMessageConverter.yiri2target(pm.MessageChain(list(pending)))
         pending.clear()
-        if text:
+        for part in _split_text(text) if text else ():
             if thread_ts:
                 response = await bot.client.chat_postMessage(
-                    channel=await resolve_channel(), text=text, thread_ts=thread_ts
+                    channel=await resolve_channel(), text=part, thread_ts=thread_ts
                 )
                 responses.append(response.data if hasattr(response, 'data') else response)
             else:
                 method = bot.send_message_to_one if target_type == 'person' else bot.send_message_to_channel
-                responses.append(await method(text, target_id))
+                responses.append(await method(part, target_id))
 
     for component in chain:
         if isinstance(component, MEDIA_TYPES):
