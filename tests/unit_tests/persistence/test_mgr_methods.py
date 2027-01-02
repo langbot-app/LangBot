@@ -1,156 +1,180 @@
-"""Unit tests for persistence manager methods.
-
-Tests cover:
-- execute_async() with mock database
-- get_db_engine() with mock database manager
-"""
+"""Behavioral unit tests for PersistenceManager against real SQLite."""
 
 from __future__ import annotations
 
+import datetime
+from types import SimpleNamespace
+
 import pytest
-from unittest.mock import Mock, AsyncMock, MagicMock
-from importlib import import_module
 import sqlalchemy
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.orm import declarative_base
+
+from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+from langbot.pkg.persistence.tenant_uow import TransactionRollbackOnlyError, TenantScopeRequiredError
 
 
-def get_persistence_module():
-    """Lazy import to avoid circular import issues."""
-    return import_module('langbot.pkg.persistence.mgr')
+class _SilentLogger:
+    def debug(self, *_args, **_kwargs) -> None:
+        pass
+
+    def info(self, *_args, **_kwargs) -> None:
+        pass
+
+    def warning(self, *_args, **_kwargs) -> None:
+        pass
+
+    def error(self, *_args, **_kwargs) -> None:
+        pass
 
 
-class TestExecuteAsync:
-    """Tests for execute_async method."""
-
-    @pytest.mark.asyncio
-    async def test_execute_async_calls_engine_execute(self):
-        """Test that execute_async calls engine execute."""
-        persistence = get_persistence_module()
-
-        mock_app = Mock()
-        mock_app.persistence_mgr = None
-
-        mgr = persistence.PersistenceManager(mock_app)
-
-        # Mock database manager with async engine
-        mock_engine = MagicMock()
-        mock_conn = AsyncMock()
-        mock_conn.execute = AsyncMock(return_value=Mock())
-        mock_conn.commit = AsyncMock()
-
-        # Setup the async context manager
-        async_cm = AsyncMock()
-        async_cm.__aenter__ = AsyncMock(return_value=mock_conn)
-        async_cm.__aexit__ = AsyncMock(return_value=None)
-        mock_engine.connect = Mock(return_value=async_cm)
-
-        mock_db = Mock()
-        mock_db.get_engine = Mock(return_value=mock_engine)
-        mgr.db = mock_db
-
-        # Execute a simple select
-        await mgr.execute_async(sqlalchemy.select(1))
-
-        mock_conn.execute.assert_awaited_once()
-        mock_conn.commit.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_execute_async_returns_result(self):
-        """Test that execute_async returns the result from execute.
-
-        NOTE: This test verifies the return value chain - that the result
-        from conn.execute() is properly returned by execute_async().
-        The mock verifies the value propagation, not the SQL execution.
-        For real SQL execution tests, see integration tests.
-        """
-        persistence = get_persistence_module()
-
-        mock_app = Mock()
-        mgr = persistence.PersistenceManager(mock_app)
-
-        # Create a mock result with actual attributes to simulate real result
-        mock_result = Mock(name='query_result')
-        mock_result.scalar = Mock(return_value=1)  # Simulate scalar() method
-        mock_result.scalars = Mock()  # Simulate scalars() method
-
-        mock_engine = MagicMock()
-        mock_conn = AsyncMock()
-        mock_conn.execute = AsyncMock(return_value=mock_result)
-        mock_conn.commit = AsyncMock()
-
-        async_cm = AsyncMock()
-        async_cm.__aenter__ = AsyncMock(return_value=mock_conn)
-        async_cm.__aexit__ = AsyncMock(return_value=None)
-        mock_engine.connect = Mock(return_value=async_cm)
-
-        mock_db = Mock()
-        mock_db.get_engine = Mock(return_value=mock_engine)
-        mgr.db = mock_db
-
-        result = await mgr.execute_async(sqlalchemy.text('SELECT 1'))
-
-        # Verify result is the same object returned by execute
-        assert result is mock_result
-        # Verify result has expected methods (simulating real Result object)
-        assert hasattr(result, 'scalar')
-        assert result.scalar() == 1
+_DemoBase = declarative_base()
 
 
-class TestGetDbEngine:
-    """Tests for get_db_engine method."""
+class _DemoItem(_DemoBase):
+    __tablename__ = 'demo_items'
 
-    def test_get_db_engine_returns_engine_from_db_manager(self):
-        """Test that get_db_engine returns engine from db manager."""
-        persistence = get_persistence_module()
+    id = sqlalchemy.Column(sqlalchemy.Integer, primary_key=True)
+    name = sqlalchemy.Column(sqlalchemy.String(64), nullable=False)
+    created_at = sqlalchemy.Column(sqlalchemy.DateTime, nullable=False)
 
-        mock_app = Mock()
-        mgr = persistence.PersistenceManager(mock_app)
 
-        mock_engine = Mock(name='engine')
-        mock_db = Mock()
-        mock_db.get_engine = Mock(return_value=mock_engine)
-        mgr.db = mock_db
+async def _make_manager(
+    tmp_path,
+    *,
+    mode: PersistenceMode = PersistenceMode.OSS_COMPAT,
+    create_table: bool = True,
+):
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "mgr_methods.db"}')
+    if create_table:
+        async with engine.begin() as conn:
+            await conn.run_sync(_DemoBase.metadata.create_all)
+    ap = SimpleNamespace(logger=_SilentLogger())
+    mgr = PersistenceManager(ap, mode=mode)
+    mgr.db = SimpleNamespace(get_engine=lambda: engine)
+    return mgr, engine
 
-        engine = mgr.get_db_engine()
 
-        assert engine == mock_engine
-        mock_db.get_engine.assert_called_once()
+@pytest.mark.asyncio
+async def test_execute_async_commits_and_returns_real_rows_in_oss_mode(tmp_path):
+    mgr, engine = await _make_manager(tmp_path)
+    try:
+        created = datetime.datetime(2026, 5, 1, 12, 30, 0)
+        await mgr.execute_async(
+            sqlalchemy.insert(_DemoItem).values(id=1, name='alpha', created_at=created),
+        )
 
-    def test_get_db_engine_without_db_set_raises(self):
-        """Test that get_db_engine raises when db is not set."""
-        persistence = get_persistence_module()
+        # Verify persistence across an independent connection (proves commit happened).
+        async with engine.connect() as verify_conn:
+            persisted = (
+                await verify_conn.execute(sqlalchemy.select(_DemoItem.name).where(_DemoItem.id == 1))
+            ).scalar_one()
+        assert persisted == 'alpha'
 
-        mock_app = Mock()
-        mgr = persistence.PersistenceManager(mock_app)
+        result = await mgr.execute_async(sqlalchemy.select(_DemoItem.id, _DemoItem.name).where(_DemoItem.id == 1))
+        assert result.one() == (1, 'alpha')
+    finally:
+        await engine.dispose()
 
-        # db is not initialized
+
+@pytest.mark.asyncio
+async def test_execute_async_in_active_tenant_uow_commits_and_marks_rollback_only_on_error(tmp_path):
+    mgr, engine = await _make_manager(tmp_path, mode=PersistenceMode.CLOUD_RUNTIME)
+    try:
+        created = datetime.datetime(2026, 5, 1, 12, 30, 0)
+        async with mgr.tenant_uow('ws-a'):
+            await mgr.execute_async(
+                sqlalchemy.insert(_DemoItem).values(id=1, name='committed', created_at=created),
+            )
+            in_tx = await mgr.execute_async(sqlalchemy.select(_DemoItem.name).where(_DemoItem.id == 1))
+            assert in_tx.scalar_one() == 'committed'
+
+        async with engine.connect() as verify_conn:
+            assert (await verify_conn.execute(sqlalchemy.select(_DemoItem.name))).scalars().all() == ['committed']
+
+        # Even if caller catches a DB error inside tenant_uow, the transaction must fail closed and roll back.
+        with pytest.raises(TransactionRollbackOnlyError):
+            async with mgr.tenant_uow('ws-a'):
+                await mgr.execute_async(
+                    sqlalchemy.insert(_DemoItem).values(id=2, name='must-roll-back', created_at=created),
+                )
+                with pytest.raises(IntegrityError):
+                    await mgr.execute_async(
+                        sqlalchemy.insert(_DemoItem).values(id=1, name='duplicate-pk', created_at=created),
+                    )
+
+        async with engine.connect() as verify_conn:
+            assert (await verify_conn.execute(sqlalchemy.select(_DemoItem.id))).scalars().all() == [1]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_execute_async_cloud_runtime_requires_explicit_scope_and_honors_tenant_scope(tmp_path):
+    mgr, engine = await _make_manager(tmp_path, mode=PersistenceMode.CLOUD_RUNTIME)
+    try:
+        created = datetime.datetime(2026, 5, 1, 12, 30, 0)
+        with pytest.raises(TenantScopeRequiredError):
+            await mgr.execute_async(
+                sqlalchemy.insert(_DemoItem).values(id=10, name='unscoped', created_at=created),
+            )
+
+        async with engine.connect() as verify_conn:
+            assert (await verify_conn.execute(sqlalchemy.select(_DemoItem.id))).scalars().all() == []
+
+        async with mgr.tenant_scope('ws-a'):
+            await mgr.execute_async(
+                sqlalchemy.insert(_DemoItem).values(id=10, name='scoped', created_at=created),
+            )
+            fetched = await mgr.execute_async(sqlalchemy.select(_DemoItem.name).where(_DemoItem.id == 10))
+            assert fetched.scalar_one() == 'scoped'
+
+        async with engine.connect() as verify_conn:
+            assert (await verify_conn.execute(sqlalchemy.select(_DemoItem.name))).scalars().all() == ['scoped']
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_table_exists_checks_actual_sqlite_schema(tmp_path):
+    mgr, engine = await _make_manager(tmp_path, create_table=False)
+    try:
+        assert await mgr.table_exists('demo_items') is False
+
+        async with engine.begin() as conn:
+            await conn.run_sync(_DemoBase.metadata.create_all)
+
+        assert await mgr.table_exists('demo_items') is True
+        assert await mgr.table_exists('nonexistent_table') is False
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_get_db_engine_returns_bound_engine_and_raises_when_uninitialized(tmp_path):
+    mgr, engine = await _make_manager(tmp_path, create_table=False)
+    try:
+        assert mgr.get_db_engine() is engine
         mgr.db = None
-
         with pytest.raises(AttributeError):
             mgr.get_db_engine()
+    finally:
+        await engine.dispose()
 
 
-class TestSerializeModelEdgeCases:
-    """Tests for serialize_model edge cases."""
+def test_serialize_model_formats_datetimes_and_respects_masked_columns():
+    mgr = PersistenceManager(SimpleNamespace(logger=_SilentLogger()))
+    ts = datetime.datetime(2026, 5, 1, 12, 30, 45)
+    item = _DemoItem(id=7, name='secret-name', created_at=ts)
 
-    def test_serialize_model_with_all_columns_masked(self):
-        """Test serialize_model when all columns are masked."""
-        persistence = get_persistence_module()
-
-        from sqlalchemy import Column, Integer, String
-        from sqlalchemy.orm import declarative_base
-
-        Base = declarative_base()
-
-        class SimpleModel(Base):
-            __tablename__ = 'simple'
-            id = Column(Integer, primary_key=True)
-            name = Column(String(50))
-
-        mock_app = Mock()
-        mgr = persistence.PersistenceManager(mock_app)
-
-        instance = SimpleModel(id=1, name='test')
-        result = mgr.serialize_model(SimpleModel, instance, masked_columns=['id', 'name'])
-
-        # Result should be empty dict when all columns masked
-        assert result == {}
+    assert mgr.serialize_model(_DemoItem, item) == {
+        'id': 7,
+        'name': 'secret-name',
+        'created_at': '2026-05-01T12:30:45',
+    }
+    assert mgr.serialize_model(_DemoItem, item, masked_columns=['name']) == {
+        'id': 7,
+        'created_at': '2026-05-01T12:30:45',
+    }
+    assert mgr.serialize_model(_DemoItem, item, masked_columns=['id', 'name', 'created_at']) == {}
