@@ -370,6 +370,8 @@ class QQOfficialClient:
             'guild_id': d.get('guild_id', {}),
             'member_openid': d.get('author', {}).get('member_openid') or d.get('author', {}).get('openid') or '',
             'group_openid': d.get('group_openid', {}),
+            # GROUP_ADD_ROBOT / GROUP_DEL_ROBOT: the member who added or removed the bot.
+            'op_member_openid': d.get('op_member_openid', ''),
         }
         # Full-group mode delivers native bot mentions through this event too.
         # Only QQ's explicit self marker and a matching token authorize an At.
