@@ -28,4 +28,4 @@ Listing as an enterprise supporter requires separate consent and can be anonymou
 
 ## Renewal
 Renewal is confirmed separately; there is no automatic charge. Start, end, cancellation and refund terms follow the contract.
-The subscription doesn't include LangBot Cloud compute, model credits or hosting. After expiry you can keep using LangBot under Apache 2.0.
+The subscription doesn't include LangBot Cloud compute, model credits or hosting. After expiry you can keep using LangBot under the LangBot Community License.

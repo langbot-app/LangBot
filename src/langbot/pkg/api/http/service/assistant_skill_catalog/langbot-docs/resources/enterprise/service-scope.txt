@@ -34,7 +34,7 @@ A first response is not a fix or recovery. Resolution depends on severity, repro
 Unused sessions don't roll over. Enterprise Support covers ticket triage, documentation guidance and defect confirmation, not ongoing remote troubleshooting of your environment.
 
 ## Instance registration (Assurance)
-- Assurance covers **1 registered production instance**. Registration only defines support scope; it doesn't limit deployments permitted by Apache 2.0 and requires no license key or telemetry.
+- Assurance covers **1 registered production instance**. Registration only defines support scope; it doesn't limit deployments permitted by the LangBot Community License and requires no license key or telemetry.
 - We record version, deployment overview, purpose and contacts. Update the registration through a ticket when you replace the instance.
 
 ## Security information

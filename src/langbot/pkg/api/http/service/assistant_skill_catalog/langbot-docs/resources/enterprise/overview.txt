@@ -3,7 +3,7 @@
 > Official issue triage, security updates, and procurement-ready contracts and invoices for open-source LangBot.
 
 LangBot Enterprise Support is for organizations that need an **official support relationship** and **formal procurement documents**. Your subscription also directly funds continued LangBot development.
-LangBot remains free under Apache License 2.0. Enterprise Support is **not a commercial-use license**: it unlocks no features and does not restrict organizations that don't subscribe.
+LangBot is free under the LangBot Community License (https://github.com/langbot-app/LangBot/blob/master/LICENSE). Enterprise Support is **not a commercial-use license**: it unlocks no features and does not restrict organizations that don't subscribe. The written authorization needed to provide paid services to more than 5 commercial customers is requested separately.
 
 ## Plans
 | | Enterprise Support | Enterprise Assurance |
