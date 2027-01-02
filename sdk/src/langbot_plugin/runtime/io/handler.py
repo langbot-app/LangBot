@@ -1938,6 +1938,8 @@ class Handler(abc.ABC):
             else:
                 future.cancel()
 
+    CANCEL_ACTION_TIMEOUT: float = 5.0
+
     async def _cancel_peer_action(
         self,
         seq_id: int,
@@ -1956,7 +1958,10 @@ class Handler(abc.ABC):
         # Cleanup may outlive invocation revocation and repeated cancellation;
         # it can only cancel this request under its captured immutable context.
         cancellation = asyncio.create_task(
-            asyncio.wait_for(self._call_action_request(request, None), timeout=5.0)
+            asyncio.wait_for(
+                self._call_action_request(request, None),
+                timeout=self.CANCEL_ACTION_TIMEOUT,
+            )
         )
         interrupted = False
         try:
