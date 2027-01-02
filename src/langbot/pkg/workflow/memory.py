@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from ..entity.persistence.workflow import WorkflowMemory
 from ..persistence.dialect import upsert_insert
 from ..storage.media import MediaCache
+from .values import _rounded, convert
 
 
 def utcnow():
@@ -59,8 +60,8 @@ def apply_items(values, items):
             changed[key] = None
             continue
         if op == 'increment':
-            value = float(parent.get(leaf, 0)) + float(value)
-            value = int(value) if value.is_integer() else value
+            # The same arithmetic as the calculation of a transform step, so 0.1 and 0.2 make 0.3.
+            value = _rounded(convert('number', parent.get(leaf, 0)) + convert('number', value))
         elif op in ('append', 'remove'):
             existing = parent.get(leaf, [])
             if not isinstance(existing, list):
