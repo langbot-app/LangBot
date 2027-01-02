@@ -10,12 +10,32 @@ from langbot_plugin.api.entities import events, context
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
 
-URL_PATTERN = re.compile(r'https?://[^\s<>\]\)，。！？、]+')
+URL_PATTERN = re.compile(r'https?://(?=[^\s<>\])，。！？、])')
+_URL_END = re.compile(r'[\s<>\]，。！？、]')
 
 logger = logging.getLogger("URLSummary.detector")
 
 DEFAULT_MAX_CONTENT_LENGTH = 8000
 MAX_CONTENT_LENGTH = 100_000
+
+
+def _extract_urls(text: str) -> list[str]:
+    """Keep parentheses in paths and resume after surrounding link delimiters."""
+    urls = []
+    end = 0
+    while match := URL_PATTERN.search(text, end):
+        end = match.end()
+        depth = 0
+        while end < len(text) and not _URL_END.match(text, end):
+            if text[end] == '(':
+                depth += 1
+            elif text[end] == ')':
+                if not depth:
+                    break
+                depth -= 1
+            end += 1
+        urls.append(text[match.start():end].rstrip('.,;:!?'))
+    return urls
 
 
 def _clamp_max_content_length(value) -> int:
@@ -103,7 +123,7 @@ class URLDetector(EventListener):
                 return
 
             # Find URLs
-            urls = URL_PATTERN.findall(text)
+            urls = _extract_urls(text)
             if not urls:
                 return
 
@@ -115,7 +135,6 @@ class URLDetector(EventListener):
             seen = set()
             unique_urls = []
             for url in urls:
-                url = url.rstrip('.,;:!?')
                 if _CONTROL_CHARS.search(url):
                     continue
                 if url not in seen:
