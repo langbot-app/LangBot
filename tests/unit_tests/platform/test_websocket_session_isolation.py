@@ -861,3 +861,66 @@ async def test_registered_proxy_keeps_embed_owner_and_stream_scoped_to_each_turn
     assert all(origin[0] == 'page-bot' for origin, _ in received)
     assert len({origin[1] for origin, _ in received}) == 2
     assert sorted(stream for _, stream in received) == [False, True]
+
+
+@pytest.fixture
+def outbound_ws(monkeypatch):
+    from langbot.pkg.platform.adapters.websocket import adapter as registered
+
+    manager = WebSocketConnectionManager()
+    monkeypatch.setattr(registered, 'ws_connection_manager', manager)
+    monkeypatch.setattr(websocket_adapter_module, 'ws_connection_manager', manager)
+    adapter = WebSocketAdapter.model_construct(ap=Mock(), logger=_adapter_logger())
+    answer = platform_message.MessageChain([platform_message.Plain(text='done')])
+    return manager, adapter, answer
+
+
+@pytest.mark.asyncio
+async def test_send_resolves_live_and_disconnected_browser_targets(outbound_ws):
+    manager, adapter, answer = outbound_ws
+    live = await manager.add_connection(Mock(), SCOPE_A, 'pipeline-1', 'person')
+    for target in ('pipeline-1', f'websocket_{live.connection_id}'):
+        result = await adapter.send_message('person', target, answer)
+        assert live.send_queue.get_nowait()['data'] == result
+
+    dialog = 'debug-96de1c43-5ad8-5517-bbe5-9aace838e586'
+    chat = await manager.add_connection(Mock(), SCOPE_A, 'pipeline-1', 'group', session_id=dialog)
+    target = f'websocketgroup_pipeline-1:{dialog}'
+    result = await adapter.send_message('group', f'websocketgroup_{dialog}', answer)
+    assert chat.send_queue.get_nowait()['data'] == result
+    assert live.send_queue.empty()
+    await manager.remove_connection(chat.connection_id)
+    result = await adapter.send_message('group', target, answer)
+    assert result['id'] == 2
+    assert adapter.get_websocket_messages('pipeline-1', 'group', dialog)[-1] == result
+
+    # pipeline.run uses a fresh UUID4 address without ever creating a socket.
+    cli = '31c0f2e9-b115-4ee6-8f15-3e624d6456b1'
+    result = await adapter.send_message('person', f'websocket_pipeline-2:{cli}', answer)
+    assert adapter.get_websocket_messages('pipeline-2', 'person', cli) == [result]
+
+
+@pytest.mark.asyncio
+async def test_send_rejects_unknown_targets_without_history_or_broadcast(outbound_ws):
+    manager, adapter, answer = outbound_ws
+    dialog = 'debug-96de1c43-5ad8-5517-bbe5-9aace838e586'
+    peer = await manager.add_connection(Mock(), SCOPE_A, 'pipeline-1', 'group', session_id=dialog)
+    for target in (
+        'unknown-pipeline',
+        'pipeline-1',  # a dialog socket is not a sessionless destination
+        'websocketgroup_missing-connection',
+        'websocketgroup_pipeline-1:debug-invalid',
+        'websocketgroup_pipeline-1:debug-31c0f2e9-b115-4ee6-8f15-3e624d6456b1',
+        f'websocketgroup_unknown:{dialog}',
+        f'websocketgroup_pipeline-1:extra:{dialog}',
+        f'websocket_pipeline-1:{dialog}',  # person launcher passed as group
+    ):
+        with pytest.raises(ValueError):
+            await adapter.send_message('group', target, answer)
+    same_alias = await manager.add_connection(Mock(), SCOPE_A, 'pipeline-2', 'group', session_id=dialog)
+    with pytest.raises(ValueError):
+        await adapter.send_message('group', f'websocketgroup_{dialog}', answer)
+    assert not adapter.websocket_group_session.message_lists
+    assert not adapter.websocket_group_session.message_counters
+    assert peer.send_queue.empty()
+    assert same_alias.send_queue.empty()

@@ -115,7 +115,11 @@ If a Chat's Runner plugin is still starting, LangBot waits up to 30 seconds for 
 
 Please refer to the descriptions in the configuration form.
 
-## Attachments in Debug Chat
+## Debug Chat
+
+When a tool replies directly to your message, the reply appears in the same Debug Chat and its history, whether you are testing a private or group chat.
+
+### Attachments in Debug Chat
 
 When you send several attachments, Debug Chat identifies each failed upload by filename. Your text and any successfully uploaded attachments still go through. If you send only attachments and every upload fails, no empty message is sent. If a file exceeds the size limit, reduce its size or split the document, then select and send just the failed files again.
 

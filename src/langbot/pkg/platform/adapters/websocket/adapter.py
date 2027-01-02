@@ -16,10 +16,96 @@ from ...sources.websocket_adapter import (
     WebSocketReplyContext,
     _current_pipeline_uuid,
 )
-from ...sources.websocket_manager import ws_connection_manager
+from ...sources.websocket_manager import is_valid_session_id, ws_connection_manager
 
 
 class WebSocketAdapter(WebSocketTransport):
+    @staticmethod
+    def _parse_embed_target(target_id: str) -> tuple[str, str] | None:
+        """Parse internal dialog addresses, not client-supplied HTTP session IDs."""
+        if not isinstance(target_id, str):
+            return None
+        for prefix in ('websocket_', 'websocketgroup_'):
+            if target_id.startswith(prefix):
+                pipeline, sep, dialog = target_id[len(prefix) :].partition(':')
+                if not (pipeline and sep) or any(c.isspace() for c in pipeline) or ':' in dialog:
+                    return None
+                if is_valid_session_id(dialog):
+                    return pipeline, dialog
+                if dialog.startswith('debug-'):
+                    try:
+                        identifier = uuid.UUID(dialog.removeprefix('debug-'))
+                    except ValueError:
+                        return None
+                    if identifier.version == 5 and dialog == f'debug-{identifier}':
+                        return pipeline, dialog
+        return None
+
+    async def send_message(self, target_type: str, target_id: str, message: message.MessageChain) -> dict:
+        """Resolve the address before the transport allocates a message id or history."""
+        if (
+            target_type not in ('person', 'group')
+            or not isinstance(target_id, str)
+            or not target_id.strip()
+            or target_id.strip() != target_id
+        ):
+            raise ValueError('Invalid WebSocket delivery target')
+        session = self.websocket_group_session if target_type == 'group' else self.websocket_person_session
+        if target_id.startswith(('websocket_', 'websocketgroup_')):
+            prefix = 'websocketgroup_' if target_type == 'group' else 'websocket_'
+            if not target_id.startswith(prefix):
+                raise ValueError('WebSocket target type does not match its launcher')
+            if ':' in target_id:
+                destination = self._parse_embed_target(target_id)
+                if destination is None:
+                    raise ValueError('Invalid WebSocket dialog address')
+                pipeline, dialog = destination
+                if (
+                    dialog.startswith('debug-')
+                    and self._conversation_key(pipeline, dialog) not in session.message_lists
+                ):
+                    # Debug IDs are server-issued: only an admitted dialog, never just a
+                    # string resembling one, may create its first outgoing history entry.
+                    peers = await ws_connection_manager.get_connections_by_pipeline(pipeline, scope=self._scope())
+                    if not any(c.is_active and c.session_type == target_type and c.session_id == dialog for c in peers):
+                        raise ValueError('Unknown WebSocket debug dialog')
+            else:
+                alias = target_id.removeprefix(prefix)
+                connection = await ws_connection_manager.get_connection(alias, scope=self._scope())
+                if connection is None:
+                    # Legacy unqualified session aliases are only meaningful when
+                    # every matching tab belongs to the same conversation.
+                    peers = await ws_connection_manager.get_connections_by_session_type(
+                        target_type, scope=self._scope()
+                    )
+                    matches = [c for c in peers if c.is_active and c.session_id == alias]
+                    if len({c.pipeline_uuid for c in matches}) != 1:
+                        raise ValueError('Unresolved WebSocket launcher')
+                    connection = matches[0]
+                if not connection.is_active or connection.session_type != target_type:
+                    raise ValueError('Unresolved WebSocket launcher')
+                # Freeze the resolved address before handing off: if a transient
+                # socket disconnects, its launcher must not become a pipeline.
+                target_id = connection.pipeline_uuid
+                if connection.session_id is not None:
+                    target_id = f'{prefix}{target_id}:{connection.session_id}'
+        elif ':' in target_id:
+            raise ValueError('Invalid WebSocket pipeline address')
+        elif target_id not in session.message_lists:
+            peers = await ws_connection_manager.get_connections_by_pipeline(target_id, scope=self._scope())
+            if not any(c.is_active and c.session_type == target_type and c.session_id is None for c in peers):
+                raise ValueError('Unknown WebSocket pipeline destination')
+        return await super().send_message(target_type, target_id, message)
+
+    async def _get_message_context(self, message_source) -> tuple[str, str | None]:
+        # Prefer the route captured at ingress, even after a socket disconnects.
+        context = getattr(message_source, '_websocket_reply_context', None)
+        if isinstance(context, WebSocketReplyContext):
+            if context.scope != self._scope():
+                raise ValueError('WebSocket reply context does not match this adapter scope')
+            return context.pipeline_uuid, context.session_id
+        return await super()._get_message_context(message_source)
+
     async def _process_image_components(
         self,
         connection,

@@ -163,3 +163,25 @@ async def test_history_numbers_follow_document_acceptance(dashboard, monkeypatch
     response = await case.a.client.get(f'{PATH}/messages/person?{dialog}', headers=case.headers)
     history = (await response.get_json())['data']['messages']
     assert [item['id'] for item in history] == [1, 2]
+
+
+@pytest.mark.parametrize('kind', ['person', 'group'])
+async def test_explicit_reply_reaches_originating_debug_socket_and_history(dashboard, kind):
+    case = dashboard.case
+    dialog = f'session_id={uuid.uuid4()}'
+    async with asyncio.timeout(10), dashboard.connect(kind, f'&{dialog}') as socket:
+        await socket.send_json(dict(type='message', message=[dict(type='Plain', text='question')]))
+        inbound = await socket.receive_json()
+        event, adapter = await dashboard.incoming.get()
+        target = event.group.id if kind == 'group' else event.sender.id
+        answer = message.MessageChain([message.Plain(text='answer')])
+        published = await adapter.send_message(kind, target, answer)
+        # A new history bucket starts at 1 even if the tool claims success.
+        assert published['id'] == inbound['data']['id'] + 1
+        assert (await socket.receive_json()) == {'type': 'response', 'session_type': kind, 'data': published}
+    history = await case.a.client.get(f'{PATH}/messages/{kind}?{dialog}', headers=case.headers)
+    items = (await history.get_json())['data']['messages']
+    assert [(item['id'], item['role'], item['content']) for item in items] == [
+        (1, 'user', 'question'),
+        (2, 'assistant', 'answer'),
+    ]

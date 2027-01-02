@@ -75,3 +75,15 @@ pnpm test:unit
 pnpm build
 pnpm exec playwright test tests/e2e/activity-progress.spec.ts tests/e2e/debug-socket-ownership.spec.ts
 ```
+
+### Outbound dialog addresses
+
+Explicit sends use the same per-dialog history and response frames as normal
+replies. A qualified person/group launcher carries a pipeline and a dialog:
+an embed client UUID4 or the server-issued Debug Chat ID. A debug destination
+must identify a live dialog or one retained in this adapter's history; the
+public connect/history/reset endpoints still accept only client UUID4 IDs.
+Socket-backed legacy launcher IDs must resolve in the current placement. A
+bare pipeline addresses the sessionless chat of the requested kind, not all
+sessions. Invalid launchers fail before allocating history or broadcasting.
+The diagnostic CLI may still use a fresh UUID4 dialog without opening a socket.
