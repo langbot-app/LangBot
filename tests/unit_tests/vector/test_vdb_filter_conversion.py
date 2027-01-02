@@ -358,3 +358,138 @@ class TestPgVectorFilterConversion:
                 'unsupported': 'value',
             }
         ) == ['abc']
+
+
+class TestCrossBackendFilterEdgeValidation:
+    """Behavioral validation contracts shared across Milvus, Qdrant, Chroma, and pgvector."""
+
+    def test_milvus_literal_formats_bools_and_escapes_newlines(self):
+        milvus_module = get_milvus_module()
+
+        assert milvus_module._milvus_literal(True) == 'true', 'Milvus bool literal must be lowercase true'
+        assert milvus_module._milvus_literal(False) == 'false', 'Milvus bool literal must be lowercase false'
+        assert milvus_module._milvus_literal('a\nb\rc') == '"a\\nb\\rc"', 'Milvus string literal must escape newlines'
+
+        for bad in (float('nan'), float('inf'), float('-inf')):
+            try:
+                milvus_module._milvus_literal(bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f'Milvus literal silently accepted non-finite float {bad!r}')
+
+    @pytest.mark.parametrize('op', ['$in', '$nin'])
+    @pytest.mark.parametrize('bad_value', ['abc', b'ab', 42, {'a': 1}])
+    def test_milvus_in_and_nin_reject_non_collection_operands(self, op, bad_value):
+        milvus_module = get_milvus_module()
+        try:
+            milvus_module._build_milvus_expr({'file_id': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'Milvus $in/$nin silently accepted non-collection operand {bad_value!r}')
+
+    @pytest.mark.parametrize('op', ['$gt', '$gte', '$lt', '$lte'])
+    @pytest.mark.parametrize('bad_value', [True, False, float('nan'), float('inf'), float('-inf')])
+    def test_milvus_range_rejects_bool_and_non_finite_operands(self, op, bad_value):
+        milvus_module = get_milvus_module()
+        try:
+            milvus_module._build_milvus_expr({'file_id': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'Milvus range filter silently accepted invalid operand {bad_value!r}')
+
+    def test_milvus_accepts_tuple_for_in_operator(self):
+        milvus_module = get_milvus_module()
+        assert milvus_module._build_milvus_expr({'file_id': {'$in': ('a', 'b')}}) == 'file_id in ["a", "b"]'
+
+    @pytest.mark.parametrize('op', ['$gt', '$gte', '$lt', '$lte'])
+    @pytest.mark.parametrize('bad_value', [True, False, 'not-a-number', float('nan'), float('inf')])
+    def test_qdrant_range_rejects_bool_non_numeric_and_non_finite(self, op, bad_value):
+        qdrant_module = get_qdrant_module()
+        try:
+            qdrant_module._build_qdrant_filter({'score': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'Qdrant range filter silently accepted invalid operand {bad_value!r}')
+
+    @pytest.mark.parametrize('op', ['$in', '$nin'])
+    @pytest.mark.parametrize('bad_value', ['abc', b'ab', 42, {'a': 1}])
+    def test_qdrant_in_and_nin_reject_non_collection_operands(self, op, bad_value):
+        qdrant_module = get_qdrant_module()
+        try:
+            qdrant_module._build_qdrant_filter({'file_id': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'Qdrant $in/$nin silently accepted non-collection operand {bad_value!r}')
+
+    def test_qdrant_accepts_tuple_for_in_operator(self):
+        qdrant_module = get_qdrant_module()
+        from qdrant_client import models
+
+        result = qdrant_module._build_qdrant_filter({'file_id': {'$in': ('a', 'b')}})
+        assert result.must is not None and len(result.must) == 1
+        assert isinstance(result.must[0].match, models.MatchAny)
+        assert result.must[0].match.any == ['a', 'b']
+
+    @pytest.mark.parametrize('op', ['$in', '$nin'])
+    @pytest.mark.parametrize('bad_value', ['abc', b'ab', 42, {'a': 1}])
+    def test_chroma_in_and_nin_reject_non_collection_operands(self, op, bad_value):
+        chroma_module = import_module('langbot.pkg.vector.vdbs.chroma')
+        try:
+            chroma_module._build_chroma_where({'file_id': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'Chroma $in/$nin silently accepted non-collection operand {bad_value!r}')
+
+    def test_chroma_normalizes_tuple_and_empty_tuple_set_operands(self):
+        chroma_module = import_module('langbot.pkg.vector.vdbs.chroma')
+
+        assert chroma_module._build_chroma_where({'file_id': {'$in': ()}}) == (None, True)
+        assert chroma_module._build_chroma_where({'file_id': {'$nin': ()}}) == (None, False)
+        assert chroma_module._build_chroma_where({'file_id': {'$in': ('a', 'b')}}) == (
+            {'file_id': {'$in': ['a', 'b']}},
+            False,
+        )
+
+    @pytest.mark.parametrize('op', ['$gt', '$gte', '$lt', '$lte'])
+    @pytest.mark.parametrize('bad_value', [True, False, 'abc', float('nan'), float('inf')])
+    def test_chroma_range_rejects_bool_non_numeric_and_non_finite(self, op, bad_value):
+        chroma_module = import_module('langbot.pkg.vector.vdbs.chroma')
+        try:
+            chroma_module._build_chroma_where({'score': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'Chroma range filter silently accepted invalid operand {bad_value!r}')
+
+    @pytest.mark.parametrize('op', ['$in', '$nin'])
+    @pytest.mark.parametrize('bad_value', ['abc', b'ab', 42, {'a': 1}])
+    def test_pgvector_in_and_nin_reject_non_collection_operands(self, op, bad_value):
+        pgvector_module = get_pgvector_module()
+        try:
+            pgvector_module._build_pg_conditions({'file_id': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'pgvector $in/$nin silently accepted non-collection operand {bad_value!r}')
+
+    @pytest.mark.parametrize('op', ['$gt', '$gte', '$lt', '$lte'])
+    @pytest.mark.parametrize('bad_value', [True, False, float('nan'), float('inf'), float('-inf')])
+    def test_pgvector_range_rejects_bool_and_non_finite_operands(self, op, bad_value):
+        pgvector_module = get_pgvector_module()
+        try:
+            pgvector_module._build_pg_conditions({'file_id': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'pgvector range filter silently accepted invalid operand {bad_value!r}')
+
+    def test_pgvector_accepts_tuple_for_in_operator(self):
+        pgvector_module = get_pgvector_module()
+        conditions = pgvector_module._build_pg_conditions({'file_id': {'$in': ('a', 'b')}})
+        assert len(conditions) == 1

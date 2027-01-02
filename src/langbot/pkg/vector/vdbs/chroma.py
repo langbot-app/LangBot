@@ -9,7 +9,7 @@ import chromadb.errors
 from chromadb import PersistentClient
 
 from langbot.pkg.core import app
-from langbot.pkg.vector.filter_utils import normalize_filter
+from langbot.pkg.vector.filter_utils import normalize_filter, validate_in_operands, validate_range_operand
 from langbot.pkg.vector.vdb import (
     SearchType,
     VectorDatabase,
@@ -36,11 +36,14 @@ def _build_chroma_where(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | No
         raise ValueError('Filter operator expression must not be empty')
     predicates = []
     for field, op, value in normalize_filter(raw):
-        if isinstance(value, list) and not value:
-            if op == '$in':
-                return None, True
-            if op == '$nin':
+        if op in ('$in', '$nin'):
+            value = validate_in_operands(field, op, value)
+            if not value:
+                if op == '$in':
+                    return None, True
                 continue
+        elif op in ('$gt', '$gte', '$lt', '$lte'):
+            value = validate_range_operand(field, op, value, numeric_only=True)
         condition = raw[field]
         predicates.append({field: {op: value} if isinstance(condition, dict) else condition})
     if len(predicates) > 1:
