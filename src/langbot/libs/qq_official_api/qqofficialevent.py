@@ -100,7 +100,9 @@ class QQOfficialEvent(dict):
         附件url
         """
         url = self.get('image_attachments', '')
-        if url and not url.startswith('https://'):
+        # Legacy QQ attachments may be plain http; only prefix a scheme when
+        # the platform omitted it entirely.
+        if url and not url.lower().startswith(('http://', 'https://')):
             url = 'https://' + url
         return url
 

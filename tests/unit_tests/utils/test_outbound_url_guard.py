@@ -62,6 +62,17 @@ def test_public_url_is_allowed():
     assert assert_safe_outbound_url('https://example.com/image.png') == 'https://example.com/image.png'
 
 
+def test_allowed_schemes_narrows_the_transport(monkeypatch):
+    monkeypatch.setattr(
+        socket,
+        'getaddrinfo',
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],
+    )
+    assert assert_safe_outbound_url('https://example.com/x', allowed_schemes=('https',)) == 'https://example.com/x'
+    with pytest.raises(UnsafeOutboundUrlError):
+        assert_safe_outbound_url('http://example.com/x', allowed_schemes=('https',))
+
+
 def test_hostname_resolving_to_internal_is_refused(monkeypatch):
     """A public-looking name pointing at a private address must be refused."""
     monkeypatch.setattr(

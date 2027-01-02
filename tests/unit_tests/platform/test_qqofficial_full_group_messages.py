@@ -16,7 +16,7 @@ from langbot.pkg.platform.adapters.qqofficial.adapter import QQOfficialAdapter
 from langbot.pkg.platform.sources.qqofficial import QQOfficialAdapter as LegacyQQOfficialAdapter
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import entities, events, message
-from langbot.pkg.utils import httpclient
+from langbot.pkg.utils import image
 
 
 pytestmark = [
@@ -168,6 +168,7 @@ async def test_other_or_unverified_mentions_do_not_authorize_bot_response(
 
 async def test_group_image_without_mention_remains_an_image_without_at(monkeypatch, adapter_class, transport):
     class Download:
+        status = 200
         headers = {'Content-Length': str(len(PNG))}
 
         def raise_for_status(self):
@@ -188,11 +189,19 @@ async def test_group_image_without_mention_remains_an_image_without_at(monkeypat
 
     downloads = []
 
-    def get(url):
-        downloads.append(url)
-        return Download()
+    class Session:
+        async def __aenter__(self):
+            return self
 
-    monkeypatch.setattr(httpclient, 'get_session', lambda: SimpleNamespace(get=get))
+        async def __aexit__(self, *args):
+            pass
+
+        def get(self, url, **kwargs):
+            downloads.append((url, kwargs.get('allow_redirects')))
+            return Download()
+
+    monkeypatch.setattr(image, 'assert_safe_outbound_url', lambda url, **kwargs: url)
+    monkeypatch.setattr(image, '_qq_official_attachment_session', Session)
     payload = group_payload('')
     payload['attachments'] = [{'url': 'https://images.example/image.png', 'content_type': 'image/png'}]
     received, outbound = await receive_message(monkeypatch, adapter_class, transport, 'GROUP_MESSAGE_CREATE', payload)
@@ -201,8 +210,63 @@ async def test_group_image_without_mention_remains_an_image_without_at(monkeypat
     images = [component for component in received[0].message_chain if isinstance(component, message.Image)]
     assert len(images) == 1 and images[0].url == 'https://images.example/image.png'
     assert base64.b64decode(images[0].base64.split(',')[-1]) == PNG
-    assert downloads == ['https://images.example/image.png']
+    assert downloads == [('https://images.example/image.png', False)]
     assert len(outbound) == 1 and outbound[0][1]['msg_id'] == 'message-one'
+
+
+@pytest.mark.parametrize(
+    'attachment_url, expected_url',
+    [
+        ('http://gchat.qpic.cn/gchatpic_new/0/0-0-legacy/0', 'http://gchat.qpic.cn/gchatpic_new/0/0-0-legacy/0'),
+        ('multimedia.nt.qq.com.cn/download?appid=1', 'https://multimedia.nt.qq.com.cn/download?appid=1'),
+    ],
+)
+async def test_group_image_with_legacy_http_attachment_keeps_original_url(
+    monkeypatch, adapter_class, transport, attachment_url, expected_url
+):
+    class Download:
+        status = 200
+        headers = {'Content-Length': str(len(PNG))}
+
+        def raise_for_status(self):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def iter_chunked(self, size):
+            yield PNG
+
+        @property
+        def content(self):
+            return self
+
+    downloads = []
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def get(self, url, **kwargs):
+            downloads.append((url, kwargs.get('allow_redirects')))
+            return Download()
+
+    monkeypatch.setattr(image, 'assert_safe_outbound_url', lambda url, **kwargs: url)
+    monkeypatch.setattr(image, '_qq_official_attachment_session', Session)
+    payload = group_payload('')
+    payload['attachments'] = [{'url': attachment_url, 'content_type': 'image/png'}]
+    received, _ = await receive_message(monkeypatch, adapter_class, transport, 'GROUP_MESSAGE_CREATE', payload)
+    assert len(received) == 1
+    images = [component for component in received[0].message_chain if isinstance(component, message.Image)]
+    assert len(images) == 1 and images[0].url == expected_url
+    assert base64.b64decode(images[0].base64.split(',')[-1]) == PNG
+    assert downloads == [(expected_url, False)]
 
 
 @pytest.mark.parametrize('author', [{'openid': 'old-member'}, {'member_openid': 'member-one', 'openid': 'old-member'}])
