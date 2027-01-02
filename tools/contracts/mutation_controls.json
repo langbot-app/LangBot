@@ -241,5 +241,137 @@
     "fault": "if result.tool_calls is not None:",
     "test": "tests/unit_tests/pipeline/test_chat_handler_logging.py::test_empty_tool_list_preserves_text_preview[Message]",
     "symptom": "empty tools changed the reply preview"
+  },
+  {
+    "id": "C01",
+    "invariant": "CORE-02",
+    "pr": true,
+    "source": "src/langbot/pkg/core/taskmgr.py",
+    "function": "cancel",
+    "original": "if stopping and self._shutdown_cancel_depth and self.task.cancelling() >= self._shutdown_cancel_depth:",
+    "fault": "if False:",
+    "test": "tests/unit_tests/core/test_taskmgr.py::TestTaskWrapper::test_shutdown_cancel_is_idempotent_across_overlapping_scopes",
+    "symptom": "duplicate shutdown cancellation interrupted async cleanup"
+  },
+  {
+    "id": "C02",
+    "invariant": "CORE-02",
+    "pr": false,
+    "source": "src/langbot/pkg/core/taskmgr.py",
+    "function": "wait_all",
+    "original": "tasks = [wrapper.task for wrapper in self.tasks if not wrapper.task.done()]",
+    "fault": "tasks = []",
+    "test": "tests/unit_tests/core/test_taskmgr.py::TestAsyncTaskManager::test_wait_all_drains_tasks_registered_while_waiting",
+    "symptom": "wait_all returned before draining dynamically registered child tasks"
+  },
+  {
+    "id": "C03",
+    "invariant": "CORE-03",
+    "pr": false,
+    "source": "src/langbot/pkg/core/taskmgr.py",
+    "function": "to_public_dict",
+    "original": "error = {'type': 'task_failed', 'message': t('Task execution failed')}",
+    "fault": "error = {'type': 'task_failed', 'message': str(exception)}",
+    "test": "tests/unit_tests/core/test_taskmgr.py::TestTaskWrapper::test_public_dict_hides_exception_traceback",
+    "symptom": "public task projection leaked raw exception text"
+  },
+  {
+    "id": "C04",
+    "invariant": "CORE-03",
+    "pr": false,
+    "source": "src/langbot/pkg/core/taskmgr.py",
+    "function": "_log",
+    "original": "if len(self.log) > self.max_log_chars:",
+    "fault": "if False and len(self.log) > self.max_log_chars:",
+    "test": "tests/unit_tests/core/test_taskmgr.py::TestTaskContext::test_trace_truncates_old_log_lines_beyond_max_log_chars",
+    "symptom": "task log grew past max_log_chars without truncation"
+  },
+  {
+    "id": "V01",
+    "invariant": "VDB-01",
+    "pr": true,
+    "source": "src/langbot/pkg/vector/vdbs/valkey_search.py",
+    "function": "_finite_number",
+    "original": "if isinstance(value, bool):",
+    "fault": "if False and isinstance(value, bool):",
+    "test": "tests/unit_tests/vector/test_valkey_search_filter.py::TestFilterToFt::test_numeric_range_rejects_bool_and_non_finite[$gt-True]",
+    "symptom": "Valkey numeric filter silently accepted invalid bound"
+  },
+  {
+    "id": "V02",
+    "invariant": "VDB-01",
+    "pr": false,
+    "source": "src/langbot/pkg/vector/vdbs/valkey_search.py",
+    "function": "_tag_list_values",
+    "original": "if isinstance(value, (list, tuple, set, frozenset)):",
+    "fault": "if isinstance(value, (list, tuple, set, frozenset, str)):",
+    "test": "tests/unit_tests/vector/test_valkey_search_filter.py::TestFilterToFt::test_in_and_nin_reject_non_collection_operands[abc-$in]",
+    "symptom": "Valkey $in/$nin silently accepted non-collection operand"
+  },
+  {
+    "id": "V03",
+    "invariant": "VDB-02",
+    "pr": false,
+    "source": "src/langbot/pkg/vector/vdbs/valkey_search.py",
+    "function": "_wrap_pre",
+    "original": "if stripped and stripped != '*' and (' ' in stripped or stripped.startswith('-')):",
+    "fault": "if stripped and stripped != '*' and ' ' in stripped:",
+    "test": "tests/unit_tests/vector/test_valkey_search_filter.py::TestPublicApiWireContracts::test_vector_search_parenthesizes_negated_and_multi_term_prefilters",
+    "symptom": "negated single-term KNN pre-filter lost outer parentheses"
+  },
+  {
+    "id": "V04",
+    "invariant": "VDB-02",
+    "pr": false,
+    "source": "src/langbot/pkg/vector/vdbs/valkey_search.py",
+    "function": "add_embeddings",
+    "original": "if len(ids) != len(embeddings_list):",
+    "fault": "if False and len(ids) != len(embeddings_list):",
+    "test": "tests/unit_tests/vector/test_valkey_search_filter.py::TestPublicApiWireContracts::test_add_embeddings_rejects_mismatched_ids_before_ensuring_index",
+    "symptom": "add_embeddings did not reject mismatched ids and embeddings lengths"
+  },
+  {
+    "id": "P10",
+    "invariant": "MSG-07",
+    "pr": true,
+    "source": "src/langbot/pkg/platform/adapters/discord/adapter.py",
+    "function": "reply_message_chunk",
+    "original": "terminal = is_final and not tool_calls",
+    "fault": "terminal = is_final",
+    "test": "tests/unit_tests/platform/test_discord_eba_adapter.py::test_discord_stream_keeps_tool_round_and_delivers_terminal_attachment",
+    "symptom": "Discord stream finalized early on intermediate tool-call round"
+  },
+  {
+    "id": "P11",
+    "invariant": "MSG-07",
+    "pr": false,
+    "source": "src/langbot/pkg/platform/adapters/discord/adapter.py",
+    "function": "on_message_edit",
+    "original": "if after.author.bot:",
+    "fault": "if False and after.author.bot:",
+    "test": "tests/unit_tests/platform/test_discord_eba_adapter.py::test_discord_does_not_route_its_own_stream_edits",
+    "symptom": "Discord routed the bot own stream edits back as user edit events"
+  },
+  {
+    "id": "P12",
+    "invariant": "MSG-07",
+    "pr": false,
+    "source": "src/langbot/pkg/platform/adapters/discord/adapter.py",
+    "function": "on_raw_message_edit",
+    "original": "if payload.cached_message is not None or not {'content', 'attachments'} & payload.data.keys():",
+    "fault": "if not {'content', 'attachments'} & payload.data.keys():",
+    "test": "tests/unit_tests/platform/test_discord_eba_adapter.py::test_discord_uncached_edit_fetches_message_without_duplicate_or_preview_events",
+    "symptom": "Discord raw edit handler duplicated cached message edits"
+  },
+  {
+    "id": "P13",
+    "invariant": "MSG-06",
+    "pr": false,
+    "source": "src/langbot/pkg/platform/adapters/aiocqhttp/transport.py",
+    "function": "_watch_placement",
+    "original": "await self.validate()",
+    "fault": "pass",
+    "test": "tests/unit_tests/platform/test_onebot_transport.py::test_idle_placement_revocation_closes_connection",
+    "symptom": "idle OneBot connection stayed open after placement revocation"
   }
 ]

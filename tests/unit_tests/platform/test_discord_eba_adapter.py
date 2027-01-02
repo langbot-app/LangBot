@@ -491,7 +491,7 @@ async def test_discord_stream_keeps_tool_round_and_delivers_terminal_attachment(
         message,
         is_final=True,
     )
-    assert 'stream' in adapter._stream_buffer
+    assert 'stream' in adapter._stream_buffer, 'Discord stream finalized early on intermediate tool-call round'
     assert channel.send.await_count == 0
 
     await adapter.reply_message_chunk(source, {'resp_message_id': 'stream'}, message, is_final=True)
@@ -600,7 +600,7 @@ async def test_discord_does_not_route_its_own_stream_edits():
 
     bot_msg = fake_message(content='stream chunk', author=fake_user(bot=True))
     await adapter.bot.on_message_edit(bot_msg, bot_msg)
-    assert edits == []
+    assert edits == [], 'Discord routed the bot own stream edits back as user edit events'
 
     before = fake_message(content='before', message_id=88)
     after = fake_message(content='after edit', message_id=88)
@@ -641,8 +641,8 @@ async def test_discord_uncached_edit_fetches_message_without_duplicate_or_previe
     await adapter.bot.on_raw_message_edit(payload)
     payload.data = {'content': 'bot edit', 'author': {'bot': True}}
     await adapter.bot.on_raw_message_edit(payload)
-    channel.fetch_message.assert_not_awaited()
-    assert edits == []
+    assert channel.fetch_message.await_count == 0, 'Discord raw edit handler duplicated cached message edits'
+    assert edits == [], 'Discord raw edit handler duplicated cached message edits'
 
     payload.data = {'content': 'missing message'}
     channel.fetch_message.side_effect = discord.HTTPException(SimpleNamespace(status=404, reason='Not Found'), 'gone')

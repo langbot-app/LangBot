@@ -164,7 +164,10 @@ async def test_idle_placement_revocation_closes_connection(monkeypatch):
     with pytest.raises(RuntimeError, match='active connection'):
         await adapter.serve_connection(AsyncMock(), incoming.get, close, '42')
     ap.platform_mgr.resolve_public_bot.return_value = None
-    await asyncio.wait_for(closed.wait(), 7)
+    try:
+        await asyncio.wait_for(closed.wait(), 1.0)
+    except TimeoutError as exc:
+        raise AssertionError('idle OneBot connection stayed open after placement revocation') from exc
     with pytest.raises(RuntimeError, match='placement'):
         await task
     assert adapter.bot.connection is None

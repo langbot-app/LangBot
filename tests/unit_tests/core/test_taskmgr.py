@@ -104,7 +104,9 @@ class TestTaskContext:
         ctx.trace('middle-entry-that-should-be-dropped')
         ctx.trace('latest-entry-kept')
 
-        assert ctx.log.startswith('[older task output truncated]\n')
+        assert ctx.log.startswith('[older task output truncated]\n'), (
+            'task log grew past max_log_chars without truncation'
+        )
         assert 'latest-entry-kept' in ctx.log
         assert 'oldest-entry-that-should-be-dropped' not in ctx.log
         assert len(ctx.log) <= 80
@@ -315,7 +317,9 @@ class TestTaskWrapper:
         result = wrapper.to_public_dict()
 
         assert result['status'] == 'failed'
-        assert result['error'] == {'type': 'task_failed', 'message': 'Task execution failed'}
+        assert result['error'] == {'type': 'task_failed', 'message': 'Task execution failed'}, (
+            'public task projection leaked raw exception text'
+        )
         assert 'runtime' not in result
         assert 'traceback' not in str(result).lower()
 
@@ -435,7 +439,7 @@ class TestTaskWrapper:
         allow_cleanup_finish.set()
         await asyncio.gather(wrapper.task, return_exceptions=True)
 
-        assert cleanup_completed is True
+        assert cleanup_completed is True, 'duplicate shutdown cancellation interrupted async cleanup'
         assert cleanup_interrupted is False
         assert wrapper.task.cancelled()
 
@@ -604,7 +608,7 @@ class TestAsyncTaskManager:
         manager.create_task(parent_coro())
         await manager.wait_all()
 
-        assert events == ['parent', 'child']
+        assert events == ['parent', 'child'], 'wait_all returned before draining dynamically registered child tasks'
         assert all(w.task.done() for w in manager.tasks)
 
     @pytest.mark.asyncio

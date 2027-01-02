@@ -171,8 +171,12 @@ class TestFilterToFt:
     @pytest.mark.parametrize('op', ['$gt', '$gte', '$lt', '$lte'])
     def test_numeric_range_rejects_bool_and_non_finite(self, op, bad_value):
         backend = make_backend()
-        with pytest.raises(ValueError):
+        try:
             backend._triples_to_ft({'file_id': {op: bad_value}})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Valkey numeric filter silently accepted invalid bound')
 
     @pytest.mark.parametrize('empty_seq', [[], (), set()])
     def test_empty_in_returns_match_none_and_empty_nin_is_omitted(self, empty_seq):
@@ -184,8 +188,12 @@ class TestFilterToFt:
     @pytest.mark.parametrize('bad_value', ['abc', 42, {'a': 1}])
     def test_in_and_nin_reject_non_collection_operands(self, op, bad_value):
         backend = make_backend()
-        with pytest.raises(ValueError, match='requires a list/tuple/set'):
+        try:
             backend._triples_to_ft({'file_id': {op: bad_value}})
+        except ValueError as exc:
+            assert 'requires a list/tuple/set' in str(exc)
+        else:
+            raise AssertionError('Valkey $in/$nin silently accepted non-collection operand')
 
 
 class TestTextEscaping:
@@ -521,7 +529,9 @@ class TestPublicApiWireContracts:
         assert res['ids'] == [['chunk-1']]
         assert res['distances'][0] == [pytest.approx(0.12)]
         assert res['metadatas'] == [[{'file_id': 'f-keep'}]]
-        assert captured[0]['query'] == r'(-@file_id:{f\-drop})=>[KNN 3 @vector $BLOB AS __vec_score]'
+        assert captured[0]['query'] == r'(-@file_id:{f\-drop})=>[KNN 3 @vector $BLOB AS __vec_score]', (
+            'negated single-term KNN pre-filter lost outer parentheses'
+        )
         assert captured[0]['options']['params']['BLOB'] == struct.pack('<2f', 1.0, 2.0)
 
     async def test_hybrid_search_combines_filter_and_escaped_text_inside_parens(self, monkeypatch):
@@ -560,11 +570,17 @@ class TestPublicApiWireContracts:
     async def test_add_embeddings_rejects_mismatched_ids_before_ensuring_index(self, monkeypatch):
         mod = get_valkey_module()
         backend, client, _, _ = self._wire_backend(mod, monkeypatch)
-        ensure_index = AsyncMock()
+        ensure_index = AsyncMock(
+            side_effect=AssertionError('add_embeddings did not reject mismatched ids and embeddings lengths')
+        )
         backend._ensure_index = ensure_index
 
-        with pytest.raises(ValueError, match='same length'):
+        try:
             await backend.add_embeddings('col1', ['id1', 'id2'], [[1.0, 2.0]], [{}])
+        except ValueError as exc:
+            assert 'same length' in str(exc)
+        else:
+            raise AssertionError('add_embeddings did not reject mismatched ids and embeddings lengths')
 
         ensure_index.assert_not_awaited()
         client.exec.assert_not_awaited()
