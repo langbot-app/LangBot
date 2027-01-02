@@ -23,13 +23,13 @@ from tests.integration.skill.test_persistent_skill_replicas import _close_replic
 from tests.integration.storage.test_artifact_management import _key_manager
 from tests.integration.storage.test_artifact_run_inputs import _run_context
 from tests.integration.storage.test_artifact_run_outputs import _BODY, _create
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401
 )
 from tests.integration.storage.test_task_inputs import _task
-from tests.unit_tests.agent import test_orchestrator_integration as fixtures
+from tests.unit_tests.agent import orchestrator_helpers as fixtures
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 

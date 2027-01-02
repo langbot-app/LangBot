@@ -15,7 +15,7 @@ from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence.event_log import EventLog
 from tests.daily.semantic import semantic_examples
 from tests.daily.semantic.storage import storage
-from tests.unit_tests.agent.test_orchestrator_integration import FakeRegistry, make_descriptor
+from tests.unit_tests.agent.orchestrator_helpers import FakeRegistry, make_descriptor
 
 pytestmark = pytest.mark.daily_semantic
 

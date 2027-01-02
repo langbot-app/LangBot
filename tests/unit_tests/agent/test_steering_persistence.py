@@ -13,7 +13,7 @@ from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.agent.runner.session_registry import get_session_registry
 from langbot.pkg.entity.persistence.base import Base
 from tests.unit_tests.agent.conftest import make_resources
-from tests.unit_tests.agent.test_orchestrator_integration import (
+from tests.unit_tests.agent.orchestrator_helpers import (
     FakeApplication,
     FakePluginConnector,
     FakeRegistry,

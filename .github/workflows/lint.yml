@@ -15,6 +15,9 @@ on:
       - 'scripts/gates/*check_module_graph.py'
       - 'scripts/gates/check_tools_boundaries.py'
       - 'scripts/gates/test_check_tools_boundaries.py'
+      - 'scripts/gates/*check_test_hygiene.py'
+      - 'scripts/gates/test_cross_imports_baseline.json'
+      - 'sdk/tests/**'
       - 'scripts/gates/module_graph.json'
       - 'scripts/gates/*check_refactor_readiness.py'
       - 'pyproject.toml'
@@ -71,6 +74,11 @@ jobs:
         run: |
           python scripts/gates/test_check_tools_boundaries.py
           python scripts/gates/check_tools_boundaries.py
+      - name: Check test import hygiene
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/gates/test_check_test_hygiene.py
+          python scripts/gates/check_test_hygiene.py --strict-baseline
       - name: Check refactor readiness manifests
         if: ${{ !cancelled() }}
         run: |

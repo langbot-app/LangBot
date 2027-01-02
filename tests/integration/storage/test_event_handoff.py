@@ -24,12 +24,12 @@ from tests.integration.storage.test_artifact_management import _key_manager, _pi
 from tests.integration.storage.test_artifact_run_inputs import _run_context
 from tests.integration.storage.test_artifact_run_outputs import _BODY, _create, _end_run, _start_run
 from tests.integration.storage.test_plugin_artifacts import OPERATIONS, plugin_context
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401
 )
-from tests.unit_tests.agent import test_orchestrator_integration as fixtures
+from tests.unit_tests.agent import orchestrator_helpers as fixtures
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]

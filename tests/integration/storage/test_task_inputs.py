@@ -20,7 +20,7 @@ from langbot.pkg.storage.artifact_references import InputHold
 from langbot.pkg.storage.artifacts import ArtifactError
 from tests.integration.storage.test_artifact_management import _key_manager, _pins
 from tests.integration.storage.test_artifact_run_outputs import _create, _end_run, _start_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401

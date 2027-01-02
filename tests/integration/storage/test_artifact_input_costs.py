@@ -7,7 +7,7 @@ import sqlalchemy as sa
 
 from tests.integration.storage.test_artifact_management import _pins, _system
 from tests.integration.storage.test_artifact_run_outputs import _start_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     _expire,
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
@@ -232,7 +232,7 @@ async def test_gc_batches_metadata_honors_limit_and_skips_live_pins(artifact_rep
 
 async def test_gc_isolates_legacy_fk_and_checks_each_locator_after_commit(artifact_replicas, monkeypatch):  # noqa: F811
     from langbot.pkg.entity.persistence.content import ContentAlias, ContentObject
-    from tests.integration.storage.test_artifacts import _content_ref
+    from tests.integration.storage.artifact_helpers import _content_ref
 
     case = artifact_replicas
     app = case.a.app

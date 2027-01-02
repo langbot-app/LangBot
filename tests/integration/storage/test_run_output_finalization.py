@@ -18,13 +18,13 @@ from langbot.pkg.agent.runner.run_context import run_context
 from tests.utils.box import bind_run, make_binding, make_selected_file
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.entity.persistence.artifact import Artifact
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401 -- pytest fixture
     persistence_case,  # noqa: F401 -- fixture dependency
     replicas,  # noqa: F401 -- fixture dependency
 )
 from tests.utils.artifact_store import seed_run
-from tests.unit_tests.agent.test_orchestrator_integration import (
+from tests.unit_tests.agent.orchestrator_helpers import (
     FakeApplication,
     FakePluginConnector,
     clean_agent_state,  # noqa: F401 -- isolated real run ledger
