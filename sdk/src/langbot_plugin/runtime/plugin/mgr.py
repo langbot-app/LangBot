@@ -3245,6 +3245,17 @@ class PluginManager:
             plugin_container.manifest = refreshed.manifest
             plugin_container.status = refreshed.status
             if installation_runtime is not None:
+                if (
+                    installation_runtime.enabled
+                    and self.context.is_current_installation_binding(
+                        installation_runtime.binding
+                    )
+                    and self._installations.get(installation_runtime.binding)
+                    is installation_runtime
+                ):
+                    installation_runtime.state = "running"
+                    installation_runtime.error_code = None
+                    installation_runtime.error_message = None
                 installation_runtime.ready_event.set()
         except Exception:
             await self.remove_plugin_container(plugin_container)
