@@ -1,27 +1,21 @@
-"""
-Test fixtures for provider/modelmgr tests.
-
-Provides fake persistence, mock requester registry, and test utilities
-without calling real LLM APIs or network requests.
-"""
+"""Offline requesters and isolated service catalogs for provider tests."""
 
 from __future__ import annotations
 
+import logging
 import json
 import inspect
 from typing import Any
 
 import pytest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 from types import SimpleNamespace
 
 from langbot.pkg.provider.modelmgr import requester
 from langbot.pkg.provider.modelmgr import token
-from langbot.pkg.provider.modelmgr.modelmgr import ModelManager
 from langbot.pkg.entity.persistence import model as persistence_model
-from langbot.pkg.discover import engine as discover_engine
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.workspace.entities import WorkspaceExecutionBinding
+from tests.unit_tests.api.service.model_catalog import open_catalog
 
 
 TEST_INSTANCE_UUID = 'test-instance'
@@ -228,102 +222,26 @@ class AnotherFakeRequester(requester.ProviderAPIRequester):
         return [{'index': i, 'relevance_score': 0.9 - i * 0.1} for i in range(len(documents))]
 
 
-def _create_fake_component(name: str, requester_class: type) -> Mock:
-    """Create a fake Component mock for a requester."""
-    # Use Mock to allow overriding get_python_component_class
-    component = Mock(spec=discover_engine.Component)
-    component.metadata = Mock()
-    component.metadata.name = name
-    component.get_python_component_class = Mock(return_value=requester_class)
-    return component
-
-
-def _make_mock_result(items: list = None, first_item=None):
-    """Create a mock result object for persistence queries."""
-    result = Mock()
-    result.all = Mock(return_value=items or [])
-    result.first = Mock(return_value=first_item)
-    return result
-
-
-def _make_row_mock(entity):
-    """Create a mock Row-like object that can be unpacked via _mapping.
-
-    Note: This function returns the actual entity directly since Mock objects
-    don't pass isinstance(provider_info, sqlalchemy.Row) checks. The code
-    in modelmgr.load_provider handles this via the else branch.
-    """
-    return entity
-
-
 @pytest.fixture
-def mock_app_for_modelmgr():
-    """Provides a mock Application for ModelManager tests."""
-    app = SimpleNamespace()
-    app.logger = Mock()
-    app.logger.debug = Mock()
-    app.logger.info = Mock()
-    app.logger.warning = Mock()
-    app.logger.error = Mock()
-
-    # Fake persistence manager - returns empty results by default
-    app.persistence_mgr = SimpleNamespace()
-
-    async def default_execute(query):
-        return _make_mock_result([])
-
-    app.persistence_mgr.execute_async = AsyncMock(side_effect=default_execute)
-
-    # Fake discover engine
-    app.discover = SimpleNamespace()
-    app.discover.get_components_by_kind = Mock(return_value=[])
-
-    # Fake instance config
-    app.instance_config = SimpleNamespace()
-    app.instance_config.data = {'space': {'disable_models_service': True}}
-
-    # Other services (not used in basic tests)
-    app.space_service = AsyncMock()
-    app.llm_model_service = AsyncMock()
-    app.embedding_models_service = AsyncMock()
-    app.monitoring_service = AsyncMock()
-    app.workspace_service = SimpleNamespace(
-        get_execution_binding=AsyncMock(
-            return_value=WorkspaceExecutionBinding(
-                instance_uuid=TEST_INSTANCE_UUID,
-                workspace_uuid=TEST_WORKSPACE_UUID,
-                placement_generation=TEST_GENERATION,
-                write_fenced=False,
-                state='active',
-            )
-        ),
-        get_local_execution_binding=AsyncMock(
-            return_value=WorkspaceExecutionBinding(
-                instance_uuid=TEST_INSTANCE_UUID,
-                workspace_uuid=TEST_WORKSPACE_UUID,
-                placement_generation=TEST_GENERATION,
-                write_fenced=False,
-                state='active',
-            )
-        ),
+def requester_app():
+    return SimpleNamespace(
+        logger=logging.getLogger(__name__),
+        instance_config=SimpleNamespace(data={}),
+        monitoring_service=AsyncMock(),
+        persistence_mgr=SimpleNamespace(),
     )
 
-    return app
-
 
 @pytest.fixture
-def fake_requester_registry(mock_app_for_modelmgr):
-    """Provides a ModelManager with fake requester registry."""
-    app = mock_app_for_modelmgr
+async def mock_app_for_modelmgr():
+    async def binding(workspace_uuid, *, expected_generation=None):
+        return ExecutionContext(TEST_INSTANCE_UUID, workspace_uuid, expected_generation or TEST_GENERATION)
 
-    # Create fake components
-    fake_component = _create_fake_component('fake-requester', FakeProviderAPIRequester)
-    another_component = _create_fake_component('another-fake-requester', AnotherFakeRequester)
-
-    app.discover.get_components_by_kind = Mock(return_value=[fake_component, another_component])
-
-    model_mgr = ModelManager(app)
-    return model_mgr
+    async with open_catalog('sqlite+aiosqlite://') as app:
+        app.logger = logging.getLogger(__name__)
+        app.instance_config.data['space'] = {'disable_models_service': True}
+        app.workspace_service.get_execution_binding = binding
+        yield app
 
 
 @pytest.fixture
@@ -399,11 +317,11 @@ def fake_persistence_data():
 
 
 @pytest.fixture
-def runtime_provider(fake_persistence_data, mock_app_for_modelmgr):
+def runtime_provider(fake_persistence_data, requester_app):
     """Provides a RuntimeProvider instance for testing."""
     provider_entity = fake_persistence_data['providers'][0]
     token_mgr = token.TokenManager(name=provider_entity.uuid, tokens=provider_entity.api_keys or [])
-    requester_inst = FakeProviderAPIRequester(mock_app_for_modelmgr, {'base_url': provider_entity.base_url})
+    requester_inst = FakeProviderAPIRequester(requester_app, {'base_url': provider_entity.base_url})
 
     return requester.RuntimeProvider(
         execution_context=TEST_EXECUTION_CONTEXT,
@@ -436,11 +354,11 @@ def runtime_embedding_model(fake_persistence_data, runtime_provider):
 
 
 @pytest.fixture
-def runtime_rerank_model(fake_persistence_data, mock_app_for_modelmgr):
+def runtime_rerank_model(fake_persistence_data, requester_app):
     """Provides a RuntimeRerankModel instance for testing."""
     provider_entity = fake_persistence_data['providers'][1]
     token_mgr = token.TokenManager(name=provider_entity.uuid, tokens=provider_entity.api_keys or [])
-    requester_inst = AnotherFakeRequester(mock_app_for_modelmgr, {'base_url': provider_entity.base_url})
+    requester_inst = AnotherFakeRequester(requester_app, {'base_url': provider_entity.base_url})
 
     provider = requester.RuntimeProvider(
         execution_context=TEST_EXECUTION_CONTEXT,
