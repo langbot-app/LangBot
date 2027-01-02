@@ -70,6 +70,8 @@ def fake_embed_app():
         }
     )
 
+    app.schedule_service = Mock()
+
     # Create mock web_page_bot with valid UUID format
     mock_bot_entity = Mock()
     mock_bot_entity.uuid = 'a1b2c3d4-5678-90ab-cdef-123456789abc'
@@ -242,6 +244,24 @@ class TestEmbedTurnstileVerifyEndpoint:
         assert data['data']['token'] == '1720000000.25.dummy'
 
     @pytest.mark.asyncio
+    async def test_turnstile_verify_rejects_site_key_without_secret(self, quart_test_client, fake_embed_app):
+        """A site key without a secret is a misconfiguration, not public mode."""
+        config = fake_embed_app.platform_mgr.resolve_public_bot.side_effect(
+            'a1b2c3d4-5678-90ab-cdef-123456789abc'
+        ).bot_entity.adapter_config
+        config['turnstile_site_key'] = 'site-key'
+        try:
+            response = await quart_test_client.post(
+                '/api/v1/embed/a1b2c3d4-5678-90ab-cdef-123456789abc/turnstile/verify',
+                json={'token': 'test-token'},
+            )
+        finally:
+            config['turnstile_site_key'] = ''
+
+        assert response.status_code == 500
+        assert (await response.get_json())['msg'] == 'Turnstile is misconfigured'
+
+    @pytest.mark.asyncio
     async def test_turnstile_verify_invalid_uuid(self, quart_test_client):
         """POST turnstile verify with invalid UUID returns 400."""
         response = await quart_test_client.post(
@@ -294,6 +314,50 @@ class TestEmbedMessagesEndpoint:
         assert data['data']['messages'] == [{'id': 'msg-1', 'content': 'test message'}]
         adapter = fake_embed_app.platform_mgr.get_websocket_proxy_bot.return_value.adapter
         adapter.get_websocket_messages.assert_called_with('test-pipeline-uuid', 'group', SESSION_ID)
+
+    @pytest.mark.asyncio
+    async def test_get_messages_rejects_session_when_site_key_has_no_secret(self, quart_test_client, fake_embed_app):
+        """Partial Turnstile configuration must fail closed instead of accepting any token."""
+        config = fake_embed_app.platform_mgr.resolve_public_bot.side_effect(
+            'a1b2c3d4-5678-90ab-cdef-123456789abc'
+        ).bot_entity.adapter_config
+        config['turnstile_site_key'] = 'site-key'
+        try:
+            response = await quart_test_client.get(
+                f'/api/v1/embed/a1b2c3d4-5678-90ab-cdef-123456789abc/messages/person?session_id={SESSION_ID}',
+                headers={'Authorization': 'Bearer 1234567890.dummy'},
+            )
+        finally:
+            config['turnstile_site_key'] = ''
+
+        assert response.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_get_messages_accepts_token_minted_with_float_timestamp(
+        self, quart_test_client, fake_embed_app, monkeypatch
+    ):
+        """The verify endpoint mints ``<float time>.<mac>`` tokens; they must round-trip."""
+        import hashlib
+        import hmac
+
+        import langbot.pkg.api.http.controller.groups.pipelines.embed as embed
+
+        ts = 1720000000.25
+        monkeypatch.setattr(embed.time, 'time', lambda: ts + 10)
+        mac = hmac.new(b'test-secret', str(ts).encode(), hashlib.sha256).hexdigest()
+        config = fake_embed_app.platform_mgr.resolve_public_bot.side_effect(
+            'a1b2c3d4-5678-90ab-cdef-123456789abc'
+        ).bot_entity.adapter_config
+        config['turnstile_secret_key'] = 'test-secret'
+        try:
+            response = await quart_test_client.get(
+                f'/api/v1/embed/a1b2c3d4-5678-90ab-cdef-123456789abc/messages/person?session_id={SESSION_ID}',
+                headers={'Authorization': f'Bearer {ts}.{mac}'},
+            )
+        finally:
+            config['turnstile_secret_key'] = ''
+
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_get_messages_requires_session_id(self, quart_test_client):

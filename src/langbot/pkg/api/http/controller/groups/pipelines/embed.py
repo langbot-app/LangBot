@@ -83,17 +83,28 @@ class EmbedRouterGroup(group.RouterGroup):
     def _get_bot_config(runtime_bot) -> dict:
         return runtime_bot.bot_entity.adapter_config
 
+    @staticmethod
+    def _turnstile_keys(runtime_bot) -> tuple[str, str]:
+        config = runtime_bot.bot_entity.adapter_config
+        site_key = str(config.get('turnstile_site_key') or '').strip()
+        secret = str(config.get('turnstile_secret_key') or '').strip()
+        return site_key, secret
+
     def _verify_session_token_value(self, token: str, runtime_bot) -> bool:
-        config = self._get_bot_config(runtime_bot)
-        secret = config.get('turnstile_secret_key', '')
+        site_key, secret = self._turnstile_keys(runtime_bot)
         if not secret:
-            return True
+            # Anonymous public embed mode is valid only when Turnstile is not
+            # configured at all. A lone site key is a misconfiguration, not a
+            # reason to skip session-token verification.
+            return not site_key
         try:
-            ts_str, mac = token.split('.', 1)
+            # time.time() is a float, so the timestamp itself can contain a dot;
+            # the MAC is always the final dot-separated segment.
+            ts_str, mac = token.rsplit('.', 1)
             ts = float(ts_str)
             if time.time() - ts > 86400:
                 return False
-            expected_mac = hmac.new(secret.encode(), f'{ts_str}'.encode(), hashlib.sha256).hexdigest()
+            expected_mac = hmac.new(secret.encode(), ts_str.encode(), hashlib.sha256).hexdigest()
             return hmac.compare_digest(mac, expected_mac)
         except Exception:
             return False
@@ -158,9 +169,13 @@ class EmbedRouterGroup(group.RouterGroup):
                 if not token:
                     return self.http_status(400, -1, 'Token is required')
 
-                config = self._get_bot_config(runtime_bot)
-                secret = config.get('turnstile_secret_key', '')
+                site_key, secret = self._turnstile_keys(runtime_bot)
                 if not secret:
+                    if site_key:
+                        logger.error(
+                            'Turnstile site key is configured without a secret key; refusing to issue a session token'
+                        )
+                        return self.http_status(500, -1, 'Turnstile is misconfigured')
                     ts = time.time()
                     return self.success(data={'token': f'{ts}.dummy'})
 
