@@ -89,6 +89,22 @@ def test_schedule_notify_interprets_time_in_the_configured_timezone():
     asyncio.run(scenario())
 
 
+def test_past_check_compares_instants_during_fall_back(monkeypatch):
+    async def scenario():
+        plugin, host = build_plugin()
+        tool = ScheduleNotify()
+        tool.plugin = plugin
+        zone = ZoneInfo("America/New_York")
+        now = datetime.datetime(2025, 11, 2, 1, 10, tzinfo=zone, fold=1)
+        monkeypatch.setattr(sche_main, "now_in", lambda tz: now)
+        session = _session("bot", LauncherTypes.PERSON, "1")
+        with bind_invocation(host, config={"timezone": zone.key, "language": "en_US"}, binding=binding("a")):
+            result = await tool.call({"time_str": "2025-11-02 01:45:00", "message": "x"}, session, 1)
+            assert result == "The scheduled time has already passed"
+
+    asyncio.run(scenario())
+
+
 def test_past_check_uses_the_configured_timezone():
     """A wall-clock time that is future in UTC-12 but past in UTC+14."""
 
