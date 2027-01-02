@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID, uuid4
@@ -16,6 +18,24 @@ from langbot_plugin.api.entities.builtin.provider import session as provider_ses
 
 
 logger = logging.getLogger(__name__)
+
+
+DeliveryObserver = Callable[[message.MessageChain, bool], Awaitable[None]]
+
+
+@asynccontextmanager
+async def _delivery(observer: DeliveryObserver | None, chain: message.MessageChain):
+    """Report only attempted sends. Monitoring must never trigger a second send."""
+    succeeded = False
+    try:
+        yield
+        succeeded = True
+    finally:
+        if observer is not None:
+            try:
+                await observer(chain, succeeded)
+            except Exception as exc:
+                logger.warning('Failed to record automatic reply delivery (%s)', type(exc).__name__)
 
 
 class ReplyStreamRequest(pydantic.BaseModel):
@@ -106,8 +126,8 @@ class ReplyStreamSession:
     def _delivery_adapter(self):
         return self._delivery_adapter_override if self._delivery_adapter_override is not None else self.adapter
 
-    async def apply(self, request: ReplyStreamRequest) -> dict:
-        task = asyncio.create_task(self._apply(request))
+    async def apply(self, request: ReplyStreamRequest, *, on_delivery: DeliveryObserver | None = None) -> dict:
+        task = asyncio.create_task(self._apply(request, on_delivery if request.operation == 'finish' else None))
         self._active.add(task)
         try:
             return await task
@@ -129,7 +149,7 @@ class ReplyStreamSession:
             chain = await self.policy_query._message_policy.prepare_reply_chain(self.policy_query, chain)
         return chain
 
-    async def _apply(self, request: ReplyStreamRequest) -> dict:
+    async def _apply(self, request: ReplyStreamRequest, on_delivery: DeliveryObserver | None) -> dict:
         async with self._lock:
             if self._closed:
                 raise ValueError('Reply stream run has ended')
@@ -188,7 +208,7 @@ class ReplyStreamSession:
                                 reply.delivery_id, str(target_type), str(target_id)
                             )
                 if reply.started and reply.native:
-                    await self._update_native(key, reply, final=request.operation != 'update')
+                    await self._update_native(key, reply, final=request.operation != 'update', on_delivery=on_delivery)
                     if request.operation == 'finish' and not prepared:
                         await self._responded(self._message(reply.text), streamed=True)
                 if (
@@ -202,16 +222,17 @@ class ReplyStreamSession:
                         if not prepared:
                             chain = await self.prepare_reply(self._message(reply.text))
                         if chain is not None:
-                            await self._delivery_adapter.reply_message(
-                                message_source=self.source, message=chain, quote_origin=self._quote_origin
-                            )
+                            async with _delivery(on_delivery, chain):
+                                await self._delivery_adapter.reply_message(
+                                    message_source=self.source, message=chain, quote_origin=self._quote_origin
+                                )
                     else:
                         target_type, target_id = self.target.get('target_type'), self.target.get('target_id')
                         if not target_type or not target_id:
                             raise ValueError('This event has no reply target')
-                        await self._delivery_adapter.send_message(
-                            str(target_type), str(target_id), self._message(reply.text)
-                        )
+                        chain = self._message(reply.text)
+                        async with _delivery(on_delivery, chain):
+                            await self._delivery_adapter.send_message(str(target_type), str(target_id), chain)
                 if request.operation != 'update':
                     reply.status = 'completed' if request.operation == 'finish' else 'cancelled'
                 reply.result = {
@@ -234,7 +255,7 @@ class ReplyStreamSession:
     def _quote_origin(self):
         return self.policy_query is not None and self.policy_query._message_policy.quote_origin
 
-    async def _update_native(self, key, reply, *, final):
+    async def _update_native(self, key, reply, *, final, on_delivery=None):
         if final:
             reply.final_attempted = True
         reply.sequence += 1
@@ -255,17 +276,19 @@ class ReplyStreamSession:
                     await self.policy_query._message_policy.finish_output(
                         self.policy_query, reply.policy_delay, len(chain) != length
                     )
-            await self._delivery_adapter.reply_message_chunk(
-                message_source=self.source,
-                bot_message=chunk,
-                message=chain,
-                quote_origin=self._quote_origin,
-                is_final=final,
-            )
+            async with _delivery(on_delivery, chain):
+                await self._delivery_adapter.reply_message_chunk(
+                    message_source=self.source,
+                    bot_message=chunk,
+                    message=chain,
+                    quote_origin=self._quote_origin,
+                    is_final=final,
+                )
         else:
-            await self._delivery_adapter.reply_message_chunk_for_target(
-                message_id=reply.delivery_id, content=reply.text, is_final=final
-            )
+            async with _delivery(on_delivery, self._message(reply.text)):
+                await self._delivery_adapter.reply_message_chunk_for_target(
+                    message_id=reply.delivery_id, content=reply.text, is_final=final
+                )
 
     async def close(self):
         """Close visible streams on cancellation; never send a buffered partial reply."""
