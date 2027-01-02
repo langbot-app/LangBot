@@ -1,486 +1,205 @@
+"""Exercise both speech stages through runtime models with offline speech responses."""
+
 from __future__ import annotations
 
 import base64
 import io
-from unittest.mock import AsyncMock, Mock
+import logging
+from types import SimpleNamespace
 import wave
 
-import langbot_plugin.api.entities.builtin.platform.message as platform_message
 import pytest
+from langbot_plugin.api.entities.builtin.platform.message import Image, MessageChain, Plain, Voice
+from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 
+from langbot.pkg.entity.persistence import model as models
 from langbot.pkg.pipeline.entities import ResultType
-from langbot.pkg.pipeline.speech import speech as speech_module
+from langbot.pkg.pipeline.speech.speech import SpeechRecognitionStage, TextToSpeechStage
+from langbot.pkg.provider.modelmgr import requester
+from langbot.pkg.provider.modelmgr.token import TokenManager
+from tests.factories import text_query
+
+pytestmark = pytest.mark.asyncio
 
 
-def _create_wav_bytes() -> bytes:
+def wav(marker, samples=16):
     buf = io.BytesIO()
-    with wave.open(buf, 'wb') as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(16000)
-        wav.writeframes(b'\x00' * 3200)
+    with wave.open(buf, 'wb') as recording:
+        recording.setnchannels(1)
+        recording.setsampwidth(2)
+        recording.setframerate(16000)
+        recording.writeframes(bytes([marker, 0]) * samples)
     return buf.getvalue()
 
 
-@pytest.mark.asyncio
-async def test_asr_disabled_continues(mock_app, sample_query):
-    sample_query.pipeline_config = {
-        'speech': {
-            'speech-recognition': {
-                'enable': False,
-                'model': 'asr-model-uuid',
-            }
-        }
+def clip(marker, duration=1):
+    return Voice(base64=base64.b64encode(wav(marker)).decode(), length=duration)
+
+
+@pytest.fixture
+def speech():
+    app = SimpleNamespace(logger=logging.getLogger(__name__))
+    calls = SimpleNamespace(recordings=[], replies=[], voice=None, fail=False, audio=b'spoken')
+    query = text_query()
+    config = {
+        'speech-recognition': {'enable': True, 'model': 'asr', 'max-duration': 30},
+        'text-to-speech': {'enable': True, 'model': 'tts', 'trigger': 'voice-input-only'},
     }
-    stage = speech_module.SpeechRecognitionStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'SpeechRecognitionStage')
+    query.pipeline_config = {'speech': config}
+
+    def model(context, model_id, entity_type, runtime_type):
+        provider_id = 'speech-provider'
+        provider = requester.RuntimeProvider(
+            context,
+            models.ModelProvider(workspace_uuid=context.workspace_uuid, uuid=provider_id),
+            TokenManager('local', ['test']),
+            endpoint,
+        )
+        entity = entity_type(
+            workspace_uuid=context.workspace_uuid,
+            uuid=model_id,
+            provider_uuid=provider_id,
+            name=model_id,
+            extra_args={'voice': calls.voice} if calls.voice else {},
+        )
+        return runtime_type(context, entity, provider)
+
+    async def recognizer(context, model_id):
+        assert model_id == 'asr'
+        return model(context, model_id, models.ASRModel, requester.RuntimeASRModel)
+
+    async def synthesizer(context, model_id):
+        assert model_id == 'tts'
+        return model(context, model_id, models.TTSModel, requester.RuntimeTTSModel)
+
+    async def transcribe(*, audio, mime, **kwargs):
+        calls.recordings.append((audio, mime))
+        if audio == wav(2):
+            raise RuntimeError('recognition unavailable')
+        return {wav(1): ' first ', wav(3): 'last'}[audio]
+
+    async def synthesize(*, text, extra_args, **kwargs):
+        calls.replies.append((text, dict(extra_args)))
+        if calls.fail:
+            raise RuntimeError('synthesis unavailable')
+        return calls.audio, 'audio/wav' if calls.audio.startswith(b'RIFF') else 'audio/mpeg'
+
+    app.model_mgr = SimpleNamespace(get_asr_model_by_uuid=recognizer, get_tts_model_by_uuid=synthesizer)
+    endpoint = SimpleNamespace(ap=app, invoke_asr=transcribe, invoke_tts=synthesize)
+    return query, config, calls, SpeechRecognitionStage(app), TextToSpeechStage(app)
+
+
+@pytest.mark.parametrize('keep,output', [(False, 'voice-only'), (True, 'voice-and-text')])
+async def test_voice_turn_preserves_recording_order_and_non_text_replies(speech, keep, output):
+    query, config, calls, asr, tts = speech
+    config['speech-recognition']['keep-original-voice'] = keep
+    config['text-to-speech'].update(output=output, **{'max-text-length': 12})
+    calls.voice = 'model-default'
+    if keep:
+        config['text-to-speech']['voice'] = 'pipeline'
+    first, middle, last = clip(1, 30), Plain(text='between'), clip(3)
+    query.message_chain = MessageChain([first, middle, last])
+    result = await asr.process(query, 'SpeechRecognitionStage')
     assert result.result_type == ResultType.CONTINUE
+    assert calls.recordings == [(wav(1), 'audio/wav'), (wav(3), 'audio/wav')]
+    assert query.variables['voice_transcript'] == 'first\nlast'
+    one, two = Plain(text='first'), Plain(text='last')
+    assert list(query.message_chain) == ([first, one, middle, last, two] if keep else [one, middle, two])
 
-
-@pytest.mark.asyncio
-async def test_asr_no_voice_continues(mock_app, sample_query):
-    sample_query.pipeline_config = {
-        'speech': {
-            'speech-recognition': {
-                'enable': True,
-                'model': 'asr-model-uuid',
-            }
-        }
-    }
-    sample_query.message_chain = platform_message.MessageChain([platform_message.Plain(text='hello')])
-    stage = speech_module.SpeechRecognitionStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'SpeechRecognitionStage')
+    text = Plain(text='**Hello** [world](https://example.invalid)!')
+    image = Image(url='https://example.invalid/image')
+    query.resp_message_chain = [MessageChain([text, image])]
+    result = await tts.process(query, 'TextToSpeechStage')
     assert result.result_type == ResultType.CONTINUE
+    assert calls.replies == [
+        ('Hello world!', {'voice': 'pipeline' if keep else 'model-default', 'response_format': 'mp3'})
+    ]
+    reply = list(query.resp_message_chain[-1])
+    voice = reply[-1] if keep else reply[0]
+    assert isinstance(voice, Voice)
+    assert voice.base64 == 'data:audio/mpeg;base64,' + base64.b64encode(calls.audio).decode()
+    assert reply == ([text, image, voice] if keep else [voice, image])
 
 
-@pytest.mark.asyncio
-async def test_asr_max_duration_exceeded_notify_stops(mock_app, sample_query):
-    sample_query.pipeline_config = {
-        'speech': {
-            'speech-recognition': {
-                'enable': True,
-                'model': 'asr-model-uuid',
-                'max-duration': 30,
-                'on-failure': 'notify',
-            }
-        }
-    }
-    sample_query.message_chain = platform_message.MessageChain(
-        [platform_message.Voice(base64='dummy', length=45)]
-    )
-    stage = speech_module.SpeechRecognitionStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'SpeechRecognitionStage')
-    assert result.result_type == ResultType.INTERRUPT
-    assert result.user_notice == 'Voice message exceeds maximum duration.'
-
-
-@pytest.mark.asyncio
-async def test_asr_max_duration_exceeded_ignore_continues(mock_app, sample_query):
-    sample_query.pipeline_config = {
-        'speech': {
-            'speech-recognition': {
-                'enable': True,
-                'model': 'asr-model-uuid',
-                'max-duration': 30,
-                'on-failure': 'ignore',
-            }
-        }
-    }
-    sample_query.message_chain = platform_message.MessageChain(
-        [platform_message.Voice(base64='dummy', length=45)]
-    )
-    stage = speech_module.SpeechRecognitionStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'SpeechRecognitionStage')
-    assert result.result_type == ResultType.CONTINUE
-
-
-@pytest.mark.asyncio
-async def test_asr_success_replaces_voice(mock_app, sample_query):
-    wav_bytes = _create_wav_bytes()
-    b64_str = base64.b64encode(wav_bytes).decode('ascii')
-    sample_query.pipeline_config = {
-        'speech': {
-            'speech-recognition': {
-                'enable': True,
-                'model': 'asr-model-uuid',
-                'keep-original-voice': False,
-                'max-duration': 60,
-            }
-        }
-    }
-    sample_query.message_chain = platform_message.MessageChain([platform_message.Voice(base64=b64_str)])
-
-    mock_asr_model = Mock()
-    mock_asr_model.execution_context = Mock()
-    mock_asr_model.provider = Mock()
-    mock_asr_model.provider.invoke_asr = AsyncMock(return_value='Transcribed voice message')
-    mock_app.model_mgr.get_asr_model_by_uuid = AsyncMock(return_value=mock_asr_model)
-
-    stage = speech_module.SpeechRecognitionStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'SpeechRecognitionStage')
-
-    assert result.result_type == ResultType.CONTINUE
-    assert sample_query.variables['_input_was_voice'] is True
-    assert sample_query.variables['voice_transcript'] == 'Transcribed voice message'
-    assert len(sample_query.message_chain) == 1
-    assert isinstance(sample_query.message_chain[0], platform_message.Plain)
-    assert sample_query.message_chain[0].text == 'Transcribed voice message'
-
-
-@pytest.mark.asyncio
-async def test_asr_success_keep_original_voice(mock_app, sample_query):
-    wav_bytes = _create_wav_bytes()
-    b64_str = base64.b64encode(wav_bytes).decode('ascii')
-    sample_query.pipeline_config = {
-        'speech': {
-            'speech-recognition': {
-                'enable': True,
-                'model': 'asr-model-uuid',
-                'keep-original-voice': True,
-                'max-duration': 60,
-            }
-        }
-    }
-    sample_query.message_chain = platform_message.MessageChain([platform_message.Voice(base64=b64_str)])
-
-    mock_asr_model = Mock()
-    mock_asr_model.execution_context = Mock()
-    mock_asr_model.provider = Mock()
-    mock_asr_model.provider.invoke_asr = AsyncMock(return_value='Transcribed voice message')
-    mock_app.model_mgr.get_asr_model_by_uuid = AsyncMock(return_value=mock_asr_model)
-
-    stage = speech_module.SpeechRecognitionStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'SpeechRecognitionStage')
-
-    assert result.result_type == ResultType.CONTINUE
-    assert len(sample_query.message_chain) == 2
-    assert isinstance(sample_query.message_chain[0], platform_message.Voice)
-    assert isinstance(sample_query.message_chain[1], platform_message.Plain)
-    assert sample_query.message_chain[1].text == 'Transcribed voice message'
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('keep', [False, True])
-async def test_asr_multiple_voices_preserve_order(mock_app, sample_query, monkeypatch, keep):
-    config = {'enable': True, 'model': 'asr', 'keep-original-voice': keep}
-    sample_query.pipeline_config = {'speech': {'speech-recognition': config}}
-    first = platform_message.Voice(base64='first')
-    second = platform_message.Voice(base64='second')
-    middle = platform_message.Plain(text='between')
-    sample_query.message_chain = platform_message.MessageChain([first, middle, second])
-    extract = AsyncMock(side_effect=lambda voice: (voice.base64.encode(), 'wav'))
-    monkeypatch.setattr(speech_module.audio_utils, 'extract_voice_bytes', extract)
-    model = Mock()
-    model.provider.invoke_asr = AsyncMock(side_effect=lambda **kwargs: kwargs['audio'].decode().upper())
-    mock_app.model_mgr.get_asr_model_by_uuid = AsyncMock(return_value=model)
-
-    result = await speech_module.SpeechRecognitionStage(mock_app).process(sample_query, 'SpeechRecognitionStage')
-
-    assert result.result_type == ResultType.CONTINUE
-    assert sample_query.variables['voice_transcript'] == 'FIRST\nSECOND'
-    one, two = platform_message.Plain(text='FIRST'), platform_message.Plain(text='SECOND')
-    assert list(sample_query.message_chain) == ([first, one, middle, second, two] if keep else [one, middle, two])
-    mock_app.model_mgr.get_asr_model_by_uuid.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize('policy', ['notify', 'ignore'])
 @pytest.mark.parametrize('too_long', [False, True])
-async def test_asr_middle_voice_failure(mock_app, sample_query, monkeypatch, policy, too_long):
-    config = {'enable': True, 'model': 'asr', 'max-duration': 30, 'on-failure': policy}
-    sample_query.pipeline_config = {'speech': {'speech-recognition': config}}
-    voices = [platform_message.Voice(base64=str(i), length=45 if too_long and i == 2 else 1) for i in (1, 2, 3)]
-    sample_query.message_chain = platform_message.MessageChain(voices)
-    extract = AsyncMock(side_effect=lambda voice: (voice.base64.encode(), 'wav'))
-    monkeypatch.setattr(speech_module.audio_utils, 'extract_voice_bytes', extract)
-    model = Mock()
-    model.provider.invoke_asr = AsyncMock(side_effect=['one', 'three'] if too_long else ['one', ValueError(), 'three'])
-    mock_app.model_mgr.get_asr_model_by_uuid = AsyncMock(return_value=model)
-
-    result = await speech_module.SpeechRecognitionStage(mock_app).process(sample_query, 'SpeechRecognitionStage')
-
+async def test_asr_failure_preserves_the_affected_recording(speech, policy, too_long):
+    query, config, calls, asr, _ = speech
+    config['speech-recognition']['on-failure'] = policy
+    original = [clip(1), clip(2, 45 if too_long else 1), clip(3)]
+    query.message_chain = MessageChain(original)
+    result = await asr.process(query, 'SpeechRecognitionStage')
+    heard = [audio for audio, _ in calls.recordings]
+    assert (wav(2) in heard) is not too_long
     if policy == 'notify':
         assert result.result_type == ResultType.INTERRUPT
-        assert list(sample_query.message_chain) == voices
-        assert 'voice_transcript' not in sample_query.variables
         assert result.user_notice == (
             'Voice message exceeds maximum duration.' if too_long else 'Voice transcription failed.'
         )
+        assert list(query.message_chain) == original
+        assert 'voice_transcript' not in query.variables
+        assert wav(3) not in heard
     else:
         assert result.result_type == ResultType.CONTINUE
-        assert sample_query.variables['voice_transcript'] == 'one\nthree'
-        assert list(sample_query.message_chain) == [
-            platform_message.Plain(text='one'),
-            voices[1],
-            platform_message.Plain(text='three'),
+        assert query.variables['voice_transcript'] == 'first\nlast'
+        assert list(query.message_chain) == [Plain(text='first'), original[1], Plain(text='last')]
+
+
+@pytest.mark.parametrize('reason', ['disabled', 'text-input', 'too-long', 'streaming', 'tool-call'])
+async def test_ineligible_stages_do_not_submit_audio_or_text(speech, reason):
+    query, config, calls, asr, tts = speech
+    options = config['text-to-speech']
+    if reason == 'disabled':
+        query.message_chain = MessageChain([clip(1)])
+        config['speech-recognition']['enable'] = False
+        options.update(enable=False, trigger='always')
+    elif reason != 'text-input':
+        options['trigger'] = 'always'
+    if reason == 'too-long':
+        options['max-text-length'] = 3
+    elif reason == 'streaming':
+        query.resp_messages = [MessageChunk(role='assistant', content='draft', is_final=False)]
+    elif reason == 'tool-call':
+        query.resp_messages = [
+            MessageChunk(
+                role='assistant',
+                is_final=True,
+                tool_calls=[{'type': 'function', 'id': 'call', 'function': {'name': 'lookup', 'arguments': '{}'}}],
+            )
         ]
-    if too_long:
-        assert voices[1] not in [call.args[0] for call in extract.await_args_list]
+    original = list(query.message_chain)
+    assert (await asr.process(query, 'SpeechRecognitionStage')).result_type == ResultType.CONTINUE
+    assert list(query.message_chain) == original
+    query.resp_message_chain = [MessageChain([Plain(text='draft')])]
+    assert (await tts.process(query, 'TextToSpeechStage')).result_type == ResultType.CONTINUE
+    assert list(query.resp_message_chain[-1]) == [Plain(text='draft')]
+    assert not calls.recordings and not calls.replies
 
 
-@pytest.mark.asyncio
-async def test_asr_failure_notify_stops(mock_app, sample_query):
-    wav_bytes = _create_wav_bytes()
-    b64_str = base64.b64encode(wav_bytes).decode('ascii')
-    sample_query.pipeline_config = {
-        'speech': {
-            'speech-recognition': {
-                'enable': True,
-                'model': 'asr-model-uuid',
-                'on-failure': 'notify',
-            }
-        }
-    }
-    sample_query.message_chain = platform_message.MessageChain([platform_message.Voice(base64=b64_str)])
-
-    mock_asr_model = Mock()
-    mock_asr_model.execution_context = Mock()
-    mock_asr_model.provider = Mock()
-    mock_asr_model.provider.invoke_asr = AsyncMock(side_effect=RuntimeError('Transcription API error'))
-    mock_app.model_mgr.get_asr_model_by_uuid = AsyncMock(return_value=mock_asr_model)
-
-    stage = speech_module.SpeechRecognitionStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'SpeechRecognitionStage')
-
-    assert result.result_type == ResultType.INTERRUPT
-    assert result.user_notice == 'Voice transcription failed.'
-
-
-@pytest.mark.asyncio
-async def test_tts_disabled_continues(mock_app, sample_query):
-    sample_query.pipeline_config = {
-        'speech': {
-            'text-to-speech': {
-                'enable': False,
-                'model': 'tts-model-uuid',
-            }
-        }
-    }
-    sample_query.resp_message_chain = [platform_message.MessageChain([platform_message.Plain(text='Hello')])]
-    stage = speech_module.TextToSpeechStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'TextToSpeechStage')
+@pytest.mark.parametrize('policy', ['fallback', 'notify'])
+async def test_synthesis_failure_preserves_text(speech, policy):
+    query, config, calls, _, tts = speech
+    calls.fail = True
+    config['text-to-speech'].update({'trigger': 'always', 'on-failure': policy})
+    query.resp_message_chain = [MessageChain([Plain(text='answer')])]
+    result = await tts.process(query, 'TextToSpeechStage')
     assert result.result_type == ResultType.CONTINUE
+    assert calls.replies == [('answer', {'response_format': 'mp3'})]
+    assert list(query.resp_message_chain[-1]) == [Plain(text='answer')]
+    if policy == 'notify':
+        assert result.user_notice == 'Voice synthesis failed.'
+    else:
+        assert not result.user_notice
 
 
-@pytest.mark.asyncio
-async def test_tts_voice_input_only_skips_when_not_voice(mock_app, sample_query):
-    sample_query.variables['_input_was_voice'] = False
-    sample_query.pipeline_config = {
-        'speech': {
-            'text-to-speech': {
-                'enable': True,
-                'model': 'tts-model-uuid',
-                'trigger': 'voice-input-only',
-            }
-        }
-    }
-    sample_query.resp_message_chain = [platform_message.MessageChain([platform_message.Plain(text='Hello')])]
-    stage = speech_module.TextToSpeechStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'TextToSpeechStage')
-    assert result.result_type == ResultType.CONTINUE
-    assert len(sample_query.resp_message_chain[-1]) == 1
-    assert isinstance(sample_query.resp_message_chain[-1][0], platform_message.Plain)
-
-
-@pytest.mark.asyncio
-async def test_tts_voice_omitted_when_not_configured(mock_app, sample_query):
-    sample_query.pipeline_config = {
-        'speech': {
-            'text-to-speech': {
-                'enable': True,
-                'model': 'tts-model-uuid',
-                'trigger': 'always',
-                'output': 'voice-only',
-            }
-        }
-    }
-    sample_query.resp_message_chain = [
-        platform_message.MessageChain([platform_message.Plain(text='Hello without voice')])
-    ]
-
-    mock_tts_model = Mock()
-    mock_tts_model.execution_context = Mock()
-    mock_tts_model.extra_args = {}
-    mock_tts_model.model_entity = Mock(extra_args={})
-    mock_tts_model.provider = Mock()
-    mock_tts_model.provider.invoke_tts = AsyncMock(return_value=(b'fake-mp3', 'audio/mp3'))
-    mock_app.model_mgr.get_tts_model_by_uuid = AsyncMock(return_value=mock_tts_model)
-
-    stage = speech_module.TextToSpeechStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'TextToSpeechStage')
-
-    assert result.result_type == ResultType.CONTINUE
-    extra_args = mock_tts_model.provider.invoke_tts.call_args[1]['extra_args']
-    assert 'voice' not in extra_args
-
-
-@pytest.mark.asyncio
-async def test_tts_failure_on_failure_fallback_and_notify(mock_app, sample_query):
-    # Test on-failure=fallback
-    sample_query.pipeline_config = {
-        'speech': {
-            'text-to-speech': {
-                'enable': True,
-                'model': 'tts-model-uuid',
-                'trigger': 'always',
-                'on-failure': 'fallback',
-            }
-        }
-    }
-    sample_query.resp_message_chain = [
-        platform_message.MessageChain([platform_message.Plain(text='Fallback test')])
-    ]
-
-    mock_tts_model = Mock()
-    mock_tts_model.execution_context = Mock()
-    mock_tts_model.extra_args = {}
-    mock_tts_model.model_entity = Mock(extra_args={})
-    mock_tts_model.provider = Mock()
-    mock_tts_model.provider.invoke_tts = AsyncMock(side_effect=RuntimeError('TTS provider error'))
-    mock_app.model_mgr.get_tts_model_by_uuid = AsyncMock(return_value=mock_tts_model)
-
-    stage = speech_module.TextToSpeechStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'TextToSpeechStage')
-
-    assert result.result_type == ResultType.CONTINUE
-    assert not result.user_notice
-    assert isinstance(sample_query.resp_message_chain[-1][0], platform_message.Plain)
-
-    # Test on-failure=notify
-    sample_query.pipeline_config['speech']['text-to-speech']['on-failure'] = 'notify'
-    result = await stage.process(sample_query, 'TextToSpeechStage')
-    assert result.result_type == ResultType.CONTINUE
-    assert result.user_notice == 'Voice synthesis failed.'
-    assert isinstance(sample_query.resp_message_chain[-1][0], platform_message.Plain)
-
-
-@pytest.mark.asyncio
-async def test_tts_voice_only_success(mock_app, sample_query):
-    sample_query.variables['_input_was_voice'] = True
-    sample_query.pipeline_config = {
-        'speech': {
-            'text-to-speech': {
-                'enable': True,
-                'model': 'tts-model-uuid',
-                'trigger': 'voice-input-only',
-                'output': 'voice-only',
-            }
-        }
-    }
-    sample_query.resp_message_chain = [
-        platform_message.MessageChain([platform_message.Plain(text='**Hello** [world](https://example.com)!')])
-    ]
-
-    mock_tts_model = Mock()
-    mock_tts_model.execution_context = Mock()
-    mock_tts_model.extra_args = {'voice': 'alloy'}
-    mock_tts_model.provider = Mock()
-    mock_tts_model.provider.invoke_tts = AsyncMock(return_value=(b'fake-mp3-audio-content', 'audio/mp3'))
-    mock_app.model_mgr.get_tts_model_by_uuid = AsyncMock(return_value=mock_tts_model)
-
-    stage = speech_module.TextToSpeechStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'TextToSpeechStage')
-
-    assert result.result_type == ResultType.CONTINUE
-    assert len(sample_query.resp_message_chain[-1]) == 1
-    voice_comp = sample_query.resp_message_chain[-1][0]
-    assert isinstance(voice_comp, platform_message.Voice)
-    assert voice_comp.base64.startswith('data:audio/mp3;base64,')
-    mock_tts_model.provider.invoke_tts.assert_called_once()
-    assert mock_tts_model.provider.invoke_tts.call_args[1]['text'] == 'Hello world!'
-
-
-@pytest.mark.asyncio
-async def test_tts_streamed_wav_reports_playable_seconds(mock_app, sample_query):
-    config = {'enable': True, 'model': 'tts-model-uuid', 'trigger': 'always', 'output': 'voice-only'}
-    sample_query.pipeline_config = {'speech': {'text-to-speech': config}}
-    sample_query.resp_message_chain = [platform_message.MessageChain([platform_message.Plain(text='Hello')])]
-    sample = _create_wav_bytes()
+async def test_tts_streamed_wav_reports_playable_seconds(speech):
+    query, config, calls, _, tts = speech
+    config['text-to-speech']['trigger'] = 'always'
+    sample = wav(1, samples=1600)
     unknown = b'\xff' * 4
-    stream = b'RIFF' + unknown + sample[8:40] + unknown + sample[44:] * 20
-    model = Mock(extra_args={})
-    model.provider.invoke_tts = AsyncMock(return_value=(stream, 'audio/wav'))
-    mock_app.model_mgr.get_tts_model_by_uuid = AsyncMock(return_value=model)
-
-    stage = speech_module.TextToSpeechStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    await stage.process(sample_query, 'TextToSpeechStage')
-
-    voice = sample_query.resp_message_chain[-1][0]
-    assert isinstance(voice, platform_message.Voice)
+    calls.audio = b'RIFF' + unknown + sample[8:40] + unknown + sample[44:] * 20
+    query.resp_message_chain = [MessageChain([Plain(text='Hello')])]
+    await tts.process(query, 'TextToSpeechStage')
+    voice = query.resp_message_chain[-1][0]
+    assert isinstance(voice, Voice)
     assert voice.length == 2
-
-
-@pytest.mark.asyncio
-async def test_tts_voice_and_text_success(mock_app, sample_query):
-    sample_query.pipeline_config = {
-        'speech': {
-            'text-to-speech': {
-                'enable': True,
-                'model': 'tts-model-uuid',
-                'trigger': 'always',
-                'output': 'voice-and-text',
-            }
-        }
-    }
-    sample_query.resp_message_chain = [
-        platform_message.MessageChain([platform_message.Plain(text='Response with both voice and text')])
-    ]
-
-    mock_tts_model = Mock()
-    mock_tts_model.execution_context = Mock()
-    mock_tts_model.extra_args = {}
-    mock_tts_model.provider = Mock()
-    mock_tts_model.provider.invoke_tts = AsyncMock(return_value=(b'fake-audio', 'audio/mp3'))
-    mock_app.model_mgr.get_tts_model_by_uuid = AsyncMock(return_value=mock_tts_model)
-
-    stage = speech_module.TextToSpeechStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'TextToSpeechStage')
-
-    assert result.result_type == ResultType.CONTINUE
-    assert len(sample_query.resp_message_chain[-1]) == 2
-    assert isinstance(sample_query.resp_message_chain[-1][0], platform_message.Plain)
-    assert isinstance(sample_query.resp_message_chain[-1][1], platform_message.Voice)
-
-
-@pytest.mark.asyncio
-async def test_tts_max_text_length_fallback(mock_app, sample_query):
-    sample_query.pipeline_config = {
-        'speech': {
-            'text-to-speech': {
-                'enable': True,
-                'model': 'tts-model-uuid',
-                'trigger': 'always',
-                'max-text-length': 10,
-            }
-        }
-    }
-    sample_query.resp_message_chain = [
-        platform_message.MessageChain([platform_message.Plain(text='This is a long response text exceeding 10 chars')])
-    ]
-
-    mock_tts_model = Mock()
-    mock_app.model_mgr.get_tts_model_by_uuid = AsyncMock(return_value=mock_tts_model)
-
-    stage = speech_module.TextToSpeechStage(mock_app)
-    await stage.initialize(sample_query.pipeline_config)
-    result = await stage.process(sample_query, 'TextToSpeechStage')
-
-    assert result.result_type == ResultType.CONTINUE
-    assert len(sample_query.resp_message_chain[-1]) == 1
-    assert isinstance(sample_query.resp_message_chain[-1][0], platform_message.Plain)
-
-

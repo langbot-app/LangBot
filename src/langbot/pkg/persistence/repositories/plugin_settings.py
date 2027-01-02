@@ -8,6 +8,7 @@ import sqlalchemy as sa
 
 from ...entity.persistence.plugin import GENERAL_PARSERS, PluginSetting
 from ..pending_reads import UNGROUPED, read_pending, workspace_lookup
+from ..tenant_uow import TENANT_SETTING
 
 if typing.TYPE_CHECKING:
     from ..mgr import PersistenceManager
@@ -24,10 +25,48 @@ _SETTING = sa.select(*_COLUMNS).where(
 )
 _ENABLED = _SETTING.with_only_columns(_COLUMNS.enabled)
 _DIRECTORY = (
-    sa.select(*_COLUMNS)
+    sa.select(PluginSetting.__table__)
     .where(_COLUMNS.workspace_uuid == sa.bindparam('workspace'))
     .order_by(_COLUMNS.priority.desc(), _COLUMNS.created_at.asc())
 )
+_REPLAY_FIELDS = (
+    'plugin_author',
+    'plugin_name',
+    'installation_uuid',
+    'artifact_digest',
+    'runtime_revision',
+    'enabled',
+    'tombstoned_at',
+    'install_info',
+)
+
+
+async def startup_settings(manager: PersistenceManager, workspace_uuid: str) -> list[PluginSetting]:
+    """Use the existing startup tenant transaction and retain only replay fields."""
+    result = await manager.execute_async(_DIRECTORY, {'workspace': workspace_uuid})
+    return [PluginSetting(**{key: row[key] for key in _REPLAY_FIELDS}) for row in result.mappings()]
+
+
+def watch_plugin_writes(manager: PersistenceManager, coverage: dict[str, typing.Any]) -> typing.Callable[[], None]:
+    """Observe Core and ORM writes on this Core's engine until the first replay."""
+    engine = manager.get_db_engine().sync_engine
+
+    def before_execute(conn, statement, multiparams, params, execution_options):
+        if (
+            isinstance(statement, (sa.Insert, sa.Update, sa.Delete))
+            and statement.table.name == PluginSetting.__tablename__
+        ):
+            # A rollback costs a reread. Waiting for a post-commit callback could
+            # leave a committed change invisible to the startup replay.
+            scope = manager.current_scope()
+            workspace = dict(scope.settings).get(TENANT_SETTING) if scope else None
+            if workspace:
+                coverage.pop(workspace, None)
+            else:
+                coverage.clear()
+
+    sa.event.listen(engine, 'before_execute', before_execute)
+    return lambda: sa.event.remove(engine, 'before_execute', before_execute)
 
 
 def _reader(manager: PersistenceManager, workspace_uuid: str):

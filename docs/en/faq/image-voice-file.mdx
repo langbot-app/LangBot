@@ -7,7 +7,7 @@ Yes. LangBot supports multimodal inputs including images, voice messages, and fi
 
 ## Multimodal Support Overview
 
-- **Image recognition**: Enable **Vision** on a multimodal LLM in model settings so your bot can understand images sent in chat.
+- **Image recognition** requires a model that accepts images and tool calls. LocalAgent receives references and reads selected images on demand.
 - **Voice messages**: Enable speech recognition to transcribe voice messages segment by segment for the LLM (official Docker images preinstall `ffmpeg` and `pilk`, supporting WeChat SILK and other voice formats out of the box). Workflows also support text-to-speech (TTS).
 - **Files & documents**: Parse PDF, Word (`.docx`), Markdown, and TXT documents in a **Knowledge Base** for Q&A; when **Box Sandbox** is enabled, Agents can also read, write, and process files directly.
 

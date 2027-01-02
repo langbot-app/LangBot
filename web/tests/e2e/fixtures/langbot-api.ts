@@ -112,6 +112,7 @@ export interface SessionCandidateMock {
 interface LangBotApiMockState {
   authenticated: boolean;
   withAssistant: boolean;
+  disableModelsService: boolean;
   bots: BotMock[];
   counters: Record<string, number>;
   knowledgeBases: KnowledgeBaseMock[];
@@ -562,7 +563,6 @@ function providerModelList() {
           name: 'Mock Provider',
           requester: 'mock-provider',
         },
-        abilities: ['func_call'],
       },
     ],
   };
@@ -707,7 +707,7 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
       cloud_service_url: 'https://space.langbot.app',
       enable_marketplace: true,
       allow_modify_login_info: true,
-      disable_models_service: false,
+      disable_models_service: state.disableModelsService,
       limitation: {
         max_bots: -1,
         max_pipelines: -1,
@@ -1548,6 +1548,7 @@ export async function installLangBotApiMocks(
   options: {
     authenticated?: boolean;
     withAssistant?: boolean;
+    disableModelsService?: boolean;
     language?: string;
     mcpServers?: { name: string }[];
     skills?: { name: string; display_name?: string }[];
@@ -1579,6 +1580,7 @@ export async function installLangBotApiMocks(
   const state: LangBotApiMockState = {
     authenticated,
     withAssistant,
+    disableModelsService: options.disableModelsService ?? false,
     bots: [],
     counters: {},
     knowledgeBases: [],

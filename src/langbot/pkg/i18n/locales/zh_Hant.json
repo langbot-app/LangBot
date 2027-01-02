@@ -209,6 +209,7 @@
   "The PDF could not be read. It may be malformed or password-protected.": "無法讀取 PDF，檔案可能損壞或受密碼保護。",
   "PDF text extraction excludes images and page layout. Use native mode with a supported model for visual content.": "PDF 文字擷取不包含圖片和頁面配置。需要視覺內容時，請使用受支援模型的原生模式。",
   "PDF text extraction exceeds the size limit.": "PDF 文字擷取超過大小限制。",
+  "This model rejected tool calls. Choose a model that supports tools or disable tools for this run.": "此模型拒絕了工具呼叫。請改用支援工具呼叫的模型，或在本次執行中停用工具。",
   "The selected model does not support native PDF input; read the PDF as text instead.": "所選模型不支援原生 PDF 輸入，請改為讀取 PDF 文字。",
   "Input attachment content budget for this run is exhausted": "本次執行的附件內容讀取額度已用盡",
   "Run file content budget is exhausted.": "本次執行的檔案內容讀取額度已用盡。",

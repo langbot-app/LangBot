@@ -16,6 +16,7 @@ from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from langbot.pkg.api.application import ApplicationAPIException
 from langbot.pkg.api.authz import Permission
+from langbot.pkg.agent.runner.knowledge_lookup import select_figure
 from langbot.pkg.api.context import ExecutionContext
 from langbot.pkg.rag.knowledge import document_images, vision
 from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseRouterGroup
@@ -239,9 +240,9 @@ async def test_legacy_history_pruned_only_on_successful_publication(documents, r
     await check_history([6, 5, 4])
 
 
-def _png():
+def _png(color='blue'):
     data = io.BytesIO()
-    Image.new('RGB', (2000, 250), 'blue').save(data, 'PNG')
+    Image.new('RGB', (2000, 250), color).save(data, 'PNG')
     return data.getvalue()
 
 
@@ -298,7 +299,122 @@ async def test_saved_inline_images_are_deduplicated_and_invalid_images_do_not_pu
         await service.create_document(d.context, d.kb_id, 'too many', too_many)
 
 
-async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_back_to_history(documents):
+@pytest.mark.parametrize('with_chunk_ids', [True, False])
+async def test_figure_reference_survives_counting_but_not_loss_of_its_source(documents, monkeypatch, with_chunk_ids):
+    d = documents
+    image = base64.b64encode(_png()).decode()
+    doc = await d.ap.knowledge_service.create_document(
+        d.context, d.kb_id, 'routes.md', f'North stop\n![board](data:image/png;base64,{image})\n\nSouth stop'
+    )
+    query = SimpleNamespace()
+    registry = SimpleNamespace(is_resource_allowed=lambda *args: True)
+    session = {'run_id': 'run'}
+    messages = []
+    for text in ('North stop', 'South stop'):
+        hit = {'metadata': {'file_id': doc['file_id']}, 'content': [{'text': text}]}
+        if with_chunk_ids:
+            hit['id'] = text
+        vision.remember_hits(query, d.kb_id, [hit])
+        messages.append(Message(role='tool', content=json.dumps([hit]), tool_call_id=text))
+
+    async def resolve(*, publish=True):
+        return await vision.with_knowledge_images(
+            d.ap,
+            ExecutionContext.from_request(d.context),
+            query,
+            messages,
+            session,
+            registry,
+            can_read=True,
+            publish=publish,
+        )
+
+    counted = await resolve(publish=False)
+    assert not session.get('figure_offers')
+    assert await resolve() == counted
+    (ref,) = session['figure_offers']
+    assert session['figure_offers'][ref].source.text == 'North stop'
+    receipt = select_figure(session, registry, ref)
+    messages.append(Message(role='tool', content=json.dumps(receipt), tool_call_id='read'))
+    assert (await resolve())[-1].content[-1].image_base64
+
+    # The other passage can still offer the same artifact, but needs a new selection.
+    messages.pop(0)
+    read = AsyncMock(wraps=d.ap.artifact_service.read_business)
+    monkeypatch.setattr(d.ap.artifact_service, 'read_business', read)
+    counted = await resolve(publish=False)
+    assert await resolve() == counted
+    read.assert_not_awaited()
+    assert not session['selected_figures']
+    assert 'error' in select_figure(session, registry, ref)
+    (fresh,) = session['figure_offers']
+    assert fresh != ref and fresh in counted[-1].content[0].text
+
+
+async def test_figure_reads_survive_competing_search_results_and_reranking(documents):
+    d = documents
+    service = d.ap.knowledge_service
+    board = '![board](data:image/png;base64,' + base64.b64encode(_png()).decode() + ')'
+    south = '![South](data:image/png;base64,' + base64.b64encode(_png('red')).decode() + ')'
+    routes = await service.create_document(d.context, d.kb_id, 'routes', f'North stop\n{board}\nSouth stop\n{south}')
+    query = SimpleNamespace()
+    registry = SimpleNamespace(is_resource_allowed=lambda *args: True)
+    session = {'run_id': 'run'}
+    messages = []
+
+    def hit(doc, text):
+        return {'metadata': {'file_id': doc['file_id']}, 'content': [{'text': text}]}
+
+    def search(results):
+        vision.remember_hits(query, d.kb_id, results)
+        messages.append(Message(role='tool', content=json.dumps(results), tool_call_id=f'search-{len(messages)}'))
+
+    async def resolve(*, publish=True):
+        return await vision.with_knowledge_images(
+            d.ap,
+            ExecutionContext.from_request(d.context),
+            query,
+            messages,
+            session,
+            registry,
+            can_read=True,
+            publish=publish,
+        )
+
+    stops = []
+    for i in range(9):
+        name = f'Station {i}'
+        doc = await service.create_document(d.context, d.kb_id, name, f'{name}\n{board if i == 0 else south}')
+        stops.append(hit(doc, name))
+    search([hit(routes, 'North stop'), stops[0]])
+    await resolve()
+    north, station, _ = session['figure_offers']
+    for ref in (north, station):
+        receipt = select_figure(session, registry, ref)
+        messages.append(Message(role='tool', content=json.dumps(receipt), tool_call_id=ref))
+
+    # The same tool batch fills the prompt and document budgets. The new matching
+    # caption also ranks the red image above the already selected north board.
+    for count in (3, 8):
+        search([*stops[1 : count + 1], hit(routes, 'South stop')])
+        counted = await resolve(publish=False)
+        assert await resolve() == counted
+        assert session['selected_figures'] == {north, station}
+        assert len(session['figure_offers']) == vision.MAX_FIGURES
+        images = [part.image_base64 for part in counted[-1].content if part.image_base64]
+        assert len(images) == 2
+        for data in images:
+            with Image.open(io.BytesIO(base64.b64decode(data.split(',', 1)[1]))) as image:
+                assert image.getpixel((0, 0))[2] > 200
+
+    # A new version must invalidate the old selection even if it reuses the same artifact.
+    await service.save_document(d.context, d.kb_id, routes['file_id'], 1, routes['markdown'] + '\nUpdated')
+    assert sum(bool(part.image_base64) for part in (await resolve())[-1].content) == 1
+    assert session['selected_figures'] == {station}
+
+
+@pytest.mark.parametrize('dropped', ['passage', 'receipt'])
+async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_back_to_history(documents, dropped):
     d = documents
     content = _png()
     doc = await d.ap.knowledge_service.create_document(
@@ -311,32 +427,72 @@ async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_b
     entry = {'content': [{'type': 'text', 'text': 'Route 39'}], 'metadata': {'file_id': doc['file_id']}}
     vision.remember_hits(query, d.kb_id, [entry])
     registry = SimpleNamespace(is_resource_allowed=lambda *args: True)
-    model = SimpleNamespace(model_entity=SimpleNamespace(abilities=['vision']))
+    session = {'run_id': 'run'}
+    can_read = True
     messages = [Message(role='tool', content=json.dumps([entry]), tool_call_id='lookup')]
 
     async def resolved():
         return await vision.with_knowledge_images(
-            d.ap, ExecutionContext.from_request(d.context), query, model, messages, {'run_id': 'run'}, registry
+            d.ap, ExecutionContext.from_request(d.context), query, messages, session, registry, can_read=can_read
         )
 
     result = await resolved()
     assert len(messages) == 1 and len(result) == 2 and result[-1].role == 'user'
-    data = result[-1].content[-1].image_base64
+    assert not any(part.image_base64 for part in result[-1].content)
+    (ref,) = session['figure_offers']
+    assert ref in result[-1].content[0].text
+    assert 'error' in select_figure({}, registry, ref)
+    before = dict(session['figure_offers'])
+    await vision.with_knowledge_images(
+        d.ap,
+        ExecutionContext.from_request(d.context),
+        query,
+        messages,
+        session,
+        registry,
+        can_read=True,
+        publish=False,
+    )
+    assert session['figure_offers'] == before
+    receipt = select_figure(session, registry, ref)
+    messages.append(Message(role='tool', content=json.dumps(receipt), tool_call_id='figure'))
+    # LocalAgent summarizes in the same run without the knowledge tool. Its prompt
+    # can omit the passage or quote it, but neither request owns the figure selection.
+    for prompt in ('Summarize older messages', 'langbot_retrieved_context Route 39'):
+        summary = [Message(role='system', content='Summarize'), Message(role='user', content=prompt)]
+        auxiliary = await vision.with_knowledge_images(
+            d.ap, ExecutionContext.from_request(d.context), query, summary, session, registry, can_read=False
+        )
+        assert not any(part.image_base64 for msg in auxiliary if isinstance(msg.content, list) for part in msg.content)
+        assert session['figure_offers'] == before
+        assert session['selected_figures'] == {ref}
+    data = (await resolved())[-1].content[-1].image_base64
     assert data.startswith('data:image/jpeg;base64,')
     preview = base64.b64decode(data.split(',', 1)[1])
     with Image.open(io.BytesIO(preview)) as image:
         assert max(image.size) <= vision.MAX_EDGE and image.getpixel((0, 0))[2] > 200
     assert 'base64' not in str(entry) and 'base64' not in messages[0].content
+    if dropped == 'passage':
+        messages.pop(0)
+        assert await resolved() is messages
+        assert not session['figure_offers'] and not session['selected_figures']
+        assert 'error' in select_figure(session, registry, ref)
+        return
+    # If compaction drops the receipt, the same passage must no longer inject media.
+    messages.pop()
+    assert not any(part.image_base64 for part in (await resolved())[-1].content)
+    assert not session['selected_figures']
     registry.is_resource_allowed = lambda *args: False
+    assert 'error' in select_figure(session, registry, ref)
     assert await resolved() is messages
     registry.is_resource_allowed = lambda *args: True
-    model.model_entity.abilities = []
+    can_read = False
     assert 'unavailable' in (await resolved())[-1].content[-1].text
-    model.model_entity.abilities = ['vision']
+    can_read = True
     messages[0] = Message(role='user', content='Route 39')
     assert await resolved() is messages
     messages[0] = Message(role='user', content='langbot_retrieved_context Route 39')
-    assert (await resolved())[0].content[-1].image_base64
+    assert not (await resolved())[0].content[-1].image_base64
     await d.ap.knowledge_service.save_document(d.context, d.kb_id, doc['file_id'], 1, 'Route 39 only')
     assert await resolved() is messages
 

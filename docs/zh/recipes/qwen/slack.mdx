@@ -21,7 +21,7 @@ Socket Mode 下 LangBot 主动连接 Slack，不需要公网事件地址；Webho
 
 1. 在 Aliyun Bailian (DashScope) 控制台创建 API Key。
 2. 在 LangBot 的 **模型** 页面新增 LLM 模型，供应商选择 Aliyun Bailian (DashScope)，请求地址填写 `https://dashscope.aliyuncs.com/compatible-mode/v1`，再填入 API Key 和模型名称。
-3. 如果模型支持函数调用，请勾选 **工具调用**；MCP 工具、Skills 和沙箱都依赖它。
+3. 使用 MCP、Skills 和沙箱时，请选择支持工具调用的模型并为 Agent 授权。
 4. 模型名使用百炼控制台中列出的通义千问模型 ID。
 
 ## 2. 创建聊天

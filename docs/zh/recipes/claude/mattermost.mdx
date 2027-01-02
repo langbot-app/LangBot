@@ -21,7 +21,7 @@ description: "使用 LangBot 搭建由 Claude 驱动的Mattermost AI 机器人�
 
 1. 在 Anthropic 控制台创建 API Key。
 2. 在 LangBot 的 **模型** 页面新增 LLM 模型，供应商选择 Anthropic，再填入 API Key 和模型名称。
-3. 如果模型支持函数调用，请勾选 **工具调用**；MCP 工具、Skills 和沙箱都依赖它。
+3. 使用 MCP、Skills 和沙箱时，请选择支持工具调用的模型并为 Agent 授权。
 4. 除非使用网关，请保留供应商默认请求地址；模型名请使用 Anthropic 文档中当前可用的 Claude 模型 ID。
 
 ## 2. 创建聊天
@@ -48,7 +48,7 @@ description: "使用 LangBot 搭建由 Claude 驱动的Mattermost AI 机器人�
 
 ## 常见问题排查
 
-- Agent 从不调用工具：请在模型上勾选 **工具调用**。
+- 如果 Agent 不调用工具，请检查授权和模型是否支持工具调用。
 - 暂不支持管理员相关功能，机器人角色保持 `Member` 即可。
 - 如果聊天或 AI 服务不支持流式输出，请在机器人上关闭流式。
 - 在 WebUI 的 **监控** 页面可以看到每条消息、每次聊天运行和错误详情。

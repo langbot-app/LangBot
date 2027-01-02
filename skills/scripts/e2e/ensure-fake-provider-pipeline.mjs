@@ -461,7 +461,6 @@ async function ensureModel({ backendUrl, token, providerUuid, name }) {
   const body = {
     name,
     provider_uuid: providerUuid,
-    abilities: ["func_call", "vision"],
     context_length: positiveInteger(env.LANGBOT_FAKE_PROVIDER_CONTEXT_LENGTH, 8192),
     extra_args: {},
     prefered_ranking: 0,

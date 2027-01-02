@@ -91,6 +91,10 @@ class ModelSetupError(ModelCallError):
     """No provider output was committed. Another configured model may be attempted."""
 
 
+class ModelStreamError(ModelCallError):
+    """The provider has started output. No fallback or context recovery is safe."""
+
+
 def is_context_overflow_error(error: Exception) -> bool:
     """Best-effort provider-neutral context overflow detection."""
     text = str(error)
@@ -180,6 +184,15 @@ async def _first_response(
         try:
             return await attempt(model_id), model_id
         except Exception as exc:
+            if isinstance(exc, AgentAPIException) and exc.error.details.get("stream_started"):
+                code = "timeout" if is_deadline_exceeded_error(exc) else exc.error.code
+                raise ModelStreamError(str(exc), code=code) from exc
+            if isinstance(exc, AgentAPIException) and exc.error.code == "unsupported_pdf_input":
+                raise ModelCallError(str(exc), code=exc.error.code) from exc
+            if isinstance(exc, AgentAPIException) and exc.error.code == "unsupported_tools":
+                if index == len(model_ids) - 1:
+                    # Let the loop prepare the next candidate, but never retry an exhausted list.
+                    raise ModelSetupError(str(exc), code=exc.error.code) from exc
             if is_deadline_exceeded_error(exc):
                 # A model RPC can time out before the run deadline. Only the
                 # transport timeout of this exact action permits another model.
@@ -360,23 +373,24 @@ class StreamingModelCaller:
                 if chunk is not None:
                     yield chunk, not chunk.is_final
             if not stream_finished:
-                raise ModelCallError(
+                raise ModelStreamError(
                     f"Model {model_id} stream ended without a final chunk after first chunk (no fallback possible)",
                     retryable=False,
                 )
         except Exception as e:
             # Post-commit failure - no fallback, raise terminal error
             if is_deadline_exceeded_error(e):
-                raise model_call_error_from_exception(
-                    e,
-                    prefix=f"Model {model_id} exceeded run deadline after first chunk",
-                )
-            if isinstance(e, ModelCallError):
+                raise ModelStreamError(
+                    f"Model {model_id} exceeded run deadline after first chunk: {e}", code="timeout"
+                ) from e
+            if isinstance(e, ModelStreamError):
                 raise
-            raise ModelCallError(
+            if isinstance(e, AgentAPIException):
+                raise ModelStreamError(str(e), code=e.error.code) from e
+            raise ModelStreamError(
                 f"Model {model_id} failed after first chunk (no fallback possible): {e}",
-                retryable=False,
-            )
+                code=getattr(e, "code", None),
+            ) from e
 
     def _process_chunk(self, raw_chunk: MessageChunk) -> MessageChunk | None:
         """Accumulate every chunk and emit only display snapshots."""

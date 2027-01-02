@@ -124,7 +124,10 @@ class SpeechRecognitionStage(stage.PipelineStage):
                     mime=f'audio/{target_format}',
                     execution_context=asr_model.execution_context,
                 )
-                transcripts.append((transcript or '').strip())
+                transcript = (transcript or '').strip()
+                if not transcript:
+                    raise ValueError('Speech recognition returned an empty transcript')
+                transcripts.append(transcript)
             except Exception as exc:
                 self.ap.logger.error(f'ASR model invocation failed: {exc}')
                 if notify:
@@ -264,6 +267,8 @@ class TextToSpeechStage(stage.PipelineStage):
                 extra_args=extra_args,
                 execution_context=tts_model.execution_context,
             )
+            if not audio_bytes:
+                raise ValueError('Speech synthesis returned no audio')
         except Exception as exc:
             self.ap.logger.error(f'TTS invocation failed: {exc}; falling back to text.')
             if config.get('on-failure', 'fallback') == 'notify':

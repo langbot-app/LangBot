@@ -92,7 +92,6 @@ export interface ScannedProviderModel {
   id: string;
   name: string;
   type: 'llm' | 'embedding';
-  abilities?: string[];
   display_name?: string;
   description?: string;
   context_length?: number | null;
@@ -121,7 +120,6 @@ export interface LLMModel {
   name: string;
   provider_uuid: string;
   provider?: ModelProvider;
-  abilities?: string[];
   context_length?: number | null;
   reasoning_config?: ReasoningConfig;
   reasoning_capabilities?: ReasoningCapabilities;
@@ -141,13 +139,15 @@ export type ReasoningLevel =
 
 export interface ReasoningConfig {
   level: ReasoningLevel;
+  budget_tokens?: number;
 }
 
 export interface ReasoningCapabilities {
   supported: boolean;
   levels: ReasoningLevel[];
   legacy_levels?: ReasoningLevel[];
-  source: 'litellm' | 'provider' | 'manual' | 'unknown';
+  budget_tokens?: { min: number; max: number };
+  source: 'litellm' | 'provider' | 'unknown';
 }
 
 export interface ApiRespProviderEmbeddingModels {

@@ -36,7 +36,7 @@ async def test_workspace_disclosure_and_approved_pipeline_lifecycle(resources): 
     manager = member({Permission.RESOURCE_VIEW, Permission.RESOURCE_MANAGE, Permission.RUNTIME_OPERATE})
     reader = member({Permission.RESOURCE_VIEW})
     model = SimpleNamespace(
-        model_entity=SimpleNamespace(name='scripted', abilities=['func_call'], extra_args={}),
+        model_entity=SimpleNamespace(name='scripted', extra_args={}),
         provider=SimpleNamespace(invoke_llm=AsyncMock()),
     )
     ap.model_mgr.get_model_by_uuid = AsyncMock(return_value=model)

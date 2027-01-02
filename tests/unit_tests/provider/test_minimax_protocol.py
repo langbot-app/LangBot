@@ -28,9 +28,7 @@ def runtime(provider, name='MiniMax-M3.1-Flash', level='provider_default'):
             provider_entity=SimpleNamespace(requester=provider.requester_cfg['requester_name']),
             token_mgr=SimpleNamespace(get_token=lambda: 'synthetic-minimax-test'),
         ),
-        model_entity=SimpleNamespace(
-            name=name, abilities=['reasoning'], reasoning_config={'level': level}, extra_args={}
-        ),
+        model_entity=SimpleNamespace(name=name, reasoning_config={'level': level}, extra_args={}),
     )
 
 
@@ -120,7 +118,7 @@ async def test_direct_discovery_fallback_preserves_custom_and_nontext_models(pro
     models = (await provider.scan_models('synthetic-minimax-test'))['models']
     assert [model['id'] for model in models[:2]] == list(minimax.RECOMMENDED_MODELS)
     assert all(model['context_length'] == 1_000_000 for model in models[:2])
-    assert all(set(model['abilities']) == {'func_call', 'vision', 'reasoning'} for model in models[:2])
+    assert all('abilities' not in model for model in models[:2])
     assert {model['id'] for model in models[2:]} == (set(names[3:]) if status == 200 else set())
 
 

@@ -737,7 +737,6 @@ def run_live_real_adapter(suite, config: LiveAdapterConfig, row: dict) -> dict:
             {
                 'name': config.llm_model,
                 'provider_uuid': owned_provider['uuid'],
-                'abilities': [],
                 'context_length': 8192,
                 'extra_args': {'request_policy': {'retries': 0}},
             },

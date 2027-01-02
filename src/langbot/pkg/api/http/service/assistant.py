@@ -23,12 +23,13 @@ from ...application.search_settings import stored as search_settings
 from ..authz import Permission, has_permission, require_permission
 from ..context import ExecutionContext, PrincipalType
 from .assistant_disclosure import PresentSetupPlan, build_system_prompt, explain_invalid_call, is_write, sandbox_note
-from .assistant_context import model_context
+from .assistant_context import attachment_info, current_attachments, model_context, read_attachment
 from .assistant_draft import DRAFT_TOOLS, advance
 from .assistant_pages import Viewers, describe, resolve
 from .assistant_records import TURN_KEY, TurnRecorder, keep_full_result, shared_records
 from .assistant_web import may_list, may_read
 from .assistant_tools import (
+    READ_ATTACHMENT,
     UNCONFIRMED_WRITES,
     execute_tool,
     expand_draft,
@@ -199,18 +200,11 @@ def _validate_attachments(attachments):
                     MAX_ATTACHMENT_BYTES if name.lower().endswith(('.docx', '.xlsx', '.pdf')) else 1024 * 1024
                 ):
                     raise ValueError
-                if name.lower().endswith(('.docx', '.xlsx', '.pdf')):
-                    extracted_text = _extract_document(name, mime, content)
-                    total_document_text += len(extracted_text)
-                    if total_document_text > MAX_TOTAL_EXTRACTED_TEXT:
-                        raise ValueError('Combined extracted text exceeds limit')
-                    item['_extracted_text'] = extracted_text
-                else:
-                    extracted_text = _extract_document(name, mime, content)
-                    total_document_text += len(extracted_text)
-                    if total_document_text > MAX_TOTAL_EXTRACTED_TEXT:
-                        raise ValueError('Combined extracted text exceeds limit')
-                    item['_extracted_text'] = extracted_text
+                extracted_text = _extract_document(name, mime, content)
+                total_document_text += len(extracted_text)
+                if total_document_text > MAX_TOTAL_EXTRACTED_TEXT:
+                    raise ValueError('Combined extracted text exceeds limit')
+                item['_extracted_text'] = extracted_text
             elif mime == 'image/png':
                 if not name.lower().endswith('.png'):
                     raise ValueError
@@ -592,6 +586,45 @@ class AssistantService:
         message = Message(role='user', content=text).model_dump(mode='json')
         return {**message, 'page': page} if page else message
 
+    async def _store_attachments(self, attachments):
+        files = {}
+        for item in attachments:
+            name = str(item.get('name', 'attachment'))[:255]
+            name = re.sub(r'[\r\n\x00-\x1f\x60]', '_', name.replace('\\', '/').rsplit('/', 1)[-1])
+            mime = item['mime_type']
+            if mime.startswith('image/'):
+                body = await self.ap.storage_mgr.media_cache.externalize_chain_dump(
+                    {'type': 'image_base64', 'image_base64': f'data:{mime};base64,{item["data"]}'}
+                )
+            else:
+                body = item['_extracted_text']
+            files[f'att-{uuid.uuid4().hex}'] = {'name': name, 'mime_type': mime, 'body': body}
+        return files
+
+    async def _resume_attachments(self, context, messages):
+        """Restore successful reads only if the last tool batch has no model reply yet."""
+        inputs = current_attachments(messages)
+        if not inputs or not has_permission(context, Permission.RUNTIME_OPERATE):
+            return []
+        start = len(messages)
+        while start and messages[start - 1]['role'] == 'tool':
+            start -= 1
+        if not start or start == len(messages):
+            return []
+        reads = {call['id'] for call in self._calls(messages[start - 1]) if call['function']['name'] == READ_ATTACHMENT}
+        selected = {}
+        for message in messages[start:]:
+            if message.get('tool_call_id') not in reads:
+                continue
+            receipt = json.loads(message['content'])
+            ref = receipt.get('ref')
+            if receipt.get('status') == 'read' and ref in inputs and ref not in selected:
+                try:
+                    selected[ref] = await read_attachment(self.ap, ref, inputs[ref])
+                except ValueError:
+                    selected[ref] = [{'type': 'text', 'text': f'Attachment {ref} is no longer available.'}]
+        return [part for parts in selected.values() for part in parts]
+
     async def _finish(self, context, conversation, status, error=None):
         """End the turn, unless the user said something meanwhile that is still to be read."""
         run = self._runs.get(conversation['uuid'])
@@ -691,8 +724,6 @@ class AssistantService:
             model = await self.ap.model_mgr.get_model_by_uuid(
                 ExecutionContext.from_request(context), recommended['uuid']
             )
-            if 'func_call' not in (model.model_entity.abilities or []):
-                raise ValueError('Recommended model does not support tools')
             return {'uuid': recommended['uuid'], 'name': model.model_entity.name}
         except Exception as exc:
             raise AssistantError('model_unavailable', 503) from exc
@@ -861,6 +892,12 @@ class AssistantService:
             content = message.get('content') or ''
             if isinstance(content, list):
                 content = '\n'.join(item.get('text') or '' for item in content if item.get('type') == 'text')
+            for item in message.get('input_attachments', {}).values():
+                # Preserve the file markers the WebUI renders without including document contents.
+                if item['mime_type'].startswith('image/'):
+                    content += f'\n[Attached image: {item["name"]}]'
+                else:
+                    content += f'\n\nExtracted text from attachment {json.dumps(item["name"])}:'
             if content:
                 visible = {'role': message['role'], 'content': content}
                 if message.get(TURN_KEY):
@@ -1008,8 +1045,6 @@ class AssistantService:
                     selected_model = await self.ap.model_mgr.get_model_by_uuid(
                         ExecutionContext.from_request(context), model_uuid
                     )
-                    if 'func_call' not in (selected_model.model_entity.abilities or []):
-                        raise ValueError('Model does not support tool calls')
                 except Exception as exc:
                     raise AssistantError('model_unavailable', 400) from exc
             result = await self.ap.persistence_mgr.execute_async(
@@ -1068,38 +1103,10 @@ class AssistantService:
                         # Answer what an earlier run left open before saying anything new.
                         self._close_calls(conversation)
                         note = await describe(self.ap, context, page) if page else None
+                        message = self._user_message(text, note)
                         if attachments:
-                            content = []
-                            if text:
-                                content.append({'type': 'text', 'text': text})
-                            for item in attachments:
-                                name = str(item.get('name', 'attachment'))[:255]
-                                name = re.sub(r'[\r\n\x00-\x1f`]', '_', name.replace('\\', '/').rsplit('/', 1)[-1])
-                                mime = str(item.get('mime_type', ''))
-                                data = str(item.get('data', ''))
-                                if mime.startswith('image/'):
-                                    content.append({'type': 'text', 'text': f'\n[Attached image: {name}]'})
-                                    content.append(
-                                        {
-                                            'type': 'image_base64',
-                                            'image_base64': f'data:{mime};base64,{data}',
-                                            'file_name': name,
-                                        }
-                                    )
-                                else:
-                                    content.append(
-                                        {
-                                            'type': 'text',
-                                            'text': f'\n\nExtracted text from attachment {json.dumps(name)}:\n{item["_extracted_text"]}',
-                                        }
-                                    )
-                            serialized = Message(role='user', content=content).model_dump(mode='json')
-                            if note:
-                                serialized['page'] = note
-                            serialized = await self.ap.storage_mgr.media_cache.externalize_chain_dump(serialized)
-                            conversation['messages'].append(serialized)
-                        else:
-                            conversation['messages'].append(self._user_message(text, note))
+                            message['input_attachments'] = await self._store_attachments(attachments)
+                        conversation['messages'].append(message)
                     await self._save(context, conversation, 'running')
                     try:
                         if not conversation['model_uuid']:
@@ -1109,12 +1116,13 @@ class AssistantService:
                         model = selected_model or await self.ap.model_mgr.get_model_by_uuid(
                             execution, conversation['model_uuid']
                         )
-                        if 'func_call' not in (model.model_entity.abilities or []):
-                            raise ValueError('Recommended model does not support tool calls')
                         conversation['model_name'] = model.model_entity.name
                     except Exception:
                         await self._save(context, conversation, 'failed', 'model_unavailable')
                         return conversation
+                    selected = []
+                    if continue_run:
+                        selected = await self._resume_attachments(context, conversation['messages'])
                     if approved is not None:
                         calls = self._calls(conversation['messages'][-1])
                         uncertain_write = any(
@@ -1128,7 +1136,7 @@ class AssistantService:
                             and conversation.get('checkpoint_reason') == 'initial_plan'
                             else 'user_approved'
                         )
-                        await self._execute(context, conversation, calls, approved, on_event, source=source)
+                        selected = await self._execute(context, conversation, calls, approved, on_event, source=source)
                         uncertain_write = False
                     self._close_calls(conversation)
                     sandbox = await self._sandbox_state(context)
@@ -1138,6 +1146,7 @@ class AssistantService:
                     while True:
                         if self._take_steer(conversation):
                             # The user is here and gave a direction: limits on working alone start over.
+                            selected = []
                             round_index = repeated_count = 0
                             repeated_call = None
                             await self._save(context, conversation, 'running')
@@ -1159,7 +1168,8 @@ class AssistantService:
                             )
                             search_provider = 'space'
                         system_prompt = f'{build_system_prompt(self.ap, context, search_provider=search_provider)}\n\n{sandbox_note(sandbox)}'
-                        funcs = tool_definitions(context, sandbox['state'] == 'ready')
+                        inputs = current_attachments(conversation['messages'])
+                        funcs = tool_definitions(context, sandbox['state'] == 'ready', attachments=bool(inputs))
                         recorder.saw(system_prompt, funcs)
                         invocation_messages = [Message(role='system', content=system_prompt)]
                         if investigation_paused:
@@ -1174,14 +1184,9 @@ class AssistantService:
                                 )
                             )
                         model_messages = model_context(conversation['messages'])
-                        media_cache = getattr(getattr(self.ap, 'storage_mgr', None), 'media_cache', None)
-                        internalize = getattr(media_cache, 'internalize_chain_dump', None)
-                        if internalize is not None:
-                            # Persisted messages hold media references; models need the bytes.
-                            restored = await internalize(
-                                [message.model_dump(mode='json') for message in model_messages]
-                            )
-                            model_messages = [Message.model_validate(message) for message in restored]
+                        if selected:
+                            model_messages.append(Message(role='user', content=selected))
+                            selected = []
                         response = await self._invoke(
                             model,
                             dict(
@@ -1223,7 +1228,9 @@ class AssistantService:
                                     arguments = await expand_draft(
                                         self.ap, context, conversation['messages'], arguments
                                     )
-                                checked = validate_proposal(self.ap, context, function['name'], arguments)
+                                checked = validate_proposal(
+                                    self.ap, context, function['name'], arguments, attachments=inputs
+                                )
                                 if function['name'] == 'workspace_call' and set(arguments) - {
                                     'operation_id',
                                     'arguments',
@@ -1306,7 +1313,7 @@ class AssistantService:
                         ):
                             mode = conversation.get('approval_mode', 'pre_approval')
                             if mode == 'auto':
-                                await self._execute(
+                                selected = await self._execute(
                                     context, conversation, valid_calls, True, on_event, source='automatic'
                                 )
                                 continue
@@ -1316,7 +1323,7 @@ class AssistantService:
                                     not self._is_dangerous(call) and self._plan_item(call) in plan
                                     for call in write_calls
                                 ):
-                                    await self._execute(
+                                    selected = await self._execute(
                                         context,
                                         conversation,
                                         valid_calls,
@@ -1340,7 +1347,7 @@ class AssistantService:
                                 return conversation
                             self._decline(conversation)
                             continue
-                        await self._execute(context, conversation, valid_calls, True, on_event)
+                        selected = await self._execute(context, conversation, valid_calls, True, on_event)
                         if repeated_count >= 3 and await self._finish(context, conversation, 'paused', 'no_progress'):
                             return conversation
             except asyncio.CancelledError:
@@ -1541,10 +1548,14 @@ class AssistantService:
             is_write(call['function']['name'], json.loads(call['function']['arguments'] or '{}')) for call in calls
         )
         repeatable = read_only_batch and not any(call['function']['name'] in UNCONFIRMED_WRITES for call in calls)
+        inputs = current_attachments(conversation['messages'])
+        selected = {}
         if approved:
             for call in calls:
                 func = call['function']
-                validate_proposal(self.ap, context, func['name'], json.loads(func['arguments'] or '{}'))
+                validate_proposal(
+                    self.ap, context, func['name'], json.loads(func['arguments'] or '{}'), attachments=inputs
+                )
         for position, call in enumerate(calls):
             func = call['function']
             if not approved:
@@ -1571,7 +1582,12 @@ class AssistantService:
                 started = recorder.tool_started() if recorder else None
                 try:
                     arguments = json.loads(func['arguments'] or '{}')
-                    if func['name'] == 'open_page':
+                    if func['name'] == READ_ATTACHMENT:
+                        ref = arguments['ref']
+                        if ref not in selected:
+                            selected[ref] = await read_attachment(self.ap, ref, inputs[ref])
+                        result = {'status': 'read', **attachment_info(ref, inputs[ref])}
+                    elif func['name'] == 'open_page':
                         result = await self._open_page(
                             context, conversation, validate_call(context, 'open_page', arguments).model_dump(), on_event
                         )
@@ -1633,6 +1649,7 @@ class AssistantService:
                 raise AssistantError('tool_failed')
             await self._save(context, conversation, 'running')
             await self._snapshot(conversation, on_event)
+        return [part for parts in selected.values() for part in parts]
 
 
 def shared_service(ap) -> AssistantService:

@@ -195,15 +195,15 @@ def replica(root, number, args):
                 'api_keys': ['fixture'],
             },
         )['uuid']
-        model = post(
-            'provider/models/llm',
-            {
-                'name': 'gpt-4o',
-                'provider_uuid': provider,
-                'abilities': ['func_call'],
-                'extra_args': {'request_policy': {'retries': 0}},
-            },
-        )['uuid']
+        model_data = {
+            'name': 'gpt-4o',
+            'provider_uuid': provider,
+            'extra_args': {'request_policy': {'retries': 0}},
+        }
+        if args.policy == 'ttl':
+            # The pinned pre-#4170 baseline still requires the legacy flag for assistant turns.
+            model_data['abilities'] = ['func_call']
+        model = post('provider/models/llm', model_data)['uuid']
 
         def capacity():
             return get('box/status')['capacity']['used']

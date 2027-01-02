@@ -383,6 +383,24 @@ The model provider's content review refused the request. The refused message got
 - With the built-in Agent (LocalAgent), the next message is retried once without history messages that never got a reply. If it is still blocked, it is retried with only the current message. If the current message itself is blocked, rephrase it.
 - With other Runners, or if the problem persists, send `/new` to start a new conversation.
 
+### The Message Does Not Fit the Model's Context Budget (Model input exceeds the budget for the current turn)
+
+**Error message**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: Model input exceeds the budget for the current turn
+```
+
+**Cause**
+
+The built-in Agent first shortens the history and knowledge base content. If the system prompt, tool descriptions and current message still do not fit, it stops the request. This usually means the model's context window is small or set too low, or the system prompt, enabled tools or a single message is too long.
+
+**Fix**
+
+- On the **Models** page, check the model's **Context Window** and enter the size it really supports, or switch to a model with a larger window.
+- Turn on **Advanced Settings** in the chat's AI settings. Check that **Context Window Tokens** is not too low and **Reserved Output Tokens** is not too high.
+- Shorten the system prompt, turn off tools and MCP servers you do not use, or split long text into several messages.
+
 ## Runners
 
 ### Agent runner not found: no runner selected
@@ -526,6 +544,24 @@ Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid"
 
 - Use a base URL LangBot can reach: for Docker on the same machine, use the host's LAN IP or `http://host.docker.internal` (on Linux add `extra_hosts` in compose), or put both services on one Docker network and use the service name. LangBot Cloud can only reach public addresses.
 - Generate a new API key on the Dify app's API Access page and enter it in the Runner settings. See [Dify](/en/usage/pipelines/dify).
+
+### Dify Run Timed Out (Runner timed out)
+
+**Error message**
+
+```text
+Agent runner plugin:langbot-team/DifyAgent/default execution failed: Runner timed out
+```
+
+**Cause**
+
+Dify did not finish the answer within the **Timeout** in the Runner settings. The default is 30 seconds. Workflows, knowledge retrieval and tool calls often take longer.
+
+**Fix**
+
+- Turn on **Advanced Settings** in the chat's AI settings and raise **Timeout**, for example to 120 seconds. For a long workflow, use the time it takes in Dify plus some margin.
+- Check how long the run took in the Dify app's logs and speed up the slowest node.
+- If the run is not in the Dify logs, check the network and proxy between LangBot and Dify. See [Dify](/en/usage/pipelines/dify).
 
 ## Bot Platforms
 

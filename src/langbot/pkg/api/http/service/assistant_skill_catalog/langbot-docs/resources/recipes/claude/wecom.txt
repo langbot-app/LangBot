@@ -16,7 +16,7 @@ WeCom delivers messages to a callback URL, so LangBot needs a public domain with
 ## 1. Add the Claude model
 1. Create an API key in the Anthropic console.
 2. In LangBot, open **Models**, add an LLM model with the provider set to Anthropic, then paste the API key and the model ID.
-3. Enable **Tool Use** if the model supports function calling; MCP tools, Skills and the sandbox need it.
+3. For MCP, Skills and sandbox tools, choose a model that supports tool calls and grant the Agent access.
 4. Keep the provider's default request URL unless you use a gateway. Use a current Claude model ID from Anthropic's documentation.
 
 ## 2. Create a Chat
@@ -37,7 +37,7 @@ Open the bot, select the Chat you created, save and make sure the bot is enabled
 Open the app in the WeCom client and send it a message.
 
 ## Troubleshooting
-- The agent never calls tools: enable **Tool Use** on the model.
+- If the Agent never calls tools, check its grants and provider support.
 - **request URL failed** when saving the callback: the URL is not publicly reachable over HTTPS, or the Token/EncodingAESKey in LangBot does not match.
 - Replies fail to send: add LangBot's outbound IP to the corporate trusted IP list.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.

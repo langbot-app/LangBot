@@ -52,6 +52,8 @@ class AgentResourceBuilder:
 
     async def installations_for_run(self, execution_context: ExecutionContext, descriptor: RunnerDescriptor):
         """Resolve the current installation once, outside the cached Runner descriptor."""
+        if getattr(descriptor, 'source', None) == 'runtime':
+            return None, ()
         connector = self.ap.plugin_connector
         lookup = getattr(connector, 'runner_installations', None)
         if not callable(lookup):
@@ -257,6 +259,18 @@ class AgentResourceBuilder:
         selected = binding.resource_policy.allowed_workspace_operations or []
         if not selected:
             return []
+        if getattr(descriptor, 'source', None) == 'runtime':
+            from ...api.application.processor_context import build_processor_request_context
+
+            context = await build_processor_request_context(
+                self.ap,
+                workspace_uuid=execution_context.workspace_uuid,
+                processor_kind=binding.processor_type,
+                processor_uuid=binding.processor_id or binding.agent_id,
+                run_id=event.event_id,
+                operation_ids=selected,
+            )
+            return [op.as_dict() for op in list_granted(self.ap, context, consumer='processor', granted=selected)]
         if setting is None:
             setting, _ = await self.installations_for_run(execution_context, descriptor)
         installation = self.ap.plugin_connector._binding_from_setting(execution_context, setting)
@@ -587,8 +601,9 @@ class AgentResourceBuilder:
                     'provider': getattr(getattr(model, 'provider_entity', None), 'name', None),
                     'operations': operations,
                 }
-                if hints := model_context(model.model_entity):
-                    resource['_context'] = hints
+                # A resolved null window is a snapshot too. Older entities may lack the field entirely.
+                if hasattr(model.model_entity, 'context_length'):
+                    resource['_context'] = model_context(model.model_entity)
                 models.append(resource)
                 seen_model_ids.add(model_uuid)
         except Exception as e:

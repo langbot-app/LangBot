@@ -19,9 +19,9 @@ class RunnerDescriptor(pydantic.BaseModel):
     """
 
     id: str
-    """Unique runner ID: plugin:author/plugin_name/runner_name"""
+    """Unique runner ID: plugin:author/plugin_name/runner_name or runtime:node/harness"""
 
-    source: typing.Literal['plugin']
+    source: typing.Literal['plugin', 'runtime']
     """Runner source type"""
 
     label: dict[str, str]
@@ -51,6 +51,9 @@ class RunnerDescriptor(pydantic.BaseModel):
     permissions: RunnerPermissions = pydantic.Field(default_factory=RunnerPermissions)
     """Requested LangBot resource permissions."""
 
+    requires_saved_binding: bool = False
+    """A personal machine can run only for a saved Agent or Chat."""
+
     raw_manifest: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
     """Original manifest for reference"""
 
@@ -64,6 +67,8 @@ class RunnerDescriptor(pydantic.BaseModel):
 
     def get_plugin_id(self) -> str:
         """Return plugin identifier as author/name."""
+        if self.source == 'runtime':
+            return self.id
         return f'{self.plugin_author}/{self.plugin_name}'
 
     def supports_streaming(self) -> bool:

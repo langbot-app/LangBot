@@ -18,12 +18,20 @@ import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 from . import token
 from . import reasoning
 from . import request_policy
+from .errors import RequesterError
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
 
 
 LLM_USAGE_QUERY_VARIABLE = '_llm_usage'
 STREAM_USAGE_QUERY_VARIABLE = '_stream_usage'
+
+
+def _mark_stream_started(exc: Exception) -> None:
+    """Keep the original failure and timing phase even when the first event was hidden."""
+    exc.stream_started = True
+    if isinstance(exc, RequesterError) and exc.phase is None:
+        exc.phase = 'stream_started'
 
 
 def _ensure_same_execution_scope(
@@ -137,6 +145,7 @@ class RuntimeProvider:
         return execution_context
 
     def _call_state(self, query, model, extra_args, context):
+        reasoning_config = reasoning.validate_for_generation(model, self.requester, extra_args)
         config = getattr(self.requester, 'requester_cfg', {})
         policy = request_policy.RequestPolicy.resolve(config, model.model_entity.extra_args, extra_args)
         if query is not None:
@@ -144,7 +153,9 @@ class RuntimeProvider:
                 query.variables = {}
             query.variables.pop(LLM_USAGE_QUERY_VARIABLE, None)
             query.variables.pop(STREAM_USAGE_QUERY_VARIABLE, None)
-        return request_policy.CallState(policy, request_policy.opaque_conversation_id(query, context))
+        state = request_policy.CallState(policy, request_policy.opaque_conversation_id(query, context))
+        state.prepared['reasoning_config', id(model), id(extra_args)] = reasoning_config
+        return state
 
     async def _record_call(self, query, model, state, status, error, produced_output: bool | None = None):
         state.mark('total_ms')
@@ -255,6 +266,9 @@ class RuntimeProvider:
             status, error = 'error', {'code': 'cancelled', 'message': 'LLM invocation cancelled'}
             raise
         except Exception as exc:
+            # Some requesters (e.g. Codex) consume a stream even for a unary call.
+            if state.output_started:
+                _mark_stream_started(exc)
             status = 'error'
             error = exc.as_dict() if isinstance(exc, request_policy.STRUCTURED_ERRORS) else {'code': 'provider_error'}
             error['message'] = str(exc)
@@ -323,6 +337,9 @@ class RuntimeProvider:
                             if chunk.content:
                                 state.mark('first_visible_chunk_ms')
                             produced_output = produced_output or _message_has_output(chunk)
+                            fields = getattr(chunk, 'provider_specific_fields', None) or {}
+                            if produced_output or fields.get('reasoning_content') or fields.get('thinking_blocks'):
+                                state.output_started = True
                             yield chunk
                     state.mark('response_completed_ms')
                     return
@@ -333,6 +350,8 @@ class RuntimeProvider:
             status, error = 'error', {'code': 'cancelled', 'message': 'LLM stream cancelled'}
             raise
         except Exception as exc:
+            if state.output_started:
+                _mark_stream_started(exc)
             status = 'error'
             error = exc.as_dict() if isinstance(exc, request_policy.STRUCTURED_ERRORS) else {'code': 'provider_error'}
             error['message'] = str(exc)
@@ -720,10 +739,15 @@ class ProviderAPIRequester(metaclass=abc.ABCMeta):
 
     def get_reasoning_capabilities(self, model: RuntimeLLMModel) -> dict[str, typing.Any]:
         """Return normalized reasoning controls supported by a model."""
-        return reasoning.default_reasoning_capabilities(
-            supported='reasoning' in (model.model_entity.abilities or []),
-            source='manual' if 'reasoning' in (model.model_entity.abilities or []) else 'unknown',
-        )
+        return reasoning.default_reasoning_capabilities()
+
+    def generation_reasoning_config(self, model: RuntimeLLMModel, extra_args=None) -> dict:
+        """Reuse the host's validated policy across retries. Direct adapter calls validate here."""
+        state = request_policy.current_call.get()
+        key = ('reasoning_config', id(model), id(extra_args))
+        if state is not None and key in state.prepared:
+            return state.prepared[key]
+        return reasoning.validate_for_generation(model, self, extra_args)
 
     @abc.abstractmethod
     async def invoke_llm(

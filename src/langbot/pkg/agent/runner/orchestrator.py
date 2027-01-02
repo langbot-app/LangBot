@@ -418,9 +418,6 @@ class AgentRunOrchestrator:
         if lookup_enabled:
             if binding.runner_config.get('knowledge-auto-retrieve') is False:
                 extra = [*(extra or []), {'role': 'system', 'content': GUIDANCE}]
-            for hints in context['runtime']['metadata'].get('model_contexts', {}).values():
-                if hints.get('supports_tools') is False:
-                    hints['tool_names'] = [LOOKUP]
         prompt_extensions = snapshot_turn_context(
             query_variables if binding.processor_type == 'pipeline' else {}, extra
         )
@@ -1486,6 +1483,10 @@ class AgentRunOrchestrator:
             if steering.get('recovery_run_id') or steering.get('status') in ('claimed', 'acknowledged', 'injected'):
                 return True
             raise RuntimeError(f'Cannot release steering event {event.event_id} after its run ended')
+        if runner_id.startswith('runtime:'):
+            from .runtime_gateway import gateway_for
+
+            gateway_for(self.ap).wake_steering(target_run_id)
         try:
             await self.journal.write_user_transcript(event, event_log_id)
         except Exception as exc:

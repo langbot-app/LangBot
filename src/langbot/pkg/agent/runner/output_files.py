@@ -249,10 +249,24 @@ def _decode_upload(encoded):
 
 
 async def register_run_output(ap, query, run_id, filename, encoded, mime_type, upload_id):
+    return await _register_output(ap, query, run_id, filename, encoded, mime_type, upload_id, raw=False)
+
+
+async def register_output_bytes(ap, query, run_id, filename, content, mime_type, upload_id):
+    if not isinstance(content, bytes) or len(content) > MAX_ARTIFACT_BYTES:
+        raise BoxValidationError('Output exceeds the single-file limit')
+    return await _register_output(ap, query, run_id, filename, content, mime_type, upload_id, raw=True)
+
+
+async def _register_output(ap, query, run_id, filename, encoded, mime_type, upload_id, *, raw):
     if not isinstance(upload_id, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', upload_id):
         raise BoxValidationError('Invalid upload_id')
     async with locked_outputs(query, run_id=run_id, create=True) as outputs:
-        content, digest = await asyncio.to_thread(_decode_upload, encoded)
+        if raw:
+            content = encoded
+            digest = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()
+        else:
+            content, digest = await asyncio.to_thread(_decode_upload, encoded)
         outputs.require_current(query)
         if not isinstance(mime_type, str):
             raise BoxValidationError('Invalid artifact MIME type')
@@ -328,8 +342,8 @@ async def read_run_file(ap, query, file_id, *, max_total_bytes=MAX_RUN_OUTPUT_BY
         return {'contents': contents}
 
 
-async def commit_run_files(ap, query, file_ids):
-    async with locked_outputs(query) as outputs:
+async def commit_run_files(ap, query, file_ids, *, run_id=None):
+    async with locked_outputs(query, run_id=run_id) as outputs:
         items = outputs.select(file_ids, allow_submitted=True)
         if not items:
             raise BoxValidationError('file_ids must contain at least one exported file ID')

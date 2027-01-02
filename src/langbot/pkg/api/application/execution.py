@@ -422,7 +422,7 @@ EXECUTION_OPERATIONS = (
         True,
     ),
     ExecutionOperation('get_llm_models', Empty, _output('ExecutionModelsOutput', llm_models=(list[str], ...))),
-    ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run'),
+    ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run', error_details=_agent_api_error),
     ExecutionOperation(
         'invoke_llm',
         ModelCall,
@@ -1139,6 +1139,26 @@ class ExecutionAPI:
             return operation.output_adapter.validate_python(result or {}, strict=True).model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
+
+    async def invoke_runtime(self, operation: str, session: dict, payload: dict):
+        """Invoke only live, run-scoped Host operations for an authenticated edge peer."""
+        from ...agent.runner.session_registry import get_session_registry
+        from ...pipeline.pool import get_query_execution_context
+        from .runtime_operations import invoke
+
+        run_id = session['run_id']
+        registry = get_session_registry()
+        if not session['runner_id'].startswith('runtime:') or await registry.get(run_id) is not session:
+            raise PermissionError('No live runtime session')
+        execution = get_query_execution_context(session['execution_query'])
+        auth = session['authorization']
+        if not execution.workspace_uuid or execution.workspace_uuid != auth['workspace_id']:
+            raise PermissionError('Run execution scope changed')
+        await registry.update_activity(run_id)
+        result = await invoke(self.ap, execution, session, operation, payload)
+        if await registry.get(run_id) is not session:
+            raise PermissionError('Run ended during access')
+        return result
 
     async def invoke(
         self,

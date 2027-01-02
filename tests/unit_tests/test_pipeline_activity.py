@@ -1,244 +1,275 @@
+"""Observe activity messages at the platform boundary of real, scoped chat turns."""
+
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import create_async_engine
+from langbot_plugin.api.entities.builtin.platform.message import At
 
-from langbot.pkg.pipeline import activity
+from langbot.libs.wecom_ai_bot_api.wecombotevent import WecomBotEvent
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
+from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
+from langbot.pkg.i18n import language_scope, t
+from langbot.pkg.i18n.workspace import set_workspace_language
 from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+from langbot.pkg.persistence.mgr import PersistenceManager
+from langbot.pkg.pipeline.activity import notify_activity
+from langbot.pkg.platform.adapters.wecombot.adapter import WecomBotAdapter
+from langbot.pkg.provider.tools.toolmgr import ToolManager
+from langbot.pkg.workspace.service import WorkspaceService
+from tests.factories import text_chain
+from unit_tests.pipeline.scheduling import SCOPE, make_app, message
 
 
-def setup(monkeypatch, config):
-    context = SimpleNamespace(workspace_uuid='workspace-a')
-    monkeypatch.setattr(activity, 'get_query_execution_context', lambda query: context)
-    language = AsyncMock(return_value='zh_Hans')
-    monkeypatch.setattr(activity, 'get_workspace_language', language)
-    monkeypatch.setattr(activity, 'ensure_execution_binding_active', AsyncMock())
-    ap = SimpleNamespace(logger=Mock())
-    policy = MessagePolicyRuntime(ap, {})
-    ap.message_policy_mgr = SimpleNamespace(for_query=AsyncMock(return_value=policy))
-    query = SimpleNamespace(
-        pipeline_config={'output': {'misc': config}},
-        adapter=SimpleNamespace(reply_message=AsyncMock(), is_stream_output_supported=AsyncMock(return_value=False)),
-        resp_messages=[],
-        message_event=object(),
-    )
-    return ap, query, language
+@pytest.fixture
+async def app(tmp_path):
+    app = make_app()
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "languages.db"}')
+    db = app.persistence_mgr = PersistenceManager(app)
+    db.db = SimpleNamespace(get_engine=lambda: engine)
+    app.workspace_service = WorkspaceService(app, instance_uuid='instance')
+    try:
+        async with engine.begin() as con:
+            for model in (Workspace, WorkspaceExecutionState, WorkspaceMetadata):
+                await con.run_sync(model.__table__.create)
+            for key in ('workspace', 'second'):
+                await con.execute(
+                    sa.insert(Workspace).values(
+                        uuid=key, name=key, slug=key, instance_uuid='instance', source='cloud_projection'
+                    )
+                )
+                await con.execute(
+                    sa.insert(WorkspaceExecutionState).values(
+                        workspace_uuid=key, instance_uuid='instance', source='cloud'
+                    )
+                )
+        writer = SimpleNamespace(persistence_mgr=db)
+        await set_workspace_language(writer, 'workspace', 'zh_Hans')
+        await set_workspace_language(writer, 'second', 'en_US')
+        yield app
+    finally:
+        await engine.dispose()
 
 
-@pytest.mark.asyncio
-async def test_switch_language_custom_and_failure(monkeypatch):
-    config = {}
-    ap, query, language = setup(monkeypatch, config)
-    await activity.notify_activity(ap, query, 'knowledge', 'docs')
-    query.adapter.reply_message.assert_not_called()
-    config['activity-enabled'] = True
-    await activity.notify_activity(ap, query, 'knowledge', 'docs')
-    language.assert_awaited_with(ap, 'workspace-a')
-    args = query.adapter.reply_message.call_args.kwargs
-    assert args['message_source'] is query.message_event
-    assert '正在查询知识库：docs' in str(args['message'])
-    config['tool-call-hint'] = 'Custom {tools} {literal}'
-    await activity.notify_activity(ap, query, 'tool', 'search')
-    assert str(query.adapter.reply_message.call_args.kwargs['message']) == 'Custom search {literal}'
-    config['activity-tool'] = False
-    query.adapter.reply_message.reset_mock()
-    await activity.notify_activity(ap, query, 'tool', 'search')
-    query.adapter.reply_message.assert_not_called()
-    query.adapter.reply_message.side_effect = RuntimeError('offline')
-    await activity.notify_activity(ap, query, 'knowledge', 'docs')
-    ap.logger.debug.assert_called_once()
+async def turn(app, *, config=None, group=False, scope=SCOPE, quote=False, mention=False):
+    fields = message(group=group)
+    fields['execution_context'] = scope
+    query = await app.query_pool.add_query(**fields)
+    policy = MessagePolicyRuntime(app, {'output': {'misc': {'quote-origin': quote, 'at-sender': mention}}})
+    policy.attach(query, {'output': {'misc': {'activity-enabled': True, **(config or {})}}})
+    delivered = []
+
+    async def send(source, chain, quoted):
+        delivered.append((source, chain, quoted))
+
+    async def no_stream():
+        return False
+
+    target = SimpleNamespace(is_stream_output_supported=no_stream, reply_message=send)
+    query.adapter.set_ws_adapter(target)
+    return query, delivered, target
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'source,label',
-    [
-        ('plugin', '插件'),
-        ('mcp', 'MCP'),
-        ('native', '内置'),
-        ('skill', '技能'),
-        ('platform', '平台'),
-    ],
-)
-async def test_optional_source(monkeypatch, source, label):
-    config = {'activity-enabled': True}
-    ap, query, _ = setup(monkeypatch, config)
-    await activity.notify_activity(ap, query, 'tool', 'search', source=source, source_name='Example')
-    assert 'Example' not in str(query.adapter.reply_message.call_args.kwargs['message'])
-    config['activity-show-source'] = True
-    await activity.notify_activity(ap, query, 'tool', 'search', source=source, source_name='Example')
-    text = str(query.adapter.reply_message.call_args.kwargs['message'])
-    assert text == f'🛠️ Agent 正在调用工具：search · {label}: Example'
-    assert '\n' not in text
+def texts(delivered):
+    return [str(chain) for _, chain, _ in delivered]
 
 
-@pytest.mark.asyncio
-async def test_progress_does_not_use_final_reply(monkeypatch):
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
-    query.adapter.reply_progress = AsyncMock()
-    await activity.notify_activity(ap, query, 'tool', 'exec')
-    query.adapter.reply_progress.assert_awaited_once()
-    query.adapter.reply_message.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_repeated_operations_are_serialized_and_cancelled(monkeypatch):
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
-    sent = []
-    active = 0
-
-    async def send(message_source, message, quote_origin):
-        nonlocal active
-        active += 1
-        assert active == 1
-        await asyncio.sleep(0)
-        sent.append(str(message))
-        active -= 1
-
-    query.adapter.reply_message.side_effect = send
-    await asyncio.gather(
-        activity.notify_activity(ap, query, 'knowledge', 'docs'),
-        activity.notify_activity(ap, query, 'tool', 'search'),
-        activity.notify_activity(ap, query, 'knowledge', 'docs'),
-    )
-    assert len(sent) == 3
-    assert sent[0] == sent[2]
-    assert 'search' in sent[1]
-    query.adapter.reply_message.side_effect = asyncio.CancelledError()
-    with pytest.raises(asyncio.CancelledError):
-        await activity.notify_activity(ap, query, 'tool', 'search')
-    assert not query._activity_notice_lock.locked()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('knowledge,tool', [(False, True), (True, False), (False, False), (True, True)])
-async def test_category_switches(monkeypatch, knowledge, tool):
-    ap, query, _ = setup(
-        monkeypatch,
-        {
-            'activity-enabled': True,
-            'activity-knowledge': knowledge,
-            'activity-tool': tool,
-        },
-    )
-    await activity.notify_activity(ap, query, 'knowledge', 'docs')
-    await activity.notify_activity(ap, query, 'tool', 'search')
-    assert query.adapter.reply_message.await_count == int(knowledge) + int(tool)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'source,owner,action,expected',
-    [
-        ('plugin', 'example/Docs', 'query', 2),
-        ('plugin', 'example/Docs', 'list', 1),
-        ('plugin', 'other/Docs', 'list', 1),
-        ('mcp', 'example/Docs', 'list', 1),
-    ],
-)
-async def test_each_tool_and_retrieval_has_its_own_notice(monkeypatch, source, owner, action, expected):
-    from langbot.pkg.provider.tools.toolmgr import ToolManager
-
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
-    manager = SimpleNamespace(ap=ap, _record_tool_call=AsyncMock(), _trace_tool_call=Mock())
-
-    async def invoke():
-        if action == 'query':
-            await activity.notify_activity(ap, query, 'knowledge', 'docs')
-        return 'result'
-
-    result = await ToolManager._invoke_tool_with_monitoring(
-        manager,
-        source=source,
-        source_id=owner,
-        name='lookup_docs',
-        parameters={'action': action},
-        query=query,
-        invoke=invoke,
-    )
-    assert result == 'result'
-    assert query.adapter.reply_message.await_count == expected
-    notices = [str(call.kwargs['message']) for call in query.adapter.reply_message.await_args_list]
-    assert notices[0] == '🛠️ Agent 正在调用工具：lookup_docs'
-    if action == 'query':
-        assert notices[1] == '🔍 Agent 正在查询知识库：docs'
-    manager._record_tool_call.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_notice_honors_bot_quote_policy(monkeypatch):
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
-    policy = ap.message_policy_mgr.for_query.return_value
-    policy.policy['output']['misc']['quote-origin'] = True
-    await activity.notify_activity(ap, query, 'tool', 'search')
-    assert query.adapter.reply_message.call_args.kwargs['quote_origin'] is True
-    activity.ensure_execution_binding_active.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_stale_binding_suppresses_notice(monkeypatch):
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
-    activity.ensure_execution_binding_active.side_effect = RuntimeError('stale placement')
-    await activity.notify_activity(ap, query, 'tool', 'search')
-    query.adapter.reply_message.assert_not_called()
-    ap.logger.debug.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_concurrent_workspace_languages_are_isolated(monkeypatch):
-    from langbot.pkg.i18n import language_scope, t
-
-    ap, first, _ = setup(monkeypatch, {'activity-enabled': True})
-    second = SimpleNamespace(**vars(first))
-    first.workspace_uuid, second.workspace_uuid = 'zh', 'en'
-    first.adapter = SimpleNamespace(reply_message=AsyncMock(), is_stream_output_supported=AsyncMock(return_value=False))
-    second.adapter = SimpleNamespace(
-        reply_message=AsyncMock(), is_stream_output_supported=AsyncMock(return_value=False)
-    )
-    monkeypatch.setattr(
-        activity, 'get_query_execution_context', lambda q: SimpleNamespace(workspace_uuid=q.workspace_uuid)
-    )
-
-    async def language(ap, workspace):
-        await asyncio.sleep(0)
-        return 'zh_Hans' if workspace == 'zh' else 'en_US'
-
-    monkeypatch.setattr(activity, 'get_workspace_language', language)
+async def test_concurrent_workspaces_use_their_own_language_and_restore_the_callers(app):
+    first, zh, _ = await turn(app)
+    second, en, _ = await turn(app, scope=replace(SCOPE, workspace_uuid='second'))
     with language_scope('en_US'):
         await asyncio.gather(
-            activity.notify_activity(ap, first, 'tool', 'search'),
-            activity.notify_activity(ap, second, 'tool', 'search'),
+            notify_activity(app, first, 'tool', 'search'), notify_activity(app, second, 'tool', 'search')
         )
         assert t('Agent is calling tool: {tools}', tools='x') == 'Agent is calling tool: x'
-    assert '正在调用' in str(first.adapter.reply_message.call_args.kwargs['message'])
-    assert str(second.adapter.reply_message.call_args.kwargs['message']) == '🛠️ Agent is calling tool: search'
+    assert texts(zh) == ['🛠️ Agent 正在调用工具：search']
+    assert texts(en) == ['🛠️ Agent is calling tool: search']
 
 
-@pytest.mark.asyncio
-async def test_notice_terminal_override_and_progress_do_not_follow_previous_chunk(monkeypatch):
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
-    policy = ap.message_policy_mgr.for_query.return_value
-    query.adapter.is_stream_output_supported.return_value = True
-    query.adapter.reply_message_chunk = AsyncMock()
+async def test_group_notice_quotes_the_incoming_message_and_mentions_its_sender(app):
+    query, delivered, _ = await turn(app, group=True, quote=True, mention=True)
+    await notify_activity(app, query, 'knowledge', 'docs')
+    [(source, chain, quoted)] = delivered
+    assert source is query.message_event and quoted
+    assert isinstance(chain[0], At) and str(chain[0].target) == str(query.sender_id)
+    assert '正在查询知识库：docs' in str(chain)
+
+
+@pytest.mark.parametrize(
+    'category,allowed', [('knowledge', 'Custom search {literal}'), ('tool', 'Find docs {literal}')]
+)
+async def test_category_switches_and_literal_template_text(app, category, allowed):
+    query, delivered, _ = await turn(
+        app,
+        config={
+            f'activity-{category}': False,
+            'tool-call-hint': 'Custom {tools} {literal}',
+            'knowledge-retrieval-hint': 'Find {name} {literal}',
+        },
+    )
+    await notify_activity(app, query, 'tool', 'search')
+    await notify_activity(app, query, 'knowledge', 'docs')
+    assert texts(delivered) == [allowed]
+
+
+async def test_source_names_require_opt_in_and_use_the_workspace_label(app):
+    hidden, private, _ = await turn(app)
+    visible, public, _ = await turn(app, config={'activity-show-source': True})
+    labels = {'plugin': '插件', 'mcp': 'MCP', 'native': '内置', 'skill': '技能', 'platform': '平台'}
+    for query in (hidden, visible):
+        for source in labels:
+            await notify_activity(app, query, 'tool', 'search', source=source, source_name='Example')
+    prefix = '🛠️ Agent 正在调用工具：search'
+    assert texts(private) == [prefix] * len(labels)
+    assert texts(public) == [f'{prefix} · {label}: Example' for label in labels.values()]
+
+
+@pytest.mark.parametrize('source,action', [('plugin', 'query'), ('plugin', 'list'), ('mcp', 'list')])
+async def test_tool_calls_keep_nested_search_notices_and_the_monitoring_result(app, source, action):
+    query, delivered, _ = await turn(app)
+    events = []
+
+    async def record(context, **event):
+        events.append(
+            (context.workspace_uuid, event['tool_name'], event['tool_source'], event['status'], event['result'])
+        )
+
+    async def available(*args, **kwargs):
+        return True
+
+    async def invoke(name, parameters, query, *, source_id):
+        if parameters['action'] == 'query':
+            await notify_activity(app, query, 'knowledge', 'docs')
+        return 'found'
+
+    app.monitoring_service = SimpleNamespace(record_tool_call=record)
+    manager = ToolManager(app)
+    manager.plugin_tool_loader = manager.mcp_tool_loader = SimpleNamespace(has_tool=available, invoke_tool=invoke)
+    result = await manager.execute_func_call(
+        'lookup_docs', {'action': action}, query, source_ref={'source': source, 'source_id': 'example/Docs'}
+    )
+    assert result == 'found'
+    assert events == [('workspace', 'lookup_docs', source, 'success', 'found')]
+    expected = ['🛠️ Agent 正在调用工具：lookup_docs']
+    if action == 'query':
+        expected.append('🔍 Agent 正在查询知识库：docs')
+    assert texts(delivered) == expected
+
+
+async def test_wecom_progress_stays_open_after_a_final_notice(app):
+    query, _, _ = await turn(app)
+    chunks = []
+
+    async def send(key, content, *, is_final):
+        chunks.append((key, content, is_final))
+        return True
+
+    query.adapter = WecomBotAdapter.model_construct(config={}, bot=SimpleNamespace(push_stream_chunk=send))
+    query.message_event.source_platform_object = WecomBotEvent({'msgid': 'inbound'})
+    policy = await app.message_policy_mgr.for_query(query)
     query.resp_messages = [SimpleNamespace(is_final=False)]
-    await policy.send_notice(query, 'stopped', is_final=True)
-    assert query.adapter.reply_message_chunk.call_args.kwargs['is_final'] is True
+    await policy.send_notice(query, text_chain('stopped'), is_final=True)
     query.resp_messages[-1].is_final = True
-    query.adapter.reply_progress = AsyncMock()
-    await activity.notify_activity(ap, query, 'tool', 'search')
-    query.adapter.reply_progress.assert_awaited_once()
-    assert query.adapter.reply_message_chunk.await_count == 1
+    await notify_activity(app, query, 'tool', 'search')
+    assert chunks == [('inbound', 'stopped', True), ('inbound', '🛠️ Agent 正在调用工具：search', False)]
 
 
-@pytest.mark.asyncio
-async def test_wecom_progress_keeps_stream_open():
-    from langbot.pkg.platform.adapters.wecombot.adapter import WecomBotAdapter
+async def test_stale_placement_and_messages_without_opt_in_are_silent(app):
+    query, delivered, _ = await turn(app)
+    active = query.pipeline_config
+    for config in (
+        None,
+        {},
+        {'output': None},
+        {'output': {'misc': None}},
+        {'output': {'misc': {'activity-enabled': False}}},
+    ):
+        query.pipeline_config = config
+        await notify_activity(app, query, 'tool', 'search')
+    query.pipeline_config = active
+    await app.persistence_mgr.execute_async(
+        sa.update(WorkspaceExecutionState)
+        .where(WorkspaceExecutionState.workspace_uuid == 'workspace')
+        .values(active_generation=2)
+    )
+    await notify_activity(app, query, 'tool', 'search')
+    assert delivered == []
+    current, output, _ = await turn(app, scope=replace(SCOPE, placement_generation=2))
+    await notify_activity(app, current, 'tool', 'search')
+    assert texts(output) == ['🛠️ Agent 正在调用工具：search']
 
-    adapter = SimpleNamespace(reply_message_chunk=AsyncMock())
-    source, message = object(), object()
-    await WecomBotAdapter.reply_progress(adapter, source, message, quote_origin=True)
-    adapter.reply_message_chunk.assert_awaited_once_with(source, None, message, quote_origin=True, is_final=False)
+
+async def test_concurrent_operations_do_not_overlap_or_deduplicate():
+    # Hold the destination open without database latency serializing the sends.
+    app = make_app()
+    query, delivered, target = await turn(
+        app, config={'knowledge-retrieval-hint': 'Find {name}', 'tool-call-hint': 'Run {tools}'}
+    )
+    send = target.reply_message
+    started, release = asyncio.Event(), asyncio.Event()
+    active = 0
+    peak = 0
+
+    async def blocked(*args):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        started.set()
+        await release.wait()
+        await send(*args)
+        active -= 1
+
+    target.reply_message = blocked
+    first = asyncio.create_task(notify_activity(app, query, 'knowledge', 'docs'))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        rest = [
+            asyncio.create_task(notify_activity(app, query, *op)) for op in [('tool', 'search'), ('knowledge', 'docs')]
+        ]
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    await asyncio.gather(first, *rest)
+    assert peak == 1
+    assert texts(delivered) == ['Find docs', 'Run search', 'Find docs']
+
+
+@pytest.mark.parametrize('failure', ['offline', 'cancel', 'timeout'])
+async def test_delivery_failure_does_not_block_the_next_notice(app, failure, monkeypatch):
+    query, delivered, target = await turn(app)
+    send = target.reply_message
+
+    attempted = False
+
+    async def fail(*args):
+        nonlocal attempted
+        attempted = True
+        if failure == 'offline':
+            raise RuntimeError('offline')
+        if failure == 'cancel':
+            raise asyncio.CancelledError
+        # Advance the clock only while the transport is stalled. The production
+        # timeout still has to cancel the send and release this conversation.
+        loop = asyncio.get_running_loop()
+        now = loop.time
+        with monkeypatch.context() as clock:
+            clock.setattr(loop, 'time', lambda: now() + 4)
+            await asyncio.Event().wait()
+
+    target.reply_message = fail
+    async with asyncio.timeout(10):
+        if failure == 'cancel':
+            with pytest.raises(asyncio.CancelledError):
+                await notify_activity(app, query, 'knowledge', 'docs')
+        else:
+            await notify_activity(app, query, 'knowledge', 'docs')
+        assert attempted
+        target.reply_message = send
+        await notify_activity(app, query, 'tool', 'search')
+    assert texts(delivered) == ['🛠️ Agent 正在调用工具：search']
 
 
 def test_activity_config_stays_in_chat_when_splitting_bot_policy():
@@ -262,53 +293,3 @@ def test_activity_config_stays_in_chat_when_splitting_bot_policy():
     assert chat['output']['misc']['knowledge-retrieval-hint'] == 'Find {name}'
     assert 'activity-enabled' not in policy['output']['misc']
     assert policy['output']['misc']['quote-origin'] is True
-
-
-@pytest.mark.asyncio
-async def test_custom_knowledge_hint_preserves_literal_braces(monkeypatch):
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True, 'knowledge-retrieval-hint': 'Find {name} {literal}'})
-    await activity.notify_activity(ap, query, 'knowledge', 'docs')
-    assert str(query.adapter.reply_message.call_args.kwargs['message']) == 'Find docs {literal}'
-
-
-@pytest.mark.asyncio
-async def test_group_notice_uses_policy_mention(monkeypatch):
-    from tests.factories.message import group_message_event, text_chain
-    from langbot_plugin.api.entities.builtin.platform.message import At
-
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
-    query.message_event = group_message_event(text_chain('hello'), sender_id='member')
-    policy = ap.message_policy_mgr.for_query.return_value
-    policy.policy['output']['misc']['at-sender'] = True
-    await activity.notify_activity(ap, query, 'tool', 'search')
-    message = query.adapter.reply_message.call_args.kwargs['message']
-    assert isinstance(message[0], At)
-    assert message[0].target == 'member'
-
-
-@pytest.mark.asyncio
-async def test_timeout_releases_lock_for_next_operation(monkeypatch):
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
-    timeout = asyncio.timeout
-    monkeypatch.setattr(activity.asyncio, 'timeout', lambda seconds: timeout(0.01))
-
-    async def blocked(**kwargs):
-        await asyncio.Event().wait()
-
-    query.adapter.reply_message.side_effect = blocked
-    await activity.notify_activity(ap, query, 'knowledge', 'docs')
-    assert not query._activity_notice_lock.locked()
-    ap.logger.debug.assert_called_once()
-    query.adapter.reply_message.side_effect = None
-    await activity.notify_activity(ap, query, 'tool', 'search')
-    assert query.adapter.reply_message.await_count == 2
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('config', [None, {}, {'output': None}, {'output': {'misc': None}}])
-async def test_event_queries_without_chat_config_do_not_notify(monkeypatch, config):
-    ap, query, language = setup(monkeypatch, {})
-    query.pipeline_config = config
-    await activity.notify_activity(ap, query, 'tool', 'exec')
-    language.assert_not_called()
-    query.adapter.reply_message.assert_not_called()

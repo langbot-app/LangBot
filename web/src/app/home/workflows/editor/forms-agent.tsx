@@ -17,6 +17,7 @@ import {
   groupRunnerFields,
 } from '@/app/home/components/runner-layout/RunnerConfigLayout';
 import AgentApiToolPicker from '@/app/home/agents/components/AgentApiToolPicker';
+import { isRuntimeRunnerId } from '@/app/home/pipelines/pipeline-config-safety';
 import RunnerSelect from '@/app/home/agents/components/RunnerSelect';
 import type { IDynamicFormItemSchema } from '@/app/infra/entities/form/dynamic';
 import type { PipelineConfigTab } from '@/app/infra/entities/pipeline';
@@ -164,6 +165,7 @@ export function AgentForm({ step, config, set }: FormProps) {
     items.length > 0 && (
       <SubsetForm
         key={`${step.id}:${runner}:${name}`}
+        runnerId={runner}
         items={items}
         read={read}
         write={write}
@@ -202,11 +204,15 @@ export function AgentForm({ step, config, set }: FormProps) {
       </Field>
       <Field
         label={t('workflows.agent.runner')}
-        hint={stage?.description ? extractI18nObject(stage.description) : ''}
+        hint={
+          !isRuntimeRunnerId(runner) && stage?.description
+            ? extractI18nObject(stage.description)
+            : ''
+        }
         error={error('agent')}
       >
         <RunnerSelect
-          options={options}
+          options={options.filter((option) => !option.requires_saved_binding)}
           label={t('workflows.agent.runner')}
           value={runner}
           installScope={`workflow-step:${step.id}`}

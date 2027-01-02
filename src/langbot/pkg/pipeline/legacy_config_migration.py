@@ -19,6 +19,8 @@ import re
 from urllib.parse import urlsplit
 from string import Formatter
 
+from ..entity.runtime_harness import RUNTIME_RUNNER_ID
+
 PLANNER_VERSION = '5'
 
 # Minimum reviewed plugin versions. The marketplace delists old releases, so the
@@ -785,7 +787,11 @@ def plan_legacy_pipeline(config, extensions_preferences=None) -> dict:
     legacy_from_id = False
     if 'id' in selection:
         current = selection['id']
-        valid_id = type(current) is str and bool(re.fullmatch(r'plugin:[^/\s]+/[^/\s]+/[^/\s]+', current))
+        # A saved binding is current even if its machine is temporarily offline.
+        valid_id = type(current) is str and (
+            re.fullmatch(r'plugin:[^/\s]+/[^/\s]+/[^/\s]+', current) is not None
+            or RUNTIME_RUNNER_ID.fullmatch(current) is not None
+        )
         if 'runner' in selection:
             # Prefer a valid current id; otherwise migrate the legacy selection.
             if valid_id:

@@ -871,7 +871,7 @@ class TestAgentRunProxyActions:
 
         query = self.query()
         model = SimpleNamespace(
-            model_entity=SimpleNamespace(workspace_uuid='workspace-a', abilities=[], extra_args={}),
+            model_entity=SimpleNamespace(workspace_uuid='workspace-a', extra_args={}),
             provider=SimpleNamespace(requester=SimpleNamespace()),
         )
         lookups = []
@@ -969,7 +969,6 @@ class TestAgentRunProxyActions:
             assert responses[1].data['chunk']['is_final'] is True
             assert responses[-1].data == {'usage': usage}
         else:
-            model.model_entity.abilities = ['func_call']
             result = await model_run.actions[PluginToRuntimeAction.INVOKE_LLM.value](payload)
             assert result.code == 0
             assert result.data['message']['content'] == 'ok'
@@ -980,12 +979,12 @@ class TestAgentRunProxyActions:
         assert [(m.role, m.content) for m in request['messages']] == [('user', 'hello')]
         assert request['extra_args'] == {'temperature': 0.7, 'top_p': 0.8, 'presence_penalty': 0.1}
         assert request['remove_think'] is (not streaming)
-        assert [tool.name for tool in request['funcs']] == ([] if streaming else ['search'])
+        assert [tool.name for tool in request['funcs']] == ['search']
         assert usage_key not in model_run.query.variables
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize('code', ['content_policy', 'bad_request'])
-    async def test_invoke_llm_stream_reports_content_policy_as_structured_error(self, model_run, code):
+    @pytest.mark.parametrize('code', ['content_policy', 'unsupported_pdf_input', 'unsupported_tools', 'bad_request'])
+    async def test_invoke_llm_stream_reports_actionable_structured_errors(self, model_run, code):
         from langbot.pkg.provider.modelmgr.errors import RequesterError
 
         async def refuse(**kwargs):
@@ -1003,7 +1002,7 @@ class TestAgentRunProxyActions:
 
         (result,) = [item async for item in stream]
         assert result.code != 0 and 'blocked' in result.message
-        assert result.data['error']['code'] == 'content_policy'
+        assert result.data['error']['code'] == code
         assert result.data['error']['retryable'] is False
 
     @pytest.mark.asyncio
@@ -2445,21 +2444,16 @@ async def test_plugin_actions_reach_real_platform_manager_websocket_proxy():
 
 
 def test_lookup_is_bound_to_frozen_source_for_any_runner():
-    from langbot.pkg.plugin.handler import _model_tools
+    from langbot.pkg.agent.runner.knowledge_tools import frozen_tool
 
-    model = SimpleNamespace(model_entity=SimpleNamespace(abilities=[]))
-    lookup = SimpleNamespace(name='knowledge')
-    tools = [lookup, SimpleNamespace(name='echo')]
     grant = {'tool_name': 'knowledge', 'source': 'knowledge', 'source_id': 'knowledge', 'operations': ['call']}
     resources = {'tools': [grant]}
     session = {'runner_id': 'external', 'authorization': {'resources': resources}}
-    assert _model_tools(model, tools, session) == [lookup]
-    assert not _model_tools(model, tools, None)
+    assert frozen_tool(session, 'call', 'knowledge') is grant
+    assert not frozen_tool(None, 'call', 'knowledge')
     resources['tools'] = [{**grant, 'source': 'plugin'}]
-    assert not _model_tools(model, tools, session)
+    assert not frozen_tool(session, 'call', 'knowledge')
     resources['tools'] = [grant, grant]
-    assert not _model_tools(model, tools, session)
+    assert not frozen_tool(session, 'call', 'knowledge')
     resources['tools'] = [{**grant, 'operations': ['detail']}]
-    assert not _model_tools(model, tools, session)
-    model.model_entity.abilities = ['func_call']
-    assert _model_tools(model, tools, session) == tools
+    assert not frozen_tool(session, 'call', 'knowledge')

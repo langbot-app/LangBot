@@ -100,6 +100,29 @@ async def test_large_file_is_downloaded_once_and_served_in_bounded_chunks(make):
 
 
 @pytest.mark.asyncio
+async def test_runtime_and_sdk_share_one_download_after_range_validation(make):
+    from langbot.pkg.agent.runner.runtime_files import read_input
+
+    adapter = _Adapter(8, chunk=4)
+    read, query = make(adapter)
+    session = {
+        'run_id': 'run-1',
+        'execution_query': query,
+        'authorization': {'available_apis': {'input_attachments': True}},
+    }
+    with pytest.raises(ValueError):
+        await read_input(None, None, session, {'ref': 'att-1', 'length': input_spool.MAX_CHUNK_BYTES + 1})
+    assert adapter.opened == 0
+    binary, sdk = await asyncio.gather(
+        read_input(None, None, session, {'ref': 'att-1', 'length': 3, 'offset': 3}),
+        read(offset=3, length=3),
+    )
+    assert binary == (bytes([0, 1, 1]), 8)
+    assert sdk.code == 0 and base64.b64decode(sdk.data['content']) == binary[0]
+    assert adapter.opened == 1
+
+
+@pytest.mark.asyncio
 async def test_inline_attachment_supports_the_same_protocol(make):
     read, _ = make(component=platform_message.File(name='a.txt', base64='data:text/plain;base64,aGVsbG8='))
     response = await read(offset=1, length=3)

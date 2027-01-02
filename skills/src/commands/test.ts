@@ -709,6 +709,10 @@ function repoCandidates(
       prefix: "langbot-plugin-sdk",
     },
     {
+      path: env.LANGBOT_CLI_REPO || "",
+      prefix: "langbot-cli",
+    },
+    {
       path: env.LANGBOT_RUNNER_REPO || resolve(root, "../langbot-agent-runner"),
       prefix: "langbot-agent-runner",
     },
@@ -887,6 +891,24 @@ function buildRecommendations(
       existing,
       "acp-agent-runner-debug-chat",
       "External Runner path may be affected.",
+    );
+  }
+  if (
+    has(/(^|\/)internal\/(edge\/|harness\/|command\/runtime.*\.go$)/i) ||
+    has(/(^|\/)agent\/runner\/runtime_(?:gateway|catalog|invocation|files)\.py$/i) ||
+    has(/(^|\/)(?:test_|sign_)?(?:runtime_(?:gateway|harness|operations|assets)|lbctl[-_]|runtimes\.py$)/i)
+  ) {
+    addRecommendation(
+      recommendations,
+      existing,
+      "lbctl-runtime-debug-chat",
+      "Verify the run-scoped CLI and history through Debug Chat.",
+    );
+    addRecommendation(
+      recommendations,
+      existing,
+      "lbctl-runtime-skill-discovery",
+      "Check skill visibility and read the authorized revision.",
     );
   }
   if (recommendations.length === 0) {

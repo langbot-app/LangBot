@@ -18,7 +18,42 @@ from ..request_policy import current_call
 from ..http_pool import RequesterHTTPPool, requester_http_client
 from ..errors import RequesterError
 from ..codex_auth import BASE_URL, CodexAuth, LOGIN_REQUIRED
+from ..codex_catalog import refresh_catalogs
 from ..codex_errors import CodexProviderError
+from ....i18n import t
+
+
+_DEFAULT_EFFORTS = ('low', 'medium', 'high', 'xhigh')
+
+
+def _catalog_levels(entries: list) -> tuple[str, ...]:
+    """Codex returns either effort names or objects with an effort and a description."""
+    levels = set()
+    for entry in entries:
+        effort = entry.get('effort') if isinstance(entry, dict) else entry
+        if effort == 'none':
+            levels.add('disabled')
+        elif effort in ('minimal', *_DEFAULT_EFFORTS, 'max'):
+            levels.add(effort)
+    return tuple(level for level in reasoning.REASONING_LEVELS if level in levels)
+
+
+def _has_output(event: dict) -> bool:
+    """Ignore lifecycle frames, but count model output even before an SDK chunk is yielded."""
+    kind = event.get('type', '')
+    if kind.startswith(('response.output_text.', 'response.refusal.')):
+        return bool((event.get('delta') or event.get('text') or event.get('refusal') or '').strip())
+    if kind.startswith(('response.reasoning', 'response.function_call_arguments.')):
+        return bool(event.get('delta') or event.get('text') or event.get('arguments'))
+    items = (event.get('response') or {}).get('output') or []
+    if kind in ('response.output_item.added', 'response.output_item.done'):
+        items = [event.get('item') or {}]
+    for item in items:
+        if item.get('type') in ('reasoning', 'function_call'):
+            return True
+        if any((part.get('text') or part.get('refusal') or '').strip() for part in item.get('content') or []):
+            return True
+    return False
 
 
 async def sse_events(response):
@@ -83,6 +118,13 @@ def _content(message):
                     'image_url': value if value.startswith('data:') else 'data:image/png;base64,' + value,
                 }
             )
+        elif part.type in ('file_base64', 'file_url') and (getattr(part, part.type) or '').startswith(
+            'data:application/pdf;base64,'
+        ):
+            raise RequesterError(
+                t('The selected model does not support native PDF input; read the PDF as text instead.'),
+                code='unsupported_pdf_input',
+            )
         else:
             raise ValueError('Codex supports text and images only; this message contains unsupported content')
     return result
@@ -119,6 +161,7 @@ class CodexRequester(requester.ProviderAPIRequester):
         self.auth = CodexAuth(self.ap)
         self.workspace = self.requester_cfg['workspace_uuid']
         self.provider = self.requester_cfg['provider_uuid']
+        await refresh_catalogs(self.ap, self.workspace, [self])
         # Opaque replay data stays server-side; handles are scoped to the same query,
         # model and OAuth connection. No token or encrypted reasoning enters messages.
         self._replay = OrderedDict()
@@ -129,9 +172,10 @@ class CodexRequester(requester.ProviderAPIRequester):
             await self._http_pool.aclose()
 
     def get_reasoning_capabilities(self, model):
+        levels = self.reasoning_levels.get(model.model_entity.name, _DEFAULT_EFFORTS)
         return {
-            'supported': True,
-            'levels': ['provider_default', 'low', 'medium', 'high', 'xhigh'],
+            'supported': bool(levels),
+            'levels': ['provider_default', *levels],
             'source': 'provider',
         }
 
@@ -260,13 +304,17 @@ class CodexRequester(requester.ProviderAPIRequester):
             'stream': True,
             'include': ['reasoning.encrypted_content'],
         }
-        reasoning_config = reasoning.resolve_reasoning_config(model, extra_args)
-        level = reasoning_config['level']
+        level = self.generation_reasoning_config(model, extra_args)['level']
         if level != 'provider_default':
-            reasoning.validate_reasoning_capabilities(
-                reasoning_config, self.get_reasoning_capabilities(model), model.model_entity.name
-            )
-            body['reasoning'] = {'effort': level, 'summary': 'auto'}
+            body['reasoning'] = {'effort': 'none' if level == 'disabled' else level, 'summary': 'auto'}
+        elif isinstance(args.get('reasoning'), dict) and 'effort' in args['reasoning']:
+            # Honor raw advanced options, but do not send a known-unsupported effort.
+            allowed = self.reasoning_levels.get(model.model_entity.name)
+            effort = args['reasoning']['effort']
+            if allowed is not None and ('disabled' if effort == 'none' else effort) not in allowed:
+                raise reasoning.ReasoningConfigError(
+                    f'Unsupported reasoning effort for model {model.model_entity.name}'
+                )
         if funcs:
             body['tools'] = [
                 {
@@ -342,6 +390,7 @@ class CodexRequester(requester.ProviderAPIRequester):
                             if state:
                                 state.raw_started = True
                                 state.mark('first_event_ms')
+                                state.output_started = state.output_started or _has_output(event)
                                 kind = event.get('type', '')
                                 if kind == 'response.output_text.delta' and event.get('delta'):
                                     state.mark('first_content_ms')
@@ -476,21 +525,19 @@ class CodexRequester(requester.ProviderAPIRequester):
                     if not isinstance(data, dict) or not isinstance(data.get('models'), list):
                         raise ValueError('ChatGPT returned an invalid model catalog')
                     result = {}
+                    levels = {}
                     for item in data['models']:
                         name = item.get('slug') or item.get('id')
                         if not isinstance(name, str) or not name or item.get('visibility') == 'hide':
                             continue
                         modalities = item.get('input_modalities') or ['text']
-                        abilities = ['func_call']
-                        if 'image' in modalities:
-                            abilities.append('vision')
-                        if item.get('supported_reasoning_levels'):
-                            abilities.append('reasoning')
+                        entries = item.get('supported_reasoning_levels')
+                        if isinstance(entries, list):
+                            levels[name] = _catalog_levels(entries)
                         result[name] = {
                             'id': name,
                             'name': name,
                             'type': 'llm',
-                            'abilities': abilities,
                             'display_name': item.get('display_name'),
                             'description': item.get('description'),
                             'context_length': item.get('context_window'),
@@ -498,6 +545,9 @@ class CodexRequester(requester.ProviderAPIRequester):
                             'output_modalities': ['text'],
                             'owned_by': 'openai',
                         }
+                    # Publish only a complete, successfully parsed scan.
+                    await self.auth.save_reasoning_levels(self.workspace, self.provider, tokens, levels)
+                    self.reasoning_levels = levels
                     return {'models': list(result.values()), 'debug': None}
         except (httpx.HTTPError, TimeoutError):
             raise ValueError('ChatGPT model discovery network error. Please retry.') from None

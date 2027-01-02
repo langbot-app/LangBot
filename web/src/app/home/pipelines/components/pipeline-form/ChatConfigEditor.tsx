@@ -1,3 +1,4 @@
+import { isRuntimeRunnerId } from '../../pipeline-config-safety';
 import { ActivitySettings } from './ActivitySettings';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -64,9 +65,11 @@ type Extensions = Awaited<
 
 function ToolsBlock({
   pipelineId,
+  runtimeRunner,
   onSensitiveToolsChange,
 }: {
   pipelineId: string;
+  runtimeRunner: boolean;
   onSensitiveToolsChange?: (tools: string[]) => void;
 }) {
   const { t } = useTranslation();
@@ -173,6 +176,7 @@ function ToolsBlock({
           <div className="px-4 pb-6">
             <PipelineExtension
               pipelineId={pipelineId}
+              runtimeRunner={runtimeRunner}
               onSensitiveToolsChange={onSensitiveToolsChange}
             />
           </div>
@@ -290,6 +294,7 @@ export default function ChatConfigEditor({
     <SubsetForm
       key={`${runnerId}:${items.map((item) => item.name).join(',')}`}
       items={items}
+      runnerId={runnerId}
       read={readRunnerConfig}
       write={writeRunnerConfig}
       systemContext={systemContext}
@@ -351,10 +356,12 @@ export default function ChatConfigEditor({
           systemContext={systemContext}
           renderItem={renderRunnerSelect}
         />
-        <p className="text-xs text-muted-foreground">
-          {t('pipelines.extensions.runnerScopeHint')}
-        </p>
-        {runnerConfigStage?.description && (
+        {!isRuntimeRunnerId(runnerId) && (
+          <p className="text-xs text-muted-foreground">
+            {t('pipelines.extensions.runnerScopeHint')}
+          </p>
+        )}
+        {!isRuntimeRunnerId(runnerId) && runnerConfigStage?.description && (
           <p className="text-xs text-muted-foreground">
             {extractI18nObject(runnerConfigStage.description)}
           </p>
@@ -372,6 +379,7 @@ export default function ChatConfigEditor({
       )}
       <ToolsBlock
         pipelineId={pipelineId}
+        runtimeRunner={isRuntimeRunnerId(runnerId)}
         onSensitiveToolsChange={onSensitiveToolsChange}
       />
       {groups.knowledge.length > 0 && (

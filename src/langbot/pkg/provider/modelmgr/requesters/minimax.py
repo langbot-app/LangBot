@@ -66,7 +66,4 @@ def arrange_catalog(models: list[dict[str, Any]], *, direct: bool) -> list[dict[
         for model in catalog:
             if model_name(model) in priorities:
                 model.setdefault('context_length', 1_000_000)
-                model['abilities'] = list(
-                    dict.fromkeys([*model.get('abilities', []), 'func_call', 'vision', 'reasoning'])
-                )
     return sorted(catalog, key=lambda model: priorities.get(model_name(model), len(priorities)))
