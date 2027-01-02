@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import pathlib
 import datetime
 from unittest.mock import AsyncMock
@@ -12,6 +13,7 @@ from langbot.pkg.platform.adapters.aiocqhttp.adapter import AiocqhttpAdapter
 from langbot.pkg.platform.adapters.aiocqhttp.event_converter import AiocqhttpEventConverter
 from langbot.pkg.platform.adapters.aiocqhttp.message_converter import AiocqhttpMessageConverter
 from langbot.pkg.platform.adapters.aiocqhttp.platform_api import PLATFORM_API_MAP
+from langbot.pkg.utils import audio as audio_utils
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
@@ -169,6 +171,21 @@ async def test_aiocqhttp_message_converter_maps_media_file_quote_and_face_to_one
     assert target[1].data['file'] == 'https://example.test/a.png'
     assert target[2].data['file'] == 'base64://BBBB'
     assert target[3].data['name'] == 'doc.txt'
+
+
+@pytest.mark.asyncio
+async def test_aiocqhttp_message_converter_sends_voice_as_silk_when_it_can_transcode(monkeypatch):
+    transcode = AsyncMock(return_value=b'silk voice')
+    monkeypatch.setattr(audio_utils, 'is_silk_available', lambda: True)
+    monkeypatch.setattr(audio_utils, 'is_ffmpeg_available', lambda: True)
+    monkeypatch.setattr(audio_utils, 'transcode_audio', transcode)
+    voice = platform_message.Voice(base64=f'data:audio/mpeg;base64,{base64.b64encode(b"ID3 voice").decode()}')
+
+    target, _, _ = await AiocqhttpMessageConverter.yiri2target(platform_message.MessageChain([voice]))
+
+    transcode.assert_awaited_once_with(b'ID3 voice', 'silk', 'mp3')
+    assert target[0].type == 'record'
+    assert target[0].data['file'] == f'base64://{base64.b64encode(b"silk voice").decode()}'
 
 
 @pytest.mark.asyncio
