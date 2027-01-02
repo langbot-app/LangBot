@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 
+from langbot.pkg.core.app import Application
 from langbot.pkg.core.taskmgr import TaskContext
 from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase
@@ -106,6 +107,13 @@ async def file_status(app):
         return (await con.execute(sa.select(File.status).where(File.uuid == 'doc'))).scalar_one_or_none()
 
 
+def loaded_count(manager):
+    # A lookup revalidates the cache. Observe Core's resource count before that read.
+    core = Application()
+    core.rag_mgr = manager
+    return core.get_runtime_resource_stats()['runtimes']['knowledge_bases']
+
+
 async def test_ready_and_draft_lifecycle_across_workspaces_and_restart(app):
     manager = app.rag_mgr
     engine = app.plugin_connector
@@ -123,6 +131,7 @@ async def test_ready_and_draft_lifecycle_across_workspaces_and_restart(app):
     assert await manager.get_knowledge_base_by_uuid(A, first.uuid) is not None
 
     await manager.initialize()
+    assert loaded_count(manager) == 2
     for context, key in [(A, first.uuid), (B, second.uuid)]:
         runtime = await manager.get_knowledge_base_by_uuid(context, key)
         assert (runtime.get_uuid(), runtime.get_name(), runtime.get_knowledge_engine_plugin_id()) == (
@@ -137,6 +146,7 @@ async def test_ready_and_draft_lifecycle_across_workspaces_and_restart(app):
         await manager.delete_knowledge_base(B, first.uuid)
     await manager.delete_knowledge_base(A, first.uuid)
     assert engine.deleted == [(ENGINE, first.uuid)]
+    assert loaded_count(manager) == 1
     assert await manager.get_knowledge_base_by_uuid(A, first.uuid) is None
     assert await manager.get_knowledge_base_by_uuid(B, second.uuid) is not None
 
@@ -156,6 +166,7 @@ async def test_failed_create_removes_database_row_and_runtime_but_keeps_existing
     with pytest.raises(RuntimeError, match='unavailable'):
         await create(app)
     assert {kb['uuid'] for kb in await manager.get_all_knowledge_base_details(A)} == {existing.uuid}
+    assert loaded_count(manager) == 1
     assert await manager.get_knowledge_base_by_uuid(A, failed[0]) is None
     assert await manager.get_knowledge_base_by_uuid(A, existing.uuid) is not None
 
