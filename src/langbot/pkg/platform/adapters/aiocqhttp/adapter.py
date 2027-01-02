@@ -27,6 +27,9 @@ from langbot_plugin.api.entities.builtin.platform.errors import NotSupportedErro
 
 
 class AiocqhttpAdapter(AiocqhttpAPIMixin, abstract_platform_adapter.AbstractPlatformAdapter):
+    FORWARD_RECONNECT_INITIAL_DELAY: typing.ClassVar[float] = 1.0
+    FORWARD_RECONNECT_MAX_DELAY: typing.ClassVar[float] = 30.0
+
     bot: typing.Any = pydantic.Field(exclude=True)
     _runtime: typing.Any = pydantic.PrivateAttr(default=None)
     _stopped: asyncio.Event = pydantic.PrivateAttr(default_factory=asyncio.Event)
@@ -177,7 +180,7 @@ class AiocqhttpAdapter(AiocqhttpAPIMixin, abstract_platform_adapter.AbstractPlat
         if self.config['connection_mode'] == 'reverse_ws':
             await self._stopped.wait()
             return
-        delay = 1
+        delay = self.FORWARD_RECONNECT_INITIAL_DELAY
         slots = getattr(self._runtime.ap.platform_mgr, 'onebot_placement_slots', None) if self._runtime else None
         while not self._stopped.is_set():
             # RuntimeBot paces initial launches. Never hold a shared slot
@@ -195,7 +198,7 @@ class AiocqhttpAdapter(AiocqhttpAPIMixin, abstract_platform_adapter.AbstractPlat
                     max_size=8 * 1024 * 1024,
                     proxy=None,
                 ) as socket:
-                    delay = 1
+                    delay = self.FORWARD_RECONNECT_INITIAL_DELAY
                     await self.serve_connection(socket.send, socket.recv, socket.close)
             except asyncio.CancelledError:
                 raise
@@ -205,7 +208,7 @@ class AiocqhttpAdapter(AiocqhttpAPIMixin, abstract_platform_adapter.AbstractPlat
                 await asyncio.wait_for(self._stopped.wait(), timeout=delay)
             except TimeoutError:
                 pass
-            delay = min(delay * 2, 30)
+            delay = min(delay * 2, self.FORWARD_RECONNECT_MAX_DELAY)
 
     async def kill(self) -> bool:
         self._stopped.set()

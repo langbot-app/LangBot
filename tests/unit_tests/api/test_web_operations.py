@@ -772,8 +772,10 @@ def test_installing_a_file_is_confirmed_by_people_only():
 async def test_waiting_is_bounded(monkeypatch):
     from aiohttp import web
 
+    release = asyncio.Event()
+
     async def handler(request):
-        await asyncio.sleep(5)
+        await release.wait()
         return web.Response(text='late')
 
     monkeypatch.setattr(web_page, 'TIMEOUT', 0.2)
@@ -783,4 +785,5 @@ async def test_waiting_is_bounded(monkeypatch):
             await web_page.read_page(base + '/')
         assert failed.value.code == 'web_page_unreachable'
     finally:
+        release.set()
         await runner.cleanup()
