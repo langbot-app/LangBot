@@ -364,8 +364,7 @@ class SchedulerEngine:
     def _next_run_at(self, task: Any, due: dt.datetime, now: dt.datetime) -> dt.datetime | None:
         if task is None:
             return None
-        if self._value(task, 'remaining_runs') is not None and int(self._value(task, 'remaining_runs')) <= 1:
-            return None
+        # Only the claim knows whether this occurrence consumes a run.
         schedule_type = self._value(task, 'schedule_type')
         try:
             spec = ScheduleSpec(

@@ -275,7 +275,7 @@ class DigestPlugin(BasePlugin):
 | `retry_policy` | 例：`{"max_attempts": 2}`。`max_attempts` は 0〜3、既定 0（再試行なし） |
 | `misfire_policy` | LangBot の停止中に過ぎた発火時刻の扱い：`skip`（既定）または `fire_once`（1 回だけ追いつき実行） |
 | `jitter_seconds` | cron タスクごとに決まる遅延の上限（秒）。各実行を同じ時間だけ遅らせ、実行間隔は変えません。 |
-| `remaining_runs` | 終了までの残り実行回数。省略すると無制限 |
+| `remaining_runs` | 終了までの残り実行回数。省略すると無制限。繰り返しタスクでは、サーキットブレーカーが開いている場合や同時実行数の上限に達した場合のスキップでは残り回数は減りません。実行時刻を過ぎて `misfired` と記録された場合は 1 回分減ります。 |
 
 注意事項：
 

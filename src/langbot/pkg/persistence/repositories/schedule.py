@@ -361,7 +361,7 @@ class SchedulerRepository:
             'manual_paused': False,
             'status': 'active',
             # A once task that fired (or a completed bounded task) was disabled by
-            # _finish_task_if_exhausted; resuming it must make it dispatchable.
+            # _advance_schedule; resuming it must make it dispatchable.
             'enabled': True,
             'next_run_at': next_run_at,
         }
@@ -523,8 +523,6 @@ class SchedulerRepository:
 
     @staticmethod
     def _next_due(task: ScheduledTask, due: datetime.datetime) -> datetime.datetime | None:
-        if task.remaining_runs is not None and task.remaining_runs <= 1:
-            return None
         if task.schedule_type == 'interval' and task.interval_seconds:
             return due + datetime.timedelta(seconds=task.interval_seconds)
         if task.schedule_type == 'once':
@@ -534,20 +532,11 @@ class SchedulerRepository:
         return due + datetime.timedelta(minutes=1)
 
     @staticmethod
-    def _next_due_after_misfire(task: ScheduledTask, now: datetime.datetime) -> datetime.datetime | None:
-        if task.remaining_runs is not None and task.remaining_runs <= 1:
-            return None
-        if task.schedule_type == 'interval' and task.interval_seconds:
-            return now + datetime.timedelta(seconds=task.interval_seconds)
-        if task.schedule_type == 'once':
-            return None
-        # The parser owns full cron semantics.  This conservative minute
-        # advance keeps a skipped occurrence out of the past until the engine
-        # supplies the next calculated cron value on the following horizon.
-        return now + datetime.timedelta(minutes=1)
-
-    @staticmethod
-    def _finish_task_if_exhausted(task: ScheduledTask, next_due: datetime.datetime | None) -> None:
+    def _advance_schedule(task: ScheduledTask, next_due: datetime.datetime | None, *, consume_run: bool) -> None:
+        if consume_run and task.remaining_runs is not None:
+            task.remaining_runs = max(task.remaining_runs - 1, 0)
+            if task.remaining_runs == 0:
+                next_due = None
         task.next_run_at = next_due
         if next_due is None:
             task.status = 'completed'
@@ -582,7 +571,7 @@ class SchedulerRepository:
         error_bucket: str = 'skipped',
     ) -> ScheduledTaskRun:
         if next_due_override is _UNSET:
-            next_due = self._next_due(task, due)
+            next_due = self._next_due(task, now if status == 'misfired' else due)
         else:
             next_due = next_due_override
         run = ScheduledTaskRun(
@@ -600,11 +589,8 @@ class SchedulerRepository:
             finished_at=now,
         )
         uow.session.add(run)
-        self._finish_task_if_exhausted(task, next_due)
-        # Admission/circuit/concurrency skips do not consume an occurrence.
-        # A misfire is a consumed occurrence because its grace window expired.
-        if status != 'skipped' and task.remaining_runs is not None:
-            task.remaining_runs = max(task.remaining_runs - 1, 0)
+        # An expired grace window consumes a run. Circuit and concurrency skips do not.
+        self._advance_schedule(task, next_due, consume_run=status == 'misfired')
         task.updated_at = now
         task.last_run_at = due
         task.last_run_status = status
@@ -669,9 +655,7 @@ class SchedulerRepository:
                     occurrence_key,
                     'misfire_grace_exceeded',
                     now,
-                    next_due_override=(
-                        self._next_due_after_misfire(task, now) if next_run_at is _UNSET else next_run_at
-                    ),
+                    next_due_override=next_run_at,
                     status='misfired',
                     error_bucket='skipped',
                 )
@@ -683,7 +667,7 @@ class SchedulerRepository:
                     occurrence_key,
                     'circuit_open',
                     now,
-                    next_due_override=(self._next_due(task, due_utc) if next_run_at is _UNSET else next_run_at),
+                    next_due_override=next_run_at,
                 )
             if task.circuit_state == 'open' and task.circuit_open_until and task.circuit_open_until <= now:
                 task.circuit_state = 'half_open'
@@ -707,7 +691,7 @@ class SchedulerRepository:
                         occurrence_key,
                         'task_concurrency_limit',
                         now,
-                        next_due_override=(self._next_due(task, due_utc) if next_run_at is _UNSET else next_run_at),
+                        next_due_override=next_run_at,
                     )
             counter = await self._counter(uow, workspace_uuid)
             if counter.running_count >= max(1, max_concurrent_runs):
@@ -718,7 +702,7 @@ class SchedulerRepository:
                     occurrence_key,
                     'workspace_concurrency_limit',
                     now,
-                    next_due_override=(self._next_due(task, due_utc) if next_run_at is _UNSET else next_run_at),
+                    next_due_override=next_run_at,
                 )
             next_due = (
                 as_naive_utc(next_run_at)
@@ -742,9 +726,7 @@ class SchedulerRepository:
             )
             counter.running_count += 1
             counter.updated_at = now
-            self._finish_task_if_exhausted(task, next_due)
-            if task.remaining_runs is not None:
-                task.remaining_runs = max(task.remaining_runs - 1, 0)
+            self._advance_schedule(task, next_due, consume_run=True)
             task.updated_at = now
             task.last_run_at = due_utc
             task.last_run_status = 'running'
