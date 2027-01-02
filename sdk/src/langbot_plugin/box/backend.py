@@ -52,6 +52,7 @@ if TYPE_CHECKING:
 # remaining output is discarded before decoding.
 _MAX_RAW_OUTPUT_BYTES = 1_048_576  # 1 MB per stream
 _CLI_CLEANUP_TIMEOUT_SEC = 2.0
+_DOCKER_START_TIMEOUT_SEC = 30
 _FALSE_VALUES = {"0", "false"}
 
 
@@ -718,19 +719,15 @@ class CLISandboxBackend(BaseSandboxBackend):
                         )
             spec._workspace_start_pending = True
             start_task = asyncio.create_task(
-                self._run_command(args, timeout_sec=30, check=False)
+                self._run_command(
+                    args, timeout_sec=_DOCKER_START_TIMEOUT_SEC, check=False
+                )
             )
             started = await await_shielded_background_detach(start_task)
             spec._start_resolved = not started.timed_out and started.return_code >= 0
-            if started.timed_out:
-                raise BoxError("Docker workspace startup timed out")
-            if started.return_code != 0:
-                rejected = started.return_code > 0
-                raise BoxError(
-                    self._format_cli_error(
-                        started.stderr or started.stdout or "unknown backend error"
-                    )
-                )
+            if started.timed_out or started.return_code != 0:
+                rejected = not started.timed_out and started.return_code > 0
+                raise BoxError(self._format_start_error(started))
             if local is not None:
                 await bounded_executor.run_blocking_cleanup(local.confirm_docker_start)
             if spec._workspace_bind_identity is not None:
@@ -1529,6 +1526,40 @@ class CLISandboxBackend(BaseSandboxBackend):
             stdout=stdout,
             stderr=stderr,
             timed_out=False,
+        )
+
+    def _format_start_error(self, result: _CommandResult) -> str:
+        # Docker reports a cache miss before its implicit pull. It does not
+        # prove the pull failed: the deadline can also expire after the pull.
+        stderr = result.stderr
+        cold_start = re.search(
+            r"^Unable to find image '[^'\r\n]+' locally\r?$", stderr, re.M
+        )
+        if result.timed_out:
+            reason = f"Docker workspace startup timed out after {_DOCKER_START_TIMEOUT_SEC} seconds."
+            if cold_start:
+                return (
+                    f"{reason} Docker reported that the image was not available locally and attempted a pull. "
+                    "Verify the configured image on the Box Runtime host before retrying."
+                )
+            return reason
+
+        diagnostic = stderr.lower()
+        if "pull access denied" in diagnostic:
+            return "Docker could not pull the sandbox image. Check the configured image name and registry access on the Box Runtime host."
+        if "manifest unknown" in diagnostic:
+            return "Docker could not find the sandbox image manifest. Check the configured image tag or digest."
+        if "no such image:" in diagnostic:
+            return "The configured Docker sandbox image was not available locally on the Box Runtime host."
+        if cold_start and (
+            "failed to resolve reference" in diagnostic
+            or "tls handshake timeout" in diagnostic
+        ):
+            return "Docker could not retrieve the sandbox image. Check registry connectivity and the configured image on the Box Runtime host."
+        # A cold pull may have succeeded before an unrelated container error.
+        # Preserve existing diagnostics for failures we cannot classify.
+        return self._format_cli_error(
+            stderr or result.stdout or "unknown backend error"
         )
 
     def _format_cli_error(self, message: str) -> str:
