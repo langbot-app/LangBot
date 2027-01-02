@@ -150,6 +150,19 @@ def test_impossible_conversions_explain_themselves(config):
         transform(config)
 
 
+@pytest.mark.parametrize('position', [0, 0.0, '0', False])
+def test_item_rejects_invalid_positions_instead_of_selecting_first(position):
+    with pytest.raises(ValueError, match='whole number other than 0'):
+        transform({'mode': 'item', 'input': ['first'], 'position': position})
+
+
+def test_item_defaults_only_when_position_is_missing_or_blank():
+    config = {'mode': 'item', 'input': ['first', 'second']}
+    assert transform(config) == 'first'
+    assert transform({**config, 'position': ''}) == 'first'
+    assert transform({**config, 'position': -1}) == 'second'
+
+
 def step(ident, kind, **config):
     return {'id': ident, 'type': kind, 'name': '', 'config': config}
 
