@@ -517,6 +517,22 @@ async def test_unparseable_judgment_is_recorded_as_error():
     assert reply_text(ctx) is None and state["events"][0]["kind"] == "error"
 
 
+@pytest.mark.asyncio
+async def test_judgment_uses_first_complete_object_even_with_trailing_json(monkeypatch):
+    plugin = lead_main.LeadCapture()
+    decision = {"score": 83, "signals": ["quote } requested"], "risk": True, "extra": {"source": "chat"}}
+    response = SimpleNamespace(content="Decision: " + json.dumps(decision) + '\nExample: {"score": 0}')
+    monkeypatch.setattr(plugin, "invoke_llm", AsyncMock(return_value=response))
+    result = await plugin.evaluate_intent({"model": "test"}, ["Please send a quote"])
+    assert result["score"] == 83
+    assert result["risk"] is True
+    assert result["signals"] == decision["signals"]
+
+
+def test_malformed_outer_object_does_not_promote_nested_fields():
+    assert lead_main.parse_json_object('{"nested": {"score": 99}') == {}
+
+
 def test_score_parsing_is_clamped():
     assert lead_main.to_score("87.6") == 88
     assert lead_main.to_score(150) == 100 and lead_main.to_score(-5) == 0 and lead_main.to_score("x") == 0
