@@ -52,7 +52,8 @@ class PrQueueTests(unittest.TestCase):
             verify_gate(needs)
 
     def test_includes_transitive_imports_and_falls_back_on_shared_helpers(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with patch.dict(os.environ), tempfile.TemporaryDirectory() as tmp:
+            os.environ.pop('UNIT_DIFF_BASE', None)  # This synthetic module tree has no Git history.
             root = Path(tmp)
             folder = root / 'tests/unit_tests/pipeline'
             folder.mkdir(parents=True)
@@ -69,7 +70,8 @@ class PrQueueTests(unittest.TestCase):
 
     def test_legacy_root_helpers_cover_runtime_imports_too(self):
         path = 'tests/unit_tests/test_pipeline_activity.py'
-        with tempfile.TemporaryDirectory() as tmp:
+        with patch.dict(os.environ), tempfile.TemporaryDirectory() as tmp:
+            os.environ.pop('UNIT_DIFF_BASE', None)  # This synthetic module tree has no Git history.
             root = Path(tmp)
             folder = root / 'tests/unit_tests/platform'
             folder.mkdir(parents=True)
